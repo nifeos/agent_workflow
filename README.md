@@ -38,6 +38,7 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/lane_tokens --selftest`, `script/dependency_verdict --selftest`,
 `script/merge_records --selftest`, `script/block_edit --selftest`, `script/trial_cost --selftest`,
 `script/pin_drift --selftest`, `script/permission_probe --selftest`,
+`script/pull_request_body --selftest`,
 `script/installation_token --selftest`, `script/app_installations --selftest`,
 `script/sandbox --selftest`, `script/sandbox_egress.py --selftest`,
 `script/sandbox_token.py --selftest`,
@@ -156,22 +157,17 @@ do.
 
 ## Model routing
 
-`script/opencode_junior` holds the routing table in `ROUTES`. The execution and support roles
-(`junior-engineer`, `research-gatherer`, `shepherd`, `technical-writer` and `organization-steward`)
-run on DeepSeek V4.1 Flash 1017 (`vercel/deepseek/deepseek-v4.1-flash-1017`), because they spend
-most of the tokens on work that needs less judgment. The decision roles (`senior-engineer`, `lane`
-and `pull-request-reviewer`) run on DeepSeek V4.1 Flash 1214
-(`vercel/deepseek/deepseek-v4.1-flash-1214`), the stronger snapshot, because a bad specification,
-judgment or review costs a whole lane and they spend few tokens. A lane's class picks its senior's
+`script/opencode_junior` holds the routing table in `ROUTES`. Every role runs on DeepSeek V4.1
+Flash 1214 (`vercel/deepseek/deepseek-v4.1-flash-1214`) (#621). A lane's class picks its senior's
 model as `script/senior_model`'s docstring says, including the four-condition security test: every
 senior lane that is not security work, whatever its kind, runs on DeepSeek V4.1 Flash 1214 under
 opencode (`standard`), and a security lane's senior runs on Claude Opus under Claude Code (`opus`).
-A senior lane is still bracketed (#42): the senior writes the specification on 1214, the junior
-carries it out on 1017, and a fresh senior judges the result on 1214; a Flash lane's plan and final
-reviews and the Sonnet takeover are in `agents/senior-engineer.md` step 5 and "The bracket".
-`script/lane_tokens` measures the cost; opencode is billed per token through Vercel AI Gateway, and
-the Claude scales cost too much. #42 first routed the senior roles to Claude Opus 5.5 and the junior
-roles to DeepSeek V4.1 Flash 1017. The Claude Code definitions in `agents/` keep their own models.
+A senior lane is still bracketed (#42): the senior writes the specification, the junior carries it
+out, and a fresh senior judges the result; a Flash lane's plan and final reviews and the Sonnet
+takeover are in `agents/senior-engineer.md` step 5 and "The bracket". `script/lane_tokens` measures
+the cost; opencode is billed per token through Vercel AI Gateway, and the Claude scales cost too
+much. #42 first routed the senior roles to Claude Opus 5.5 and the junior roles to Flash 1017. The
+Claude Code definitions in `agents/` keep their own models.
 The launcher writes each route into `opencode/agents/<role>.md`, and `script/opencode_junior check`
 fails when a role has no route, when a routed model has no `TRAILERS` row, or when
 `opencode/opencode.json` does not pin it to one host. A role or model outside the table is refused,
@@ -324,7 +320,7 @@ junior-engineer = "gateway/deepseek-v4.1-flash"
 [models.trailers."gateway/deepseek-v4.1-flash"]
 name = "DeepSeek V4.1 Flash"
 address = "noreply@deepseek.com"
-snapshot = "<the snapshot that the gateway serves, such as 1017, or none>"
+snapshot = "<the snapshot that the gateway serves, such as 1214, or none>"
 ```
 
 Every other setting follows the checkout. Never copy the shipped file: a copy keeps old `[trust]`
@@ -916,7 +912,7 @@ The BUGS paragraph in `script/sandbox` lists what the boundary does not do.
 A senior lane is split in time, so that no senior agent supervises a long implementation loop (#42).
 The specifying senior writes the specification and has it plan-reviewed. It then mints the junior's
 identity (`script/opencode_junior mint`), takes the lane for the junior's owner string, starts a
-DeepSeek V4.1 Flash 1017 junior detached (`start --detach`) and ends. A senior that the launcher
+DeepSeek V4.1 Flash 1214 junior detached (`start --detach`) and ends. A senior that the launcher
 itself started cannot start one, so it records the start with `script/opencode_junior hand-off`, and
 the session outside runs `script/opencode_junior junior-start <session>` (`skills/queue/SKILL.md`,
 "The junior hand-off"). The junior carries out the whole specification, gates and pushes included,
@@ -930,8 +926,8 @@ runs the code review, and finishes the lane (`agents/senior-engineer.md`, "Retur
 The three phases run on the model in "Model routing" above, and `agents/senior-engineer.md` ("The
 bracket") states the same table. `script/opencode_junior check` reads that table and fails when it
 and `ROUTES` disagree, so the definition and the routing table cannot drift apart. The senior
-specifies and a fresh senior judges on DeepSeek V4.1 Flash 1214, and the junior carries the work
-out on DeepSeek V4.1 Flash 1017.
+specifies, the junior carries the work out and a fresh senior judges, all three on DeepSeek V4.1
+Flash 1214.
 
 A Flash lane's plan and final reviews, its review waits and the send-back and Sonnet takeover are
 in `agents/senior-engineer.md` step 5 and "Return"; the `review` route is in
@@ -962,7 +958,7 @@ Some work stays on Claude:
   or a pass on that host, starts one `watch` run for each line, which holds a launcher slot until it
   ends
   (`skills/queue/SKILL.md`, "The watch run"). Either way its mechanical actions go to DeepSeek
-  V4.1 Flash 1017 juniors through `script/opencode_junior`.
+  V4.1 Flash 1214 juniors through `script/opencode_junior`.
 - The Claude Sonnet senior of a lane whose plan was sent back twice. It runs under Claude Code,
   and `script/opencode_junior` starts it from `STOP sonnet-fallback` when the pull request proves it
   due (`skills/queue/SKILL.md`, "The Sonnet senior"); a security lane is always refused.
@@ -984,7 +980,7 @@ the private `partsfoundry/org-policy` checkout. It reads that repository's polic
 inventory through the read-only steward app, and reports drift or proposed changes. This role is
 not a lane and does not review or merge code.
 
-Research gathering is off Claude: `research-gatherer` runs on DeepSeek V4.1 Flash 1017, and a
+Research gathering is off Claude: `research-gatherer` runs on DeepSeek V4.1 Flash 1214, and a
 senior or the technical writer hands it a question and the sources to read with
 `script/opencode_junior start ... --agent
 research-gatherer` (#54). The agent holds no `edit` and no `shell`, so it writes nothing, commits
@@ -1014,7 +1010,7 @@ makes. The bare `opencode` command opens the full interface and takes no `--agen
 names the default agent; the launcher drops the variable from every run it starts. `--standalone`
 gives the session a private server, so it does not depend on the environment a background service
 started with. The definition is written by hand, outside `ROLES` and `ROUTES`, so
-`script/opencode_junior check` does not read it. The definition names DeepSeek V4.1 Flash 1017, the
+`script/opencode_junior check` does not read it. The definition names DeepSeek V4.1 Flash 1214, the
 maintainer's choice for this session.
 
 ### Pausing and stopping the fleet
@@ -1245,6 +1241,13 @@ author, so a lane whose body becomes its merge message is still counted.
 
 The cost is one GraphQL query per 25 pull requests, about 11 points each, and one search per day of
 the range.
+
+## Pull request bodies
+
+`script/pull_request_body` reads and writes a pull request's body, and refuses a write when the
+body changed since the read, so an edit from an old copy does not erase an owner line or another
+session's text. GitHub has no conditional write of a body, so a window of about a second is left
+(BUGS in the script).
 
 ## Merge records
 
@@ -1661,14 +1664,15 @@ owner, and the labelled items whose reason the owner audits.
 ## Landed holds
 
 `agents/repo-owner/scripts/holds.py hold <owner>/<repo> <N> --for <ref>` puts `blocked` on an issue
-and records in a comment what it waits for. `holds.py release <owner>/<repo>` takes `blocked` off
-again when that record explains the whole hold and every blocker is a merged pull request. It takes
-off no other label, and it leaves a hold with any sign of a second reason alone. Only the maintainer
-runs `release`, by hand, until its first live run has been read (nifeos/agent_workflow#574).
+and records in a comment what it waits for. On an issue that `blocked` holds already and whose
+blockers have all landed, `hold` records the new wait and leaves the label on.
+`holds.py release <owner>/<repo>` takes `blocked` off again when that record explains the whole hold
+and every blocker is a merged pull request. It takes off no other label, and it leaves a hold with
+any sign of a second reason alone.
 
 `holds.py landed <owner>/<repo>` lists the open issues labelled `blocked` whose blockers have all
 landed and that nothing else it reads holds, for the repository's owner to decide. It changes
-nothing on GitHub. `release` and `landed` read only the comments of trusted authors, so an
+nothing on GitHub. All three read only the comments of trusted authors, so an
 outsider's comment neither lists an issue, nor releases one, nor takes one off the list.
 
 ## Dependency reviews

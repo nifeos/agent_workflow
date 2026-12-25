@@ -65,7 +65,7 @@ reviews".
 Marking a pull request ready asks for it to be armed. The sweep arms one that is ready, CLEAN, not
 held and not armed, whoever its owner line names, and changes no owner line: `script/stale_lanes`
 prints it with the route `arm`, and its header gives the exact test. It never prints one whose author
-is not trusted, one from a fork, or one that waits for a review nobody has answered. Six kinds are
+is not trusted, one from a fork, or one that waits for a review nobody has answered. Seven kinds are
 not armed by this rule:
 
 - a pull request Dependabot opened routes by "Dependency reviews";
@@ -74,6 +74,10 @@ not armed by this rule:
   "Routing";
 - one with an unresolved review thread, which the script does not read, takes the threads-open row in
   "Routing";
+- one recorded `parked: sweep (main red)`, or that the merge queue removed for the failure that an
+  open `main-red` issue names, while such an issue by a trusted author (by the test in "Seating
+  owners") stands in its repository, takes the `main-red` row in "Routing" (`agents/shepherd.md`,
+  "Stalled lanes", says how to read the removal);
 - one whose review wait was answered by anything but a final review that is clean on the current head
   (`agents/senior-engineer.md`, "Ready and arm") goes to a senior. The shepherd reads the review first
   (`agents/shepherd.md`, "Stalled lanes");
@@ -120,6 +124,11 @@ different variable, so each reaches the string its own way:
 
 Rules:
 
+- **Edit** a pull request's body only with `script/pull_request_body`, from a checkout of
+  nifeos/agent_workflow, whichever role you have. `read <owner>/<repo>#<N> <file>` gets the body,
+  and `write <owner>/<repo>#<N> <file>` sends your edit of that file. `write` refuses (exit 3) when
+  the body changed since the read: read it again into another file and make your edit there. Never
+  send a body from an older draft. `owner` changes the owner line alone.
 - **Check** before any edit in a worktree: read the line
   (`gh pr view <N> --json body --jq .body | head -1`). Take the lane only when it names `none`,
   names you, or the line is missing its owner part (an older claim). A line that names you by a
@@ -127,20 +136,21 @@ Rules:
   agent by a handle is refused as missing its UUID; its owner takes it again with the UUID, and
   anyone else stops and reports it. Any other owner is live until the maintainer or the shepherd
   releases it: stop and report the line.
-- **Take** the lane: rewrite the line with your owner and the time (`gh pr edit <N> --body-file
-  <file>`, the rest of the body unchanged), then record it in the worktree, where git hooks can
-  read it: `git config extensions.worktreeConfig true` and
-  `git config --worktree lane.owner <owner>`.
-- **Hand off**: a lane that ends sets `none` with the time. The shepherd releases a lane the same
-  way on a `new-lane` or `release` route (`agents/shepherd.md`, "Stalled lanes"), and the maintainer
-  one whose owner it knows has ended; the next agent takes it. Nobody writes another agent's id onto
-  the line, except that a bracketed lane's specifying senior writes the owner string that
-  `script/opencode_junior mint` printed for the junior it is about to start
-  (`agents/senior-engineer.md`, step 6). In a bracketed lane, whoever runs the junior waiter
-  releases the junior's owner when the junior ends and `script/orchestrator take` lets it go on
-  ("The junior waiter"), or a pass, for an end that nobody took in ten minutes. A pull request
-  parked for the architect or the bench has its owner set to `none`, with the time, when it is
-  parked.
+- **Take** the lane: rewrite the line with your owner and the time (`script/pull_request_body owner
+  <owner>/<repo>#<N> --from <the owner you read, or none when the line has no owner part> --to <your
+  owner>`, which leaves the rest of the body unchanged and refuses (exit 3) when another agent has
+  written the line since: check it again), then record it in the worktree, where git hooks can read
+  it: `git config extensions.worktreeConfig true` and `git config --worktree lane.owner <owner>`.
+- **Hand off**: a lane that ends sets `none` with the time (`script/pull_request_body owner ...
+  --from <the present owner> --to none`). The shepherd releases a lane the same way on a `new-lane`
+  or `release` route (`agents/shepherd.md`, "Stalled lanes"), and the maintainer one whose owner it
+  knows has ended; the next agent takes it. Nobody writes another agent's id onto the line, except
+  that a bracketed lane's specifying senior writes the owner string that `script/opencode_junior
+  mint` printed for the junior it is about to start (`agents/senior-engineer.md`, step 6). In a
+  bracketed lane, whoever runs the junior waiter releases the junior's owner when the junior ends
+  and `script/orchestrator take` lets it go on ("The junior waiter"), or a pass, for an end that
+  nobody took in ten minutes. A pull request parked for the architect or the bench has its owner set
+  to `none`, with the time, when it is parked.
 - **A remote owner goes stale.** An owner on another host cannot be asked whether it still runs, so
   its pull request answers for it. It is stale when its `since` time and the newest push, body edit,
   and comment or review by a trusted author ("Routing") are all more than two hours old.
@@ -534,6 +544,7 @@ threads-open row instead of arming it. List the threads with the first query in
 |---|---|
 | `check-failed`, and the log shows a flake or an infrastructure failure (a lost runner, a network timeout, a rate limit, or an `actions/checkout` that could not reach github.com) | re-run the failed jobs once (`gh run rerun <run> --failed`); a second failure on the same check routes as a real one, unless its log still shows the infrastructure signature. A job that failed in checkout did not read the change, so its name is not evidence about it |
 | `behind`, `dirty`, `check-failed`, `queue-unmergeable`, `ejected` or `threads-open`, on a pull request Dependabot opened | `behind` or `dirty`: first run `script/dependency_verdict stall` ("Dependency reviews"); when it prints `clear` and `script/dependency_verdict read` does not print `flagged` or `needs-lane`, comment `@dependabot rebase` on it, and its new head waits for a new review. When `read` prints `flagged`, act on that row, and comment `@dependabot rebase` only once its ruling accepts the head. `check-failed`: run `script/dependency_verdict stall` and then `read`, as "Dependency reviews" says. On `needs-lane`, `flagged` or `none`, act on that row. On `nothing-flagged`, do not arm it: when the log shows that code in this repository fails to compile or fails a test because of the new version, act on the `needs-lane` row; for any other cause, report it to the maintainer. Any other event: report it to the maintainer. Never push to it, and never brief an agent to push to it or arm it |
+| `check-failed`, `queue-unmergeable` or `ejected`, and an open `main-red` issue by a trusted author (by the test in "Seating owners") in that repository names the failure in the log: the same check and, where the issue names a section or a test, the same one; or a sweep reads an open pull request recorded `parked: sweep (main red)` that has one of these events, or that `script/stale_lanes` prints with the route `arm` | the exceptions first: a pull request that closes such an issue or whose body says `Part of` it, and one whose log shows another failure too, take their own rows below. While any open `main-red` issue by a trusted author stands in that repository, start nothing, arm nothing, and record `parked: sweep (main red)`. At the first sweep that finds none open, act as follows, and clear the record only once the junior has started or the pull request is armed; when a start is refused, keep the record for the next sweep. When the head already contains the fix, or the pull request is a draft, clear the record at once and route it by its own row. For `check-failed`, start a `junior-engineer` to merge main in, and arm the pull request when its checks are green; for `queue-unmergeable` or `ejected` with green checks on the head, arm it again by the table above; when GitHub reports a conflict, use the `dirty` row. A failure after that takes its own row |
 | `unarmed` or `auto-merge-off`, and the pull request is ready and green, and Dependabot did not open it | report one from a fork to the maintainer; otherwise arm it, by the table above; with an unresolved review thread, take the threads-open row instead |
 | `unarmed` or `auto-merge-off` on a pull request Dependabot opened (`dependabot[bot]`) | "Dependency reviews" below |
 | `behind` or `dirty` with a mechanical cause (main to merge in, a CHANGELOG conflict, a pin bump) | a `junior-engineer`, with a short specification in its brief |
@@ -702,12 +713,12 @@ it holds); `parked: sweep` (nothing runs on it: the next sweep reads it and rout
 may follow in parentheses as `parked: sweep (<reason>)`, for example `parked: sweep (no watch
 run)`, `parked: sweep (no launcher slot)`, `parked: sweep (per_owner cap)`, `parked: sweep (watch
 queued)`, `parked: sweep (start refused)`, `parked: sweep (watcher timeout)`, `parked: sweep
-(dependabot command)` or `parked: sweep (behind)`); `parked: architect <link>` (a decision waiting
-on its ruling); `parked: bench <issue>` (a `needs-bench` item); `none (unclaimed)` (no owner line,
-one that names `none`, or a pull request that is not accepted). A `parked: sweep` row keeps its
-owner line; only a pull request parked for the architect or the bench has its owner released
-("The owner line"). A running junior waiter is not recorded in local state; its pull request
-renders `lane <session>` from the owner line the senior wrote.
+(dependabot command)`, `parked: sweep (main red)` or `parked: sweep (behind)`); `parked: architect
+<link>` (a decision waiting on its ruling); `parked: bench <issue>` (a `needs-bench` item); `none
+(unclaimed)` (no owner line, one that names `none`, or a pull request that is not accepted). A
+`parked: sweep` row keeps its owner line; only a pull request parked for the architect or the bench
+has its owner released ("The owner line"). A running junior waiter is not recorded in local state;
+its pull request renders `lane <session>` from the owner line the senior wrote.
 
 The renderer derives `queue` and `lane <agent id>`, and the owner column, from GitHub on every
 render. The shepherd and its launcher record the two movers GitHub does not record in the local
@@ -1070,12 +1081,15 @@ when it seats.
 A red main lifts a repository's rest. Whoever or whatever files the issue for a red main, a failure
 that every pull request there meets, sets the label `main-red` on it; a repository that has no such
 label gets it with `gh label create main-red -R <owner>/<repo>`. The label counts only on an issue
-by a trusted author. Set it when you file the issue: a pass counts seats from when the issue was
-opened, so on an issue older than two ended seats it lifts nothing. File a new issue then. When such
-an issue is due (`script/orchestrator_pass.py`, "THE SEATS"), the next pass seats that repository's
-owner before any other, whatever rest or `nothing-new` stands; `seat_skip`, a hold, `seats_max`, the
-slots, the daily limit and the cap on unfinished pull requests still apply. That seat's brief has
-these lines after the usual ones, with the issue for `<owner>/<repo>#<N>`:
+by a trusted author, which here means that `agents/repo-owner/scripts/trust.py check
+<owner>/<repo>#<N>` prints `trusted author`; a bot in `[trust] bots`
+(`agents/repo-owner/config.toml`), such as `nife-smelter[bot]`, counts. Set it when you file the
+issue: a pass counts seats from when the issue was opened, so on an issue older than two ended seats
+it lifts nothing. File a new issue then. When such an issue is due (`script/orchestrator_pass.py`,
+"THE SEATS"), the next pass seats that repository's owner before any other, whatever rest or
+`nothing-new` stands; `seat_skip`, a hold, `seats_max`, the slots, the daily limit and the cap on
+unfinished pull requests still apply. That seat's brief has these lines after the usual ones, with
+the issue for `<owner>/<repo>#<N>`:
 
 ```
 The one exception is <owner>/<repo>#<N>, which says that main is red: triage it and start its
