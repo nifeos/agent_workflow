@@ -8621,6 +8621,39 @@ def selftest(junior, module):
                 expect('provider an end done before two holds in a row stays done',
                        (len(seniors(r)), recorded()), (0, ('done', 0)))
 
+            with scratch():
+                state = ended(minutes=2 * day + 30)
+                put_hold(minutes=2 * day, until=ago(minutes=5), ended_by='answer')
+                remember(returns={sid('j'): record(state, minutes=2 * day + 20)})
+                r = passed(returning(), Pulls(state))
+                expect('provider a release under way before a hold of 2 days is not given up',
+                       (len(seniors(r)), recorded()), (1, ('started', 0)))
+
+            with scratch(answered=False):
+                put_hold(minutes=30, until=ago(minutes=5), ended_by='answer')
+                parts = passed().parts
+                expect('provider a hold that an answer ended counts as an answered run',
+                       ('credit answers' in parts, 'credit unproven' in parts), (True, False))
+
+            with scratch():
+                put_hold(host='deepinfra')
+                before = contents(hold_file())
+                passed(dry=True)
+                expect('provider a dry run leaves the record of another host',
+                       contents(hold_file()) == before, True)
+
+            def paused_probe(_argv):
+                state_with(gate={'state': 'paused', 'since': ago(minutes=1)})
+                return 1, '', '', False
+
+            with scratch():
+                put_hold(minutes=61)
+                hand_off(a)
+                commands = Commands({('probe',): paused_probe})
+                r = passed(commands)
+                expect('provider a pause made while the probe runs ends the pass',
+                       (commands.made(), r.parts[-1]), ([('probe',)], 'paused'))
+
             # -- take --
 
             def taking(session=None, **options):

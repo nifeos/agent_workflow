@@ -790,8 +790,8 @@ It also runs the hold over `fake_opencode`, a store that the case writes and a s
 `claude`: the four words, each command refused with nothing taken, the probe, the run that is ended
 while it waits and the ones that are not, another host, a gateway role and a recovered run.
 
-Exit 0 on success, 2 when `wait` times out, `continue` cannot find the session under the worktree
-or the fleet is paused, and 1 on bad usage or any failure.
+Exit 0 on success, 2 when `wait` times out, `continue` cannot find the session under the worktree,
+the fleet is paused or the provider is held, and 1 on bad usage or any failure.
 
 Name: provisional, minted 2026-12-13 (UTC) in nifeos/agent_workflow#37.
 
@@ -1880,8 +1880,8 @@ def provider_line(orchestrator, host):
 
 def settle_hold(host, code, events, session, began):
     """Note or end the hold on `host` by how the run of `session` that began at `began`, in epoch
-    milliseconds, ended: code 0 ends a hold that began before it, and else the last error decides.
-    A record that cannot be written costs no result."""
+    milliseconds, ended: code 0 ends a hold that began before it, and else the last error decides,
+    unless the provider answered after it. A record that cannot be written costs no result."""
     hold = load_provider_hold()
     orchestrator = load_orchestrator()
     path = hold.path(orchestrator.default_state_path())
@@ -1892,8 +1892,11 @@ def settle_hold(host, code, events, session, began):
             if record is not None and began > hold.parse_time(record['since']).timestamp() * 1000:
                 hold.end(path, 'answer', host, now)
             return
-        errors = [event.get('error') for event in events if event.get('type') == 'error']
-        error = errors[-1] if errors else None
+        errors = [at for at, event in enumerate(events) if event.get('type') == 'error']
+        if not errors or any(event.get('type') in ('step_finish', 'text', 'tool_use')
+                             for event in events[errors[-1] + 1:]):
+            return
+        error = events[errors[-1]].get('error')
         if not isinstance(error, dict):
             return
         word = hold.refusal(error.get('type'), error.get('message'))
@@ -8388,6 +8391,11 @@ def selftest_provider(expect):
             r, _ran = run(*started('--detach', '--pull-request', 'o/r#1'))
             detached = session_of_text(r.stdout)
             run('wait', detached, '--timeout', '60')
+
+            def state_host():
+                return (read_state(session_path(detached, '.json')) or {}).get('host')
+
+            expect('provider a detached start writes its host', state_host(), 'token-pass')
             set_policy(slots=1)
             state = orchestrator.load_state(state_file)
             state['rows'] = [{'session': 'ses_full', 'owner': 'alice', 'lane': 'lane-a',
@@ -8457,6 +8465,9 @@ def selftest_provider(expect):
             expect('provider another flash_host starts', (r.returncode, ran), (0, True))
             expect('provider an answer of another host ends no hold',
                    (record().get('host'), record().get('ended_by')), ('token-pass', None))
+            run('continue', tmp, detached, brief, '--detach')
+            run('wait', detached, '--timeout', '60')
+            expect('provider a detached continue writes its host', state_host(), 'deepinfra')
             set_policy()
 
             r, _ran = run('probe', OPENCODE_JUNIOR_LAUNCHED='1')
@@ -8479,6 +8490,14 @@ def selftest_provider(expect):
             r, _ran = run('status')
             expect('provider status with no hold',
                    'provider token-pass no hold' in r.stdout.split('\n'), True)
+            for label, more in (('attached', ()), ('detached', ('--detach',))):
+                clear()
+                run('continue', tmp, detached, brief, *more, error=month)
+                if more:
+                    run('wait', detached, '--timeout', '60')
+                expect(f'provider a refused {label} continue holds the host',
+                       (record().get('word'), record().get('session') == detached),
+                       ('month-used', True))
             clear()
             r, _ran = run('probe', error='provider.transport reset')
             expect('provider a probe with neither an answer nor a refusal',
@@ -8526,7 +8545,8 @@ def selftest_provider(expect):
                 millis = time.time() * 1000
                 data = {'model': {'providerID': provider, 'id': 'deepseek'}}
                 if retry:
-                    data['retry'] = {'attempt': 2, 'at': int(millis + at), 'error': {
+                    when = at if at > 10**30 else int(millis + at)
+                    data['retry'] = {'attempt': 2, 'at': when, 'error': {
                         'type': 'provider.rate-limit', 'message': message, 'status': 429}}
                 return json.dumps(data)
 
@@ -8593,6 +8613,8 @@ def selftest_provider(expect):
                     ('no retry', lambda s: [(s, None, 60000, row(retry=False))], True),
                     ('a child on a gateway of the host',
                      lambda s: [('ses_gate', s, 60000, row(provider='gateway'))], True),
+                    ('a retry time too large to compare',
+                     lambda s: [(s, None, 60000, row(at=10**400))], True),
                     ('no table', lambda s: [], False),
                     ('no store', None, True)):
                 code, out, word, free, _taken = waiting(rows, 1.5, tables=tables)
@@ -8631,6 +8653,45 @@ def selftest_provider(expect):
             code = junior_run()
             expect('provider a recovered run ends a hold from before it',
                    (code, record().get('ended_by')), (0, 'answer'))
+
+            held(ago=0)
+            settle_hold('token-pass', 0, [], 'ses_old', 0)
+            expect('provider a run that began before a hold does not end it',
+                   record().get('ended_by'), None)
+
+            auth = {'type': 'error',
+                    'error': {'type': 'provider.auth', 'message': 'Invalid API key'}}
+            answered = write('answered.jsonl', ''.join(json.dumps(event) + '\n' for event in (
+                auth, {'type': 'step_finish', 'part': {}},
+                {'type': 'text', 'part': {'text': 'cut'}})))
+            stand_in(FAKE_OPENCODE_EVENTS=answered)
+            clear()
+            code = junior_run()
+            expect('provider an error that was answered makes no hold', (code, record()), (1, {}))
+            for kind in ('step_finish', 'text', 'tool_use'):
+                clear()
+                settle_hold('token-pass', 1, [auth, {'type': kind}], 'ses_x', 0)
+                expect(f'provider an error followed by {kind} makes no hold', record(), {})
+
+            # ---- the probe asks the host of `flash_host`, whatever route its role has
+            stand_in(FAKE_OPENCODE_SAY='done', FAKE_OPENCODE_EXPORT='1')
+            commands = []
+
+            def noted(command, *more, **kwargs):
+                commands.append(command)
+                return real['run_child'](command, *more, **kwargs)
+
+            routed = ROUTES[PROBE_ROLE]
+            TRAILERS['gateway/probe-1214'] = {'name': 'Test', 'address': 'noreply@example.com'}
+            ROUTES[PROBE_ROLE] = 'gateway/probe-1214'
+            globals()['run_child'] = noted
+            try:
+                inside(lambda: run_probe(parse(['probe'])[1]))
+            finally:
+                ROUTES[PROBE_ROLE] = routed
+                globals()['run_child'] = real['run_child']
+            expect('provider the probe names FLASH when its role has another route',
+                   [FLASH in command for command in commands], [True])
 
             # ---- a role on the host's gateway
             gateway = 'gateway/test-1214'

@@ -6,10 +6,10 @@ it is not a command, and it loads nothing.
 WHAT IT DOES. A refusal of the provider that will not pass by itself in minutes puts a hold on the
 host that `flash_host` names. While it stands, nothing new starts or continues on that host: the
 launcher refuses with one line that says since when and why, before anything is taken from a queue.
-A run that waits on the five-hour limit of the Token Pass is ended within a minute and counts as
-such a refusal. A pass reports a hold once, and both `status` commands show it for as long as it
-stands. Once an hour a pass asks the provider with one very small run. An answer ends the hold, and
-so does another value of `flash_host`.
+A run that waits on the five-hour limit of the Token Pass is ended within a minute, unless its next
+try is less than ten minutes away, and counts as such a refusal. A pass reports a hold once, and
+both `status` commands show it for as long as it stands. Once an hour a pass asks the provider with
+one very small run. An answer ends the hold, and so does another value of `flash_host`.
 
 TOLD APART BY MESSAGE, NOT BY CODE. Four words: `month-used` (`provider.auth` whose message begins
 `Your Vercel Token Pass credits are used up`), `no-credit` (`provider.quota`), `window-used`
@@ -207,8 +207,12 @@ def waiting_row(data, now):
     if not isinstance(retry, dict):
         return None
     at, error = retry.get('at'), retry.get('error')
-    if (not isinstance(at, (int, float)) or isinstance(at, bool)
-            or at - now < WAIT_MINUTES * 60 * 1000 or not isinstance(error, dict)):
+    if not isinstance(at, (int, float)) or isinstance(at, bool) or not isinstance(error, dict):
+        return None
+    try:
+        if at - now < WAIT_MINUTES * 60 * 1000:
+            return None
+    except OverflowError:  # an integer too large to compare with a float
         return None
     kind, message = error.get('type'), error.get('message')
     return (kind, message) if refusal(kind, message) == 'window-used' else None

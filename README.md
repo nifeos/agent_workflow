@@ -209,9 +209,10 @@ A refusal that will not pass by itself in minutes puts a hold on the host that `
 While it stands, nothing new starts or continues there: `start`, `continue` and `junior-start` of a
 `vercel/` model, and `drain` whole, exit 2 with a line that begins `no start on <host>:`, and
 nothing is taken from a queue. Queued starts, hand-offs, branches and sessions stay where they are.
-A run that waits at the Token Pass's five-hour limit is ended within a minute and counts as such a
-refusal. A run on a gateway of the host neither makes nor meets a hold. The hold is one file,
-`provider.json`, beside the orchestrator's state file (`script/provider_hold.py`).
+A run that waits at the Token Pass's five-hour limit is ended within a minute, unless its next try
+is less than ten minutes away, and counts as such a refusal. A run on a gateway of the host neither
+makes nor meets a hold. The hold is one file, `provider.json`, beside the orchestrator's state file
+(`script/provider_hold.py`).
 
 | the hold says | the provider | what a person does |
 |---|---|---|
