@@ -65,6 +65,11 @@
     "owner": "repo-owner",
     "description": "Create labels and check the copy of the shared label palette."
   },
+  "label_repair": {
+    "script": "agents/repo-owner/scripts/label_repair.py",
+    "owner": "repo-owner",
+    "description": "Repair the labels of the owner's repository with the shared labels-only repair."
+  },
   "intake_sessions": {
     "script": "agents/intake/scripts/intake_sessions.py",
     "owner": "intake",

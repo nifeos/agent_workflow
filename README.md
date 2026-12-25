@@ -31,8 +31,10 @@ skill links to them and never restates them.
 that an agent sets `model`, and that no Markdown file holds a contraction or an em dash. It also
 refuses a label color literal outside its listed exceptions and a label creation by hand in every
 text file under `agents/`, `opencode/`, `script/`, `skills/` and `.github/` and in `README.md`:
-only `agents/repo-owner/scripts/palette.py` may create a label, and every script takes its color
-from the checked copy `agents/repo-owner/label_palette.json`. `script/lint` runs
+only `agents/repo-owner/scripts/palette.py` may hold a call that creates a label
+(`label_repair.py` beside it runs the shared repair of partsfoundry/crate-workflows), and every
+script takes its color from the checked copy `agents/repo-owner/label_palette.json`.
+`script/lint` runs
 `agents/repo-owner/scripts/palette.py check-copy`, which clones partsfoundry/crate-workflows, so a
 full lint reads GitHub once; when the palette cannot be read, lint fails and says that the palette
 could not be read. CI runs it on every pull request, and a pull request merges only when it passes.
@@ -1281,6 +1283,11 @@ add them only once every checkout on the host that starts runs has them, and tak
 one goes back behind them. `script/orchestrator pass --dry-run` shows what they do. The three names
 are provisional.
 
+A pass also reads one line of `directions.md` beside the policy file, `Issues first:
+<owner>/<repo>#<N> ...`, and seats those repositories, after `seat_first`, with those issues first. A
+file or line that it cannot use is ignored whole, and the line of the pass has
+`directions-ignored (<why>)`. `script/orchestrator_directions.py` states the form and the refusals.
+
 ### The timer
 
 `script/orchestrator timer on` makes this host run a pass every 5 minutes, and `script/orchestrator
@@ -1448,11 +1455,12 @@ and exits 1 when it lists any. It also lists a pull request whose owner is on an
 shown no activity for two hours, and one that is ready, CLEAN, not held and not armed. It also lists
 a pull request with owner `none` that waits for its next senior: one whose review wait is answered
 by a review that nobody has taken up, and one that `STOP sonnet-fallback` hands to a Claude Sonnet
-senior. Only a pull request by a trusted author is listed, and only a trusted author's `WAITING`
-line counts. The shepherd's hourly sweep runs it (`skills/queue/SKILL.md`), and acts on each line's
-route (`agents/shepherd.md`, "Stalled lanes"); only a `new-lane` or `release` route releases an
-owner line. Private repositories are left out. `--repository <owner>/<repo>` reads that repository
-only.
+senior. One with a comment or review of a trusted author that another account edited is listed for
+the maintainer, unless it already waits for the architect. Only a pull request by a trusted author
+is listed, and only a trusted author's `WAITING` line counts. The shepherd's hourly sweep runs it
+(`skills/queue/SKILL.md`), and acts on each line's route (`agents/shepherd.md`, "Stalled lanes");
+only a `new-lane` or `release` route releases an owner line. Private repositories are left out.
+`--repository <owner>/<repo>` reads that repository only.
 
 The route comes from the state of the owner, and of each owner string its `WAITING` reason names,
 as `script/owner_state show` gives it on this machine ("Owner state"): `leave` while one of them

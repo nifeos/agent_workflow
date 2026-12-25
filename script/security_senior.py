@@ -21,9 +21,9 @@ line that says why no senior starts, or None. The first rule that holds decides:
    `its class is not stated by one line that begins Security: yes`;
 4. rules 6 and 7 of `script/sonnet_fallback.py`: it carries `needs-architect` or `needs-bench`, or
    the first line of its body names an owner other than `none`;
-5. rules 9 and 10 of it: an `Ask:` waits for its ruling, or a wait is not answered. A security lane
-   carries no STOP line to read from, so every event counts, and the body counts too, as in
-   `script/stale_lanes`.
+5. rules 9, 10 and 11 of it: another account edited a comment, an `Ask:` waits for its ruling, or a
+   wait is not answered. A security lane carries no STOP line to read from, so every event counts,
+   and the body counts too, as in `script/stale_lanes`.
 
 THE CLASS, IN EACH DIRECTION. The two questions fail in opposite directions.
 

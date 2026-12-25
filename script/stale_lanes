@@ -18,8 +18,11 @@ A pull request, draft or ready, is stalled when all five hold:
    and either no trusted review is newer than the STOP or the newest review is unread. The other
    carries no such line, has an answered review wait and an unread newest review, and no
    `needs-bench`. A review is unread when it is newer than the body's last edit (`lastEditedAt`,
-   else `createdAt`) and at least N minutes old. Any other pull request with owner `none` and any
-   other waiting reason, an answered review wait, or no waiting reason stays skipped;
+   else `createdAt`) and at least N minutes old. One with owner `none` and a comment that another
+   account edited (below) is listed too, whatever its other labels are, unless it carries
+   `needs-architect`: a person has to look at the comment before anyone reads the lane again. Any
+   other pull request with owner `none` and any other waiting reason, an answered review wait, or
+   no waiting reason stays skipped;
 3. neither its head commit nor its body has changed for N minutes (default 20): the newer of the
    head commit's `committedDate` and the body's `lastEditedAt` (its `createdAt` when never edited)
    is at least N minutes old;
@@ -60,10 +63,12 @@ the last 100 comments and the last 100 reviews, read together in time order, tha
 whose author is trusted, else in its body; with neither, the ` waiting <reason>` part is left out.
 A `WAITING ` line in a comment or a review counts only when its author is a member of a trusted
 organization or a bot in `[trust] wait_bots` (`wait_author_trusted`); any other author's is
-ignored, since the line decides which agent the sweep starts. A review with an empty body or no
-`submittedAt` (a pending review) is not read. An answered review wait keeps its reason, and
-`answered` prints before ` waiting` from that boolean, never from the reason's wording: a reason's
-own text is printed only after ` waiting`, so it cannot forge the marker.
+ignored, since the line decides which agent the sweep starts. When another account edited a comment
+or a review of an author that counts, its words are not that author's, and no comment is read: the
+reason is `a comment was edited by another account`, unless that account is a member. A review with
+an empty body or no `submittedAt` (a pending review) is not read. An answered review wait keeps its
+reason, and `answered` prints before ` waiting` from that boolean, never from the reason's wording:
+a reason's own text is printed only after ` waiting`, so it cannot forge the marker.
 
 A line states a WAITING reason when, outside a fenced code block, it starts with `WAITING ` once its
 leading spaces and any leading `>`, `-` and `*` characters (and the spaces between them) are
@@ -95,13 +100,17 @@ matches gives the route and the cause printed in parentheses:
 10. the owner is `idle`, not `here`: `maintainer`, `owner idle in another session`;
 11. otherwise, the owner is `unknown`: `maintainer`, `owner unknown`.
 
-Six routes come before or between the numbered rules:
+Seven routes come before or between the numbered rules:
 
 - before rule 1, a pull request that is ready to arm is `arm`, `ready clean unarmed`, whoever owns
   it, unless its owner is remote and stale;
 - between rules 1 and 2, one whose owner is remote and stale is `release`, `owner remote idle`,
-  ready to arm or not: the shepherd releases the owner and arms it in the same turn;
-- between rules 4 and 5, `junior-start` (the next paragraph), and after it, one whose owner is
+  ready to arm or not: the shepherd releases the owner and arms it in the same turn, unless another
+  account edited a comment;
+- between rules 4 and 5, first, one with such an edited comment is `maintainer`, `a comment was
+  edited by another account`, unless its owner is remote and not stale; it is never `arm`. A member
+  deletes the comment, or edits it to vouch for its text;
+- then `junior-start` (the next paragraph), and after it, one whose owner is
   remote and not stale is `leave`, `owner remote live`;
 - directly before rule 5, one whose owner is `none` and that waits for a Sonnet senior (item 2
   above) is `sonnet`, `second plan send-back`; it prints no reason and no `answered`;
@@ -111,8 +120,8 @@ Six routes come before or between the numbered rules:
 Between rules 4 and 5, a pull request whose owner is the junior of a hand-off that waits on this
 machine for that same pull request is `junior-start`, `hand-off <session> waits`: a session outside
 every launched one runs `script/opencode_junior junior-start <session>`. The record that
-`script/opencode_junior hand-off` keeps on this machine decides, with the owner line; no comment
-makes this route or takes it away.
+`script/opencode_junior hand-off` keeps on this machine decides, with the owner line; no wait
+or stop in a comment makes this route or takes it away, and an edited comment does take it away.
 
 A top-level session is an owner whose agent part, or the handle `script/owner_state`'s
 `resolve_ledger` gives for its UUID, starts with `session-`. Within rules 1, 4 and 8 the first
@@ -148,7 +157,8 @@ review_wait, REVIEW_HEADERS, opens_review, timed_events, waiting_state and
 the `review` route word: provisional, minted 2026-12-19 (UTC) by lane/senior-routing (#176).
 load_beside, live_hand_offs and the `junior-start` route word: provisional, minted 2026-12-22 (UTC)
 by lane/178-junior-start (#178). load_review_trust, review_author_trusted and ReviewTrustUnread:
-provisional, minted 2026-12-22 (UTC) by lane/468-review-author (#468). trusted_authors and
+provisional, minted 2026-12-22 (UTC) by lane/468-review-author (#468). `edited_comment` and
+EDITED_COMMENT: provisional, minted 2026-12-25 (UTC) for #242. trusted_authors and
 wait_author_trusted: provisional, minted 2026-12-22 (UTC) by lane/waiting-author. The `release` and
 `arm` route words, REMOTE_MINUTES, HOLD_LABELS, OWNER_SINCE, OWNER_HOST, HOLD_LINE,
 parse_owner_since, last_activity, remote_owner_state, is_held, is_armable and live_host:
@@ -239,13 +249,14 @@ HOLD_LINE = re.compile(
     r'blocked[- ]by[*_]*:|blocked[- ](?:on|by)\b[\s:*_]*'
     r'(?:(?:pr|pull request|issue)\s+)?(?:\[[^\]]*\]\()?'
     r'(?:[\w.-]+/[\w.-]+#\d+|#\d+|https://github\.com/\S+/(?:pull|issues)/\d+))', re.IGNORECASE)
+EDITED_COMMENT = 'a comment was edited by another account'
 STATE_LINE = re.compile(r'^(\S+) (running|idle|ended|unknown)(?: ([0-9]+)m since (\S+))?( here)?$')
 SEARCH_QUERY = '''query($q:String!,$after:String){search(query:$q,type:ISSUE,first:50,after:$after){issueCount pageInfo{hasNextPage endCursor}
 nodes{... on PullRequest{number isDraft isCrossRepository createdAt lastEditedAt body author{__typename login} repository{nameWithOwner} headRefName
 mergeStateStatus autoMergeRequest{enabledAt} mergeQueueEntry{state}
 labels(first:20){nodes{name}}
-comments(last:100){nodes{body createdAt url author{__typename login}}}
-reviews(last:100){nodes{body submittedAt url author{__typename login}}}
+comments(last:100){nodes{body createdAt url author{__typename login} lastEditedAt editor{__typename login}}}
+reviews(last:100){nodes{body submittedAt url author{__typename login} lastEditedAt editor{__typename login}}}
 commits(last:1){nodes{commit{oid committedDate statusCheckRollup{contexts(first:1){checkRunCountsByState{state count} statusContextCountsByState{state count}}}}}}}}}}'''
 
 
@@ -387,6 +398,22 @@ def wait_author_trusted(author):
                                        triage.trust.wait_trust(trusted))
 
 
+def edited_comment(node):
+    """True when `node` holds a comment or a review by an author whose words count
+    (`wait_author_trusted` or `review_author_trusted`) that another account edited last
+    (`edited_by_another` in `agents/repo-owner/scripts/trust.py`)."""
+    for field in ('comments', 'reviews'):
+        for one in (node.get(field) or {}).get('nodes') or []:
+            author = one.get('author')
+            if one.get('lastEditedAt') is None or not (
+                    wait_author_trusted(author) or review_author_trusted(author)):
+                continue
+            triage, trusted = trusted_authors()
+            if triage.trust.edited_by_another(one, trusted):
+                return True
+    return False
+
+
 def timed_events(node):
     """Every comment and review of `node` as `(time, body, author)`, in time order.
 
@@ -487,7 +514,7 @@ def waits_for_sonnet(node, events, body_time, now, minutes):
     if node.get('isDraft') is not True or node.get('isCrossRepository') is not False:
         return (True, False)
     stale = types.SimpleNamespace(parse_owner=parse_owner, timed_events=timed_events,
-                                  waiting_state=waiting_state)
+                                  waiting_state=waiting_state, edited_comment=edited_comment)
     if fallback.stop_refusal(node, stale, wait_author_trusted, junior_state) is not None:
         return (True, False)
     review = newest_review_time(events)
@@ -552,6 +579,8 @@ def route(owner, owner_state, waited, running_minutes, reason=None, answered=Fal
         if wstate == 'running':
             return ('maintainer',
                     f'waits on {name} running {wminutes}m, past {running_minutes}m')
+    if reason == EDITED_COMMENT and not remote:
+        return ('maintainer', EDITED_COMMENT)
     if hand_off is not None:
         return ('junior-start', f'hand-off {hand_off} waits')
     if remote:
@@ -668,12 +697,14 @@ def assess(node, now, minutes, local_host=None):
     only for an unanswered `plan-review ` or `final-review ` wait, for an answered one whose newest
     review is unread (`review_unread`), and when it waits for a Sonnet senior (`waits_for_sonnet`),
     where `sonnet` is true, the reason None and `answered` False; the last two not with the
-    `needs-bench` label, and with the `needs-architect` label it is skipped. The reason comes from
-    the newest event by a trusted author that states a WAITING line, else the body (`timed_events`
-    and `waiting_state`); `waited` is `waited_owners`
-    of the uncut line the reason comes from. The reason is `cut_reason` of that line and never
-    carries an ` answered` suffix; `answered` is the boolean `waiting_state` returns, measured
-    against the body's time for a body wait.
+    `needs-bench` label, and with the `needs-architect` label it is skipped. When another account
+    edited a comment (`edited_comment`), no event is read: the reason is `EDITED_COMMENT`, `arm` and
+    `sonnet` are False, and an owner of `none` is accepted unless the pull request carries
+    `needs-architect`. Otherwise the reason comes from the newest event by a trusted author that
+    states a WAITING line, else the body (`timed_events` and `waiting_state`); `waited` is
+    `waited_owners` of the uncut line the reason comes from. The reason is `cut_reason` of that line
+    and never carries an ` answered` suffix; `answered` is the boolean `waiting_state` returns,
+    measured against the body's time for a body wait.
     """
     if not node.get('number'):
         return None
@@ -698,6 +729,12 @@ def assess(node, now, minutes, local_host=None):
         return None
     if not wait_author_trusted(node.get('author')):
         return None
+    labels = [label.get('name') for label in (node.get('labels') or {}).get('nodes') or []]
+    target = f"{node['repository']['nameWithOwner']}#{node['number']}"
+    if edited_comment(node):
+        if not (stale_remote or quiet) or (owner == 'none' and 'needs-architect' in labels):
+            return None
+        return target, owner, idle, EDITED_COMMENT, [], False, remote, stale_remote, False, False
     events = timed_events(node)
     body_time = node.get('lastEditedAt') or node['createdAt']
     line, answered = waiting_state(events, node.get('body') or '', body_time)
@@ -706,7 +743,6 @@ def assess(node, now, minutes, local_host=None):
     if not (stale_remote or arm):
         if not quiet:
             return None
-        labels = [label.get('name') for label in (node.get('labels') or {}).get('nodes') or []]
         if owner == 'none' and 'needs-architect' in labels:
             return None
         if owner == 'none':
@@ -721,7 +757,6 @@ def assess(node, now, minutes, local_host=None):
                 return None
     reason = cut_reason(line)
     waited = waited_owners(line, owner)
-    target = f"{node['repository']['nameWithOwner']}#{node['number']}"
     return target, owner, idle, reason, waited, answered, remote, stale_remote, arm, sonnet
 
 
@@ -1766,7 +1801,9 @@ def selftest():
     check(47, 'the member list is read once in a run', len(reads), 1)
 
     for text in ('comments(last:100)', 'reviews(last:100)', 'body author{__typename login}',
-                 'headRefName', 'body createdAt url', 'body submittedAt url'):
+                 'headRefName', 'body createdAt url author{__typename login} lastEditedAt editor{__typename login}',
+                 'body submittedAt url author{__typename login} lastEditedAt '
+                 'editor{__typename login}'):
         check(48, f'the query reads {text}', text in SEARCH_QUERY, True)
     check(48, 'a wait followed by 99 comments that hold none', assess(node(
         comments={'nodes': [asked] + [comment('Pushed.', later)] * 99}), now, 20),
@@ -1941,6 +1978,61 @@ def selftest():
             check(55, name, listed(none_node(
                 [wait_said, review_said], labels=labelled(name))), [])
 
+        # Words that another account wrote are nobody's: the older ones do not speak in their place.
+        def edited(entry, editor):
+            return {**entry, 'lastEditedAt': on('11:59'), 'editor': editor}
+
+        smelter = {'__typename': 'Bot', 'login': 'nife-smelter'}
+        edited_line = ['nifeos/nife#1 none idle 60m maintainer (a comment was edited by another '
+                       'account) waiting a comment was edited by another account']
+        for label, editor, want in (
+                ('an app', smelter, edited_line), ('a deleted account', None, edited_line),
+                ('its author', calef, answered_line)):
+            check(58, f'a wait that {label} edited',
+                  listed(none_node([edited(wait_said, editor), review_said])), want)
+            check(58, f'a review that {label} edited',
+                  listed(none_node([wait_said, edited(review_said, editor)])), want)
+        check(58, 'a review of the pull request that an app edited', listed(none_node(
+            [wait_said], [edited(review(reviewed, on('11:30')), smelter)])), edited_line)
+        check(58, 'a member edited the app\'s wait', listed(none_node(
+            [edited(comment('WAITING ' + plan, on('11:00'), agents_app), calef), review_said])),
+            answered_line)
+        check(58, 'an untrusted comment that an app edited', listed(none_node(
+            [wait_said, review_said, edited(comment('Hello.', on('11:40'), stranger), smelter)])),
+            answered_line)
+        check(58, 'needs-architect parks it first', listed(none_node(
+            [edited(wait_said, smelter)], labels=labelled('needs-architect'))), [])
+        check(58, 'ready to arm, an edited comment', listed(ready(
+            comments={'nodes': [edited(wait_said, smelter)]})), [])
+        check(58, 'ready to arm and quiet, an edited comment', listed(ready(
+            committedDate=on('11:00'), comments={'nodes': [edited(wait_said, smelter)]})),
+            edited_line)
+        check(58, "the shared app's edit of its own wait", listed(none_node(
+            [edited(comment('WAITING ' + plan, on('11:00'), agents_app), agents_app),
+             review_said])), edited_line)
+        check(58, "a review by the reviewer's app that another app edited", listed(none_node(
+            [wait_said], [edited(review(reviewed, on('11:30'), app), smelter)])), edited_line)
+        for label in ('needs-bench', 'blocked'):
+            check(58, f'{label} does not park it', listed(none_node(
+                [edited(wait_said, smelter)], labels=labelled(label))), edited_line)
+        check(58, 'a stale remote owner is released first', listed(far(comments={'nodes': [
+            edited(comment('Pushed.', '2026-12-13T09:00:00Z'), smelter)]})), by_remote(
+                150, released + ' waiting a comment was edited by another account'))
+        check(58, 'a stale remote owner is released while a check runs', listed(far(
+            comments={'nodes': [edited(comment('Pushed.', '2026-12-13T09:00:00Z'), smelter)]},
+            rollup=rollup(check_runs=[('IN_PROGRESS', 1)]))), by_remote(
+                150, released + ' waiting a comment was edited by another account'))
+        check(58, 'a live remote owner keeps the lane', route(
+            'claude-code@anvil/a1', st('unknown'), [], 180, reason=EDITED_COMMENT, remote=True),
+            ('leave', 'owner remote live'))
+        check(58, 'before a hand-off', route(
+            'claude-code@anvil/a1', st('ended', 5), [], 180, reason=EDITED_COMMENT,
+            hand_off='ses_x'), ('maintainer', EDITED_COMMENT))
+        proof = load_sonnet_fallback().QUERY
+        fields = ' body author{__typename login} lastEditedAt editor{__typename login}'
+        check(58, "the proof's query reads who edited comments and reviews",
+              [time + fields in proof for time in ('createdAt', 'submittedAt')], [True, True])
+
         stop_said = comment(stop, on('11:00'))
 
         def stopped(*later, **kw):
@@ -2004,7 +2096,7 @@ def selftest():
 
         fallback = load_sonnet_fallback()
         sweep = types.SimpleNamespace(parse_owner=parse_owner, timed_events=timed_events,
-                                      waiting_state=waiting_state)
+                                      waiting_state=waiting_state, edited_comment=edited_comment)
 
         def refused(value):
             return fallback.stop_refusal(value, sweep, wait_author_trusted, junior_state)
@@ -2013,6 +2105,8 @@ def selftest():
             check(57, f'no refusal: {label}', refused(value), None)
         for label, value in asks + juniors:
             check(57, f'a refusal: {label}', refused(value) is not None, True)
+        check(57, 'a STOP that an app edited', refused(none_node([edited(stop_said, smelter)])),
+              'another account edited a comment')
 
     searched = []
 

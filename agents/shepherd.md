@@ -183,6 +183,8 @@ session, since `here` means that session. Act on each line by its route:
   stale: <owner> idle since <time>; released`, set the owner line to `none` with the time, and route
   the pull request in the same turn as one that nobody owns: arm it when it passes the test of the
   `arm` route, and otherwise use the routing table (`skills/queue/SKILL.md`, "The owner line").
+  When the line ends in `waiting a comment was edited by another account`, release the owner and go
+  no further: arm nothing, start nobody, and report the pull request as the `maintainer` route says.
 - `arm`: the pull request is ready, CLEAN, not held and not armed, and its author is trusted. Read it
   again, its review threads included, then arm it by the queue skill's table and change no owner
   line. One with an unresolved thread takes the threads-open row instead (`skills/queue/SKILL.md`,

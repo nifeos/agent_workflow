@@ -20,7 +20,8 @@ THE RULE. A pull request is due when every line below holds.
 5. `lane_runs` is false for the last senior, asked again just before the start.
 6. The owner line is `none`, or names the `owner` of states that name this pull request and have
    all ended. Any other owner holds the lane, and a body without an owner line is not due.
-7. No trusted `STOP sonnet-fallback` line, and no trusted `Ask:` without a later ruling.
+7. No comment that another account edited (`edited_comment` of `script/stale_lanes`), no trusted
+   `STOP sonnet-fallback` line, and no trusted `Ask:` without a later ruling.
 8. No wait and no hold: `stale.waiting_state` gives no line for the events newer than the last
    senior's start, with no body; no line of the body is a hold by `BLOCKER` (unless it names `none`
    or `nothing`) or by `HOLD_LINE` of `script/stale_lanes`.
@@ -142,7 +143,8 @@ def idle_lane(node, passing, sonnets, step, age_of, state):
         touched += [one.get(time) for one in node[field]['nodes']]
     if any(now - passing.parse_time(at) < wait for at in touched if at is not None):
         return None
-    if (fallback.newest_stop(node, stale.wait_author_trusted) is not None
+    if (stale.edited_comment(node)
+            or fallback.newest_stop(node, stale.wait_author_trusted) is not None
             or fallback.open_ask(node, stale.wait_author_trusted)):
         return None
     started = str(last.get('started') or '')

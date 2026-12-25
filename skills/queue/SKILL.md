@@ -159,9 +159,10 @@ Rules:
   `script/stale_lanes` prints `release` for a stale one and `leave` for a live one, and neither for a
   pull request whose own author is not trusted. On `release` the shepherd reads the pull request
   again, posts `Owner stale: <owner> idle since <time>; released`, with the newest of those times,
-  sets the owner to `none`, and routes the pull request in the same turn as one that nobody owns. One
-  that is armed and can still move is left to the queue, and a fork's owner line is never read this
-  way.
+  sets the owner to `none`, and routes the pull request in the same turn as one that nobody owns. A
+  line that ends in `waiting a comment was edited by another account` is the exception: the shepherd
+  releases the owner and goes no further (`agents/shepherd.md`, "Stalled lanes"). One that is armed
+  and can still move is left to the queue, and a fork's owner line is never read this way.
 - **Juniors** work under the owner their brief names: the senior's, or in a bracketed lane their
   own string. They read the line, confirm it, and never rewrite it or set `lane.owner`. Where the
   rule hook is wired, it lets a `junior-engineer` commit under an owner whose UUID is among its
@@ -1153,6 +1154,34 @@ ready or an untriaged issue only when the launcher would start its lane
 (`script/orchestrator_pass.py`, "THE SEATS"). The orchestrator's session keeps to the same values
 when it seats.
 
+The executive says which work goes first in the directions file, `directions.md` beside the host's
+policy file (`agents/executive.md`, "Dials"). The orchestrator's session looks at it at the start of
+each cycle, and reads all of it when it has changed, at the start of a session and after a
+compaction. `script/orchestrator pass` acts on one line of it, in exactly this form, with at most 20
+issues, and on nothing else there (`script/orchestrator_directions.py`):
+
+```
+Issues first: <owner>/<repo>#<N> <owner>/<repo>#<N>
+```
+
+A pass seats the repositories of that line in its order, after those with a due `main-red` issue and
+those of `seat_first`. The seat's brief then has these lines after the others, with the issues of
+its own repository in the line's order:
+
+```
+The directions file orders these issues: put them first in Next, in this order, after a main-red
+issue and a high-severity escaped defect. This lifts no test, hold or limit: <issues>
+```
+
+The orchestrator's session, where it seats, puts the repositories of that line in the same order and
+adds the same lines to the brief. With no file or no such line, nothing changes. A line that is not
+in that form is ignored whole, and the line of the pass says `directions-ignored (<why>)`.
+
+For the session, the architect's own messages win over the file. The file says what to do first
+among what the session may do already: it never raises a limit of the policy file, changes a model,
+a review rule or another gate, or allows what the session's definition or this skill forbids. The
+session leaves such a direction undone and says so in its reply.
+
 A red main lifts a repository's rest. Whoever or whatever files the issue for a red main, a failure
 that every pull request there meets, sets the label `main-red` on it; a repository that has no such
 label gets it with `agents/repo-owner/scripts/palette.py create <owner>/<repo> main-red`. The label counts only on an issue
@@ -1183,14 +1212,17 @@ author (`agents/repo-owner/scripts/triage.py`, `for_owner`) or when
 `agents/repo-owner/scripts/holds.py landed <owner>/<repo>` prints a line whose second word is
 `owner`, after every repository that has one of the two.
 
-It seats one owner at a time, and only while `script/opencode_junior status` prints
-`slots <used>/<total>` with `<used>` below `<total>`; when the slots are full, the pass ends. It
-starts the seat with `script/opencode_junior start <checkout> <brief> --agent repo-owner
---repository <owner>/<repo> --parent <uuid|none> --detach` and runs `script/opencode_junior wait
-<session> --line --timeout 280`, in a shell call whose tool timeout is 300000 milliseconds. Exit 2
-(`repo-owner <session> running <owner>/<repo>`) means run `wait` again. Only when `wait` prints
-`repo-owner <session> succeeded` or `failed` does it check the next repository. The seat's brief
-names no item, save that of a repository with a due `main-red` issue:
+It seats one owner at a time, save as this paragraph says below, and only while
+`script/opencode_junior status` prints `slots <used>/<total>` with `<used>` below `<total>`; when
+the slots are full, the pass ends. It starts the seat with `script/opencode_junior start <checkout>
+<brief> --agent repo-owner --repository <owner>/<repo> --parent <uuid|none> --detach` and runs
+`script/opencode_junior wait <session> --line --timeout 280`, in a shell call whose tool timeout is
+300000 milliseconds. Exit 2 (`repo-owner <session> running <owner>/<repo>`) means run `wait` again.
+Only when `wait` prints `repo-owner <session> succeeded` or `failed` does it check the next
+repository. With a `seats_max` over 1 in the host's policy, the orchestrator's session does not wait
+for that: it may check and seat the next repository while fewer than `seats_max` owner seats run or
+are queued, and it runs `wait` for each seat that it started. The seat's brief names no item, save
+that of a repository with a due `main-red` issue and those of the directions file:
 
 ```
 Take the seat for <owner>/<repo> and run one turn as agents/repo-owner.md says: the start of
