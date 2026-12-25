@@ -30,7 +30,8 @@ one rule.
 SHARED WITH THE OPUS SENIOR. `script/security_senior.py` proves a Claude Opus senior on a security
 lane with the same functions: `open_refusal` (rules 1 to 4), `class_arguments` (what rule 5 reads),
 `owner_refusal` (rules 6 and 7), `event_refusal` (rules 9 and 10), `open_ask` (rule 9), `lines`
-and `_fields`. `script/orchestrator_idle.py` reads `newest_stop` and `open_ask` too.
+and `_fields`. `script/orchestrator_idle.py` reads `read`, `newest_stop` and `open_ask`
+too.
 
 WHO MAY WRITE THE STOP LINE. These repositories are public, so anyone can comment. A line counts
 only when `wait_author_trusted` of `script/stale_lanes` accepts its author: a member of a trusted

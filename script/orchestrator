@@ -86,7 +86,8 @@ request>` for each review it starts, one line for each record, `junior <session>
 `skip <session> <reason>`, `queued <session> <lane>` or `queued foreground <lane>` for each queued
 start, `return <session> <pull request>` for each senior it returns to a lane, `sonnet <session>
 <pull request>` for each Sonnet senior, `idle <session> <pull request>` for each senior of an idle
-lane, `opus <session> <pull request>` for each Opus senior of a
+lane, `review-asked <pull request> <kind>` for each review it queues for a waiting lane, `opus
+<session> <pull request>` for each Opus senior of a
 lane and `opus <session> <issue>` for one of an issue, `asked <pull request or issue> <cause>` for
 each ask it posts about a Claude senior, `sweep <session>` for the sweep
 that was due, `watch <session> <pull request>` for each watch run it starts, `hold
@@ -95,7 +96,8 @@ for each owner it starts, and then the line it adds to `pass.log`. `pass --dry-r
 prints what a pass would do, as `would start review <pull request>`, `would start junior <session>
 <pull request>`, `would start queued <owner> <lane>`, `would return <pull request>` or `skip return
 <pull request> <why>`, `would start sonnet <pull request>`, `would release <pull request>`, `skip
-sonnet <pull request> <reason>`, `would return idle <pull request>`, `would start opus <pull
+sonnet <pull request> <reason>`, `would return idle <pull request>`, `would ask review
+<pull request> <kind>`, `would start opus <pull
 request>`, `skip opus <pull request>
 <reason>`, `would start opus <issue>`, `skip opus <issue> <reason>`, `would ask <pull request or
 issue> <cause>`, `would sweep` or `skip sweep <word>`, `would watch
