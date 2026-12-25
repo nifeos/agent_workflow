@@ -38,12 +38,14 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/lane_tokens --selftest`, `script/dependency_verdict --selftest`,
 `script/merge_records --selftest`, `script/block_edit --selftest`, `script/trial_cost --selftest`,
 `script/pin_drift --selftest`, `script/permission_probe --selftest`,
+`script/pull_request_body --selftest`,
 `script/installation_token --selftest`, `script/app_installations --selftest`,
 `script/sandbox --selftest`, `script/sandbox_egress.py --selftest`,
 `script/sandbox_token.py --selftest`,
 `script/ownership_table --selftest`,
 `script/visible_text --selftest`, `script/owners --selftest`, `script/gh_reads --selftest`,
 `script/stable --selftest`, `script/stable_worktree --selftest`, `script/canary --selftest`,
+`script/heavy --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
 `script/lint` runs `script/owners check` too, so an action script with no registered owner, a
 duplicate action or a missing owner definition is a red run.
@@ -156,22 +158,17 @@ do.
 
 ## Model routing
 
-`script/opencode_junior` holds the routing table in `ROUTES`. The execution and support roles
-(`junior-engineer`, `research-gatherer`, `shepherd`, `technical-writer` and `organization-steward`)
-run on DeepSeek V4.1 Flash 1017 (`vercel/deepseek/deepseek-v4.1-flash-1017`), because they spend
-most of the tokens on work that needs less judgment. The decision roles (`senior-engineer`, `lane`
-and `pull-request-reviewer`) run on DeepSeek V4.1 Flash 1214
-(`vercel/deepseek/deepseek-v4.1-flash-1214`), the stronger snapshot, because a bad specification,
-judgment or review costs a whole lane and they spend few tokens. A lane's class picks its senior's
+`script/opencode_junior` holds the routing table in `ROUTES`. Every role runs on DeepSeek V4.1
+Flash 1214 (`vercel/deepseek/deepseek-v4.1-flash-1214`) (#621). A lane's class picks its senior's
 model as `script/senior_model`'s docstring says, including the four-condition security test: every
 senior lane that is not security work, whatever its kind, runs on DeepSeek V4.1 Flash 1214 under
 opencode (`standard`), and a security lane's senior runs on Claude Opus under Claude Code (`opus`).
-A senior lane is still bracketed (#42): the senior writes the specification on 1214, the junior
-carries it out on 1017, and a fresh senior judges the result on 1214; a Flash lane's plan and final
-reviews and the Sonnet takeover are in `agents/senior-engineer.md` step 5 and "The bracket".
-`script/lane_tokens` measures the cost; opencode is billed per token through Vercel AI Gateway, and
-the Claude scales cost too much. #42 first routed the senior roles to Claude Opus 5.5 and the junior
-roles to DeepSeek V4.1 Flash 1017. The Claude Code definitions in `agents/` keep their own models.
+A senior lane is still bracketed (#42): the senior writes the specification, the junior carries it
+out, and a fresh senior judges the result; a Flash lane's plan and final reviews and the Sonnet
+takeover are in `agents/senior-engineer.md` step 5 and "The bracket". `script/lane_tokens` measures
+the cost; opencode is billed per token through Vercel AI Gateway, and the Claude scales cost too
+much. #42 first routed the senior roles to Claude Opus 5.5 and the junior roles to Flash 1017. The
+Claude Code definitions in `agents/` keep their own models.
 The launcher writes each route into `opencode/agents/<role>.md`, and `script/opencode_junior check`
 fails when a role has no route, when a routed model has no `TRAILERS` row, or when
 `opencode/opencode.json` does not pin it to one host. A role or model outside the table is refused,
@@ -324,7 +321,7 @@ junior-engineer = "gateway/deepseek-v4.1-flash"
 [models.trailers."gateway/deepseek-v4.1-flash"]
 name = "DeepSeek V4.1 Flash"
 address = "noreply@deepseek.com"
-snapshot = "<the snapshot that the gateway serves, such as 1017, or none>"
+snapshot = "<the snapshot that the gateway serves, such as 1214, or none>"
 ```
 
 Every other setting follows the checkout. Never copy the shipped file: a copy keeps old `[trust]`
@@ -764,28 +761,70 @@ repositories to add and to remove, and it counts private repositories without na
 holds no run time, so a mismatch that persists leaves it alone, and a failed read touches no issue.
 The repo owner of that repository runs it at most once a day.
 
+## Heavy commands
+
+Every heavy command of the fleet (a build, clippy, a whole lint or test suite, a proof, fuzzing,
+mutation testing) starts through `script/heavy`. It reserves the memory the command may use, out of
+one limit for the host, so while they run the heavy commands together cannot take more than that.
+
+Files that a command leaves on a tmpfs, as `/tmp` is on many hosts, stay in memory after it ends and
+are not counted.
+
+```
+script/heavy [--memory SIZE] [--wait SECONDS] -- COMMAND [ARGUMENT]...
+script/heavy --memory 2G -- python3 script/lint
+```
+
+A SIZE is a number followed by `M` or `G`, in units of 1024. `--memory` is the most the command may
+use, and the command is killed above that; it defaults to `8G`, or to the limit when that is
+smaller.
+
+The limit is half of the host's physical memory. To set another one, write it to
+`~/.config/agent_workflow/heavy.toml` (under `XDG_CONFIG_HOME` when that is set):
+
+```toml
+limit = "48G"
+```
+
+A call that would pass the limit says at once on standard error that it waits, and starts when there
+is room. After `--wait` seconds, 90 by default, it exits 75 without starting the command: start it
+again in the background with a longer `--wait`, such as `--wait 3600`.
+
+It needs a systemd user manager that can limit memory. Without one it exits 69 and starts nothing,
+and heavy commands then run one at a time on that host.
+
+To see what runs inside the limit, list the scopes of its slice (it fails when nothing has run since
+the slice was last stopped or the host started):
+
+```
+systemd-cgls --user-unit agent_workflow_heavy.slice
+```
+
+The exit statuses, and what the limit does not count, are in the docstring of `script/heavy`.
+
 ## The sandbox
 
 `script/sandbox run --session NAME [--read-only PATH]... [--pass-environment NAME]... [--chdir PATH]
-[--memory SIZE] [--egress github] -- COMMAND` starts a command under rootless podman in a session
-directory `<root>/<NAME>`, which is also its `HOME` and working directory: the session directory
-read-write at the same path and owned by the caller's uid, each `--read-only` path read-only at the
-same path (and only paths inside the home directory are accepted), `/usr` and the merged-`/usr`
-links and a fixed list of `/etc` entries read-only, a root directory that is an empty directory of
-the script's own so nothing comes from an image and the root file system read-only, podman's own
-`/proc` in its own PID namespace with `/proc/keys` masked, a `/dev`, a read-only `/sys`, a read-only
-`/dev/shm` and an empty writable `/tmp`, so `/tmp` and the session directory are the only places it
-can write, no network, and no way out unless `--egress github` is given, no capability and no new
-privilege, podman's default seccomp profile extended to refuse the kernel keyring calls, the
-namespace and mount calls, the process inspection calls and the kernel and system administration
-calls, and an environment built from nothing but `PATH`, `HOME`, `TMPDIR`, `LANG`, `TERM`, `USER`,
-`LOGNAME` and the names passed, to which podman adds `HOSTNAME=sandbox`. A memory limit (`--memory`,
-default `8g`) and 4096 processes bound it. A caller's `systemd-run --scope -p MemoryMax=` does not
-bound a podman container, so `--memory` does. podman starts with an environment and a configuration
-of the script's own, so nothing of the caller's reaches it. `catatonit`, which the podman package of
-a distribution recommends or requires, must be installed, and `run` passes a signal on and leaves no
-container behind. It is layer 2 of #158, tracked in #242. The network allowlist is part 2:
-`script/sandbox_egress.py` holds its proxy and its forwarder, and `run --egress github` uses them.
+[--memory SIZE] [--egress github] [--token ROLE:OWNER/NAME] -- COMMAND` starts a command under
+rootless podman in a session directory `<root>/<NAME>`, which is also its `HOME` and working
+directory: the session directory read-write at the same path and owned by the caller's uid, each
+`--read-only` path read-only at the same path (and only paths inside the home directory are
+accepted), `/usr` and the merged-`/usr` links and a fixed list of `/etc` entries read-only, a root
+directory that is an empty directory of the script's own so nothing comes from an image and the root
+file system read-only, podman's own `/proc` in its own PID namespace with `/proc/keys` masked, a
+`/dev`, a read-only `/sys`, a read-only `/dev/shm` and an empty writable `/tmp`, so `/tmp` and the
+session directory are the only places it can write, no network, and no way out unless `--egress
+github` is given, no capability and no new privilege, podman's default seccomp profile extended to
+refuse the kernel keyring calls, the namespace and mount calls, the process inspection calls and the
+kernel and system administration calls, and an environment built from nothing but `PATH`, `HOME`,
+`TMPDIR`, `LANG`, `TERM`, `USER`, `LOGNAME` and the names passed, to which podman adds
+`HOSTNAME=sandbox`. A memory limit (`--memory`, default `8g`) and 4096 processes bound it. A
+caller's `systemd-run --scope -p MemoryMax=` does not bound a podman container, so `--memory` does.
+podman starts with an environment and a configuration of the script's own, so nothing of the
+caller's reaches it. `catatonit`, which the podman package of a distribution recommends or requires,
+must be installed, and `run` passes a signal on and leaves no container behind. It is layer 2 of
+#158, tracked in #242. The network allowlist is part 2: `script/sandbox_egress.py` holds its proxy
+and its forwarder, and `run --egress github` uses them.
 
 `script/sandbox_egress.py` is an HTTP CONNECT proxy that listens on a Unix socket outside a
 sandbox. It admits `github.com` and `api.github.com` on port 443, as exact names, connects only to
@@ -805,6 +844,13 @@ in that directory, runs the command with `HTTPS_PROXY` set. The log of a session
 `<root>/.egress/<session>.log` and stays after the run. A program that does not read `HTTPS_PROXY`,
 such as `git` over SSH, reaches nothing. No launcher passes the option yet.
 
+`run --egress github --token ROLE:OWNER/NAME` lets `git` over HTTPS and `gh` work in the run as that
+role. The launcher starts `serve` as a child, never holds the token and gives the run its socket, a
+git helper and a `gh` wrapper; the token is revoked when the run ends. Only
+`calef/agent-workflow-permission-canary` is accepted, since the checks on a repository are done for
+no other. No launcher may pass the option, and nobody runs it but for that check, before the check
+with a real token has passed (#242).
+
 `script/sandbox_token.py` has a broker for outside the sandbox, and `fetch` and two commands for
 inside it. The broker serves one role's installation token for one repository on a Unix socket, and
 `fetch` reads it. `git-credential` is a git credential helper that gives git the token for
@@ -813,8 +859,8 @@ as `gh`. The broker reads nothing from a client, so a session cannot ask it for 
 repository. `stop()` revokes each token that still lives and returns whether GitHub confirmed every
 one. `serve` runs the broker in a process of its own, which writes `ready`, serves until its standard
 input ends and then revokes, so a launcher that is killed leaves no token live and never holds one.
-`serve` ignores the signals that a terminal or a service manager sends, and keeps the token out of a
-core dump and its memory from other processes of the user. Nothing calls it yet.
+`serve` ignores `SIGTERM`, `SIGINT`, `SIGHUP` and `SIGQUIT`, and keeps the token out of a core dump
+and its memory from other processes of the user. `script/sandbox run --token` starts it.
 
 Everything a sandbox writes is tainted: a process outside a sandbox never runs git, opencode, an
 editor or anything else that reads repository configuration or hooks in a session directory,
@@ -908,7 +954,7 @@ The BUGS paragraph in `script/sandbox` lists what the boundary does not do.
 A senior lane is split in time, so that no senior agent supervises a long implementation loop (#42).
 The specifying senior writes the specification and has it plan-reviewed. It then mints the junior's
 identity (`script/opencode_junior mint`), takes the lane for the junior's owner string, starts a
-DeepSeek V4.1 Flash 1017 junior detached (`start --detach`) and ends. A senior that the launcher
+DeepSeek V4.1 Flash 1214 junior detached (`start --detach`) and ends. A senior that the launcher
 itself started cannot start one, so it records the start with `script/opencode_junior hand-off`, and
 the session outside runs `script/opencode_junior junior-start <session>` (`skills/queue/SKILL.md`,
 "The junior hand-off"). The junior carries out the whole specification, gates and pushes included,
@@ -922,8 +968,8 @@ runs the code review, and finishes the lane (`agents/senior-engineer.md`, "Retur
 The three phases run on the model in "Model routing" above, and `agents/senior-engineer.md` ("The
 bracket") states the same table. `script/opencode_junior check` reads that table and fails when it
 and `ROUTES` disagree, so the definition and the routing table cannot drift apart. The senior
-specifies and a fresh senior judges on DeepSeek V4.1 Flash 1214, and the junior carries the work
-out on DeepSeek V4.1 Flash 1017.
+specifies, the junior carries the work out and a fresh senior judges, all three on DeepSeek V4.1
+Flash 1214.
 
 A Flash lane's plan and final reviews, its review waits and the send-back and Sonnet takeover are
 in `agents/senior-engineer.md` step 5 and "Return"; the `review` route is in
@@ -954,7 +1000,7 @@ Some work stays on Claude:
   or a pass on that host, starts one `watch` run for each line, which holds a launcher slot until it
   ends
   (`skills/queue/SKILL.md`, "The watch run"). Either way its mechanical actions go to DeepSeek
-  V4.1 Flash 1017 juniors through `script/opencode_junior`.
+  V4.1 Flash 1214 juniors through `script/opencode_junior`.
 - The Claude Sonnet senior of a lane whose plan was sent back twice. It runs under Claude Code,
   and `script/opencode_junior` starts it from `STOP sonnet-fallback` when the pull request proves it
   due (`skills/queue/SKILL.md`, "The Sonnet senior"); a security lane is always refused.
@@ -976,7 +1022,7 @@ the private `partsfoundry/org-policy` checkout. It reads that repository's polic
 inventory through the read-only steward app, and reports drift or proposed changes. This role is
 not a lane and does not review or merge code.
 
-Research gathering is off Claude: `research-gatherer` runs on DeepSeek V4.1 Flash 1017, and a
+Research gathering is off Claude: `research-gatherer` runs on DeepSeek V4.1 Flash 1214, and a
 senior or the technical writer hands it a question and the sources to read with
 `script/opencode_junior start ... --agent
 research-gatherer` (#54). The agent holds no `edit` and no `shell`, so it writes nothing, commits
@@ -1006,7 +1052,7 @@ makes. The bare `opencode` command opens the full interface and takes no `--agen
 names the default agent; the launcher drops the variable from every run it starts. `--standalone`
 gives the session a private server, so it does not depend on the environment a background service
 started with. The definition is written by hand, outside `ROLES` and `ROUTES`, so
-`script/opencode_junior check` does not read it. The definition names DeepSeek V4.1 Flash 1017, the
+`script/opencode_junior check` does not read it. The definition names DeepSeek V4.1 Flash 1214, the
 maintainer's choice for this session.
 
 ### Pausing and stopping the fleet
@@ -1237,6 +1283,13 @@ author, so a lane whose body becomes its merge message is still counted.
 
 The cost is one GraphQL query per 25 pull requests, about 11 points each, and one search per day of
 the range.
+
+## Pull request bodies
+
+`script/pull_request_body` reads and writes a pull request's body, and refuses a write when the
+body changed since the read, so an edit from an old copy does not erase an owner line or another
+session's text. GitHub has no conditional write of a body, so a window of about a second is left
+(BUGS in the script).
 
 ## Merge records
 
@@ -1653,14 +1706,15 @@ owner, and the labelled items whose reason the owner audits.
 ## Landed holds
 
 `agents/repo-owner/scripts/holds.py hold <owner>/<repo> <N> --for <ref>` puts `blocked` on an issue
-and records in a comment what it waits for. `holds.py release <owner>/<repo>` takes `blocked` off
-again when that record explains the whole hold and every blocker is a merged pull request. It takes
-off no other label, and it leaves a hold with any sign of a second reason alone. Only the maintainer
-runs `release`, by hand, until its first live run has been read (nifeos/agent_workflow#574).
+and records in a comment what it waits for. On an issue that `blocked` holds already and whose
+blockers have all landed, `hold` records the new wait and leaves the label on.
+`holds.py release <owner>/<repo>` takes `blocked` off again when that record explains the whole hold
+and every blocker is a merged pull request. It takes off no other label, and it leaves a hold with
+any sign of a second reason alone.
 
 `holds.py landed <owner>/<repo>` lists the open issues labelled `blocked` whose blockers have all
 landed and that nothing else it reads holds, for the repository's owner to decide. It changes
-nothing on GitHub. `release` and `landed` read only the comments of trusted authors, so an
+nothing on GitHub. All three read only the comments of trusted authors, so an
 outsider's comment neither lists an issue, nor releases one, nor takes one off the list.
 
 ## Dependency reviews

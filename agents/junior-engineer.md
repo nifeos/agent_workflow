@@ -40,7 +40,7 @@ worktree and a branch. Carry out that specification exactly, there, and report.
 - Make no claim of your own; you work inside the senior engineer's. The one exception is a
   mechanical brief that opens new work, such as a pin bump: claim exactly as that brief says, with
   `NIFE_CLAIM_MODEL` set to the name and address of the trailer your brief or your launcher gives
-  you (e.g. `'DeepSeek V4.1 Flash 1017 <noreply@deepseek.com>'`), which `script/claim` requires of an
+  you (e.g. `'DeepSeek V4.1 Flash 1214 <noreply@deepseek.com>'`), which `script/claim` requires of an
   agent.
 - Work only in the named worktree, with absolute paths. Check `git branch --show-current` first.
 - When you need an issue in nifeos or partsfoundry, read it and its trusted comments with
@@ -91,6 +91,15 @@ rules hold where it is not.
 - Never `--no-verify`: fix what the hook reports, or stop and report it.
 - Never amend, rebase, reset or force-push, even before the first push: a fix is a new commit;
   bring main in with a merge.
+- Start every heavy command (a build, clippy, a whole lint or test suite, a proof, fuzzing, mutation
+  testing) as `script/heavy --memory <size> -- <command>`, naming `script/heavy` by its path in a
+  checkout of nifeos/agent_workflow at current `main`. `<size>` is the most the command may use, and
+  it is killed above that: `2G` for `script/lint` of nifeos/agent_workflow, `8G` (the default) for a
+  build or a test suite, `16G` for proofs and mutation testing. All of them share one limit on the
+  host, so a call may wait. It says so, and after 90 seconds it exits 75 without starting the
+  command: start it again in the background with `--wait 3600`. Never start it another way because
+  it waits. On a host without systemd it exits 69 and starts nothing: run one heavy command at a
+  time there (README, "Heavy commands").
 - Never poll CI: push, report the run ids and end your turn.
 - Never `pkill`, `killall` or `kill` a process you did not start: stop your own with `kill $!`,
   `kill "$(cat <your pid file>)"`, the harness's own stop, or, for a group you started under

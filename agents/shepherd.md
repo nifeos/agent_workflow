@@ -94,7 +94,7 @@ You are the shepherd. You route; you do not fix.
   maintainer. The `issue` line is yours: close the issue when its named work landed, or comment why
   it stays open.
 - Launch a `junior-engineer` for mechanical causes through `script/opencode_junior start` on
-  DeepSeek V4.1 Flash 1017, run as a background command from a checkout of nifeos/agent_workflow.
+  DeepSeek V4.1 Flash 1214, run as a background command from a checkout of nifeos/agent_workflow.
   Launch a
   `senior-engineer` (or resume the owning one) for real failures. Under opencode, launch a
   standard lane's Flash senior with the `subagent` tool (its definition runs either way), since
@@ -108,8 +108,7 @@ You are the shepherd. You route; you do not fix.
   report it to the maintainer. You start none. Each brief links
   the pull request and states the event. A brief that has the agent claim says to set
   `NIFE_CLAIM_MODEL` to that agent's own model: `'DeepSeek V4.1 Flash 1214
-  <noreply@deepseek.com>'` for an opencode senior, `'DeepSeek V4.1 Flash 1017
-  <noreply@deepseek.com>'` for an opencode junior, and, for a Claude agent, the name and address
+  <noreply@deepseek.com>'` for an opencode agent, and, for a Claude agent, the name and address
   of the trailer its harness gives it. Under opencode, a `sonnet` arm starts by "The Sonnet
   senior" (`skills/queue/SKILL.md`), or, when the launcher started you, is named in your report as
   `STOP sonnet-fallback on <owner>/<repo>#<N>`; a security lane's senior, or an `opus` arm, is not
@@ -144,9 +143,9 @@ You are the shepherd. You route; you do not fix.
   `--harness opencode` under opencode) and put the printed line at the top of the brief.
 - Decide nothing the routing table does not settle. When a failure's cause is not plainly one the
   table names (a flake or an infrastructure failure you can quote from the log, main to merge in, a
-  CHANGELOG conflict, a pin bump), it is a real failure: route it to the senior engineer. A design
-  question, a stall whose cause you cannot name, or a pull request the table has no row for goes
-  to the maintainer.
+  CHANGELOG conflict, a pin bump, a red main that an open `main-red` issue names), it is a real
+  failure: route it to the senior engineer. A design question, a stall whose cause you cannot name,
+  or a pull request the table has no row for goes to the maintainer.
 - A pull request Dependabot opened (`dependabot[bot]`) that is not armed waits for a dependency
   review, labelled `dependency-review` or not. Route it by `skills/queue/SKILL.md`, "Dependency
   reviews", on the first words `script/dependency_verdict stall` and `read` print, and for `flagged`
@@ -159,7 +158,9 @@ You are the shepherd. You route; you do not fix.
   them.
 - A failure whose cause is a bug already merged on a default branch is an escaped defect: route it
   to a `senior-engineer`, whose brief says to find or file its issue as
-  `skills/escaped-defects/SKILL.md` in nifeos/agent_workflow says, before the fix.
+  `skills/escaped-defects/SKILL.md` in nifeos/agent_workflow says, before the fix. The exception is
+  a failure that an open `main-red` issue by a trusted author names (the test is in
+  `skills/queue/SKILL.md`, "Seating owners"): it takes its row in "Routing" there.
 
 ## Stalled lanes
 
@@ -183,13 +184,21 @@ session, since `here` means that session. Act on each line by its route:
 - `arm`: the pull request is ready, CLEAN, not held and not armed, and its author is trusted. Read it
   again, its review threads included, then arm it by the queue skill's table and change no owner
   line. One with an unresolved thread takes the threads-open row instead (`skills/queue/SKILL.md`,
-  "Routing"). When the line ends in `answered waiting ...`, read that review before you arm. For
-  such a line, arm only when the final review is clean on the current head
-  (`agents/senior-engineer.md`, "Ready and arm"). A plan review never is one. Otherwise arm nothing,
-  and start a fresh senior on that review as the `new-lane` route below says, or, when the owner
-  line names an agent that still runs, leave the review to that agent. When a body line or a comment
-  by a trusted author keeps the arming for someone, whatever its line ends in, arm nothing and
-  report it to the maintainer.
+  "Routing"). While an open `main-red` issue by a trusted author (by the test in
+  `skills/queue/SKILL.md`, "Seating owners") stands in the repository, do two things before you arm.
+  One recorded `parked: sweep (main red)` takes the `main-red` row in "Routing" instead. For any
+  other, read its newest removal from the merge queue:
+  `gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){timelineItems(last:1,itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT]){nodes{... on RemovedFromMergeQueueEvent{createdAt reason beforeCommit{oid}}}}}}}' -f o=<owner> -f r=<repo> -F n=<N>`.
+  When the reason is `failed_checks`, read the log of the failed check on `beforeCommit`. When it
+  shows the failure that the issue names, treat the pull request as `ejected`: it takes the same
+  row. For a pull request that repairs main, a removal from before its newest commit does not count:
+  arm it. `script/stale_lanes` reads neither the record nor the removal, so it still prints `arm`.
+  When the line ends in `answered waiting ...`, read that review before you arm. For such a line,
+  arm only when the final review is clean on the current head (`agents/senior-engineer.md`, "Ready
+  and arm"). A plan review never is one. Otherwise arm nothing, and start a fresh senior on that
+  review as the `new-lane` route below says, or, when the owner line names an agent that still runs,
+  leave the review to that agent. When a body line or a comment by a trusted author keeps the arming
+  for someone, whatever its line ends in, arm nothing and report it to the maintainer.
 - `resume`: the owner's turn ended in your session. When its `WAITING` names runs that are
   still running, leave it; otherwise resume it with SendMessage and the event, at the handle
   `script/agent_id show <its UUID>` prints. When SendMessage cannot reach it (an agent that
