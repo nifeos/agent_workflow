@@ -1710,7 +1710,9 @@ def selftest_queue(check, home):
 
 def selftest_kind(check, posted, member, stranger):
     """The cases of `kind`, each through `kind` with a stand-in `run`, so that the reads are tested
-    with the choice. `fetch_pull_request` and `own_text` are the fakes of `selftest_cases`."""
+    with the choice; then the command line, with `kind` replaced. `fetch_pull_request` and
+    `own_text` are the fakes of `selftest_cases`."""
+    global kind
     stale_lanes = load_stale_lanes()
     trust = stale_lanes.trusted_authors()[0].trust
     nife, head = 'nifeos/nife', 'f' * 40
@@ -1825,6 +1827,7 @@ def selftest_kind(check, posted, member, stranger):
 
     gone = 'full: the commit that r/1 read is not in the history of the head'
     ask('diverged', gone, status='diverged')
+    ask('behind', gone, status='behind')
     ask('a failed comparison', gone, status=None)
     ask('no commit', gone, [final(1, commit_id=None)])
     check('kind: no commit, direct', review_kind(nife, [
@@ -1835,15 +1838,17 @@ def selftest_kind(check, posted, member, stranger):
     ask('a failed read', 'Failure', read=failed)
     ask('a null node', 'Failure', read=None)
 
-    def unread(_author):
+    def unread(*_args):
         raise stale_lanes.ReviewTrustUnread('unread')
 
-    real = stale_lanes.wait_author_trusted
-    stale_lanes.wait_author_trusted = unread
-    try:
-        ask('trust unread', 'Failure')
-    finally:
-        stale_lanes.wait_author_trusted = real
+    for label, name in (('trust unread', 'wait_author_trusted'),
+                        ('trusted reviewers unread', 'trusted_authors')):
+        real = getattr(stale_lanes, name)
+        setattr(stale_lanes, name, unread)
+        try:
+            ask(label, 'Failure')
+        finally:
+            setattr(stale_lanes, name, real)
 
     for repository in ('nifeos/agent_workflow', 'partsfoundry/crate-workflows',
                        'NifeOS/Agent_Workflow'):
@@ -1854,6 +1859,31 @@ def selftest_kind(check, posted, member, stranger):
                 ('rebased', gone, [final(1)], 'diverged')):
             ask(f'{repository}: {name}', want, reviews, repository=repository, status=status,
                 read=failed)
+
+    def said(*argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                code = main(['review_wait', *argv])
+            except Exception as error:  # noqa: BLE001
+                code = f'uncaught {type(error).__name__}'
+        return code, out.getvalue(), err.getvalue()
+
+    def refuse(_pr):
+        raise Failure('no read')
+
+    pr, usage = f'{nife}#9', (1, '', USAGE + '\n')
+    real = kind
+    try:
+        kind = lambda asked: f'the line of {asked}'  # noqa: E731
+        check('kind: the printed line', said('kind', pr), (0, f'the line of {pr}\n', ''))
+        for label, argv in (('no argument', ()), ('an extra argument', (pr, 'x')),
+                            ('a bad pull request', ('nife#9',))):
+            check(f'kind: {label}', said('kind', *argv), usage)
+        kind = refuse
+        check('kind: a failure', said('kind', pr), (1, '', 'no read\n'))
+    finally:
+        kind = real
 
 
 def selftest():
