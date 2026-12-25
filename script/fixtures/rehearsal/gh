@@ -81,8 +81,8 @@ UNFINISHED_CALL = ([], {'q': '-f', 'owner': '-f', 'name': '-f', 'number': '-F'})
 BOARD_CALL = ([], {'q': '-f'})  # read_board; no page follows here
 
 # What `take_lock` sends after the name of the label it creates.
-LOCK_LABEL_FIELDS = ['-f', 'color=88cc44', '-f',
-                     'description=Held while lease.py writes the lease table.']
+LOCK_LABEL_COLOR = re.compile(r'color=[0-9a-f]{6}\Z')
+LOCK_LABEL_DESCRIPTION = 'description=Held while lease.py writes the lease table.'
 
 # The issue fields and types of every organization here, as `triage.NATIVE_QUERY` asks for them.
 PRIORITY_FIELD = {'id': 'IFSS_Priority', 'name': 'Priority',
@@ -530,7 +530,8 @@ def api(state, words):
     match = re.fullmatch(r'repos/([^/?]+/[^/?]+)/labels', words[0] if words else '')
     if match:
         if (len(words) != 7 or words[1] != '-f' or not words[2].startswith('name=')
-                or words[3:] != LOCK_LABEL_FIELDS or jq is not None):
+                or words[3] != '-f' or not LOCK_LABEL_COLOR.fullmatch(words[4])
+                or words[5:] != ['-f', LOCK_LABEL_DESCRIPTION] or jq is not None):
             raise Unmatched('label create call')
         return emit(create_label(state, match.group(1), words[2][len('name='):]))
     if len(words) == 1 and words[0].startswith('repos/'):
@@ -628,8 +629,10 @@ def issue(state, words):
 def label(state, words):
     if words[:1] != ['create'] or len(words) != 8:
         raise Unmatched()
-    _command, name, repo_flag, repo_name, color_flag, _color, description_flag, _description = words
-    if (repo_flag != '-R' or color_flag != '--color' or description_flag != '--description'):
+    _command, name, repo_flag, repo_name, color_flag, color, description_flag, _description = words
+    if (repo_flag != '-R' or color_flag != '--color'
+            or not re.fullmatch(r'[0-9a-f]{6}', color)
+            or description_flag != '--description'):
         raise Unmatched('label create call')
     repo = repository(state, repo_name)
     if name in repo['labels']:

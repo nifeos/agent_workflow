@@ -42,9 +42,11 @@ keeps the queue and starts nothing from it, and last, when a run was cut short,
 `interrupted <n>; script/orchestrator status lists them`; it resumes none of them. `status` prints
 the gate as `started`, `started since <since>`, `paused since <since>` or `stopped since <time>`;
 then what `script/opencode_junior status --line` prints, its
-stderr with it, through `run_status`; then when the next sweep of a pass is due, as `next sweep due
-<time>` or `next sweep due now`, or why that cannot be said, as `next sweep: <word>` with the word
-`sweep-runs`, `sweep-queued` or `sweep-unread`, or `next sweep: unread` for an agent ledger that
+stderr with it, through `run_status`; then, while a hold on the provider stands for the host that
+`flash_host` names, the `provider` line of `script/opencode_junior status`; then when the next sweep
+of a pass is due, as `next sweep due <time>` or `next sweep due now`, or why that cannot be said, as
+`next sweep: <word>` with the word `sweep-runs`, `sweep-queued` or `sweep-unread`, or `next sweep:
+unread` for an agent ledger that
 cannot be read; then `run <session> <minutes>m owner=<owner> lane=<lane>` for
 each run going, the minutes whole and never below zero, `-` in place of them when the age cannot be
 read. A run with no row takes its owner and its start time from its session's state file, and its
@@ -403,6 +405,9 @@ def command_status(junior, module, count=None, timer=None):
         word = 'unread'
     print(f'timer {word}')
     junior.run_status(junior.parse(['status', '--line'])[1], count=count)
+    held = junior.provider_line(module, module.load_policy(announce=False)['flash_host'])
+    if held is not None:
+        print(held)
     passes = load_pass()
     now = datetime.datetime.now(datetime.timezone.utc)
     try:
@@ -850,6 +855,23 @@ def selftest_cases():
             expect('checkout not moved', (told[0], told[1].split('\n')[1:3]),
                    (0, [f'last pass {lines[1]}',
                         'checkout not moved since 2026-12-01T11:00:00Z (ses_x runs in it)']))
+
+        with scratch():
+            hold = _junior.load_provider_hold()
+            record = hold.path(module.default_state_path())
+            noted = datetime.datetime.now(datetime.timezone.utc)
+
+            def provider_lines():
+                told = say('status', count=lambda: 0, **person)
+                return [line for line in told[1].split('\n') if line.startswith('provider ')]
+
+            hold.note(record, 'token-pass', 'token-pass', 'month-used', 'ses_h', noted)
+            during = provider_lines()
+            hold.end(record, 'answer', 'token-pass', noted)
+            expect('status names a hold on the provider while it stands',
+                   (during, provider_lines()),
+                   ([f'provider token-pass held month-used since={hold.stamp(noted)} '
+                     'probed=never session=ses_h'], []))
 
         with scratch():
             ids = _junior.load_agent_id()

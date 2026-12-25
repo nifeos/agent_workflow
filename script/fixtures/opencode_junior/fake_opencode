@@ -8,6 +8,9 @@ prints, right after the first event, an event of type `text` whose part's text i
 each two-character sequence `\\n` (backslash, n) replaced by a newline, flushes it, and exits 0 at
 once; it neither starts a grandchild nor writes the pid file.
 
+When $FAKE_OPENCODE_SILENT is set, `run` prints nothing in place of the first event, as a run that
+waits on its provider does; with none of the variables below it then sleeps with no event at all.
+
 When $FAKE_OPENCODE_EVENTS is set it names a file with one JSON event on each line, and `run` prints
 each one, right after the first event and before it looks at any other variable, with `sessionID`
 set to the session, and exits 1.
@@ -70,7 +73,8 @@ if sys.argv[1:3] == ['session', 'export'] and os.environ.get('FAKE_OPENCODE_EXPO
 if sys.argv[1:2] != ['run']:
     sys.exit(1)
 session = sys.argv[sys.argv.index('--session') + 1] if '--session' in sys.argv else 'ses_fake'
-print(json.dumps({'type': 'step_start', 'sessionID': session}), flush=True)
+if not os.environ.get('FAKE_OPENCODE_SILENT'):
+    print(json.dumps({'type': 'step_start', 'sessionID': session}), flush=True)
 events = os.environ.get('FAKE_OPENCODE_EVENTS')
 if events:
     with open(events, encoding='utf-8') as f:

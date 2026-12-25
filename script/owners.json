@@ -60,6 +60,11 @@
     "owner": "repo-owner",
     "description": "Load and check the repo-owner configuration; --selftest checks the loader."
   },
+  "palette": {
+    "script": "agents/repo-owner/scripts/palette.py",
+    "owner": "repo-owner",
+    "description": "Create labels and check the copy of the shared label palette."
+  },
   "intake_sessions": {
     "script": "agents/intake/scripts/intake_sessions.py",
     "owner": "intake",
@@ -274,5 +279,10 @@
     "script": "script/heavy",
     "owner": "senior-engineer",
     "description": "Start a heavy command inside the host's one memory limit, or wait for room."
+  },
+  "scratch_sweep": {
+    "script": "script/scratch_sweep",
+    "owner": "senior-engineer",
+    "description": "Remove the folders of ended reviews from the scratch root, dry run by default."
   }
 }

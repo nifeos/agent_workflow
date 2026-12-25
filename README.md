@@ -28,8 +28,15 @@ skill links to them and never restates them.
 ## Checks
 
 `script/lint` checks that each definition's frontmatter parses, that its `name` matches its file,
-that an agent sets `model`, and that no Markdown file holds a contraction or an em dash. CI runs it
-on every pull request, and a pull request merges only when it passes. `script/lint` also runs
+that an agent sets `model`, and that no Markdown file holds a contraction or an em dash. It also
+refuses a label color literal outside its listed exceptions and a label creation by hand in every
+text file under `agents/`, `opencode/`, `script/`, `skills/` and `.github/` and in `README.md`:
+only `agents/repo-owner/scripts/palette.py` may create a label, and every script takes its color
+from the checked copy `agents/repo-owner/label_palette.json`. `script/lint` runs
+`agents/repo-owner/scripts/palette.py check-copy`, which clones partsfoundry/crate-workflows, so a
+full lint reads GitHub once; when the palette cannot be read, lint fails and says that the palette
+could not be read. CI runs it on every pull request, and a pull request merges only when it passes.
+`script/lint` also runs
 `script/hooks/refuse-rule-breaks --selftest`, `script/lane_measures --selftest`,
 `script/starting_context --selftest`, `script/opencode_junior --selftest`,
 `script/opencode_junior check`, `script/orchestrator --selftest`, `script/agent_id --selftest`,
@@ -46,6 +53,7 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/visible_text --selftest`, `script/owners --selftest`, `script/gh_reads --selftest`,
 `script/stable --selftest`, `script/stable_worktree --selftest`, `script/canary --selftest`,
 `script/heavy --selftest`, `script/reproduction --selftest`, `script/rework_report --selftest`,
+`script/scratch_sweep --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
 `script/lint` runs `script/owners check` too, so an action script with no registered owner, a
 duplicate action or a missing owner definition is a red run.
@@ -92,9 +100,12 @@ is left behind. `script/rehearsal --list` prints its scenarios:
   merges, and the next seat takes the lease over once it is stale and finishes the work. It fails
   when a dead owner's live lease can be taken, when its stale one cannot, when the lane that it
   left does not merge, or when its slot is not given back.
-- `provider-refuses`: a seat whose provider refuses its first call ends as failed, a pass then
-  starts nothing on that provider for 30 minutes, and then one start. It fails when a refusal is not
-  read as one, or when a pass starts work on a provider that refused in the last 30 minutes.
+- `provider-refuses`: a seat whose provider refuses its first call because the month is used up ends
+  as failed and leaves a hold: `status` shows it, a pass says that it would report it and starts
+  nothing, a second start is refused with the queue, the lease and the issues as they were, an hour
+  later a pass says that it would ask the provider, and a `probe` that is answered ends the hold. It
+  fails when a refusal makes no hold, when anything starts while it stands, or when an answer does
+  not end it.
 - `host-restarts`: a seat and its lane are killed, as a restart of the host ends them, while the
   start of a second seat is queued. Both runs stay listed as dead, and the next `drain` takes their
   slots back and starts the queued seat; nothing resumes an interrupted run
@@ -200,6 +211,30 @@ whole input uncached, about 0.01 USD for 100,000 tokens. The next call tries the
 which would otherwise keep a session on DeepInfra after one such call. When the pass renews, it pays
 again by itself.
 
+### When the provider refuses
+
+A refusal that will not pass by itself in minutes puts a hold on the host that `flash_host` names.
+While it stands, nothing new starts or continues there: `start`, `continue` and `junior-start` of a
+`vercel/` model, and `drain` whole, exit 2 with a line that begins `no start on <host>:`, and
+nothing is taken from a queue. Queued starts, hand-offs, branches and sessions stay where they are.
+A run that waits at the Token Pass's five-hour limit is ended within a minute, unless its next try
+is less than ten minutes away, and counts as such a refusal. A run on a gateway of the host neither
+makes nor meets a hold. The hold is one file, `provider.json`, beside the orchestrator's state file
+(`script/provider_hold.py`).
+
+| the hold says | the provider | what a person does |
+|---|---|---|
+| `month-used` | the Token Pass credits are used up until the next billing cycle | wait for the renewal, or change `flash_host` |
+| `no-credit` | the gateway has no prepaid credit left | add credit, or raise the budget if the key or the team has one |
+| `window-used` | the Token Pass's five-hour limit is used up | wait |
+| `key-refused` | the gateway refused the key, or worded another refusal in a new way | read the log of the session that the hold names, and repair the key |
+
+A pass reports a hold once, as a line of `pass.log` that holds `MAINTAINER`, and
+`script/orchestrator status` and `script/opencode_junior status` show a `provider` line for as long
+as it stands. Once an hour a pass asks the provider with one very small run; an answer ends the
+hold, and so does another value of `flash_host`. `script/opencode_junior probe` asks at once, for
+example after a top-up. A refused probe costs nothing, and an answered one about a tenth of a cent.
+
 ### Turning prepaid credit on
 
 Check first:
@@ -231,9 +266,8 @@ A run that is already going keeps the host it began with. Every later start and 
 new one, and nothing needs a restart. The first call of a continued session pays the full input
 price, since the new host has none of it cached.
 
-Where the passes start the work, wait for them: after the provider has refused a run, a pass starts
-nothing new for up to 30 minutes after the last refusal, and then makes one start to see that it is
-answered. The rest follows in the next passes.
+Where the passes start the work, wait for them: a hold that stands for the old value ends at the
+next pass, and the refusals of runs on the old value say nothing of the new one.
 
 ### The first check: cached input is billed as cached
 
@@ -804,6 +838,23 @@ systemd-cgls --user-unit agent_workflow_heavy.slice
 
 The exit statuses, and what the limit does not count, are in the docstring of `script/heavy`.
 
+## Scratch folders
+
+A clone, a `target` folder or other large scratch file goes under
+`${TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/tmp}`, which is on disk when `TMPDIR` is unset or names
+a disk. `/tmp` is memory on many hosts. A host whose runs come from a timer should give them a
+`TMPDIR` on disk.
+
+```
+script/scratch_sweep              print what it would remove, and remove nothing
+script/scratch_sweep --delete     remove it
+```
+
+It removes folders whose names end `-<number>` in `pr-review`, in the scratch root and in
+`/tmp/pr-review`. It keeps one that holds `.keep`, has anything changed in the last 24 hours, cannot
+be read in full, reaches another file system, or is used by a process of yours. Nothing runs it by
+itself.
+
 ## The sandbox
 
 `script/sandbox run --session NAME [--read-only PATH]... [--pass-environment NAME]... [--chdir PATH]
@@ -1119,7 +1170,9 @@ SENIORS" there). It starts the first Opus senior of a security issue from the is
 account has labelled it `security` (`script/orchestrator_opus_issues.py`). Where only a person or
 another agent can clear what stops the start of a Claude senior, Sonnet or Opus, it asks on the pull
 request, or on the issue where there is none. It returns a senior while a sweep runs too, and an
-agent that routes an ended junior itself runs `script/orchestrator take <session>` first. A pass
+agent that routes an ended junior itself runs `script/orchestrator take <session>` first. While the
+provider refuses calls a pass starts no run on it, reports that once and asks again once an hour
+("When the provider refuses"). A pass
 calls no model and waits for no run. A person runs it, or the timer below, once a person has turned
 that on. Like `pause` and `start`, it is refused inside a session the launcher started.
 `script/orchestrator pass --dry-run` prints what a pass would do, starts nothing and is allowed

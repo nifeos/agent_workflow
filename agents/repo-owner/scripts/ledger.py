@@ -72,6 +72,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config  # noqa: E402
 import deps  # noqa: E402
+import palette  # noqa: E402
 import triage  # noqa: E402
 import trust  # noqa: E402
 
@@ -214,11 +215,8 @@ def find(repo, label):
 
 def ensure_label(repo, labels):
     """Create the ledger label if the repository has none. An existing label is left alone."""
-    try:
-        gh('label', 'create', labels['ledger'], '-R', repo, '--color', '663355',
-           '--description', labels['ledger_description'])
-    except Failure:
-        pass
+    palette.ensure(gh, repo, labels['ledger'], palette.color('repo-ledger'),
+                   labels['ledger_description'])
 
 
 def title_key(text):
@@ -892,11 +890,16 @@ def selftest():
         triage.gh = saved_triage_gh
     labeled = [args for args in adopt_calls
                if args[:2] == ('issue', 'edit') and '--add-label' in args]
+    label_created = [args for args in adopt_calls if args[:2] == ('label', 'create')]
     cases += [
         ('an unlabeled ledger is adopted', adopted['number'], 21),
         ('adoption adds the configured label',
          bool(labeled) and labels['ledger'] in labeled[0], True),
         ('adoption edits the adopted number', labeled[0][2] if labeled else None, '21'),
+        ('adoption creates the label with the palette color',
+         (bool(label_created)
+          and label_created[0][label_created[0].index('--color') + 1]
+          == palette.color('repo-ledger')), True),
     ]
 
     hyphen_calls = []
