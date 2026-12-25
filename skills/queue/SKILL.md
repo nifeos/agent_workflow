@@ -641,11 +641,12 @@ flagged review of which the paragraph above holds nothing. Before you act on eit
 each overtaken ask with a comment of its own:
 `Ask withdrawn: <the ask's URL> is about <the older head>; <the new review's URL> judges <the head>`,
 with the URL exactly as GitHub gives it, since `ruling.py asks` reads this line and lists the ask no
-more. When no other ask waits, remove `needs-architect`, and remove `blocked` when no other hold in
-"Arming" explains it. On `nothing-flagged`, then mark the pull request ready if it is a draft,
-before arming it. An ask about anything else is not overtaken, and holds the pull request as before.
-A withdrawn ask neither waits nor covers a head. A ruling that comes after the withdrawal is the
-repository owner's to carry out.
+more. When no other ask waits, remove `needs-architect` unless it is a labeler hold
+(`agents/repo-owner.md`, "Asks"), and remove `blocked` when no other hold in "Arming" explains it.
+On `nothing-flagged`, then mark the pull request ready if it is a draft, before arming it. An ask
+about anything else is not overtaken, and holds the pull request as before. A withdrawn ask neither
+waits nor covers a head. A ruling that comes after the withdrawal is the repository owner's to carry
+out.
 
 An ask that is already ruled is not withdrawn, and its hold still has to come off. This paragraph
 never applies while the first paragraph above holds a flagged item: the `flagged` row alone decides

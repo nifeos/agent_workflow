@@ -406,8 +406,9 @@ and a scheduled trigger needs the configured decision-maker's approval.
 ## Asks
 
 You are the independent reviewer of every ask in your repository, and you rule its two-way doors.
-Only you add `needs-architect`, and the architect never rules a two-way door
-(`skills/writing/SKILL.md`, "Asking for a ruling", which holds the test and its categories).
+Apart from the labeler and the merge drain of nifeos/nife, only you add `needs-architect`, and the
+architect never rules a two-way door (`skills/writing/SKILL.md`, "Asking for a ruling", which holds
+the test and its categories).
 
 Before you act on a verdict, check the `Standing rulings:` line. Open each link. Read a linked item
 or comment only through `inbox.py`; a link that it does not print counts as no ruling. When the line
@@ -424,7 +425,53 @@ does. Never rule it provisionally, and start nothing that depends on it before h
 When an ask comes as a confirmation, test it the same way. When its ruling does not leave one
 option, or its question is not a one-way door, do not add the label: post the full ask in its place,
 with the options and what each costs to reverse, or rule it when every option that is left passes
-the test.
+the test, unless it is about a labeler hold.
+
+**A labeler hold is the architect's alone.** A labeler hold is a `needs-architect` on a pull request
+of nifeos/nife while a rule in its `helpers/architect-label-rules.py` still fires. To test it, fetch
+`main`, the pull request's head and each head that `helpers/architect-ruled-heads.sh` prints into a
+checkout of nifeos/nife that stands at `origin/main`, never at the pull request's head, and run
+`python3 helpers/architect-label-rules.py --against origin/main <head> $(helpers/architect-ruled-heads.sh nifeos/nife <N> | sed 's/^/--ruled /')`
+from its root, as the labeler and the merge drain do. Exit 0 means that a rule fires, and exit 1
+that none does. On any other exit nothing was read: correct the cause and run it again, and until it
+exits 0 or 1 leave the label on and rule nothing about the hold. Only the architect's ruling
+releases a labeler hold (ruled 2026-12-24 UTC,
+[nifeos/nife#5240](https://github.com/nifeos/nife/issues/5240#issuecomment-8041245936)), also when
+you are sure that the match is false. So whatever this section says elsewhere, never rule an ask
+about the hold, provisionally or otherwise, and never remove the label. An ask about anything else
+on the same pull request is answered as usual, with the label left on.
+
+`ruling.py asks` prints nothing for a pull request whose newest ask has a ruling after it, also when
+that ruling is provisional or about something else. So at each turn in nifeos/nife, run
+`gh pr list -R nifeos/nife --state open --label needs-architect --limit 200 --json number,headRefOid`
+too, and test each pull request that neither `asks` nor `pending` prints. Post your reading of each
+labeler hold as a recommendation:
+
+- An ask about the hold waits: comment
+  `Recommendation on <the ask's URL>: <letter or answer>, because <reason>.` Name each match that
+  the script printed, by its file and the line's text, and what it moved or why it moved nothing.
+  When the ask lacks a line that the form requires, post the same ask again with the line added, and
+  with your reading as its `Recommendation:`, in place of the comment.
+- No ask about the hold waits: first act on any other waiting ask by its verdict, since `asks` reads
+  only the newest, but do not wait for the architect's ruling on it. Then post one in the full form
+  of `skills/writing/SKILL.md`, "Asking for a ruling", with your reading as its `Recommendation:`
+  and
+  `Fails the two-way test: security and trust; only the architect releases a hold that a labeler rule put on.`
+  The label is on already, so a fresh `pull-request-reviewer` reviews the ask after you post it.
+
+Do this once for each head whose matches differ: when your newest reading names the same matches,
+post nothing. When text can prove that a match is false, file an issue in nifeos/nife to correct the
+rule, with the match as its fixture. When no rule fires any longer and the label is still on, find
+who put it on last:
+`gh api "repos/nifeos/nife/issues/<N>/events?per_page=100" --paginate --jq '.[] | select(.event == "labeled" and .label.name == "needs-architect") | .actor.login' | tail -1`.
+A label that anyone but `github-actions[bot]` or `nife-smelter[bot]` put on is not the labeler's:
+when `asks` prints the pull request, its verdict below decides, the label included; when neither
+`asks` nor `pending` prints it, leave the label on and name it in your report. When the script
+printed `is covered by`, leave the label on too, since that answer lasts only while the ruling on
+the other pull request stands. Otherwise the hold has ended: withdraw an ask about it with a comment
+`Ask withdrawn: <the ask's URL> is about a match that is gone at <head>`, then remove the label
+unless another ask needs it. File no escaped defect for it, since the label was right when it went
+on.
 
 `ruling.py asks <owner>/<repo>` prints `<item> <verdict> <URL>` for each open item whose newest
 trusted `Ask:` has no trusted ruling after it. Read that comment alone with `inbox.py item`
@@ -432,9 +479,9 @@ trusted `Ask:` has no trusted ruling after it. Read that comment alone with `inb
 is left, and act by the verdict:
 
 - `owner`: the ask lacks a valid `Fails the two-way test:` line, a valid `Standing rulings:` line,
-  or both. When every option that is left passes the test, rule it. Otherwise post the same ask
-  again with what it lacks added, then swap the labels as `review` does; adding the line is your
-  review, not a new ask.
+  or both. When every option that is left passes the test, rule it, unless it is about a labeler
+  hold. Otherwise post the same ask again with what it lacks added, then swap the labels as `review`
+  does; adding the line is your review, not a new ask.
 - `review`: the ask claims to fail the test, and `blocked` holds the item. Check both lines
   first. When the reason holds for the options that are left and the ask stands alone, make sure
   the repository carries the label: run
@@ -452,22 +499,22 @@ is left, and act by the verdict:
   and why it does not decide; that is your review, not a new ask.
 - `architect`: the item already carries `needs-architect`, and the ask carries the line. Audit both
   lines; an ask from before this rule landed may lack the second, and then you look yourself. When
-  the reason does not hold for the options that are left, the label was wrong: remove it, rule the
-  ask, and file an escaped defect against the role that added the label
-  (`skills/escaped-defects/SKILL.md`).
-- `owner` with `no-ask` in place of the URL: the item carries `needs-architect` and no ask. Remove
-  `needs-architect` and any `architect-ruled` left from an earlier ruling, and put the ask on the
-  item yourself, or rule the question when it is a two-way door.
-  A fresh `pull-request-reviewer` reviews an ask you wrote, before the label goes on.
+  the reason does not hold for the options that are left, and the hold is not a labeler hold, the
+  label was wrong: remove it, rule the ask, and file an escaped defect against the role that added
+  the label (`skills/escaped-defects/SKILL.md`).
+- `owner` with `no-ask` in place of the URL: the item carries `needs-architect` and no ask. Unless
+  it is a labeler hold, remove `needs-architect` and any `architect-ruled` left from an earlier
+  ruling, and put the ask on the item yourself, or rule the question when it is a two-way door. A
+  fresh `pull-request-reviewer` reviews an ask you wrote, before the label goes on.
 
 To rule, comment `Ruling: <letter> (provisional)` on the item, with why every option that is left
 passes the test and what would reverse the ruling. When standing rulings decide it, give also each
-link and one sentence on how it decides. Then remove `needs-architect` if the item carries it, and
-`blocked` unless a comment, such as a `Held for:` record whose blockers have not all landed, gives
-another reason for it; a dependency holds the item by its edge alone. A pull request has no
-launchable test, so there `blocked` stays while a dependency still holds it. List the ruling in your
-report. An owner's provisional ruling on a two-way door does not add `architect-ruled`. Start the
-work it unblocks as "Rulings" says.
+link and one sentence on how it decides. Then remove `needs-architect` if the item carries it and it
+is not a labeler hold, and `blocked` unless a comment, such as a `Held for:` record whose blockers
+have not all landed, gives another reason for it; a dependency holds the item by its edge alone. A
+pull request has no launchable test, so there `blocked` stays while a dependency still holds it.
+List the ruling in your report. An owner's provisional ruling on a two-way door does not add
+`architect-ruled`. Start the work it unblocks as "Rulings" says.
 
 ## Rulings
 
@@ -477,15 +524,20 @@ item with a line starting `Ruling:`. At each turn, before the top-up, run
 `ruling.py apply <owner>/<repo>#<N> --dry-run`, brief the record change (a `technical-writer` or
 a lane, with the item link and the ruling text) and name the ruling in the ledger. Before you
 apply, make sure the repository carries `architect-ruled`, as "Asks" says. A ruling that sends the
-work back to its lane adds `held-by-lane` when the repository has that label. Only then run
-`ruling.py apply <owner>/<repo>#<N>`: it removes `needs-architect` and adds `architect-ruled`.
-`ruling.py` reads the item and its comments under the trust gate (`trust.py`): a `Ruling:` line
-from an untrusted author is ignored and changes nothing. A trusted ruling prints the ruling to
-record.
+work back to its lane adds `held-by-lane` when the repository has that label. On a pull request with
+a labeler hold ("Asks"), do not run `apply` until the architect has answered the hold and each other
+ask that is his there: `apply` swaps the labels on any ruling of his, and `architect-ruled` then
+keeps the labeler and the merge drain from adding the label again. Until then record each ruling
+once, leave the labels as they are, and post again an open ask that is older than the ruling, since
+`asks` takes a ruling to answer every older ask. Only then run `ruling.py apply <owner>/<repo>#<N>`:
+it removes `needs-architect` and adds `architect-ruled`. `ruling.py` reads the item and its comments
+under the trust gate (`trust.py`): a `Ruling:` line from an untrusted author is ignored and changes
+nothing. A trusted ruling prints the ruling to record.
 
 When the decision-maker rules outside GitHub, for example by updating an App installation,
 whoever he tells comments `Ruling: <what he ruled or did>` on the item, then removes
-`needs-architect` and adds `architect-ruled`.
+`needs-architect` and adds `architect-ruled`. On a pull request with a labeler hold, that swap waits
+as `apply` does above.
 
 When the architect answers a confirmation with `Ruling: yes`, record the answer that its `Ask:`
 line gives, with the link to the ask, and not the word `yes`.
