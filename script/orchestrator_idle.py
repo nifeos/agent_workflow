@@ -72,9 +72,9 @@ THE REVIEWS. A review is asked for when every line below holds.
 The step shares the board read of `idle` and its early returns: no read with no room for a start,
 after a `github-failed`, or with no senior that ended here within `RETURN_HOURS`. A running sweep
 holds the idle lanes only, and the asks go on, since a sweep often runs and `add` keeps one entry
-when both ask. The step asks before it starts the idle lanes. It takes no slot, no count of the day and nothing from `free` or `allowed`: the next pass
-starts the review, under the limits that hold for every waiting review
-(`script/orchestrator_pass.py`, "THE REVIEWS").
+when both ask. The step asks before it starts the idle lanes. It takes no slot, no count of the day
+and nothing from `free` or `allowed`: the next pass starts the review, under the limits that hold
+for every waiting review (`script/orchestrator_pass.py`, "THE REVIEWS").
 
 BUGS. A senior started with `--issue` that set the owner line to `none` is not found. A session
 whose launcher died without writing its end is left to nifeos/agent_workflow#387. A senior that a

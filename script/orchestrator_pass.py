@@ -2759,8 +2759,8 @@ class Round:
 
     def idle(self, free, limit, allowed):
         """Queue each review that a lane waits for and nobody queued, and start a senior for each
-        lane whose senior ended with nothing to wait for (`script/orchestrator_idle.py`): `(free, allowed, stop)`, where `stop` ends the pass's new
-        starts."""
+        lane whose senior ended with nothing to wait for (`script/orchestrator_idle.py`): `(free,
+        allowed, stop)`, where `stop` ends the pass's new starts."""
         step = self.load_step('orchestrator_idle')
         return step.idle(self, self.passing_names(), self.load_step('orchestrator_sonnets'), free,
                          limit, allowed)
