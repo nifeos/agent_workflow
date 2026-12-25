@@ -151,19 +151,22 @@ brings a decision in chat or keeps a buffer of them.
 Only a decision that fails the two-way test goes to the architect. It fails when it is one of
 these: a one-way door, security and trust, money, an outward step, a public name, or a standing
 approval. Any other decision is a two-way door: it never carries `needs-architect`, and the
-repository owner rules it provisionally (`agents/repo-owner.md`, "Asks").
+repository owner rules it provisionally (`agents/repo-owner.md`, "Asks"). The one exception is a
+hold that nife's labeler or merge drain put on a pull request: while a rule still fires, only the
+architect releases it, and the owner posts its reading as a recommendation (the same section, "A
+labeler hold is the architect's alone").
 
 1. The ask's author posts the `Ask:` comment in the form below, then adds `blocked`, which keeps the
    item out of every lane while the ask waits. On a ready pull request the author also makes it a
    draft (`gh pr ready <N> --undo`), which is what holds it. The author never adds
-   `needs-architect`.
+   `needs-architect`. When a labeler hold is on already, the author leaves every label as it is.
 2. The repository owner reviews the ask at its next turn. It checks the `Standing rulings:` line
    first: it opens each link, and leaves out an option that a standing rule forbids. Then it checks
    the `Fails the two-way test:` line against the options that are left. When the line is missing or
-   its reason does not hold, the owner rules the ask. When the reason holds, the owner replaces
-   `blocked` with `needs-architect`, and removes any `architect-ruled` left from an earlier ruling
-   so it cannot release the new hold. A full ask about a one-way door that a standing ruling decides
-   is posted again as the confirmation below.
+   its reason does not hold, the owner rules the ask, unless it is about a labeler hold. When the
+   reason holds, the owner replaces `blocked` with `needs-architect`, and removes any
+   `architect-ruled` left from an earlier ruling so it cannot release the new hold. A full ask about
+   a one-way door that a standing ruling decides is posted again as the confirmation below.
 
 The review is of the ask itself, by a role other than its author, so a review that ran before the
 ask existed does not count. A fresh `pull-request-reviewer` reviews an ask the owner wrote.
@@ -242,7 +245,8 @@ A new `needs-architect` ask removes an `architect-ruled` left from an earlier ru
 ruling cannot release the new hold. An owner's provisional ruling on a two-way door does not add
 `architect-ruled`. When the decision-maker rules outside GitHub, whoever he tells comments
 `Ruling: <what he ruled or did>` on the item, then removes `needs-architect` and adds
-`architect-ruled`.
+`architect-ruled`. On a pull request with a labeler hold, the labels change only when the architect
+has answered the hold and each other ask that is his there (`agents/repo-owner.md`, "Rulings").
 
 ## Gates before a push
 
