@@ -450,6 +450,8 @@ def label_selftest(temporary, hosted, check):
             ('permission read', {'permission': 'read'},
              'who applied the label has no write permission on the repository'),
             ('an edited body', {'read': 'CANARY edited'}, edited),
+            ('another number', {'answer': json.dumps(
+                {'number': 8, 'body': 'CANARY body', 'body_html': shell('CANARY')})}, edited),
             ('no shell block', {'rendered': '<pre><code>CANARY</code></pre>'},
              'the issue has no shell block'),
             ('an empty block', {'rendered': shell('  ')}, 'the first shell block is empty'),
@@ -552,6 +554,9 @@ def workflow_selftest(check):
     check('workflow: no secret', 'secrets' not in text)
     check('workflow: no expression in a command',
           all('${{' not in line for line in text.splitlines() if 'run:' in line))
+    check('workflow: its own expressions', re.findall(
+        r'\$\{\{ *(.*?) *\}\}', text.partition('\njobs:\n')[0]) == ['github.event.issue.number'])
+    check('workflow: no checkout keeps its token', text.count('persist-credentials: false') == 3)
     repository = ['job.workflow_repository', 'job.workflow_sha']
     for name, permissions, expressions in (
             ('extract', '\n      issues: read',
