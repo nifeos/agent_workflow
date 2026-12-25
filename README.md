@@ -38,6 +38,7 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/lane_tokens --selftest`, `script/dependency_verdict --selftest`,
 `script/merge_records --selftest`, `script/block_edit --selftest`, `script/trial_cost --selftest`,
 `script/pin_drift --selftest`, `script/permission_probe --selftest`,
+`script/pull_request_body --selftest`,
 `script/installation_token --selftest`, `script/app_installations --selftest`,
 `script/sandbox --selftest`, `script/sandbox_egress.py --selftest`,
 `script/sandbox_token.py --selftest`,
@@ -1240,6 +1241,13 @@ author, so a lane whose body becomes its merge message is still counted.
 
 The cost is one GraphQL query per 25 pull requests, about 11 points each, and one search per day of
 the range.
+
+## Pull request bodies
+
+`script/pull_request_body` reads and writes a pull request's body, and refuses a write when the
+body changed since the read, so an edit from an old copy does not erase an owner line or another
+session's text. GitHub has no conditional write of a body, so a window of about a second is left
+(BUGS in the script).
 
 ## Merge records
 
