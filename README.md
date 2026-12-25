@@ -1448,11 +1448,12 @@ and exits 1 when it lists any. It also lists a pull request whose owner is on an
 shown no activity for two hours, and one that is ready, CLEAN, not held and not armed. It also lists
 a pull request with owner `none` that waits for its next senior: one whose review wait is answered
 by a review that nobody has taken up, and one that `STOP sonnet-fallback` hands to a Claude Sonnet
-senior. Only a pull request by a trusted author is listed, and only a trusted author's `WAITING`
-line counts. The shepherd's hourly sweep runs it (`skills/queue/SKILL.md`), and acts on each line's
-route (`agents/shepherd.md`, "Stalled lanes"); only a `new-lane` or `release` route releases an
-owner line. Private repositories are left out. `--repository <owner>/<repo>` reads that repository
-only.
+senior. One with a comment or review of a trusted author that another account edited is listed for
+the maintainer, unless it already waits for the architect. Only a pull request by a trusted author
+is listed, and only a trusted author's `WAITING` line counts. The shepherd's hourly sweep runs it
+(`skills/queue/SKILL.md`), and acts on each line's route (`agents/shepherd.md`, "Stalled lanes");
+only a `new-lane` or `release` route releases an owner line. Private repositories are left out.
+`--repository <owner>/<repo>` reads that repository only.
 
 The route comes from the state of the owner, and of each owner string its `WAITING` reason names,
 as `script/owner_state show` gives it on this machine ("Owner state"): `leave` while one of them

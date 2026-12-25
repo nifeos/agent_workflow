@@ -170,11 +170,12 @@ slot and no start once the pass gets this far; one that ends before this step (`
 
 THE IDLE LANES. After the Claude seniors and before the sweep, a pass starts the next Flash senior of
 each open draft whose last senior on this host ended and left nothing to wait for
-(`script/orchestrator_idle.py`, "THE RULE"): no `WAITING`, `STOP` or open `Ask:`, no hold in its
-labels or body, and an owner line that names nobody else. It leaves the owner line as it is, starts
-none while a sweep runs, and starts at most `IDLE_RETURNS` on one pull request in 24 hours, within
-`RETURN_LIMIT` senior starts of any kind. It prints `idle <session> <pull request>` for each, and
-`idle-held <pull request> (over the limit)` in each pass while only a limit holds the lane.
+(`script/orchestrator_idle.py`, "THE RULE"): no `WAITING`, `STOP` or open `Ask:`, no comment that
+another account edited, no hold in its labels or body, and an owner line that names nobody else. It
+leaves the owner line as it is, starts none while a sweep runs, and starts at most `IDLE_RETURNS` on
+one pull request in 24 hours, within `RETURN_LIMIT` senior starts of any kind. It prints `idle
+<session> <pull request>` for each, and `idle-held <pull request> (over the limit)` in each pass
+while only a limit holds the lane.
 
 THE SONNET SENIORS. After the returns and before the sweep, a pass starts the Claude Sonnet senior
 of each lane that is due, or releases the lane for the next pass (`script/orchestrator_sonnets.py`,
@@ -10308,6 +10309,10 @@ def selftest(junior, module):
             def waiting(line):
                 return [said(line, 10, 30)]
 
+            def edited_last(one, editor):
+                return [dict(one, lastEditedAt='2026-12-01T09:00:00Z', editor=editor)]
+
+            an_app = {'__typename': 'Bot', 'login': 'an-app'}
             recently = {'body': 'here', 'createdAt': ago(minutes=5), 'author': member,
                         'url': 'https://github.com/nifeos/r/pull/3#c2'}
             got = {
@@ -10319,6 +10324,8 @@ def selftest(junior, module):
                 'words': idle_not_due(comments=waiting('WAITING the next part')),
                 'ask': idle_not_due(comments=[said('Ask: which?', 8, 10)]),
                 'stop': idle_not_due(comments=[said(stopped_line, 8)]),
+                'edited comment': idle_not_due(comments=edited_last(said('Pushed.', 8), an_app)),
+                'edited review': idle_not_due(reviews=edited_last(reviewed(hour=8), an_app)),
                 **{label: idle_not_due(labels=[label]) for label in (
                     'needs-architect', 'needs-bench', 'held-by-lane', 'held-for-red-trunk',
                     'security')},
@@ -10366,6 +10373,9 @@ def selftest(junior, module):
                     comments=[said('WAITING plan-review x', 10, 30, author=stranger)]),
                 'ruled ask': idle_count(comments=[said('Ask: which?', 8, 10),
                                                   said('Ruling: this one.', 8, 20)]),
+                "a member's edit": idle_count(comments=edited_last(said('Pushed.', 8), member)),
+                "a stranger's edited comment": idle_count(
+                    comments=edited_last(said('Pushed.', 8, author=stranger), an_app)),
                 'blocked-by none': idle_count(body='\nBlocked-by: none\n'),
                 'blocked on nothing': idle_count(body='\n**Blocked on:** nothing.\n'),
                 'blocked elsewhere': idle_count(labels=['blocked']),
