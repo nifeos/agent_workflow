@@ -471,7 +471,8 @@ with `--model` runs on the model it names.
   starts nothing new on any provider for 30 minutes, the roles on Vercel included, since it keeps
   one judgment for all opencode runs.
 - A gateway that answers 429 or 503 is asked again by opencode with no limit. A shortage that lasts
-  until the run's timeout ends as `exit timeout`, which the pass reads as `refused` too.
+  until the run's timeout ends as `exit timeout`, which the pass reads as `refused` too when the
+  run had no answered turn.
 - When the provider's entry is missing or the gateway is away, no other provider is tried.
 - An agent ID minted by a session without the variables, for a junior that a pass then starts, has
   the shipped model in the agent ledger. The session's state has the right one.
@@ -1138,6 +1139,8 @@ A pass ends without a start when the fleet is paused, when the checkout that hol
 on a branch, when it moved the checkout, when its checkout has changes or could not be moved, when
 no slot is free, when the daily limit is used up, when the last runs do not show that the provider
 answers (after the waiting reviews), or when GitHub's hourly allowance is low.
+Only an error of the provider, or a time limit with no answered turn, counts against the provider,
+and the line of the pass then names the run and the error.
 `script/orchestrator_pass.py` states each limit and what each refusal of `junior-start` and `drain`
 does to a pass, and every pass adds one line to `pass.log`, beside the orchestrator's state file.
 

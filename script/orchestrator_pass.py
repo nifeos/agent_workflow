@@ -337,12 +337,16 @@ whose owner is to be given back; none when the agent ledger cannot be read), les
 started or, in a dry run, said it would start. It has no cap: when it is as large as the pool, no
 new work starts until the waiting work has run. With a slot free and work still waiting, something
 other than slots holds that work, so the pass keeps none. The line of the pass has `kept <n>` after
-`credit <word>` when the count is over 0. A dry run states it and writes nothing.
+`credit <word>` and, when there is one, `refused by <why>`, when the count is over 0. A dry run
+states it and writes nothing.
 
 THE CREDIT. No command reads the allowance of the provider the fleet runs on
 (nifeos/agent_workflow#429), so a pass judges by what the provider last did, from the opencode
-session states on this host; `credit_word` gives the rule. A timeout counts as a refusal because
-opencode waits without an error at the provider's five-hour limit.
+session states on this host; `credit_word` gives the rule. Only an error of the provider counts
+as a refusal, or a time limit of a run that got no answered turn, since opencode waits without an
+error at the provider's five-hour limit (`verdict`). Any other error, such as of opencode's own
+database, says nothing of the provider. When a refusal decides the word, the line of the pass has
+`refused by <session> (<cause>)` after `credit <word>`.
 
 A DRY RUN does not fetch or move its checkout. It takes no lock, runs no `stable_worktree make`,
 `review_wait`, `junior-start`, `drain`, `wait` or `start`, runs no command for the Claude seniors
@@ -479,7 +483,10 @@ nifeos/agent_workflow#495; `Round.main_red`, `Round.red`, `MAIN_RED_LABEL`, `MAI
 `MAIN_RED_ISSUES`, `MAIN_RED_BRIEF`, the label `main-red` and the words `main-red` and
 `main-red-unread`, provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#547;
 `SEAT_SHARE_PERCENT`, `seat_limit`, `Round.seat_limited`, `starts_part` and the word
-`seat-daily-limit`, provisional, minted 2026-12-23 (UTC) by lane/388-seat-daily-limit.
+`seat-daily-limit`, provisional, minted 2026-12-23 (UTC) by lane/388-seat-daily-limit;
+`launcher_part`, `error_lines`, `turn_answered`, `verdict`, `reason_text`, `REASON_CHARACTERS`,
+`Round.why` and the part `refused by`, provisional, minted 2026-12-25 (UTC) in
+nifeos/agent_workflow#634.
 """
 
 import contextlib
@@ -505,6 +512,8 @@ HAND_OFF_MINUTES = 60
 EVIDENCE_HOURS = 2
 # how long a provider refusal stops every start: long enough not to run into the same limit at once
 REFUSAL_MINUTES = 30
+# how much of a refusal's cause the line of a pass says
+REASON_CHARACTERS = 120
 # points or requests that must be left in each of GitHub's hourly GraphQL and REST allowances, which
 # the whole fleet shares
 GITHUB_FLOOR = 1000
@@ -770,34 +779,94 @@ def checkout_word(checkout):
 
 # ---- the credit --------------------------------------------------------------------------------
 
-def judge(state):
-    """What an ended run says of the provider: `refused`, `answered`, or None for nothing."""
+def launcher_part(state):
+    """The launcher's part of the summary, as lines: those before the first empty line. The run's
+    own last message follows it and is not read."""
+    summary = state.get('summary')
+    return (summary if isinstance(summary, str) else '').split('\n\n', 1)[0].split('\n')
+
+
+def error_lines(part):
+    """The lines of `part` that say opencode reported an error; two forms are Claude Code's."""
+    return [line for line in part if line.startswith('error ')
+            and line not in ('error declined', 'error no result object')]
+
+
+def turn_answered(state, part):
+    """Whether the run got an answer before it ended: it ran a command, or it is its session's
+    first run and has output tokens. Commands are counted per run; tokens add up over the runs."""
+    one_run = state.get('runs', 1) == 1
+    for line in part:
+        if line.startswith('commands '):
+            name = 'total='
+        elif line.startswith('tokens ') and one_run:
+            name = 'output='
+        else:
+            continue
+        values = [field[len(name):] for field in line.split() if field.startswith(name)]
+        if values and values[-1].isascii() and values[-1].isdigit() and int(values[-1]) > 0:
+            return True
+    return False
+
+
+def verdict(state):
+    """`(word, why)`: what an ended run says of the provider, `refused`, `answered` or None for
+    nothing, and for `refused` the cause, else ''.
+
+    An `error provider.<kind>` line is a refusal, whatever the kind. Any other error says nothing:
+    `unknown` is opencode's word for what it did not classify, such as its own database. A time
+    limit is a refusal only when the run had no answered turn, since opencode waits in silence at
+    the provider's five-hour limit; so is one with no session line, which a silent provider leaves.
+
+    Two limits: a run whose provider stops answering midway ends as a time limit after answered
+    turns and says nothing, and `provider.invalid-request` or `provider.invalid-output` of one run
+    stops the passes as any refusal does.
+    """
     code = state.get('exit')
     if code == 'launcher error' or (isinstance(code, str) and code.startswith('signal ')):
-        return None
-    summary = state.get('summary')
-    # the launcher's part alone: the run's own last message, after the first empty line, is not read
-    part = (summary if isinstance(summary, str) else '').split('\n\n', 1)[0].split('\n')
-    provider_error = any(line.startswith('error ')
-                         and line not in ('error declined', 'error no result object')
-                         for line in part)
-    if provider_error or 'exit timeout' in part or not part[0].startswith('session '):
-        return 'refused'
+        return None, ''
+    part = launcher_part(state)
+    errors = error_lines(part)
+    for line in errors:
+        if line.startswith('error provider.'):
+            return 'refused', line.removeprefix('error ')
+    if errors:
+        return None, ''
+    if 'exit timeout' in part:
+        if turn_answered(state, part):
+            return None, ''
+        return 'refused', 'time limit with no answered turn'
+    if not part[0].startswith('session '):
+        return None, ''
     if type(code) is int and code == 0:
-        return 'answered'
-    return None
+        return 'answered', ''
+    return None, ''
+
+
+def judge(state):
+    """The word of `verdict`."""
+    return verdict(state)[0]
+
+
+def reason_text(text):
+    """`text` fit for one part of a pass's line: printable, on one line, with no `\u00b7`, at most
+    `REASON_CHARACTERS` long."""
+    kept = ''.join(c if c.isprintable() and c != '\u00b7' else ' ' for c in text)
+    return ' '.join(kept.split())[:REASON_CHARACTERS]
 
 
 def credit_word(junior, reserve, now, credit_state):
-    """What the provider's last runs allow: `answers`, `unproven`, `silent`, `refused`, `unread`
-    or `low`. Only opencode runs count. The newest ended run that says anything decides."""
+    """`(word, why)`: what the provider's last runs allow, `answers`, `unproven`, `silent`,
+    `refused`, `unread` or `low`. Only opencode runs count. The newest ended run that says anything
+    decides. When that is a refusal and it decides the word, `why` is `<session> (<cause>)`; else
+    it is ''."""
     directory = os.path.dirname(junior.session_path('x', '.json'))
     try:
         names = sorted(os.listdir(directory))
     except FileNotFoundError:
         names = []
     except OSError:
-        return 'unread'
+        return 'unread', ''
     evidence = datetime.timedelta(hours=EVIDENCE_HOURS)
     ended = []
     going = False
@@ -813,9 +882,9 @@ def credit_word(junior, reserve, now, credit_state):
             except FileNotFoundError:
                 continue
             except OSError:
-                return 'unread'
+                return 'unread', ''
             if now.timestamp() - changed <= evidence.total_seconds():
-                return 'unread'
+                return 'unread', ''
             continue
         model = state.get('model')
         if isinstance(model, str) and model.startswith('claude-code/'):
@@ -823,26 +892,27 @@ def credit_word(junior, reserve, now, credit_state):
         if state.get('status') == 'running':
             going = going or junior.launcher_running(session)
         elif state.get('status') == 'ended':
-            said = judge(state)
+            said, cause = verdict(state)
             if said is not None:
                 at = parse_time(state.get('ended'))
                 if at is not None:
-                    ended.append((at, said == 'refused', said))
+                    why = f'{session} ({reason_text(cause)})' if said == 'refused' else ''
+                    ended.append((at, said == 'refused', why))
     if os.environ.get('OPENROUTER_API_KEY'):
         remaining, _cost = credit_state()
         if remaining is None:
-            return 'unread'
+            return 'unread', ''
         if remaining < reserve:
-            return 'low'
+            return 'low', ''
     if ended:
-        at, refused, _said = max(ended)
+        at, refused, why = max(ended)
         if refused:
             if now - at <= datetime.timedelta(minutes=REFUSAL_MINUTES) or going:
-                return 'refused'
-            return 'unproven'
+                return 'refused', why
+            return 'unproven', why
         if now - at <= evidence:
-            return 'answers'
-    return 'silent' if going else 'unproven'
+            return 'answers', ''
+    return 'silent' if going else 'unproven', ''
 
 
 # ---- what junior-start said --------------------------------------------------------------------
@@ -1083,13 +1153,12 @@ def seat_failed(junior, state, states, with_lane):
     # it worked until its time was up
     if code == 'timeout' and session in with_lane:
         return False
-    summary = state.get('summary')
-    part = (summary if isinstance(summary, str) else '').split('\n\n', 1)[0].split('\n')
+    part = launcher_part(state)
     refused_request = any(line.startswith('error provider.invalid-request:') for line in part)
     if code == 'timeout' or (type(code) is int and refused_request):
         # without another answered run the provider may be what hung
         return True if answered_before(states, session, end) else None
-    if judge(state) == 'refused':
+    if error_lines(part) or not part[0].startswith('session '):
         return None
     return True if type(code) is int else None
 
@@ -1515,6 +1584,7 @@ class Round:
         self.stored = None
         self.slots = 0
         self.word = '-'
+        self.why = ''
         self.started = []
         self.notes = []
         self.tally = {}
@@ -1611,6 +1681,7 @@ class Round:
         parts = [f'{stamp(self.clock())} pass: started {len(self.started)}',
                  f'slots {len(live)}/{self.slots}', f"queued {len(state['queue'])}",
                  f'starting {len(starting)}', f'credit {self.word}',
+                 *([f'refused by {self.why}'] if self.why else []),
                  *([f'kept {self.kept}'] if self.kept > 0 else []), *([back] if back else []),
                  *self.started, *self.notes]
         for (reason, detail), count in self.tally.items():
@@ -1734,8 +1805,8 @@ class Round:
         limit = policy['starts_per_day']
         if len(self.memory['starts']) >= limit:
             return self.end(records, 'daily-limit', free)
-        self.word = credit_word(self.junior, policy['reserve_usd'], self.clock(),
-                                self.credit_state)
+        self.word, self.why = credit_word(self.junior, policy['reserve_usd'], self.clock(),
+                                          self.credit_state)
         allowed = ALLOWED.get(self.word, 0)
         if allowed == 0 and not reviews:
             return self.end(records, f'credit-{self.word}', free)
@@ -3956,7 +4027,7 @@ def selftest(junior, module):
             ends('pass daily limit reads nothing', 'daily-limit', arrange=used_up)
             ends('pass credit reads nothing', 'credit-refused', credit='refused',
                  arrange=lambda: ran('8', minutes=5, code=1,
-                                     summary=f'session {sid("8")}\nexit 1\nerror APIError: x\n'))
+                                     summary=f'session {sid("8")}\nexit 1\nerror provider.quota: x\n'))
 
             with scratch():
                 hand_off(a)
@@ -4218,8 +4289,76 @@ def selftest(junior, module):
             credit('pass credit timeout is refused', 'refused',
                    lambda: ran('1', code='timeout',
                                summary=f'session {sid("1")}\nexit timeout\nlog /l\n\n'))
-            credit('pass credit no session is refused', 'refused',
+            credit('pass credit no session says nothing', 'unproven',
                    lambda: ran('1', code=1, summary='exit 1\nlog /l\nboom\n'))
+
+            def local_errors():
+                ran('1', minutes=20)
+                for name, minutes in (('2', 3), ('3', 2), ('4', 1)):
+                    ran(name, minutes=minutes, code=1,
+                        summary=f'session {sid(name)}\nexit 1\n'
+                                'error unknown: Failed to execute statement\n')
+
+            credit('pass credit passes over local errors', 'answers', local_errors)
+
+            head = f'session {sid("1")}\n'
+            late = head + 'exit timeout\nlog /l\n'
+            idle = 'commands /l total=0 failed=0\n'
+            silent = 'tokens input=0 output=0 reasoning=0\n'
+            spoke = 'tokens input=5 output=7 reasoning=0\n'
+            for label, code, summary, runs, word in (
+                    ('judge local database error', 1,
+                     head + 'error unknown: Failed to execute statement\n', 1, None),
+                    ('judge local transport error', 130,
+                     head + 'error unknown: Transport: ECONNRESET: x\n', 1, None),
+                    ('judge local error with exit 0', 0, head + 'error unknown: x\n', 1, None),
+                    ('judge time limit after commands', 'timeout',
+                     late + 'commands /l total=3 failed=0\ntokens unknown\n', 1, None),
+                    ('judge time limit after an answer', 'timeout', late + idle + spoke, 1,
+                     None),
+                    ('judge time limit with no answer', 'timeout', late + idle + silent, 1,
+                     'refused'),
+                    ('judge time limit of a continued run', 'timeout', late + idle + spoke, 2,
+                     'refused'),
+                    ('judge no credit', 1, head + 'error provider.quota: 402 x\n', 1,
+                     'refused'),
+                    ('judge rate limit', 1, head + 'error provider.rate-limit: 429 x\n', 1,
+                     'refused'),
+                    ('judge refused key', 1, head + 'error provider.auth: 401 x\n', 1,
+                     'refused'),
+                    ('judge provider not reached', 1, head + 'error provider.transport: x\n', 1,
+                     'refused'),
+                    ('judge new provider kind', 1, head + 'error provider.brand-new: x\n', 1,
+                     'refused'),
+                    ('judge both errors', 1,
+                     head + 'error unknown: x\nerror provider.quota: y\n', 1, 'refused'),
+                    ('judge no session', 1, 'exit 1\nlog /l\nboom\n', 1, None),
+                    ('judge time limit with no session', 'timeout', 'exit timeout\nlog /l\n', 1,
+                     'refused')):
+                expect(label, judge({'exit': code, 'summary': summary, 'runs': runs}), word)
+
+            def parts_after(arrange):
+                """The parts of the line of a pass after `arrange`, with a hand-off waiting."""
+                with scratch(answered=False):
+                    hand_off(a)
+                    arrange()
+                    return once().parts
+
+            def long_refusal(minutes):
+                ran('1', minutes=minutes, code=1,
+                    summary=f'session {sid("1")}\nexit 1\n'
+                            f'error provider.quota: a  b \u00b7 c {"x" * 150}\n')
+
+            named = f'refused by {sid("1")} (provider.quota: a b c {"x" * 98})'
+            for label, word, minutes in (('pass line names the refusal', 'refused', 5),
+                                         ('pass line names an old refusal', 'unproven', 31)):
+                parts = parts_after(lambda: long_refusal(minutes))
+                after = parts.index(f'credit {word}') + 1 if f'credit {word}' in parts else 0
+                expect(label, (after > 0, parts[after:after + 1]), (True, [named]))
+            parts = parts_after(lambda: ran('1'))
+            expect('pass line names no answer',
+                   ('credit answers' in parts,
+                    [part for part in parts if part.startswith('refused by')]), (True, []))
 
             def passed_over():
                 ran('1', minutes=20)
@@ -5553,7 +5692,7 @@ def selftest(junior, module):
 
             def refused_answer():
                 ran('8', minutes=5, code=1,
-                    summary=f'session {sid("8")}\nexit 1\nerror APIError: x\n')
+                    summary=f'session {sid("8")}\nexit 1\nerror provider.quota: x\n')
 
             with scratch():
                 set_policy(slots=6)
@@ -6520,7 +6659,7 @@ def selftest(junior, module):
                 watch_policy()
                 source('a', asks(1, 2), minutes=50)
                 ran('8', minutes=40, code=1,
-                    summary=f'session {sid("8")}\nexit 1\nerror APIError: x\n')
+                    summary=f'session {sid("8")}\nexit 1\nerror provider.quota: x\n')
                 r = watching()
                 expect('watch limits', ('credit unproven' in r.parts, watched(r)),
                        (True, [pr(1)]))
@@ -6719,6 +6858,11 @@ def selftest(junior, module):
                     verdict(1, summary=f'session {sid("a")}\nexit 1\n\n'
                                        'error provider.invalid-request: quoted\n')],
                    [True, True, None, None, None, None, None, True])
+            local = 'error unknown: Failed to execute statement'
+            expect('hold ends',
+                   [verdict(1, local), verdict(1, local, others=[answered(30)]),
+                    verdict(1, summary='exit 1\nlog /l\nboom\n')],
+                   [None, None, None])
             bad_request = 'error provider.invalid-request: too long'
             evidence = [answered(30)]
             expect('hold ends',
