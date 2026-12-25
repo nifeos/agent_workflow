@@ -1267,6 +1267,11 @@ add them only once every checkout on the host that starts runs has them, and tak
 one goes back behind them. `script/orchestrator pass --dry-run` shows what they do. The three names
 are provisional.
 
+A pass also reads one line of `directions.md` beside the policy file, `Issues first:
+<owner>/<repo>#<N> ...`, and seats those repositories, after `seat_first`, with those issues first. A
+file or line that it cannot use is ignored whole, and the line of the pass has
+`directions-ignored (<why>)`. `script/orchestrator_directions.py` states the form and the refusals.
+
 ### The timer
 
 `script/orchestrator timer on` makes this host run a pass every 5 minutes, and `script/orchestrator
