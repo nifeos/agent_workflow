@@ -764,7 +764,7 @@ The repo owner of that repository runs it at most once a day.
 
 Every heavy command of the fleet (a build, clippy, a whole lint or test suite, a proof, fuzzing,
 mutation testing) starts through `script/heavy`. It reserves the memory the command may use, out of
-one limit for the host, so the fleet's sessions cannot take more than that together.
+one limit for the host, so the heavy commands together cannot take more than that.
 
 ```
 script/heavy [--memory SIZE] [--wait SECONDS] -- COMMAND [ARGUMENT]...

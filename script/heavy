@@ -73,6 +73,7 @@ MEGABYTE = 1024 ** 2
 GIGABYTE = 1024 ** 3
 DEFAULT_MEMORY = 8 * GIGABYTE
 DEFAULT_WAIT = 90
+SHOWN = 100
 USAGE = "script/heavy [--memory SIZE] [--wait SECONDS] -- COMMAND [ARGUMENT]..."
 
 
@@ -100,6 +101,12 @@ def size_text(size):
     if size and size % GIGABYTE == 0:
         return f"{size // GIGABYTE}G"
     return f"{size // MEGABYTE}M"
+
+
+def shown(command):
+    """The command on one line for a message, cut to SHOWN characters."""
+    text = " ".join(shlex.join(command).split("\n"))
+    return text if len(text) <= SHOWN else text[:SHOWN] + "..."
 
 
 def settings_path():
@@ -244,7 +251,7 @@ def take_room(lock, slice_directory, memory, limit, wait, command):
         held = False
     if held and fits(limit):
         return
-    name = " ".join(shlex.join(command).split("\n"))
+    name = shown(command)
     held_sum = size_text(reserved(slice_directory, limit))
     print(f"heavy: waiting for {size_text(memory)}: heavy commands hold {held_sum} of "
           f"{size_text(limit)}. This call gives up after {wait} s without starting {name}.",
@@ -299,6 +306,9 @@ def selftest_offline(check):
                        ("0G", None), ("08G", None), ("8", None), ("8g", None), ("1.5G", None),
                        ("8GB", None), ("", None), ("8G\n", None)):
         check(f"SIZE {text!r}", parse_size(text) == want)
+    check("a command of 100 characters is shown whole", shown(["x" * 100]) == "x" * 100)
+    check("a longer command is cut", shown(["x" * 101]) == "x" * 100 + "...")
+    check("a command is shown on one line", shown(["a\nb"]) == "'a b'")
     with tempfile.TemporaryDirectory() as directory:
         path = os.path.join(directory, "heavy.toml")
         half = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // 2
@@ -356,14 +366,17 @@ class Live:
     def file(self, name):
         return os.path.join(self.directory, name)
 
-    def start(self, command, memory="64M", wait=60):
+    def start(self, command, memory="64M", wait=60, path=None):
         """Start a call in a process group of its own; `.output` names its output and errors."""
         self.count += 1
         output = self.file(f"output{self.count}")
+        environment = dict(self.environment)
+        if path:
+            environment["PATH"] = path + os.pathsep + environment.get("PATH", os.defpath)
         with open(output, "w") as handle:
             process = subprocess.Popen(
                 [sys.executable, SCRIPT, "--memory", memory, "--wait", str(wait), "--", *command],
-                env=self.environment, stdin=subprocess.DEVNULL, stdout=handle, stderr=handle,
+                env=environment, stdin=subprocess.DEVNULL, stdout=handle, stderr=handle,
                 start_new_session=True)
         process.output = output
         self.processes.append(process)
@@ -439,10 +452,14 @@ def case_acceptance(live, check):
 def case_gives_up(live, check):
     live.holder("first")
     live.holder("second")
-    late = live.marking("late", wait=1)
+    command = [sys.executable, "-c", live.MARK, live.file("late"), "0", "x" * SHOWN]
+    late = live.start(command, wait=1)
     check("a full limit ends a call with exit 75", live.end(late) == 75)
-    check("it names the command as not started", "was not started: no room for 64M in 1 s"
-          in live.said(late) and live.file("late") in live.said(late))
+    said, name = live.said(late), shown(command)
+    check("it names the command as not started",
+          f"heavy: {name} was not started: no room for 64M in 1 s." in said)
+    check("both messages cut a long command",
+          name.endswith("...") and f"without starting {name}." in said and "x" * SHOWN not in said)
     check("its command did not run", not os.path.exists(live.file("late")))
 
 
@@ -501,6 +518,43 @@ def case_arguments(live, check):
           and live.said(echo) == "".join(f"[{argument}]\n" for argument in arguments))
 
 
+# A `systemd-run` that holds back the start of a scope: it writes a marker, waits for a release
+# file and then executes the real one. `--help` goes straight to the real one.
+SLOW_SYSTEMD_RUN = """#!{python}
+import os, sys, time
+real, marker, release = {real!r}, {marker!r}, {release!r}
+if sys.argv[1:] != ["--help"]:
+    open(marker, "w").close()
+    end = time.monotonic() + 60
+    while not os.path.exists(release) and time.monotonic() < end:
+        time.sleep(0.05)
+os.execv(real, [real, *sys.argv[1:]])
+"""
+
+
+def case_lock_until_scope(live, check):
+    directory = live.file("slow")
+    os.mkdir(directory)
+    path = os.path.join(directory, "systemd-run")
+    with open(path, "w") as handle:
+        handle.write(SLOW_SYSTEMD_RUN.format(
+            python=sys.executable, real=shutil.which("systemd-run"),
+            marker=live.file("ready-slow"), release=live.file("release-slow")))
+    os.chmod(path, 0o700)
+    first = live.marking("slow-first", memory="128M", path=directory)
+    live.until(lambda: os.path.exists(live.file("ready-slow")), first)
+    second = live.marking("slow-second")
+    live.waiting(second)
+    time.sleep(2)
+    check("the second call has not run before the first scope exists",
+          second.poll() is None and not os.path.exists(live.file("slow-second")))
+    live.release("slow")
+    check("both run after the release",
+          live.end(first) == 0 and live.end(second) == 0
+          and os.path.exists(live.file("slow-first"))
+          and os.path.exists(live.file("slow-second")))
+
+
 def selftest_live(check):
     """Part two: the cases against the user manager."""
     with tempfile.TemporaryDirectory() as directory:
@@ -508,7 +562,7 @@ def selftest_live(check):
         try:
             for case in (case_acceptance, case_gives_up, case_killed_holder, case_nested,
                          case_above_the_limit, case_killed_above_its_memory, case_queue,
-                         case_arguments):
+                         case_arguments, case_lock_until_scope):
                 try:
                     case(live, check)
                 except (AssertionError, subprocess.TimeoutExpired) as error:
