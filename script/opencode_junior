@@ -138,22 +138,21 @@ before anything runs. The role is the one the session's ledger row records, so a
 started as another agent resumes as that agent; a session with no row resumes as `junior-engineer`.
 
 Both write opencode's stdout to `<cache>/agent_workflow/opencode/<UTC yyyymmddThhmmssZ>-<pid>.jsonl`
-and its stderr to the same path with `.err` (`<cache>` is `$XDG_CACHE_HOME` or `~/.cache`). The
-log of a Claude Code run is the whole stream of the run (`--output-format stream-json --verbose`),
-one JSON object a line, as an opencode log already is, tool output included. Both files are
-readable by their owner alone (mode 0600). Both
-kill the whole process tree (every descendant of opencode, then its process group: opencode 2.2.0
-gives each shell command its own process group) and record `exit timeout` after `--timeout` seconds
-(default 7200). On Linux the launcher is a subreaper (`prctl(PR_SET_CHILD_SUBREAPER)`), so a job
-that a command backgrounds and leaves, reparented away from opencode's tree, is killed too, and so
-is any process left after opencode exits normally. While the run lasts, it also waits, twice a
-second, for every child that has exited other than opencode, so no orphan stays a zombie that
-`kill -0` reports alive; it never collects opencode's own exit status, which it reports. On
-SIGTERM, SIGINT or SIGHUP they kill the tree the same way, record `exit signal <NAME>` (for
-example `exit signal SIGTERM`), and exit `128 + signal number`. A second signal during the ending
-is ignored, a signal while the launcher ends what opencode left behind does not change the exit
-code, and a signal during a timeout's ending is recorded in place of `timeout`. At the end of a run
-they print, to stdout:
+and its stderr to the same path with `.err` (`<cache>` is `$XDG_CACHE_HOME` or `~/.cache`). The log
+of a Claude Code run is the whole stream of the run (`--output-format stream-json --verbose`), one
+JSON object a line, as an opencode log already is, tool output included. Both files are readable by
+their owner alone (mode 0600). Both kill the whole process tree (every descendant of opencode, then
+its process group: opencode 2.2.0 gives each shell command its own process group) and record `exit
+timeout` after `--timeout` seconds (default 7200). On Linux the launcher is a subreaper
+(`prctl(PR_SET_CHILD_SUBREAPER)`), so a job that a command backgrounds and leaves, reparented away
+from opencode's tree, is killed too, and so is any process left after opencode exits normally. While
+the run lasts, it also waits, twice a second, for every child that has exited other than opencode,
+so no orphan stays a zombie that `kill -0` reports alive; it never collects opencode's own exit
+status, which it reports. On SIGTERM, SIGINT or SIGHUP they kill the tree the same way, record `exit
+signal <NAME>` (for example `exit signal SIGTERM`), and exit `128 + signal number`. A second signal
+during the ending is ignored, a signal while the launcher ends what opencode left behind does not
+change the exit code, and a signal during a timeout's ending is recorded in place of `timeout`. At
+the end of a run they print, to stdout:
 
     session <id>
     exit <opencode exit code, or timeout>
@@ -473,16 +472,17 @@ session gets. Every session it starts finds `script/session_path/gh` before the 
 the reads that `script/gh_reads.py` names with a read-only App token, and the rest with the login.
 
 THE CLAUDE LIMIT. No command here reads how much of the Claude subscription is left: a start is the
-test. A run's log may hold `rate_limit_event`, and nothing reads it yet. The limit is reached when a Claude Code run ends before its first turn and its reason names
-the limit. The line is `Claude Code did not start the <who>: <reason>`, where `<who>` is `reviewer`
-or the senior's role and `<reason>` is Claude Code's own text, else the last line of its stderr,
-else its exit code. A reviewer's `start` prints the line on stderr and exits 1. The `start` of a
-senior is detached and has exited 0 by then, so its line is in the brief that `wait` prints, after
-`launcher error: `. Any other failure before the first turn gives the same line, so read the reason.
-No other model takes the work: a review waits, and so does a Claude senior. A run that ends before
-its first turn changed nothing on the pull request, so the same command is right later. A run that
-Claude Code ends in the middle with no result object gives the same line (BUGS), so read the pull
-request first; `skills/queue/SKILL.md` ("Routing") says who runs it again, and when.
+test. A run's log may hold `rate_limit_event`, and nothing reads it yet. The limit is reached when a
+Claude Code run ends before its first turn and its reason names the limit. The line is `Claude Code
+did not start the <who>: <reason>`, where `<who>` is `reviewer` or the senior's role and `<reason>`
+is Claude Code's own text, else the last line of its stderr, else its exit code. A reviewer's
+`start` prints the line on stderr and exits 1. The `start` of a senior is detached and has exited 0
+by then, so its line is in the brief that `wait` prints, after `launcher error: `. Any other failure
+before the first turn gives the same line, so read the reason. No other model takes the work: a
+review waits, and so does a Claude senior. A run that ends before its first turn changed nothing on
+the pull request, so the same command is right later. A run that Claude Code ends in the middle with
+no result object gives the same line (BUGS), so read the pull request first; `skills/queue/SKILL.md`
+("Routing") says who runs it again, and when.
 
 THE SONNET SENIOR (nifeos/agent_workflow#418). A lane whose pull request carries
 `STOP sonnet-fallback` moves to a Claude Sonnet senior, and `start --agent senior-engineer|lane
@@ -2771,9 +2771,10 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout):
     random UUID; `claude_tools` gives the tools. A run Claude Code ended before its first turn is a
     refused start, since it wrote no review: `script/review_wait` then prints `review-refused` and
     the wait stands. An exit 0 whose output has no standing result object (`claude_result`) is a run
-    without a review, not a refused start. A run the model declined exits 1, and its message opens with the model and, for
-    a reviewer, the fallback `CLAUDE_FALLBACKS` gives it. A signal is never a refused start, since a
-    run killed after it posted a review must reach `review_wait`'s read of the pull request."""
+    without a review, not a refused start. A run the model declined exits 1, and its message opens
+    with the model and, for a reviewer, the fallback `CLAUDE_FALLBACKS` gives it. A signal is never
+    a refused start, since a run killed after it posted a review must reach `review_wait`'s read of
+    the pull request."""
     source = read_text(os.path.join(ROOT, 'agents', role + '.md'), 'definition')
     description_lines, body = split_source(source)
     tools = claude_tools(role, source)
