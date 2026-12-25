@@ -76,7 +76,8 @@ BUGS.
    unseen. For a pull request, the reader checks again after the read; a push between them moves
    the head, and a force push back to the reviewed commit is refused by `FORCE_PUSHED`.
 5. `github-actions[bot]` and `dependabot[bot]` are only as trusted as the text they copy (the
-   configuration's comment).
+   configuration's comment). A comment with the output of a reproduction is left out by
+   `trust.outside_report`.
 6. Every session still acts as one login with broad scopes; a scoped token for owner sessions is
    not designed here (#158). Until it lands, this gate is the only barrier between public text and
    that login.
