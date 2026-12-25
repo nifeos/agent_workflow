@@ -1,5 +1,5 @@
-"""The step of a pass that starts the next senior of a lane whose senior ended with nothing to wait
-for.
+"""The step of a pass that asks for the review that a lane waits for and nobody queued, and that
+starts the next senior of a lane whose senior ended with nothing to wait for.
 
 `script/orchestrator_pass.py` imports this module in `Round.idle` and calls `idle`; it is not a
 command. It runs after the Claude seniors and before the sweep.
@@ -53,8 +53,9 @@ THE REVIEWS. A review is asked for when every line below holds.
    not read for the line, as in line 8 of "THE RULE".
 5. The comment or review that holds the line is at least `RETURN_MINUTES` (10) old, so a shepherd,
    or a senior that asks for its own review, goes first.
-6. No trusted `STOP sonnet-fallback` line is newer than that comment, and `fallback.open_ask` is
-   false.
+6. No comment or review that another account edited last (`edited_comment` of
+   `script/stale_lanes`), no trusted `STOP sonnet-fallback` line newer than that comment, and
+   `fallback.open_ask` is false.
 7. No entry of `module.reviews(state)` names the pull request, in any case of letters.
 8. This step has not asked for this line before: the key `review_asks` of `pass.json` does not hold
    its time for the pull request.
@@ -70,9 +71,8 @@ THE REVIEWS. A review is asked for when every line below holds.
 
 The step shares the board read of `idle` and its early returns: no read with no room for a start,
 after a `github-failed`, or with no senior that ended here within `RETURN_HOURS`. A running sweep
-holds the idle lanes only, and the asks go on: a sweep ran in at least 123 of the 287 passes of the
-last 24 hours, and `add` keeps one entry when both ask. The step asks before it starts the idle
-lanes. It takes no slot, no count of the day and nothing from `free` or `allowed`: the next pass
+holds the idle lanes only, and the asks go on, since a sweep often runs and `add` keeps one entry
+when both ask. The step asks before it starts the idle lanes. It takes no slot, no count of the day and nothing from `free` or `allowed`: the next pass
 starts the review, under the limits that hold for every waiting review
 (`script/orchestrator_pass.py`, "THE REVIEWS").
 
@@ -232,7 +232,7 @@ def review_due(node, passing, sonnets, step, state):
     # before any trust is asked for, so that a lane with no such line reads no member list
     if not any(of_this(stale.waiting_line(text)) for _, text, _ in events):
         return None
-    if not stale.wait_author_trusted(node['author']):
+    if not stale.wait_author_trusted(node['author']) or stale.edited_comment(node):
         return None
     line, answered = stale.waiting_state(events, '')
     if answered or not of_this(line):

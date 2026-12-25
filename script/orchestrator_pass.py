@@ -2758,8 +2758,8 @@ class Round:
     # -- the idle lanes --
 
     def idle(self, free, limit, allowed):
-        """Start a senior for each lane whose senior ended with nothing to wait for
-        (`script/orchestrator_idle.py`): `(free, allowed, stop)`, where `stop` ends the pass's new
+        """Queue each review that a lane waits for and nobody queued, and start a senior for each
+        lane whose senior ended with nothing to wait for (`script/orchestrator_idle.py`): `(free, allowed, stop)`, where `stop` ends the pass's new
         starts."""
         step = self.load_step('orchestrator_idle')
         return step.idle(self, self.passing_names(), self.load_step('orchestrator_sonnets'), free,
@@ -10793,6 +10793,8 @@ def selftest(junior, module):
                 'fork': asked(fork=True),
                 'no worktree': asked(branch='lane/none'),
                 'no room': asked(arrange=lambda: state_with(rows=4)),
+                'edited line': asked(edited_last(waited(), an_app)),
+                'edited review': asked(reviews=edited_last(reviewed(hour=8), an_app)),
             }
             expect('ask review not due',
                    {row: found for row, found in got.items() if found != (0, 0)}, {})
@@ -10810,6 +10812,7 @@ def selftest(junior, module):
                 'target with a stop': asked([waited(waiting_line_of + '.')]),
                 'untrusted review': asked([waited(hour=10)],
                                           reviews=[reviewed(author=stranger)]),
+                'edited by its author': asked(edited_last(waited(hour=10), member)),
             }
             expect('ask review still due', (swept_asks, got),
                    ((1, 0), dict.fromkeys(got, (1, 0))))
@@ -10833,12 +10836,14 @@ def selftest(junior, module):
             for change in (
                     lambda node: node.update(body=body_of('claude-code@h/y')),
                     lambda node: node.update(state='CLOSED'),
-                    lambda node: node['reviews']['nodes'].append(reviewed())):
+                    lambda node: node['reviews']['nodes'].append(reviewed()),
+                    lambda node: node['comments'].update(
+                        nodes=edited_last(node['comments']['nodes'][0], an_app))):
                 with lanes(seniors=False):
                     idle_senior(minutes=35)
                     r = passing(Changed(change, waiting_lane(waited(hour=10))), asking())
                     got.append((len(asks_in(r)), memory().get('review_asks')))
-            expect('ask review changed', got, [(0, None)] * 3)
+            expect('ask review changed', got, [(0, None)] * 4)
 
             got, want = [], []
             for answer, part in (
@@ -10854,6 +10859,21 @@ def selftest(junior, module):
                     got.append((len(asks_in(r)), ask_parts(r), len(idle_starts_in(r)),
                                 len(asks_in(passing(gh, asking(**answer), at=later(5))))))
                 want.append((1, [part], 1, 0))
+
+            failures_left = [True]
+
+            def fails_once(_node):
+                if failures_left:
+                    failures_left.pop()
+                    raise junior.Failure('gh: no')
+
+            with lanes(seniors=False):
+                idle_senior(minutes=35)
+                gh = Changed(fails_once, waiting_lane())
+                r = passing(gh, asking())
+                got.append((len(asks_in(r)), ask_parts(r), memory().get('review_asks'),
+                            len(asks_in(passing(gh, asking(), at=later(5))))))
+            want.append((0, [f'review-ask-failed 1 ({sonnet_pr} gh: no)'], None, 1))
             expect('ask review refused', got, want)
 
             with lanes(seniors=False):
