@@ -104,7 +104,7 @@ gh api --paginate repos/<owner>/<repo>/issues/<N>/comments --jq '.[] | "\(.id) \
    draft's number and the time its owner line names `none`, never its text:
 
    ```
-   gh pr list -R <owner>/<repo> --state open --draft --limit 200 --json number,body,labels --jq '.[] | select([.labels[].name] | (index("blocked") != null) and (index("needs-architect") == null) and (index("needs-bench") == null)) | .number as $n | ((.body // "") | split("\n")[0] | capture("^\\*\\*Lane:\\*\\* .*\\*\\*Owner:\\*\\* `none` since (?<t>[0-9TZ:-]+)") // empty) | "#\($n) none since \(.t)"'
+   gh pr list -R <owner>/<repo> --state open --draft --limit 200 --json number,body,labels --jq '.[] | select([.labels[].name] | ((index("blocked") != null) or (index("stuck") != null)) and (index("needs-architect") == null) and (index("needs-bench") == null)) | .number as $n | ((.body // "") | split("\n")[0] | capture("^\\*\\*Lane:\\*\\* .*\\*\\*Owner:\\*\\* `none` since (?<t>[0-9TZ:-]+)") // empty) | "#\($n) none since \(.t)"'
    ```
 
    A line more than two hours old, with no edge into it in `deps.py graph <owner>/<repo>` and no

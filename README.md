@@ -1633,11 +1633,11 @@ It runs `actions/stale` on a hosted runner with the built-in `GITHUB_TOKEN`, and
 `actions/stale` alone leaves the label on a pull request whose only update made no issue event,
 such as a push (actions/stale#1378, open), and its saved state can skip an idle pull request for
 good. One step after it corrects both directions, and `helpers/stale_pull_requests.py` in
-crate-workflows decides, so the rules have a selftest there. A second label, `blocked`, names the
-shapes that stall a merge candidate without looking idle: a conflicted branch, a BEHIND branch
-while armed, an armed branch whose required check fails, and a draft whose body carries no
-`Blocked on:` line. The same run opens one issue while the runner pool is starved and closes it
-once the pool runs again.
+crate-workflows decides, so the rules have a selftest there. A second label, which the caller names
+with `blocked-label` (`blocked` by default, `stuck` in this repository), marks the shapes that stall
+a merge candidate without looking idle: a conflicted branch, a BEHIND branch while armed, an armed
+branch whose required check fails, and a draft whose body carries no `Blocked on:` line. The same
+run opens one issue while the runner pool is starved and closes it once the pool runs again.
 
 The workflow lives in partsfoundry/crate-workflows, not here, because the crate repositories allow
 only GitHub's own actions, `taiki-e/install-action` and
@@ -1652,10 +1652,11 @@ documents them.
 
 agent_workflow calls it every hour from `.github/workflows/schedule-stale-pull-requests.yml`, which
 is the caller stub that crate-workflows' `scaffold/caller-workflows/` generates, with this
-repository's message, `idle-hours: 24` and `exempt-labels: needs-bench` added. A crate repository
-takes the same stub at its next adoption of the template. Any other repository adds the file with
-the reference pinned to a full commit of crate-workflows, as GitHub requires of a cross-repository
-`uses:`:
+repository's message, `idle-hours: 24`, `exempt-labels: needs-bench` and `blocked-label: stuck`
+added. So the workflow never touches `blocked` here, where that label is always a hold. A crate
+repository takes the same stub at its next adoption of the template. Any other repository adds the
+file with the reference pinned to a full commit of crate-workflows, as GitHub requires of a
+cross-repository `uses:`:
 
 ```yaml
 name: schedule stale pull requests
