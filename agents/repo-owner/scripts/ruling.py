@@ -45,9 +45,10 @@ an author who can write to the repository carries a valid `Fails the two-way tes
 `Standing rulings:` line; when there is no ask, the item's own body counts only for an author who
 can write, and needs both lines. A line that says `none found in` is not valid on an item that has
 an earlier ruling by such an author: a comment older than the ask, or any comment when there is no
-ask. Otherwise it adds `blocked`, removes `needs-architect`, and says in a comment what the item
-lacks, in that order, so the item is never without a hold. When the item carries `architect-ruled`,
-a new `needs-architect` label removes it in the same call, in both the kept branch and the branch
+ask. A comment with the output of a reproduction is left out by `trust.outside_report`, here and by
+the other commands. Otherwise it adds `blocked`, removes `needs-architect`, and says in a comment
+what the item lacks, in that order, so the item is never without a hold. When the item carries
+`architect-ruled`, a new `needs-architect` label removes it in the same call, in both the kept branch and the branch
 that replaces the label with `blocked`, so an older ruling cannot release the new hold. It changes
 nothing when the label is absent. Write permission is what it reads, not organization membership:
 the workflow's token sees only public organization members, so an organization read would refuse
@@ -158,14 +159,22 @@ def pages(path):
     return items
 
 
+def without_reports(comments, bots):
+    """The comments, less those that carry the output of a reproduction."""
+    return [comment for comment in comments
+            if not (isinstance(comment, dict) and isinstance(comment.get('user'), dict)
+                    and trust.outside_report(comment['user'].get('login'), comment.get('body'),
+                                             bots))]
+
+
 def own_comments(repo, number, trusted):
-    """The comments of one item, and the first of them by a trusted author that an account other
-    than its author and the members edited last, or None."""
+    """The comments of one item, without the output of a reproduction, and the first comment by a
+    trusted author that an account other than its author and the members edited last, or None."""
     comments = pages(f'repos/{repo}/issues/{number}/comments?per_page=100')
     kept = [comment for comment in comments
             if isinstance(comment, dict) and trusted_ask(comment.get('user'), trusted)]
     edited = trust.altered(kept, lambda user: trust.human_member(user, trusted), run=gh)
-    return comments, edited[0] if edited else None
+    return without_reports(comments, trusted.bots), edited[0] if edited else None
 
 
 def find_ruling(comments, trusted, since):
@@ -487,6 +496,7 @@ def gate(target, settings):
     edited = trust.altered([comment for comment in comments
                             if isinstance(comment, dict) and counts(comment.get('user'))],
                            lambda user: user.get('type') == 'User' and counts(user), run=gh)
+    comments = without_reports(comments, bots)
     ask = newest_ask(comments, counts)
     if ask is None:
         text = found.get('body') if counts(found.get('user')) else None
@@ -920,6 +930,18 @@ def selftest():
     listing('o/verdicts', HOLD, [330, 331])
     listing('o/verdicts', LABEL, [332])
 
+    report = trust.HOSTILE_REPORT
+    add('o/report', 1, comments=[[comment(970, asked, report, bot),
+                                  comment(971, asked, 'Stale.', bot)]])
+    for number, earlier in ((340, report), (341, report.replace(trust.REPORT_OPENS, ''))):
+        add('o/lines', number, [LABEL], comments=[[
+            comment(number * 10, '2027-02-01T08:00:00Z', earlier, bot),
+            comment(number, '2027-02-01T09:00:00Z',
+                    '\n\n'.join(['Ask: which?', two_way, none_found]))]])
+    for number, beside in ((1, []), (2, [comment(972, '2027-02-02T00:00:00Z', report, bot)])):
+        add('o/reportasks', number, [LABEL], comments=[[comment(973, asked, whole), *beside]])
+    listing('o/reportasks', LABEL, [1, 2])
+
     listing('o/gatekeep', LABEL, [70])
     listing('o/gategone', LABEL, [71])
     listing('o/gatenoask', LABEL, [72])
@@ -1321,6 +1343,20 @@ def selftest():
                 ('a ruled item without an ask needs a named ruling', 323,
                  refused(323, changed, check_first))):
             cases.append((name, gated(number), want_gate))
+
+        kept_own = own_comments('o/report', 1, trust.load_trust(config.load(env={}), run=fake))[0]
+        cases.append(('own comments are without a report',
+                      [found['body'] for found in kept_own], ['Stale.']))
+        cases.append(('gate finds no earlier ruling in a report', gated(340), kept(340)))
+        cases.append(('gate finds one when the marker is off', gated(341),
+                      refused(341, changed, check_first)))
+        found = run_main(['asks', 'o/reportasks'])
+        cases.append((
+            'asks prints the same beside a report',
+            (found[0], found[1]),
+            (0, ''.join(f'o/reportasks#{number} architect '
+                        'https://github.com/o/r/issues/0#issuecomment-973\n'
+                        for number in (1, 2)))))
 
         found = run_main(['asks', 'o/verdicts'])
         cases.append((

@@ -53,7 +53,8 @@ organizations = ["nifeos", "partsfoundry"]
 # github-actions[bot] writes for every workflow in every repository of these organizations, so a
 # workflow that copies outside text (a tag name, a server's reply, an upstream path) into an issue,
 # a pull request or a comment widens what this login carries: review that copy before such a
-# workflow merges. Dependabot's pull request bodies quote upstream release notes.
+# workflow merges. Dependabot's pull request bodies quote upstream release notes. A comment with the
+# output of a reproduction is left out by `trust.outside_report`.
 bots = ["dependabot[bot]", "github-actions[bot]", "nife-smelter[bot]", "partsfoundry-smelter[bot]"]
 # Bot logins whose plan or final review counts as a lane's review (`script/stale_lanes`,
 # `script/review_wait`), beside the members of the organizations. Such a login is trusted for
