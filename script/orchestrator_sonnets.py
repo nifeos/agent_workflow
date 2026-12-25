@@ -471,7 +471,13 @@ class Step:
 
 def sonnets(round_, passing, free, limit, allowed):
     """Start the Claude seniors that are due: `(free, allowed, stop)`, where `stop` ends the pass's
-    new starts. `allowed` is only tested: a Claude run says nothing about the fleet's provider."""
+    new starts. `allowed` is only tested: a Claude run says nothing about the fleet's provider.
+
+    Sets `round_.security_lanes` at its last `return`, when `claude_seniors` is over 0, the step
+    looked at every lane it keeps, started no senior and left behind no Opus lane that is due. An
+    Opus lane that is not on a person's label is due when `opus_refusal` gives no reason. It is
+    not left behind when this host cannot start it, somebody runs there, or its owner line names
+    an owner other than `none` of whom the lane has no ended junior."""
     if not round_.room(free, limit, allowed):
         return free, allowed, False
     junior = round_.junior
@@ -503,6 +509,8 @@ def sonnets(round_, passing, free, limit, allowed):
     number = 0
     # the Claude seniors that run, this step's starts among them
     live, probing = 0, False
+    # whether a due Opus lane was left that ordinary work has to wait for
+    behind = False
 
     def skip(kind, pull_request, reason):
         if round_.dry:
@@ -551,6 +559,13 @@ def sonnets(round_, passing, free, limit, allowed):
         if step.moved({'session': '', 'pull_request': pull_request, 'worktree': worktree or ''}):
             continue
 
+        owner = stale.parse_owner(node['body'])
+        # a lane that another owner holds does not wait here; one whose junior ended does
+        theirs = owner not in (None, 'none') and not any(
+            state.get('agent') == junior.AGENT and state.get('owner') == owner
+            and state.get('status') == 'ended' for state in known)
+        behind = behind or (kind == 'opus' and not theirs)
+
         event, what = step.event(kind, node)
         entry = memory.get(key)
         new = entry is None or entry['event'] != event
@@ -561,7 +576,6 @@ def sonnets(round_, passing, free, limit, allowed):
             round_.count(f'{kind}-rests', pull_request)
             continue
 
-        owner = stale.parse_owner(node['body'])
         if owner != 'none':
             found = next((state for state in known
                           if state.get('agent') == junior.AGENT and state.get('owner') == owner
@@ -649,4 +663,7 @@ def sonnets(round_, passing, free, limit, allowed):
         # after a failure, one start is the try
         if probing or said not in ('started', 'failed'):
             return free, allowed, said not in ('started', 'failed')
+    else:
+        if seniors > 0 and not behind and number == 0:
+            round_.security_lanes = True
     return free, allowed, False

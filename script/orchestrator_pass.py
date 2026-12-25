@@ -1761,6 +1761,12 @@ class Round:
         self.loaded = None
         # the asks that this pass has posted, or in a dry run would
         self.asks_posted = 0
+        # What the two security steps found in this pass. As they stand, nobody looked, and a
+        # reader must take that as security work that waits; nothing reads them yet (#556).
+        # `claude_live` means something only when `security_issues` is a list.
+        self.security_lanes = False
+        self.security_issues = None
+        self.claude_live = 0
 
     # -- pass.json and pass.log --
 
@@ -9827,6 +9833,8 @@ def selftest(junior, module):
                     # comments of each issue of `nifeos/s` and the reads of them
                     self.found, self.searches, self.threads = [], [], {}
                     self.incomplete, self.search_error = False, None
+                    # what the answer counts, when not the issues it lists
+                    self.total = None
                     self.reads_of_comments = []
                     for one in lanes:
                         self.put(one)
@@ -9895,7 +9903,8 @@ def selftest(junior, module):
                         if self.search_error:
                             raise junior.Failure(self.search_error)
                         return json.dumps({
-                            'total_count': len(self.found),
+                            'total_count': (len(self.found) if self.total is None
+                                            else self.total),
                             'incomplete_results': self.incomplete,
                             'items': [{'repository_url':
                                        f'https://api.github.com/repos/{repository}',
@@ -12009,6 +12018,218 @@ Recommendation: A, because the class of the issue stands and only this cause hol
                     world.repos['o/r']['fields'] = {1: {'labels': ('security',)}}
                     got.append(seated_in(passing(Board(world=world))))
             expect('opus issue seats', got, [[], ['o/r']])
+
+            # -- what the two security steps found (#556) --
+
+            def round_fields(gh, commands=None, minutes=0):
+                '''`(security_lanes, security_issues, claude_live)` of the round of one pass
+                `minutes` from now.'''
+                rounds, real = [], Round.finish
+
+                def finish(self, ended=None):
+                    rounds.append(self)
+                    return real(self, ended)
+
+                Round.finish = finish
+                try:
+                    issue_pass(gh, minutes, commands)
+                finally:
+                    Round.finish = real
+                if not rounds:
+                    return 'the pass failed'
+                return (rounds[-1].security_lanes, rounds[-1].security_issues,
+                        rounds[-1].claude_live)
+
+            def lanes_word(gh, commands=None, minutes=0):
+                return round_fields(gh, commands, minutes)[0]
+
+            def waits_for_nothing(*board, seniors=True, run=None, **fields):
+                with lanes(seniors=seniors, claude_seniors=1):
+                    with contextlib.nullcontext() if run is None else running('s', **run):
+                        return lanes_word(Board(*board), **fields)
+
+            got = {
+                'empty board': waits_for_nothing(),
+                'unanswered review': waits_for_nothing(secure(reviews=[])),
+                'open Ask': waits_for_nothing(
+                    secure(comments=[plan_wait, said('Ask: which?', 10, 40)])),
+                'needs-architect': waits_for_nothing(
+                    labelled(labels=['security', 'needs-architect'])),
+                'opus-elsewhere': waits_for_nothing(secure(branch='lane/none'), seniors=False),
+                'somebody runs there': waits_for_nothing(secure(), run={
+                    'agent': 'senior-engineer', 'pull_request': sonnet_pr}),
+                'owner line names an agent': waits_for_nothing(secure(owner='claude-code@h/y'))}
+            with lanes(claude_seniors=1):
+                gh = Board(lane(3))
+                lanes_word(gh)
+                got['a Sonnet lane that rests'] = lanes_word(gh, minutes=1)
+            expect('security_lanes: nothing waits', got, dict.fromkeys(got, True))
+
+            got = {}
+            with lanes(claude_seniors=1):
+                gh = Board(secure())
+                got['a due lane starts'] = lanes_word(gh)
+                got['a due lane rests'] = lanes_word(gh, minutes=1)
+            with lanes(claude_seniors=1):
+                gh = Board(secure())
+                lanes_word(gh)
+                opus_ran('s')
+                opus_ran('t')
+                got['a due lane is held'] = lanes_word(gh, minutes=61)
+            with lanes(claude_seniors=1):
+                one, state = handed_off()
+                got['a due lane is released'] = lanes_word(Board(one), returning())
+            got['a failed start'] = waits_for_nothing(
+                secure(), commands=Commands({('start', tree): refuse('nope')}))
+            got['the full bound'] = waits_for_nothing(secure(), run={
+                'agent': 'senior-engineer', 'model': junior.CLAUDE_OPUS,
+                'pull_request': 'nifeos/r#9'})
+            with lanes(claude_seniors=0):
+                got['claude_seniors 0'] = lanes_word(Board(secure()))
+            got['a Sonnet start'] = waits_for_nothing(lane(3))
+            with lanes(per_owner=1, claude_seniors=1):
+                got['the owner cap breaks'] = lanes_word(Board(lane(3)))
+            with lanes(claude_seniors=1):
+                set_policy(per_owner=3, claude_seniors=1, limit=1)
+                hand_off(a)
+                got['no room before the read'] = lanes_word(Board())
+            with lanes(claude_seniors=1):
+                set_policy(per_owner=3, claude_seniors=1, limit=1)
+                got['no room in the loop'] = lanes_word(Board(lane(3), secure(4)))
+            with lanes(claude_seniors=1):
+                got['a failed read of the board'] = lanes_word(answered_board(failing)())
+            with lanes(claude_seniors=1):
+                real_names = Round.passing_names
+                Round.passing_names = unreadable
+                try:
+                    got['an unread ledger'] = lanes_word(Board(secure()))
+                finally:
+                    Round.passing_names = real_names
+            with lanes(claude_seniors=1):
+                ran('t', minutes=5, code='launcher error', agent='senior-engineer',
+                    model=junior.CLAUDE_OPUS, summary='launcher error: usage limit')
+                got['claude-rests'] = lanes_word(Board(secure()))
+            expect('security_lanes: security work waits or nobody looked', got,
+                   dict.fromkeys(got, False))
+
+            got = {}
+            for case, minutes, taken in (('ended 2 minutes ago', 2, False),
+                                         ('ended 30 minutes ago', 30, False),
+                                         ('ended 25 hours ago', 25 * 60, False),
+                                         ('end taken 4 minutes ago', 30, True)):
+                with lanes(claude_seniors=1):
+                    state = ended('e', minutes=minutes, worktree=tree,
+                                  parent=dict(claude_parent))
+                    line = said(f"WAITING junior-start {state['session']} on {sonnet_pr}", 10, 30)
+                    if taken:
+                        os.makedirs(folder(module), exist_ok=True)
+                        with open(os.path.join(folder(module), 'pass.json'), 'w',
+                                  encoding='utf-8') as f:
+                            json.dump({'hand_offs': {}, 'starts': [], 'returns': {
+                                sid('e'): record(state, 'done', taken=ago(minutes=4))}}, f)
+                    got[case] = lanes_word(Board(secure(comments=[line], reviews=[],
+                                                        owner=state['owner'])), returning())
+            with lanes(claude_seniors=1):
+                node = secure()
+                node['body'] = '**Lane:** `lane/x`\n\nSecurity: yes\n'
+                got['no owner line'] = lanes_word(Board(node))
+            expect('security_lanes: a due lane whose owner does not hold it', got,
+                   dict.fromkeys(got, False))
+
+            def issues_found(gh, commands=None, minutes=0):
+                return round_fields(gh, commands, minutes)[1]
+
+            def listed_issues(*numbers):
+                return [('nifeos/s', number) for number in numbers]
+
+            def refused_board(*numbers):
+                '''A board whose issues the proof refuses.'''
+                gh = issue_board(*numbers)
+                gh.world.repos['nifeos/s']['refused'] = {n: ['closedBy'] for n in numbers}
+                return gh
+
+            got = {}
+            with lanes(claude_seniors=1):
+                got['no issue'] = issues_found(issue_board())
+            with lanes(claude_seniors=1):
+                got['the proof refuses it'] = issues_found(refused_board(1))
+            with lanes(claude_seniors=1):
+                with running('t', agent='senior-engineer', issue='nifeos/s#1'):
+                    got['a senior is present'] = issues_found(issue_board(1))
+            with lanes(claude_seniors=1):
+                set_policy(per_owner=3, claude_seniors=1, seat_skip=['NIFEOS/S'])
+                got['seat_skip'] = issues_found(issue_board(1))
+            expect('security_issues: none waits', got, dict.fromkeys(got, []))
+
+            got, want = {}, {}
+            with lanes(claude_seniors=1):
+                gh = issue_board(1)
+                issues_found(gh)
+                got['it rests'] = issues_found(gh, minutes=1)
+                want['it rests'] = listed_issues(1)
+            with lanes(claude_seniors=1):
+                gh = issue_board(1)
+                gh.world.repos['nifeos/s']['broken'] = (1,)
+                got['its proof failed to read'] = issues_found(gh)
+                want['its proof failed to read'] = listed_issues(1)
+            with lanes(claude_seniors=1):
+                issue_ran('t')
+                issue_ran('u')
+                got['held after its runs'] = issues_found(issue_board(1))
+                want['held after its runs'] = listed_issues(1)
+            with lanes(claude_seniors=1):
+                gh = issue_board(1)
+                for index in range(3):
+                    issues_found(gh, issue_refused('nope'), 61 * index)
+                unblock(gh)
+                got['held after its starts'] = issues_found(gh, minutes=183)
+                want['held after its starts'] = listed_issues(1)
+            with lanes(claude_seniors=1):
+                set_policy(per_owner=3, claude_seniors=1, unfinished_limit=1)
+                gh = issue_board(1)
+                gh.world.pulls = [lane_pull()]
+                got['the unfinished cap'] = issues_found(gh)
+                want['the unfinished cap'] = listed_issues(1)
+            with lanes(claude_seniors=1):
+                gh = six(refused=(1, 2, 3, 4, 5))
+                got['past PROOFS'] = issues_found(gh)
+                want['past PROOFS'] = listed_issues(6)
+            with lanes(per_owner=1, claude_seniors=1):
+                got['the owner cap breaks'] = issues_found(issue_board(1))
+                want['the owner cap breaks'] = listed_issues(1)
+            expect('security_issues: it waits', got, want)
+
+            got = {}
+            with lanes(claude_seniors=1):
+                got['a start'] = issues_found(issue_board(1))
+            with lanes(claude_seniors=1):
+                got['a failed start'] = issues_found(issue_board(1), issue_refused('nope'))
+            for case, answer in (('total_count 101', {'total': 101}),
+                                 ('an incomplete answer', {'incomplete': True}),
+                                 ('a failed search', {'search_error': 'gh: no'})):
+                with lanes(claude_seniors=1):
+                    gh = refused_board(1)
+                    for name, value in answer.items():
+                        setattr(gh, name, value)
+                    got[case] = issues_found(gh)
+            with lanes(claude_seniors=1):
+                ran('t', minutes=5, code='launcher error', agent='senior-engineer',
+                    model=junior.CLAUDE_OPUS, summary='launcher error: usage limit')
+                got['claude-rests'] = issues_found(issue_board(1))
+            with lanes(claude_seniors=1):
+                with running('t', agent='senior-engineer', model=junior.CLAUDE_OPUS):
+                    got['the full bound'] = issues_found(issue_board(1))
+            with lanes(claude_seniors=0):
+                got['claude_seniors 0'] = issues_found(issue_board(1))
+            expect('security_issues: nobody can say', got, dict.fromkeys(got, None))
+
+            got = []
+            with lanes(claude_seniors=1):
+                got.append(round_fields(issue_board())[2])
+            with lanes(claude_seniors=2):
+                with running('t', agent='senior-engineer', model=junior.CLAUDE_OPUS):
+                    got.append(round_fields(issue_board())[2])
+            expect('claude_live', got, [0, 1])
 
             # -- the kept slots --
 
