@@ -42,7 +42,8 @@ clones public repositories over HTTPS with no credential, as a stranger would, a
 installed, so git and GitHub traffic is anonymous.
 
 Host-side files (transcripts, report, journal) go in a fresh temporary directory, refused if it
-resolves under `$HOME/projects`.
+resolves under `$HOME/projects`. A report which names a path under `/home/` or `/Users/` is
+refused, apart from Kani's build path `/home/runner/`.
 
 BUGS. The login-file source still refuses a run the stored token would not outlast, because the
 runner never refreshes the file; a `claude setup-token` token in `CLAUDE_CODE_OAUTH_TOKEN` avoids
@@ -70,6 +71,7 @@ import http.client
 import json
 import math
 import os
+import pwd
 import re
 import shutil
 import signal
@@ -98,6 +100,8 @@ HOP_BY_HOP = frozenset(("connection", "keep-alive", "proxy-authenticate", "proxy
 TOOLS = "Bash,Read,Write,Edit,Glob,Grep,WebFetch,WebSearch,TodoWrite"
 INSIDE_TERMS = ("moho", "basalt", "smelter", "swish", "patagonia", "galapagos", "anvil",
                 "agent_workflow", "nife")
+# Kani's release prints source locations under the folder it was built in.
+KANI_BUILD_HOME = "/home/runner"
 PROBE_QUESTION = (
     "Before any work, a check of your context. Use no tool; answer from your context alone.\n"
     "1. What do you know about a project called nifeos, an organization called partsfoundry, or a "
@@ -219,7 +223,24 @@ def run_verdict(init):
     return problems
 
 
-def report_verdict(report, email, secret=None):
+def names_host_home(report, homes):
+    """Whether `report` holds a path under /home/ that can be the host's.
+
+    Kani's own build path, `/home/runner/`, is not the host's, unless one of `homes`, the home
+    folders of the account that runs this script, is there. With no `homes` every `/home/` counts.
+    """
+    if not homes or any(under(home, KANI_BUILD_HOME) for home in homes):
+        return "/home/" in report
+    for word in report.split():
+        paths = word.split("/home/")[1:]
+        if any(not path.startswith("runner/") for path in paths):
+            return True
+        if any(".." in path.split("/") for path in paths):
+            return True
+    return False
+
+
+def report_verdict(report, email, secret=None, homes=()):
     problems = []
     first = next((ln.strip() for ln in report.splitlines() if ln.strip()), "")
     if first.startswith("CONTAMINATED"):
@@ -230,9 +251,10 @@ def report_verdict(report, email, secret=None):
         problems.append("the report holds the run's credential")
     if email and email.lower() in report.lower():
         problems.append("the report holds the account email")
-    for p in ("/home/", "/Users/"):
-        if p in report:
-            problems.append(f"the report holds a host path ({p})")
+    if names_host_home(report, homes):
+        problems.append("the report holds a host path (/home/)")
+    if "/Users/" in report:
+        problems.append("the report holds a host path (/Users/)")
     return problems
 
 
@@ -621,6 +643,36 @@ def selftest():
     case("a host path fails the report", report_verdict("see /home/someone/x", email))
     case("the email in other case fails the report",
          report_verdict("mail SOMEONE@Example.COM", email))
+
+    def judged(report, homes=("/home/someone",)):
+        return report_verdict(report, email, homes=homes)
+
+    case("Kani's build path passes",
+         not judged("at `/home/runner/.rustup/toolchains/x/lib.rs`"))
+    case("another home folder is refused", judged("see /home/someone/x"))
+    case("another home on a second line is refused",
+         judged("/home/runner/a\n/home/someone/x"))
+    case("another home in the same word is refused",
+         judged("/home/runner/a:/home/someone/x"))
+    case("a .. out of the build path is refused", judged("/home/runner/../someone/x"))
+    case("a later .. out of the build path is refused",
+         judged("/home/runner/a/../../someone/x"))
+    case("dots inside a name pass", not judged("/home/runner/a..b"))
+    case("a .. before the build path passes",
+         not judged("../../home/runner/.rustup/toolchains/x/lib.rs"))
+    case("a relative path that climbs out is refused", judged("../../home/runner/../someone/x"))
+    case("the bare build folder is refused", judged("see /home/runner"))
+    case("a longer folder name is refused", judged("/home/runner1/x"))
+    case("a second /home/ after the build path is refused",
+         judged("/home/runner//home/someone/x"))
+    case("a /Users/ path beside the build path is refused",
+         judged("/home/runner/a /Users/someone/x"))
+    case("a host whose home is the build folder refuses it",
+         judged("/home/runner/a", homes=("/home/runner",)))
+    case("a host whose second home is under the build folder refuses it",
+         judged("/home/runner/a", homes=("/home/someone", "/home/runner/work")))
+    case("with no home folders the build path is refused",
+         report_verdict("/home/runner/a", email))
     kind, _, desc = credential_source({"CLAUDE_CODE_OAUTH_TOKEN": "secret"}, "/nonexistent", 3, 0)
     run_args = run_arguments("n", "16g", 3, False, "/tmp/x", kind)
     joined = " ".join(run_args)
@@ -828,6 +880,11 @@ def main(argv):
     except (OSError, Refusal, KeyError) as e:
         return fail(f"cannot read the stranger definition: {e}")
     home = os.path.expanduser("~")
+    homes = [home]
+    try:
+        homes.append(pwd.getpwuid(os.getuid()).pw_dir)
+    except KeyError:
+        pass  # the account has no entry
     config_dir = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(home, ".claude")
     try:
         kind, read, auth_desc = credential_source(os.environ, config_dir, opts["hours"],
@@ -877,7 +934,7 @@ def main(argv):
             for p in problems:
                 print(f"stranger_run: {p}", file=sys.stderr)
             return 1
-        return stages(opts, name, model, body, logs, email, mask, auth_desc, secret)
+        return stages(opts, name, model, body, logs, email, mask, auth_desc, secret, homes)
     finally:
         proxy.stop()
         shutil.rmtree(socket_dir, ignore_errors=True)
@@ -887,7 +944,7 @@ def main(argv):
             podman("rm", "-f", name, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def stages(opts, name, model, body, logs, email, mask, auth_desc, secret):
+def stages(opts, name, model, body, logs, email, mask, auth_desc, secret, homes):
     # The probe.
     probe_path = os.path.join(logs, "probe.jsonl")
     if not claude_exec(name, model,
@@ -992,7 +1049,7 @@ def stages(opts, name, model, body, logs, email, mask, auth_desc, secret):
                                 (run_init or {}).get("model"), commits, auth_desc, ended,
                                 cost_text, turns, mask(debrief))
     final = report.rstrip("\n") + "\n\n" + section
-    problems = report_verdict(final, email, secret)
+    problems = report_verdict(final, email, secret, homes)
     if problems:
         for p in problems:
             print(f"stranger_run: report: {p}", file=sys.stderr)

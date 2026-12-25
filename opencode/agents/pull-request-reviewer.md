@@ -280,7 +280,9 @@ specification names at the base, and the code around it, and check each item:
    commit message the specification dictates promises nothing the specification leaves out.
 4. **Gates.** The repository's gates are named in the order its `AGENTS.md` gives, each with
    what passing looks like.
-5. **Commits.** The work is divided into commits, and the reason each message gives is stated.
+5. **Commits.** The work is divided into commits, and the reason each message gives is stated. Each
+   existing rule, setting, limit or default that the work changes has its `Changes:` line ("nifeos
+   and partsfoundry standards").
 6. **Stops.** The specification says what the junior stops on. Name each fork it does not
    foresee: a design choice, an architect question (a wire format, a name, the system call
    surface, a new dependency), a ruling it contradicts.
@@ -462,6 +464,12 @@ Apply these in nifeos and partsfoundry repositories; elsewhere apply only the re
   ratified (nife's `naming-authority` skill): flag it as needing a names round, do not rule on it
   yourself.
 - Commits: in nifeos, nife's `worktree-commits` skill.
+- A change to an existing rule, setting, limit or default, in a diff or in a specification, needs
+  its `Changes:` line (`skills/writing/SKILL.md`, "Changing a rule that is already set"). Read the
+  history yourself: run the search that section gives, once with the old words and once with the
+  new, to see what last set the rule and whether the new words were there before. A missing or wrong
+  line is Should fix, and the finding asks for it. A change that puts back an earlier rule is
+  Blocking when the body gives no evidence from after the change that took that rule out.
 - Interfaces, semver, `unsafe` and AI disclosure: "Rules a review applies" in the documentation
   standard (a crate serves strangers, decoded input has accessors, a close call takes the stricter
   option, a break needs an architect, every `unsafe` carries a safety argument), and its "AI

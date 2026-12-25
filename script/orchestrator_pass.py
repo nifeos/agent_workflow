@@ -65,7 +65,8 @@ hexadecimal digits and is a directory. Anything else gives none: the pass notes 
 (<message>)`, starts no review, sweep, watch run or seat, and rests nothing for it. The pass
 itself, its hand-offs, its queued starts (a queued seat or sweep included) and the seniors it
 returns use the code of this checkout. After a move that goes on, the state is read again, and a
-fleet paused meanwhile ends the pass (`paused`). End when no slot is free (`slots-full`). When no
+fleet paused meanwhile ends the pass (`paused`). Then report a hold on the provider and, when it is
+due, ask the provider again ("THE CREDIT"). End when no slot is free (`slots-full`). When no
 review, hand-off or queued start waits and every free slot is spoken for, end without a read of
 GitHub (`seat-slots`), unless a sweep is due or an ended junior waits to be returned to. A ledger
 that cannot be read fails the pass before anything starts. End on the daily limit (`daily-limit`,
@@ -347,12 +348,27 @@ other than slots holds that work, so the pass keeps none. The line of the pass h
 states it and writes nothing.
 
 THE CREDIT. No command reads the allowance of the provider the fleet runs on
-(nifeos/agent_workflow#429), so a pass judges by what the provider last did, from the opencode
-session states on this host; `credit_word` gives the rule. Only an error of the provider counts
-as a refusal, or a time limit of a run that got no answered turn, since opencode waits without an
-error at the provider's five-hour limit (`verdict`). Any other error, such as of opencode's own
-database, says nothing of the provider. When a refusal decides the word, the line of the pass has
-`refused by <session> (<cause>)` after `credit <word>`.
+(nifeos/agent_workflow#429), so a pass judges by what the provider last did: by the hold that the
+launcher writes (`script/provider_hold.py`) and by the opencode session states on this host;
+`credit_word` gives the rule. While a hold stands for the host that `flash_host` names, the word is
+`refused`, however old the refusal is, and a hold that an answer ended is an answered run. A run on
+another host says nothing. Only an error of the provider counts as a refusal, or a time limit of a
+run that got no answered turn (`verdict`). The launcher ends a run that waits at the Token Pass's
+five-hour limit with an `error provider.rate-limit` line, and the rule on a time limit is for a
+silence that it does not recognize. Any other error, such as of opencode's own database, says
+nothing of the provider. When a refusal decides the word, the line of the pass has `refused by
+<session> (<cause>)` after `credit <word>`, and when a standing hold does, `refused by <session>
+(<word of the hold>)`.
+
+A pass that knows that the fleet is not paused and has moved deals with the hold before anything can
+end it for slots or the daily limit. A hold of a host that `flash_host` no longer names ends. A
+standing hold is reported once, in one line of `pass.log` that begins with the time and
+`MAINTAINER`, and once the hold, or the last probe, is `PROBE_MINUTES` old the pass runs
+`script/opencode_junior probe` and reads the fleet's state and gate again. A probe that ends the
+hold adds the line `<time> provider <host> answers`, and that same pass starts work. A dry run
+prints `would report provider <word>` and `would probe <host>`, does neither and writes nothing. The
+time that a hold covered does not count in the age of an ended junior, so one whose run the refusal
+cut off is returned to after a hold of any length, and one that a pass was done with stays done.
 
 A DRY RUN does not fetch or move its checkout. It takes no lock, runs no `stable_worktree make`,
 `review_wait`, `junior-start`, `drain`, `wait` or `start`, runs no command for the Claude seniors
@@ -498,7 +514,8 @@ nifeos/agent_workflow#495; `Round.main_red`, `Round.red`, `MAIN_RED_LABEL`, `MAI
 `SEAT_SHARE_PERCENT`, `seat_limit`, `Round.seat_limited`, `starts_part` and the word
 `seat-daily-limit`, provisional, minted 2026-12-23 (UTC) by lane/388-seat-daily-limit;
 `Round.upkeep`, `Round.landed_holds` and the word `landed-unread`, provisional, minted 2026-12-25
-(UTC) by lane/574-pass-landed;
+(UTC) by lane/574-pass-landed; `PROBE_MINUTES`, `PROVIDER_ROUTES`, `run_host`, `end_ages`,
+`Round.age` and `Round.provider`, provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#579;
 `launcher_part`, `error_lines`, `turn_answered`, `verdict`, `reason_text`, `REASON_CHARACTERS`,
 `Round.why` and the part `refused by`, provisional, minted 2026-12-25 (UTC) in
 nifeos/agent_workflow#634.
@@ -648,6 +665,11 @@ LINE_LIMIT = 200
 ALLOWED = {'answers': None, 'unproven': 1}
 # the reasons of a start that stop every later start of the same pass
 STOPS = ('not-admitted', 'behind-queue', 'paused', 'host-refused', 'start-timeout')
+# how long after a hold on the provider began, or after it was last asked, a pass asks again, and
+# where a report of a hold sends its reader. Names: provisional, minted 2026-12-24 (UTC) in
+# nifeos/agent_workflow#579.
+PROBE_MINUTES = 60
+PROVIDER_ROUTES = 'https://github.com/nifeos/agent_workflow#what-serves-the-flash-routes'
 
 
 def utc_clock():
@@ -717,6 +739,9 @@ def not_moved_since(junior, module):
     prefix = 'not-moved ('
     newest = oldest = why = None
     for line in reversed(lines):
+        # a line that is no pass's own, such as the report of a hold, says nothing of the checkout
+        if ' pass: ' not in line:
+            continue
         parts = [part for part in line.split(' \u00b7 ') if part.startswith(prefix)]
         if not parts:
             break
@@ -830,12 +855,14 @@ def verdict(state):
 
     An `error provider.<kind>` line is a refusal, whatever the kind. Any other error says nothing:
     `unknown` is opencode's word for what it did not classify, such as its own database. A time
-    limit is a refusal only when the run had no answered turn, since opencode waits in silence at
-    the provider's five-hour limit; so is one with no session line, which a silent provider leaves.
+    limit is a refusal only when the run had no answered turn. The launcher ends a run that waits
+    at the Token Pass's five-hour limit with an `error provider.rate-limit` line, so the rule on a
+    time limit is for a silence that the launcher does not recognize; one with no session line,
+    which a silent provider leaves, is a refusal too.
 
-    Two limits: a run whose provider stops answering midway ends as a time limit after answered
-    turns and says nothing, and `provider.invalid-request` or `provider.invalid-output` of one run
-    stops the passes as any refusal does.
+    Two limits: a run whose provider stops answering midway, in a way that the launcher does not
+    end, ends as a time limit after answered turns and says nothing, and `provider.invalid-request`
+    or `provider.invalid-output` of one run stops the passes as any refusal does.
     """
     code = state.get('exit')
     if code == 'launcher error' or (isinstance(code, str) and code.startswith('signal ')):
@@ -870,11 +897,27 @@ def reason_text(text):
     return ' '.join(kept.split())[:REASON_CHARACTERS]
 
 
-def credit_word(junior, reserve, now, credit_state):
+def run_host(state):
+    """The value of `flash_host` that the run of `state` was on, or None for a run that no setting
+    of it names. A state from before the launcher wrote `host` counts as `token-pass` when its model
+    begins `vercel/`."""
+    if 'host' in state:
+        return state['host']
+    model = state.get('model')
+    return 'token-pass' if isinstance(model, str) and model.startswith('vercel/') else None
+
+
+def credit_word(junior, reserve, now, credit_state, record, setting):
     """`(word, why)`: what the provider's last runs allow, `answers`, `unproven`, `silent`,
     `refused`, `unread` or `low`. Only opencode runs count. The newest ended run that says anything
-    decides. When that is a refusal and it decides the word, `why` is `<session> (<cause>)`; else
+    decides. `record` is that of the hold, and `setting` the host that `flash_host` names: a hold
+    that stands for it is `refused` whatever the runs say, a hold of it that an answer ended is an
+    answered run, and a run on another host says nothing. When a refusal of a run decides the word,
+    `why` is `<session> (<cause>)`; for a standing hold it is `<session> (<the hold's word>)`; else
     it is ''."""
+    ours = record if record is not None and record['host'] == setting else None
+    if ours is not None and 'until' not in ours:
+        return 'refused', f"{ours['session']} ({ours['word']})"
     directory = os.path.dirname(junior.session_path('x', '.json'))
     try:
         names = sorted(os.listdir(directory))
@@ -884,6 +927,8 @@ def credit_word(junior, reserve, now, credit_state):
         return 'unread', ''
     evidence = datetime.timedelta(hours=EVIDENCE_HOURS)
     ended = []
+    if ours is not None and ours.get('ended_by') == 'answer':
+        ended.append((parse_time(ours['until']), False, ''))
     going = False
     for name in names:
         if not name.endswith('.json'):
@@ -906,7 +951,7 @@ def credit_word(junior, reserve, now, credit_state):
             continue
         if state.get('status') == 'running':
             going = going or junior.launcher_running(session)
-        elif state.get('status') == 'ended':
+        elif state.get('status') == 'ended' and run_host(state) in (None, setting):
             said, cause = verdict(state)
             if said is not None:
                 at = parse_time(state.get('ended'))
@@ -944,7 +989,8 @@ def classify(message, record):
     TABLE, in order: a full slot table stops the pass (`not-admitted`), an owner at its cap waits
     (`owner-cap`), a request behind a queued deadline stops it (`behind-queue`), a pause ends it
     (`paused`), a disk, credit, GitHub, missing opencode or route file (`OPENCODE_CONFIG: `)
-    refusal stops it and rests nothing (`host-refused`), a senior that runs (`senior-runs`) and a
+    refusal or a hold on the provider stops it and rests nothing (`host-refused`), a senior that
+    runs (`senior-runs`) and a
     record already taken (`taken`) wait, a pull request that is closed, merged or owned by another
     is `withdrawn`, and anything else is `failed`.
     """
@@ -959,6 +1005,7 @@ def classify(message, record):
         ('behind-queue', r'not admitted \(queued behind deadline .*' + waits),
         ('paused', r'the fleet is paused since .*; a person runs script/orchestrator start'),
         ('host-refused', r'disk below floor|disk still below floor|remaining credit .*'),
+        ('host-refused', r'no start on .*; script/opencode_junior probe asks it again'),
         ('senior-runs', r'the .+ still runs; start its junior once it ends'),
         ('taken', f'no hand-off waits for session {session}|another junior-start has taken the '
                   f'hand-off of {session}; when none runs, it was cut short: report it to the '
@@ -1428,6 +1475,18 @@ def return_entry(memory, found):
     return entry if entry is not None and entry['ended'] == found['ended'] else None
 
 
+def end_ages(junior, module, now):
+    """A function that gives the age of an end at `now`: the time since it, less the time of that
+    which a hold on the provider covered, so that what a hold held up is still dealt with."""
+    hold = junior.load_provider_hold()
+    record = hold.read(hold.path(module.default_state_path()))
+
+    def age(ended):
+        return now - ended - hold.held_time(record, ended, now)
+
+    return age
+
+
 def given_up(entry, age):
     """Whether the pass gives the owner of this released end back."""
     return (entry is not None and entry['step'] == 'releasing'
@@ -1487,6 +1546,7 @@ def ended_juniors(junior, module, state, memory, now):
     `pass.json`."""
     found = []
     states = session_states(junior)
+    age_of = end_ages(junior, module, now)
     for each in states:
         session, pull_request = each.get('session'), each.get('pull_request')
         if not (each.get('agent') == junior.AGENT and each.get('status') == 'ended'
@@ -1498,7 +1558,7 @@ def ended_juniors(junior, module, state, memory, now):
         if form is None or form[1] not in junior.LEDGER_OWNERS or ended is None:
             continue
         entry = return_entry(memory, each)
-        age = now - ended
+        age = age_of(ended)
         followed = entry is not None and entry['step'] in FOLLOWED
         if age < datetime.timedelta(minutes=RETURN_MINUTES):
             continue
@@ -1753,10 +1813,14 @@ class Round:
             if found['session'] in self.begun:
                 continue
             entry = return_entry(self.memory, found)
-            age = self.clock() - parse_time(found['ended'])
+            age = self.age(found['ended'])
             if entry is None or (entry['step'] != 'started' and not given_up(entry, age)):
                 count += 1
         return count
+
+    def age(self, ended):
+        """The age of the end that the time `ended` names."""
+        return end_ages(self.junior, self.module, self.clock())(parse_time(ended))
 
     def unfit(self, record):
         """Why the hand-off `record` cannot start now whatever the slots: `bad-record`, `resting`,
@@ -1795,6 +1859,12 @@ class Round:
             state = self.module.snapshot()
             if self.module.gate(state)[0] == self.module.PAUSED:
                 return self.finish('paused')
+        # before every end for slots or the daily limit, so that a hold is reported and asked about
+        if self.provider(policy):
+            # a probe takes time too
+            state = self.module.snapshot()
+            if self.module.gate(state)[0] == self.module.PAUSED:
+                return self.finish('paused')
         records = self.junior.hand_offs()
         left = {record.get('session') for record in
                 records + self.junior.hand_offs(self.junior.HAND_OFF_STARTING)
@@ -1803,11 +1873,12 @@ class Round:
                                     self.memory['hand_offs'].items() if session in left}
         # a released lane stays until the returns have dealt with it, and a claim for as long as
         # an end would, whatever the age of the end that it is about
-        oldest = self.clock() - datetime.timedelta(hours=RETURN_HOURS)
+        age_of = end_ages(self.junior, self.module, self.clock())
         self.memory['returns'] = {
             session: entry for session, entry in self.memory['returns'].items()
             if entry['step'] in FOLLOWED
-            or (parse_time(entry.get('taken')) or parse_time(entry['ended'])) >= oldest}
+            or age_of(parse_time(entry.get('taken')) or parse_time(entry['ended']))
+            <= datetime.timedelta(hours=RETURN_HOURS)}
         reviews = self.module.startable_reviews(state)
         free = self.slots - self.live(state)
         if free <= 0:
@@ -1821,8 +1892,10 @@ class Round:
         limit = policy['starts_per_day']
         if len(self.memory['starts']) >= limit:
             return self.end(records, 'daily-limit', free)
-        self.word, self.why = credit_word(self.junior, policy['reserve_usd'], self.clock(),
-                                          self.credit_state)
+        hold = self.junior.load_provider_hold()
+        self.word, self.why = credit_word(
+            self.junior, policy['reserve_usd'], self.clock(), self.credit_state,
+            hold.read(hold.path(self.module.default_state_path())), policy['flash_host'])
         allowed = ALLOWED.get(self.word, 0)
         if allowed == 0 and not reviews:
             return self.end(records, f'credit-{self.word}', free)
@@ -1869,6 +1942,42 @@ class Round:
         if stopped:
             return self.finish()
         return self.finish(self.seats(free, limit, allowed))
+
+    def provider(self, policy):
+        """Report a hold on the Flash host once, ask the provider again when the hold, or the last
+        probe, is PROBE_MINUTES old, and end the hold of a host that `flash_host` no longer names.
+        True when a probe ran."""
+        hold = self.junior.load_provider_hold()
+        path = hold.path(self.module.default_state_path())
+        host, now = policy['flash_host'], self.clock()
+        record = hold.read(path)
+        if record is not None and record['host'] != host:
+            if not self.dry:
+                hold.end(path, 'setting', host, now)
+            return False
+        record = hold.standing(path, host)
+        if record is None:
+            return False
+        if 'reported' not in record:
+            if self.dry:
+                print(f"would report provider {record['word']}")
+            else:
+                self.log(f'{stamp(now)} MAINTAINER {PROVIDER_ROUTES} {host}: {hold.text(record)}; '
+                         f'nothing starts on it until it answers or flash_host changes')
+                hold.mark(path, 'reported', now)
+        asked = hold.parse_time(record.get('probed', record['since']))
+        if now - asked < datetime.timedelta(minutes=PROBE_MINUTES):
+            return False
+        if self.dry:
+            print(f'would probe {host}')
+            return False
+        script = os.path.join(self.checkout, 'script', 'opencode_junior')
+        self.allow_interrupt()
+        self.command([sys.executable, script, 'probe'], START_SECONDS, STOP_SECONDS)
+        record = hold.read(path)
+        if record is not None and record.get('ended_by') == 'answer':
+            self.log(f'{stamp(self.clock())} provider {host} answers')
+        return True
 
     def record_capped(self, state):
         """Keep in `capped_seats` each seat that runs, or ended a moment ago, when the kept count
@@ -2317,7 +2426,7 @@ class Round:
             return None
         # a senior that ran and left the pass's own line ended without taking the lane
         if ((mine and (started or self.senior_since(found, entry)))
-                or given_up(entry, self.clock() - parse_time(found['ended']))):
+                or given_up(entry, self.age(found['ended']))):
             self.give_up(found)
             return None
         why = self.why_held(found, answer, ids, records)
@@ -4154,6 +4263,9 @@ def selftest(junior, module):
                     two(refuse(message), label, only_a, stopped('host-refused'),
                         part=f'host-refused 2 ({message})')
 
+            host_refused('pass a hold on the provider rests nothing', [
+                'no start on token-pass: the gateway has no prepaid credit left (since '
+                f'{ago(minutes=1)}); script/opencode_junior probe asks it again'] * 2)
             host_refused('pass disk floor rests nothing',
                          ('disk below floor', 'disk still below floor',
                           'remaining credit 0.50 USD is under reserve 1.00 USD',
@@ -6305,6 +6417,11 @@ def selftest(junior, module):
             expect('checkout not moved',
                    stuck((31, runs_a), (15, runs_a), '', (0, runs_b)),
                    (ago(minutes=31), runs_b))
+            expect('checkout not moved: the lines of a hold say nothing of it',
+                   [stuck((31, runs_a), f'{ago(minutes=15)} {said}', (0, runs_b)) for said in
+                    (f'MAINTAINER {PROVIDER_ROUTES} token-pass: x; nothing starts on it until it '
+                     'answers or flash_host changes', 'provider token-pass answers')],
+                   [(ago(minutes=31), runs_b)] * 2)
             expect('checkout not moved',
                    [stuck((30, runs_a), (0, runs_b)),
                     stuck((90, runs_a), (60, None), (31, runs_a), (0, runs_b)),
@@ -8654,6 +8771,234 @@ def selftest(junior, module):
                     got.append((r.code, r.commands.calls,
                                 'cannot parse: not the record of a pass' in r.err))
             expect('return damaged memory refuses', got, [(1, [], True)] * len(damaged))
+
+            # -- the hold on the provider --
+
+            hold = junior.load_provider_hold()
+
+            def hold_file():
+                return hold.path(module.default_state_path())
+
+            def put_hold(word='month-used', minutes=0, host='token-pass', **fields):
+                hold.write(hold_file(), {'host': host, 'word': word, 'session': 'ses_h',
+                                         'since': ago(minutes=minutes), 'earlier': [], **fields})
+
+            def held_word():
+                record = hold.standing(hold_file(), 'token-pass')
+                return None if record is None else record['word']
+
+            def reports():
+                return [line for line in (read('pass.log') or '').splitlines()
+                        if 'MAINTAINER' in line]
+
+            def report(word, at=now, host='token-pass'):
+                said = hold.text({'word': word, 'host': host, 'session': 'ses_h'})
+                return (f'{stamp(at)} MAINTAINER {PROVIDER_ROUTES} {host}: {said}; nothing starts '
+                        'on it until it answers or flash_host changes')
+
+            def probing(answers, at=now):
+                """Commands whose `probe` does what the launcher's does at `at`."""
+                def probe(_argv):
+                    if answers:
+                        hold.end(hold_file(), 'answer', 'token-pass', at)
+                    hold.mark(hold_file(), 'probed', at)
+                    return int(not answers), '', '', False
+
+                return Commands({('probe',): probe})
+
+            def flash_host(value):
+                with open(os.environ['AGENT_WORKFLOW_ORCHESTRATOR'], 'w', encoding='utf-8') as f:
+                    f.write(policy_text().replace('[host]\n',
+                                                  f'[host]\nflash_host = "{value}"\n'))
+
+            with scratch():
+                put_hold()
+                hand_off(a)
+                results = [passed(at=later(minutes)) for minutes in range(0, 25, 5)]
+                expect('provider a hold is reported once in five passes',
+                       (reports(), [r.commands.calls for r in results],
+                        ['credit refused' in r.parts for r in results]),
+                       ([report('month-used')], [[]] * 5, [True] * 5))
+                put_hold('no-credit')
+                passed(at=later(30))
+                passed(at=later(35))
+                expect('provider a hold with another word is reported again', reports(),
+                       [report('month-used'), report('no-credit', later(30))])
+
+            with scratch():
+                put_hold(minutes=45)
+                r = passed()
+                expect('provider a hold older than a refusal lasts is refused',
+                       ('credit refused' in r.parts, r.parts[-1]), (True, 'credit-refused'))
+
+            with scratch():
+                put_hold(minutes=59)
+                got = [passed(probing(False)).commands.made()]
+                put_hold(minutes=60)
+                got.append(passed(probing(False)).commands.made())
+                got += [passed(probing(False, later(minutes)), at=later(minutes)).commands.made()
+                        for minutes in (59, 60)]
+                expect('provider a probe runs once an hour', got,
+                       [[], [('probe',)], [], [('probe',)]])
+
+            with scratch():
+                put_hold(minutes=61)
+                hand_off(a)
+                commands = probing(True)
+                r = passed(commands)
+                expect('provider an answered probe lets the same pass start work',
+                       (commands.made(), held_word(), 'credit answers' in r.parts,
+                        f'{stamp(now)} provider token-pass answers' in r.lines),
+                       ([('probe',), ('junior-start', a)], None, True, True))
+
+            with scratch():
+                put_hold(minutes=61)
+                hand_off(a)
+                before = contents(hold_file())
+                r = passed(probing(True), dry=True)
+                expect('provider a dry run says what it would do and does neither',
+                       ([line for line in r.lines if line.startswith('would ')],
+                        r.commands.calls, contents(hold_file()) == before,
+                        r.parts[-1]),
+                       (['would report provider month-used', 'would probe token-pass'], [], True,
+                        'credit-refused'))
+
+            got = []
+            for arrange in (lambda: state_with(rows=4),
+                            lambda: (set_policy(limit=2), remember(
+                                starts=[ago(hours=1), ago(hours=2)]))):
+                with scratch():
+                    put_hold()
+                    arrange()
+                    r = passed()
+                    got.append((reports(), r.parts[-1]))
+            expect('provider the report comes at a full table and at the daily limit', got,
+                   [([report('month-used')], 'slots-full'),
+                    ([report('month-used')], 'daily-limit')])
+
+            with scratch(answered=False):
+                put_hold(host='deepinfra')
+                ran('1', minutes=5, code=1, host='deepinfra',
+                    summary=f'session {sid("1")}\nexit 1\nerror provider.quota: spent\n')
+                hand_off(a)
+                r = passed()
+                ended_hold = hold.read(hold_file())
+                expect('provider a hold of a host that is no longer set ends',
+                       (ended_hold.get('ended_by'), ended_hold.get('until'), reports(),
+                        'credit unproven' in r.parts, r.commands.made()),
+                       ('setting', stamp(now), [], True, [('junior-start', a)]))
+
+            got = []
+            for fields in ({'host': 'token-pass'}, {}, {'host': None, 'model': 'gateway/x'},
+                           {'model': 'gateway/x'}, {'host': None}):
+                with scratch(answered=False):
+                    flash_host('deepinfra')
+                    ran('1', minutes=5, code=1, **fields,
+                        summary=f'session {sid("1")}\nexit 1\nerror provider.quota: spent\n')
+                    hand_off(a)
+                    got.append('credit refused' in passed().parts)
+            expect('provider a refusal of another host says nothing, and one with no host does',
+                   got, [False, False, True, True, True])
+
+            got = []
+            for fields in ({}, {'until': ago(minutes=5), 'ended_by': 'answer'}):
+                with scratch(answered=False):
+                    put_hold(**fields)
+                    hand_off(a)
+                    parts = passed().parts
+                    got.append([(parts[at - 1], part) for at, part in enumerate(parts)
+                                if part.startswith('refused by')])
+            expect('pass line names the hold', got,
+                   [[('credit refused', 'refused by ses_h (month-used)')], []])
+
+            day = 24 * 60
+            with scratch():
+                put_hold(minutes=20 * day, probed=ago(minutes=1))
+                hand_off(a, 20 * day)
+                during = passed().commands.made()
+                hold.end(hold_file(), 'answer', 'token-pass', now)
+                expect('provider a hand-off that waited through a hold of 20 days starts',
+                       (during, passed().commands.made()), ([], [('junior-start', a)]))
+
+            with scratch():
+                state = ended(minutes=20 * day)
+                put_hold(minutes=20 * day + 1, until=ago(minutes=15), ended_by='answer')
+                expect('provider a junior that the refusal cut off is returned to',
+                       len(seniors(passed(returning(), Pulls(state)))), 1)
+
+            def done_end(state, **fields):
+                return {sid('j'): {'ended': state['ended'], 'at': state['ended'], 'step': 'done',
+                                   'failures': 0, **fields}}
+
+            got = []
+            for taken in ({}, {'taken': ago(minutes=20 * day + 40)}):
+                with scratch():
+                    state = ended(minutes=20 * day + 60)
+                    put_hold(minutes=20 * day)
+                    remember(returns=done_end(state, **taken))
+                    passed(returning(), Pulls(state))
+                    hold.end(hold_file(), 'answer', 'token-pass', now - datetime.timedelta(
+                        minutes=15))
+                    r = passed(returning(), Pulls(state))
+                    got.append((len(seniors(r)), recorded()))
+            expect('provider an end that was done before a hold of 20 days stays done', got,
+                   [(0, ('done', 0))] * 2)
+
+            def two_holds():
+                """A hold of 20 days and, after ten minutes, one of 2 hours."""
+                for word, began, until in (('month-used', 20 * day + 150, 150),
+                                           ('no-credit', 140, 15)):
+                    hold.note(hold_file(), 'token-pass', 'token-pass', word, 'ses_h',
+                              now - datetime.timedelta(minutes=began))
+                    hold.end(hold_file(), 'answer', 'token-pass',
+                             now - datetime.timedelta(minutes=until))
+
+            with scratch():
+                state = ended(minutes=20 * day + 149)
+                two_holds()
+                expect('provider a junior cut off before two holds in a row is returned to',
+                       len(seniors(passed(returning(), Pulls(state)))), 1)
+
+            with scratch():
+                state = ended(minutes=20 * day + 200)
+                two_holds()
+                remember(returns=done_end(state))
+                r = passed(returning(), Pulls(state))
+                expect('provider an end done before two holds in a row stays done',
+                       (len(seniors(r)), recorded()), (0, ('done', 0)))
+
+            with scratch():
+                state = ended(minutes=2 * day + 30)
+                put_hold(minutes=2 * day, until=ago(minutes=5), ended_by='answer')
+                remember(returns={sid('j'): record(state, minutes=2 * day + 20)})
+                r = passed(returning(), Pulls(state))
+                expect('provider a release under way before a hold of 2 days is not given up',
+                       (len(seniors(r)), recorded()), (1, ('started', 0)))
+
+            with scratch(answered=False):
+                put_hold(minutes=30, until=ago(minutes=5), ended_by='answer')
+                parts = passed().parts
+                expect('provider a hold that an answer ended counts as an answered run',
+                       ('credit answers' in parts, 'credit unproven' in parts), (True, False))
+
+            with scratch():
+                put_hold(host='deepinfra')
+                before = contents(hold_file())
+                passed(dry=True)
+                expect('provider a dry run leaves the record of another host',
+                       contents(hold_file()) == before, True)
+
+            def paused_probe(_argv):
+                state_with(gate={'state': 'paused', 'since': ago(minutes=1)})
+                return 1, '', '', False
+
+            with scratch():
+                put_hold(minutes=61)
+                hand_off(a)
+                commands = Commands({('probe',): paused_probe})
+                r = passed(commands)
+                expect('provider a pause made while the probe runs ends the pass',
+                       (commands.made(), r.parts[-1]), ([('probe',)], 'paused'))
 
             # -- take --
 

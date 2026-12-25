@@ -27,6 +27,33 @@ For every Markdown file in the tree (fenced code blocks and inline code skipped)
 Possessives ("the lane's branch") are not contractions and pass. `it's` always fails, because the
 possessive is `its`.
 
+For each text file under `agents/`, `opencode/`, `script/`, `skills/` and `.github/`, and for
+`README.md`, `check_label_colors` refuses a label color outside the checked copy. It skips
+`script/lint` itself, which holds the exceptions and the bad texts of its self-test, and the copy
+`agents/repo-owner/label_palette.json`, which is data. A color ends where no seventh hexadecimal
+digit follows.
+
+- In Python (a `.py` name or a Python `#!` line), by its syntax tree: a string constant that is
+  exactly six hexadecimal digits (an optional `#` before them), or that contains `color=` or
+  `--color ` before six of them; a call with the adjacent positional arguments `'label', 'create'`;
+  a list with `'gh', 'label', 'create'`; and a constant argument of `palette.color(` that is not in
+  the copy. `LABEL_CREATORS` names the one file that may hold a label creation call:
+  `agents/repo-owner/scripts/palette.py`.
+- In every other file: `gh\\s+label\\s+create`, and `colou?r` followed by quotes, `]`, `=`, `:`,
+  `,` or spaces and then six hexadecimal digits, in any letter case.
+
+`COLOR_EXCEPTIONS` lists the file, color literal and reason of the literals that are not label
+colors. An entry that matches nothing in an existing file is itself a problem, so the table cannot
+go stale. `check_label_colors`, `COLOR_EXCEPTIONS`, `LABEL_CREATORS`, `label_problems` and
+`copy_problems` are provisional, minted in nifeos/agent_workflow#620 part 1.
+
+`main` runs `agents/repo-owner/scripts/palette.py check-copy` after `scan` and adds its lines to the
+problems. That check clones partsfoundry/crate-workflows, so a full lint reads GitHub once; when the
+palette cannot be read, lint fails and says so. `copy_problems` is the run of that command, and
+`label_problems` is the walk over the files `check_label_colors` reads and the stale-exception
+decision. `scan` calls `label_problems` once. `--selftest` runs neither `scan` nor `main`, so both
+stay offline.
+
 When `script/hooks/refuse-rule-breaks` exists, it must be executable and pass its own `--selftest`;
 `script/lint --selftest` tests the checker only and does not run it. Likewise, when
 `script/lane_measures`, `script/lane_tokens`, `script/starting_context`, `script/opencode_junior`,
@@ -47,13 +74,21 @@ file as shell, and its docstring's backtick spans as commands.
 
 BUGS. The frontmatter parser reads the subset of YAML these files use, not YAML; a definition that
 needs more should extend it, and the self-test with it. A contraction inside a quoted command name
-outside backticks is still flagged.
+outside backticks is still flagged. The label color checks do not scan `script/lint` itself, and do
+not see a color built from parts, a label created by a raw API call without a color, or the creation
+command inside a Python string. They also do not see a script that adds a label name to an issue
+without creating the label first (`ruling.py`, `trust.py`, `script/app_installations`,
+`script/orchestrator_asks.py`): if GitHub creates a missing label there, GitHub picks its color.
+Whether it does was not tested.
 """
 
+import ast
+import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -63,6 +98,147 @@ CONTRACTION = re.compile(
     re.I)
 EM_DASH = "—"
 SKIP_WORDS = {"o'clock"}
+
+COLOR = re.compile(r"#?[0-9a-fA-F]{6}\Z")
+COLOR_IN_STRING = re.compile(r"(?:color=|--color )[0-9a-fA-F]{6}(?![0-9a-fA-F])")
+TEXT_LABEL_CREATE = re.compile(r"gh\s+label\s+create", re.I)
+TEXT_COLOR = re.compile(r"""colou?r["'\]\=:,\s]+([0-9a-fA-F]{6})(?![0-9a-fA-F])""", re.I)
+COLOR_EXCEPTIONS = (
+    ("script/permission_probe", "ededed",
+     "throwaway probe-* labels in the probe's own repository, deleted by the same run; they are "
+     "not labels of the fleet"),
+    ("script/lane_measures", "a1b2c3", "a test value that is not a color"),
+    ("script/trial_cost", "100000", "a test value that is not a color"),
+    ("script/trial_cost", "200000", "a test value that is not a color"),
+)
+LABEL_CREATORS = ("agents/repo-owner/scripts/palette.py",)
+PALETTE_COPY = "agents/repo-owner/label_palette.json"
+PALETTE_SCRIPT = "agents/repo-owner/scripts/palette.py"
+SKIPPED = ("script/lint", PALETTE_COPY)
+USED_EXCEPTIONS = set()
+COPY_COLORS = None
+
+
+def copy_colors():
+    """The names in the palette copy, loaded once."""
+    global COPY_COLORS
+    if COPY_COLORS is None:
+        with open(os.path.join(ROOT, PALETTE_COPY), encoding="utf-8") as handle:
+            COPY_COLORS = json.load(handle)
+    return COPY_COLORS
+
+
+def exception_or_problem(path, lineno, literal, shown):
+    """The problem lines for one color literal, or none when COLOR_EXCEPTIONS covers it."""
+    for entry_path, allowed, _reason in COLOR_EXCEPTIONS:
+        if entry_path == path and allowed == literal:
+            USED_EXCEPTIONS.add((entry_path, allowed))
+            return []
+    return [f"{path}:{lineno}: color literal {literal} ({shown!r}); take it from the palette copy"]
+
+
+def check_label_colors(path, text):
+    """The problems of one text file's label colors and label creations."""
+    problems = []
+    if path.endswith(".py") or (
+            text.startswith("#!") and "python" in text.split("\n", 1)[0].lower()):
+        try:
+            tree = ast.parse(text)
+        except SyntaxError as error:
+            return [f"{path}: cannot parse Python: {error}"]
+        allowed_creator = path in LABEL_CREATORS
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                value = node.value
+                if COLOR.fullmatch(value):
+                    literal = value.lstrip("#").lower()
+                    problems += exception_or_problem(path, node.lineno, literal, value)
+                else:
+                    for literal in COLOR_IN_STRING.findall(value):
+                        problems += exception_or_problem(path, node.lineno, literal.lower(), value)
+            elif isinstance(node, ast.Call):
+                if not allowed_creator and any(
+                        isinstance(node.args[i], ast.Constant)
+                        and node.args[i].value == "label"
+                        and isinstance(node.args[i + 1], ast.Constant)
+                        and node.args[i + 1].value == "create"
+                        for i in range(len(node.args) - 1)):
+                    problems.append(
+                        f"{path}:{node.lineno}: creating a label by hand; "
+                        f"{PALETTE_SCRIPT} create makes labels")
+                if (isinstance(node.func, ast.Attribute)
+                        and isinstance(node.func.value, ast.Name)
+                        and node.func.value.id == "palette"
+                        and node.func.attr == "color"
+                        and node.args
+                        and isinstance(node.args[0], ast.Constant)
+                        and isinstance(node.args[0].value, str)):
+                    name = node.args[0].value
+                    if name not in copy_colors():
+                        problems.append(
+                            f"{path}:{node.lineno}: {name} is not in the copy {PALETTE_COPY}")
+            elif isinstance(node, ast.List):
+                if not allowed_creator and any(
+                        all(isinstance(node.elts[i + k], ast.Constant)
+                            and node.elts[i + k].value == word
+                            for k, word in enumerate(("gh", "label", "create")))
+                        for i in range(len(node.elts) - 2)):
+                    problems.append(
+                        f"{path}:{node.lineno}: creating a label by hand; "
+                        f"{PALETTE_SCRIPT} create makes labels")
+        return problems
+    for match in TEXT_LABEL_CREATE.finditer(text):
+        line = text.count("\n", 0, match.start()) + 1
+        problems.append(
+            f"{path}:{line}: creating a label by hand; {PALETTE_SCRIPT} create makes labels")
+    for match in TEXT_COLOR.finditer(text):
+        line = text.count("\n", 0, match.start()) + 1
+        problems += exception_or_problem(path, line, match.group(1).lower(), match.group(0))
+    return problems
+
+
+def label_problems(root):
+    """The label-color problems under `root`, including stale COLOR_EXCEPTIONS entries."""
+    USED_EXCEPTIONS.clear()
+    problems = []
+    files = []
+    for directory in ("agents", "opencode", "script", "skills", ".github"):
+        base = os.path.join(root, directory)
+        if not os.path.isdir(base):
+            continue
+        for dirpath, dirnames, filenames in os.walk(base):
+            dirnames[:] = sorted(name for name in dirnames if name != "__pycache__")
+            for filename in sorted(filenames):
+                files.append(os.path.relpath(os.path.join(dirpath, filename), root))
+    readme = os.path.join(root, "README.md")
+    if os.path.isfile(readme):
+        files.append("README.md")
+    for relative in sorted(set(files)):
+        if relative in SKIPPED:
+            continue
+        try:
+            with open(os.path.join(root, relative), encoding="utf-8") as handle:
+                text = handle.read()
+        except (OSError, UnicodeDecodeError):
+            continue
+        problems += check_label_colors(relative, text)
+    for path, literal, reason in COLOR_EXCEPTIONS:
+        if (path, literal) not in USED_EXCEPTIONS:
+            problems.append(f"{path}: exception {literal} ({reason}) matches nothing; remove it")
+    return problems
+
+
+def copy_problems(root, run=subprocess.run):
+    """The lines of `palette.py check-copy`, or one line naming a silent exit code."""
+    script = os.path.join(root, PALETTE_SCRIPT)
+    result = run([sys.executable, script, "check-copy"], capture_output=True, text=True)
+    if result.returncode == 0:
+        return []
+    lines = (result.stdout + result.stderr).splitlines()
+    lines = [line for line in lines if line.strip()]
+    if not lines:
+        return [f"{PALETTE_SCRIPT} check-copy failed (exit {result.returncode})"]
+    return lines
 
 
 def frontmatter(text):
@@ -176,6 +352,7 @@ SELFTESTED = (
 
 def scan(root):
     problems = []
+    problems += label_problems(root)
     for alias, definition in SAME_AGENT:
         a, d = os.path.join(root, alias), os.path.join(root, definition)
         if os.path.isfile(a) and os.path.isfile(d):
@@ -325,6 +502,44 @@ def selftest():
             "s", "---\nname: s\n---\nBody!\n\nName: ratified 2026-12-12.\n"), 1),
         ("an executable with #! passes", check_interpreter("script/x", b"#!"), 0),
         ("an executable with no #! fails", check_interpreter("script/x", b'""'), 1),
+        ("a Python file without a color passes",
+         check_label_colors("agents/x.py", "color = name\n"), 0),
+        ("a Python color= string with six hex fails",
+         check_label_colors("agents/x.py", "x = 'color=123456'\n"), 1),
+        ("a Python --color string with six hex fails",
+         check_label_colors("agents/x.py", "x = '--color 123456'\n"), 1),
+        ("a Python color= string without six hex passes",
+         check_label_colors("agents/x.py", "x = 'color=red'\n"), 0),
+        ("a Python exact hex constant fails",
+         check_label_colors("agents/x.py", "x = '123456'\n"), 1),
+        ("a Python exact hash-prefixed hex constant fails",
+         check_label_colors("agents/x.py", "x = '#123456'\n"), 1),
+        ("a Python label create call fails",
+         check_label_colors("agents/x.py", "gh('label', 'create', 'x')\n"), 1),
+        ("a Python label create call passes in the creator",
+         check_label_colors("agents/repo-owner/scripts/palette.py",
+                            "gh('label', 'create', 'x')\n"), 0),
+        ("a Python issue edit call passes",
+         check_label_colors("agents/x.py", "gh('issue', 'edit', 'x')\n"), 0),
+        ("a Python gh label create list fails",
+         check_label_colors("agents/x.py", "args = ['gh', 'label', 'create', 'x']\n"), 1),
+        ("a Python gh issue list passes",
+         check_label_colors("agents/x.py", "args = ['gh', 'issue', 'edit']\n"), 0),
+        ("a known palette.color constant passes",
+         check_label_colors("agents/x.py", "palette.color('triaged')\n"), 0),
+        ("an unknown palette.color constant fails",
+         check_label_colors("agents/x.py", "palette.color('no-such-label')\n"), 1),
+        ("a non-Python text without a color passes",
+         check_label_colors("skills/q/SKILL.md", "plain text\n"), 0),
+        ("a non-Python gh label create fails",
+         check_label_colors("skills/q/SKILL.md", "gh label create x -R o/r\n"), 1),
+        ("a non-Python color assignment fails",
+         check_label_colors("skills/q/SKILL.md", 'colour = "ABCDEF"\n'), 1),
+        ("an exception passes",
+         check_label_colors("script/permission_probe",
+                            "#!/usr/bin/env python3\nx = 'ededed'\n"), 0),
+        ("a Python syntax error fails",
+         check_label_colors("agents/x.py", "x = (\n"), 1),
     ]
     bad = 0
     for label, problems, want in cases:
@@ -332,6 +547,97 @@ def selftest():
             print(f"lint selftest: {label}: {len(problems)} problems, want {want}: {problems}",
                   file=sys.stderr)
             bad += 1
+    literal = check_label_colors("agents/x.py", "x = '123456'\n")
+    unknown = check_label_colors("agents/x.py", "palette.color('no-such-label')\n")
+    text_create = check_label_colors("skills/q/SKILL.md", "line one\ngh label create x -R o/r\n")
+    call_create = check_label_colors("agents/x.py", "gh('label', 'create', 'x')\n")
+    details = [
+        ("an exact color problem names the file, line and literal",
+         ("agents/x.py:1:" in literal[0] and "123456" in literal[0]) if literal else False, True),
+        ("an unknown palette name is named as not in the copy",
+         ("no-such-label" in unknown[0] and "is not in the copy" in unknown[0])
+         if unknown else False, True),
+        ("a text label creation names the file, line and palette.py create",
+         ("skills/q/SKILL.md:2:" in text_create[0]
+          and "palette.py create makes labels" in text_create[0])
+         if text_create else False, True),
+        ("a Python label creation names the file and line",
+         ("agents/x.py:1:" in call_create[0]) if call_create else False, True),
+        ("the exception was marked used",
+         ("script/permission_probe", "ededed") in USED_EXCEPTIONS, True),
+    ]
+    for label, got, want in details:
+        if got != want:
+            print(f"lint selftest: {label}: {got!r}, want {want!r}", file=sys.stderr)
+            bad += 1
+
+    with tempfile.TemporaryDirectory() as tmp:
+        os.makedirs(os.path.join(tmp, ".github", "workflows"))
+        os.makedirs(os.path.join(tmp, "script"))
+        os.makedirs(os.path.join(tmp, "agents", "repo-owner"))
+        with open(os.path.join(tmp, ".github", "workflows", "bad.yml"), "w",
+                  encoding="utf-8") as handle:
+            handle.write("gh label create x -R o/r\n")
+        with open(os.path.join(tmp, ".github", "binary.dat"), "wb") as handle:
+            handle.write(b"\xff\xfe\x00")
+        with open(os.path.join(tmp, "README.md"), "w", encoding="utf-8") as handle:
+            handle.write("clean text\n")
+        with open(os.path.join(tmp, "script", "lint"), "w", encoding="utf-8") as handle:
+            handle.write("#!/usr/bin/env python3\n")
+        with open(os.path.join(tmp, "script", "permission_probe"), "w",
+                  encoding="utf-8") as handle:
+            handle.write("#!/usr/bin/env python3\nx = 'ededed'\n")
+        with open(os.path.join(tmp, "agents", "repo-owner", "label_palette.json"), "w",
+                  encoding="utf-8") as handle:
+            handle.write("{}\n")
+        found = label_problems(tmp)
+        temp_details = [
+            ("label_problems sees a bad file under .github",
+             any(".github/workflows/bad.yml" in line
+                 and "palette.py create makes labels" in line for line in found), True),
+            ("label_problems does not scan script/lint",
+             any(line.startswith("script/lint:") for line in found), False),
+            ("label_problems skips the palette copy",
+             any("label_palette.json" in line for line in found), False),
+            ("label_problems keeps a used exception quiet",
+             any(line.startswith("script/permission_probe: exception") for line in found), False),
+            ("label_problems reports a stale exception",
+             any(line.startswith("script/lane_measures: exception") for line in found), True),
+        ]
+        for label, got, want in temp_details:
+            if got != want:
+                print(f"lint selftest: {label}: {got!r}, want {want!r}", file=sys.stderr)
+                bad += 1
+
+    def runner(returncode, stdout="", stderr=""):
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append((argv, kwargs))
+            return subprocess.CompletedProcess(argv, returncode, stdout, stderr)
+
+        run.calls = calls
+        return run
+
+    clean_run = runner(0)
+    diff_run = runner(1, stdout="triaged: copy ffffff, shared fbca04\n")
+    silent_run = runner(1)
+    copy_details = [
+        ("copy_problems is quiet on exit 0", copy_problems("/root", run=clean_run), []),
+        ("copy_problems returns the difference lines",
+         copy_problems("/root", run=diff_run), ["triaged: copy ffffff, shared fbca04"]),
+        ("copy_problems names a silent exit code",
+         (len(copy_problems("/root", run=silent_run)) == 1
+          and "exit 1" in copy_problems("/root", run=silent_run)[0]), True),
+        ("copy_problems runs palette.py check-copy",
+         ("check-copy" in clean_run.calls[0][0]
+          and clean_run.calls[0][0][1].endswith("scripts/palette.py")), True),
+    ]
+    for label, got, want in copy_details:
+        if got != want:
+            print(f"lint selftest: {label}: {got!r}, want {want!r}", file=sys.stderr)
+            bad += 1
+
     if bad:
         return 1
     print(f"lint selftest: {len(cases)} cases pass")
@@ -345,6 +651,7 @@ def main(argv):
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 1
     problems = scan(ROOT)
+    problems += copy_problems(ROOT)
     for p in problems:
         print(p)
     if problems:

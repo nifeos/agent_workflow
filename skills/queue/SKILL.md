@@ -447,7 +447,8 @@ the lane one that a pass finds. When a listed file or the closed issue shows the
 (`it changes <path>`, `its issue is <issue>`, or `it carries the security label` where only the
 issue has it), it adds the label with
 `gh api -X POST repos/<owner>/<repo>/issues/<N>/labels -f 'labels[]=security'`, after
-`gh label create security -R <owner>/<repo> --color 00bbee` where the repository has no such label. When the reason
+`agents/repo-owner/scripts/palette.py create <owner>/<repo> security` where the repository has no
+such label. When the reason
 is `its body says Security: yes` and the body does not state the class on one line of its own
 (`Security: yes`, with nothing more than a full stop or a reason in parentheses), it adds no label:
 it applies the test in `script/senior_model` and puts one such line, `Security: yes` or
@@ -1134,7 +1135,7 @@ when it seats.
 
 A red main lifts a repository's rest. Whoever or whatever files the issue for a red main, a failure
 that every pull request there meets, sets the label `main-red` on it; a repository that has no such
-label gets it with `gh label create main-red -R <owner>/<repo>`. The label counts only on an issue
+label gets it with `agents/repo-owner/scripts/palette.py create <owner>/<repo> main-red`. The label counts only on an issue
 by a trusted author, which here means that `agents/repo-owner/scripts/trust.py check
 <owner>/<repo>#<N>` prints `trusted author`; a bot in `[trust] bots`
 (`agents/repo-owner/config.toml`), such as `nife-smelter[bot]`, counts. Set it when you file the

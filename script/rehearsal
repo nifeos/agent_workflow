@@ -28,17 +28,18 @@ review starts only after it; `dead-owner`, in which a seat is killed while its l
 refuses another owner while it is live, the lane, which a killed launcher cannot stop
 (`script/opencode_junior`, BUGS), still merges, and the next seat takes the lease over once it is
 stale and finishes the work; `provider-refuses`, in which a seat whose provider refuses its first
-call ends as failed, a pass then starts nothing on that provider for 30 minutes, and then one start
-(nifeos/agent_workflow#429 extends that one with one report and a probe); `local-fault`, in which
-three seats end with an error that is not the provider's and a pass still starts work on it, and
-fails when that error counts as a refusal; and `host-restarts`, in
-which a seat and its lane are killed while the start of a second seat is queued: both runs stay
-listed as dead, and the next `drain` takes their slots back and starts the queued seat.
-`host-restarts` fails when an interrupted run is counted as going, is not listed or keeps its slot,
-or when a queued start is lost. In `slots-kept` a lane holds the only slot and a second is queued,
-a dry pass counts it, the slots are kept for it, and a third lane started when the first has ended
-is queued behind the second. `slots-kept` fails when a pass does not count waiting work, when new
-work takes a kept slot, or when a queued start does not get it.
+call because the month is used up ends as failed and leaves a hold on the host
+(nifeos/agent_workflow#429), a pass would report it and starts nothing, a second start is refused
+with everything left as it was, an hour later a pass would ask the provider, and a probe that is
+answered ends the hold; `local-fault`, in which three seats end with an error that is not the
+provider's and a pass still starts work on it, and fails when that error counts as a refusal; and
+`host-restarts`, in which a seat and its lane are killed while the start of a second seat is queued:
+both runs stay listed as dead, and the next `drain` takes their slots back and starts the queued
+seat. `host-restarts` fails when an interrupted run is counted as going, is not listed or keeps its
+slot, or when a queued start is lost. In `slots-kept` a lane holds the only slot and a second is
+queued, a dry pass counts it, the slots are kept for it, and a third lane started when the first has
+ended is queued behind the second. `slots-kept` fails when a pass does not count waiting work, when
+new work takes a kept slot, or when a queued start does not get it.
 
 Each scenario prints `rehearsal <name>: pass (<seconds> s)` or `rehearsal <name>: FAIL`, then one
 line for each failed expectation with what it got and wanted, then the output files of the role
@@ -64,8 +65,9 @@ BUGS.
   `slots-kept`: a real pass is refused inside a session the launcher started, and a scenario must
   pass there. `reviewer-refused` runs `script/review_wait next` and `script/opencode_junior drain`
   in place of a pass.
-- A refusal on which opencode waits without an error, which a pass reads from `exit timeout`, is
-  not rehearsed.
+- A refusal on which opencode waits without an error, which the launcher ends or a pass reads from
+  `exit timeout`, is not rehearsed. Only a dry pass runs, so the single report of a hold is shown in
+  the self-test of the pass and not here.
 - The returning senior in `reviewer-refused` is a child process of the shepherd's script, since the
   stand-in for opencode has no `subagent` tool.
 - `inbox.py`, `read.py`, `ruling.py`, `holds.py` and `deps.py migrate`, which an owner also runs,
@@ -1462,10 +1464,10 @@ def provider_refuses(scenario, tmp, out, env):
                     (would, started(parts), 'credit unproven' in parts),
                     (['would sweep'], 'pass: started 1', True))
 
+    month = ('Your Vercel Token Pass credits are used up until your next billing cycle.')
+    refusal = {'FAKE_OPENCODE_ERROR': f'provider.auth {month}'}
     seat = 'example-1'
-    session = start_seat(
-        scenario, tmp, out, env, seat, repo,
-        extra={'FAKE_OPENCODE_ERROR': 'provider.quota the budget is used up'})
+    session = start_seat(scenario, tmp, out, env, seat, repo, extra=refusal)
     if session is None:
         return
     # from skills/queue/SKILL.md: script/opencode_junior wait <session>
@@ -1476,43 +1478,88 @@ def provider_refuses(scenario, tmp, out, env):
     scenario.expect('step 2: the seat fails', (waited.returncode, first_line(waited.stdout)),
                     (0, f'repo-owner {session} failed {repo}'))
     scenario.expect('step 2: the summary holds the error of the provider',
-                    'error provider.quota: the budget is used up' in waited.stdout.splitlines(),
-                    True)
+                    f'error provider.auth: {month}' in waited.stdout.splitlines(), True)
     wait_released(scenario, out, env, [repo])
 
+    record = os.path.join(env['XDG_STATE_HOME'], 'agent_workflow', 'provider.json')
+
+    def held(name):
+        """The `provider` line of `status`, without its times."""
+        status = run([junior_of(env), 'status'], env)
+        scenario.write(out, name, status.stdout + status.stderr)
+        lines = [line for line in status.stdout.splitlines() if line.startswith('provider ')]
+        return [re.sub(r' (since|probed)=\S+', '', line) for line in lines]
+
+    hold = [f'provider token-pass held month-used session={session}']
+    scenario.expect('step 3: status shows the hold', held('step-3-status'), hold)
+
     would, parts = dry_pass(scenario, out, env, 'step-3-pass')
-    scenario.expect('step 3: a pass starts nothing on a provider that refused',
+    scenario.expect('step 3: a pass would report the hold and starts nothing',
                     (would, started(parts), 'credit refused' in parts, parts[-1],
-                     f'refused by {session} (provider.quota: the budget is used up)' in parts),
-                    ([], 'pass: started 0', True, 'credit-refused', True))
+                     f'refused by {session} (month-used)' in parts),
+                    (['would report provider month-used'], 'pass: started 0', True,
+                     'credit-refused', True))
 
-    # from skills/queue/SKILL.md: lease.py status <owner>/<repo>
-    lease = run([LEASE, 'status', repo], env)
-    scenario.write(out, 'step-4-lease-status', lease.stdout + lease.stderr)
-    scenario.expect('step 4: the refused seat holds no lease', first_line(lease.stdout),
-                    f'{repo}: free')
-    scenario.expect('step 4: the two issues wait and no slot is used',
-                    status_line_after(scenario, out, env, 'step-4-status-line'),
-                    'slots 0/3 \u00b7 launchable 2 \u00b7 queued 0')
+    def left(name):
+        """The lease, the slots and queue, and the two issues."""
+        # from skills/queue/SKILL.md: lease.py status <owner>/<repo>
+        lease = run([LEASE, 'status', repo], env)
+        scenario.write(out, f'{name}-lease-status', lease.stdout + lease.stderr)
+        items = example_items(load_json(env['REHEARSAL_GITHUB']))
+        return (first_line(lease.stdout),
+                status_line_after(scenario, out, env, f'{name}-status-line'),
+                {one['number']: one['state'] for one in items if one['number'] in (2, 3)})
 
-    # rehearsal: 31 minutes pass; the end of the session moves back, in the launcher's own form
-    path = os.path.join(env['XDG_CACHE_HOME'], 'agent_workflow', 'opencode', 'sessions',
-                        session + '.json')
-    state = load_json(path)
-    state['ended'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - 31 * 60))
-    with open(path + '.aged', 'w', encoding='utf-8') as f:
-        json.dump(state, f)
-    os.replace(path + '.aged', path)
+    waiting = (f'{repo}: free', 'slots 0/3 \u00b7 launchable 2 \u00b7 queued 0',
+               {2: 'OPEN', 3: 'OPEN'})
+    scenario.expect('step 4: the refused seat holds no lease and the two issues wait',
+                    left('step-4'), waiting)
 
-    would, parts = dry_pass(scenario, out, env, 'step-5-pass')
-    scenario.expect('step 5: after 30 minutes a pass would make one start',
-                    (would, started(parts), 'credit unproven' in parts,
-                     f'refused by {session} (provider.quota: the budget is used up)' in parts),
-                    (['would sweep'], 'pass: started 1', True, True))
+    since = load_json(record)['since']
+    again = run([junior_of(env), 'start', env['REHEARSAL_ROOT'],
+                 os.path.join(tmp, f'{seat}-brief.md'), '--agent', 'repo-owner', '--repository',
+                 repo, '--parent', 'none', '--detach'], env)
+    scenario.write(out, 'step-5-start', again.stdout + again.stderr)
+    said = first_line(again.stderr)
+    scenario.expect(
+        'step 5: a second start is refused',
+        (again.returncode, said.startswith('opencode_junior: no start on token-pass: '),
+         said.endswith(f'(since {since}); script/opencode_junior probe asks it again')),
+        (2, True, True))
+    scenario.expect('step 5: the refused start leaves all as it was', left('step-5'), waiting)
+
+    # rehearsal: 61 minutes pass; the start of the hold moves back, in the launcher's own form
+    aged = load_json(record)
+    aged['since'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - 61 * 60))
+    with open(record + '.aged', 'w', encoding='utf-8') as f:
+        json.dump(aged, f)
+    os.replace(record + '.aged', record)
+
+    would, parts = dry_pass(scenario, out, env, 'step-6-pass')
+    scenario.expect('step 6: after an hour a pass would ask the provider and starts nothing',
+                    (would, started(parts), parts[-1],
+                     f'refused by {session} (month-used)' in parts),
+                    (['would report provider month-used', 'would probe token-pass'],
+                     'pass: started 0', 'credit-refused', True))
+
+    refused = run([junior_of(env), 'probe'], env, extra=refusal)
+    scenario.write(out, 'step-7-probe', refused.stdout + refused.stderr)
+    scenario.expect('step 7: a probe that is refused exits 1 and the hold stands',
+                    (refused.returncode, held('step-7-status')), (1, hold))
+    answered = run([junior_of(env), 'probe'], env, extra={'FAKE_OPENCODE_SAY': 'ok'})
+    scenario.write(out, 'step-7-probe-answered', answered.stdout + answered.stderr)
+    scenario.expect('step 7: a probe that is answered ends the hold',
+                    (answered.returncode, first_line(answered.stdout), held('step-7-after')),
+                    (0, 'provider token-pass answers', ['provider token-pass no hold']))
+
+    would, parts = dry_pass(scenario, out, env, 'step-8-pass')
+    scenario.expect('step 8: a pass would start the sweep',
+                    (would, started(parts), 'credit answers' in parts),
+                    (['would sweep'], 'pass: started 1', True))
 
     state = load_json(env['REHEARSAL_GITHUB'])
-    scenario.expect('step 6: refused is empty', state['refused'], [])
-    scenario.expect('step 6: #2 and #3 are open',
+    scenario.expect('step 9: refused is empty', state['refused'], [])
+    scenario.expect('step 9: #2 and #3 are open',
                     {one['number']: one['state'] for one in example_items(state)
                      if one['number'] in (2, 3)},
                     {2: 'OPEN', 3: 'OPEN'})
@@ -1758,7 +1805,11 @@ SCENARIOS = {
     'stable-followed': (stable_followed, POLICY.format(slots=5), followed_state),
     'reviewer-refused': (reviewer_refused, POLICY.format(slots=2), followed_state),
     'dead-owner': (dead_owner, POLICY.format(slots=2), one_example_state),
-    'provider-refuses': (provider_refuses, POLICY.format(slots=3), one_example_state),
+    # one start a day, so that the dry pass that sweeps stops before the seating tests, which the
+    # stand-in for GitHub does not answer
+    'provider-refuses': (provider_refuses,
+                         POLICY.format(slots=3) + '\n[pass]\nstarts_per_day = 1\n',
+                         one_example_state),
     'local-fault': (local_fault, POLICY.format(slots=3), one_example_state),
     'host-restarts': (host_restarts, POLICY.format(slots=2), followed_state),
 }
