@@ -1732,14 +1732,15 @@ It runs `actions/stale` on a hosted runner with the built-in `GITHUB_TOKEN`, and
   removes `stalled` from one that gains such a label;
 - creates the `stalled` label when the repository lacks it.
 
-`actions/stale` alone leaves the label on a pull request whose only update made no issue event,
-such as a push (actions/stale#1378, open), and its saved state can skip an idle pull request for
-good. One step after it corrects both directions, and `helpers/stale_pull_requests.py` in
-crate-workflows decides, so the rules have a selftest there. A second label, which the caller names
-with `blocked-label` (`blocked` by default, `stuck` in this repository), marks the shapes that stall
-a merge candidate without looking idle: a conflicted branch, a BEHIND branch while armed, an armed
-branch whose required check fails, and a draft whose body carries no `Blocked on:` line. The same
-run opens one issue while the runner pool is starved and closes it once the pool runs again.
+`actions/stale` alone leaves the label on a pull request whose only update made no issue event, such
+as a push (actions/stale#1378, open), and its saved state can skip an idle pull request for good.
+One step after it corrects both directions, and `helpers/stale_pull_requests.py` in crate-workflows
+decides, so the rules have a selftest there. A second label, which the caller names with
+`blocked-label` (`stuck` by default after v36 and `blocked` up to it; this repository passes
+`stuck`), marks the shapes that stall a merge candidate without looking idle: a conflicted branch, a
+BEHIND branch while armed, an armed branch whose required check fails, and a draft whose body
+carries no `Blocked on:` line. The same run opens one issue while the runner pool is starved and
+closes it once the pool runs again.
 
 The workflow lives in partsfoundry/crate-workflows, not here, because the crate repositories allow
 only GitHub's own actions, `taiki-e/install-action` and

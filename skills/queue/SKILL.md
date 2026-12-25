@@ -819,14 +819,24 @@ The same workflow puts a second label on a pull request that conflicts with its 
 BEHIND, is armed with a failing required check, or is a draft whose body has no `Blocked on:` line.
 It takes the label off when none of these holds. The caller's `blocked-label` input names the label.
 
-- `nifeos/agent_workflow` passes `stuck`. There `stuck` holds nothing, and nobody adds it or takes
-  it off by hand. The workflow never touches `blocked` there, so `blocked` is a hold that somebody
-  set. Take it off only when its reason is over, such as an `Ask:` whose ruling lets the work go on
-  or a blocker that has merged, and say so in a comment. When no comment by a trusted author
-  ("Routing") and no line of the body gives a reason, leave it on: the draft can be a stalled one
-  (below).
-- A repository whose caller names no label gets `blocked`. There the label alone does not say
-  whether somebody holds the pull request. The asks and the hold lines do.
+- **The sweep puts `stuck`** where the caller passes `stuck`, as `nifeos/agent_workflow` does, or
+  names no label and pins a crate-workflows release after v36. There `stuck` holds nothing, and
+  nobody adds it or takes it off by hand. The workflow never touches `blocked` there, so `blocked`
+  is a hold that somebody set. Take it off only when its reason is over, such as an `Ask:` whose
+  ruling lets the work go on or a blocker that has merged, and say so in a comment. When no comment
+  by a trusted author ("Routing") and no line of the body gives a reason, leave it on: the draft can
+  be a stalled one (below).
+- **The sweep puts `blocked`** where the caller names no label and pins v36 or an earlier release.
+  There the label alone does not say whether somebody holds the pull request. The asks and the hold
+  lines do.
+
+When a repository's pin moves past v36, no run takes off a `blocked` that an earlier one put on. The
+repository's owner reads each open pull request that carries it and takes it off when no reason
+remains (`docs/stale-pull-requests.md` in crate-workflows). Until then it counts as a hold.
+
+To see which holds, read the caller, the file in `.github/workflows/` whose `uses:` names
+crate-workflows' `stale-pull-requests.yml`, on the default branch: its `blocked-label` input, and
+the release in the comment after the pin.
 
 The word `stuck` that `script/dependency_verdict arm-run` prints ("Dependency reviews") is not this
 label: it says that the arm workflow ran twice and did not arm the pull request. Neither `arm-run`
@@ -870,9 +880,9 @@ hold, with a comment counted only from a trusted author ("Routing"):
   purpose, the newest run of every check but `lint` is SUCCESS, SKIPPED or NEUTRAL, and `lint` failed
   with `draft: lint not run`;
 - it has no hold ("Arming, per repository") but the draft itself, so no review thread on it is
-  unresolved. In `nifeos/nife` the `lint` above is no hold either. In `nifeos/agent_workflow` the
-  `blocked` label is a hold until its reason is over, and `stuck` is not a hold. In any other
-  repository `blocked` alone is not a hold here ("The stuck label"). A `Blocked on:` line in prose
+  unresolved. In `nifeos/nife` the `lint` above is no hold either. Where the sweep puts `stuck`
+  ("The stuck label"), the `blocked` label is a hold until its reason is over, and `stuck` is not a
+  hold. In any other repository `blocked` alone is not a hold here. A `Blocked on:` line in prose
   also holds the draft while what it names has not happened. `nothing`, or only the marking ready or
   the arming that this section does, does not hold it;
 - it has no `Ask:` that waits for its ruling, no review wait that nobody has answered, and no brief,
