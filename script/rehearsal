@@ -7,8 +7,8 @@
 A scenario builds one temporary directory, from nothing: a home, a cache, a state folder, a
 configuration folder, a data folder, a scratch orchestrator policy and the stand-in for `gh`. It
 then runs the real `script/opencode_junior`, its orchestrator state and queue, `script/agent_id`,
-`lease.py`, `triage.py`, `ledger.py`, `trust.py`, `deps.py`, `script/pr_wait`, `script/review_wait`
-and `script/orchestrator pass --dry-run`, each as a process, with
+`lease.py`, `triage.py`, `ledger.py`, `trust.py`, `deps.py`, `script/pr_wait`, `script/review_wait`,
+`script/orchestrator status` and `script/orchestrator pass --dry-run`, each as a process, with
 `script/fixtures/opencode_junior/fake_opencode` in place of opencode,
 `script/fixtures/rehearsal/claude` in place of Claude Code and `script/fixtures/rehearsal/gh` in
 place of GitHub. The role scripts in `script/fixtures/rehearsal/` are what a model would run:
@@ -16,7 +16,8 @@ place of GitHub. The role scripts in `script/fixtures/rehearsal/` are what a mod
 landed review wakes and `returning.sh` for the senior that returns to it.
 
 The scenarios are `filed-to-merged`, one seat that takes an issue filed and an issue triaged to
-merged pull requests; `slots-refilled`, in which the lanes of two repositories fill the slot pool,
+merged pull requests; `issues-bundled`, in which a seat gives three small issues to one lane and a
+fourth to another; `slots-refilled`, in which the lanes of two repositories fill the slot pool,
 two of them end, and the lanes of a third repository fill it again while a lane of the second still
 runs; `stable-followed`, in which the fleet follows a promotion and a rollback, each seat from
 the worktree of the commit that was promoted when it started, with the real `exec` of
@@ -53,6 +54,8 @@ rehearsal instead of passing a command nobody runs.
 
 BUGS.
 - No junior runs in any scenario, so the hand-off is not rehearsed.
+- Which issues belong together is a model's judgment and is not rehearsed: `issues-bundled` names
+  them.
 - The refill comes from the next seat. A seat that has filled the pool does not launch again when
   one of its own lanes ends, since "The top-up" waits for the lanes after the last launch.
 - Of `script/orchestrator pass` only the dry run is run, in `provider-refuses` and `slots-kept`: a
@@ -63,7 +66,8 @@ BUGS.
   not rehearsed.
 - The returning senior in `reviewer-refused` is a child process of the shepherd's script, since the
   stand-in for opencode has no `subagent` tool.
-- `read.py`, `ruling.py` and `deps.py migrate`, which an owner also runs each turn, are not run.
+- `inbox.py`, `read.py`, `ruling.py`, `holds.py` and `deps.py migrate`, which an owner also runs,
+  are not run.
 - The stand-in for GitHub knows only what is written in it: a change in GitHub's own answers is not
   seen.
 - Whether a model follows its definition is not tested.
@@ -95,6 +99,7 @@ JUNIOR = os.path.join(ROOT, 'script', 'opencode_junior')
 LEASE = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'lease.py')
 TRIAGE = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'triage.py')
 LEDGER = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'ledger.py')
+DEPS = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'deps.py')
 PR_WAIT = os.path.join(ROOT, 'script', 'pr_wait')
 
 POLICY = ('[host]\nslots = {slots}\nper_owner = 2\ndisk_floor_gb = 0\nreserve_usd = 1.0\n\n'
@@ -223,6 +228,24 @@ def refilled_state():
 
 def one_example_state():
     return github_state({'nifeos/example': triaged_repository('nifeos/example')})
+
+
+def bundled_state():
+    """Three documentation issues that one stranger run filed, #2 to #4, and a code issue, #5."""
+    repo = 'nifeos/example'
+    issues = [(number, 'a documentation issue', 'Filed by one stranger run.\n')
+              for number in (2, 3, 4)] + [(5, 'a code issue', '')]
+    return github_state({
+        repo: {
+            'labels': ['repo-ledger', 'triaged'],
+            'next': 6,
+            'items': [ledger_item(repo)] + [
+                item(number, 'issue', title,
+                     filed_by + FIELDS.format(scope=f'{repo}#{number}'), ['triaged'],
+                     created=f'2026-12-21T00:0{number}:00Z')
+                for number, title, filed_by in issues],
+        },
+    })
 
 
 def make_environment(tmp, policy_text, first_state):
@@ -555,6 +578,10 @@ def filed_to_merged(scenario, tmp, out, env):
     found = [one for one in example_items(state) if one['number'] == 3]
     labels = found[0]['labels'] if found else None
     scenario.expect('#3 is labelled triaged', labels is not None and 'triaged' in labels, True)
+    # the Priority of its body in FIELDS, and no `escaped-defect` label
+    scenario.expect('#3 has the native Priority of its body and type Task',
+                    (found[0].get('priority'), found[0].get('type')) if found else None,
+                    ('Medium', 'Task'))
 
     closed = {one['number']: (one['state'], one['state_reason'])
               for one in example_items(state) if one['number'] in (2, 3)}
@@ -795,6 +822,59 @@ def slots_refilled(scenario, tmp, out, env):
                     status_line_after(scenario, out, env, 'status-line-after'),
                     'slots 0/5 \u00b7 launchable 0 \u00b7 queued 0')
     scenario.expect('refused is empty', load_json(env['REHEARSAL_GITHUB'])['refused'], [])
+
+
+def issues_bundled(scenario, tmp, out, env):
+    repo = 'nifeos/example'
+    session = start_seat(scenario, tmp, out, env, 'example-1', repo,
+                         extra={'REHEARSAL_HOLD': '1', 'REHEARSAL_BUNDLE': '2 3 4'})
+    if session is None:
+        return
+    folder = os.path.join(out, 'example-1')
+
+    def pulls():
+        items = load_json(env['REHEARSAL_GITHUB'])['repositories'][repo]['items']
+        return [one for one in items if one['kind'] == 'pull_request']
+
+    scenario.wait_for('the seat to launch its lanes',
+                      lambda: os.path.exists(os.path.join(folder, 'launched')))
+    scenario.wait_for('two pull requests', lambda: len(pulls()) >= 2)
+
+    owner = read_text(os.path.join(folder, 'owner')).strip()
+    status = Status(scenario, out, env, 'status-held')
+    scenario.expect('two lanes, whose rows name #2 and #5',
+                    sorted(row.get('lane') for row in status.rows if row.get('owner') == owner),
+                    [f'{repo}#2', f'{repo}#5'])
+    scenario.expect('two open pull requests, closing #2, #3 and #4 and closing #5',
+                    sorted((one['state'], re.findall(r'(?m)^Closes #([0-9]+)$', one['body']))
+                           for one in pulls()),
+                    [('OPEN', ['2', '3', '4']), ('OPEN', ['5'])])
+    for number in (2, 3, 4, 5):
+        # from agents/repo-owner.md: deps.py refusals <owner>/<repo>#<N>
+        refusals = run([DEPS, 'refusals', f'{repo}#{number}'], env)
+        scenario.write(out, f'refusals-{number}', refusals.stdout + refusals.stderr)
+        scenario.expect(f'deps.py refusals refuses #{number}',
+                        refusals.stdout.splitlines(), ['closedBy'])
+    scenario.expect('launchable 0 while the lanes are held',
+                    status_line_after(scenario, out, env, 'status-line-held'),
+                    'slots 3/4 \u00b7 launchable 0 \u00b7 queued 0')
+
+    with open(os.path.join(tmp, 'go', 'all'), 'w', encoding='utf-8'):
+        pass
+    seat_succeeds(scenario, out, env, 'example-1', session, repo)
+    wait_released(scenario, out, env, [repo])
+
+    scenario.expect('both pull requests are merged',
+                    [one['state'] for one in pulls()], ['MERGED', 'MERGED'])
+    state = load_json(env['REHEARSAL_GITHUB'])
+    scenario.expect('all four issues are closed as completed',
+                    {one['number']: (one['state'], one['state_reason'])
+                     for one in state['repositories'][repo]['items']
+                     if one['number'] in (2, 3, 4, 5)},
+                    {number: ('CLOSED', 'COMPLETED') for number in (2, 3, 4, 5)})
+    final = Status(scenario, out, env, 'status-after')
+    scenario.expect('slots 0/4 after the run', final.used, 'slots 0/4')
+    scenario.expect('refused is empty', state['refused'], [])
 
 
 def followed_state():
@@ -1639,6 +1719,7 @@ def host_restarts(scenario, tmp, out, env):
 SCENARIOS = {
     'slots-kept': (slots_kept, POLICY.format(slots=1), followed_state),
     'filed-to-merged': (filed_to_merged, POLICY.format(slots=4), filed_state),
+    'issues-bundled': (issues_bundled, POLICY.format(slots=4), bundled_state),
     'slots-refilled': (slots_refilled, POLICY.format(slots=5), refilled_state),
     'stable-followed': (stable_followed, POLICY.format(slots=5), followed_state),
     'reviewer-refused': (reviewer_refused, POLICY.format(slots=2), followed_state),

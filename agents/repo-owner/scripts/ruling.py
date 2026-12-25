@@ -29,20 +29,29 @@ ruling, and changes nothing.
 has no trusted ruling after it, and changes nothing. It reads the open items carrying
 `needs-architect`, those carrying `blocked`, and every open pull request, because the stale pull
 requests workflow removes `blocked` from a pull request that still has an ask. The verdict is
-`owner` for a two-way ask the owner rules provisionally, `review` for an ask that claims a
-category and waits for the owner's check, `architect` for one that fails the two-way test, and
-`owner no-ask` for an item that carries `needs-architect` with no ask.
+`owner` for an ask the owner rules provisionally or has to check before it goes on, `review` for an
+ask that claims a category, has both lines (`Fails the two-way test:` and `Standing rulings:`) and
+waits for the owner's check, `architect` for one that fails the two-way test, and `owner no-ask` for
+an item that carries `needs-architect` with no ask. An item that carries `needs-architect` is
+`architect` without a `Standing rulings:` line too, so an ask from before that line stays in the
+queue. `asks` does not look for an earlier ruling on the item. A withdrawn ask is not read,
+so the next older one is: an ask is withdrawn by a comment, from an author who counts as an ask's
+author would, that starts `Ask withdrawn: <the ask's URL>`, followed by white space or nothing. That
+form is provisional, minted 2026-12-24 (UTC) by lane/304-dependency-review-results.
 
 `gate` runs when the `needs-architect` label is added. It keeps the label when the newest ask by
-an author who can write to the repository carries a valid `Fails the two-way test:` line; when
-there is no ask, the item's own body counts only for an author who can write. Otherwise it adds
-`blocked`, removes `needs-architect`, and says why in a comment, in that order, so the item is
-never without a hold. When the item carries `architect-ruled`, a new `needs-architect` label removes
-it in the same call, in both the kept branch and the branch that replaces the label with `blocked`,
-so an older ruling cannot release the new hold. It changes nothing when the label is absent. Write
-permission is what it reads, not organization membership: the workflow's token sees only public
-organization members, so an organization read would refuse every private member's ask, and an
-outsider never holds write permission.
+an author who can write to the repository carries a valid `Fails the two-way test:` line and a valid
+`Standing rulings:` line; when there is no ask, the item's own body counts only for an author who
+can write, and needs both lines. A line that says `none found in` is not valid on an item that has
+an earlier ruling by such an author: a comment older than the ask, or any comment when there is no
+ask. Otherwise it adds `blocked`, removes `needs-architect`, and says in a comment what the item
+lacks, in that order, so the item is never without a hold. When the item carries `architect-ruled`,
+a new `needs-architect` label removes it in the same call, in both the kept branch and the branch
+that replaces the label with `blocked`, so an older ruling cannot release the new hold. It changes
+nothing when the label is absent. Write permission is what it reads, not organization membership:
+the workflow's token sees only public organization members, so an organization read would refuse
+every private member's ask, and an outsider never holds write permission. A withdrawn ask is not read: here the comment `Ask withdrawn:
+<the ask's URL>`, the provisional form `asks` describes, counts when its author can write.
 
 `pending` and `apply` read the item and its comments under the trust gate in `trust.py`: a
 `Ruling:` line from an untrusted author is ignored and changes nothing, and no untrusted text is
@@ -63,10 +72,14 @@ it and `gate` refuses it, until the same issue. `pending` and `apply` do not rea
 as a heading, so an item that keeps `needs-architect` after one is listed by neither `pending` nor
 `asks`. The gate and `asks` test different author sets, for the reason above. A label added by a
 workflow's own `GITHUB_TOKEN` starts no workflow, so the gate does not see it, and `asks` does. The
-gate checks that a reason is stated, not that it is true: the owner's audit does that. A ruling by
+gate checks that a reason is stated, not that it is true, for both lines, and it does not check
+that a ruling is named: the owner's audit does that. A ruling by
 the architect whose `Ruling:` line carries a provisional mark (`(provisional)` or `<letter>,
 provisional (<date>)`) is read as the owner's, so the item keeps `needs-architect` until a
 `Ruling:` line without the mark is posted.
+
+Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#613: `STANDING`, `standing`,
+`lacks`, `earlier_ruling` and the form `Standing rulings:`.
 """
 
 import contextlib
@@ -91,10 +104,18 @@ PROVISIONAL = re.compile(
 FAILS = re.compile(
     r'^Fails the two-way test:[ \t]*(one-way door|security and trust|money|outward step'
     r'|public name|standing approval)[;:.,][ \t]+\S', re.M | re.I)
-REFUSED = ('`needs-architect` was replaced with `blocked`: the newest `Ask:` on this item has no '
-           'valid `Fails the two-way test: <category>; <why>` line, so the decision is the '
-           "repository owner's to rule provisionally (`skills/writing/SKILL.md` in "
-           'nifeos/agent_workflow, "Asking for a ruling").')
+STANDING = re.compile(
+    r'^Standing rulings:[ \t]*(?:(none found in)[ \t]+[^\s<]'
+    r'|(?!none\b)[^\s<;][^\n;]*;[ \t]+[^\s<])',
+    re.M | re.I)
+LACKS_FAILS = 'a valid `Fails the two-way test: <category>; <why>` line'
+LACKS_STANDING = 'a valid `Standing rulings:` line'
+LACKS_CHANGE = ('a `Standing rulings:` line that says why the earlier ruling on this item no '
+                'longer decides')
+REFUSED = ('`needs-architect` was replaced with `blocked`: this item lacks {lacking}, so {step} '
+           '(`skills/writing/SKILL.md` in nifeos/agent_workflow, "Asking for a ruling").')
+CHECK_FIRST = "it is the repository owner's to check first"
+RULE_FIRST = "the decision is the repository owner's to rule provisionally"
 REPOSITORY = re.compile(r'[A-Za-z0-9-]+/[A-Za-z0-9._-]+')
 TARGET = re.compile(REPOSITORY.pattern + r'#[1-9][0-9]*')
 USAGE = __doc__.split('\n\n')[1]
@@ -249,10 +270,57 @@ def fails_category(text):
     return found.group(1).lower() if found else None
 
 
-def newest_ask(comments, counts):
-    """The newest `Ask:` comment whose user satisfies `counts`, or None.
+def standing(text):
+    """What the first valid `Standing rulings:` line says: `'none'` when none was found and it says
+    where, `'named'` when it names something and gives a reason after a semicolon, else None."""
+    if not isinstance(text, str):
+        return None
+    found = STANDING.search(text)
+    if not found:
+        return None
+    return 'none' if found.group(1) else 'named'
 
-    `counts` is called on no comment after the one returned."""
+
+def lacks(text, ruled_before):
+    """The lines that an ask lacks, empty when it is whole. `ruled_before` says whether the item
+    has an earlier ruling, which `none found in` does not answer."""
+    missing = []
+    if fails_category(text) is None:
+        missing.append(LACKS_FAILS)
+    line = standing(text)
+    if line is None:
+        missing.append(LACKS_STANDING)
+    elif line == 'none' and ruled_before:
+        missing.append(LACKS_CHANGE)
+    return missing
+
+
+def earlier_ruling(comments, counts, before):
+    """True when a comment older than `before`, by a user that satisfies `counts`, carries a
+    ruling and does not start with `Ask:`. When `before` is None, every comment is older."""
+    for comment in comments:
+        if not isinstance(comment, dict):
+            continue
+        body = comment.get('body')
+        if not isinstance(body, str) or body.startswith('Ask:') or not ASK_RULED.search(body):
+            continue
+        created = comment.get('created_at')
+        if before is not None and not (isinstance(created, str) and created < before):
+            continue
+        if counts(comment.get('user')):
+            return True
+    return False
+
+
+def newest_ask(comments, counts):
+    """The newest `Ask:` comment whose user satisfies `counts` and that is not withdrawn, or None.
+
+    `counts` is called on no ask older than the one returned. An ask is withdrawn when a comment
+    whose user satisfies `counts` starts `Ask withdrawn: <the ask's html_url>`, followed by white
+    space or the end of the body (a provisional form, minted 2026-12-24 (UTC) by
+    lane/304-dependency-review-results); `counts` is called on the author of such a comment only
+    when it names an ask whose own author has passed. An ask with no `html_url` text is not
+    withdrawn."""
     asked = [comment for comment in comments
              if isinstance(comment, dict)
              and isinstance(comment.get('created_at'), str)
@@ -260,9 +328,22 @@ def newest_ask(comments, counts):
              and comment['body'].startswith('Ask:')]
     asked.sort(key=lambda comment: comment['created_at'], reverse=True)
     for comment in asked:
-        if counts(comment.get('user')):
+        if counts(comment.get('user')) and not withdrawn(comment, comments, counts):
             return comment
     return None
+
+
+def withdrawn(ask, comments, counts):
+    """True when a comment whose user satisfies `counts` withdraws this ask."""
+    url = ask.get('html_url')
+    if not isinstance(url, str) or not url:
+        return False
+    names = re.compile(re.escape(f'Ask withdrawn: {url}') + r'(?=\s|\Z)')
+    return any(isinstance(comment, dict)
+               and isinstance(comment.get('body'), str)
+               and names.match(comment['body'])
+               and counts(comment.get('user'))
+               for comment in comments)
 
 
 def trusted_ask(user, trusted):
@@ -325,6 +406,8 @@ def asks(repo, settings):
             print(f'{reference} owner {url}')
         elif LABEL in labels:
             print(f'{reference} architect {url}')
+        elif standing(ask.get('body')) is None:
+            print(f'{reference} owner {url}')
         else:
             print(f'{reference} review {url}')
     return 0
@@ -363,17 +446,22 @@ def gate(target, settings):
         return 0
     bots = frozenset(login.lower() for login in settings['trust']['bots'])
     comments = pages(f'repos/{repo}/issues/{number}/comments?per_page=100')
-    ask = newest_ask(comments, lambda user: writes(repo, user, bots))
+    def counts(user):
+        return writes(repo, user, bots)
+
+    ask = newest_ask(comments, counts)
     if ask is None:
-        text = found.get('body') if writes(repo, found.get('user'), bots) else None
+        text = found.get('body') if counts(found.get('user')) else None
+        before = None
     else:
         text = ask.get('body')
-    category = fails_category(text)
-    if category is not None:
+        before = ask.get('created_at')
+    missing = lacks(text, earlier_ruling(comments, counts, before))
+    if not missing:
         if RULED in labels:
             gh('api', '-X', 'DELETE', f'repos/{repo}/issues/{number}/labels/{RULED}')
             print(f'{reference} removed architect-ruled')
-        print(f'{reference} kept needs-architect: {category}')
+        print(f'{reference} kept needs-architect: {fails_category(text)}')
         return 0
     gh('api', '--method', 'POST', f'repos/{repo}/issues/{number}/labels',
        '-f', f'labels[]={HOLD}')
@@ -382,7 +470,9 @@ def gate(target, settings):
         gh('api', '-X', 'DELETE', f'repos/{repo}/issues/{number}/labels/{RULED}')
         print(f'{reference} removed architect-ruled')
     gh('api', '--method', 'POST', f'repos/{repo}/issues/{number}/comments',
-       '-f', f'body={REFUSED}')
+       '-f', 'body=' + REFUSED.format(
+           lacking=' and '.join(missing),
+           step=RULE_FIRST if LACKS_FAILS in missing else CHECK_FIRST))
     print(f'{reference} replaced needs-architect with blocked')
     return 0
 
@@ -584,6 +674,7 @@ def selftest():
                            'Ruling: A, provisional (2027-01-05 UTC). Keep it.')]])
     listing('o/r', LABEL, [31, 10, 7, 9, 11, 12, 13, 14])
 
+    second = '\n\nStanding rulings: #1; it is silent.'
     u41 = 'https://github.com/o/asks/issues/41#issuecomment-410'
     u42 = 'https://github.com/o/asks/issues/42#issuecomment-420'
     u43 = 'https://github.com/o/asks/issues/43#issuecomment-430'
@@ -597,8 +688,8 @@ def selftest():
                 'Ask: which option?\n\nFails the two-way test: money; it costs.', url=u42)]])
     add('o/asks', 43, [HOLD], comments=[[
         comment(430, '2027-02-01T05:00:00Z',
-                'Ask: which option?\n\nFails the two-way test: security and trust; it does.',
-                url=u43)]])
+                'Ask: which option?\n\nFails the two-way test: security and trust; it does.'
+                + second, url=u43)]])
     add('o/asks', 44, [LABEL], user=member,
         body='Fails the two-way test: public name; it names.')
     add('o/asks', 45, [LABEL], user=member, body='An ask without the line.')
@@ -612,7 +703,8 @@ def selftest():
     add('o/mixed', 50, [LABEL], comments=[[
         comment(501, '2027-02-01T06:02:00Z', 'Ask: which option?\n\nNo line.', stranger),
         comment(500, '2027-02-01T06:01:00Z',
-                'Ask: which option?\n\nFails the two-way test: money; it costs.', url=u50)]])
+                'Ask: which option?\n\nFails the two-way test: money; it costs.' + second,
+                url=u50)]])
     listing('o/mixed', LABEL, [50])
     can('o/mixed', 'member', 'admin')
     can('o/mixed', 'stranger', 'read')
@@ -647,21 +739,47 @@ def selftest():
     listing('o/pulls', HOLD, [62])
     pulls('o/pulls', [61, 62])
 
+    failing_line = 'Ask: which option?\n\nFails the two-way test: money; it costs.' + second
+    plain_line = 'Ask: which option?\n\nNo line.'
+
+    def withdrawal(comment_id, url, user=member, tail=' is about aaa; u judges bbb'):
+        return comment(comment_id, '2027-02-02T00:00:00Z', f'Ask withdrawn: {url}{tail}', user)
+
+    def url_of(number, comment_id):
+        return f'https://github.com/o/withdrawn/issues/{number}#issuecomment-{comment_id}'
+
+    def withdrawn_item(number, asked, *after):
+        add('o/withdrawn', number, [HOLD], comments=[[
+            comment(comment_id, at, body, url=url_of(number, comment_id))
+            for comment_id, at, body in asked] + list(after)])
+
+    at = '2027-02-01T05:00:00Z'
+    withdrawn_item(90, [(900, at, failing_line)], withdrawal(901, url_of(90, 900)))
+    withdrawn_item(91, [(910, at, plain_line)], withdrawal(911, url_of(91, 910), tail=''))
+    withdrawn_item(92, [(920, at, plain_line)], withdrawal(921, url_of(92, 920), stranger))
+    withdrawn_item(93, [(930, at, plain_line)], withdrawal(931, url_of(90, 900)))
+    withdrawn_item(94, [(41, at, plain_line)], withdrawal(941, url_of(94, 410)))
+    withdrawn_item(95, [(950, at, plain_line), (951, '2027-02-01T06:00:00Z', failing_line)],
+                   withdrawal(952, url_of(95, 951), tail='\nmore'))
+    listing('o/withdrawn', HOLD, [90, 91, 92, 93, 94, 95])
+    add('o/gatewithdrawn', 96, [LABEL], user=member, body='No line here.', comments=[[
+        comment(960, at, failing_line),
+        withdrawal(961, 'https://github.com/o/r/issues/0#issuecomment-960')]])
+    can('o/gatewithdrawn', 'member', 'admin')
+
     add('o/gatekeep', 70, [LABEL], comments=[[
-        comment(700, '2027-02-01T09:00:00Z',
-                'Ask: which option?\n\nFails the two-way test: money; it costs.')]])
+        comment(700, '2027-02-01T09:00:00Z', failing_line)]])
     add('o/gategone', 71, [LABEL], comments=[[
         comment(710, '2027-02-01T09:00:00Z', 'Ask: which option?\n\nNo line.')]])
     add('o/gatenoask', 72, [LABEL], user=member, body='No line here.')
     add('o/gatescript', 73, [LABEL], user=member,
-        body='Fails the two-way test: security and trust; it matters.')
+        body='Fails the two-way test: security and trust; it matters.' + second)
     add('o/gateoutside', 74, [LABEL],
         body='Fails the two-way test: security and trust; it matters.')
     add('o/gatelabel', 75, [RULED], user=member, comments=[[
         comment(750, '2027-02-01T09:00:00Z', 'Ask: which option?')]])
     add('o/gatebot', 76, [LABEL], user=bot, comments=[[
-        comment(760, '2027-02-01T09:00:00Z',
-                'Ask: which option?\n\nFails the two-way test: money; it costs.', bot)]])
+        comment(760, '2027-02-01T09:00:00Z', failing_line, bot)]])
     add('o/gatebot', 77, [LABEL], user=unlisted_bot, comments=[[
         comment(770, '2027-02-01T09:00:00Z',
                 'Ask: which option?\n\nFails the two-way test: money; it costs.',
@@ -669,10 +787,51 @@ def selftest():
     add('o/gatefail', 78, [LABEL], user=broken, comments=[[
         comment(780, '2027-02-01T09:00:00Z', 'Ask: which option?\n\nNo line.', broken)]])
     add('o/gatesecond', 80, [LABEL, RULED], comments=[[
-        comment(800, '2027-02-01T09:00:00Z',
-                'Ask: which option?\n\nFails the two-way test: money; it costs.')]])
+        comment(800, '2027-02-01T09:00:00Z', failing_line)]])
     add('o/gatesecond', 81, [LABEL, RULED], comments=[[
         comment(810, '2027-02-01T09:00:00Z', 'Ask: which option?\n\nNo line.')]])
+    two_way = 'Fails the two-way test: money; it costs.'
+    named = 'Standing rulings: #1; it is silent.'
+    none_found = 'Standing rulings: none found in design/decisions/'
+    ruled_early = comment(1, '2027-02-01T08:00:00Z', 'Ruling: B.')
+    # number: the ask's lines, the comments beside the ask
+    lines_items = {
+        300: ([two_way], ()),
+        301: ([two_way, named], ()),
+        302: ([named], ()),
+        303: ([], ()),
+        310: ([two_way, none_found], (ruled_early,)),
+        311: ([two_way, named], (ruled_early,)),
+        312: ([two_way, none_found],
+              (comment(1, '2027-02-01T08:00:00Z', 'Ruling: B.', stranger),)),
+        313: ([two_way, none_found],
+              (comment(1, '2027-02-01T08:00:00Z', 'Ask: which?\n\nRuling: B.'),)),
+        314: ([two_way, none_found],
+              (comment(1, '2027-02-01T10:00:00Z', 'Ruling: B.'),)),
+        315: ([two_way, none_found],
+              (comment(1, '2027-02-01T08:00:00Z', 'No answer yet.'),)),
+    }
+    for number, (lines, beside) in lines_items.items():
+        body = '\n\n'.join(['Ask: which option?', *lines])
+        add('o/lines', number, [LABEL], comments=[[
+            comment(number, '2027-02-01T09:00:00Z', body), *beside]])
+    for number, lines, beside in ((320, [two_way, named], ()), (321, [two_way], ()),
+                                  (322, [named], ()),
+                                  (323, [two_way, none_found], (ruled_early,))):
+        add('o/lines', number, [LABEL], user=member, body='\n\n'.join(lines),
+            comments=[list(beside)])
+    can('o/lines', 'member', 'admin')
+    can('o/lines', 'stranger', 'read')
+
+    for number, labels, lines in ((330, [HOLD], [two_way]), (331, [HOLD], [two_way, named]),
+                                  (332, [LABEL], [two_way])):
+        add('o/verdicts', number, labels, comments=[[
+            comment(number, '2027-02-01T09:00:00Z',
+                    '\n\n'.join(['Ask: which option?', *lines]),
+                    url=f'https://github.com/o/verdicts/issues/{number}')]])
+    listing('o/verdicts', HOLD, [330, 331])
+    listing('o/verdicts', LABEL, [332])
+
     listing('o/gatekeep', LABEL, [70])
     listing('o/gategone', LABEL, [71])
     listing('o/gatenoask', LABEL, [72])
@@ -724,13 +883,21 @@ def selftest():
             return [call for call in made_calls
                     if 'events' in ' '.join(call) or 'comments' in ' '.join(call)]
 
-        def replaced_writes(repo, number):
+        both_lines = ('a valid `Fails the two-way test: <category>; <why>` line and a valid '
+                      '`Standing rulings:` line')
+        provisionally = "the decision is the repository owner's to rule provisionally"
+        check_first = "it is the repository owner's to check first"
+
+        def replaced_writes(repo, number, lacking=both_lines, step=provisionally):
+            body = ('`needs-architect` was replaced with `blocked`: this item lacks '
+                    f'{lacking}, so {step} (`skills/writing/SKILL.md` in nifeos/agent_workflow, '
+                    '"Asking for a ruling").')
             return (
                 ('api', '--method', 'POST', f'repos/{repo}/issues/{number}/labels',
                  '-f', f'labels[]={HOLD}'),
                 ('api', '-X', 'DELETE', f'repos/{repo}/issues/{number}/labels/{LABEL}'),
                 ('api', '--method', 'POST', f'repos/{repo}/issues/{number}/comments',
-                 '-f', f'body={REFUSED}'),
+                 '-f', f'body={body}'),
             )
 
         def upper_first(text):
@@ -929,8 +1096,7 @@ def selftest():
                '-f', 'labels[]=blocked'),
               ('api', '-X', 'DELETE', 'repos/o/gatesecond/issues/81/labels/needs-architect'),
               ('api', '-X', 'DELETE', 'repos/o/gatesecond/issues/81/labels/architect-ruled'),
-              ('api', '--method', 'POST', 'repos/o/gatesecond/issues/81/comments',
-               '-f', f'body={REFUSED}')))))
+              replaced_writes('o/gatesecond', 81)[2]))))
 
         kept_bot = run_main(['gate', 'o/gatebot#76'])
         gone_bot = run_main(['gate', 'o/gatebot#77'])
@@ -962,6 +1128,122 @@ def selftest():
             (rc, out, made_writes),
             (0, f'o/pulls#61 owner {u610}\n'
                 f'o/pulls#62 owner {u620}\n', ())))
+
+        rc, out, err, made_calls, made_writes = run_main(['asks', 'o/withdrawn'])
+        listed = dict(line.split(' ', 1) for line in out.splitlines())
+        for name, number, want in (
+                ('a withdrawn ask with the verdict review is not listed', 90, None),
+                ('a withdrawn ask with the verdict owner is not listed', 91, None),
+                ('a withdrawal by an untrusted author withdraws nothing', 92,
+                 f'owner {url_of(92, 920)}'),
+                ("a withdrawal of another ask's URL withdraws nothing", 93,
+                 f'owner {url_of(93, 930)}'),
+                ('a withdrawal of a longer URL withdraws nothing', 94,
+                 f'owner {url_of(94, 41)}'),
+                ('a withdrawn newest ask lists the older one', 95, f'owner {url_of(95, 950)}')):
+            cases.append((name, (rc, listed.get(f'o/withdrawn#{number}'), made_writes),
+                          (0, want, ())))
+
+        rc, out, err, made_calls, made_writes = run_main(['gate', 'o/gatewithdrawn#96'])
+        cases.append((
+            'gate replaces the label when the only ask is withdrawn',
+            (rc, out, made_writes),
+            (0, 'o/gatewithdrawn#96 replaced needs-architect with blocked\n',
+             replaced_writes('o/gatewithdrawn', 96))))
+
+        for name, text, want_line in (
+                ('links and a reason', 'Standing rulings: #1, #2; neither names it.', 'named'),
+                ('none found and where', 'Standing rulings: none found in design/decisions/',
+                 'none'),
+                ('none found with a capital', 'Standing rulings: None found in AGENTS.md',
+                 'none'),
+                ('a line after other lines', 'Ask: x?\n\nStanding rulings: #1; silent.',
+                 'named'),
+                ('the placeholders of a named line',
+                 'Standing rulings: <links>; <why they do not decide it>', None),
+                ('the placeholder of the none line',
+                 'Standing rulings: none found in <where you looked>', None),
+                ('a placeholder for the reason', 'Standing rulings: #1; <why>', None),
+                ('a placeholder for the links', 'Standing rulings: <links>; it is silent.', None),
+                ('empty', 'Standing rulings:', None),
+                ('none', 'Standing rulings: none', None),
+                ('none with a reason', 'Standing rulings: none; nothing applies', None),
+                ('a reason without links', 'Standing rulings: ; it is silent.', None),
+                ('empty links before two semicolons',
+                 'Standing rulings: ; it is silent; truly.', None),
+                ('links without a reason', 'Standing rulings: #1, #2', None),
+                ('a semicolon on a later line', 'Standing rulings: #1\nx; y', None),
+                ('a placeholder before another semicolon',
+                 'Standing rulings: #1; <why; really>', None),
+                ('a line inside a sentence', 'See Standing rulings: #1; silent.', None),
+                ('a text that is not a string', None, None)):
+            cases.append((f'standing: {name}', standing(text), want_line))
+
+        def gated(number):
+            found = run_main(['gate', f'o/lines#{number}'])
+            return (found[0], found[1], found[4])
+
+        def kept(number):
+            return (0, f'o/lines#{number} kept needs-architect: money\n', ())
+
+        def refused(number, lacking, step):
+            return (0, f'o/lines#{number} replaced needs-architect with blocked\n',
+                    replaced_writes('o/lines', number, lacking, step))
+
+        only_standing = 'a valid `Standing rulings:` line'
+        only_two_way = 'a valid `Fails the two-way test: <category>; <why>` line'
+        changed = ('a `Standing rulings:` line that says why the earlier ruling on this item no '
+                   'longer decides')
+        for name, number, want_gate in (
+                ('gate refuses an ask with no standing line', 300,
+                 refused(300, only_standing, check_first)),
+                ('gate keeps an ask with both lines', 301, kept(301)),
+                ('gate names the two-way line alone', 302,
+                 refused(302, only_two_way, provisionally)),
+                ('gate names both lines', 303, refused(303, both_lines, provisionally)),
+                ('none found on a ruled item is refused', 310,
+                 refused(310, changed, check_first)),
+                ('a named ruling on a ruled item is kept', 311, kept(311)),
+                ('a ruling by a stranger is no earlier ruling', 312, kept(312)),
+                ('a ruling quoted in an older ask is no earlier ruling', 313, kept(313)),
+                ('a ruling newer than the ask is no earlier ruling', 314, kept(314)),
+                ('a comment with no ruling is no earlier ruling', 315, kept(315)),
+                ('a body with both lines is kept', 320, kept(320)),
+                ('a body without the standing line is replaced', 321,
+                 refused(321, only_standing, check_first)),
+                ('a body without the two-way line is replaced', 322,
+                 refused(322, only_two_way, provisionally)),
+                ('a ruled item without an ask needs a named ruling', 323,
+                 refused(323, changed, check_first))):
+            cases.append((name, gated(number), want_gate))
+
+        found = run_main(['asks', 'o/verdicts'])
+        cases.append((
+            'asks reads the standing line without the label alone',
+            (found[0], found[1], found[4]),
+            (0, ''.join(f'o/verdicts#{number} {verdict} '
+                        f'https://github.com/o/verdicts/issues/{number}\n'
+                        for number, verdict in ((330, 'owner'), (331, 'review'),
+                                                (332, 'architect'))), ())))
+
+        skill = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..',
+                             'skills', 'writing', 'SKILL.md')
+        with open(skill, encoding='utf-8') as handle:
+            forms = re.findall(r'^```markdown\n(Ask: .*?)^```$', handle.read(), re.M | re.S)
+        full = next((form for form in forms if not form.startswith('Ask: Confirm:')), '')
+        confirm = next((form for form in forms if form.startswith('Ask: Confirm:')), '')
+        prefixes = [re.search(r'`([^`:]+:)', missing).group(1) for missing in lacks('', False)]
+        cases += [
+            ('the form of the skill is invalid with its placeholders',
+             lacks(full, False), [LACKS_FAILS, LACKS_STANDING]),
+            ('the form of the skill has the lines that the script names',
+             [line[:line.index(':') + 1] for line in full.splitlines()
+              if line.startswith(tuple(prefixes))], prefixes),
+            ('the confirmation form lacks the standing line with its placeholders',
+             lacks(confirm, False), [LACKS_STANDING]),
+            ('the confirmation form filled in is whole',
+             lacks(re.sub(r'<[^>\n]*>', 'x', confirm), True), []),
+        ]
 
         bad_asks = run_main(['asks'])
         bad_gate = run_main(['gate', 'o/r'])

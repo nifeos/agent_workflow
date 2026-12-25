@@ -45,7 +45,7 @@ Severity dropdown, the Origin field and the Work form's fields. When the reposit
 issue has no such form, read it from nifeos/agent_workflow's `.github/ISSUE_TEMPLATE/` and write
 its sections the same way. The label applies only on GitHub's new-issue page: from a command line,
 file with `gh issue create --label escaped-defect --body-file <file>`. When the repository has no
-such label, create it first with `gh label create escaped-defect`.
+such label, create it first with `gh label create escaped-defect --color 00ff00`.
 
 A line on the cleanup issue carries Severity and Origin at its end, in this line form, and the
 cleanup issue does not carry the label:
@@ -70,7 +70,8 @@ Read each result, and count a defect once, only when it has the two lines in the
 above and no labelled issue of its own. A line moved to the next cleanup issue is still one defect.
 
 Severity sets the floor for Priority: an escaped defect with no Priority takes its Priority from
-its Severity, and a stated Priority may be higher but not lower.
+its Severity, and a stated Priority may be higher but not lower. A Severity of `high` gives
+`Urgent`, also when the body states `high`; a field already set to `High` is kept.
 
 ## Severity
 

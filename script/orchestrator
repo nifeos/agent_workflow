@@ -53,12 +53,14 @@ age is read only while that state says `running`, since a foreground `continue` 
 run's start time there. After those, `status` prints `interrupted <session> <why> owner=<owner>
 lane=<lane> started=<started>` for each run that was cut short in the last 7 days: `stopped` for one
 that `stop` ended, and `lost` for one whose state says `running` and that no launcher runs, as after
-a power loss.
+a power loss. A line ends with ` (cannot be resumed: <reason>)` when this host's files already say
+that the fleet will not resume the run by itself (`script/orchestrator_resume.py`).
 
 After the gate line, `status` also prints `last pass <the last line of pass.log>`, or `last pass
 none`, and then `timer <word>`: `off`, `on`, `unread`, or `<UnitFileState> and <ActiveState>` as
-systemd gives them; on a host with no timer file it runs no command for this. It never opens
-`pass.json`, so a damaged one does not stop it, and it does not see the rest after a start that
+systemd gives them; on a host with no timer file it runs no command for this. Only for the reasons
+on `interrupted` lines it opens `pass.json`, so a damaged one does not stop it, reads the agent
+ledger, and runs `ps`, which can take up to 30 seconds. It does not see the rest after a start that
 failed: it can say `next sweep due now` while a pass says `sweep-rests`. Right after the last pass
 it prints `checkout not moved since <time> (<why>)` when the newest lines of `pass.log` have said
 `not-moved` for more than `NOT_MOVED_MINUTES` of `script/orchestrator_pass.py`; the line does not
@@ -70,7 +72,9 @@ ends there when it moved it. Then it starts the waiting reviews, the juniors who
 this host, oldest first, the starts that the launcher queued, a senior for each junior that ended
 and that nobody took, and the Claude Sonnet senior of each lane that is due, and, over a
 `claude_seniors` of 0 in the policy's `[host]`, the Claude Opus senior of each security lane that is
-due (`script/orchestrator_sonnets.py`), within the limits of `script/orchestrator_pass.py`, which
+due (`script/orchestrator_sonnets.py`), and, over it too, the first Claude Opus senior of a security
+issue that has no pull request (`script/orchestrator_opus_issues.py`), which `[pass]` `seat_skip`
+keeps out of the repositories it lists, within the limits of `script/orchestrator_pass.py`, which
 says each step, its limits and its files. It then starts a repository owner in each repository that
 passes the seating tests of `skills/queue/SKILL.md`, within the policy's `[pass]` `seat_first`,
 `seat_skip` and `seats_max` and the cap on unfinished pull requests ("THE SEATS" in
@@ -78,17 +82,21 @@ passes the seating tests of `skills/queue/SKILL.md`, within the policy's `[pass]
 request>` for each review it starts, one line for each record, `junior <session> <pull request>` or
 `skip <session> <reason>`, `queued <session> <lane>` or `queued foreground <lane>` for each queued
 start, `return <session> <pull request>` for each senior it returns to a lane, `sonnet <session>
-<pull request>` for each Sonnet senior, `opus <session> <pull request>` for each Opus senior, `sweep
-<session>` for the sweep that was due, `watch <session> <pull request>` for each watch run it
-starts, `hold <repository>#<number>` for each repository it puts on hold, one line `seat <session>
-<repository>` for each owner it starts, and then the line it adds to `pass.log`. `pass --dry-run`
+<pull request>` for each Sonnet senior, `opus <session> <pull request>` for each Opus senior of a
+lane and `opus <session> <issue>` for one of an issue, `asked <pull request or issue> <cause>` for
+each ask it posts about a Claude senior, `sweep <session>` for the sweep
+that was due, `watch <session> <pull request>` for each watch run it starts, `hold
+<repository>#<number>` for each repository it puts on hold, one line `seat <session> <repository>`
+for each owner it starts, and then the line it adds to `pass.log`. `pass --dry-run`
 prints what a pass would do, as `would start review <pull request>`, `would start junior <session>
 <pull request>`, `would start queued <owner> <lane>`, `would return <pull request>` or `skip return
 <pull request> <why>`, `would start sonnet <pull request>`, `would release <pull request>`, `skip
 sonnet <pull request> <reason>`, `would start opus <pull request>`, `skip opus <pull request>
-<reason>`, `would sweep` or `skip sweep <word>`, `would watch <pull request>`, `would hold
-<repository> (<session> <session>)`, `would seat <repository> (<reference>)`, `skip <repository>
-<reason>` and a last line that begins `dry-run`; it starts nothing and writes no file of the pass.
+<reason>`, `would start opus <issue>`, `skip opus <issue> <reason>`, `would ask <pull request or
+issue> <cause>`, `would sweep` or `skip sweep <word>`, `would watch
+<pull request>`, `would hold <repository> (<session> <session>)`, `would seat <repository>
+(<reference>)`, `skip <repository> <reason>` and a last line that begins `dry-run`; it starts
+nothing and writes no file of the pass.
 The policy's `[pass]` `starts_per_day` (200 when absent) limits the starts that passes make, and
 passes seat no owner once 80 percent of them are used.
 
@@ -160,7 +168,7 @@ state key gate; `pass` is provisional, minted 2026-12-22 (UTC) by lane/388-orche
 `timer` by lane/388-timer, and `take` 2026-12-23 (UTC) by lane/388-return-during-sweep.
 Provisional, minted 2026-12-23 (UTC) by lane/387-stop: `stop`, `--now`, `--grace`, the state keys
 `stopped` and `interrupted`, `set_stopped`, `stopped_since` and `script/orchestrator_stop.py` with
-its names.
+its names; and by lane/387-status-reasons: `script/orchestrator_resume.py` with its names.
 """
 
 import contextlib
@@ -189,6 +197,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 JUNIOR_PATH = os.path.join(ROOT, 'script', 'opencode_junior')
 PASS_PATH = os.path.join(ROOT, 'script', 'orchestrator_pass.py')
 TIMER_PATH = os.path.join(ROOT, 'script', 'orchestrator_timer.py')
+RESUME_PATH = os.path.join(ROOT, 'script', 'orchestrator_resume.py')
 STOP_PATH = os.path.join(ROOT, 'script', 'orchestrator_stop.py')
 GUARD = ("orchestrator: only a person changes the fleet's state; this is a session the launcher "
          "started")
@@ -231,6 +240,13 @@ def load_timer():
     if 'timer' not in _MODULES:
         _MODULES['timer'] = load_file('orchestrator_timer', TIMER_PATH)
     return _MODULES['timer']
+
+
+def load_resume():
+    """`script/orchestrator_resume.py` as a module, read once."""
+    if 'resume' not in _MODULES:
+        _MODULES['resume'] = load_file('orchestrator_resume', RESUME_PATH)
+    return _MODULES['resume']
 
 
 def load_stop():
@@ -390,7 +406,7 @@ def command_status(junior, module, count=None, timer=None):
     passes = load_pass()
     now = datetime.datetime.now(datetime.timezone.utc)
     try:
-        # no `pass.json`: a damaged one must not stop `status`
+        # no `pass.json`: a damaged one must not stop this line
         word = passes.sweep_word(junior, module, state, {'sweep': {}}, now)
         if word is None:
             print('next sweep due now')
@@ -404,9 +420,8 @@ def command_status(junior, module, count=None, timer=None):
         print('next sweep: unread')
     for session, row in going(module, state):
         print(run_line(session, row))
-    stopping = load_stop()
-    for entry in stopping.interrupted(junior, module, state, now):
-        print(stopping.interrupted_line(entry))
+    for line in load_resume().status_lines(junior, module, passes, load_stop(), state, now):
+        print(line)
     return 0
 
 
@@ -1116,6 +1131,8 @@ def selftest_cases():
                    ([], 0, [ROOT, (ROOT, True, True, 'on-branch', True)], [True, True]))
 
         load_stop().selftest(expect, _junior, module, going, run_line, say, scratch, person)
+        load_resume().selftest(expect, _junior, module, load_pass(), load_stop(), say, scratch,
+                               person)
     finally:
         for name, value in saved.items():
             if value is None:

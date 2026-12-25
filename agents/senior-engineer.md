@@ -45,7 +45,7 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    nifeos/agent_workflow, never with `gh issue view --comments`. When it prints `#<N> untrusted
    intake`, nobody has accepted the issue: read it no other way, and stop if you cannot work without
    it. Never run `inbox.py read`: it marks the owner's inbox as read.
-3. **Specify.** Write a specification a junior engineer's model (DeepSeek V4.1 Flash 1017 or
+3. **Specify.** Write a specification a junior engineer's model (DeepSeek V4.1 Flash 1214 or
    Sonnet) can carry out without a design judgment: the files and functions and how they change;
    every new name, settled by the standing naming rules; the tests, proofs and falsification patches
    and what each
@@ -110,7 +110,8 @@ not code: the one edit you make yourself is a pull request's body or a comment.
      the work touches the kernel, a wire format, a published crate's interface or a trust,
      permission or acceptance boundary, or spans more than about five files. Launch the reviewer
      with the pull request's URL, and answer with a junior's commit. Run it again only when an
-     answer changed a file, whatever the file holds.
+     answer changed a file, whatever the file holds, or when the review says that it was cut
+     short: its Blocking finding is answered by a new review alone.
    - After every finding is answered, reply on each inline review thread and resolve every thread
      whose finding is answered, as "Review threads" says, before the pull request is armed.
 
@@ -152,16 +153,20 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    trust, permission or acceptance boundary.
 6. **Hand off** to `junior-engineer`. By default the lane is bracketed: a junior under opencode on
    DeepSeek V4.1 Flash carries out the whole specification while no senior waits on it. From a
-   checkout of nifeos/agent_workflow:
+   checkout of nifeos/agent_workflow at current `main`, never from a lane's worktree of it, whose
+   launcher can be older than `main`:
    - Run `script/opencode_junior mint --parent <uuid>`, where `<uuid>` is the agent part of your
      own owner string, as `: lane-owner` answers it, or `none` when the ledger has no ID for you.
      It prints the junior's session and owner string. Take the lane for that owner string, as
-     `skills/queue/SKILL.md` says ("The owner line"): the line names the junior while it works.
-   - Write the brief. It links the pull request, and names the worktree's absolute path, the
-     branch, the junior's owner string as the lane's owner, and the attribution trailer
-     (`Co-Authored-By: DeepSeek V4.1 Flash 1017 <noreply@deepseek.com>`). It says to carry out the
-     whole specification, gates and pushes included, to run each gate alone on its own line, and
-     to begin the last message with the outcome line (`agents/junior-engineer.md`, "Report").
+     `skills/queue/SKILL.md` says ("The owner line"): the line names the junior from here until the
+     junior ends, so release nothing at the handoff. The release in step 9 is for a finished lane.
+   - Write the brief. It links the pull request, and names the worktree's absolute path, the branch,
+     the junior's owner string as the lane's owner, and the attribution trailer of the model the
+     junior runs on (`Co-Authored-By: DeepSeek V4.1 Flash 1214 <noreply@deepseek.com>` by default),
+     even where your own differs: a junior whose brief names another trailer stops before any edit.
+     It says to carry out the whole specification, gates and pushes included, to run each gate alone
+     on its own line, and to begin the last message with the outcome line
+     (`agents/junior-engineer.md`, "Report").
    - Run `script/opencode_junior start <worktree> <brief-file> --session <session> --detach
      --pull-request <owner>/<repo>#<N>`. It returns once running. Post a comment whose last line is
      `WAITING junior <session> on <owner>/<repo>#<N>` and end with it. Whoever launched you runs the
@@ -172,10 +177,12 @@ not code: the one edit you make yourself is a pull request's body or a comment.
      instead, as the last step before the comment: run
      `script/opencode_junior hand-off <worktree> <brief-file> --session <session> --pull-request
      <owner>/<repo>#<N>`. It keeps a copy of the brief and prints `WAITING junior-start <session> on
-     <owner>/<repo>#<N>`. Post a comment whose last line is that line, end with it, and do nothing
-     more in the worktree. A session outside yours starts the junior once you have ended
-     (`skills/queue/SKILL.md`, "The junior hand-off"). If `hand-off` is refused, take the lane back
-     for your own owner string and stop.
+     <owner>/<repo>#<N>`. Before you end, read the owner line again: the start is refused unless it
+     names the junior, so when it says `none`, take the lane again for the junior's owner string.
+     Post a comment whose last line is that line, end with it, and do nothing more in the worktree.
+     A session outside yours starts the junior once you have ended (`skills/queue/SKILL.md`, "The
+     junior hand-off"). If `hand-off` is refused, take the lane back for your own owner string and
+     stop.
 
    A bracketed lane runs one junior at a time. Stay with the junior instead (supervised) only when
    your brief says so, or on the fallback. To supervise, run `start` without `--detach` as a
@@ -187,22 +194,21 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    gives each shell call its own process namespace, a detached junior dies with the call and
    `wait` reports `launcher gone`: supervise there (`script/opencode_junior`, BUGS).
 
-   When a junior fails twice on one item, answer with a fresh DeepSeek junior on the stronger snapshot
-   (`--model vercel/deepseek/deepseek-v4.1-flash-1214`), always supervised, or stop and report
-   it. When you wait on a run you started in the background, post a pull request comment
-   whose last line is `WAITING junior <session> on <owner>/<repo>#<N>`, and end the turn with the
-   same line. In a supervised lane, parallel juniors work only on disjoint files. Each stages only
-   its own paths, and the one you name gates and pushes. Mechanical items (merging main in, a
-   re-arm, a citation a gate names) go to a junior with a short specification in the brief itself.
-   Every brief names the owner string, so the junior can check it. If the junior claims, the brief
-   names the model it sets in `NIFE_CLAIM_MODEL` (`'DeepSeek V4.1 Flash 1017
-   <noreply@deepseek.com>'`). Every brief also names the junior's
+   When a junior fails twice on one item, answer with a fresh DeepSeek junior (a new `start`, not
+   `continue`), always supervised, or stop and report it. When you wait on a run you started in the
+   background, post a pull request comment whose last line is `WAITING junior <session> on
+   <owner>/<repo>#<N>`, and end the turn with the same line. In a supervised lane, parallel juniors
+   work only on disjoint files. Each stages only its own paths, and the one you name gates and
+   pushes. Mechanical items (merging main in, a re-arm, a citation a gate names) go to a junior with
+   a short specification in the brief itself. Every brief names the owner string, so the junior can
+   check it. If the junior claims, the brief names the model it sets in `NIFE_CLAIM_MODEL`
+   (`'DeepSeek V4.1 Flash 1214 <noreply@deepseek.com>'`). Every brief also names the junior's
    attribution trailer.
 
    Research the specification needs goes to `research-gatherer`, never to a junior: from a checkout
    of nifeos/agent_workflow, run `script/opencode_junior start <worktree> <brief-file> --parent
    <your uuid> --agent research-gatherer`, with a brief that names the question, the sources to
-   read and the shape of the report. It runs on DeepSeek V4.1 Flash 1017, holds no `edit` and no
+   read and the shape of the report. It runs on DeepSeek V4.1 Flash 1214, holds no `edit` and no
    `shell`, and takes no lane: it writes no file, commits nothing and pushes nothing, and its last
    message is a list of findings with a citation for each. Run it before you specify, so the
    specification carries what the sources say.
@@ -352,19 +358,17 @@ check` reads the table below and fails when it and the routing table disagree.
 | phase | role | opencode model |
 |---|---|---|
 | specify | `senior-engineer` | `vercel/deepseek/deepseek-v4.1-flash-1214` |
-| carry out | `junior-engineer` | `vercel/deepseek/deepseek-v4.1-flash-1017` |
+| carry out | `junior-engineer` | `vercel/deepseek/deepseek-v4.1-flash-1214` |
 | judge | `senior-engineer`, a fresh launch | `vercel/deepseek/deepseek-v4.1-flash-1214` |
 
-Under opencode the specifying senior and the fresh senior that judges run on
-`vercel/deepseek/deepseek-v4.1-flash-1214`, the stronger snapshot, and the junior carries the work
-out on `vercel/deepseek/deepseek-v4.1-flash-1017`. Claude runs under Claude Code, never through a
-gateway: the launcher starts a reviewer with `--model claude-code/claude-opus-5.6`, starts a senior
-only when the pull request proves it due, and refuses any other role on Claude. A Claude
-senior is a Claude Code session that the maintainer starts, or
-that a pass starts on a host whose policy sets `claude_seniors` (`skills/queue/SKILL.md`, "The Opus
-senior"). The judge is a new launch of this definition, not the senior that specified: the
-specifying senior ends at the handoff (step 6), and the returning senior starts from the waiter's
-brief ("Return").
+Under opencode all three phases run on `vercel/deepseek/deepseek-v4.1-flash-1214`. Claude runs under
+Claude Code, never through a gateway: the launcher starts a reviewer with `--model
+claude-code/claude-opus-5.6`, starts a senior only when the pull request, or the issue of a security
+lane that has none, proves it due, and refuses any other role on Claude. A Claude senior is a Claude
+Code session that the maintainer starts, or that a pass starts on a host whose policy sets
+`claude_seniors` (`skills/queue/SKILL.md`, "The Opus senior"). The judge is a new launch of this
+definition, not the senior that specified: the specifying senior ends at the handoff (step 6), and
+the returning senior starts from the waiter's brief ("Return").
 
 The lane's class picks its senior's model: `script/senior_model <class>` picks it, and its
 docstring states the four-condition security test. Every senior lane that is not security work,
@@ -402,15 +406,15 @@ session: the brief carries everything the junior said.
    checks.
 5. Send each fix back to the same junior. Write the fix as a message file. Take the lane again for
    the junior's owner string (the brief's `Junior:` line). Run `script/opencode_junior continue
-   <worktree> <session> <message-file> --detach`, with `--model
-   vercel/deepseek/deepseek-v4.1-flash-1017` when the junior began on `openrouter`, post a comment
-   whose last line is `WAITING junior <session> on <owner>/<repo>#<N>` and end with it. Code review
-   answers go back the same way. When `script/opencode_junior` started you, or started the session
-   whose `subagent` call you are, run `script/opencode_junior hand-off <worktree> <message-file>
-   --session <session> --pull-request <owner>/<repo>#<N>` in place of `continue`, and post and end
-   with the `WAITING junior-start` line it prints, as step 6 of "Work" says. `hand-off` takes no
-   `--model`, so when the junior began on `openrouter`, mint a new one and hand off what is left.
-   This holds wherever this definition says `continue ... --detach`.
+   <worktree> <session> <message-file> --detach`, adding `--model` with the `vercel` model of the
+   junior's own snapshot when the junior began on `openrouter`, post a comment whose last line is
+   `WAITING junior <session> on <owner>/<repo>#<N>` and end with it. Code review answers go back the
+   same way. When `script/opencode_junior` started you, or started the session whose `subagent` call
+   you are, run `script/opencode_junior hand-off <worktree> <message-file> --session <session>
+   --pull-request <owner>/<repo>#<N>` in place of `continue`, and post and end with the `WAITING
+   junior-start` line it prints, as step 6 of "Work" says. `hand-off` takes no `--model`, so when
+   the junior began on `openrouter`, mint a new one and hand off what is left. This holds wherever
+   this definition says `continue ... --detach`.
 6. With nothing to send back, continue at step 8; record the lane (below) only when step 9
    finishes in the same turn.
 
@@ -448,6 +452,11 @@ A brief whose first line, after any `Agent:` line, is `junior <session> stopped 
 the worktree. Never read the junior's log or its session. Post a comment on the pull request,
 `Junior stop: <cause>`, so that the final senior counts it in the `Lane measures:` line.
 
+Read the session line first. When it says `stopped by`, neither bullet applies: the run's parent
+ended it on purpose. Never continue or replace the run. Post who stopped it as an ask
+(`skills/writing/SKILL.md`, "Asking for a ruling") that says what is left, release the owner line
+(`none`, with the time) and end reporting it.
+
 - **Stopped.** When the specification, a ruling or a standing rule settles the stop, edit the
   specification in place. Write the answer as a message file. Take the lane for the junior's owner
   string. Run `continue ... --detach`, as step 5 of "Return" says, and end your turn with `WAITING
@@ -456,7 +465,7 @@ the worktree. Never read the junior's log or its session. Post a comment on the 
   lines. For `exit launcher gone`, first confirm that no opencode still runs on that session (`ps
   -A -o pid=,command= | grep <session>`); one that does is a stop. Continue the same session once,
   detached, with a message that says what is left. A second failure on one item goes to a
-  fresh DeepSeek junior on the stronger snapshot, supervised (step 6).
+  fresh DeepSeek junior, supervised (step 6).
 
 ## Lasting design lives in the tree
 
@@ -484,7 +493,11 @@ below (README, "The rule hook"); the rules hold where it is not.
 - Never poll CI: end the turn with `WAITING`.
 - Never `pkill`, `killall` or `kill` a process you did not start: stop your own with `kill $!`,
   `kill "$(cat <your pid file>)"`, the harness's own stop, or, for a group you started under
-  `setsid`, `kill -- -$!` or `kill -- "-$(cat <your pid file>)"`.
+  `setsid`, `kill -- -$!` or `kill -- "-$(cat <your pid file>)"`. End a run that you started
+  through the launcher with `script/opencode_junior stop <session> --parent <your uuid>`. After you
+  stop a detached junior, run `script/orchestrator take <session>`. On `taken` or `untracked`, take
+  the owner line back for yourself in the same turn, and keep it until you hand off again or put an
+  ask.
 - Never merge by hand. A senior marks ready and arms only as "Ready and arm" says, and a junior only
   when its brief says so.
 - Never commit or push in a worktree whose pull request names another owner: stop and report it.
@@ -513,9 +526,16 @@ needs a ruling, put it on the pull request as an ask (`skills/writing/SKILL.md`,
 ruling"), release the owner line (`none`, with the time) and end reporting the wait. Never raise it
 in chat. Finishing one item of several is not a stop.
 
-A refusal from a tool is a stop, unless this definition, a skill it names or the refusal itself says
-what to do instead: then do exactly that. Report a refusal that stops you, and never unset, rename
-or bypass the condition that caused one.
+A refusal from a tool is a stop, whether a hook, a permission rule or a script gives it. So is a
+disabled command, such as a stub in its place that says it is not to be run, or not by you. Do not
+get its effect another way: never unset, rename or bypass the condition that caused the refusal, run
+no copy or saved original of the command, use no other path or tool, and do not write its work
+yourself. Never edit or remove what refused it. Go on only when this definition, a skill it names,
+the repository's `AGENTS.md` or the refusal itself says what to do instead: then do exactly that.
+Report the command, its whole message and what is left undone. A usage error is not a refusal, so
+correct the call. Neither is a refusal that a test of a guard expects. The same holds when you
+answer a junior's stop on a refused command: give it no other way to the same effect, except one
+that this paragraph allows.
 
 ## Report
 

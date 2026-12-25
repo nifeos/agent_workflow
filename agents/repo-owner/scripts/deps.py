@@ -94,7 +94,6 @@ the second request, the line of an open blocker stays.
 `refusals` reads the first 20 blockers, the first 20 closers and the last 100 cross-references. It
 misses a lane whose branch does not carry the number and that says only `Refs`, and a lane on
 `lane/N-` whose reference makes no cross-reference event, as one in a code span does not.
-`script/opencode_junior` counts with its own query (nifeos/agent_workflow#414).
 """
 
 import argparse
@@ -134,7 +133,11 @@ Failure = config.Failure
 
 
 def gh(*args, input_text=None):
-    run = subprocess.run(['gh', *args], capture_output=True, text=True, input=input_text)
+    try:
+        run = subprocess.run(['gh', *args], capture_output=True, text=True, input=input_text,
+                             timeout=config.GH_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise Failure(f'gh timed out after {config.GH_TIMEOUT} s')
     if run.returncode != 0:
         raise Failure(run.stderr.strip() or f'gh exited {run.returncode}')
     return run.stdout
@@ -307,7 +310,9 @@ def graph_from(all_items, repo, state):
     return split_graph(all_items, repo, state)[0]
 
 
-def graph(repo, settings=None, trusted=None, reads=None):
+def edges_and_withheld(repo, settings=None, trusted=None, reads=None):
+    """The active edges, and the references of the items the trust gate withheld, whose edges were
+    not read."""
     if settings is None:
         settings = config.load()
     if trusted is None:
@@ -322,7 +327,12 @@ def graph(repo, settings=None, trusted=None, reads=None):
             cache[ref] = target_state(ref)
         return cache[ref]
 
-    return graph_from(all_items, repo, state)
+    return (graph_from(all_items, repo, state),
+            [item['ref'] for item in all_items if not item['accepted']])
+
+
+def graph(repo, settings=None, trusted=None, reads=None):
+    return edges_and_withheld(repo, settings, trusted, reads)[0]
 
 
 def closing_issues(ref):
@@ -576,11 +586,11 @@ def refused_by(pull, repo, number):
     return None
 
 
-def refusals(repo, number):
+def refusals(repo, number, run=None):
     """What refuses issue `number` of `repo` a new lane, one string each."""
     owner, _, name = repo.partition('/')
-    out = gh('api', 'graphql', '-f', f'owner={owner}', '-f', f'name={name}',
-             '-F', f'number={number}', '-f', f'query={REFUSALS_QUERY}')
+    out = (run or gh)('api', 'graphql', '-f', f'owner={owner}', '-f', f'name={name}',
+                      '-F', f'number={number}', '-f', f'query={REFUSALS_QUERY}')
     malformed = f'{repo}#{number}: the read of test 4 is malformed'
     try:
         issue = json.loads(out)['data']['repository']['issue']
@@ -752,11 +762,11 @@ def selftest_body():
                 'senior-engineer': 'vercel/deepseek/deepseek-v4.1-flash-1214',
                 'lane': 'vercel/deepseek/deepseek-v4.1-flash-1214',
                 'pull-request-reviewer': 'vercel/deepseek/deepseek-v4.1-flash-1214',
-                'junior-engineer': 'vercel/deepseek/deepseek-v4.1-flash-1017',
-                'research-gatherer': 'vercel/deepseek/deepseek-v4.1-flash-1017',
-                'shepherd': 'vercel/deepseek/deepseek-v4.1-flash-1017',
-                'technical-writer': 'vercel/deepseek/deepseek-v4.1-flash-1017',
-                'organization-steward': 'vercel/deepseek/deepseek-v4.1-flash-1017',
+                'junior-engineer': 'vercel/deepseek/deepseek-v4.1-flash-1214',
+                'research-gatherer': 'vercel/deepseek/deepseek-v4.1-flash-1214',
+                'shepherd': 'vercel/deepseek/deepseek-v4.1-flash-1214',
+                'technical-writer': 'vercel/deepseek/deepseek-v4.1-flash-1214',
+                'organization-steward': 'vercel/deepseek/deepseek-v4.1-flash-1214',
             },
             'trailers': {
                 'vercel/deepseek/deepseek-v4.1-flash-1214': {
@@ -992,6 +1002,21 @@ def selftest_body():
                                  for call in item_calls], ['1000', '1000']),
     ]
 
+    def withheld_gh(*args, input_text=None):
+        if args[:2] == ('issue', 'list'):
+            return json.dumps([issue(1, 'Blocked-by: #3'),
+                               issue(2, 'Blocked-by: #3', author='stranger')])
+        if args[:2] == ('pr', 'list'):
+            return '[]'
+        return json.dumps({'number': 3, 'state': 'open'})
+
+    def read_edges(function):
+        return safe(lambda: with_gh(withheld_gh, lambda: function(
+            'o/r', settings, trusted, trust.ReadBudget(trusted))))
+
+    cases.append(('edges_and_withheld names the withheld issue, graph gives the edges alone',
+                  (read_edges(edges_and_withheld), read_edges(graph)),
+                  (([('o/r#3', 'o/r#1')], ['o/r#2']), [('o/r#3', 'o/r#1')])))
     secret_items, _ = read_items([issue(2, 'Blocked-by: #3\nSECRET-BODY', author='stranger',
                                         blocked_by=['o/r#9'])])
     cases.append((
