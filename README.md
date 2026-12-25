@@ -826,8 +826,19 @@ limit = "48G"
 ```
 
 A call that would pass the limit says at once on standard error that it waits, and starts when there
-is room. After `--wait` seconds, 90 by default, it exits 75 without starting the command: start it
-again in the background with a longer `--wait`, such as `--wait 3600`.
+is room. After `--wait` seconds, 90 by default, it exits 75 without starting the command. How to
+start it again depends on the harness:
+
+- **Claude Code**: in the background with `--wait 3600` and a tool timeout of 7200000 ms, the most
+  that an unattended session allows. Without the timeout such a session stops the command after 10
+  or 30 minutes. The end of the command wakes the session.
+- **opencode**: in the foreground with `--wait 1800` and a tool timeout of 3600000 ms, which leaves
+  the command 30 minutes. Never in the background: nothing wakes the session, and the command is
+  lost when the run ends. The default tool timeout is 120000 ms, so the first call needs the longer
+  one too. opencode states no maximum.
+
+Under either harness a run of `script/opencode_junior` ends after 7200 seconds unless `--timeout`
+says otherwise, and the command ends with it.
 
 It needs a systemd user manager that can limit memory. Without one it exits 69 and starts nothing,
 and heavy commands then run one at a time on that host.
@@ -1726,14 +1737,15 @@ It runs `actions/stale` on a hosted runner with the built-in `GITHUB_TOKEN`, and
   removes `stalled` from one that gains such a label;
 - creates the `stalled` label when the repository lacks it.
 
-`actions/stale` alone leaves the label on a pull request whose only update made no issue event,
-such as a push (actions/stale#1378, open), and its saved state can skip an idle pull request for
-good. One step after it corrects both directions, and `helpers/stale_pull_requests.py` in
-crate-workflows decides, so the rules have a selftest there. A second label, which the caller names
-with `blocked-label` (`blocked` by default, `stuck` in this repository), marks the shapes that stall
-a merge candidate without looking idle: a conflicted branch, a BEHIND branch while armed, an armed
-branch whose required check fails, and a draft whose body carries no `Blocked on:` line. The same
-run opens one issue while the runner pool is starved and closes it once the pool runs again.
+`actions/stale` alone leaves the label on a pull request whose only update made no issue event, such
+as a push (actions/stale#1378, open), and its saved state can skip an idle pull request for good.
+One step after it corrects both directions, and `helpers/stale_pull_requests.py` in crate-workflows
+decides, so the rules have a selftest there. A second label, which the caller names with
+`blocked-label` (`stuck` by default after v36 and `blocked` up to it; this repository passes
+`stuck`), marks the shapes that stall a merge candidate without looking idle: a conflicted branch, a
+BEHIND branch while armed, an armed branch whose required check fails, and a draft whose body
+carries no `Blocked on:` line. The same run opens one issue while the runner pool is starved and
+closes it once the pool runs again.
 
 The workflow lives in partsfoundry/crate-workflows, not here, because the crate repositories allow
 only GitHub's own actions, `taiki-e/install-action` and
