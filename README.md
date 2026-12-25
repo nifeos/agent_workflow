@@ -45,7 +45,7 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/ownership_table --selftest`,
 `script/visible_text --selftest`, `script/owners --selftest`, `script/gh_reads --selftest`,
 `script/stable --selftest`, `script/stable_worktree --selftest`, `script/canary --selftest`,
-`script/heavy --selftest`,
+`script/heavy --selftest`, `script/reproduction --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
 `script/lint` runs `script/owners check` too, so an action script with no registered owner, a
 duplicate action or a missing owner definition is a red run.
@@ -56,6 +56,8 @@ does there (across an `exec` too), and so must the `ps` output `script/owner_sta
 `script/stranger_run --selftest` checks the stranger runner's verdicts without starting a container.
 `script/rule_hook_plugin_test` checks that the opencode plugin refuses what the rule hook refuses, and
 refuses every call when the hook cannot run.
+A separate job, `reproduction`, runs `script/reproduction live`, which starts three blocks of our own
+in the real container. It is not a required check, because it pulls an image.
 A separate job, `coverage`, reports on each pull request the share of each Python script's lines that
 its self-tests run, on the base and on the head, and fails when a script's share falls while more
 than 3 further lines do not run, or when a self-test fails under the measure on the head and not on
@@ -1170,13 +1172,13 @@ the exception: its repository rests 10 minutes after the attempt, and after that
 count is at the limit. The cap does this once for a repository: while a second such seat is still
 recorded, which ends 2 hours after a pass last recorded it, the repository rests as usual. A pass
 seats owners for ready issues and asks first, and then, in the repositories where it found neither,
-for untriaged issues that an owner can act on. The same untriaged issues, unchanged, get two seats
-and then none for 24 hours. A pass first runs `script/stable_worktree move`, and one that moved the
-checkout ends there, so the next runs the new code. Where following `stable` is off, a pass starts
-its reviews, sweeps, watch runs and owners from a worktree of current main, which
-`script/stable_worktree make` makes, so a checkout that a session keeps behind holds none of them
-back; the pass itself, its hand-offs, its queued starts and the seniors it returns still use the
-checkout's code.
+for untriaged issues that an owner can act on and for issues whose hold looks over because every
+blocker has landed. The same such work, unchanged, gets two seats and then none for 24 hours. A pass
+first runs `script/stable_worktree move`, and one that moved the checkout ends there, so the next
+runs the new code. Where following `stable` is off, a pass starts its reviews, sweeps, watch runs
+and owners from a worktree of current main, which `script/stable_worktree make` makes, so a checkout
+that a session keeps behind holds none of them back; the pass itself, its hand-offs, its queued
+starts and the seniors it returns still use the checkout's code.
 
 When two owner seats in a row fail in one repository, passes seat it no more and open one issue
 there, "Unattended passes hold this repository: two owner seats in a row failed", or add a comment
@@ -1552,6 +1554,10 @@ input, builds one comment from them as plain text, and writes once for each sess
 target. The code derives the labels from the answers, and leaves off one that the repository does
 not define.
 
+`script/reproduction run` runs the shell block of an outside issue, on a GitHub-hosted runner, in a
+container with no network, which sees no variable, socket or file of the job but the block itself
+(#171). No workflow uses it yet (#639).
+
 ## Starting context
 
 Every agent starts with a good deal in context before it reads its brief (#40): the system prompt,
@@ -1644,11 +1650,11 @@ It runs `actions/stale` on a hosted runner with the built-in `GITHUB_TOKEN`, and
 `actions/stale` alone leaves the label on a pull request whose only update made no issue event,
 such as a push (actions/stale#1378, open), and its saved state can skip an idle pull request for
 good. One step after it corrects both directions, and `helpers/stale_pull_requests.py` in
-crate-workflows decides, so the rules have a selftest there. A second label, `blocked`, names the
-shapes that stall a merge candidate without looking idle: a conflicted branch, a BEHIND branch
-while armed, an armed branch whose required check fails, and a draft whose body carries no
-`Blocked on:` line. The same run opens one issue while the runner pool is starved and closes it
-once the pool runs again.
+crate-workflows decides, so the rules have a selftest there. A second label, which the caller names
+with `blocked-label` (`blocked` by default, `stuck` in this repository), marks the shapes that stall
+a merge candidate without looking idle: a conflicted branch, a BEHIND branch while armed, an armed
+branch whose required check fails, and a draft whose body carries no `Blocked on:` line. The same
+run opens one issue while the runner pool is starved and closes it once the pool runs again.
 
 The workflow lives in partsfoundry/crate-workflows, not here, because the crate repositories allow
 only GitHub's own actions, `taiki-e/install-action` and
@@ -1663,10 +1669,11 @@ documents them.
 
 agent_workflow calls it every hour from `.github/workflows/schedule-stale-pull-requests.yml`, which
 is the caller stub that crate-workflows' `scaffold/caller-workflows/` generates, with this
-repository's message, `idle-hours: 24` and `exempt-labels: needs-bench` added. A crate repository
-takes the same stub at its next adoption of the template. Any other repository adds the file with
-the reference pinned to a full commit of crate-workflows, as GitHub requires of a cross-repository
-`uses:`:
+repository's message, `idle-hours: 24`, `exempt-labels: needs-bench` and `blocked-label: stuck`
+added. So the workflow never touches `blocked` here, where that label is always a hold. A crate
+repository takes the same stub at its next adoption of the template. Any other repository adds the
+file with the reference pinned to a full commit of crate-workflows, as GitHub requires of a
+cross-repository `uses:`:
 
 ```yaml
 name: schedule stale pull requests
@@ -1731,17 +1738,19 @@ outsider's comment neither lists an issue, nor releases one, nor takes one off t
 ## Dependency reviews
 
 A Dependabot pull request that is not armed, labelled `dependency-review` or not, waits for a
-`pull-request-reviewer` in dependency mode (`agents/pull-request-reviewer.md`). It reads the
-upstream change between the two versions without building or running it, and posts one review that
-ends with a verdict line. `script/dependency_verdict read` gives the verdict at the pull request's
-current head, counting only a review by the login the agents' `gh` uses; the shepherd arms on
-`nothing-flagged`, puts `flagged` on the pull request as an ask for the architect, and gives
-`needs-lane` to a lane through an issue (`skills/queue/SKILL.md`, "Dependency reviews"). It counts a
-verdict only on a pull request Dependabot opened. The verdict line's format is
-`script/dependency_verdict`'s, and the reviewer writes it with the same script. Its `own` subcommand
-tells a bump of our own crate from anyone else's, by who published it, who owns it and whether the
-archive is the commit. Its `stall` subcommand says what to do about a `@dependabot` command that got
-no new head.
+`pull-request-reviewer` in dependency mode (`agents/pull-request-reviewer.md`), unless the arm
+workflow judged that every change in it is ours. The reviewer reads the upstream change between the
+two versions without building or running it, and posts one review that ends with a verdict line.
+`script/dependency_verdict read` gives the verdict at the pull request's current head, counting only
+a review by the login the agents' `gh` uses; the shepherd arms on `nothing-flagged`, puts `flagged`
+on the pull request as an ask for the architect, and gives `needs-lane` to a lane through an issue
+(`skills/queue/SKILL.md`, "Dependency reviews"). It counts a verdict only on a pull request
+Dependabot opened. The verdict line's format is `script/dependency_verdict`'s, and the reviewer
+writes it with the same script. Its `own` subcommand tells a bump of our own crate from anyone
+else's, by who published it, who owns it and whether the archive is the commit. Its `stall`
+subcommand says what to do about a `@dependabot` command that got no new head. Its `arm-run`
+subcommand reads from the arm workflow's own run whether every change is ours, and names what stops
+the arming, which the shepherd routes without a review.
 
 ## License
 

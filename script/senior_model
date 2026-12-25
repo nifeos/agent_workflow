@@ -32,9 +32,9 @@ THE SECURITY TEST. A lane is `security` when any of these holds:
       file does not count;
     - the permission and trust guard files: `script/role_permissions.py`,
       `script/role_permissions.toml`, `script/permission_probe`,
-      `agents/repo-owner/scripts/trust.py`, `script/sonnet_fallback.py` and
-      `script/security_senior.py`, unconditionally, and the `[trust]` table of
-      `agents/repo-owner/config.toml`, since it names who is trusted;
+      `agents/repo-owner/scripts/trust.py`, `script/sonnet_fallback.py`,
+      `script/security_senior.py` and `script/standard_senior.py`, unconditionally, and the
+      `[trust]` table of `agents/repo-owner/config.toml`, since it names who is trusted;
   - in nifeos/nife:
     - system calls and capability checks: `kernel/src/system_call.rs`, `kernel/src/system_call/`,
       `kernel/src/capability_object.rs`, `kernel/src/sched/capabilities.rs`,
@@ -112,6 +112,7 @@ SECURITY_PATHS = {
         'agents/repo-owner/scripts/trust.py',
         'script/sonnet_fallback.py',
         'script/security_senior.py',
+        'script/standard_senior.py',
     ),
     'nifeos/nife': (
         'kernel/src/system_call.rs',
@@ -293,7 +294,8 @@ def selftest():
     check('security reason none for an unstated class or a no',
           [reason(body=''), reason(), reason(body='Security: not decided')], [None, None, None])
     shown = [{'labels': ['security']}, {'issues': [('nifeos/agent_workflow', 156)]},
-             {'paths': ['script/security_senior.py']}, {'body': 'Security: yes (a token)'}]
+             {'paths': ['script/security_senior.py']}, {'paths': ['script/standard_senior.py']},
+             {'body': 'Security: yes (a token)'}]
     check('security reason the same line as security_refusal',
           [(reason(**one), reason(**one) is not None) for one in shown],
           [(refused(**one), True) for one in shown])

@@ -27,17 +27,18 @@ ruling, and changes nothing.
 
 `asks` prints `<owner>/<repo>#<N> <verdict> <URL>` for each open item whose newest trusted `Ask:`
 has no trusted ruling after it, and changes nothing. It reads the open items carrying
-`needs-architect`, those carrying `blocked`, and every open pull request, because the stale pull
-requests workflow removes `blocked` from a pull request that still has an ask. The verdict is
-`owner` for an ask the owner rules provisionally or has to check before it goes on, `review` for an
-ask that claims a category, has both lines (`Fails the two-way test:` and `Standing rulings:`) and
-waits for the owner's check, `architect` for one that fails the two-way test, and `owner no-ask` for
-an item that carries `needs-architect` with no ask. An item that carries `needs-architect` is
-`architect` without a `Standing rulings:` line too, so an ask from before that line stays in the
-queue. `asks` does not look for an earlier ruling on the item. A withdrawn ask is not read,
-so the next older one is: an ask is withdrawn by a comment, from an author who counts as an ask's
-author would, that starts `Ask withdrawn: <the ask's URL>`, followed by white space or nothing. That
-form is provisional, minted 2026-12-24 (UTC) by lane/304-dependency-review-results.
+`needs-architect`, those carrying `blocked`, and every open pull request, because a stale pull
+requests workflow that labels with `blocked` also removes it from a pull request that still has an
+ask. The verdict is `owner` for an ask the owner rules provisionally or has to check before it goes
+on, `review` for an ask that claims a category, has both lines (`Fails the two-way test:` and
+`Standing rulings:`) and waits for the owner's check, `architect` for one that fails the two-way
+test, and `owner no-ask` for an item that carries `needs-architect` with no ask. An item that
+carries `needs-architect` is `architect` without a `Standing rulings:` line too, so an ask from
+before that line stays in the queue. `asks` does not look for an earlier ruling on the item. A
+withdrawn ask is not read, so the next older one is: an ask is withdrawn by a comment, from an
+author who counts as an ask's author would, that starts `Ask withdrawn: <the ask's URL>`, followed
+by white space or nothing. That form is provisional, minted 2026-12-24 (UTC) by
+lane/304-dependency-review-results.
 
 `gate` runs when the `needs-architect` label is added. It keeps the label when the newest ask by
 an author who can write to the repository carries a valid `Fails the two-way test:` line and a valid
