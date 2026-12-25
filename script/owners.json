@@ -223,7 +223,7 @@
   "review_wait": {
     "script": "script/review_wait",
     "owner": "shepherd",
-    "description": "Run a plan or final reviewer, or queue one, wait for its exit and report whether a review landed."
+    "description": "Run a plan or final reviewer, or queue one, wait for its exit and report whether a review landed, or say whether the next final review is short or full."
   },
   "stale_lanes": {
     "script": "script/stale_lanes",

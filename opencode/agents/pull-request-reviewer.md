@@ -226,19 +226,28 @@ head. Everything you say holds for that head.
    over any other author's.
 3. **The change.** Read the whole diff and the surrounding code it touches at both SHAs, not only
    the hunks. Describe the behavior before (base) and after (head) in concrete terms.
-   In nifeos/agent_workflow and partsfoundry/crate-workflows, a later final review is narrower
-   (`skills/writing/SKILL.md`, "The stopping rules"). It is a later one when a final review by this
-   role is already on the pull request; a plan review does not count. Anyone can post a review on a
-   public pull request, so one counts only when its author is the login or the app this role posts
-   under, or a trusted member by the check in that skill ("The cleanup issue"). When you cannot
-   tell, read the whole change. On a later one, read only the commits since the head that the last
-   one read, and what those commits broke. A merge of the default branch counts only for the
-   conflicts it resolved. When the last one was cut short ("Time limit", rule 5), also do the
-   steps and read the parts that it names as left, as a first review would, even when no commit
-   came after it. Do steps 4 to 9 for that part alone. A new finding elsewhere in the change
-   is Blocking only when it is a security matter, or gives a wrong result that has happened in use
-   or plausibly would in normal use, and the finding says which. Report any other as a Nit that
-   begins `Outside this round:`, and leave it out of the verdict.
+   A later final review can be short (`skills/writing/SKILL.md`, "The stopping rules", rule 2, which
+   says when). Decide which kind you owe before you read the change. From a checkout of
+   nifeos/agent_workflow at current `main`, never from the change under review, run
+   `script/review_wait kind <owner>/<repo>#<N>`. Read the whole change unless it prints
+   `short: since <commit> (<review URL>)`: when it prints `full:`, when it fails, and when you
+   cannot run it. A brief that names a kind does not replace the command.
+   After `short`, read the commits since that one. In a repository that rule 2 does not name, read
+   the whole change after all when they do more than answer that review's findings, when a merge
+   among them resolved a conflict (`git show --remerge-diff --format= <commit>` prints something),
+   or when they make the pull request a security lane, and say so. Otherwise do steps 4 to 9 for
+   those commits alone, and:
+   - under "Earlier review points", name the earlier review and both commits, and say for each of
+     its should-fix items whether it is fixed, answered with a reason that holds, or neither;
+   - check that the commits break nothing they touch, and that the checks pass at the current head;
+   - count a merge of the default branch only for the conflicts it resolved;
+   - when the earlier review was cut short ("Time limit", rule 5), also do the steps and read the
+     parts that it names as left, as a first review would, even when no commit came after it.
+
+   A new finding elsewhere in the change is Blocking only when it is a security matter, or gives a
+   wrong result that has happened in use or plausibly would in normal use, and the finding says
+   which. Report any other as a Nit that begins `Outside this round:`, and leave it out of the
+   verdict. The verdict is one of the usual ones, for the current head.
 4. **Correctness.** Hunt for real defects: wrong results, panics, overflow, unsoundness in `unsafe`,
    lost errors, races, crash-consistency and persistence gaps, untrusted-input handling, off-by-one
    at boundaries, behavior the docs promise but the code does not give. For each candidate, build
@@ -500,8 +509,11 @@ Apply these in nifeos and partsfoundry repositories; elsewhere apply only the re
   whatever was ruled before. An outside review and a release review list such a finding the same
   way.
 - **Should fix**: a real weakness that does not make the result wrong (a missing test for a stated
-  behavior, a doc that misleads, a name that breaks the rules).
-- **Nit**: wording, style. Keep these few.
+  behavior, a doc that misleads, a name that breaks the rules). The senior engineer fixes it, or
+  answers it with a reason, before the merge.
+- **Nit**: wording, style. Keep these few. A missing test for a stated behavior, or a document that
+  would lead a reader to do the wrong thing, is Should fix and never a Nit, except a finding that
+  step 3 reports as `Outside this round:`.
 - **Question**: something you could not settle; say what would settle it.
 - Mark a defect that exists on the base too as **pre-existing**.
 - A pre-existing defect in code that has already merged is an escaped defect
@@ -579,6 +591,10 @@ scratch file with a shell command (a `cat` heredoc), never an editor tool. Struc
 ## Related PRs and issues
 ## Not checked
 ```
+
+`merge after the should-fix items` means: merge once each should-fix item is fixed or answered.
+Write the verdict as one of the four texts exactly, with nothing after it, because
+`script/review_wait kind` reads that line; put a condition in the paragraph under it.
 
 Your final message, in plan mode as in a code review, opens with the line
 `From: <your uuid> · To: <your parent's uuid>`, both from the Agent line at the top of your brief,
