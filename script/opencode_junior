@@ -663,7 +663,8 @@ while the policy is read-only.
 when `ROUTES` has no model for a role or names an unknown role, when `opencode/opencode.json` does
 not pin a routed model to exactly one host with no fallback, in the form its provider reads
 (`providerOptions.gateway.only` for `vercel`, `provider.order` with `allow_fallbacks` false for
-`openrouter`), does not set
+`openrouter`), does not hold every other `vercel` model to `token-pass` (`providers.vercel.body`),
+does not set
 `experimental.subagent_depth` to 2 (a role launched as a subagent must be able to launch one), or
 when `TRAILERS` has no row for a routed model or its row cannot name the snapshot that runs, or when
 "The bracket" table in `agents/senior-engineer.md` names a role or a model other than the one
@@ -1503,8 +1504,17 @@ def pinned(provider, body):
     return False
 
 
+def pass_pinned(body):
+    """Whether a `vercel` request `body` pins to the hosts of `token-pass`, which the pass pays.
+
+    Name: provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#585."""
+    return (pinned('vercel', body) and tuple(body['providerOptions']['gateway']['only'])
+            == load_orchestrator().FLASH_HOSTS['token-pass'])
+
+
 def config_problems(config, models=None):
-    """The problems of the shared opencode configuration: each route's pin and the depth."""
+    """The problems of the shared opencode configuration: each route's pin, the pin of every other
+    `vercel` model and the depth."""
     problems = []
     default_hosts = load_orchestrator().FLASH_HOSTS['token-pass']
     try:
@@ -1531,6 +1541,13 @@ def config_problems(config, models=None):
                 problems.append(f'opencode_junior: opencode/opencode.json pins {model} to '
                                 f'{only[0]}, not to token-pass, which is what the default '
                                 'flash_host means')
+    try:
+        provider_body = body['providers']['vercel']['body']
+    except (KeyError, TypeError):
+        provider_body = None
+    if not pass_pinned(provider_body):
+        problems.append('opencode_junior: opencode/opencode.json does not pin every other vercel '
+                        'model to token-pass')
     if depth != 2:
         problems.append('opencode_junior: opencode/opencode.json does not set '
                         'experimental.subagent_depth to 2')
@@ -8413,6 +8430,30 @@ def selftest_flash_host(expect):
                [f'opencode_junior: opencode/opencode.json pins {FLASH} to deepinfra, not to '
                 'token-pass, which is what the default flash_host means'])
         expect('flash_host the tracked configuration', config_problems(tracked), [])
+
+        unheld = 'opencode_junior: opencode/opencode.json does not pin every other vercel model ' \
+                 'to token-pass'
+
+        def write_tracked(change):
+            """`other` as the tracked file with `change` applied to it."""
+            with open(tracked, encoding='utf-8') as f:
+                changed = json.load(f)
+            change(changed['providers'])
+            with open(other, 'w', encoding='utf-8') as f:
+                json.dump(changed, f)
+
+        def provider_hosts(hosts):
+            return lambda providers: providers['vercel'].update(
+                body={'providerOptions': {'gateway': {'only': hosts}}})
+
+        for label, change in (('no provider body', lambda p: p['vercel'].pop('body')),
+                              ('two hosts', provider_hosts(['token-pass', 'deepinfra'])),
+                              ('deepinfra', provider_hosts(['deepinfra']))):
+            write_tracked(change)
+            expect(f'flash_host every other model, {label}', config_problems(other), [unheld])
+        write_tracked(lambda providers: providers.update(vercel='none'))
+        expect('flash_host every other model, vercel no object', unheld in config_problems(other),
+               True)
 
 
 def selftest_provider(expect):
