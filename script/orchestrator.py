@@ -221,7 +221,7 @@ DEADLINE_ORDER = 'earliest-deadline-first'
 ORDERS = (ORDER, DEADLINE_ORDER)
 # Each value of `flash_host`, and the hosts on the Vercel gateway it allows, in the order they are
 # tried. `token-pass` is paid by the Token Pass, any other host by prepaid credit. The first entry is
-# the default. A host is added only after a check that it serves both routed snapshots.
+# the default. A host is added only after a check that it serves both pinned snapshots.
 FLASH_HOSTS = {'token-pass': ('token-pass',),
                'token-pass-then-deepinfra': ('token-pass', 'deepinfra'),
                'deepinfra': ('deepinfra',)}
