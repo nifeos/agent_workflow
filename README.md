@@ -1012,7 +1012,8 @@ itself started cannot start one, so it records the start with `script/opencode_j
 the session outside runs `script/opencode_junior junior-start <session>` (`skills/queue/SKILL.md`,
 "The junior hand-off"). The junior carries out the whole specification, gates and pushes included,
 and ends with an `Outcome:` line. The agent that launched the senior runs `script/opencode_junior
-wait`. When the junior ends, that agent, or a pass, for an end that nobody took in ten minutes,
+wait`. When the junior ends, that agent, or a pass, for an end that nobody took in ten minutes
+or whose taker started no senior within five,
 claims the end (for an agent, `script/orchestrator take <session>`), releases the junior's owner and
 launches a fresh senior with the waiter's output: the returning senior on `done`, an answering
 senior on `stopped` or `failed`. The returning senior judges the diff against the specification,
@@ -1150,7 +1151,8 @@ on the host. `script/orchestrator pass` does one round and exits. Work that alre
 host starts before new work, in this order: the plan and final reviews that found no slot or that a
 sweep queued (`script/review_wait next`), the juniors whose hand-offs wait (oldest first), the
 starts that the launcher queued (`script/opencode_junior drain`, once for each), a senior for each
-junior that ended and that nobody took in ten minutes, the Claude Sonnet senior of each lane that is
+junior that ended and that nobody took in ten minutes, or whose taker started no senior within
+five, the Claude Sonnet senior of each lane that is
 due and, over a `claude_seniors` of 0, the Claude Opus senior of each security lane that is due, the
 hourly sweep when it is due, the watch runs that an ended sweep, shepherd or senior asks for, over a
 `claude_seniors` of 0 the first Claude Opus senior of one security issue that has no pull request,
