@@ -61,8 +61,8 @@ FACTORY = ('nifeos/agent_workflow', 'partsfoundry/crate-workflows',
            'partsfoundry/crate-workflows-test')
 USAGE = 'usage: script/rework_report [--until WHEN] <checkout>... | --selftest'
 # Settings of whoever runs this that would change what git prints.
-GIT = ('git', '-c', 'core.quotePath=false', '-c', 'color.ui=false', '-c', 'log.showSignature=false',
-       '-c', 'diff.interHunkContext=0')
+GIT = ('git', '-c', 'core.quotePath=false', '-c', 'color.grep=false', '-c',
+       'log.showSignature=false', '-c', 'diff.interHunkContext=0')
 HUNK = re.compile(rb'@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@')
 
 # `order` is the change's place in the history, so the newest of two changes sorts last.
@@ -504,8 +504,8 @@ def selftest():
         commit(thirteen, 1, 'back', {'r.md': [a, x, b]})
         plain = read(thirteen)
         check('13 counts', row(plain, 'thirteen'), [2, 4, 2, 2])
-        for setting in ('[color]\n\tui = always\n', '[log]\n\tshowSignature = true\n',
-                        '[diff]\n\tinterHunkContext = 3\n'):
+        for setting in ('[color]\n\tui = always\n', '[color]\n\tgrep = always\n',
+                        '[log]\n\tshowSignature = true\n', '[diff]\n\tinterHunkContext = 3\n'):
             config = os.path.join(scratch, 'config')
             with open(config, 'w') as handle:
                 handle.write(setting)
