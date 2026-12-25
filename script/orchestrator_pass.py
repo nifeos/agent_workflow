@@ -54,11 +54,13 @@ and leaves it otherwise.
 
 THE STEPS, in order. A step that ends the pass writes its line and exits 0. Take the lock, or print
 that a pass is running. End when the fleet is paused (`paused`). End when the checkout that holds
-the launcher is on a branch (`on-branch`) or cannot be read (`checkout-unread`), since a run would
-start with that branch's launcher, roles and hook; a dry run reports either and goes on. Run
-`script/stable_worktree move`. End when it moved the checkout (`checkout-moved`, since this process
-has the old code), did not end in time (`move-timeout`), found changes (`checkout-changed`) or a
-branch (`on-branch`), or failed (`move-failed`); `already at` and any other `not moved` go on.
+the launcher is on a branch other than `main` (`on-branch`) or cannot be read (`checkout-unread`),
+since a run would start with that branch's launcher, roles and hook; a dry run reports any branch,
+`main` too, or `checkout-unread`, and goes on. Run `script/stable_worktree move`, which detaches a
+`main` that has no change and no commit of its own, and calls any other `main` a branch. End when it
+moved the checkout (`checkout-moved`, since this process has the old code), did not end in time
+(`move-timeout`), found changes (`checkout-changed`) or a branch (`on-branch`), or failed
+(`move-failed`); `already at` and any other `not moved` go on.
 Seats, sweeps, watch runs and the reviews' `review_wait` start from the checkout that `run_root`
 gives, not from this one, so a checkout that a session keeps behind holds none of them back. When
 the first of them is about to start, the pass asks `script/stable_worktree make`, once. `following
@@ -538,7 +540,9 @@ nifeos/agent_workflow#544;
 and the word `worktree-failed`, provisional, minted 2026-12-23 (UTC) by lane/388-pass-worktree;
 the key `capped_seats`, `CAP_SEEN_MINUTES`, `CAP_REST_MINUTES`, `Round.record_capped` and the
 argument `again`, `NOT_MOVED_MINUTES`, `not_moved_since` and the line `checkout not moved since`,
-provisional, minted 2026-12-23 (UTC) by lane/508-cap-rest; `Round.untriaged`, `Round.tried_enough`,
+provisional, minted 2026-12-23 (UTC) by lane/508-cap-rest; `pass_lines`, `on_branch_since`, the
+argument `moves` of `checkout_word` and the line `checkout on a branch since`, provisional, minted
+2026-12-25 (UTC) by lane/691-detach-clean-main; `Round.untriaged`, `Round.tried_enough`,
 `UNTRIAGED_SEATS`, `UNTRIAGED_HOURS`, the key `untriaged` of `pass.json` and the word
 `untriaged-rests`, provisional, minted 2026-12-23 (UTC) by lane/525-untriaged-seat; `Round.sonnets`,
 provisional, minted 2026-12-23 (UTC) by lane/388-pass-sonnet-senior, whose other names
@@ -776,21 +780,34 @@ def last_pass(junior, module):
     return junior.last_line(os.path.join(folder(module), 'pass.log'))
 
 
-def not_moved_since(junior, module):
-    """`(time, why)`: since when no pass has moved the checkout, and why the last one did not, once
-    that has lasted more than `NOT_MOVED_MINUTES`; else None. It reads `pass.log` alone."""
+def pass_lines(module):
+    """The lines of `pass.log` that passes wrote of themselves, newest first; none when it cannot be
+    read. Any other line, such as the report of a hold, says nothing of the checkout."""
     try:
         with open(os.path.join(folder(module), 'pass.log'), encoding='utf-8',
                   errors='replace') as f:
-            lines = [line for line in f.read().splitlines() if line.strip()]
+            return [line for line in reversed(f.read().splitlines()) if ' pass: ' in line]
     except OSError:
-        return None
+        return []
+
+
+def on_branch_since(module):
+    """The time of the first of the newest passes that all ended `on-branch`; None when the last
+    pass did not, or when that time cannot be read."""
+    since = None
+    for line in pass_lines(module):
+        if line.split(' \u00b7 ')[-1] != 'on-branch':
+            break
+        since = line.split()[0]
+    return since if parse_time(since) else None
+
+
+def not_moved_since(junior, module):
+    """`(time, why)`: since when no pass has moved the checkout, and why the last one did not, once
+    that has lasted more than `NOT_MOVED_MINUTES`; else None. It reads `pass.log` alone."""
     prefix = 'not-moved ('
     newest = oldest = why = None
-    for line in reversed(lines):
-        # a line that is no pass's own, such as the report of a hold, says nothing of the checkout
-        if ' pass: ' not in line:
-            continue
+    for line in pass_lines(module):
         parts = [part for part in line.split(' \u00b7 ') if part.startswith(prefix)]
         if not parts:
             break
@@ -852,18 +869,19 @@ def spawn_command(argv, log, seconds):
         return code, f.read()
 
 
-def checkout_word(checkout):
-    """None when the checkout's HEAD is detached, else why a pass ends."""
+def checkout_word(checkout, moves=False):
+    """None when the checkout's HEAD is detached, else why a pass ends. With `moves`, `main` gives
+    None too, since the caller runs `script/stable_worktree move` next, which judges it."""
     env = {name: value for name, value in os.environ.items() if not name.startswith('GIT_')}
     try:
-        code = subprocess.run(['git', '-C', checkout, 'symbolic-ref', '-q', 'HEAD'], env=env,
-                              stdin=subprocess.DEVNULL, capture_output=True,
-                              timeout=60).returncode
+        head = subprocess.run(['git', '-C', checkout, 'symbolic-ref', '-q', 'HEAD'], env=env,
+                              stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
     except (OSError, subprocess.SubprocessError):
         return 'checkout-unread'
-    if code == 1:
+    if head.returncode == 1 or (moves and head.returncode == 0
+                                and head.stdout == b'refs/heads/main\n'):
         return None
-    return 'on-branch' if code == 0 else 'checkout-unread'
+    return 'on-branch' if head.returncode == 0 else 'checkout-unread'
 
 
 # ---- the credit --------------------------------------------------------------------------------
@@ -1934,7 +1952,7 @@ class Round:
         self.record_capped(state)
         if self.module.gate(state)[0] == self.module.PAUSED:
             return self.finish('paused')
-        word = checkout_word(self.checkout)
+        word = checkout_word(self.checkout, moves=not self.dry)
         if word is not None:
             if not self.dry:
                 return self.finish(word)
@@ -4211,9 +4229,9 @@ def selftest(junior, module):
                                   text=True).stdout.strip()
 
         detached = os.path.join(checkouts, 'detached')
-        branch = os.path.join(checkouts, 'branch')
-        for tree in (detached, branch):
-            git('init', '-q', '-b', 'main', tree)
+        branch, on_main = (os.path.join(checkouts, name) for name in ('branch', 'on-main'))
+        for tree, name in ((detached, 'main'), (branch, 'lane/x'), (on_main, 'main')):
+            git('init', '-q', '-b', name, tree)
             git('-C', tree, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c',
                 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'x')
         git('-C', detached, 'checkout', '-q', '--detach')
@@ -4336,12 +4354,24 @@ def selftest(junior, module):
             with scratch():
                 hand_off(a)
                 r = once(checkout=branch)
-                expect('pass on a branch ends', (r.code, r.commands.calls, r.gh.calls,
-                                                 r.parts[-1]), (0, [], [], 'on-branch'))
-                r = once(checkout=branch, dry=True)
-                expect('pass dry run on a branch goes on',
-                       (r.lines[0], 'on-branch' in r.parts),
-                       (f'would start junior {a} o/r#3', True))
+                expect('pass on a branch ends',
+                       (r.code, r.commands.calls, r.commands.moves, r.gh.calls, r.parts[-1]),
+                       (0, [], [], [], 'on-branch'))
+                for tree in (branch, on_main):
+                    r = once(checkout=tree, dry=True)
+                    expect('pass dry run on a branch goes on',
+                           (r.lines[0], 'on-branch' in r.parts, r.commands.moves),
+                           (f'would start junior {a} o/r#3', True, []))
+                kept = Commands({('move',): lambda _argv: (
+                    1, 'not moved: it is on branch main, with changes\n', '', False)})
+                r = once(kept, checkout=on_main)
+                expect('pass on a main that move keeps ends',
+                       (r.commands.calls, len(r.commands.moves), r.gh.calls, r.parts[-1]),
+                       ([], 1, [], 'on-branch'))
+                r = once(checkout=on_main)
+                expect('pass on a main that move detaches goes on',
+                       (r.commands.made()[:1], len(r.commands.moves), 'on-branch' in r.parts),
+                       ([('junior-start', a)], 1, False))
                 r = once(checkout=os.path.join(checkouts, 'absent'))
                 expect('pass checkout unread ends', (r.code, r.commands.calls, r.parts[-1]),
                        (0, [], 'checkout-unread'))
@@ -6709,6 +6739,23 @@ def selftest(junior, module):
             with scratch():
                 expect('checkout not moved', not_moved_since(junior, module), None)
 
+            def branched(*ends):
+                """`on_branch_since` after passes with these `ends`, five minutes apart."""
+                with scratch():
+                    os.makedirs(folder(module), exist_ok=True)
+                    with open(os.path.join(folder(module), 'pass.log'), 'w',
+                              encoding='utf-8') as f:
+                        for at, end in zip(range(5 * len(ends), 0, -5), ends):
+                            f.write(f'{ago(minutes=at)} {end}\n')
+                    return on_branch_since(module)
+
+            ended, went_on = 'pass: started 0 \u00b7 on-branch', 'pass: started 1'
+            expect('checkout on a branch since',
+                   [branched(), branched(ended), branched(ended, went_on),
+                    branched(ended, went_on, ended, 'provider token-pass answers', ended),
+                    branched('pass: started 0 \u00b7 on-branch \u00b7 seat-slots')],
+                   [None, ago(minutes=5), None, ago(minutes=15), None])
+
             got = []
             for options in ({'paused': True}, {'checkout': branch}, {'dry': True}):
                 with scratch():
@@ -6790,6 +6837,19 @@ def selftest(junior, module):
                 expect('pass real move moves',
                        (r.parts[-1], git('-C', clone, 'rev-parse', 'HEAD')),
                        (f'checkout-moved {before[:12]} {head[:12]}', head))
+                git('-C', clone, 'checkout', '-q', 'main')
+                before, head = git('-C', clone, 'rev-parse', 'HEAD'), commit()
+                r = real_pass()
+                expect('pass real move detaches a clean main',
+                       (r.parts[-1], checkout_word(clone)),
+                       (f'checkout-moved {before[:12]} {head[:12]}', None))
+                git('-C', clone, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c',
+                    'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'own')
+                git('-C', clone, 'checkout', '-q', '-B', 'main')
+                r = real_pass()
+                expect('pass real move keeps a main with its own commit',
+                       (r.parts[-1], checkout_word(clone)), ('on-branch', 'on-branch'))
+                git('-C', clone, 'checkout', '-q', '--detach', 'origin/main')
                 commit()
                 state_with()
                 state = module.snapshot()

@@ -1203,7 +1203,8 @@ that on. Like `pause` and `start`, it is refused inside a session the launcher s
 `script/orchestrator pass --dry-run` prints what a pass would do, starts nothing and is allowed
 there. `script/orchestrator status` also prints the last pass, and `checkout not moved since <time>
 (<why>)` when passes have noted `not-moved` for more than 30 minutes. That line does not say that
-the checkout is behind main.
+the checkout is behind main. When the last pass ended `on-branch` it prints `checkout on a branch
+since <time>: no pass starts anything`.
 
 A pass that leaves work waiting with no slot free keeps the slots that this work needs: for 10
 minutes the launcher refuses new work those slots, so that a new lane does not take one before the
@@ -1215,9 +1216,10 @@ stay kept while the work waits, and where no pass runs they are free again after
 (`script/orchestrator_pass.py`, "THE KEPT SLOTS").
 
 A pass ends without a start when the fleet is paused, when the checkout that holds the launcher is
-on a branch, when it moved the checkout, when its checkout has changes or could not be moved, when
-no slot is free, when the daily limit is used up, when the last runs do not show that the provider
-answers (after the waiting reviews), or when GitHub's hourly allowance is low.
+on a branch that `script/stable_worktree move` does not detach, when it moved the checkout, when its
+checkout has changes or could not be moved, when no slot is free, when the daily limit is used up,
+when the last runs do not show that the provider answers (after the waiting reviews), or when
+GitHub's hourly allowance is low.
 Only an error of the provider, or a time limit with no answered turn, counts against the provider,
 and the line of the pass then names the run and the error.
 `script/orchestrator_pass.py` states each limit and what each refusal of `junior-start` and `drain`
@@ -1251,7 +1253,10 @@ seats owners for ready issues and asks first, and then, in the repositories wher
 for untriaged issues that an owner can act on and for issues whose hold looks over because every
 blocker has landed. The same such work, unchanged, gets two seats and then none for 24 hours. A pass
 first runs `script/stable_worktree move`, and one that moved the checkout ends there, so the next
-runs the new code. Where following `stable` is off, a pass starts its reviews, sweeps, watch runs
+runs the new code. `move` also detaches a checkout that is on `main` with no change and no commit of
+its own; any other branch, and a `main` with a change or a commit of its own, ends every pass as
+`on-branch` until the checkout is detached.
+Where following `stable` is off, a pass starts its reviews, sweeps, watch runs
 and owners from a worktree of current main, which `script/stable_worktree make` makes, so a checkout
 that a session keeps behind holds none of them back; the pass itself, its hand-offs, its queued
 starts and the seniors it returns still use the checkout's code.
@@ -1311,7 +1316,8 @@ only while the user is logged in, and the last logout ends every run that a pass
 says so when it is off.
 
 `script/orchestrator status` shows `timer on` or `timer off`, the last pass and, when passes have
-noted `not-moved` for more than 30 minutes, `checkout not moved since`.
+noted `not-moved` for more than 30 minutes, `checkout not moved since`; when the last pass ended
+`on-branch`, `checkout on a branch since`.
 `journalctl --user -u agent-workflow-pass.service` has what each pass printed. The line
 `Found left-over process` there is a run that outlived its pass, as it should.
 

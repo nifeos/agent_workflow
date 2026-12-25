@@ -1153,7 +1153,8 @@ nifeos/agent_workflow. Step 0 comes first, once for each check and before that c
 0. Move the checkout to the commit the fleet runs, so that every run started from it follows the
    rules that have merged and passed the rehearsal. Run `script/stable_worktree move` and put what
    it prints in the report. It fetches, then checks the checkout out at the promoted commit, or at
-   current main on a host where following `stable` is off. When it prints `not moved: <why>`, the
+   current main on a host where following `stable` is off; a checkout on `main` with no change and
+   no commit of its own is detached first. When it prints `not moved: <why>`, the
    checkout stays where it is, and the report gives that line and the `commit` line of
    `script/opencode_junior status`, which says how far behind main the runs are. When it exits 1
    with only a line that begins `stable_worktree:`, the report gives that line for the maintainer.
