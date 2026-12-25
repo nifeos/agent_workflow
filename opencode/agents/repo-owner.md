@@ -283,7 +283,7 @@ gets neither a label nor a comment, is printed as `#<number> untrusted intake` w
 or comment, and does not count against the budget. An acceptance check that fails with
 `config.Failure` withholds the issue. The `intake-untrusted` label never decides withholding: an
 accepted issue that still carries it is triaged normally. A `Triage: missing` comment counts for
-skipping only when its author is trusted.
+skipping only when its author is trusted and its words are still its author's.
 
 Never edit the body of an accepted issue whose author is outside `[trust]`: any body edit to an
 accepted issue, by its author or its owner, makes `trust.label_acceptance` return `EDITED`, and a

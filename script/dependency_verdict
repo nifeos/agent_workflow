@@ -26,7 +26,9 @@ new version.
 `read <target> [--trust <login>]` reads the pull request and its reviews with `gh`, and prints one
 line, then exits with the code below. The trusted login is `--trust`'s value, else the output of
 `gh api user --jq .login`. Only a review by that login counts: anyone can comment on a public pull
-request. The line is one of:
+request. A review that any other account edited last does not count either (`altered` in
+`agents/repo-owner/scripts/trust.py`), and it hides each older verdict (rule 7). When the edit
+record cannot be read, `read` and `stall` exit 1. The line is one of:
 
     nothing-flagged <target> <head> <review url>      exit 0
     flagged <target> <head> <review url>              exit 3
@@ -42,22 +44,27 @@ The order of the rules:
 1. A pull request that is not open is `closed`.
 2. A pull request whose author is not `dependabot[bot]` is `refused`: the shepherd arms on this
    verdict only for third-party bumps Dependabot opened.
-3. The candidates are the reviews by the trusted login whose body starts, on its first line, with
-   the marker. None: `no-review`.
+3. The candidates are the reviews that count whose body starts, on its first line, with the
+   marker. None: `no-review`.
 4. The candidates whose `commit_id` is the pull request's current head. None: `older-head`, with
    the `commit_id` of the newest candidate: a push after the review is code nobody has read.
 5. The newest of them (by `submitted_at`, then `id`) must end, on its last line that is not blank,
    with a verdict line that names the head. Otherwise: `malformed`.
 6. Its verdict is the answer. A pending review (no `submitted_at`) is never a candidate.
+7. When a review by the trusted login at the head was edited last by another account, and is newer
+   than each candidate there, the answer is `malformed` with its URL, whatever rules 3 to 6 say. A
+   verdict given after it counts.
 
 `stall <target> [--trust <login>]` says what to do about the `@dependabot` commands on a pull
 request, since a command can be lost before it reaches Dependabot. It reads the pull request, the
 head commit (`commit.committer.date` is the head's time), the base branch (`commit.sha` is the base;
 never the pull request's `base.sha`, which goes stale) and all comments. A pull request that is not
 open is `closed` (exit 5) and one Dependabot did not open is `refused` (exit 6), as in `read`.
-Otherwise it takes the comments by the trusted login that were created after the head's time and
-whose first line, without trailing white space, is `@dependabot rebase` or `@dependabot recreate`,
-or opens with `Dependabot stall:` or `Ask:`. It orders them by `created_at`, then `id`. An `Ask:` is
+When another account edited last a comment by the trusted login that was created after the head's
+time, `stall` prints no line, names the comment's URL on stderr and exits 1. Otherwise it takes the
+comments by the trusted login that were created after the head's time and whose first line, without
+trailing white space, is `@dependabot rebase` or `@dependabot recreate`, or opens with
+`Dependabot stall:` or `Ask:`. It orders them by `created_at`, then `id`. An `Ask:` is
 taken only when a command is among the comments taken before it: any other belongs to a flagged
 review. The newest decides, and each line below exits 0:
 
@@ -161,7 +168,8 @@ BUGS, all of which fail safe:
 Name: provisional, minted 2026-12-14 (UTC) by lane/reviewer-dependency-mode, with its subcommands,
 the marker and the verdict words. `own`, `stall` and `needs-lane` are provisional, minted
 2026-12-24 (UTC) by lane/304-dependency-review-results. `arm-run` and its words are provisional,
-minted 2026-12-24 (UTC) by lane/616-arm-run.
+minted 2026-12-24 (UTC) by lane/616-arm-run. `own_text` is provisional, minted 2026-12-25 (UTC) by
+lane/242-edited-readers.
 """
 
 import contextlib
@@ -347,6 +355,25 @@ def api(path, run, *flags):
     return gh_json(['api', *flags, path], f'gh api {path}', run)
 
 
+def own_text(items, trusted, run):
+    """The REST comments or reviews of `items` by the login `trusted`, in two lists: those whose
+    text is its own, and those that another account edited last, whoever that is."""
+    kept = [item for item in items if item['user']['login'] == trusted]
+    rules = load_beside('opencode_junior').load_repo_script('trust')
+
+    def answer(*args):
+        got = run(list(args))
+        if got.returncode != 0:
+            raise rules.Failure(f'gh exited {got.returncode}: {got.stderr.strip()}')
+        return got.stdout
+
+    try:
+        edited = rules.altered(kept, lambda user: False, run=answer) if kept else []
+    except rules.Failure as err:
+        raise RuntimeError(f'the edit record: {err}')
+    return [item for item in kept if item not in edited], edited
+
+
 def read(target, trust, run=run_gh):
     owner, repo, number = TARGET.fullmatch(target).groups()
     trust = trusted_login(trust, run)
@@ -355,7 +382,15 @@ def read(target, trust, run=run_gh):
     pages = api(f'{base}/reviews', run, '--paginate', '--slurp')
     try:
         reviews = [review for page in pages for review in page]
-        return assess(pull_request, reviews, trust, target)
+        own, edited = own_text(reviews, trust, run)
+        line, code = assess(pull_request, own, trust, target)
+        head = pull_request['head']['sha']
+        judged = max((order(r) for r in own if r['commit_id'] == head and r.get('submitted_at')
+                      and first_line(r) == MARKER), default=('', 0))
+        hidden = [r for r in edited if r['commit_id'] == head and order(r) > judged]
+        if hidden and not unfit(pull_request, target):
+            return f'none {target} {head} malformed {max(hidden, key=order)["html_url"]}', 4
+        return line, code
     except (KeyError, TypeError) as err:
         raise RuntimeError(f'gh api {base}: unexpected shape, missing {err}')
 
@@ -369,10 +404,13 @@ def stall(target, trust, run=run_gh, now=None):
     ref = urllib.parse.quote(pull_request['base']['ref'])
     branch = api(f'{root}/branches/{ref}', run)
     pages = api(f'{root}/issues/{number}/comments', run, '--paginate', '--slurp')
-    comments = [comment for page in pages for comment in page]
-    return decide_stall(pull_request, head['commit']['committer']['date'],
-                        branch['commit']['sha'], comments, trust, target,
-                        now or datetime.datetime.now(datetime.timezone.utc))
+    comments, edited = own_text([comment for page in pages for comment in page], trust, run)
+    since = head['commit']['committer']['date']
+    hidden = [c for c in edited if moment(c['created_at']) > moment(since)]
+    if hidden and not unfit(pull_request, target):
+        raise RuntimeError(f'another account edited {hidden[0]["html_url"]}')
+    return decide_stall(pull_request, since, branch['commit']['sha'], comments, trust,
+                        target, now or datetime.datetime.now(datetime.timezone.utc))
 
 
 def ours(version):
@@ -686,6 +724,8 @@ def answer(command):
 H = 'a' * 40
 O = 'b' * 40
 TARGET_NAME = 'o/r#1'
+# The text of each comment and review of the self-test, by its node ID.
+NODES = {}
 
 
 def pull(state='open', user='dependabot[bot]'):
@@ -697,10 +737,22 @@ def review(word='nothing flagged', commit=H, sha=H, login='agents', submitted='2
     last = last if last is not None else f'Dependency verdict: {word} at {sha}'
     body = ('' if not marker else MARKER + '\n') + 'Read both versions.\n\n' + last + tail
     out = {'user': {'login': login}, 'body': body, 'commit_id': commit, 'html_url': url,
-           'id': ident}
+           'id': ident, 'node_id': f'r{ident}'}
+    NODES[out['node_id']] = body
     if submitted is not None:
         out['submitted_at'] = submitted
     return out
+
+
+def edit_answer(args, edited):
+    """GitHub's answer to the read of who edited the comments and reviews that `args` names by node
+    ID: `edited` gives the editor of each ID that has one, None for a deleted account."""
+    author = {'__typename': 'User', 'login': 'agents'}
+    return said(0, json.dumps([
+        {'id': one, 'author': author, 'body': NODES[one],
+         'lastEditedAt': '2026-12-25T00:00:00Z' if one in edited else None,
+         'editor': edited.get(one)}
+        for one in (word[len('ids[]='):] for word in args if word.startswith('ids[]='))]))
 
 
 def call_main(argv, **readers):
@@ -723,8 +775,9 @@ def note(base='b' * 40):
 
 
 def comment(ident, created, body, login='agents'):
+    NODES[f'n{ident}'] = body
     return {'id': ident, 'created_at': created, 'body': body, 'user': {'login': login},
-            'html_url': f'c{ident}'}
+            'html_url': f'c{ident}', 'node_id': f'n{ident}'}
 
 
 def stall_cases(add):
@@ -756,7 +809,7 @@ def stall_cases(add):
          f'main is at {base}', 0))
     add('stall, parked', at([rebase, recreate, stalled], late), (f'parked {t} c3', 0))
     add('stall, base moved', at([rebase, recreate, stalled], late, moved), (f'rebase {t}', 0))
-    old_form = comment(3, stalled['created_at'],
+    old_form = comment(9, stalled['created_at'],
                        f'{STALL} recreate at 2026-12-20T19:56:25Z got no new head')
     add('stall, old form of note', at([rebase, recreate, old_form], late), (f'rebase {t}', 0))
     add('stall, recreate again', at(four[:4], '2026-12-21T05:20:00Z'), (f'recreate {t}', 0))
@@ -782,11 +835,61 @@ def stall_cases(add):
                'repos/o/r/branches/main': {'commit': {'sha': base}},
                'repos/o/r/issues/1/comments': [[rebase, recreate], [stalled]]}
 
-    def reader(found):
-        return lambda args: said(0, json.dumps(found[args[-1]]))
+    def reader(found, edited=None):
+        return lambda args: (edit_answer(args, edited or {}) if args[1] == 'graphql'
+                             else said(0, json.dumps(found[args[-1]])))
 
     command = ['x', 'stall', t, '--trust', 'agents']
+    app, own = ({'__typename': kind, 'login': login}
+                for kind, login in (('Bot', 'nifeos-agents'), ('User', 'agents')))
     add('stall, read', call_main(command, run=reader(answers)), (f'parked {t} c3', 0))
+    waiting = dict(answers, **{'repos/o/r/issues/1/comments': [four, [asked]]})
+    for label, found, edited, want in (
+            ('the note edited by its author', answers, {'n3': own}, (f'parked {t} c3', 0)),
+            ('the note edited by an App', answers, {'n3': app}, ('', 1)),
+            ('the note edited by a deleted account', answers, {'n3': None}, ('', 1)),
+            ('the ask edited by nobody', waiting, {}, (f'asked {t} c6', 0)),
+            ('the ask edited by an App', waiting, {'n6': app}, ('', 1)),
+            ('an edited note older than the head', dict(answers, **{
+                f'repos/o/r/commits/{H}': {'commit': {'committer': {'date': late}}}}),
+             {'n3': app}, (f'clear {t}', 0)),
+            ('an edited note, closed', dict(answers, **{
+                'repos/o/r/pulls/1': dict(pr, state='closed')}), {'n3': app}, (f'closed {t}', 5))):
+        add(f'stall, {label}', call_main(command, run=reader(found, edited)), want)
+    verdicts = {'repos/o/r/pulls/1': pr, 'repos/o/r/pulls/1/reviews': [
+        [review('flagged', submitted='2026-12-14T00:00:00Z', url='u-old', ident=11)],
+        [review(submitted='2026-12-14T01:00:00Z', url='u-new', ident=12)]]}
+    ask = ['x', 'read', t, '--trust', 'agents']
+    for label, edited, want in (
+            ('nobody', {}, (f'nothing-flagged {t} {H} u-new', 0)),
+            ('its author', {'r12': own}, (f'nothing-flagged {t} {H} u-new', 0)),
+            ('an App', {'r12': app}, (f'none {t} {H} malformed u-new', 4)),
+            ('a deleted account', {'r12': None}, (f'none {t} {H} malformed u-new', 4)),
+            ('an App, and the older one too', {'r11': app, 'r12': app},
+             (f'none {t} {H} malformed u-new', 4)),
+            ('nobody, and the older one by an App', {'r11': app},
+             (f'nothing-flagged {t} {H} u-new', 0))):
+        add(f'read, the newest verdict edited by {label}',
+            call_main(ask, run=reader(verdicts, edited)), want)
+    turned = [review(submitted='2026-12-14T00:00:00Z', url='u-old', ident=21),
+              review('flagged', submitted='2026-12-14T01:00:00Z', url='u-new', ident=22)]
+    later = review('flagged', submitted='2026-12-14T02:00:00Z', url='u-later', ident=23)
+    elsewhere = review('flagged', commit=O, submitted='2026-12-14T03:00:00Z', url='u-o', ident=24)
+    for label, reviews, edited, want in (
+            ('flagged, edited by an App over a clean one', turned, {'r22': app},
+             (f'none {t} {H} malformed u-new', 4)),
+            ('a verdict after the edited one', turned + [later], {'r22': app},
+             (f'flagged {t} {H} u-later', 3)),
+            ('an edited one at another head', turned + [elsewhere], {'r24': app},
+             (f'flagged {t} {H} u-new', 3))):
+        add(f'read, {label}', call_main(ask, run=reader(
+            dict(verdicts, **{'repos/o/r/pulls/1/reviews': [reviews]}), edited)), want)
+    add('read, an edited verdict, closed', call_main(ask, run=reader(dict(
+        verdicts, **{'repos/o/r/pulls/1': dict(pr, state='closed')}), {'r12': app})),
+        (f'closed {t}', 5))
+    unread = reader(verdicts)
+    add('read, no edit record', call_main(ask, run=lambda args: failing(args)
+        if args[1] == 'graphql' else unread(args)), ('', 1))
     add('stall, failed read', call_main(command, run=failing), ('', 1))
     short = dict(answers, **{'repos/o/r/branches/main': {'commit': {}}})
     add('stall, field lacking', call_main(command, run=reader(short)), ('', 1))

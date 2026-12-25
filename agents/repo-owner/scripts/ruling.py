@@ -1224,6 +1224,10 @@ def selftest():
               ('api', '-X', 'DELETE', 'repos/o/gatesecond/issues/81/labels/needs-architect'),
               ('api', '-X', 'DELETE', 'repos/o/gatesecond/issues/81/labels/architect-ruled'),
               replaced_writes('o/gatesecond', 81)[2]))))
+        permission_reads = [call for call in made_calls if 'collaborators' in ' '.join(call)]
+        cases.append((
+            'gate reads the permission of each login once',
+            len(permission_reads), len(set(permission_reads))))
 
         kept_bot = run_main(['gate', 'o/gatebot#76'])
         gone_bot = run_main(['gate', 'o/gatebot#77'])
