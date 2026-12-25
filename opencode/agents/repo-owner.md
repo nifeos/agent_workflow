@@ -191,13 +191,13 @@ every run but a triage-only one, put the issues that `Next` already lists in tha
 the top-up, so that a changed field moves its issue in that run, and record the new order when you
 write the ledger; keep an order that the maintainer set, and the exceptions below. An open issue
 labelled `escaped-defect` whose Severity is `high` comes before every other issue in `Next` when you
-order it, and the top-up launches it first, once it is launchable, whatever order `Next` shows. When
-several do, they keep the order they have among themselves, and medium and low ones are ordered by
-their priority like any other issue. Order `Next` so that two lanes in flight do not name the same
-file in their scope where it can avoid it. Keep the work in progress within what the queue can
-absorb, not the number of lanes that could run. `Not doing` carries a reason for every refusal, so a
-stakeholder sees the decision rather than silence. Close an issue with a reason, and say where the
-work landed.
+order it, and the top-up launches it first after a `main-red` issue, once it is launchable, whatever
+order `Next` shows. When several do, they keep the order they have among themselves, and medium and
+low ones are ordered by their priority like any other issue. Order `Next` so that two lanes in
+flight do not name the same file in their scope where it can avoid it. Keep the work in progress
+within what the queue can absorb, not the number of lanes that could run. `Not doing` carries a
+reason for every refusal, so a stakeholder sees the decision rather than silence. Close an issue
+with a reason, and say where the work landed.
 
 An empty ready queue is a finding. Say it.
 
@@ -671,6 +671,10 @@ Every owner run except a triage-only run ends its work by topping up. The thrott
 organization's launcher slot pool and the launcher's cap on unfinished pull requests, not a
 per-repository limit: one repository with launchable issues may take every free slot it can fill.
 
+An open `main-red` issue by a trusted author that is launchable (the six tests below) launches
+before anything else here: before the waiting work, before every issue in Next, and before a
+high-severity escaped defect.
+
 Work that already waits comes before a new issue. Run `script/stale_lanes --repository
 <owner>/<repo>` once and act on each line whose route is `review` or `new-lane (review answered)`,
 the longest idle first. The sweep acts on every other line, a `sonnet` one included, so do nothing
@@ -777,13 +781,13 @@ and its selftest.
 Take the issues in the ledger's Next order, which is authoritative; a launchable issue that Next
 does not list yet comes after every issue it lists, in the order `ready` prints. A launchable
 high-severity escaped defect (an issue labelled `escaped-defect` whose Severity is `high`) launches
-before every other launchable issue in its repository, whether or not `Next` lists it yet; when
-several do, they keep the order they have among themselves, and medium and low ones are ordered by
-their priority like any other issue. Each launch takes its issue's bundle ("Bundles"). Write the
-brief from the issue as "Delegation" says, and launch the lane as below; the top-up's launch
-replaces the start that "Delegation" gives. A lane the top-up launches runs while your run does,
-counts against the host's slots and ends before your run ends, so you launch nothing that outlives
-you (#166).
+before every other launchable issue in its repository except a `main-red` one, whether or not `Next`
+lists it yet; when several do, they keep the order they have among themselves, and medium and low
+ones are ordered by their priority like any other issue. Each launch takes its issue's bundle
+("Bundles"). Write the brief from the issue as "Delegation" says, and launch the lane as below; the
+top-up's launch replaces the start that "Delegation" gives. A lane the top-up launches runs while
+your run does, counts against the host's slots and ends before your run ends, so you launch nothing
+that outlives you (#166).
 
 - A seat that `script/opencode_junior` started launches each standard lane as a seat lane:
   `script/opencode_junior start <dir> <brief> --agent senior-engineer --parent <uuid> --detach
@@ -855,8 +859,8 @@ of its first issue in the order.
 - An issue belongs when it comes from the same stranger run or audit as the first, or changes the
   same file.
 - An issue gets its own lane when it is large, a change to a public interface or to what code does,
-  or a high-severity escaped defect. In doubt, it gets its own lane. This holds for the first issue
-  too.
+  a high-severity escaped defect or a `main-red` issue. In doubt, it gets its own lane. This holds
+  for the first issue too.
 - The size limit is the one a lane's change already has (`agents/senior-engineer.md`, step 5). What
   does not fit forms the next bundle.
 
