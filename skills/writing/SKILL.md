@@ -41,15 +41,16 @@ At the start of any writing work, read:
 ## Filing an issue
 
 First decide whether the finding needs an issue. Each issue costs a triage, a lane, a review and a
-merge, so take the first of these that fits:
+merge, so take the first of these that fits. A mechanical change in the same repository that the
+open pull request itself needs always goes into that pull request, as `agents/senior-engineer.md`,
+"Work", step 5, says ("A small blocker in the same repository"):
 
-1. **Its own issue**, when the finding gives a wrong result, is a security matter, blocks work
-   other than the open pull request's own, or was asked for by a person. In some repositories a
-   finding must also show the harm ("The stopping rules" below). A security finding goes where `skills/escaped-defects/SKILL.md`,
+1. **Its own issue**, when the finding gives a wrong result, is a security matter, blocks other
+   work, or was asked for by a person. In some repositories a finding must also show the harm ("The
+   stopping rules" below). A security finding goes where `skills/escaped-defects/SKILL.md`,
    "Security findings", says.
 2. **The open pull request**, when the finding is small and in a file that the pull request already
-   changes: fix it there. So is a mechanical change in the same repository that the pull request
-   itself needs (`agents/senior-engineer.md`, "Work", step 5).
+   changes: fix it there.
 3. **The cleanup issue**, for any other small finding ("The cleanup issue" below).
 
 A finding is small when no result, permission or merge is wrong because of it: a stale comment, a
