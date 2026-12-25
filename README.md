@@ -1186,9 +1186,15 @@ The policy may hold `[pass]` with `starts_per_day`, 200 when absent; 0 means tha
 nothing. It counts only the starts that passes make, not what a started run starts in turn and not a
 start a person makes, so it stops a loop that runs away and is not a budget. 200 is above the
 roughly 165 starts that the 24 hours before it was chosen would have made, with 99 senior runs and
-65 owner seats on one host. A launcher from a checkout older than the one that added `[pass]`
-refuses a policy file that holds it ("unknown section"), so add the section only after the checkout
-that the fleet runs from has it. The names `pass` and `starts_per_day` are provisional.
+65 owner seats on one host. Passes stop seating owners at 80 percent of it, so that the rest of the
+day's starts finish work that is already open: reviews, juniors, queued starts, returns, Claude
+seniors, sweeps and watch runs. The first Claude senior of a security issue is new work, and still
+starts. The line of the pass, which `script/orchestrator status` prints, then says when seats or
+starts come back. That share is 160 of the default 200, so a host whose passes make more starts than
+that in a day seats no owner for part of it. For seats all day, set the value above the day's starts
+divided by 0.8. A launcher from a checkout older than the one that added `[pass]` refuses a policy
+file that holds it ("unknown section"), so add the section only after the checkout that the fleet
+runs from has it. The names `pass` and `starts_per_day` are provisional.
 
 `[pass]` may also hold `seat_first` and `seat_skip`, lists of `<owner>/<repo>` that are empty when
 absent, and `seats_max`, which is no limit when absent: passes seat the first list before the other
