@@ -45,7 +45,7 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    nifeos/agent_workflow, never with `gh issue view --comments`. When it prints `#<N> untrusted
    intake`, nobody has accepted the issue: read it no other way, and stop if you cannot work without
    it. Never run `inbox.py read`: it marks the owner's inbox as read.
-3. **Specify.** Write a specification a junior engineer's model (DeepSeek V4.1 Flash 1017 or
+3. **Specify.** Write a specification a junior engineer's model (DeepSeek V4.1 Flash 1214 or
    Sonnet) can carry out without a design judgment: the files and functions and how they change;
    every new name, settled by the standing naming rules; the tests, proofs and falsification patches
    and what each
@@ -169,7 +169,7 @@ not code: the one edit you make yourself is a pull request's body or a comment.
      junior ends, so release nothing at the handoff. The release in step 9 is for a finished lane.
    - Write the brief. It links the pull request, and names the worktree's absolute path, the branch,
      the junior's owner string as the lane's owner, and the attribution trailer of the model the
-     junior runs on (`Co-Authored-By: DeepSeek V4.1 Flash 1017 <noreply@deepseek.com>` by default),
+     junior runs on (`Co-Authored-By: DeepSeek V4.1 Flash 1214 <noreply@deepseek.com>` by default),
      even where your own differs: a junior whose brief names another trailer stops before any edit.
      It says to carry out the whole specification, gates and pushes included, to run each gate alone
      on its own line, and to begin the last message with the outcome line
@@ -201,22 +201,21 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    gives each shell call its own process namespace, a detached junior dies with the call and
    `wait` reports `launcher gone`: supervise there (`script/opencode_junior`, BUGS).
 
-   When a junior fails twice on one item, answer with a fresh DeepSeek junior on the stronger snapshot
-   (`--model vercel/deepseek/deepseek-v4.1-flash-1214`), always supervised, or stop and report
-   it. When you wait on a run you started in the background, post a pull request comment
-   whose last line is `WAITING junior <session> on <owner>/<repo>#<N>`, and end the turn with the
-   same line. In a supervised lane, parallel juniors work only on disjoint files. Each stages only
-   its own paths, and the one you name gates and pushes. Mechanical items (merging main in, a
-   re-arm, a citation a gate names) go to a junior with a short specification in the brief itself.
-   Every brief names the owner string, so the junior can check it. If the junior claims, the brief
-   names the model it sets in `NIFE_CLAIM_MODEL` (`'DeepSeek V4.1 Flash 1017
-   <noreply@deepseek.com>'`). Every brief also names the junior's
+   When a junior fails twice on one item, answer with a fresh DeepSeek junior (a new `start`, not
+   `continue`), always supervised, or stop and report it. When you wait on a run you started in the
+   background, post a pull request comment whose last line is `WAITING junior <session> on
+   <owner>/<repo>#<N>`, and end the turn with the same line. In a supervised lane, parallel juniors
+   work only on disjoint files. Each stages only its own paths, and the one you name gates and
+   pushes. Mechanical items (merging main in, a re-arm, a citation a gate names) go to a junior with
+   a short specification in the brief itself. Every brief names the owner string, so the junior can
+   check it. If the junior claims, the brief names the model it sets in `NIFE_CLAIM_MODEL`
+   (`'DeepSeek V4.1 Flash 1214 <noreply@deepseek.com>'`). Every brief also names the junior's
    attribution trailer.
 
    Research the specification needs goes to `research-gatherer`, never to a junior: from a checkout
    of nifeos/agent_workflow, run `script/opencode_junior start <worktree> <brief-file> --parent
    <your uuid> --agent research-gatherer`, with a brief that names the question, the sources to
-   read and the shape of the report. It runs on DeepSeek V4.1 Flash 1017, holds no `edit` and no
+   read and the shape of the report. It runs on DeepSeek V4.1 Flash 1214, holds no `edit` and no
    `shell`, and takes no lane: it writes no file, commits nothing and pushes nothing, and its last
    message is a list of findings with a citation for each. Run it before you specify, so the
    specification carries what the sources say.
@@ -366,19 +365,17 @@ check` reads the table below and fails when it and the routing table disagree.
 | phase | role | opencode model |
 |---|---|---|
 | specify | `senior-engineer` | `vercel/deepseek/deepseek-v4.1-flash-1214` |
-| carry out | `junior-engineer` | `vercel/deepseek/deepseek-v4.1-flash-1017` |
+| carry out | `junior-engineer` | `vercel/deepseek/deepseek-v4.1-flash-1214` |
 | judge | `senior-engineer`, a fresh launch | `vercel/deepseek/deepseek-v4.1-flash-1214` |
 
-Under opencode the specifying senior and the fresh senior that judges run on
-`vercel/deepseek/deepseek-v4.1-flash-1214`, the stronger snapshot, and the junior carries the work
-out on `vercel/deepseek/deepseek-v4.1-flash-1017`. Claude runs under Claude Code, never through a
-gateway: the launcher starts a reviewer with `--model claude-code/claude-opus-5.6`, starts a senior
-only when the pull request, or the issue of a security lane that has none, proves it due, and
-refuses any other role on Claude. A Claude senior is a Claude Code session that the maintainer
-starts, or that a pass starts on a host whose policy sets `claude_seniors` (`skills/queue/SKILL.md`,
-"The Opus senior"). The judge is a new launch of this definition, not the senior that specified: the
-specifying senior ends at the handoff (step 6), and the returning senior starts from the waiter's
-brief ("Return").
+Under opencode all three phases run on `vercel/deepseek/deepseek-v4.1-flash-1214`. Claude runs under
+Claude Code, never through a gateway: the launcher starts a reviewer with `--model
+claude-code/claude-opus-5.6`, starts a senior only when the pull request, or the issue of a security
+lane that has none, proves it due, and refuses any other role on Claude. A Claude senior is a Claude
+Code session that the maintainer starts, or that a pass starts on a host whose policy sets
+`claude_seniors` (`skills/queue/SKILL.md`, "The Opus senior"). The judge is a new launch of this
+definition, not the senior that specified: the specifying senior ends at the handoff (step 6), and
+the returning senior starts from the waiter's brief ("Return").
 
 The lane's class picks its senior's model: `script/senior_model <class>` picks it, and its
 docstring states the four-condition security test. Every senior lane that is not security work,
@@ -416,15 +413,15 @@ session: the brief carries everything the junior said.
    checks.
 5. Send each fix back to the same junior. Write the fix as a message file. Take the lane again for
    the junior's owner string (the brief's `Junior:` line). Run `script/opencode_junior continue
-   <worktree> <session> <message-file> --detach`, with `--model
-   vercel/deepseek/deepseek-v4.1-flash-1017` when the junior began on `openrouter`, post a comment
-   whose last line is `WAITING junior <session> on <owner>/<repo>#<N>` and end with it. Code review
-   answers go back the same way. When `script/opencode_junior` started you, or started the session
-   whose `subagent` call you are, run `script/opencode_junior hand-off <worktree> <message-file>
-   --session <session> --pull-request <owner>/<repo>#<N>` in place of `continue`, and post and end
-   with the `WAITING junior-start` line it prints, as step 6 of "Work" says. `hand-off` takes no
-   `--model`, so when the junior began on `openrouter`, mint a new one and hand off what is left.
-   This holds wherever this definition says `continue ... --detach`.
+   <worktree> <session> <message-file> --detach`, adding `--model` with the `vercel` model of the
+   junior's own snapshot when the junior began on `openrouter`, post a comment whose last line is
+   `WAITING junior <session> on <owner>/<repo>#<N>` and end with it. Code review answers go back the
+   same way. When `script/opencode_junior` started you, or started the session whose `subagent` call
+   you are, run `script/opencode_junior hand-off <worktree> <message-file> --session <session>
+   --pull-request <owner>/<repo>#<N>` in place of `continue`, and post and end with the `WAITING
+   junior-start` line it prints, as step 6 of "Work" says. `hand-off` takes no `--model`, so when
+   the junior began on `openrouter`, mint a new one and hand off what is left. This holds wherever
+   this definition says `continue ... --detach`.
 6. With nothing to send back, continue at step 8; record the lane (below) only when step 9
    finishes in the same turn.
 
@@ -475,7 +472,7 @@ ended it on purpose. Never continue or replace the run. Post who stopped it as a
   lines. For `exit launcher gone`, first confirm that no opencode still runs on that session (`ps
   -A -o pid=,command= | grep <session>`); one that does is a stop. Continue the same session once,
   detached, with a message that says what is left. A second failure on one item goes to a
-  fresh DeepSeek junior on the stronger snapshot, supervised (step 6).
+  fresh DeepSeek junior, supervised (step 6).
 
 ## Lasting design lives in the tree
 

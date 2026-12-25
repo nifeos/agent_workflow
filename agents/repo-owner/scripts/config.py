@@ -125,11 +125,11 @@ DEFAULTS = {
             'senior-engineer': 'vercel/deepseek/deepseek-v4.1-flash-1214',
             'lane': 'vercel/deepseek/deepseek-v4.1-flash-1214',
             'pull-request-reviewer': 'vercel/deepseek/deepseek-v4.1-flash-1214',
-            'junior-engineer': 'vercel/deepseek/deepseek-v4.1-flash-1017',
-            'research-gatherer': 'vercel/deepseek/deepseek-v4.1-flash-1017',
-            'shepherd': 'vercel/deepseek/deepseek-v4.1-flash-1017',
-            'technical-writer': 'vercel/deepseek/deepseek-v4.1-flash-1017',
-            'organization-steward': 'vercel/deepseek/deepseek-v4.1-flash-1017',
+            'junior-engineer': 'vercel/deepseek/deepseek-v4.1-flash-1214',
+            'research-gatherer': 'vercel/deepseek/deepseek-v4.1-flash-1214',
+            'shepherd': 'vercel/deepseek/deepseek-v4.1-flash-1214',
+            'technical-writer': 'vercel/deepseek/deepseek-v4.1-flash-1214',
+            'organization-steward': 'vercel/deepseek/deepseek-v4.1-flash-1214',
         },
         'trailers': {
             'vercel/deepseek/deepseek-v4.1-flash-1214': {
