@@ -29,7 +29,8 @@ one rule.
 
 SHARED WITH THE OPUS SENIOR. `script/security_senior.py` proves a Claude Opus senior on a security
 lane with the same functions: `open_refusal` (rules 1 to 4), `class_arguments` (what rule 5 reads),
-`owner_refusal` (rules 6 and 7), `event_refusal` (rules 9 and 10), `lines` and `_fields`.
+`owner_refusal` (rules 6 and 7), `event_refusal` (rules 9 and 10), `open_ask` (rule 9), `lines`
+and `_fields`. `script/orchestrator_idle.py` reads `newest_stop` and `open_ask` too.
 
 WHO MAY WRITE THE STOP LINE. These repositories are public, so anyone can comment. A line counts
 only when `wait_author_trusted` of `script/stale_lanes` accepts its author: a member of a trusted
@@ -57,7 +58,8 @@ line, and by the launcher's lock from the start until then.
 Name: provisional, minted 2026-12-22 (UTC) in nifeos/agent_workflow#418, with its functions `read`,
 `lines` and `refusal`. `newest_stop` and `stop_refusal`: provisional, minted 2026-12-23 (UTC) by
 lane/451-seat-first. `open_refusal`, `class_arguments`, `owner_refusal` and `event_refusal`:
-provisional, minted 2026-12-23 (UTC) in nifeos/agent_workflow#495.
+provisional, minted 2026-12-23 (UTC) in nifeos/agent_workflow#495. `open_ask`: provisional, minted
+2026-12-25 (UTC) in nifeos/agent_workflow#544.
 """
 
 import json
@@ -225,24 +227,34 @@ def stop_refusal(node, stale, wait_trusted, running):
     return event_refusal(node, stale, wait_trusted, running, after=newest)
 
 
-def event_refusal(node, stale, wait_trusted, running, after='', body='', body_time=None):
-    """The line of rule 9 or 10 of "THE PROOF" for `node`, or None. Rule 10 reads the events newer
-    than `after`, and `body` with `body_time`, its last edit, through `stale.waiting_state`. The
-    other arguments are as `refusal` takes them."""
-    events = stale.timed_events(node)
-    trusted = [(time or '', list(lines(text))) for time, text, author in events
-               if wait_trusted(author)]
+def open_ask(node, wait_trusted):
+    """Whether rule 9 holds for `node`: the newest comment that starts `Ask:`, by an author that
+    `wait_trusted` accepts, is newer than every such author's ruling. A review with no
+    `submittedAt` is not read."""
     asks = []
     for comment in (node.get('comments') or {}).get('nodes') or []:
         first = next((line for line in lines(comment['body'] or '') if line), '')
         if first.startswith('Ask:') and wait_trusted(comment['author']):
             asks.append(comment['createdAt'] or '')
-    if asks:
-        rulings = [time for time, found_lines in trusted
-                   if any(line.startswith('Ruling:') or RULING_HEADING.match(line)
-                          for line in found_lines)]
-        if all(max(asks) > time for time in rulings):
-            return 'an Ask: waits for its ruling'
+    if not asks:
+        return False
+    rulings = [one.get(time) or ''
+               for field, time in (('comments', 'createdAt'), ('reviews', 'submittedAt'))
+               for one in (node.get(field) or {}).get('nodes') or []
+               if (field == 'comments' or one.get(time) is not None)
+               and wait_trusted(one.get('author'))
+               and any(line.startswith('Ruling:') or RULING_HEADING.match(line)
+                       for line in lines(one.get('body') or ''))]
+    return all(max(asks) > time for time in rulings)
+
+
+def event_refusal(node, stale, wait_trusted, running, after='', body='', body_time=None):
+    """The line of rule 9 or 10 of "THE PROOF" for `node`, or None. Rule 10 reads the events newer
+    than `after`, and `body` with `body_time`, its last edit, through `stale.waiting_state`. The
+    other arguments are as `refusal` takes them."""
+    events = stale.timed_events(node)
+    if open_ask(node, wait_trusted):
+        return 'an Ask: waits for its ruling'
     line, answered = stale.waiting_state(
         [event for event in events if (event[0] or '') > after], body, body_time)
     if line is None or answered:
