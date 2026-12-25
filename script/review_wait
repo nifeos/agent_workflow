@@ -1759,8 +1759,11 @@ def selftest_kind(check, posted, member, stranger):
                           'comments': list(comments)}
         try:
             got = kind(f'{repository}#9', run)
+        except Failure:
+            got = 'Failure'
         except Exception as error:  # noqa: BLE001
-            got = type(error).__name__
+            # `trust.Failure` has the same name, so say that it came through.
+            got = f'uncaught {type(error).__name__}'
         check(f'kind: {label}', got, want)
 
     ask('one should-fix', short(1))
