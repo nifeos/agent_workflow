@@ -138,19 +138,21 @@ before anything runs. The role is the one the session's ledger row records, so a
 started as another agent resumes as that agent; a session with no row resumes as `junior-engineer`.
 
 Both write opencode's stdout to `<cache>/agent_workflow/opencode/<UTC yyyymmddThhmmssZ>-<pid>.jsonl`
-and its stderr to the same path with `.err` (`<cache>` is `$XDG_CACHE_HOME` or `~/.cache`). Both
-kill the whole process tree (every descendant of opencode, then its process group: opencode 2.2.0
-gives each shell command its own process group) and record `exit timeout` after `--timeout` seconds
-(default 7200). On Linux the launcher is a subreaper (`prctl(PR_SET_CHILD_SUBREAPER)`), so a job
-that a command backgrounds and leaves, reparented away from opencode's tree, is killed too, and so
-is any process left after opencode exits normally. While the run lasts, it also waits, twice a
-second, for every child that has exited other than opencode, so no orphan stays a zombie that
-`kill -0` reports alive; it never collects opencode's own exit status, which it reports. On
-SIGTERM, SIGINT or SIGHUP they kill the tree the same way, record `exit signal <NAME>` (for
-example `exit signal SIGTERM`), and exit `128 + signal number`. A second signal during the ending
-is ignored, a signal while the launcher ends what opencode left behind does not change the exit
-code, and a signal during a timeout's ending is recorded in place of `timeout`. At the end of a run
-they print, to stdout:
+and its stderr to the same path with `.err` (`<cache>` is `$XDG_CACHE_HOME` or `~/.cache`). The log
+of a Claude Code run is the whole stream of the run (`--output-format stream-json --verbose`), one
+JSON object a line, as an opencode log already is, tool output included. Both files are readable by
+their owner alone (mode 0600). Both kill the whole process tree (every descendant of opencode, then
+its process group: opencode 2.2.0 gives each shell command its own process group) and record `exit
+timeout` after `--timeout` seconds (default 7200). On Linux the launcher is a subreaper
+(`prctl(PR_SET_CHILD_SUBREAPER)`), so a job that a command backgrounds and leaves, reparented away
+from opencode's tree, is killed too, and so is any process left after opencode exits normally. While
+the run lasts, it also waits, twice a second, for every child that has exited other than opencode,
+so no orphan stays a zombie that `kill -0` reports alive; it never collects opencode's own exit
+status, which it reports. On SIGTERM, SIGINT or SIGHUP they kill the tree the same way, record `exit
+signal <NAME>` (for example `exit signal SIGTERM`), and exit `128 + signal number`. A second signal
+during the ending is ignored, a signal while the launcher ends what opencode left behind does not
+change the exit code, and a signal during a timeout's ending is recorded in place of `timeout`. At
+the end of a run they print, to stdout:
 
     session <id>
     exit <opencode exit code, or timeout>
@@ -462,24 +464,25 @@ run as an error instead of quietly on a model nobody named: a declined run's mes
 `Result: declined by claude-code/claude-opus-5.6; fallback claude-code/claude-opus-5.5`, the line
 `script/review_wait` reads to start the review once more on `claude-code/claude-opus-5.5`, and its
 header says `error declined`; every run's header also names the models its `modelUsage` lists, so a
-silent switch would show. An exit 0 whose output is no result object is a run without a review, not
-a refused start.
+silent switch would show. An exit 0 whose output has no standing result object is a run without a
+review, not a refused start.
 This launcher still starts no session
 through `script/sandbox` and mints no role token for any role; a reviewer gets what every launched
 session gets. Every session it starts finds `script/session_path/gh` before the real `gh`: it sends
 the reads that `script/gh_reads.py` names with a read-only App token, and the rest with the login.
 
 THE CLAUDE LIMIT. No command here reads how much of the Claude subscription is left: a start is the
-test. The limit is reached when a Claude Code run ends before its first turn and its reason names
-the limit. The line is `Claude Code did not start the <who>: <reason>`, where `<who>` is `reviewer`
-or the senior's role and `<reason>` is Claude Code's own text, else the last line of its stderr,
-else its exit code. A reviewer's `start` prints the line on stderr and exits 1. The `start` of a
-senior is detached and has exited 0 by then, so its line is in the brief that `wait` prints, after
-`launcher error: `. Any other failure before the first turn gives the same line, so read the reason.
-No other model takes the work: a review waits, and so does a Claude senior. A run that ends before
-its first turn changed nothing on the pull request, so the same command is right later. A run that
-Claude Code ends in the middle with no result object gives the same line (BUGS), so read the pull
-request first; `skills/queue/SKILL.md` ("Routing") says who runs it again, and when.
+test. A run's log may hold `rate_limit_event`, and nothing reads it yet. The limit is reached when a
+Claude Code run ends before its first turn and its reason names the limit. The line is `Claude Code
+did not start the <who>: <reason>`, where `<who>` is `reviewer` or the senior's role and `<reason>`
+is Claude Code's own text, else the last line of its stderr, else its exit code. A reviewer's
+`start` prints the line on stderr and exits 1. The `start` of a senior is detached and has exited 0
+by then, so its line is in the brief that `wait` prints, after `launcher error: `. Any other failure
+before the first turn gives the same line, so read the reason. No other model takes the work: a
+review waits, and so does a Claude senior. A run that ends before its first turn changed nothing on
+the pull request, so the same command is right later. A run that Claude Code ends in the middle with
+no result object gives the same line (BUGS), so read the pull request first; `skills/queue/SKILL.md`
+("Routing") says who runs it again, and when.
 
 THE SONNET SENIOR (nifeos/agent_workflow#418). A lane whose pull request carries
 `STOP sonnet-fallback` moves to a Claude Sonnet senior, and `start --agent senior-engineer|lane
@@ -2565,7 +2568,11 @@ def run_child(command, worktree, env, timeout, stdin=None, seat=None, paths=None
         if not ending:
             end_tree()
 
-    with open(log, 'wb') as out, open(err, 'wb') as errf:
+    def private(path, flags):
+        # the log holds the whole stream of the run, tool output included
+        return os.open(path, flags, 0o600)
+
+    with open(log, 'wb', opener=private) as out, open(err, 'wb', opener=private) as errf:
         previous = {sig: signal.signal(sig, handler) for sig in SIGNALS}
         try:
             proc = subprocess.Popen(command, cwd=worktree, env=env,
@@ -2677,16 +2684,34 @@ def last_line(path):
 
 
 def claude_result(log):
-    """The result object a Claude Code run wrote to `log`: the object when the file parses to a
-    dict whose `type` is `result`, else None."""
+    """The standing result object of the Claude Code run that wrote `log`, one JSON object a line,
+    else None. It is the last object whose top-level `type` is `result`, unless a later line shows
+    that the run went on: an `assistant` or `user` line with no `parent_tool_use_id`, or a line
+    that is not blank and not a JSON object. Claude Code documents that a turn can start after a
+    result, so a stream cut off in that turn would else end on the success of the turn before. An
+    object of any other `type` changes nothing. What is left: a stream cut off with code 0 after the
+    notice that starts a turn, and before that turn's first line, still ends on the result before
+    it."""
+    result = None
     try:
         with open(log, encoding='utf-8', errors='replace') as f:
-            obj = json.load(f)
-    except (OSError, ValueError):
+            for line in f:
+                if not line.strip():
+                    continue
+                try:
+                    obj = json.loads(line)
+                except ValueError:
+                    obj = None
+                if not isinstance(obj, dict):
+                    result = None
+                elif obj.get('type') == 'result':
+                    result = obj
+                elif (obj.get('type') in ('assistant', 'user')
+                      and obj.get('parent_tool_use_id') is None):
+                    result = None
+    except OSError:
         return None
-    if isinstance(obj, dict) and obj.get('type') == 'result':
-        return obj
-    return None
+    return result
 
 
 def claude_usage(obj):
@@ -2745,10 +2770,11 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout):
     in no argument list. A senior's `--session-id` is `claude_session_id(session)`, a reviewer's a
     random UUID; `claude_tools` gives the tools. A run Claude Code ended before its first turn is a
     refused start, since it wrote no review: `script/review_wait` then prints `review-refused` and
-    the wait stands. An exit 0 whose output is no result object is a run without a review, not a
-    refused start. A run the model declined exits 1, and its message opens with the model and, for
-    a reviewer, the fallback `CLAUDE_FALLBACKS` gives it. A signal is never a refused start, since a
-    run killed after it posted a review must reach `review_wait`'s read of the pull request."""
+    the wait stands. An exit 0 whose output has no standing result object (`claude_result`) is a run
+    without a review, not a refused start. A run the model declined exits 1, and its message opens
+    with the model and, for a reviewer, the fallback `CLAUDE_FALLBACKS` gives it. A signal is never
+    a refused start, since a run killed after it posted a review must reach `review_wait`'s read of
+    the pull request."""
     source = read_text(os.path.join(ROOT, 'agents', role + '.md'), 'definition')
     description_lines, body = split_source(source)
     tools = claude_tools(role, source)
@@ -2758,7 +2784,8 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout):
     who = 'reviewer' if role == REVIEW_ROLE else role
     command = [binary, '-p', '--agent', role, '--session-id', claude_id,
                '--agents', json.dumps(agents),
-               '--model', CLAUDE_CODE_MODELS[model], '--output-format', 'json',
+               '--model', CLAUDE_CODE_MODELS[model],
+               '--output-format', 'stream-json', '--verbose',
                '--settings', json.dumps(CLAUDE_SETTINGS),
                '--permission-mode', 'dontAsk',
                '--allowedTools', ', '.join(tools).replace(', ', ',')]
@@ -12612,8 +12639,8 @@ def selftest_claude(expect):
                 'description': ' '.join(line.strip() for line in description),
                 'prompt': body, 'tools': tools}})
             wanted = ['-p', '--agent', 'pull-request-reviewer', '--session-id', '<uuid>',
-                      '--agents', agents, '--model', 'claude-opus-5-6', '--output-format', 'json',
-                      '--settings',
+                      '--agents', agents, '--model', 'claude-opus-5-6', '--output-format',
+                      'stream-json', '--verbose', '--settings',
                       '{"switchModelsOnFlag": false}', '--permission-mode', 'dontAsk',
                       '--allowedTools', ', '.join(tools).replace(', ', ',')]
             marked = [w if w is not None else '<uuid>' for w in wanted]
@@ -12720,6 +12747,95 @@ def selftest_claude(expect):
                     'Claude Code did not start' in r.stderr),
                    (1, True, False))
             after_refused = status()
+
+            def line(kind, **fields):
+                return json.dumps({'type': kind, **fields})
+
+            def stream(*ends, limit='allowed'):
+                return '\n'.join((line('system', subtype='init'), line('assistant'),
+                                  line('rate_limit_event', rate_limit_info={'status': limit}),
+                                  *ends))
+
+            def header(run):
+                return [row for row in run.stdout.splitlines()
+                        if not row.startswith(('session ', 'log '))]
+
+            one = launcher(*start, FAKE_CLAUDE_OUT=result())
+            many = launcher(*start, FAKE_CLAUDE_OUT=stream(result()))
+            expect('claude stream reads as one object',
+                   (many.returncode, header(many)), (one.returncode, header(one)))
+
+            good = result(result='Reviewed.')
+            partial = (1, 'error no result object')
+            fine = (0, 'Reviewed.')
+            did_not = 'opencode_junior: Claude Code did not start the reviewer: '
+            kill, sleep = 'kill -9 $PPID', 'sleep 30'
+            failed = result(is_error=True, subtype='error_during_execution', result=None)
+            refused = result(is_error=True, num_turns=1, total_cost_usd=0, result='usage limit')
+            declined_stream = result(is_error=True, stop_reason='refusal', result='No.')
+            # (label, stream, exit of Claude Code, what it does after the stream,
+            #  (exit, the text of the result line, or else stderr))
+            rows = [
+                ('the last result decides',
+                 stream(result(is_error=True, result='first'), good), 0, None, fine),
+                ('blank and foreign lines before a result',
+                 stream('', '[1]', 'no json', good), 0, None, fine),
+                ('cut in the result line', stream(good[:40]), 0, None, partial),
+                ('cut before the result', stream(), 0, None, partial),
+                ('an assistant line after a result',
+                 stream(good, line('assistant', parent_tool_use_id=None)), 0, None, partial),
+                ('a user line after a result', stream(good, line('user')), 0, None, partial),
+                ('half a line after a result',
+                 stream(good, line('assistant')[:9]), 0, None, partial),
+                ('system and event after a result',
+                 stream(good, line('system'), line('rate_limit_event')), 0, None, fine),
+                ('an unknown type after a result', stream(good, line('new')), 0, None, fine),
+                ('a subagent line after a result',
+                 stream(good, line('assistant', parent_tool_use_id='toolu_1')), 0, None, fine),
+                ('a quoted result and event',
+                 stream(good, line('system', text=result(result='quoted') + line(
+                     'rate_limit_event'))), 0, None, fine),
+                ('killed', stream(), 0, kill, (137, 'log')),
+                ('killed after a result', stream(good), 0, kill, (137, 'Reviewed.')),
+                ('timed out', stream(), 0, sleep, (1, 'log')),
+                ('timed out after a result', stream(good), 0, sleep, (1, 'Reviewed.')),
+                ('declined', stream(declined_stream), 0, None,
+                 (1, 'declined by claude-code/claude-opus-5.6; fallback '
+                     'claude-code/claude-opus-5.5')),
+                ('the limit before the first turn', stream(refused, limit='rejected'), 1, None,
+                 (1, did_not + 'usage limit')),
+                ('the limit with no result', stream(limit='rejected'), 1,
+                 'echo "usage limit reached" >&2', (1, did_not + 'usage limit reached')),
+                ('the limit after some turns', stream(failed, limit='rejected'), 1, None,
+                 (1, 'error error_during_execution')),
+                ('cut off with a code', stream(), 3, None, (1, did_not + 'exit 3')),
+            ]
+            for label, output, exited, then, wanted_end in rows:
+                extra = {'FAKE_CLAUDE_CODE': str(exited), 'FAKE_CLAUDE_OUT': output}
+                if then in (kill, sleep):
+                    # printed before the run is ended
+                    extra = {'FAKE_CLAUDE_STREAM': output,
+                             'FAKE_CLAUDE_RUN': f'printf "%s\\n" "$FAKE_CLAUDE_STREAM"; {then}'}
+                elif then:
+                    extra['FAKE_CLAUDE_RUN'] = then
+                limit = ['--timeout', '3'] if then == sleep else []
+                r = launcher(*start, '--line', *limit, **extra)
+                first = r.stdout.split('\n')[0]
+                said = first.split(' \u00b7 ')[-1] if first else r.stderr.split('\n')[0]
+                expect('claude stream: ' + label,
+                       (r.returncode, 'log' if said.startswith('log ') else said,
+                        not first or f'exit={r.returncode} ' in first),
+                       (*wanted_end, True))
+
+            mask = os.umask(0o002)
+            try:
+                r = launcher(*start, FAKE_CLAUDE_OUT=stream(good))
+            finally:
+                os.umask(mask)
+            log = next((row[4:] for row in r.stdout.splitlines() if row.startswith('log ')), '')
+            expect('claude log and err are private',
+                   [os.stat(path).st_mode & 0o777 if os.path.exists(path) else None
+                    for path in (log, log.removesuffix('.jsonl') + '.err')], [0o600, 0o600])
 
             slow = dict(env)
             slow.update(FAKE_CLAUDE_ARGS=out_path('slow_args'),
@@ -13170,8 +13286,8 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                 'prompt': prompt, 'tools': tools.split(',')}})
             expect('sonnet 12 the exact command', got,
                    ['-p', '--agent', 'senior-engineer', '--session-id', derived, '--agents',
-                    agents, '--model', 'claude-sonnet-5-6', '--output-format', 'json',
-                    '--settings', '{"switchModelsOnFlag": false}', '--permission-mode',
+                    agents, '--model', 'claude-sonnet-5-6', '--output-format', 'stream-json',
+                    '--verbose', '--settings', '{"switchModelsOnFlag": false}', '--permission-mode',
                     'dontAsk', '--allowedTools', tools])
             agent = owner.group(2) if owner else None
             expect('sonnet 12 the notes above the brief', read('stdin').split('\n')[1:4],
@@ -13394,6 +13510,8 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                    (0, 'launcher error',
                     'launcher error: Claude Code did not start the senior-engineer: usage limit '
                     'reached', (True, (0, 0)), 0, 'run\nrun\n'))
+            _r, cut = start('o/r#11', FAKE_CLAUDE_OUT='{"type": "system"}\n{"type": "assistant"}\n')
+            expect('sonnet 11 a stream cut off with code 0 fails', ended(cut).get('exit'), 1)
 
             # 14: from inside the senior
             put(14, pull())
@@ -13699,8 +13817,8 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                     [(agent, 'claude-code', 'session-' + derived)]))
             expect('opus 1 the exact command', read('args').splitlines(),
                    ['-p', '--agent', 'senior-engineer', '--session-id', derived, '--agents',
-                    agents, '--model', 'claude-opus-5-6', '--output-format', 'json',
-                    '--settings', '{"switchModelsOnFlag": false}', '--permission-mode',
+                    agents, '--model', 'claude-opus-5-6', '--output-format', 'stream-json',
+                    '--verbose', '--settings', '{"switchModelsOnFlag": false}', '--permission-mode',
                     'dontAsk', '--allowedTools', tools])
             expect('opus 1 the notes above the brief', read('stdin').split('\n')[1:4],
                    [owner_note(local_host(), agent, 'claude-code'),

@@ -1156,7 +1156,8 @@ sweep queued (`script/review_wait next`), the juniors whose hand-offs wait (olde
 starts that the launcher queued (`script/opencode_junior drain`, once for each), a senior for each
 junior that ended and that nobody took in ten minutes, or whose taker started no senior within
 five, the Claude Sonnet senior of each lane that is
-due and, over a `claude_seniors` of 0, the Claude Opus senior of each security lane that is due, the
+due and, over a `claude_seniors` of 0, the Claude Opus senior of each security lane that is due, a
+senior for each lane whose senior ended with nothing to wait for (`script/orchestrator_idle.py`), the
 hourly sweep when it is due, the watch runs that an ended sweep, shepherd or senior asks for, over a
 `claude_seniors` of 0 the first Claude Opus senior of one security issue that has no pull request,
 and then a repository owner in each repository that passes the seating tests of
@@ -1165,8 +1166,8 @@ began an hour ago or longer and none runs or is queued, and it needs one slot. T
 are for the owner and its first lane. A running owner that has no lane keeps the second one, in
 later passes too, and only new owners are held back by it. Reviews run on the Claude subscription,
 so they start whatever the credit word of the fleet's provider is. Under `order =
-"earliest-deadline-first"` a hand-off behind an earlier queued deadline waits for a later pass. A
-pass returns a senior only where a Flash senior specified the lane, and it releases the junior's
+"earliest-deadline-first"` a hand-off behind an earlier queued deadline waits for a later pass. For
+an ended junior, a pass returns a senior only where a Flash senior specified the lane, and it releases the junior's
 owner first (`script/orchestrator_pass.py`, "THE RETURNS"). It starts the Sonnet senior of a lane
 with `STOP sonnet-fallback` on the STOP, after an answered review and after its junior's end
 (`script/orchestrator_sonnets.py`, "THE SONNET SENIORS"), and, over a `claude_seniors` of 0, the
@@ -1174,7 +1175,8 @@ Opus senior of a security lane after an answered review and after its junior's e
 SENIORS" there). It starts the first Opus senior of a security issue from the issue, once a trusted
 account has labelled it `security` (`script/orchestrator_opus_issues.py`). Where only a person or
 another agent can clear what stops the start of a Claude senior, Sonnet or Opus, it asks on the pull
-request, or on the issue where there is none. It returns a senior while a sweep runs too, and an
+request, or on the issue where there is none. It returns a senior for an ended junior while a sweep
+runs too (the senior for an idle lane leaves the owner line and waits for the sweep to end), and an
 agent that routes an ended junior itself runs `script/orchestrator take <session>` first. While the
 provider refuses calls a pass starts no run on it, reports that once and asks again once an hour
 ("When the provider refuses"). A pass
@@ -1209,7 +1211,8 @@ is 288 REST requests a day and 288 times those GraphQL points. With a slot free,
 the credit, it also
 reads the draft pull requests for the Sonnet seniors, about 3 GraphQL points for each 50, and, while
 a lane has a STOP or, over a `claude_seniors` of 0, a security lane is open, 2 REST requests for
-the member lists. Over a `claude_seniors` of 0, each pass that has a slot free makes one search
+the member lists. Only while a senior ended here within a day, it reads the drafts once more for the
+idle lanes, about 3 GraphQL points for each 50. Over a `claude_seniors` of 0, each pass that has a slot free makes one search
 request more, and for each labelled issue that it looks at, the reads of the seating tests. It also
 costs one `git fetch`, and, where following `stable` is on, one more GraphQL request to read the
 record. A pass that has a new junior end to read costs one GraphQL point more. When GitHub does not
@@ -1301,8 +1304,8 @@ hourly sweep; the Claude Sonnet senior of a lane after a second send-back, which
 the Claude Opus senior of a security lane that is due, and the first one of a security issue that
 has no pull request; the watch runs that an ended sweep, shepherd or senior asks for; and a
 repository owner in each repository that has work. It does not start: the senior that answers a
-review, other than the Claude seniors above, which a repository owner's turn or the next sweep
-starts; a run that a reboot or a signal cut short (nifeos/agent_workflow#387); where
+review, other than the Claude seniors above and a senior whose lane was left with no line, which a
+repository owner's turn or the next sweep starts; a run that a reboot or a signal cut short (nifeos/agent_workflow#387); where
 `claude_seniors` is 0, a senior on Claude for a security lane or issue; and anything that waits on a
 person's ruling. It merges nothing itself: the runs it starts arm pull requests by their own rules.
 

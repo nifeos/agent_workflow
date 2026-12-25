@@ -76,9 +76,9 @@ report, when the report does not begin `canary ended`, when a session still ran 
 closed, when the run did not test one known commit, or when it names no merged pull request.
 
 BUGS.
-- An Opus review's tokens are known only when it ends. The Opus limit therefore stops what comes
-  after a review and never the review itself, and a review that is stopped has no count.
-- The Opus count is the result's `usage`, which was 2% under its `modelUsage` over 209 reviews.
+- An Opus review's tokens are known only when it answers. A count can come after a review's first
+  answer, and is dropped while a later turn runs. The Opus limit therefore stops what comes after
+  an answer and never the turn itself, and a review that is stopped before it answers has no count.
 - The Flash dollars are opencode's own figure, which was up to 2 times what the provider charged. A
   price that opencode has too low would let the limit pass; `flash_tokens` still holds then.
 - opencode writes tokens at the end of a model step, so a limit is passed by the steps in progress
@@ -546,7 +546,9 @@ class Canary:
         return found
 
     def read_results(self):
-        """Read the logs that are not read yet. False when the logs cannot be read."""
+        """Read the logs that are not counted yet or have grown or shrunk since, since a run can
+        answer again after its first result. A count is the sum over the models of `modelUsage`,
+        kept with the log's size. False when the logs cannot be read."""
         junior, _module = modules()
         try:
             names = sorted(os.listdir(self.logs()))
@@ -555,10 +557,14 @@ class Canary:
         except OSError:
             return False
         for name in names:
-            if not name.endswith('.jsonl') or name in self.results or name in self.not_results:
+            if not name.endswith('.jsonl') or name in self.not_results:
                 continue
             path = os.path.join(self.logs(), name)
             try:
+                # taken before the read, so that a later line shows as a change
+                size = os.path.getsize(path)
+                if name in self.results and self.results[name][0] == size:
+                    continue
                 with open(path, encoding='utf-8', errors='replace') as f:
                     first = f.readline()
             except OSError:
@@ -567,14 +573,25 @@ class Canary:
                 event = json.loads(first)
             except ValueError:
                 event = None
-            if isinstance(event, dict) and event.get('type') not in (None, 'result'):
+            if isinstance(event, dict) and 'sessionID' in event:
                 self.not_results.add(name)
                 continue
             result = junior.claude_result(path)
-            if result is not None:
+            if result is None:
+                self.results.pop(name, None)
+                continue
+            models = result.get('modelUsage')
+            if isinstance(models, dict) and models:
+                counts = [model.get(key) if isinstance(model, dict) else None
+                          for model in models.values()
+                          for key in ('inputTokens', 'outputTokens', 'cacheReadInputTokens',
+                                      'cacheCreationInputTokens')]
+                total = sum(counts) if all(type(count) is int for count in counts) else None
+            else:
                 usage = junior.claude_usage(result)
-                self.results[name] = None if usage == 'tokens unknown' else sum(
+                total = None if usage == 'tokens unknown' else sum(
                     int(field.split('=')[1]) for field in usage.split()[1:])
+            self.results[name] = (size, total)
         return True
 
     def read(self):
@@ -595,7 +612,7 @@ class Canary:
         flash = self.flash_usage(flash_sessions)
         read = [usage for usage in flash.values() if usage]
         kinds = {kind: sum(usage['tokens'][kind] for usage in read) for kind in TOKEN_KINDS}
-        known = [tokens for tokens in self.results.values() if tokens is not None]
+        known = [tokens for _size, tokens in self.results.values() if tokens is not None]
         return {
             'sessions': None if sessions is None else len(sessions),
             'rows': rows if rows is not None else dict.fromkeys(sessions or []),
@@ -931,7 +948,7 @@ class Canary:
                 tokens = ('unknown' if usage is None or not usage['priced']
                           else sum(usage['tokens'].values()))
             lines.append(f'session {session} {role} {model} tokens {tokens}')
-        for name, tokens in sorted(self.results.items()):
+        for name, (_size, tokens) in sorted(self.results.items()):
             lines.append(f"review {name[:-len('.jsonl')]} tokens "
                          f"{'unknown' if tokens is None else tokens}")
         lines += [f'still runs {session}' for session in still]
@@ -1139,13 +1156,19 @@ FAKE_CLAUDE = ('#!/bin/sh\n'
                'printf "%s" "${FAKE_CLAUDE_OUT:-}"\n')
 
 
-def review_result(tokens=40):
-    """The result object of a review that used `tokens` tokens."""
-    return json.dumps({'type': 'result', 'subtype': 'success', 'is_error': False, 'num_turns': 3,
-                       'result': 'Reviewed.',
-                       'usage': {'input_tokens': tokens, 'output_tokens': 0,
-                                 'cache_read_input_tokens': 0,
-                                 'cache_creation_input_tokens': 0}})
+def review_result(tokens=40, models=()):
+    """The result object of a review that used `tokens` tokens, with a `modelUsage` of one model
+    for each input count of `models`."""
+    result = {'type': 'result', 'subtype': 'success', 'is_error': False, 'num_turns': 3,
+              'result': 'Reviewed.',
+              'usage': {'input_tokens': tokens, 'output_tokens': 0,
+                        'cache_read_input_tokens': 0, 'cache_creation_input_tokens': 0}}
+    if models:
+        result['modelUsage'] = {
+            f'model-{index}': {'inputTokens': count, 'outputTokens': 0,
+                               'cacheReadInputTokens': 0, 'cacheCreationInputTokens': 0}
+            for index, count in enumerate(models)}
+    return json.dumps(result)
 
 
 def wait_for(condition, seconds=20):
@@ -1642,7 +1665,36 @@ def check_tokens(rig, expect):
            (1, 'canary failed: cannot read flash tokens', True))
 
 
+def check_logs(rig, expect):
+    """Which logs hold a review's count, and what it is."""
+    canary = rig.canary().attach(rig.path('logs'))
+    os.makedirs(canary.logs())
+
+    def append(name, *lines):
+        with open(os.path.join(canary.logs(), name + '.jsonl'), 'a', encoding='utf-8') as f:
+            f.write(''.join(line + '\n' for line in lines))
+
+    def counts():
+        canary.read_results()
+        return {name[:-len('.jsonl')]: count for name, (_size, count) in canary.results.items()}
+
+    system, turn = '{"type": "system"}', '{"type": "assistant"}'
+    append('stream', system, turn, review_result())
+    append('opencode', '{"type": "text", "sessionID": "s"}', review_result())
+    append('object', review_result())
+    append('cut', system, turn)
+    append('odd', review_result(models=('?',)))
+    append('again', system, review_result(400, (400,)))
+    expect(6, 'the counted logs', counts(),
+           {'stream': 40, 'object': 40, 'odd': None, 'again': 400})
+    append('again', turn, review_result(40, (400, 40)))
+    expect(6, 'a second result is read again', counts().get('again'), 440)
+    append('again', turn)
+    expect(6, 'a later turn drops the count', 'again' in counts(), False)
+
+
 def check_opus(rig, expect):
+    check_logs(rig, expect)
     canary = rig.canary(opus_tokens=100, seconds=8)
 
     def then(seat):
