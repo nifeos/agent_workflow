@@ -225,6 +225,11 @@
     "owner": "senior-engineer",
     "description": "Keep a worktree of the commit the fleet runs, and move the orchestrator's checkout to it."
   },
+  "standard_senior": {
+    "script": "script/standard_senior.py",
+    "owner": "repo-owner",
+    "description": "Say whether an ordinary issue may get a Claude Opus senior and whether this host has room for one."
+  },
   "starting_context": {
     "script": "script/starting_context",
     "owner": "repo-owner",
