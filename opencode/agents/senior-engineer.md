@@ -75,10 +75,11 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    says so and names how the change will be measured before it is enforced, for example by
    reporting would-be refusals without refusing them.
 4. **Put it at the top of the pull request body**, under `## Specification`, right after the
-   `**Lane:** <branch>` line (`gh pr edit <N> --body-file <file>`). Change it in place when it
-   changes; it is never a comment. After the lane is recorded, edit the body from `gh pr view <N>
-   --json body` rather than from the draft, or run `record` again, so the `Lane measures:` line
-   stays. Keep drafts in your own scratch space, outside every repository.
+   `**Lane:** <branch>` line (`script/pull_request_body write <owner>/<repo>#<N> <file>`, on a file
+   that its `read` wrote). Change it in place when it changes; it is never a comment. Before each
+   edit, `read` the body again rather than editing an older draft, so that the owner line, the
+   `Lane measures:` line and whatever another session wrote stay (`skills/queue/SKILL.md`, "The
+   owner line"). Keep drafts in your own scratch space, outside every repository.
 5. **Plan and code review.** Two independent reviews cover the work, each gated by its own scope.
    A fresh `pull-request-reviewer` does each, never a fork, and each has one rule: answer every
    finding, or say on the pull request why not, then record the review.

@@ -33,6 +33,8 @@ in force, once, plainly, and pass every prose gate.
   goes to a `junior-engineer` with a specification at the top of the pull request body, as
   `agents/senior-engineer.md` describes. That junior, and every agent you launch, gets your UUID as
   its parent, as `agents/senior-engineer.md` says under "Work".
+- Edit a pull request's body only with `script/pull_request_body` (`skills/queue/SKILL.md`, "The
+  owner line").
 - Run the gates `skills/writing` names for the repository before every push, and fix what they say.
 - A finding you leave undone is filed as `skills/writing/SKILL.md`, "Filing an issue", says. File
   an issue with the repository's issue form; the body is that form's `### <label>` sections, in

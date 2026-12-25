@@ -124,6 +124,11 @@ different variable, so each reaches the string its own way:
 
 Rules:
 
+- **Edit** a pull request's body only with `script/pull_request_body`, from a checkout of
+  nifeos/agent_workflow, whichever role you have. `read <owner>/<repo>#<N> <file>` gets the body,
+  and `write <owner>/<repo>#<N> <file>` sends your edit of that file. `write` refuses (exit 3) when
+  the body changed since the read: read it again into another file and make your edit there. Never
+  send a body from an older draft. `owner` changes the owner line alone.
 - **Check** before any edit in a worktree: read the line
   (`gh pr view <N> --json body --jq .body | head -1`). Take the lane only when it names `none`,
   names you, or the line is missing its owner part (an older claim). A line that names you by a
@@ -131,12 +136,15 @@ Rules:
   agent by a handle is refused as missing its UUID; its owner takes it again with the UUID, and
   anyone else stops and reports it. Any other owner is live until the maintainer or the shepherd
   releases it: stop and report the line.
-- **Take** the lane: rewrite the line with your owner and the time (`gh pr edit <N> --body-file
-  <file>`, the rest of the body unchanged), then record it in the worktree, where git hooks can
+- **Take** the lane: rewrite the line with your owner and the time
+  (`script/pull_request_body owner <owner>/<repo>#<N> --from <the owner you read> --to <your
+  owner>`, which leaves the rest of the body unchanged and refuses (exit 3) when another agent has
+  written the line since: check it again), then record it in the worktree, where git hooks can
   read it: `git config extensions.worktreeConfig true` and
   `git config --worktree lane.owner <owner>`.
-- **Hand off**: a lane that ends sets `none` with the time. The shepherd releases a lane the same
-  way on a `new-lane` or `release` route (`agents/shepherd.md`, "Stalled lanes"), and the maintainer
+- **Hand off**: a lane that ends sets `none` with the time
+  (`script/pull_request_body owner ... --from <the present owner> --to none`). The shepherd
+  releases a lane the same way on a `new-lane` or `release` route (`agents/shepherd.md`, "Stalled lanes"), and the maintainer
   one whose owner it knows has ended; the next agent takes it. Nobody writes another agent's id onto
   the line, except that a bracketed lane's specifying senior writes the owner string that
   `script/opencode_junior mint` printed for the junior it is about to start
