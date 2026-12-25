@@ -1727,8 +1727,8 @@ outsider's comment neither lists an issue, nor releases one, nor takes one off t
 
 A Dependabot pull request that is not armed, labelled `dependency-review` or not, waits for a
 `pull-request-reviewer` in dependency mode (`agents/pull-request-reviewer.md`), unless the arm
-workflow judged that every change in it is ours. It reads the upstream change between the two
-versions without building or running it, and posts one review that ends with a verdict line.
+workflow judged that every change in it is ours. The reviewer reads the upstream change between the
+two versions without building or running it, and posts one review that ends with a verdict line.
 `script/dependency_verdict read` gives the verdict at the pull request's current head, counting only
 a review by the login the agents' `gh` uses; the shepherd arms on `nothing-flagged`, puts `flagged`
 on the pull request as an ask for the architect, and gives `needs-lane` to a lane through an issue
@@ -1737,8 +1737,8 @@ Dependabot opened. The verdict line's format is `script/dependency_verdict`'s, a
 writes it with the same script. Its `own` subcommand tells a bump of our own crate from anyone
 else's, by who published it, who owns it and whether the archive is the commit. Its `stall`
 subcommand says what to do about a `@dependabot` command that got no new head. Its `arm-run`
-subcommand reads that judgment from the arm workflow's own run, and names what stops the arming,
-which the shepherd routes without a review.
+subcommand reads from the arm workflow's own run whether every change is ours, and names what stops
+the arming, which the shepherd routes without a review.
 
 ## License
 
