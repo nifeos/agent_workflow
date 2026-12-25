@@ -1,0 +1,101 @@
+# Run the first `shell` code block of an outside issue in a container that reaches nothing, and post
+# what it printed on the issue (#639, part of #171). A caller runs it when the label `reproduce` is
+# applied to an issue. No caller is added before #640 closes, so that the agents that read issues
+# never take the comment for our own words.
+#
+# Who may start a run: a user with `write` or `admin` on the repository (`script/reproduction`
+# checks it). The caller's calling job needs `permissions: issues: write` and the same `if` as the
+# job `extract`.
+#
+# What the label does not prove: the first shell block runs even inside a closed `<details>`, an
+# edit made between the member's reading and the label is not detected, and until agents act under
+# their own App tokens (#158) a label that an agent applies under a member's login passes. The label
+# accepts nothing, and starts only a run without network, secret or token.
+#
+# The Actions cache is closed twice, since `permissions` does not cover it: `cache-mode: none`
+# leaves the runtime token without cache access, and the block never holds that token. The runtime
+# token does write artifacts, so `report` reads the result as hostile.
+name: reproduce
+
+on:
+  workflow_call:
+
+permissions: {}
+
+cache-mode: none
+
+concurrency:
+  group: reproduce-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  extract:
+    if: github.event_name == 'issues' && github.event.action == 'labeled' && github.event.label.name == 'reproduce'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          sparse-checkout: script
+          persist-credentials: false
+      - run: python3 script/reproduction extract "$RUNNER_TEMP/block"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reproduction-block
+          path: ${{ runner.temp }}/block
+          retention-days: 1
+          if-no-files-found: error
+
+  run:
+    needs: extract
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          sparse-checkout: script
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: reproduction-block
+          path: ${{ runner.temp }}/block
+      - run: python3 script/reproduction run "$RUNNER_TEMP/block" "$RUNNER_TEMP/result"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reproduction-result
+          path: ${{ runner.temp }}/result
+          retention-days: 1
+          if-no-files-found: error
+
+  report:
+    needs: [extract, run]
+    if: ${{ !cancelled() && needs.extract.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          sparse-checkout: script
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        # A run that died left none, and is reported as one without a result.
+        continue-on-error: true
+        with:
+          name: reproduction-result
+          path: ${{ runner.temp }}/result
+      - run: python3 script/reproduction report "$RUNNER_TEMP/result"
+        env:
+          GH_TOKEN: ${{ github.token }}

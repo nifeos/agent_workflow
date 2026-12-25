@@ -38,6 +38,36 @@ At the start of any writing work, read:
 - Upstream text (an issue, a pull request or a reply to another project) is a draft until the
   architect reviews it whole and exact; then it goes out unchanged.
 
+## Changing a rule that is already set
+
+A pull request that changes an existing rule, setting, limit or default says in its body which
+change last set it, and why that change's reason no longer holds. Write one line for each, on a line
+of its own:
+
+```markdown
+Changes: <pull request or commit>; <what is different now>
+```
+
+Find that change with this search, whose newest entry before yours is it, and read the reason it
+gave:
+
+```sh
+git log --pickaxe-regex -S '<old words>' -- <file>
+```
+
+`<old words>` are the words you change, the value included, with `[[:space:]]+` for each space and a
+backslash before each other character that an extended regular expression reads as special, such as
+`.`, `(` or `*`. Without `[[:space:]]+`, a commit that only wrapped the paragraph again looks like
+the one that set the rule, as it does in `git blame`. When the commit found only moved the text from
+another file, search that file too.
+
+What is different now is something that happened, was measured or was ruled after that change. A
+change that puts back what an earlier one took out needs such evidence from after the change that
+took it out. With none, leave the rule as it is.
+
+These need no line: a new rule, a wording that keeps the meaning, a version bump, a generated copy,
+and a fix that makes code do what a standing rule already says.
+
 ## Filing an issue
 
 First decide whether the finding needs an issue. A mechanical change in the same repository that the
@@ -148,13 +178,13 @@ closes. The owner decides when the batch is worth a lane (`agents/repo-owner.md`
 `label:needs-architect org:nifeos org:partsfoundry` and picks items in their own order. No session
 brings a decision in chat or keeps a buffer of them.
 
-Only a decision that fails the two-way test goes to the architect. It fails when it is one of
-these: a one-way door, security and trust, money, an outward step, a public name, or a standing
-approval. Any other decision is a two-way door: it never carries `needs-architect`, and the
-repository owner rules it provisionally (`agents/repo-owner.md`, "Asks"). The one exception is a
-hold that nife's labeler or merge drain put on a pull request: while a rule still fires, only the
-architect releases it, and the owner posts its reading as a recommendation (the same section, "A
-labeler hold is the architect's alone").
+Only a decision that fails the two-way test goes to the architect. It fails when it is one of these:
+a one-way door, security and trust, money, an outward step, a public name, or a standing approval.
+Any other decision is a two-way door: it never carries `needs-architect`, and the repository owner
+rules it provisionally (`agents/repo-owner.md`, "Asks"). The one exception is a hold that a labeler
+of nifeos/nife or nifeos/record, or nife's merge drain, put on a pull request: while what it matched
+is still there, only the architect releases it, and the owner posts its reading as a recommendation
+(the same section, "A labeler hold is the architect's alone").
 
 1. The ask's author posts the `Ask:` comment in the form below, then adds `blocked`, which keeps the
    item out of every lane while the ask waits. On a ready pull request the author also makes it a

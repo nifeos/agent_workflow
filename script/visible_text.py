@@ -39,7 +39,8 @@ empty. The removed text is never kept, only its counts by class.
 `body(document)` reads the rendered `body_html` of an issue, pull request or comment, fetched with
 `Accept: application/vnd.github.full+json`, never the Markdown source, and raises `NotRendered`
 when a non-empty `body` has no rendering. `item(document)` adds the title when the document has
-one.
+one. `code_blocks(document)` returns the language and the exact text of each code block of
+`body_html`, for a caller that needs a block as the page shows it.
 
 THE COMMAND. `script/visible_text plain` reads standard input and prints the text, a blank line
 and the note; `html` reads HTML the same way, `item` reads one REST object or a JSON list of them,
@@ -206,6 +207,7 @@ class _Parser(html.parser.HTMLParser):
         super().__init__(convert_charrefs=True)
         self.frames = []
         self.buffers = ['']
+        self.blocks = []  # (language, text) of each code block shown
         self.removed = collections.Counter()
         self.suppressed = 0
 
@@ -366,6 +368,7 @@ class _Parser(html.parser.HTMLParser):
 
     def _exit(self, frame, inner):
         if frame.tag == 'pre':
+            self.blocks.append((self._language(), inner.removesuffix('\n')))
             self._inline(self._code_block(inner))
         elif frame.tag == 'code':
             self._inline(self._inline_code(inner))
@@ -497,6 +500,18 @@ def body(document):
     return Visible(text, removed)
 
 
+def code_blocks(document):
+    """The (language, text) of each code block of `body_html`, in order; raises as `body` does."""
+    if document.get('body_html') is None:
+        body(document)
+        return []
+    parser = _Parser()
+    parser.feed(document['body_html'])
+    parser.close()
+    parser.finish()
+    return parser.blocks
+
+
 def item(document):
     """Read a document, with `Title: <title>` first when it has a `title`."""
     rendered = body(document)
@@ -530,6 +545,16 @@ DOCUMENTS = [
     ("body without body_html", {"body": "visible"}, None, None, None),
     ("body_html without body", {"body_html": "<p>visible</p>"}, ["visible"], [], {}),
     ("empty body with title", {"title": "t\u200b", "body": ""}, ["Title: t"], ["\u200b"], {"invisible-format": 1}),
+]
+
+
+CODE_CASES = [
+    ('code blocks: two, with and without a language', '<div class="highlight highlight-source-shell"><pre>echo one\n</pre></div><p>between</p><pre><code>two\n</code></pre>', [('shell', 'echo one'), ('', 'two')]),
+    ('code blocks: blank lines and trailing spaces', '<pre><code>a  \n\n\n\nb  \n</code></pre>', [('', 'a  \n\n\n\nb  ')]),
+    ('code blocks: a zero-width space', '<pre><code>ec\u200bho</code></pre>', [('', 'echo')]),
+    ('code blocks: inside a hidden div', '<div hidden><div class="highlight-source-shell"><pre>CANARY</pre></div></div><pre>kept</pre>', [('', 'kept')]),
+    ('code blocks: a paragraph that spells a fence', '<p>```shell\nCANARY\n```</p>', []),
+    ('code blocks: an empty body', '', []),
 ]
 
 
@@ -652,8 +677,23 @@ def selftest():
         visible = body({'body': case['source'], 'body_html': case['html']})
         failures += _check_visible(case['name'], visible, case['contains'], case['absent'],
                                    case['removed'])
+    for name, html, want in CODE_CASES:
+        got = code_blocks({'body_html': html})
+        if got != want:
+            print(f"FAIL {name}: {got!r}, want {want!r}", file=sys.stderr)
+            failures += 1
+        else:
+            print(f"ok {name}", file=sys.stderr)
+    name = 'code blocks: body without body_html'
+    try:
+        code_blocks({'body': 'visible'})
+    except NotRendered:
+        print(f"ok {name}", file=sys.stderr)
+    else:
+        print(f"FAIL {name}: NotRendered not raised", file=sys.stderr)
+        failures += 1
     total = (len(cases) + len(notes) + len(sets) + len(HTML_CASES) + len(DOCUMENTS)
-             + len(fixtures))
+             + len(fixtures) + len(CODE_CASES) + 1)
     if failures:
         print(f"visible_text selftest: {failures} of {total} cases fail", file=sys.stderr)
         return 1
