@@ -1025,7 +1025,9 @@ Each sweep runs these steps:
    issue whose body names a pull request that merged after the issue was last updated: close it
    when its named work landed, or comment why it stays open (a hardware run, a later release, a
    condition the pull request did not meet). Closing the issue, commenting or any edit moves its
-   update time past the merge, so the row leaves the next sweep.
+   update time past the merge, so the row leaves the next sweep. A comment never ends a hold. Leave
+   the label `blocked` to the repository's owner, whom a pass seats, where it may, once every
+   blocker of the issue that a script can read has landed ("Seating owners").
 8. Open `weekly-failure` issues in both organizations each need a lane. Which crate repositories
    are behind the newest crate-workflows tag is read from the open `pin-drift` issue in
    nifeos/agent_workflow, not remembered: the weekly pin drift workflow maintains it.
@@ -1156,8 +1158,9 @@ says: an ask waits on the owner.
 
 When tests 1 and 2 hold and a repository has neither an issue that passes test 4 nor such an ask,
 `script/orchestrator pass` also seats an owner there when an untriaged issue does not wait on its
-author (`agents/repo-owner/scripts/triage.py`, `for_owner`), after every repository that has one of
-the two.
+author (`agents/repo-owner/scripts/triage.py`, `for_owner`) or when
+`agents/repo-owner/scripts/holds.py landed <owner>/<repo>` prints a line whose second word is
+`owner`, after every repository that has one of the two.
 
 It seats one owner at a time, and only while `script/opencode_junior status` prints
 `slots <used>/<total>` with `<used>` below `<total>`; when the slots are full, the pass ends. It

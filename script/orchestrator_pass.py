@@ -30,12 +30,13 @@ repositories with a ledger, as `at` and `names`, or empty; `seats`, per reposito
 pass last tried to seat it or failed to read it; `capped_seats`, per session of a seat, the time a
 pass last found that the cap may have stopped it; `checked`, per repository `at` and `activity`,
 written when the full check found no work, with `cap`, true, when the cap dropped a ready or an
-untriaged issue there; `untriaged`, per repository `issues`, the digest of the untriaged issues of
-its last seat for them, `seats`, how many it has had for that digest, and `at`, the time of the
-newest; and `holds`, `since`, the time from which failed seats count, and `repositories`, per
-repository `since`, `issue` (its hold issue, or null) and `tried` (the time the issue last could not
-be written, or null). `seats`, `checked` and `untriaged` drop every name that is not in a list that
-has names; the names under `holds` stay. It is written through a temporary file and `os.replace`.
+untriaged issue there; `untriaged`, per repository `issues`, the digest of the untriaged issues and
+the landed holds of its last seat for them, `seats`, how many it has had for that digest, and `at`,
+the time of the newest; and `holds`, `since`, the time from which failed seats count, and
+`repositories`, per repository `since`, `issue` (its hold issue, or null) and `tried` (the time the
+issue last could not be written, or null). `seats`, `checked` and `untriaged` drop every name that
+is not in a list that has names; the names under `holds` stay. It is written through a temporary
+file and `os.replace`.
 `pass.log` has one line for each pass. A `pass.json` that cannot be parsed refuses the pass, because
 the count of starts is unknown. A pass that holds the lock and fails writes `<time> pass: failed
 <error>` there and exits 1. The folder `pass-briefs/` (0700) holds one brief for each repository a
@@ -245,14 +246,18 @@ a repository with a due `main-red` issue, which is never dropped for `resting`, 
 `no-work`. The others are taken one at a time, one never tried first and the one tried longest ago
 next. A repository qualifies for a ready issue that passes tests 1 to 4 of the launchable test, for
 an ask that waits on the owner or, when it has neither, for an untriaged issue that an owner can act
-on (`triage.for_owner`). Over a `claude_seniors` of 0, a ready issue with the label `security` gives
-no work, since no seat can start a senior for it. So there are two rounds over the candidates in the
-same order: the first for ready issues and asks, the second, over those it found nothing in, for
-untriaged issues. The same untriaged issues, with the same bodies and labels, get `UNTRIAGED_SEATS`
-seats and then none for `UNTRIAGED_HOURS` (`untriaged-rests`), since a seat that starts no lane
-would otherwise be started again at every rest. Just before a start the slots are read again. Each
-seat starts with the launcher of the checkout that `run_root` gives, in it. A start that does not
-answer with a session ends the step.
+on (`triage.for_owner`) or a landed hold, a held issue whose blockers have all landed and whose hold
+the owner has to decide (an `owner` row of `holds.py landed`). Over a `claude_seniors` of 0, a ready
+issue with the label `security` gives no work, since no seat can start a senior for it. So there are
+two rounds over the candidates in the same order: the first for ready issues and asks, the second,
+over those it found nothing in, for untriaged issues and landed holds. The same untriaged issues,
+with the same bodies and labels, and the same landed holds get `UNTRIAGED_SEATS` seats together and
+then none for `UNTRIAGED_HOURS` (`untriaged-rests`), since a seat that starts no lane would
+otherwise be started again at every rest. A read of a held issue that fails counts as
+`landed-unread` and does not end the step; the second one in a repository ends the reading of its
+holds, and the rows found until then count. Just before a start the slots are read again. Each seat
+starts with the launcher of the checkout that `run_root` gives, in it. A start that does not answer
+with a session ends the step.
 
 A red main lifts a rest. An open issue with the label `main-red`, by an author that
 `trust.author_trusted` accepts, says that main is red in its repository. It is due when it has none
@@ -287,7 +292,8 @@ whoever started them, each candidate is left out, for an ask too. The cap on unf
 requests (`unfinished_limit` and `unfinished_exempt`, `script/unfinished_cap.py`): a ready or an
 untriaged issue gives a repository work only when the launcher would start its lane, so it is
 exempt, or the count that the pass reads once is under the limit, or another exception of the
-launcher holds. A count that cannot be read is at the limit. An ask still seats an owner at the cap.
+launcher holds. A count that cannot be read is at the limit. An ask or a landed hold still seats an
+owner at the cap.
 A repository whose check the cap cut short is not checked in full again while the pass is at the cap
 and its entry of `checked` would stand, and is checked in the first pass under it.
 
@@ -431,7 +437,14 @@ requests, because a seat may also start new lanes. A red main waits in the same 
 unfinished pull requests a red main waits unless the cap lets its lane start (`unfinished_exempt`
 can name the issue), and only the five newest `main-red` issues of a repository are read. Seats are
 counted from when the issue was opened and not from when it got the label, so the label does nothing
-on an issue older than `MAIN_RED_SEATS` ended seats of its repository.
+on an issue older than `MAIN_RED_SEATS` ended seats of its repository. A read of a held issue that
+fails in one pass and not in the next changes the digest of `untriaged`, so its count of seats
+starts again. A held issue that could not be read is read again only when the repository is next
+checked in full, up to `RECHECK_MINUTES` later. The entry of `untriaged` keeps one digest. Where a
+repository has other such work, a landed hold that comes and goes, because its blocker is opened and
+closed, changes the digest each time and starts the count of seats again. Each held issue that the
+second round reads takes up to about 5 seconds, with no limit on their number, and the pass holds
+`pass.lock` meanwhile, so a `take` can answer `left` for it.
 
 Name: provisional, `orchestrator_pass`, its constants and `pass.lock`, `pass.json` and `pass.log`,
 minted 2026-12-22 (UTC) by lane/388-orchestrator-pass; `SEAT_SLOTS`, `REST_MINUTES`,
@@ -479,7 +492,9 @@ nifeos/agent_workflow#495; `Round.main_red`, `Round.red`, `MAIN_RED_LABEL`, `MAI
 `MAIN_RED_ISSUES`, `MAIN_RED_BRIEF`, the label `main-red` and the words `main-red` and
 `main-red-unread`, provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#547;
 `SEAT_SHARE_PERCENT`, `seat_limit`, `Round.seat_limited`, `starts_part` and the word
-`seat-daily-limit`, provisional, minted 2026-12-23 (UTC) by lane/388-seat-daily-limit.
+`seat-daily-limit`, provisional, minted 2026-12-23 (UTC) by lane/388-seat-daily-limit;
+`Round.upkeep`, `Round.landed_holds` and the word `landed-unread`, provisional, minted 2026-12-25
+(UTC) by lane/574-pass-landed.
 """
 
 import contextlib
@@ -580,10 +595,10 @@ CHANGED_MINUTES = 15
 # how long one read of a seating test may take: the `gh` of the repo-owner scripts has no time
 # limit, and a read that hangs would hold `pass.lock` for good
 READ_SECONDS = 120
-# seats that the same untriaged issues get before a pass stops, so that an issue that no owner can
-# finish does not cost a start at every rest
+# seats that the same untriaged issues and landed holds get before a pass stops, so that an issue
+# that no owner can finish does not cost a start at every rest
 UNTRIAGED_SEATS = 2
-# how long it then stops, unless those issues change
+# how long it then stops, unless they change
 UNTRIAGED_HOURS = 24
 # repositories in one probe query: small enough for GitHub to answer in one query
 PROBE_SIZE = 50
@@ -903,7 +918,7 @@ class ReadFailed(Exception):
 def seat_scripts(junior):
     """The repo-owner scripts that the seating tests call, and their settings."""
     loaded = {name: junior.load_repo_script(name)
-              for name in ('lease', 'triage', 'deps', 'trust', 'ruling')}
+              for name in ('lease', 'triage', 'deps', 'trust', 'ruling', 'holds')}
     return types.SimpleNamespace(settings=loaded['triage'].config.load(), **loaded)
 
 
@@ -1536,7 +1551,8 @@ class Round:
         self.cap_module = None
         # per repository, the issues that `work` or `untriaged` read in this pass
         self.issues = {}
-        # per repository, the digest of its untriaged issues that `tried_enough` made in this pass
+        # per repository, the digest of its untriaged issues and landed holds that `tried_enough`
+        # made in this pass
         self.digests = {}
         # what `scripts` loads, once in a pass
         self.loaded = None
@@ -2742,10 +2758,11 @@ class Round:
         most = self.policy['seats_max']
         owners = self.owner_seats(self.module.snapshot())
         # first the launchable work of each candidate; then, over those with none, the untriaged
-        # issues. Each entry says whether the cap has cut short the check of its repository.
+        # issues and landed holds. Each entry says whether the cap has cut short the check of its
+        # repository.
         entries = [(name, False) for name in self.candidates(scripts, names, probed, leased)]
         for second in (False, True):
-            check = self.untriaged if second else self.work
+            check = self.upkeep if second else self.work
             later = []
             for repository, capped in entries:
                 word = self.seat_limited(free, limit, allowed)
@@ -2780,8 +2797,7 @@ class Round:
                     elif repository not in self.left_out.get('untriaged-rests', ()):
                         self.drop(repository, 'no-work')
                     continue
-                # the reads can take half a minute, and a start that finds no slot would stay
-                # queued
+                # the reads can take minutes, and a start that finds no slot would stay queued
                 state = self.module.snapshot()
                 owners = max(owners, self.owner_seats(state))
                 free = min(free, self.slots - self.live(state) - self.held(state))
@@ -3128,36 +3144,70 @@ class Round:
                     return words[0], capped
         return None, capped
 
-    def untriaged(self, scripts, repository, counts):
-        """`(reference, capped)` as `work` gives it, for the untriaged issues that an owner can
-        act on."""
-        if counts[3] == 0:
+    def upkeep(self, scripts, repository, counts):
+        """`(reference, capped)` as `work` gives it, for the second round."""
+        found, kept = self.untriaged(scripts, repository, counts)
+        rows = self.landed_holds(scripts, repository) if counts[1] > 0 else []
+        if not kept and not rows:
+            return None, len(kept) < len(found)
+        # over `found`: an owner triages every one of them, whatever the cap is
+        if self.tried_enough(repository, found, rows):
+            self.leave_out(repository, 'untriaged-rests')
             return None, False
+        return f'untriaged {len(kept)}' if kept else rows[0].split()[0], False
+
+    def untriaged(self, scripts, repository, counts):
+        """`(found, kept)`: the untriaged issues that an owner can act on, and those of them whose
+        lane the launcher would start."""
+        if counts[3] == 0:
+            return [], []
         issues = self.issues.get(repository)
         if issues is None:
             issues = self.issues[repository] = self.read(scripts.triage.issues, repository)
         labels = scripts.settings['labels']
         if not scripts.triage.untriaged(issues, labels):
-            return None, False
+            return [], []
         found = self.read(scripts.triage.for_owner, repository, issues, labels,
                           self.trust(scripts), scripts.settings)
         # at the cap an owner could start no lane for the others, so they wait
         kept = [issue for issue in found if self.lane_starts(
             scripts, f"{repository}#{issue['number']}", issue)]
-        if not kept:
-            return None, len(kept) < len(found)
-        # over `found`: an owner triages every one of them, whatever the cap is
-        if self.tried_enough(repository, found):
-            self.leave_out(repository, 'untriaged-rests')
-            return None, False
-        return f'untriaged {len(kept)}', False
+        return found, kept
 
-    def tried_enough(self, repository, found):
-        """Whether the issues `found` have had their seats. It keeps their digest in
-        `digests`."""
+    def landed_holds(self, scripts, repository):
+        """The lines of `holds.look` whose second word is `owner`, in number order. A read that
+        fails is counted, and the second held issue that cannot be read ends the reading."""
+        try:
+            lists = self.trust(scripts)
+            issues = self.read(scripts.holds.held_issues, repository)
+        except ReadFailed as err:
+            self.count('landed-unread', f'{repository} {err}')
+            return []
+        graph = scripts.holds.Graph(repository, scripts.settings, lists)
+        rows, failed = [], 0
+        for issue in issues:
+            try:
+                line = self.read(scripts.holds.look, repository, issue, scripts.settings, lists,
+                                 graph)
+            except ReadFailed as err:
+                self.count('landed-unread', f"{repository}#{issue['number']} {err}")
+                failed += 1
+                if failed == 2:
+                    break
+                continue
+            if line is not None and line.split()[1] == 'owner':
+                rows.append(line)
+        return rows
+
+    def tried_enough(self, repository, found, rows):
+        """Whether the issues `found` and the landed holds `rows` have had their seats. It keeps
+        their digest in `digests`."""
         listed = sorted([issue['number'], issue.get('body') or '',
                          sorted(label['name'] for label in issue.get('labels', []))]
                         for issue in found)
+        # without the reasons of the blockers, which hold the time of a landing: closing an issue
+        # again must not count as a change
+        listed += [re.sub(r' \([^()]*\)', '', row) for row in rows]
         digest = self.digests[repository] = hashlib.sha256(
             json.dumps(listed).encode('utf-8')).hexdigest()
         entry = self.memory['untriaged'].get(repository)
@@ -3700,6 +3750,11 @@ def selftest(junior, module):
             self.lanes = []
             self.members_fail = False
             self.search_fails = False
+            # the repositories whose held issues were listed, the issues looked at and the
+            # repositories for which a `Graph` was made
+            self.held_listed = []
+            self.looked = []
+            self.hold_graphs = []
             # True, or the number of reads of the trust lists that fail
             self.trust_fails = False
             # the issues whose timeline was read
@@ -3713,7 +3768,7 @@ def selftest(junior, module):
         def add(self, name, **fields):
             repo = {'ready': [1], 'edges': [], 'closers': {}, 'untrusted': (), 'held': 0,
                     'open': 0, 'asks': [], 'updated': '2026-11-30T00:00:00Z', 'fields': {},
-                    'untriaged': {}, 'red': {}}
+                    'untriaged': {}, 'red': {}, 'holds': {}}
             repo.update(fields)
             self.repos[name] = repo
             return self
@@ -3787,9 +3842,29 @@ def selftest(junior, module):
                 print(line)
             return 0
 
+        def held_issues(self, name):
+            self.held_listed.append(name)
+            if 'holds_fail' in self.repos[name]:
+                raise self.repos[name]['holds_fail']
+            return [{'number': number} for number in sorted(self.repos[name]['holds'])]
+
+        def hold_graph(self, name, _settings, _lists):
+            self.hold_graphs.append(name)
+            return name
+
+        def look(self, name, issue, _settings, _lists, _graph):
+            number = issue['number']
+            self.looked.append(f'{name}#{number}')
+            line = self.repos[name]['holds'][number]
+            if isinstance(line, Exception):
+                raise line
+            return line
+
         def scripts(self):
             return types.SimpleNamespace(
                 settings=shipped.settings,
+                holds=types.SimpleNamespace(held_issues=self.held_issues, Graph=self.hold_graph,
+                                            look=self.look),
                 lease=types.SimpleNamespace(find_issue=self.find_issue,
                                             parse_table=shipped.lease.parse_table,
                                             live=shipped.lease.live),
@@ -5529,6 +5604,113 @@ def selftest(junior, module):
                 expect('pass untriaged dry run', (r.lines[0], read('pass.json')),
                        ('would seat o/a (untriaged 5)', None))
 
+            # -- the second round: landed holds --
+
+            landed_row = ('o/a#4 owner its blockers have landed: o/x#9 '
+                          '(completed 2026-12-25T01:00:00Z)')
+
+            def row_of(number, name='o/a'):
+                return landed_row.replace('o/a#4', f'{name}#{number}')
+
+            def held_world(rows, **fields):
+                """A world in which `o/a` has the held issues `rows` and no ready one."""
+                return inbox(fields.pop('untriaged', {}), holds=rows,
+                             **{'held': len(rows), **fields})
+
+            def dry_line(world):
+                with scratch():
+                    set_policy(slots=16)
+                    return once(gh=Allowance(world=world), dry=True).lines[0]
+
+            def seats_kept():
+                return memory()['untriaged'].get('o/a', {}).get('seats')
+
+            expect('pass landed hold seats',
+                   (second_round(held_world({4: landed_row}))[0],
+                    dry_line(held_world({4: landed_row}))), (['o/a'], 'would seat o/a (o/a#4)'))
+            expect('pass landed hold that is not the owner\'s',
+                   [second_round(held_world({4: line}))
+                    for line in (None, 'o/a#4 untrusted intake')], [([], ['no-work 1'])] * 2)
+            world = held_world({4: landed_row}, held=0, open=1)
+            expect('pass no held issue, no read of holds',
+                   (second_round(world), world.held_listed), (([], ['no-work 1']), []))
+            world = held_world({4: landed_row}, asks=['o/a#7 owner https://x'])
+            expect('pass landed holds after an ask',
+                   (second_round(world)[0], world.held_listed), (['o/a'], []))
+            world = held_world({4: None, 5: row_of(5)})
+            expect('pass landed holds share one graph',
+                   (second_round(world)[0], world.looked, len(world.hold_graphs)),
+                   (['o/a'], ['o/a#4', 'o/a#5'], 1))
+
+            with scratch():
+                r = seat_pass(held_world({4: ValueError('boom'), 5: row_of(5)}))
+                expect('pass one held issue unread', (seated_in(r), said(r, 'landed-unread')),
+                       (['o/a'], ['landed-unread 1 (o/a#4 boom)']))
+            with scratch():
+                world = held_world({4: ValueError('boom'), 5: ValueError('boom'), 6: row_of(6)})
+                world.add('o/b', ready=[], held=1, holds={1: row_of(1, 'o/b')})
+                r = seat_pass(world)
+                expect('pass two held issues unread',
+                       (seated_in(r), world.looked, said(r, 'landed-unread')),
+                       (['o/b'], ['o/a#4', 'o/a#5', 'o/b#1'],
+                        ['landed-unread 1 (o/a#4 boom)', 'landed-unread 1 (o/a#5 boom)']))
+
+            def read_then_failed():
+                return held_world({4: landed_row, 5: ValueError('boom'), 6: ValueError('boom')})
+
+            expect('pass landed holds read before the failures count',
+                   (second_round(read_then_failed())[0], dry_line(read_then_failed())),
+                   (['o/a'], 'would seat o/a (o/a#4)'))
+            with scratch():
+                r = seat_pass(held_world({}, held=1, untriaged={1: {}},
+                                         holds_fail=ValueError('boom')))
+                expect('pass held list unread', (seated_in(r), said(r, 'landed-unread')),
+                       (['o/a'], ['landed-unread 1 (o/a boom)']))
+
+            def full_held(**fields):
+                world = full()
+                world.add('o/a', ready=[], held=1, holds={4: landed_row}, **fields)
+                return world
+
+            expect('pass landed hold at the cap',
+                   [second_round(full_held(**fields), unfinished_limit=1)[0]
+                    for fields in ({}, {'untriaged': {1: {}}})], [['o/a']] * 2)
+
+            with scratch():
+                world = held_world({4: landed_row})
+                first = two_seats(world)
+                third = pass_at(world, 2 * turn)
+                expect('pass landed hold two seats then rests',
+                       (first, outcome(third), seats_kept()), ([seated] * 2, rests_now, 2))
+
+            def third_pass(line):
+                """The third pass, after two seats, with `line` for the held issue, and the
+                seats that the entry then has."""
+                with scratch():
+                    world = held_world({4: landed_row})
+                    two_seats(world)
+                    world.repos['o/a']['holds'][4] = line
+                    return outcome(pass_at(world, 2 * turn)), seats_kept()
+
+            expect('pass changed landed hold seats again',
+                   third_pass(landed_row.replace('o/x#9', 'o/x#10')), (seated, 1))
+            expect('pass landed hold closed again still rests',
+                   third_pass(landed_row.replace('T01:', 'T02:'))[0], rests_now)
+
+            with scratch():
+                world = held_world({4: landed_row}, untriaged={1: {}})
+                first = two_seats(world)
+                expect('pass landed hold and untriaged issue rest together',
+                       (first, outcome(pass_at(world, 2 * turn))), ([seated] * 2, rests_now))
+
+            with scratch():
+                remember(untriaged={'o/a': {
+                    'issues': hashlib.sha256(json.dumps([[1, 'b', []]]).encode()).hexdigest(),
+                    'seats': 2, 'at': ago(hours=1)}})
+                r = seat_pass(inbox({1: {'body': 'b'}}))
+                expect('pass digest without holds stays',
+                       (seated_in(r), said(r, 'untriaged-rests')), rests_now)
+
             got = []
             entry = {'issues': 'x', 'seats': 1, 'at': ago(minutes=1)}
             damaged = ([], {'o/a': []}, {'o/a': dict(entry, issues=1)},
@@ -5858,10 +6040,16 @@ def selftest(junior, module):
                        ('deps', ('graph', 'refs')),
                        ('trust', ('load_trust', 'item', 'acceptance', 'TRUSTED', 'ACCEPTED',
                                   'author_trusted', 'wait_trust')),
-                       ('ruling', ('asks', 'LABEL', 'HOLD')))
+                       ('ruling', ('asks', 'LABEL', 'HOLD')),
+                       ('holds', ('held_issues', 'Graph', 'look')))
                     for function in functions
                     if not hasattr(getattr(loaded, name), function)]
                    + sorted({'labels', 'lease', 'trust'} - set(loaded.settings)), [])
+            landing = types.SimpleNamespace(listed='o/x#9 (completed 2026-12-25T01:00:00Z)')
+            loaded.holds.examine = lambda *_args: landing
+            expect('pass real landed row',
+                   loaded.holds.look('o/r', {'number': 4}, loaded.settings, None,
+                                     None).split()[:2], ['o/r#4', 'owner'])
 
             def limit_of(text):
                 set_policy()

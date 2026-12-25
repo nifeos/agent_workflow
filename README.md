@@ -1167,13 +1167,13 @@ the exception: its repository rests 10 minutes after the attempt, and after that
 count is at the limit. The cap does this once for a repository: while a second such seat is still
 recorded, which ends 2 hours after a pass last recorded it, the repository rests as usual. A pass
 seats owners for ready issues and asks first, and then, in the repositories where it found neither,
-for untriaged issues that an owner can act on. The same untriaged issues, unchanged, get two seats
-and then none for 24 hours. A pass first runs `script/stable_worktree move`, and one that moved the
-checkout ends there, so the next runs the new code. Where following `stable` is off, a pass starts
-its reviews, sweeps, watch runs and owners from a worktree of current main, which
-`script/stable_worktree make` makes, so a checkout that a session keeps behind holds none of them
-back; the pass itself, its hand-offs, its queued starts and the seniors it returns still use the
-checkout's code.
+for untriaged issues that an owner can act on and for issues whose hold looks over because every
+blocker has landed. The same such work, unchanged, gets two seats and then none for 24 hours. A pass
+first runs `script/stable_worktree move`, and one that moved the checkout ends there, so the next
+runs the new code. Where following `stable` is off, a pass starts its reviews, sweeps, watch runs
+and owners from a worktree of current main, which `script/stable_worktree make` makes, so a checkout
+that a session keeps behind holds none of them back; the pass itself, its hand-offs, its queued
+starts and the seniors it returns still use the checkout's code.
 
 When two owner seats in a row fail in one repository, passes seat it no more and open one issue
 there, "Unattended passes hold this repository: two owner seats in a row failed", or add a comment
