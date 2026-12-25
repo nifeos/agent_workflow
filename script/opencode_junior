@@ -7522,13 +7522,27 @@ def selftest_hand_off(expect):
                 ('r-total', 'the one with totalCount 101', too_many)])
 
             null_answer = template_of({'data': {'repository': {'pullRequest': None}}})
+            no_history_answer = opened_answer(
+                owner_line('@JA@'),
+                nodes=[('2026-12-24T00:00:01Z', owner_line('@ME@'))])
+            no_history_answer['data']['repository']['pullRequest']['userContentEdits'] = None
+            no_history = template_of(no_history_answer)
+            bad_time = template_of(opened_answer(
+                owner_line('@JA@'), created='not a time',
+                nodes=[('2026-12-24T00:00:01Z', owner_line('@ME@'))]))
             inside('senior-engineer', 'refuse-gh', [
                 mint_at('r-ghfail-j'),
                 f'rm -f {q(opened)}',
                 call('r-ghfail', *offer('$J', 'o/r#4')),
                 mint_at('r-null-j'),
                 open_line(null_answer),
-                call('r-null', *offer('$J', 'o/r#4'))])
+                call('r-null', *offer('$J', 'o/r#4')),
+                mint_at('r-nohistory-j'),
+                open_line(no_history),
+                call('r-nohistory', *offer('$J', 'o/r#4')),
+                mint_at('r-badtime-j'),
+                open_line(bad_time),
+                call('r-badtime', *offer('$J', 'o/r#4'))])
             present = {record['session'] for record in hand_offs()}
             expect('hand-off 4: gh exiting 1 refuses and records nothing',
                    (result('r-ghfail'), read('r-ghfail-j') in present),
@@ -7536,6 +7550,12 @@ def selftest_hand_off(expect):
             expect('hand-off 4: a null pullRequest refuses with gh gave no history',
                    (result('r-null'), read('r-null-j') in present),
                    (('1', 'opencode_junior: o/r#4: gh gave no history'), False))
+            expect('hand-off 6: a null userContentEdits refuses with gh gave no history',
+                   (result('r-nohistory'), read('r-nohistory-j') in present),
+                   (('1', 'opencode_junior: o/r#4: gh gave no history'), False))
+            expect('hand-off 6: a createdAt that is not a time is refused',
+                   (result('r-badtime'), read('r-badtime-j') in present),
+                   (denied, False))
 
             old_line, new_line = owner_line('first'), owner_line('later')
 
@@ -7557,6 +7577,15 @@ def selftest_hand_off(expect):
                    (first_owner(newest_first), first_owner(oldest_first),
                     first_owner(deleted), first_owner(crlf)),
                    ('first', 'first', None, 'crlf'))
+            expect('hand-off 6: first_owner gives None when userContentEdits is null',
+                   first_owner({'userContentEdits': None}), None)
+            expect('hand-off 6: first_owner gives None when totalCount is null',
+                   first_owner({'userContentEdits': {'totalCount': None, 'nodes': []}}), None)
+            expect('hand-off 6: first_owner gives None when a diff is a number',
+                   first_owner({'userContentEdits': {'totalCount': 1, 'nodes': [
+                       {'editedAt': '2026-12-24T00:00:01Z', 'diff': 5}]}}), None)
+            expect('hand-off 6: is_opened_by is False for a session the ledger does not know',
+                   is_opened_by(load_agent_id(), {}, mint_session(), 'o/r#4', 'lane/x'), False)
     finally:
         for session in watched:
             state = read_state(session_path(session, '.json')) if session else None
