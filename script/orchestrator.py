@@ -43,7 +43,8 @@ the host that starts runs has this code, and takes it out before one goes back b
 `[pass]` `starts_per_day` is read by `script/orchestrator pass` alone, is an integer at least 0
 (0 means that a pass starts nothing) and is 200 when absent, from `PASS_DEFAULTS`. It counts the
 starts that passes make in the last 24 hours. It does not count what a started run starts in turn,
-nor a start that a person makes, so it stops a loop that runs away and is not a budget. It is 200
+nor a start that a person makes, so it stops a loop that runs away and is not a budget. Passes seat
+no owner once 80 percent of it is used ("THE SEATS" in script/orchestrator_pass.py). It is 200
 because the 24 hours before it was chosen had 99 senior runs and 65 owner seats on one host, about
 165 starts that passes would make. A launcher from a checkout older than the one that added
 `[pass]` refuses a policy file that holds it (`unknown section`), so a person adds the section only
@@ -220,7 +221,7 @@ DEADLINE_ORDER = 'earliest-deadline-first'
 ORDERS = (ORDER, DEADLINE_ORDER)
 # Each value of `flash_host`, and the hosts on the Vercel gateway it allows, in the order they are
 # tried. `token-pass` is paid by the Token Pass, any other host by prepaid credit. The first entry is
-# the default. A host is added only after a check that it serves both routed snapshots.
+# the default. A host is added only after a check that it serves both pinned snapshots.
 FLASH_HOSTS = {'token-pass': ('token-pass',),
                'token-pass-then-deepinfra': ('token-pass', 'deepinfra'),
                'deepinfra': ('deepinfra',)}
