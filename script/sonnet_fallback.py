@@ -238,13 +238,11 @@ def open_ask(node, wait_trusted):
             asks.append(comment['createdAt'] or '')
     if not asks:
         return False
-    ruled = [(comment.get('createdAt'), comment)
-             for comment in (node.get('comments') or {}).get('nodes') or []]
-    ruled += [(review['submittedAt'], review)
-              for review in (node.get('reviews') or {}).get('nodes') or []
-              if review.get('submittedAt') is not None]
-    rulings = [time or '' for time, one in ruled
-               if wait_trusted(one.get('author'))
+    rulings = [one.get(time) or ''
+               for field, time in (('comments', 'createdAt'), ('reviews', 'submittedAt'))
+               for one in (node.get(field) or {}).get('nodes') or []
+               if (field == 'comments' or one.get(time) is not None)
+               and wait_trusted(one.get('author'))
                and any(line.startswith('Ruling:') or RULING_HEADING.match(line)
                        for line in lines(one.get('body') or ''))]
     return all(max(asks) > time for time in rulings)
