@@ -159,9 +159,10 @@ Rules:
   `script/stale_lanes` prints `release` for a stale one and `leave` for a live one, and neither for a
   pull request whose own author is not trusted. On `release` the shepherd reads the pull request
   again, posts `Owner stale: <owner> idle since <time>; released`, with the newest of those times,
-  sets the owner to `none`, and routes the pull request in the same turn as one that nobody owns. One
-  that is armed and can still move is left to the queue, and a fork's owner line is never read this
-  way.
+  sets the owner to `none`, and routes the pull request in the same turn as one that nobody owns. A
+  line that ends in `waiting a comment was edited by another account` is the exception: the shepherd
+  releases the owner and goes no further (`agents/shepherd.md`, "Stalled lanes"). One that is armed
+  and can still move is left to the queue, and a fork's owner line is never read this way.
 - **Juniors** work under the owner their brief names: the senior's, or in a bracketed lane their
   own string. They read the line, confirm it, and never rewrite it or set `lane.owner`. Where the
   rule hook is wired, it lets a `junior-engineer` commit under an owner whose UUID is among its
@@ -822,14 +823,27 @@ The same workflow puts a second label on a pull request that conflicts with its 
 BEHIND, is armed with a failing required check, or is a draft whose body has no `Blocked on:` line.
 It takes the label off when none of these holds. The caller's `blocked-label` input names the label.
 
-- `nifeos/agent_workflow` passes `stuck`. There `stuck` holds nothing, and nobody adds it or takes
-  it off by hand. The workflow never touches `blocked` there, so `blocked` is a hold that somebody
-  set. Take it off only when its reason is over, such as an `Ask:` whose ruling lets the work go on
-  or a blocker that has merged, and say so in a comment. When no comment by a trusted author
-  ("Routing") and no line of the body gives a reason, leave it on: the draft can be a stalled one
-  (below).
-- A repository whose caller names no label gets `blocked`. There the label alone does not say
-  whether somebody holds the pull request. The asks and the hold lines do.
+- **The sweep puts `stuck`** where the caller passes `stuck`, as `nifeos/agent_workflow` does, or
+  names no label and pins a crate-workflows release after v36. There `stuck` holds nothing, and
+  nobody adds it or takes it off by hand. The workflow never touches `blocked` there, so `blocked`
+  is a hold that somebody set. Take it off only when its reason is over, such as an `Ask:` whose
+  ruling lets the work go on or a blocker that has merged, and say so in a comment. When no comment
+  by a trusted author ("Routing") and no line of the body gives a reason, leave it on: the draft can
+  be a stalled one (below).
+- **The sweep puts `blocked`** where the caller passes `blocked`, or names no label and pins v36 or
+  an earlier release. There the label alone does not say whether somebody holds the pull request.
+  The asks and the hold lines do.
+- **The sweep puts neither** where the caller names this repository's own older workflow, as
+  `nifeos/nife`, `nifeos/record`, `nifeos/basalt` and `nifeos/nifeos.org` do, or where the
+  repository has no sweep. There `blocked` is a hold that somebody set, as in the first case.
+
+When a repository's pin moves past v36, no run takes off a `blocked` that an earlier one put on. The
+repository's owner reads each open pull request that carries it and takes it off when no reason
+remains (`docs/stale-pull-requests.md` in crate-workflows). Until then it counts as a hold.
+
+To see which holds, read the caller on the default branch, the file in `.github/workflows/` whose
+`uses:` names a `stale-pull-requests.yml`: the repository that owns that workflow, the
+`blocked-label` input, and the release in the comment after the pin.
 
 The word `stuck` that `script/dependency_verdict arm-run` prints ("Dependency reviews") is not this
 label: it says that the arm workflow ran twice and did not arm the pull request. Neither `arm-run`
@@ -875,11 +889,11 @@ hold, with a comment counted only from a trusted author ("Routing"):
   purpose, the newest run of every check but `lint` is SUCCESS, SKIPPED or NEUTRAL, and `lint` failed
   with `draft: lint not run`;
 - it has no hold ("Arming, per repository") but the draft itself, so no review thread on it is
-  unresolved. In `nifeos/nife` the `lint` above is no hold either. In `nifeos/agent_workflow` the
-  `blocked` label is a hold until its reason is over, and `stuck` is not a hold. In any other
-  repository `blocked` alone is not a hold here ("The stuck label"). A `Blocked on:` line in prose
-  also holds the draft while what it names has not happened. `nothing`, or only the marking ready or
-  the arming that this section does, does not hold it;
+  unresolved. In `nifeos/nife` the `lint` above is no hold either. `stuck` is not a hold. Where the
+  sweep puts `blocked` ("The stuck label"), that label alone is not a hold here either. In every
+  other repository `blocked` is a hold until its reason is over. A `Blocked on:` line in prose also
+  holds the draft while what it names has not happened. `nothing`, or only the marking ready or the
+  arming that this section does, does not hold it;
 - it has no `Ask:` that waits for its ruling, no review wait that nobody has answered, and no brief,
   comment or body line that keeps the arming for someone.
 
@@ -1140,6 +1154,34 @@ ready or an untriaged issue only when the launcher would start its lane
 (`script/orchestrator_pass.py`, "THE SEATS"). The orchestrator's session keeps to the same values
 when it seats.
 
+The executive says which work goes first in the directions file, `directions.md` beside the host's
+policy file (`agents/executive.md`, "Dials"). The orchestrator's session looks at it at the start of
+each cycle, and reads all of it when it has changed, at the start of a session and after a
+compaction. `script/orchestrator pass` acts on one line of it, in exactly this form, with at most 20
+issues, and on nothing else there (`script/orchestrator_directions.py`):
+
+```
+Issues first: <owner>/<repo>#<N> <owner>/<repo>#<N>
+```
+
+A pass seats the repositories of that line in its order, after those with a due `main-red` issue and
+those of `seat_first`. The seat's brief then has these lines after the others, with the issues of
+its own repository in the line's order:
+
+```
+The directions file orders these issues: put them first in Next, in this order, after a main-red
+issue and a high-severity escaped defect. This lifts no test, hold or limit: <issues>
+```
+
+The orchestrator's session, where it seats, puts the repositories of that line in the same order and
+adds the same lines to the brief. With no file or no such line, nothing changes. A line that is not
+in that form is ignored whole, and the line of the pass says `directions-ignored (<why>)`.
+
+For the session, the architect's own messages win over the file. The file says what to do first
+among what the session may do already: it never raises a limit of the policy file, changes a model,
+a review rule or another gate, or allows what the session's definition or this skill forbids. The
+session leaves such a direction undone and says so in its reply.
+
 A red main lifts a repository's rest. Whoever or whatever files the issue for a red main, a failure
 that every pull request there meets, sets the label `main-red` on it; a repository that has no such
 label gets it with `agents/repo-owner/scripts/palette.py create <owner>/<repo> main-red`. The label counts only on an issue
@@ -1170,14 +1212,17 @@ author (`agents/repo-owner/scripts/triage.py`, `for_owner`) or when
 `agents/repo-owner/scripts/holds.py landed <owner>/<repo>` prints a line whose second word is
 `owner`, after every repository that has one of the two.
 
-It seats one owner at a time, and only while `script/opencode_junior status` prints
-`slots <used>/<total>` with `<used>` below `<total>`; when the slots are full, the pass ends. It
-starts the seat with `script/opencode_junior start <checkout> <brief> --agent repo-owner
---repository <owner>/<repo> --parent <uuid|none> --detach` and runs `script/opencode_junior wait
-<session> --line --timeout 280`, in a shell call whose tool timeout is 300000 milliseconds. Exit 2
-(`repo-owner <session> running <owner>/<repo>`) means run `wait` again. Only when `wait` prints
-`repo-owner <session> succeeded` or `failed` does it check the next repository. The seat's brief
-names no item, save that of a repository with a due `main-red` issue:
+It seats one owner at a time, save as this paragraph says below, and only while
+`script/opencode_junior status` prints `slots <used>/<total>` with `<used>` below `<total>`; when
+the slots are full, the pass ends. It starts the seat with `script/opencode_junior start <checkout>
+<brief> --agent repo-owner --repository <owner>/<repo> --parent <uuid|none> --detach` and runs
+`script/opencode_junior wait <session> --line --timeout 280`, in a shell call whose tool timeout is
+300000 milliseconds. Exit 2 (`repo-owner <session> running <owner>/<repo>`) means run `wait` again.
+Only when `wait` prints `repo-owner <session> succeeded` or `failed` does it check the next
+repository. With a `seats_max` over 1 in the host's policy, the orchestrator's session does not wait
+for that: it may check and seat the next repository while fewer than `seats_max` owner seats run or
+are queued, and it runs `wait` for each seat that it started. The seat's brief names no item, save
+that of a repository with a due `main-red` issue and those of the directions file:
 
 ```
 Take the seat for <owner>/<repo> and run one turn as agents/repo-owner.md says: the start of

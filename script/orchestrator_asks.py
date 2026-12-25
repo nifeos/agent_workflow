@@ -8,7 +8,7 @@ THE ASKS. A lane whose Claude senior, Sonnet or Opus, is due, and that only a pe
 agent can move, gets one `Ask:` comment and the label `blocked`, so that the reason is on the pull
 request and not only in `pass.log`. There are two kinds of due lane: a Sonnet lane, one with a
 `STOP sonnet-fallback`, and an Opus lane, a security lane after an answered plan or final review or
-the end of its junior. The comment holds the lane by rule 9 of `script/sonnet_fallback.py`, and
+the end of its junior. The comment holds the lane by rule 10 of `script/sonnet_fallback.py`, and
 `ruling.py asks` finds it.
 
 An ask can also be on an issue: a security issue with no pull request, whose Opus senior a pass
