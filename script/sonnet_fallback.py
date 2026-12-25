@@ -20,18 +20,19 @@ The first rule that holds decides:
 8. no comment by a trusted author has a line outside fenced code that is, with its surrounding
    spaces removed, exactly `STOP sonnet-fallback`: `no trusted STOP sonnet-fallback line`; a
    review, a quoted line and a list item never count;
-9. the newest trusted comment that starts `Ask:` is newer than every trusted line that starts
+9. no comment or review by an author that counts was edited last by another account that is not a
+   member (`edited_comment` of `script/stale_lanes`): `another account edited a comment`;
+10. the newest trusted comment that starts `Ask:` is newer than every trusted line that starts
    `Ruling:` and every trusted heading whose first word is `Ruling`: `an Ask: waits for its ruling`;
-10. the state after the newest STOP is not one that starts: `it waits on <the line>`.
+11. the state after the newest STOP is not one that starts: `it waits on <the line>`.
 
-`script/stale_lanes` calls `stop_refusal`, rules 8 to 10, so that the sweep and the launcher read
+`script/stale_lanes` calls `stop_refusal`, rules 8 to 11, so that the sweep and the launcher read
 one rule.
 
 SHARED WITH THE OPUS SENIOR. `script/security_senior.py` proves a Claude Opus senior on a security
 lane with the same functions: `open_refusal` (rules 1 to 4), `class_arguments` (what rule 5 reads),
-`owner_refusal` (rules 6 and 7), `event_refusal` (rules 9 and 10), `open_ask` (rule 9), `lines`
-and `_fields`. `script/orchestrator_idle.py` reads `read`, `newest_stop` and `open_ask`
-too.
+`owner_refusal` (rules 6 and 7), `event_refusal` (rules 9 to 11), `open_ask` (rule 10), `lines`
+and `_fields`. `script/orchestrator_idle.py` reads `read`, `newest_stop` and `open_ask` too.
 
 WHO MAY WRITE THE STOP LINE. These repositories are public, so anyone can comment. A line counts
 only when `wait_author_trusted` of `script/stale_lanes` accepts its author: a member of a trusted
@@ -45,7 +46,7 @@ what that pass holds a Flash lane for (`why_held` in `script/orchestrator_pass.p
 that, stripped, is the STOP, whoever wrote it, or over 100 comments), and the launcher refuses a
 start while another senior runs or waits on the pull request (`refuse_sonnet_start`).
 
-A STALE OR ANSWERED STOP. Rule 10 reads the events newer than the newest STOP, with an empty body,
+A STALE OR ANSWERED STOP. Rule 11 reads the events newer than the newest STOP, with an empty body,
 through `stale_lanes.waiting_state`. With no `WAITING` line the senior starts. It starts too on an
 answered plan or final review wait, since the returning senior is due, and on `junior <session>`
 or `junior-start <session>` whose session has ended: a junior that the senior handed off leaves its
@@ -67,6 +68,7 @@ import json
 import re
 
 STOP_LINE = 'STOP sonnet-fallback'
+EDITED_COMMENT = 'another account edited a comment'
 # The starts on one pull request that one host allows in START_HOURS hours.
 START_LIMIT = 10
 START_HOURS = 24
@@ -77,8 +79,10 @@ QUERY = (
     'files(first:100){totalCount nodes{path}} '
     'closingIssuesReferences(first:20){totalCount nodes{number repository{nameWithOwner} '
     'labels(first:100){totalCount nodes{name}}}} '
-    'comments(last:100){nodes{createdAt body author{__typename login}}} '
-    'reviews(last:100){nodes{submittedAt body author{__typename login}}}}}}')
+    'comments(last:100){nodes{createdAt body author{__typename login} '
+    'lastEditedAt editor{__typename login}}} '
+    'reviews(last:100){nodes{submittedAt body author{__typename login} '
+    'lastEditedAt editor{__typename login}}}}}}')
 UNREADABLE = 'the pull request cannot be read'
 WAITS_ON_A_PERSON = ('needs-architect', 'needs-bench')
 JUNIOR_WAIT = re.compile(r'junior(?:-start)? (ses_[0-9a-f]{26})(?: on \S+)?')
@@ -220,7 +224,7 @@ def newest_stop(node, wait_trusted):
 
 
 def stop_refusal(node, stale, wait_trusted, running):
-    """The line of rule 8, 9 or 10 of "THE PROOF" for `node`, or None. The arguments are as
+    """The line of rule 8, 9, 10 or 11 of "THE PROOF" for `node`, or None. The arguments are as
     `refusal` takes them."""
     newest = newest_stop(node, wait_trusted)
     if newest is None:
@@ -229,7 +233,7 @@ def stop_refusal(node, stale, wait_trusted, running):
 
 
 def open_ask(node, wait_trusted):
-    """Whether rule 9 holds for `node`: the newest comment that starts `Ask:`, by an author that
+    """Whether rule 10 holds for `node`: the newest comment that starts `Ask:`, by an author that
     `wait_trusted` accepts, is newer than every such author's ruling. A review with no
     `submittedAt` is not read."""
     asks = []
@@ -250,9 +254,11 @@ def open_ask(node, wait_trusted):
 
 
 def event_refusal(node, stale, wait_trusted, running, after='', body='', body_time=None):
-    """The line of rule 9 or 10 of "THE PROOF" for `node`, or None. Rule 10 reads the events newer
-    than `after`, and `body` with `body_time`, its last edit, through `stale.waiting_state`. The
-    other arguments are as `refusal` takes them."""
+    """The line of rule 9, 10 or 11 of "THE PROOF" for `node`, or None. Rule 11 reads the events
+    newer than `after`, and `body` with `body_time`, its last edit, through `stale.waiting_state`.
+    The other arguments are as `refusal` takes them."""
+    if stale.edited_comment(node):
+        return EDITED_COMMENT
     events = stale.timed_events(node)
     if open_ask(node, wait_trusted):
         return 'an Ask: waits for its ruling'

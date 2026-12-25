@@ -66,7 +66,8 @@ first of these doubts that is true:
    whether its work is done;
 5. `a comment came after the hold`: a trusted comment other than the record was written or edited
    since the label, and is not a `Dependency cleared:` or a `Hold released:` comment with nothing
-   after its list;
+   after its list. A comment with the output of a reproduction is left out by
+   `trust.outside_report`;
 6. `the body changed after the hold`;
 7. `a label or the title changed after the hold`, a ready label that was put on apart.
 
@@ -187,8 +188,8 @@ def check_issue(issue):
 
 
 def trusted_comments(repo, number, trusted):
-    """The comments of one issue whose author is trusted, and whether another account, not a
-    member's, edited one of them last."""
+    """The comments of one issue whose author is trusted, without the output of a reproduction,
+    and whether another account, not a member's, edited a trusted one last."""
     path = f'repos/{repo}/issues/{number}/comments?per_page=100'
     pages = parsed(gh('api', '--paginate', '--slurp', path), path)
     if not all(isinstance(page, list) for page in pages):
@@ -204,6 +205,8 @@ def trusted_comments(repo, number, trusted):
             raise config.Failure(f'{path}: a comment has no body or time')
         kept.append(comment)
     edited = trust.altered(kept, lambda user: trust.human_member(user, trusted), run=gh)
+    kept = [comment for comment in kept
+            if not trust.outside_report(comment['user']['login'], comment['body'], trusted.bots)]
     return kept, bool(edited)
 
 
@@ -1261,6 +1264,19 @@ def selftest_cases(fake):
     for body in ('Hold kept: x', 'Ask: x', 'Please wait.'):
         fake.comment(ref, t3, body, user='stranger')
     cases.append(("release 6: an outsider's comments", release(repo), released(repo)))
+
+    bot = 'github-actions[bot]'
+    repo = 'nifeos/r6c'
+    fake.comment(due(repo), t3, trust.HOSTILE_REPORT, user=bot)
+    cases.append(('release: a report after the hold', release(repo), released(repo)))
+
+    ref = 'nifeos/r6d#1'
+    fake.add(ref)
+    fake.comment(ref, t3, trust.HOSTILE_REPORT, user=bot)
+    fake.comment(ref, t3, 'Stale.', user=bot)
+    kept = trusted_comments('nifeos/r6d', 1, trust.load_trust(settings, run=fake))[0]
+    cases.append(('trusted comments: without a report',
+                  [comment['body'] for comment in kept], ['Stale.']))
 
     repo = 'nifeos/r7'
     ref = due(repo)

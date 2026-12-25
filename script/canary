@@ -380,6 +380,7 @@ class Canary:
         self.unreadable = unreadable
         self.stop_seconds = stop_seconds
         self.launcher = LAUNCHER
+        self.clock = time
         self.checkout = ROOT
         self.disk_floor = 10
         self.folder = None
@@ -855,10 +856,10 @@ class Canary:
             ended = not any(lock_held(self.session_file(entry['session'], '.lock'))
                             for entry in self.launched)
             reading = self.read()
-            reason = self.passed(reading, time.monotonic() - started)
+            reason = self.passed(reading, self.clock.monotonic() - started)
             if reason:
                 return reason
-            now = time.monotonic()
+            now = self.clock.monotonic()
             for name, bad in (('sessions', reading['sessions'] is None),
                               ('flash tokens', reading['flash_unreadable']),
                               ('opus tokens',
@@ -871,7 +872,7 @@ class Canary:
                 return f'signal {self.signal}'
             if ended and self.next_step() is None:
                 return self.reason
-            time.sleep(self.tick)
+            self.clock.sleep(self.tick)
 
     # ---- the stop --------------------------------------------------------------------------
 
@@ -1021,7 +1022,7 @@ class Canary:
             os.close(lock)
 
     def seat_and_watch(self):
-        started = time.monotonic()
+        started = self.clock.monotonic()
         try:
             brief = os.path.join(self.folder, 'brief.md')
             write_file(brief, SEAT_BRIEF.format(repository=self.repository) + '\n'
@@ -1035,7 +1036,7 @@ class Canary:
             reason = f'error: {err!r}'
         _lines, still, error = self.stop()
         reading = self.read()
-        elapsed = time.monotonic() - started
+        elapsed = self.clock.monotonic() - started
         if reason is None:
             reason = self.passed(reading, elapsed)
         if reason is None and reading['flash_unreadable']:
@@ -1148,11 +1149,13 @@ def main(argv):
 REPOSITORY = 'o/r'
 OPUS = 'claude-code/claude-opus-5.6'
 MERGED = (('MERGED', '2999-01-01T00:00:00Z'),)
+# What a case waits for ends the wait when it happens; this only ends a broken case.
+WAIT_SECONDS = 300
 FAKE_CLAUDE = ('#!/bin/sh\n'
                'cat > /dev/null\n'
                'i=0\n'
                'while [ -n "${FAKE_CLAUDE_WAIT:-}" ] && [ ! -e "$FAKE_CLAUDE_WAIT" ] &&\n'
-               '        [ "$i" -lt 600 ]; do sleep 0.1; i=$((i + 1)); done\n'
+               '        [ "$i" -lt 6000 ]; do sleep 0.1; i=$((i + 1)); done\n'
                'printf "%s" "${FAKE_CLAUDE_OUT:-}"\n')
 
 
@@ -1171,7 +1174,25 @@ def review_result(tokens=40, models=()):
     return json.dumps(result)
 
 
-def wait_for(condition, seconds=20):
+class Clock:
+    """The clock of a canary under test: time passes only in `sleep`, `pace` seconds for each
+    real one, so a slow host takes nothing from the run's time limit."""
+
+    def __init__(self, pace, limit):
+        self.pace, self.limit = pace, limit
+        self.now = 0.0
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        time.sleep(seconds)
+        self.now += seconds * self.pace
+        if self.now > 2 * self.limit:
+            raise RuntimeError('the time limit did not end the run')
+
+
+def wait_for(condition, seconds=WAIT_SECONDS):
     """Whether `condition` became true within `seconds`."""
     deadline = time.monotonic() + seconds
     while not condition():
@@ -1222,31 +1243,40 @@ class Rig:
         return os.path.join(self.tmp, name)
 
     def sql(self, statement, values=()):
-        with contextlib.closing(sqlite3.connect(self.store)) as store, store:
+        with contextlib.closing(sqlite3.connect(self.store, timeout=WAIT_SECONDS)) as store, store:
             store.execute(statement, values)
 
     def row(self, session, parent=None, tokens=(1, 2, 3, 4, 5), cost=0.01):
         self.sql('insert into session_v2 values (?, ?, ?, ?, ?, ?, ?, ?)',
                  (session, parent, *tokens, cost))
 
-    def canary(self, extra=None, tick=0.05, unreadable=30, **limits):
+    def canary(self, extra=None, pace=1, unreadable=600, **limits):
         """A canary over the stand-ins, with limits no case reaches unless it names them."""
         values = {'sessions': 9, 'opus_sessions': 9, 'flash_tokens': 1000000,
-                  'flash_dollars': 100.0, 'opus_tokens': 1000000, 'seconds': 40}
+                  'flash_dollars': 100.0, 'opus_tokens': 1000000, 'seconds': 600}
         values.update(limits)
         env = dict(self.env, FAKE_OPENCODE_PID_FILE=self.pid_file, **(extra or {}))
-        canary = Canary(REPOSITORY, values, env=env, tick=tick, unreadable=unreadable,
-                        stop_seconds=20)
+        canary = Canary(REPOSITORY, values, env=env, tick=0.05, unreadable=unreadable,
+                        stop_seconds=WAIT_SECONDS)
         canary.disk_floor = 0
+        canary.clock = Clock(pace, values['seconds'])
         self.canaries.append(canary)
         return canary
 
     def ending_seat(self, pulls=MERGED, **extra):
         """A canary whose seat ends, successfully, once the file `seat.done` exists, over a
         GitHub where a pull request was merged."""
-        return self.canary({'FAKE_OPENCODE_RUN': 'true', 'FAKE_OPENCODE_SAY': 'done',
+        return self.canary({'FAKE_OPENCODE_RUN': self.until(self.path('seat.done')),
+                            'FAKE_OPENCODE_SAY': 'done',
                             'FAKE_OPENCODE_RUN_DONE': self.path('seat.done'),
                             **self.github(pulls), **extra})
+
+    @staticmethod
+    def until(path):
+        """A `FAKE_OPENCODE_RUN` that ends when there is a file `path`. The seat waits here, since
+        the stand-in waits only 30 seconds for `FAKE_OPENCODE_RUN_DONE`."""
+        return (f'i=0; while [ ! -e {shlex.quote(path)} ] && [ "$i" -lt 6000 ]; '
+                'do sleep 0.1; i=$((i + 1)); done')
 
     def done(self):
         with open(self.path('seat.done'), 'w', encoding='utf-8'):
@@ -1297,12 +1327,12 @@ else:
         each. `lane`, `junior` and `senior` are the environment of those sessions over one that
         ends well, with its row in the store; `lane` may give one for each name."""
         worktree = self.path('worktree')
-        subprocess.run(['git', 'init', '-q', worktree], check=True, timeout=30)
+        subprocess.run(['git', 'init', '-q', worktree], check=True, timeout=WAIT_SECONDS)
         subprocess.run(['git', '-C', worktree, '-c', 'user.name=t', '-c',
                         'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m',
-                        'one'], check=True, timeout=30)
+                        'one'], check=True, timeout=WAIT_SECONDS)
         row = self.write('row.py', f'''import os, sqlite3
-with sqlite3.connect({self.store!r}) as store:
+with sqlite3.connect({self.store!r}, timeout={WAIT_SECONDS}) as store:
     store.execute('insert or ignore into session_v2 values (?, null, 1, 2, 3, 4, 5, 0.01)',
                   (os.environ['FAKE_OPENCODE_SESSION'],))
 ''')
@@ -1321,7 +1351,7 @@ with sqlite3.connect({self.store!r}) as store:
                        f'"{brief}" --agent senior-engineer --parent "$AGENT" --detach '
                        f'--issue o/r#2)',
                        f'"{LAUNCHER}" wait "$(echo "$OUT" | awk \'$1 == "session" '
-                       f'{{ print $2 }}\')" --timeout 30 > /dev/null']
+                       f'{{ print $2 }}\')" --timeout {WAIT_SECONDS} > /dev/null']
         seat = self.write('seat.sh', '\n'.join(script) + '\n')
         canary = self.canary(dict(self.github(), FAKE_OPENCODE_RUN_DONE=row), **limits)
         steps = [{'FAKE_OPENCODE_RUN': f'sh "{seat}"'}]
@@ -1423,7 +1453,7 @@ sed "s|\\$OWNER|$OWNER|" "{self.path('body.in')}" > "{self.path('body')}"
                      '--parent', 'none'],
             {'FAKE_CLAUDE_OUT': result, 'FAKE_CLAUDE_WAIT': wait or ''})
         if not wait:
-            process.wait(timeout=30)
+            process.wait(timeout=WAIT_SECONDS)
         wait_for(lambda: set(canary.sessions()) - before or process.poll() is not None)
         session = next(iter(set(canary.sessions()) - before), None)
         if session is None:
@@ -1460,7 +1490,7 @@ sed "s|\\$OWNER|$OWNER|" "{self.path('body.in')}" > "{self.path('body')}"
                 os._exit(code)
         return pid
 
-    def reap(self, pid, seconds=30):
+    def reap(self, pid, seconds=WAIT_SECONDS):
         """The exit code of a forked child, or None after killing it for running too long."""
         status = []
 
@@ -1484,7 +1514,7 @@ sed "s|\\$OWNER|$OWNER|" "{self.path('body.in')}" > "{self.path('body')}"
             if process.poll() is None:
                 process.terminate()
                 with contextlib.suppress(subprocess.TimeoutExpired):
-                    process.wait(timeout=20)
+                    process.wait(timeout=WAIT_SECONDS)
         canaries = [canary for canary in self.canaries if canary.folder is not None]
         seats = []
         for canary in canaries:
@@ -1500,7 +1530,7 @@ sed "s|\\$OWNER|$OWNER|" "{self.path('body.in')}" > "{self.path('body')}"
                     signaled.add(pid)
                     with contextlib.suppress(ProcessLookupError, PermissionError):
                         os.kill(pid, signal.SIGTERM)
-            wait_for(lambda: not any(process_start(pid) == start for pid, start in found), 10)
+            wait_for(lambda: not any(process_start(pid) == start for pid, start in found))
 
         # the seats first, since each stops its own lanes
         end(seats)
@@ -1586,7 +1616,7 @@ def check_sessions(rig, expect):
                 f'touch "{rig.path("seat.done")}"\n')
     canary = rig.canary({'FAKE_OPENCODE_RUN': f'sh "{seat_script}"',
                          'FAKE_OPENCODE_RUN_DONE': rig.path('seat.done')},
-                        sessions=1, seconds=8)
+                        sessions=1, pace=300)
     found = {}
 
     def then(seat):
@@ -1626,7 +1656,7 @@ def check_sessions(rig, expect):
 
 def check_tokens(rig, expect):
     """Cases 5 and 6."""
-    canary = rig.canary(flash_tokens=100, seconds=8)
+    canary = rig.canary(flash_tokens=100, pace=300)
 
     def then(seat):
         rig.row(seat)
@@ -1651,13 +1681,13 @@ def check_tokens(rig, expect):
         os.remove(rig.pid_file)
         return then
 
-    canary = rig.canary(flash_dollars=1.0, seconds=8)
+    canary = rig.canary(flash_dollars=1.0, pace=300)
     rig.after_start(canary, priced(5.0))
     code, out, _err = quiet(canary.run)
     expect(5, 'the cost of a subagent passes the limit', (code, first(out)),
            (1, 'canary failed: flash dollars 5.02 over 1.00'))
 
-    canary = rig.canary(unreadable=0.5, seconds=8)
+    canary = rig.canary(unreadable=150, pace=300)
     rig.after_start(canary, priced(0))
     code, out, _err = quiet(canary.run)
     expect(5, 'tokens with a cost of 0',
@@ -1695,7 +1725,7 @@ def check_logs(rig, expect):
 
 def check_opus(rig, expect):
     check_logs(rig, expect)
-    canary = rig.canary(opus_tokens=100, seconds=8)
+    canary = rig.canary(opus_tokens=100, pace=300)
 
     def then(seat):
         rig.row(seat)
@@ -1708,7 +1738,7 @@ def check_opus(rig, expect):
            (1, 'canary failed: opus tokens 400 over 100'))
     expect(6, 'the seat is gone', canary.held(), [])
 
-    canary = rig.canary(opus_sessions=1, seconds=8)
+    canary = rig.canary(opus_sessions=1, pace=300)
 
     def two(seat):
         rig.row(seat)
@@ -1723,7 +1753,8 @@ def check_opus(rig, expect):
 
 def check_time(rig, expect):
     """Cases 7 and 8."""
-    canary = rig.canary(seconds=4)
+    expect(7, 'a canary takes the real clock', Canary(env=rig.env).clock is time, True)
+    canary = rig.canary(pace=300)
     found = {}
     brief = rig.path('second.md')
     with open(brief, 'w', encoding='utf-8') as f:
@@ -1737,7 +1768,7 @@ def check_time(rig, expect):
         before = set(canary.sessions())
         rig.launch(canary, ['start', rig.tmp, brief, '--agent', 'senior-engineer', '--parent',
                             'none', '--detach', '--pull-request', 'o/r#1'],
-                   {'FAKE_OPENCODE_PID_FILE': rig.path('second.pid')}).wait(timeout=60)
+                   {'FAKE_OPENCODE_PID_FILE': rig.path('second.pid')}).wait(timeout=WAIT_SECONDS)
         second = next(iter(set(canary.sessions()) - before))
         rig.row(second)
         rig.child_pid(rig.path('second.pid'))
@@ -1746,8 +1777,7 @@ def check_time(rig, expect):
     rig.after_start(canary, then)
     code, out, _err = quiet(canary.run)
     lines = out.split('\n')
-    expect(7, 'the time limit', (code, lines[0].startswith('canary failed: time '),
-                                 lines[0].endswith(' over 4')), (1, True, True))
+    expect(7, 'the time limit', (code, lines[0]), (1, 'canary failed: time 600 over 600'))
     process, review = found['running']
     expect(7, 'one review counted, one not',
            ('opus tokens 40 of 1000000, 1 reviews counted, 1 without a count' in lines,
@@ -1765,16 +1795,19 @@ def check_reused(rig, expect):
     os.makedirs(canary_folder(rig.env))
     made = rig.canary()
     made.prepare()
-    out = subprocess.run(['sh', '-c', 'sleep 60 > /dev/null 2>&1 & echo $!'],
-                         capture_output=True, text=True, timeout=30).stdout
+    out = subprocess.run(['sh', '-c', 'sleep 600 > /dev/null 2>&1 & echo $!'],
+                         capture_output=True, text=True, timeout=WAIT_SECONDS).stdout
     pid = int(out)
     start = process_start(pid)
     rig.recorded.append((pid, start))
     for recorded, word in (('0', 'gone'), (start, 'stopped')):
         made.launched = [{'session': 'ses_x', 'pid': pid, 'start': recorded}]
         made.save()
-        lines, _still, _error = Canary(env=rig.env, stop_seconds=5).attach(made.folder).stop()
-        alive = wait_for(lambda: process_start(pid) != start, 0.5)
+        lines, _still, _error = Canary(
+            env=rig.env, stop_seconds=WAIT_SECONDS).attach(made.folder).stop()
+        # the short wait is for what must not happen
+        alive = wait_for(lambda: process_start(pid) != start,
+                         WAIT_SECONDS if word == 'stopped' else 0.5)
         expect(9, f'an entry whose process is {word}', (lines, not alive),
                ([f'{word} ses_x'], word == 'gone'))
 
@@ -1784,7 +1817,7 @@ def check_isolation(rig, expect):
     _junior, module = modules()
     module.require_open(module.default_state_path(rig.env))
     before = folder_files(rig.env)
-    canary = rig.canary(seconds=2)
+    canary = rig.canary(pace=300)
     rig.long_seat(canary)
     quiet(canary.run)
     brief = rig.path('after.md')
@@ -1792,7 +1825,7 @@ def check_isolation(rig, expect):
         f.write('after the stop')
     refused = subprocess.run(
         [LAUNCHER, 'start', rig.tmp, brief, '--parent', 'none', '--timeout', '3'], env=canary.env,
-        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=WAIT_SECONDS)
     expect(10, 'a start after the stop', (refused.returncode, 'paused' in refused.stderr),
            (2, True))
     expect(10, "the host's folders are untouched", folder_files(rig.env), before)
@@ -1803,7 +1836,7 @@ def check_isolation(rig, expect):
 
 def check_unreadable(rig, expect):
     """Case 11."""
-    canary = rig.canary(unreadable=0.5, seconds=8)
+    canary = rig.canary(unreadable=150, pace=300)
     rig.after_start(canary, lambda seat: rig.child_pid())
     code, out, _err = quiet(canary.run)
     expect(11, 'a count that stays unreadable', (code, first(out)),
@@ -1827,7 +1860,7 @@ def check_unreadable(rig, expect):
     expect(11, 'a count that recovers in time', (code, first(out)), (0, 'canary ended'))
 
     os.remove(rig.path('seat.done'))
-    canary = rig.canary(unreadable=0.5, seconds=8)
+    canary = rig.canary(unreadable=150, pace=300)
 
     def then(seat):
         rig.row(seat)
@@ -1883,7 +1916,8 @@ def check_ends(rig, expect):
         expect(13, 'the report is written', f.read(), out)
 
     os.remove(rig.path('seat.done'))
-    canary = rig.canary({'FAKE_OPENCODE_RUN': 'true', 'FAKE_OPENCODE_ZOMBIE': '0.1',
+    canary = rig.canary({'FAKE_OPENCODE_RUN': rig.until(rig.path('seat.done')),
+                         'FAKE_OPENCODE_ZOMBIE': '0.1',
                          'FAKE_OPENCODE_RUN_DONE': rig.path('seat.done')})
     rig.after_start(canary, then)
     code, out, _err = quiet(canary.run)
@@ -2023,7 +2057,7 @@ def check_no_session(rig, expect):
 
 def check_damaged(rig, expect):
     """Case 20."""
-    canary = rig.canary(seconds=2)
+    canary = rig.canary(pace=300)
     found = []
 
     def then(seat):
@@ -2062,7 +2096,7 @@ def check_terminal(rig, expect):
             seat_lock.extend(canary.sessions())
             return bool(seat_lock)
 
-        deadline = time.monotonic() + 20
+        deadline = time.monotonic() + WAIT_SECONDS
         while not seat_locked() and time.monotonic() < deadline:
             time.sleep(0.001)
         with contextlib.suppress(ProcessLookupError):
@@ -2087,7 +2121,7 @@ def check_second_run(rig, expect):
     os.kill(child, signal.SIGKILL)
     rig.reap(child)
     folders = sorted(os.listdir(canary_folder(rig.env)))
-    code, _out, err = quiet(rig.canary(seconds=3).run)
+    code, _out, err = quiet(rig.canary().run)
     expect(22, 'a second run beside the first seat',
            (code, err, sorted(os.listdir(canary_folder(rig.env)))),
            (2, f'canary: an earlier canary left {session} running; use script/canary stop\n',
@@ -2110,7 +2144,7 @@ def check_second_run(rig, expect):
               encoding='utf-8'):
         pass
     folders = sorted(os.listdir(canary_folder(rig.env)))
-    code, _out, err = quiet(rig.canary(seconds=3).run)
+    code, _out, err = quiet(rig.canary().run)
     expect(22, 'sessions that cannot be listed',
            (code, err, sorted(os.listdir(canary_folder(rig.env)))),
            (2, f'canary: cannot read the sessions of {broken}\n', folders))
@@ -2126,7 +2160,8 @@ def check_commit(rig, expect):
     def git(*args):
         return subprocess.run(
             ['git', '-C', checkout, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
-             *args], check=True, capture_output=True, text=True, timeout=30).stdout.strip()
+             *args], check=True, capture_output=True, text=True,
+            timeout=WAIT_SECONDS).stdout.strip()
 
     def write(path, text):
         with open(path, 'w', encoding='utf-8') as f:
@@ -2505,7 +2540,10 @@ def check_record(rig, expect):
 
 def selftest():
     """Every case over the stand-ins, in scratch folders: no model and no network."""
+    global START_SECONDS, GH_SECONDS
     saved = dict(os.environ)
+    saved_seconds = START_SECONDS, GH_SECONDS
+    START_SECONDS = GH_SECONDS = WAIT_SECONDS
     failures = []
     cases = set()
 
@@ -2554,6 +2592,7 @@ def selftest():
             expect(15, 'gh was called on o/r alone', [line for line in made.splitlines()
                 if not re.match(r'pr (list|view|edit) (.* )?(-R|--repo) o/r( |$)', line)], [])
     finally:
+        START_SECONDS, GH_SECONDS = saved_seconds
         os.environ.clear()
         os.environ.update(saved)
     if failures:

@@ -59,7 +59,8 @@ A role App is `nife-smelter[bot]` or `partsfoundry-smelter[bot]`, trusted under 
 other trusted bots are not role Apps. The host account is `governance.decision_maker` when it is a
 GitHub login and not an `org/team` slug. The issue names its filer's agent ID only on a line of the
 exact form `Agent ID: <lowercase UUIDv7>` (`script/agent_id`'s form), in its body or in a comment by
-a trusted author. A UUID not on such a line (an owner string, a cited ID) does not count. An
+a trusted author. A UUID not on such a line (an owner string, a cited ID) does not count. A comment
+with the output of a reproduction is left out by `trust.outside_report`. An
 incomplete fleet-agent issue with a trusted `Triage: missing` comment is not waiting on its author:
 `missing` lists it for the owner to fill, and `stale` reports it as waiting on its owner.
 
@@ -678,8 +679,10 @@ def is_fleet_agent(issue, trusted, settings):
     texts = [issue.get('body') or '']
     for comment in issue.get('comments', []):
         login = author_login(comment.get('author'))
-        if trust.author_trusted(login, trusted):
-            texts.append(comment.get('body') or '')
+        body = comment.get('body')
+        if (trust.author_trusted(login, trusted)
+                and not trust.outside_report(login, body, trusted.bots)):
+            texts.append(body or '')
     return any(AGENT_ID_LINE.search(text) for text in texts)
 
 
@@ -1744,6 +1747,21 @@ def selftest():
                  author={'login': 'calef'},
                  comments=[comment(f'Agent ID: {fleet_id}', login='member', bot=True)]),
                  fleet_trust, settings), False),
+        ]
+
+        def posted(body):
+            return agent_issue(author={'login': 'calef'},
+                               comments=[comment(body, login='github-actions', bot=True)])
+
+        report = trust.HOSTILE_REPORT
+        cases += [
+            ('triage comment: the output of a reproduction is not one',
+             has_triage_comment(posted(report), fleet_trust), False),
+            ('fleet agent: the output of a reproduction names no agent ID',
+             is_fleet_agent(posted(report), fleet_trust, settings), False),
+            ('fleet agent: the same text without the marker does',
+             is_fleet_agent(posted(report.replace(trust.REPORT_OPENS, '')), fleet_trust,
+                            settings), True),
         ]
 
         triage_comment = comment('Triage: missing Acceptance, Priority.')
