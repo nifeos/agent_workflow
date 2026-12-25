@@ -33,6 +33,8 @@
 #   kill-foreign  `kill` with a target other than its own `$!`, a PID file read with `cat` or
 #                 `<`, a variable the same command set from one of those, or a job (`%1`); a
 #                 negative target is a process group, and `-1` is refused; `xargs kill`
+#   repo-owner-settings  from the repository owner's role only: `apply-settings`, `sync-labels`,
+#                 and `gh label` with `create`, `edit` or `clone`
 #
 # How matching works. Unlike refuse-ci-polling, which runs anchored regexes over the whole string,
 # this hook splits the command into simple commands and tokenizes each, so a flag is judged only
@@ -64,6 +66,12 @@
 # group), or a job; anything else is refused. Before `--`, the first dash token (or `-s`/`-n` and
 # its value) is the signal and every later token a target, as bash and procps read them; a
 # redirection is skipped. `kill -l` and `kill` with no operand pass.
+#
+# Role rule. `repo-owner-settings` judges only the role `repo-owner` (agents/repo-owner.md,
+# "Settings"). The hook looks for the role after a command matched, so no other call reads the ledger
+# for it: the event's `agent_type` when it names one, else the `agent_type` of the caller's row in the
+# ledger of "Agent IDs" below, found by handle and harness. A settings program run through one of
+# `RUNNERS` is seen; `--help`, `-h`, `--selftest` and a call with no argument pass.
 #
 # Owner check. After the rules above pass, a `git commit` or `git push` is compared with the
 # `**Owner:**` on the first line of its worktree's open pull request (skills/queue/SKILL.md, "The
@@ -195,6 +203,12 @@
 #   - `read pid < file; kill "$pid"` is refused though it is safe; write `kill "$(cat file)"`;
 #   - `kill $(jobs -p)` is refused though it names only this shell's jobs; use `kill %1`;
 #   - a `kill` under a wrapper the hook does not skip (`timeout`, `nice`, `setsid`) passes;
+#   - the settings rule does not see a command inside quotes, a renamed copy, a runner's option that
+#     takes its value as a separate word (`timeout -s KILL 10 ...`), a program held in a variable, a
+#     wrapper outside `RUNNERS` (`flock`, `ionice`, `python3.12`), `env` or `sudo` with an option, or
+#     a redirection written before the program; it does not judge a raw `gh api` write or
+#     `gh repo edit`; it does not judge a subagent, which has its own role; and it allows when the
+#     ledger cannot be read and the event names no role. The rule stops a mistake and is no sandbox;
 #   - `kill -0 <pid>` on a foreign PID is refused though it sends no signal; use `ps -p <pid>`;
 #   - the harness's own stop for a background task is not a Bash command and is not judged;
 #   - in auto mode, Claude Code can deny an Agent call whose input this hook changed, and a repeated
@@ -309,6 +323,16 @@ RULES = {
         "a PID found by searching or typed in may belong to another agent, and killing it stops "
         "that agent's work",
         KILL_INSTEAD),
+    "repo-owner-settings": (
+        "the repository owner's role never runs `apply-settings` or `sync-labels` itself, and never "
+        "creates, edits or clones a label with `gh label`",
+        "a whole apply rewrites every label, ruleset and topic, and a release up to v36 sets old "
+        "label colors; a color typed by hand is how labels drifted",
+        "read with `check-settings`; repair labels with "
+        "`agents/repo-owner/scripts/label_repair.py`; make one missing label with "
+        "`palette.py create`; for any other drift open a `Settings request:` issue, which the "
+        "session that runs the orchestrator applies (`skills/queue/SKILL.md`, \"Settings "
+        "requests\"). The rule is in `agents/repo-owner.md`, \"Settings\""),
 }
 
 HARNESS = "claude-code"
@@ -744,6 +768,62 @@ def kill_refusal(command):
         if rule_id:
             return rule_id
     return None
+
+
+RUNNERS = {"python", "python3", "sh", "bash", "dash", "timeout", "nice", "stdbuf", "setsid", "uv",
+           "xargs"}
+_SETTINGS_PROGRAMS = ("apply-settings", "sync-labels")
+_HARMLESS = ("--help", "-h", "--selftest")
+_RUNNER_OPERAND = re.compile(r"\d+(\.\d+)?[smhd]?")
+
+
+def _without_redirects(tokens):
+    """`tokens` with each redirection, and the word it takes when that stands apart, left out."""
+    kept, i = [], 0
+    while i < len(tokens):
+        redirect = _REDIRECT.fullmatch(tokens[i])
+        if redirect:
+            i += 1 if redirect.group(1) else 2
+            continue
+        kept.append(tokens[i])
+        i += 1
+    return kept
+
+
+def runs_settings_command(command):
+    """True when a simple command of `command` applies settings or writes a label by hand:
+    `apply-settings` or `sync-labels`, also through one of `RUNNERS`, unless it only asks for help
+    or runs its self-test, or `gh label` with `create`, `edit` or `clone`."""
+    for tokens in simple_commands(command):
+        program, rest = program_of(tokens)
+        rest, from_input = _without_redirects(rest), False
+        while program in RUNNERS:
+            from_input = from_input or program == "xargs"
+            i = 0
+            while i < len(rest) and (rest[i].startswith("-") or rest[i] == "run"
+                                     or _RUNNER_OPERAND.fullmatch(rest[i])):
+                i += 1
+            if i >= len(rest):
+                program, rest = None, []
+            else:
+                program, rest = os.path.basename(rest[i]), rest[i + 1:]
+        if program in _SETTINGS_PROGRAMS:
+            if len(rest) == 1 and rest[0] in _HARMLESS:
+                continue
+            if rest or from_input:
+                return True
+        elif program == "gh" and "--help" not in rest and "-h" not in rest:
+            words, i = [], 0
+            while i < len(rest):
+                if rest[i] in ("-R", "--repo"):
+                    i += 2
+                    continue
+                if not rest[i].startswith("-"):
+                    words.append(rest[i])
+                i += 1
+            if words[:1] == ["label"] and words[1:2] in (["create"], ["edit"], ["clone"]):
+                return True
+    return False
 
 
 _GH_SUBS = {("pr", "create"), ("pr", "edit"), ("pr", "comment"), ("pr", "review"),
@@ -1302,6 +1382,36 @@ def ledger_view(event, load=load_agent_id, env=os.environ):
     return known, record["agent"], above
 
 
+def caller_role(event, load=load_agent_id, env=os.environ):
+    """The caller's role: the event's `agent_type` when it names one, else the `agent_type` of the
+    caller's ledger row, found as `ledger_view` finds it. None when neither gives one; an unreadable
+    ledger gives None and one line on stderr."""
+    named = _text(event.get("agent_type"))
+    if named is not None:
+        return named
+    harness, handle, _ = identity(event)
+    try:
+        ids = load()
+        if ids is None:
+            return None
+        records = ids.agents(ids.read_rows(ids.default_ledger(env)))
+    except Exception as error:
+        print(f"refuse-rule-breaks [agent-id]: {type(error).__name__}: {error}", file=sys.stderr)
+        return None
+    record = ids.by_handle(records, handle)
+    if record is None or record["harness"] != harness:
+        return None
+    return _text(record.get("agent_type"))
+
+
+def repo_owner_settings_refusal(command, event, read_role=caller_role):
+    """The refusal message when the repository owner's role runs a settings command, else None. The
+    role is asked for only after the command matched."""
+    if runs_settings_command(command) and read_role(event) == "repo-owner":
+        return message("repo-owner-settings")
+    return None
+
+
 def session_known(ids, ledger, event):
     """Whether the ledger has a root row for the event's session, which SessionStart writes."""
     session = _text(event.get("session_id"))
@@ -1802,6 +1912,80 @@ def owner_uuid_selftest():
     return run, failures
 
 
+# (command, whether the repository owner's role is refused)
+REPO_OWNER_SETTINGS_CASES = [
+    ("script/apply-settings o/r", True),
+    ("script/apply-settings o/r --dry-run", True),
+    ("cd /c && ./script/apply-settings o/r --labels-only", True),
+    ("python3 -I /c/script/apply-settings o/r", True),
+    ("timeout 300 bash /c/script/apply-settings o/r", True),
+    ("timeout 5m script/sync-labels o/r", True),
+    ("uv run script/apply-settings o/r", True),
+    ("echo o/r | xargs script/apply-settings", True),
+    ("xargs -n1 script/apply-settings < l", True),
+    ("script/apply-settings o/r > /l 2>&1", True),
+    ("for r in a b; do script/apply-settings $r; done", True),
+    ("gh label create x -R o/r", True),
+    ("gh -R o/r label create x", True),
+    ("gh label --repo o/r edit x", True),
+    ("gh label clone o/s", True),
+    ("script/check-settings o/r", False),
+    ("gh label list -R o/r", False),
+    ("gh label view x", False),
+    ("gh label delete x --yes", False),
+    ("grep apply-settings README.md", False),
+    ("timeout 10 grep apply-settings f", False),
+    ("script/apply-settings --help", False),
+    ("script/apply-settings --selftest 2>&1", False),
+    ("script/apply-settings", False),
+    ("gh label create --help", False),
+    ("cat <<'E' > f\nscript/apply-settings o/r\nE\n", False),
+    ("gh issue comment 1 -b 'run script/apply-settings o/r'", False),
+    ('agents/repo-owner/scripts/label_repair.py o/r --owner "x@h/u" --dry-run', False),
+    ("agents/repo-owner/scripts/palette.py create o/r blocked", False),
+]
+
+
+def repo_owner_settings_selftest():
+    """(cases run, failures) for the repository owner's settings rule, with a ledger in a temporary
+    directory."""
+    run = failures = 0
+
+    def check(label, got, want):
+        nonlocal run, failures
+        run += 1
+        if got != want:
+            print(f"repo-owner-settings {label}: expected {want!r}, got {got!r}", file=sys.stderr)
+            failures += 1
+
+    for command, refused in REPO_OWNER_SETTINGS_CASES:
+        for role in ("repo-owner", "junior-engineer", "senior-engineer", None):
+            msg = repo_owner_settings_refusal(command, {}, lambda event: role)
+            check(f"{command!r} as {role}", msg is not None, refused and role == "repo-owner")
+
+    asked = []
+    repo_owner_settings_refusal("script/check-settings o/r", {}, asked.append)
+    check("an allowed command never asks for the role", asked, [])
+
+    ids = load_agent_id()
+    if ids is None:
+        print("repo-owner-settings: script/agent_id did not load", file=sys.stderr)
+        return run + 1, failures + 1
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {ids.LEDGER_ENV: os.path.join(tmp, "agents.jsonl")}
+        ids.mint(env[ids.LEDGER_ENV], None, "opencode", handle="ses_o", agent_type="repo-owner")
+        mine = {"session_id": "ses_o", "harness": "opencode"}
+        check("the role from the ledger", caller_role(mine, env=env), "repo-owner")
+        check("an event that names a role wins",
+              caller_role(dict(mine, agent_type="lane"), env=env), "lane")
+        check("the same handle under the other harness",
+              caller_role({"agent_id": "ses_o"}, env=env), None)
+        check("an unknown handle",
+              caller_role(dict(mine, session_id="ses_x"), env=env), None)
+        check("no agent_id module", caller_role(mine, load=lambda: None, env=env), None)
+    return run, failures
+
+
 # A case that takes longer is a failure: the hook judges every Bash command, so a slow
 # pattern is a stall on every call.
 def agent_id_selftest():
@@ -2221,8 +2405,10 @@ def selftest():
     uuid_run, uuid_failures = owner_uuid_selftest()
     ids_run, ids_failures = agent_id_selftest()
     heredoc_run, heredoc_failures = heredoc_selftest()
-    total = len(CASES) + owner_run + uuid_run + ids_run + heredoc_run
+    settings_run, settings_failures = repo_owner_settings_selftest()
+    total = len(CASES) + owner_run + uuid_run + ids_run + heredoc_run + settings_run
     failures += owner_failures + uuid_failures + ids_failures + heredoc_failures
+    failures += settings_failures
     if failures:
         print(f"refuse-rule-breaks --selftest: {failures} of {total} cases failed",
               file=sys.stderr)
@@ -2256,6 +2442,10 @@ def main():
     hit = refusal(command, cwd)
     if hit:
         print(hit[1], file=sys.stderr)
+        sys.exit(2)
+    msg = repo_owner_settings_refusal(command, event)
+    if msg:
+        print(msg, file=sys.stderr)
         sys.exit(2)
     host = local_host()
     answer = lane_owner_answer(command, host, event)
