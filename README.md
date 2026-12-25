@@ -93,6 +93,8 @@ is left behind. `script/rehearsal --list` prints its scenarios:
 - `provider-refuses`: a seat whose provider refuses its first call ends as failed, a pass then
   starts nothing on that provider for 30 minutes, and then one start. It fails when a refusal is not
   read as one, or when a pass starts work on a provider that refused in the last 30 minutes.
+- `local-fault`: three seats end with an error that is not the provider's, such as of opencode's
+  database, and a pass still starts work. It fails when such an error counts as a refusal.
 - `host-restarts`: a seat and its lane are killed, as a restart of the host ends them, while the
   start of a second seat is queued. Both runs stay listed as dead, and the next `drain` takes their
   slots back and starts the queued seat; nothing resumes an interrupted run
@@ -125,8 +127,8 @@ file.
 
 What it cannot show: whether a model follows its definition, or which issues it judges to belong
 together. No junior runs, so the hand-off is not rehearsed. Of `script/orchestrator pass` only the
-dry run is run, in `provider-refuses` and `slots-kept`, since a real pass refuses to run inside a
-session the launcher started and a scenario must pass there; `reviewer-refused` runs
+dry run is run, in `provider-refuses`, `local-fault` and `slots-kept`, since a real pass refuses
+to run inside a session the launcher started and a scenario must pass there; `reviewer-refused` runs
 `script/review_wait next` and `script/opencode_junior drain` in place of a pass. Its returning
 senior is a child process of the shepherd's script, since the stand-in for opencode has no
 `subagent` tool. `inbox.py`, `read.py`, `ruling.py`, `holds.py` and `deps.py migrate` are not run;

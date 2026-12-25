@@ -29,7 +29,9 @@ refuses another owner while it is live, the lane, which a killed launcher cannot
 (`script/opencode_junior`, BUGS), still merges, and the next seat takes the lease over once it is
 stale and finishes the work; `provider-refuses`, in which a seat whose provider refuses its first
 call ends as failed, a pass then starts nothing on that provider for 30 minutes, and then one start
-(nifeos/agent_workflow#429 extends that one with one report and a probe); and `host-restarts`, in
+(nifeos/agent_workflow#429 extends that one with one report and a probe); `local-fault`, in which
+three seats end with an error that is not the provider's and a pass still starts work on it, and
+fails when that error counts as a refusal; and `host-restarts`, in
 which a seat and its lane are killed while the start of a second seat is queued: both runs stay
 listed as dead, and the next `drain` takes their slots back and starts the queued seat.
 `host-restarts` fails when an interrupted run is counted as going, is not listed or keeps its slot,
@@ -58,8 +60,8 @@ BUGS.
   them.
 - The refill comes from the next seat. A seat that has filled the pool does not launch again when
   one of its own lanes ends, since "The top-up" waits for the lanes after the last launch.
-- Of `script/orchestrator pass` only the dry run is run, in `provider-refuses` and `slots-kept`: a
-  real pass is refused inside a session the launcher started, and a scenario must pass there.
+- Of `script/orchestrator pass` only the dry run is run, in `provider-refuses`, `local-fault` and
+  `slots-kept`: a real pass is refused inside a session the launcher started, and a scenario must pass there.
   `reviewer-refused` runs `script/review_wait next` and `script/opencode_junior drain` in place of
   a pass.
 - A refusal on which opencode waits without an error, which a pass reads from `exit timeout`, is
@@ -1480,8 +1482,9 @@ def provider_refuses(scenario, tmp, out, env):
 
     would, parts = dry_pass(scenario, out, env, 'step-3-pass')
     scenario.expect('step 3: a pass starts nothing on a provider that refused',
-                    (would, started(parts), 'credit refused' in parts, parts[-1]),
-                    ([], 'pass: started 0', True, 'credit-refused'))
+                    (would, started(parts), 'credit refused' in parts, parts[-1],
+                     f'refused by {session} (provider.quota: the budget is used up)' in parts),
+                    ([], 'pass: started 0', True, 'credit-refused', True))
 
     # from skills/queue/SKILL.md: lease.py status <owner>/<repo>
     lease = run([LEASE, 'status', repo], env)
@@ -1503,8 +1506,9 @@ def provider_refuses(scenario, tmp, out, env):
 
     would, parts = dry_pass(scenario, out, env, 'step-5-pass')
     scenario.expect('step 5: after 30 minutes a pass would make one start',
-                    (would, started(parts), 'credit unproven' in parts),
-                    (['would sweep'], 'pass: started 1', True))
+                    (would, started(parts), 'credit unproven' in parts,
+                     f'refused by {session} (provider.quota: the budget is used up)' in parts),
+                    (['would sweep'], 'pass: started 1', True, True))
 
     state = load_json(env['REHEARSAL_GITHUB'])
     scenario.expect('step 6: refused is empty', state['refused'], [])
@@ -1512,6 +1516,36 @@ def provider_refuses(scenario, tmp, out, env):
                     {one['number']: one['state'] for one in example_items(state)
                      if one['number'] in (2, 3)},
                     {2: 'OPEN', 3: 'OPEN'})
+
+
+def local_fault(scenario, tmp, out, env):
+    repo = 'nifeos/example'
+    for number in (1, 2, 3):
+        seat = f'example-{number}'
+        session = start_seat(
+            scenario, tmp, out, env, seat, repo,
+            extra={'FAKE_OPENCODE_ERROR': 'unknown Failed to execute statement'})
+        if session is None:
+            return
+        # from skills/queue/SKILL.md: script/opencode_junior wait <session>
+        waited = run([junior_of(env), 'wait', session, '--timeout', str(scenario.limit())], env)
+        scenario.write(os.path.join(out, seat), 'seat-wait', waited.stdout + waited.stderr)
+        if waited.returncode == 2:
+            scenario.give_up(f'the seat {seat} to end')
+        scenario.expect(f'step 1: the summary of {seat} holds the local error',
+                        'error unknown: Failed to execute statement'
+                        in waited.stdout.splitlines(), True)
+        wait_released(scenario, out, env, [repo])
+
+    would, parts = dry_pass(scenario, out, env, 'step-2-pass')
+    scenario.expect('step 2: a pass still starts work',
+                    (would, parts[0].endswith('pass: started 1'), 'credit unproven' in parts,
+                     parts[-1], 'credit-refused' in parts,
+                     [part for part in parts if part.startswith('refused by')]),
+                    (['would sweep'], True, True, 'credit-unproven', False, []))
+
+    state = load_json(env['REHEARSAL_GITHUB'])
+    scenario.expect('step 3: refused is empty', state['refused'], [])
 
 
 def slots_kept(scenario, tmp, out, env):
@@ -1725,6 +1759,7 @@ SCENARIOS = {
     'reviewer-refused': (reviewer_refused, POLICY.format(slots=2), followed_state),
     'dead-owner': (dead_owner, POLICY.format(slots=2), one_example_state),
     'provider-refuses': (provider_refuses, POLICY.format(slots=3), one_example_state),
+    'local-fault': (local_fault, POLICY.format(slots=3), one_example_state),
     'host-restarts': (host_restarts, POLICY.format(slots=2), followed_state),
 }
 
