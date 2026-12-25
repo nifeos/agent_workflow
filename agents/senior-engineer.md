@@ -235,7 +235,9 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    checks that each applied text matches the review's text verbatim. A mismatch is a Blocking
    finding, and the lane goes to an ask, as the otherwise case in step 5 says, instead of to a
    junior fix. A final review is clean when every finding is answered on the pull request and no
-   Blocking finding is left open.
+   Blocking finding is left open. When a final review has only nits, make no commit for them: fix
+   one that is in the pull request body, and give each of the others one line on the cleanup issue
+   or in the answer. When another finding needs a commit, the nits may go in it.
 9. **Finish.** Confirm the remote head is the commit you reviewed (`git ls-remote` against
    `git rev-parse HEAD`). Reply on each review thread and resolve every thread whose finding is
    answered, as "Review threads" says. Then mark the pull request ready and arm it, as "Ready and

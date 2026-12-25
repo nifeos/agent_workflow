@@ -502,7 +502,8 @@ Apply these in nifeos and partsfoundry repositories; elsewhere apply only the re
 - **Should fix**: a real weakness that does not make the result wrong (a missing test for a stated
   behavior, a doc that misleads, a name that breaks the rules). The senior engineer fixes it, or
   answers it with a reason, before the merge.
-- **Nit**: wording, style. Keep these few.
+- **Nit**: wording, style. Keep these few. A missing test for a stated behavior, or a document that
+  would lead a reader to do the wrong thing, is Should fix and never a Nit.
 - **Question**: something you could not settle; say what would settle it.
 - Mark a defect that exists on the base too as **pre-existing**.
 - A pre-existing defect in code that has already merged is an escaped defect
