@@ -165,6 +165,11 @@
     "owner": "repo-owner",
     "description": "Report every crate whose crate-workflows pin is behind the newest tag."
   },
+  "pull_request_body": {
+    "script": "script/pull_request_body",
+    "owner": "senior-engineer",
+    "description": "Read and write a pull request's body, and refuse a write that would undo a change made since the read."
+  },
   "rehearsal": {
     "script": "script/rehearsal",
     "owner": "senior-engineer",

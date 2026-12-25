@@ -40,8 +40,10 @@ At the start of any writing work, read:
 
 ## Filing an issue
 
-First decide whether the finding needs an issue. Each issue costs a triage, a lane, a review and a
-merge, so take the first of these that fits:
+First decide whether the finding needs an issue. A mechanical change in the same repository that the
+open pull request itself needs goes into that pull request, unless it would make the lane a security
+lane (`agents/senior-engineer.md`, "Work", step 5, "A small blocker in the same repository"). Each
+issue costs a triage, a lane, a review and a merge, so take the first of these that fits:
 
 1. **Its own issue**, when the finding gives a wrong result, is a security matter, blocks other
    work, or was asked for by a person. In some repositories a finding must also show the harm ("The

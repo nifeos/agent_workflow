@@ -197,7 +197,10 @@ head. Everything you say holds for that head.
    when the answer does not hold or the fix is absent.
    When the body opens with a `## Specification`, review the change against it too: each item
    done as it says, nothing done that it does not name, each commit message saying what it
-   dictates, and each design file it names updated. When a `Plan send-back <n>:` comment with `n`
+   dictates, and each design file it names updated. A change that the specification names is not out
+   of scope because it was added to clear a review finding (`agents/senior-engineer.md`, step 5,
+   "A small blocker in the same repository"), unless it needs a design of its own or makes the lane
+   a security lane. When a `Plan send-back <n>:` comment with `n`
    of 3 or more is followed by a `WAITING junior` or `WAITING junior-start` line, with no `Ask:`
    comment between them, check that each specification text applied under it is the suggested
    specification text of the matching Blocking finding of that review verbatim; a mismatch is a
