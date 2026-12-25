@@ -465,10 +465,10 @@ rule, with the match as its fixture. When no rule fires any longer and the label
 who put it on last:
 `gh api "repos/nifeos/nife/issues/<N>/events?per_page=100" --paginate --jq '.[] | select(.event == "labeled" and .label.name == "needs-architect") | .actor.login' | tail -1`.
 A label that anyone but `github-actions[bot]` or `nife-smelter[bot]` put on is not the labeler's:
-leave it on, let the verdicts below decide its ask, and when neither `asks` nor `pending` prints the
-pull request, name it in your report. When the script printed `is covered by`, leave the label on
-too, since that answer lasts only while the ruling on the other pull request stands. Otherwise the
-hold has ended: withdraw an ask about it with a comment
+when `asks` prints the pull request, its verdict below decides, the label included; when neither
+`asks` nor `pending` prints it, leave the label on and name it in your report. When the script
+printed `is covered by`, leave the label on too, since that answer lasts only while the ruling on
+the other pull request stands. Otherwise the hold has ended: withdraw an ask about it with a comment
 `Ask withdrawn: <the ask's URL> is about a match that is gone at <head>`, then remove the label
 unless another ask needs it. File no escaped defect for it, since the label was right when it went
 on.
