@@ -6,6 +6,7 @@
     script/review_wait add <owner>/<repo>#<N> plan|final <worktree> --parent <uuid>
     script/review_wait next
     script/review_wait carry <owner>/<repo>#<N>        (started by `next` only)
+    script/review_wait kind <owner>/<repo>#<N>
     script/review_wait --selftest
 
 Name: provisional, minted 2026-12-21 (UTC) by lane/298-start-on-reviewer-exit
@@ -22,6 +23,10 @@ Name: provisional, `author_counts`, minted 2026-12-22 (UTC) by lane/author-check
 (nifeos/agent_workflow#483).
 
 Name: provisional, `own_text`, minted 2026-12-25 (UTC) by lane/242-edited-readers (#242).
+
+Name: provisional, `kind`, `ALWAYS_SHORT`, `FINAL_HEADER`, `SHOULD_FIX`, `AS_IS`, `VERDICT`,
+`BLOCKING`, `NOT_SECURITY`, `final_reviews`, `verdict`, `security_shown` and `review_kind`, minted
+2026-12-25 (UTC) by lane/692-second-review (#692).
 
 # THE CONTRACT
 
@@ -112,6 +117,34 @@ and `REVIEW_TRIES` of them remove it. A failed review rests `REVIEW_REST_MINUTES
 (`script/orchestrator.py`) before `next` starts it again; a direct `run` may start it at once.
 `next` and `carry` refuse inside a launched session.
 
+# THE KIND OF A FINAL REVIEW
+
+`kind <owner>/<repo>#<N>` says whether the next final review is short or full
+(`skills/writing/SKILL.md`, "The stopping rules", rule 2). It only reads, prints one line and exits
+0. A final review counts when its time is set, one of the first three lines of its body opens with
+`# Review of`, and its author is one whose review counts; it may be a comment or a review. The
+first line below that holds is printed:
+
+1. `full: no final review that counts is on it`.
+2. `full: another account edited <url>`, for any final review whose text is not its author's own
+   (`own_text`).
+3. Outside `ALWAYS_SHORT` only:
+   1. `full: <why>` when the pull request is reviewed as a security lane: it has more files,
+      labels or issues than one read shows; its branch or its author is not ours; `security_reason`
+      of `script/senior_model` gives a reason; or its body has no `Security: no` line outside
+      fenced code.
+   2. For each final review, oldest first: `full: <url> has a blocking finding`, then `full: the
+      verdict of <url> is neither "merge after the should-fix items" nor "merge as is"`.
+   3. `full: the verdict of <url> is not "merge after the should-fix items"`, for the last one.
+4. `full: the commit that <url> read is not in the history of the head`, for the last one, when it
+   names no commit or GitHub's comparison of that commit with the head is not `ahead` or
+   `identical`, a failed comparison included.
+5. `short: since <commit> (<url>)`, for the last one.
+
+Any other failed read is exit 1 with a message on stderr and nothing on stdout, and the reviewer
+then reads the whole change. `kind` does not judge what the later commits do: the reviewer does,
+and may make a short review full (`agents/pull-request-reviewer.md`, "Method", step 3).
+
 # BUGS
 
 - `next` runs at a pass or at the orchestrator's check, not when a slot frees.
@@ -164,6 +197,16 @@ START_OPTIONS = ('--agent', '--parent', '--model', '--timeout')
 TIMEOUTS = (60, 7200)
 # The timeout of a review that `add` queues, in seconds.
 ADD_TIMEOUT = 3000
+# The repositories, in lower case, where every later final review is short.
+ALWAYS_SHORT = ('nifeos/agent_workflow', 'partsfoundry/crate-workflows')
+# How a line of a final review's heading opens, and the two verdicts that allow a short one.
+FINAL_HEADER = '# Review of'
+SHOULD_FIX = 'merge after the should-fix items'
+AS_IS = 'merge as is'
+VERDICT = re.compile(r'^\*\*Verdict:\*\*(.*)$', re.MULTILINE)
+BLOCKING = re.compile(r'^#{2,4}[ \t]+(?:[0-9]+\.[ \t]+)?(?:\*\*)?Blocking\b', re.MULTILINE)
+# The line of a body that says it is no security lane; its reason may go on over the next lines.
+NOT_SECURITY = re.compile(r'Security: no(?:\.| \(.*)?\s*')
 # The ownership table's row that holds `add` back, and for how long.
 PARKED_MISSING = 'parked: sweep (review missing)'
 PARKED_HOURS = 24
@@ -171,7 +214,8 @@ USAGE = (
     'usage: script/review_wait run <owner>/<repo>#<N> [--wake <checkout> --parent <uuid>] -- '
     'start <dir> <brief> --agent pull-request-reviewer ...\n'
     '       script/review_wait add <owner>/<repo>#<N> plan|final <worktree> --parent <uuid>\n'
-    '       script/review_wait next')
+    '       script/review_wait next\n'
+    '       script/review_wait kind <owner>/<repo>#<N>')
 DECLINED_LINE = '{model} declined this review; it ran on {fallback}.'
 DECLINED_NOTE = (
     'Launcher note (script/review_wait): {model} declined this review, so it runs once more on '
@@ -321,6 +365,100 @@ def newest_review(data, since):
         if author_counts(item.get('user')) and own_text(item):
             return url or '-'
     return None
+
+
+def final_reviews(data):
+    """The final reviews that count in `data`, what `fetch_pull_request` gives, oldest first, each
+    a mapping of `at`, `url`, `commit` (None for a comment), `body` and `own` (`own_text`)."""
+    found = []
+    for field, stamp in (('comments', 'created_at'), ('reviews', 'submitted_at')):
+        for item in data.get(field) or []:
+            at, body = item.get(stamp), item.get('body') or ''
+            if at and any(line.lstrip().startswith(FINAL_HEADER)
+                          for line in body.split('\n')[:3]) and author_counts(item.get('user')):
+                found.append({'at': at, 'url': item.get('html_url') or '-',
+                              'commit': item.get('commit_id') if field == 'reviews' else None,
+                              'body': body, 'own': own_text(item)})
+    return sorted(found, key=lambda review: review['at'])
+
+
+def verdict(body):
+    """The verdict of `body`, without a full stop at its end; None when it has no verdict line or
+    more than one."""
+    found = VERDICT.findall(body)
+    return found[0].strip().removesuffix('.') if len(found) == 1 else None
+
+
+def security_shown(pr, run):
+    """Why `pr` is reviewed as a security lane, or None."""
+    fallback = load_script('sonnet_fallback.py')
+    node = fallback.read(pr, run)
+    labels, files, issues = fallback._fields(node)
+    lists = [labels, files, issues]
+    lists += [fallback._connection(issue, 'labels', 'name') for issue in issues[1]]
+    if any(total > len(nodes) for total, nodes in lists):
+        return 'it has more files, labels or issues than one read shows'
+    if node['isCrossRepository'] is not False \
+            or not load_stale_lanes().wait_author_trusted(node['author']):
+        return 'its branch or its author is not ours'
+    reason = load_script('senior_model').security_reason(*fallback.class_arguments(node, pr))
+    if reason is not None:
+        return one_line(reason)
+    if not any(NOT_SECURITY.fullmatch(line) for line in fallback.lines(node['body'])):
+        return 'its body has no Security: no line'
+    return None
+
+
+def review_kind(repository, reviews, security, status):
+    """The line of "THE KIND OF A FINAL REVIEW" for `repository`, from what `final_reviews` and
+    `security_shown` give and the status of GitHub's comparison, or None."""
+    if not reviews:
+        return 'full: no final review that counts is on it'
+    for review in reviews:
+        if not review['own']:
+            return f'full: another account edited {review["url"]}'
+    last = reviews[-1]
+    if repository.lower() not in ALWAYS_SHORT:
+        if security is not None:
+            return f'full: {security}'
+        for review in reviews:
+            if BLOCKING.search(review['body']):
+                return f'full: {review["url"]} has a blocking finding'
+            if verdict(review['body']) not in (SHOULD_FIX, AS_IS):
+                return (f'full: the verdict of {review["url"]} is neither "{SHOULD_FIX}" nor '
+                        f'"{AS_IS}"')
+        if verdict(last['body']) != SHOULD_FIX:
+            return f'full: the verdict of {last["url"]} is not "{SHOULD_FIX}"'
+    if last['commit'] is None or status not in ('ahead', 'identical'):
+        return f'full: the commit that {last["url"]} read is not in the history of the head'
+    return f'short: since {last["commit"]} ({last["url"]})'
+
+
+def kind(pr, run=None):
+    """The line that `review_kind` gives for `pr`; a `Failure` when a read fails, other than the
+    comparison's. `run` stands in for `trust.gh` in the self-test."""
+    owner, name, number = PULL_REQUEST.fullmatch(pr).groups()
+    repository = f'{owner}/{name}'
+    try:
+        trust = load_stale_lanes().trusted_authors()[0].trust
+    except RuntimeError as error:
+        raise Failure(f'review_wait: {error}')
+    run = run or trust.gh
+    try:
+        reviews = final_reviews(fetch_pull_request(pr))
+        security, status = None, None
+        if repository.lower() not in ALWAYS_SHORT:
+            security = security_shown(pr, run)
+        if reviews and reviews[-1]['commit'] is not None:
+            head = run('api', f'repos/{repository}/pulls/{number}', '--jq', '.head.sha').strip()
+            try:
+                status = run('api', f'repos/{repository}/compare/{reviews[-1]["commit"]}...{head}',
+                             '--jq', '.status').strip()
+            except trust.Failure:
+                status = None
+        return review_kind(repository, reviews, security, status)
+    except (trust.Failure, KeyError, TypeError, ValueError, RuntimeError) as error:
+        raise Failure(f'review_wait: the kind of the next review of {pr} cannot be read: {error}')
 
 
 def one_line(text, limit=300):
@@ -762,6 +900,16 @@ def main(argv):
             return code
 
         return run_command(queue)
+    if argv[1:2] == ['kind']:
+        if len(argv) != 3 or not PULL_REQUEST.fullmatch(argv[2]):
+            print(USAGE, file=sys.stderr)
+            return 1
+
+        def say():
+            print(kind(argv[2]))
+            return 0
+
+        return run_command(say)
     if len(argv) < 5 or argv[1] != 'run' or '--' not in argv:
         print(USAGE, file=sys.stderr)
         return 1
@@ -1560,6 +1708,151 @@ def selftest_queue(check, home):
         run_launcher, fetch_pull_request, fetch_state, spawn, own_text = real
 
 
+def selftest_kind(check, posted, member, stranger):
+    """The cases of `kind`, each through `kind` with a stand-in `run`, so that the reads are tested
+    with the choice. `fetch_pull_request` and `own_text` are the fakes of `selftest_cases`."""
+    stale_lanes = load_stale_lanes()
+    trust = stale_lanes.trusted_authors()[0].trust
+    nife, head = 'nifeos/nife', 'f' * 40
+    blocked = 'do not merge until the blocking items are fixed'
+    finding = '### 1. Blocking: it is wrong\n'
+    state = {}
+
+    def run(*args):
+        if args[1] == 'graphql':
+            if isinstance(state['node'], Exception):
+                raise state['node']
+            return json.dumps({'data': {'repository': {'pullRequest': state['node']}}})
+        if args[1] == f'repos/{state["repository"]}/pulls/9':
+            return head + '\n'
+        if not args[1].endswith('...' + head) or state['status'] is None:
+            raise trust.Failure('no comparison')
+        return state['status'] + '\n'
+
+    def many(*nodes, total=None):
+        return {'totalCount': len(nodes) if total is None else total, 'nodes': list(nodes)}
+
+    def node(**changes):
+        return {'state': 'OPEN', 'isDraft': True, 'isCrossRepository': False,
+                'body': 'Security: no', 'lastEditedAt': None, 'createdAt': '',
+                'author': {'__typename': 'User', 'login': 'calef'}, 'labels': many(),
+                'files': many(), 'closingIssuesReferences': many(), 'comments': {'nodes': []},
+                'reviews': {'nodes': []}, **changes}
+
+    def issue(*labels, total=None):
+        return {'number': 5, 'repository': {'nameWithOwner': nife},
+                'labels': many(*labels, total=total)}
+
+    def final(n, said=SHOULD_FIX, extra='', heading='# Review of x#9', **fields):
+        line = '' if said is None else f'**Verdict:** {said}\n'
+        return {'html_url': f'r/{n}', 'submitted_at': f'2026-01-0{n}T00:00:00Z',
+                'commit_id': str(n) * 40, 'user': member,
+                'body': f'{heading}\n\n{line}{extra}', **fields}
+
+    def short(n):
+        return f'short: since {str(n) * 40} (r/{n})'
+
+    def ask(label, want, reviews=None, comments=(), repository=nife, status='ahead', **changes):
+        state.update(repository=repository, status=status,
+                     node=changes['read'] if 'read' in changes else node(**changes))
+        posted['data'] = {'reviews': [final(1)] if reviews is None else reviews,
+                          'comments': list(comments)}
+        try:
+            got = kind(f'{repository}#9', run)
+        except Exception as error:  # noqa: BLE001
+            got = type(error).__name__
+        check(f'kind: {label}', got, want)
+
+    ask('one should-fix', short(1))
+    ask('a full stop', short(1), [final(1, SHOULD_FIX + '.')])
+    ask('no commit since', short(1), status='identical')
+    ask('after a short one', short(2), [final(1), final(2)])
+    ask('newest first', short(2), [final(2), final(1)])
+    ask('merge as is, then should-fix', short(2), [final(1, AS_IS), final(2)])
+
+    none = 'full: no final review that counts is on it'
+    ask('no review', none, [])
+    ask('a plan review', none, [final(1, heading='# Plan review of x#9')])
+    ask('a heading on line 4', none, [final(1, heading='a\nb\nc\n# Review of x#9')])
+    ask('no time', none, [final(1, submitted_at=None)])
+    ask('a stranger', none, [final(1, user=stranger)])
+    ask('a stranger after a member', short(1), [final(1), final(2, user=stranger)])
+    comment = {'html_url': 'c/1', 'created_at': '2026-01-01T00:00:00Z', 'user': member,
+               'body': f'# Review of x#9\n\n**Verdict:** {blocked}\n{finding}'}
+    ask('a blocking comment', 'full: c/1 has a blocking finding', [final(2)], [comment])
+    ask('edited', 'full: another account edited r/1', [final(1, altered=True), final(2)])
+
+    yes = 'full: its body says Security: yes'
+    label = 'full: it carries the security label'
+    unstated = 'full: its body has no Security: no line'
+    foreign = 'full: its branch or its author is not ours'
+    more = 'full: it has more files, labels or issues than one read shows'
+    revoke = 'kernel/src/revoke.rs'
+    for name, want, changes in (
+            ('body yes', yes, {'body': 'Security: yes'}),
+            ('label', label, {'labels': many({'name': 'security'})}),
+            ('issue label', label,
+             {'closingIssuesReferences': many(issue({'name': 'security'}))}),
+            ('listed path', f'full: it changes {revoke}, which the security test lists',
+             {'files': many({'path': revoke})}),
+            ('no class line', unstated, {'body': 'text'}),
+            ('class in a fence', unstated, {'body': '```\nSecurity: no\n```'}),
+            ('not yet', unstated, {'body': 'Security: not yet'}),
+            ('other repository', foreign, {'isCrossRepository': True}),
+            ('a stranger\'s', foreign, {'author': {'__typename': 'User', 'login': 'stranger'}}),
+            ('more files', more, {'files': many(total=1)}),
+            ('more labels', more, {'labels': many(total=1)}),
+            ('more issues', more, {'closingIssuesReferences': many(total=1)}),
+            ('more issue labels', more,
+             {'closingIssuesReferences': many(issue(total=1))}),
+            ('no, with a full stop', short(1), {'body': 'Security: no.'}),
+            ('a reason on two lines', short(1), {'body': 'Security: no (it reads\nonly)'})):
+        ask(name, want, **changes)
+
+    neither = f'full: the verdict of r/1 is neither "{SHOULD_FIX}" nor "{AS_IS}"'
+    for name, first in (('blocking verdict', final(1, blocked)),
+                        ('architect', final(1, 'needs the architect')),
+                        ('a condition', final(1, SHOULD_FIX + ', once it lands')),
+                        ('no verdict', final(1, None)),
+                        ('two verdicts', final(1, extra=f'**Verdict:** {AS_IS}\n'))):
+        ask(name, neither, [first, final(2)])
+    ask('a blocking heading', 'full: r/1 has a blocking finding',
+        [final(1, extra=finding), final(2)])
+    ask('last merge as is', f'full: the verdict of r/1 is not "{SHOULD_FIX}"', [final(1, AS_IS)])
+
+    gone = 'full: the commit that r/1 read is not in the history of the head'
+    ask('diverged', gone, status='diverged')
+    ask('a failed comparison', gone, status=None)
+    ask('no commit', gone, [final(1, commit_id=None)])
+    check('kind: no commit, direct', review_kind(nife, [
+        {'url': 'r/1', 'commit': None, 'own': True, 'body': final(1)['body']}], None, 'ahead'),
+        gone)
+
+    failed = trust.Failure('no answer')
+    ask('a failed read', 'Failure', read=failed)
+    ask('a null node', 'Failure', read=None)
+
+    def unread(_author):
+        raise stale_lanes.ReviewTrustUnread('unread')
+
+    real = stale_lanes.wait_author_trusted
+    stale_lanes.wait_author_trusted = unread
+    try:
+        ask('trust unread', 'Failure')
+    finally:
+        stale_lanes.wait_author_trusted = real
+
+    for repository in ('nifeos/agent_workflow', 'partsfoundry/crate-workflows',
+                       'NifeOS/Agent_Workflow'):
+        for name, want, reviews, status in (
+                ('after blocking', short(1), [final(1, blocked, finding)], 'ahead'),
+                ('after clean', short(1), [final(1, AS_IS)], 'ahead'),
+                ('no review', none, [], 'ahead'),
+                ('rebased', gone, [final(1)], 'diverged')):
+            ask(f'{repository}: {name}', want, reviews, repository=repository, status=status,
+                read=failed)
+
+
 def selftest():
     """The self-test, with the agent ledger, the orchestrator state and policy, the config and the
     cache in a scratch directory."""
@@ -1721,6 +2014,8 @@ def selftest_cases(home):
         posted['data'] = {'reviews': [review_of('2020-01-01T00:00:00Z', review_body, 'old')],
                           'comments': []}
         check('older review', review(pr, arguments)[0], 2)
+
+        selftest_kind(check, posted, member, stranger)
 
         # A failed reviewer run that still posted a review has landed.
         reply['launcher'] = (1, f'pull-request-reviewer {session} failed {pr} exit=1 · error\n')
