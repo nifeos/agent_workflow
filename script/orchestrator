@@ -175,6 +175,7 @@ its names; and by lane/387-status-reasons: `script/orchestrator_resume.py` with 
 
 import contextlib
 import datetime
+import errno
 import fcntl
 import importlib.machinery
 import importlib.util
@@ -1285,6 +1286,41 @@ def prune_selftest(expect, module, scratch, empty, row):
                (got, calls, sessions(), module.snapshot()['queue']),
                ({'started': True, 'request': second, 'session': 'second'},
                 [('prune --remove', True)], ['second'], []))
+
+    def drain(_session, disk, run_shell, out):
+        result = module.drain(policy, module.default_state_path(), lambda: 'new',
+                              measure=lambda _path: disk.pop(0), run_shell=run_shell, out=out)
+        return {'started': result['started']}
+
+    real_save = module.save_state
+    for label, start, after, want, rows, commands in (
+            ('admit prunes a full disk', admit, 50.0, {'admitted': True}, ['a'],
+             ['prune --remove']),
+            ('drain prunes a full disk', drain, 50.0, {'started': True}, ['a'],
+             ['prune --remove']),
+            ('a disk that stays full is refused', admit, 0.0,
+             ('Error', 'disk still below floor'), [], ['prune --remove', 'prune '])):
+        with scratch():
+            module.save_state(module.default_state_path(), empty(
+                queue=[{'requested': '2026-12-01T00:00:00Z', 'owner': 'o', 'lane': 'l',
+                        'args': {'session': 'a'}}]))
+            calls, disk = [], [0.0, after]
+
+            def full(path, state):
+                if not calls or not after:
+                    raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+                real_save(path, state)
+
+            module.save_state = full
+            try:
+                got = start('a', disk, shell(calls), io.StringIO())
+            except OSError as err:
+                got = err.strerror
+            finally:
+                module.save_state = real_save
+            expect(label,
+                   (got, [command for command, _free in calls], sessions()),
+                   (want, commands, rows))
 
     limit = module.PRUNE_WAIT_SECONDS
     try:

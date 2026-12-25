@@ -165,7 +165,8 @@ nothing; `last_prune` records `at`, `before_gb`, `after_gb` and `freed_gb`.
 The state's lock is not held while the prune command or its dry run runs, so the command may read
 the state (`snapshot`, `script/opencode_junior status`), and starts, releases and reviews go on
 meanwhile. The state can change in that time, so `admit` and `drain` then read it again and make
-every test again but the disk's: the start can still be queued, or refused by a closed gate.
+every test again but the disk's: the start can still be queued, or refused by a closed gate. On a
+full disk the state cannot be written, and the command runs all the same.
 
 One caller prunes at a time, under an exclusive `fcntl.flock` on `orchestrator.json.prune.lock`
 beside the state. Another caller that finds the disk low waits for it `PRUNE_WAIT_SECONDS` at most,
@@ -652,7 +653,9 @@ def _prune_disk(policy, path, low, measure, run_shell, out):
                 state = load_state(path)
                 state['last_prune'] = {'at': utc_now(), 'before_gb': low.before,
                                        'after_gb': after, 'freed_gb': freed}
-                save_state(path, state)
+                # a disk that is still full must not hide the held list and the refusal
+                with contextlib.suppress(OSError):
+                    save_state(path, state)
     if after >= floor:
         done = f'pruned disk: freed {freed:.1f} GB' if ours else 'another start pruned the disk'
         print(f'orchestrator: {done} (free {after:.1f} GB, floor {floor:g} GB)', file=out)
@@ -830,7 +833,12 @@ def _admit(policy, path, request, session, owner, lane, pid, out, queue, check_d
                 return _refuse(state, path, queue, owner, lane, request, reason)
         try:
             check_disk(state)
-        except (Error, _DiskLow):
+        except _DiskLow:
+            # a full disk must not keep the prune from running
+            with contextlib.suppress(OSError):
+                save_state(path, state)
+            raise
+        except Error:
             save_state(path, state)
             raise
         state['rows'].append(_row(session, owner, lane, pid))
@@ -901,7 +909,12 @@ def _drain(policy, path, make_session, out, check_disk):
                     'position': index + 1}
         try:
             check_disk(state)
-        except (Error, _DiskLow):
+        except _DiskLow:
+            # a full disk must not keep the prune from running
+            with contextlib.suppress(OSError):
+                save_state(path, state)
+            raise
+        except Error:
             save_state(path, state)
             raise
         state['queue'].pop(index)
