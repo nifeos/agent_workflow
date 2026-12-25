@@ -148,6 +148,8 @@ def sweep(folders, delete, table, now, uid, lstat):
             path = os.path.join(folder, name)
             try:
                 entry = lstat(path)
+            except FileNotFoundError:
+                continue
             except OSError:
                 print(f"scratch_sweep: {path} refused: it cannot be read", file=sys.stderr)
                 status = 1
@@ -329,6 +331,31 @@ def selftest():
                 finally:
                     child.kill()
                     child.communicate()
+
+        for name in ("cwd", "root", "exe", "fd/3", "cmdline", "environ", "maps"):
+            folder, path, inner = fixture()
+            proc = os.path.join(temporary, f"proc-{count}")
+            held = os.path.join(proc, "1", name)
+            os.makedirs(os.path.dirname(held))
+            if name in ("cmdline", "environ", "maps"):
+                with open(held, "w", encoding="utf-8") as handle:
+                    handle.write(inner)
+            else:
+                os.symlink(inner, held)
+            kept(f"a process's {name} keeps", "a process uses it", folder, path,
+                 table=process_table(uid, proc))
+        folder, path, _ = fixture()
+        _, out = run([folder, folder], delete=False)
+        check("a folder named twice is swept once", out.count("would remove " + path), 1)
+
+        folder, path, _ = fixture()
+
+        def vanished(entry):
+            if entry == path:
+                raise FileNotFoundError(entry)
+            return real(entry)
+        status, out = run([folder], lstat=vanished)
+        check("a folder that vanished is passed over", (status, "refused" in out), (0, False))
 
         folder, path, _ = fixture()
         with contextlib.redirect_stderr(io.StringIO()):
