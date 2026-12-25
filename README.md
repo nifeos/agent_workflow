@@ -1170,7 +1170,8 @@ returns a run listed as `lost`: a person continues it or starts it again.
 A senior engineer that the launcher started may not start its junior, so it leaves a hand-off record
 on the host. `script/orchestrator pass` does one round and exits. Work that already waits on this
 host starts before new work, in this order: the plan and final reviews that found no slot or that a
-sweep queued (`script/review_wait next`), the juniors whose hand-offs wait (oldest first), the
+sweep or an earlier pass queued (`script/review_wait next`), the juniors whose hand-offs wait
+(oldest first), the
 starts that the launcher queued (`script/opencode_junior drain`, once for each), a senior for each
 junior that ended and that nobody took in ten minutes, or whose taker started no senior within
 five, the Claude Sonnet senior of each lane that is
@@ -1195,7 +1196,9 @@ account has labelled it `security` (`script/orchestrator_opus_issues.py`). Where
 another agent can clear what stops the start of a Claude senior, Sonnet or Opus, it asks on the pull
 request, or on the issue where there is none. It returns a senior for an ended junior while a sweep
 runs too (the senior for an idle lane leaves the owner line and waits for the sweep to end), and an
-agent that routes an ended junior itself runs `script/orchestrator take <session>` first. While the
+agent that routes an ended junior itself runs `script/orchestrator take <session>` first. It also
+puts on the review queue a plan or final review that a lane waits for and that nobody queued, and
+the next pass starts it. While the
 provider refuses calls a pass starts no run on it, reports that once and asks again once an hour
 ("When the provider refuses"). A pass
 calls no model and waits for no run. A person runs it, or the timer below, once a person has turned
@@ -1230,9 +1233,12 @@ and about 1 for a small remainder, and once an hour 1 search request; at a pass 
 is 288 REST requests a day and 288 times those GraphQL points. With a slot free, a start left and
 the credit, it also
 reads the draft pull requests for the Sonnet seniors, about 3 GraphQL points for each 50, and, while
-a lane has a STOP or, over a `claude_seniors` of 0, a security lane is open, 2 REST requests for
-the member lists. Only while a senior ended here within a day, it reads the drafts once more for the
-idle lanes, about 3 GraphQL points for each 50. Over a `claude_seniors` of 0, each pass that has a slot free makes one search
+a lane has a STOP or waits for a review of itself or, over a `claude_seniors` of 0, a security lane
+is open, 2 REST requests for the member lists. Only while a senior ended here
+within a day, it reads the drafts once more for the
+idle lanes and the reviews, about 3 GraphQL points for each 50, with a sweep running too, and one
+GraphQL request for each review that it asks for. Over a
+`claude_seniors` of 0, each pass that has a slot free makes one search
 request more, and for each labelled issue that it looks at, the reads of the seating tests. It also
 costs one `git fetch`, and, where following `stable` is on, one more GraphQL request to read the
 record. A pass that has a new junior end to read costs one GraphQL point more. When GitHub does not

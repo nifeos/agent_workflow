@@ -596,7 +596,8 @@ A pass tries a Sonnet senior again after 60 minutes. On a host whose policy sets
 Do not assume the state; see the refusal. A review answers the wait as
 `script/stale_lanes` ("RULE 5") says. Only a review by a member of a trusted organization or by the
 reviewer's App counts; any other leaves the wait standing. The shepherd puts the reviewer on the
-review queue at each sweep, as a repository owner's seat does for its own repository, and `next`
+review queue at each sweep, as a repository owner's seat does for its own repository, and a pass
+does for a wait that nobody queued (`script/orchestrator_idle.py`, `THE REVIEWS`); `next`
 starts it. A start refused for a slot waits in the review
 queue, and one refused for another reason waits for the sweep, which tries it again.
 `script/orchestrator pass` runs `script/review_wait next` first. The session that runs the
@@ -616,7 +617,9 @@ brief `review-ended <owner>/<repo>#<N> landed <url>` or `... missing`; a shepher
 routes that pull request alone, by the `review-landed` and `review-missing` rows above. The
 sweep stays the backstop for a session that died before it could act. A caller that does not wait
 takes the other way, `script/review_wait add <owner>/<repo>#<N> plan|final <worktree> --parent
-<uuid>`, which puts the review on the review queue and starts nothing.
+<uuid>`, which puts the review on the review queue and starts nothing. A pass runs it for a
+`plan-review` or `final-review` wait that is ten minutes old and that nobody queued
+(`script/orchestrator_idle.py`, `THE REVIEWS`).
 
 ## Dependency reviews
 
@@ -867,7 +870,8 @@ of these hold:
 
 A pass returns a draft whose senior ended on its host with no line, at most twice in 24 hours
 (`script/orchestrator_idle.py`), so one that still fits this list after two hours is one that no pass
-has returned. A stalled draft is a decision nobody has written down. The sweep's shepherd writes it: it reads the
+has returned, or one that it has returned twice. A stalled draft is a decision nobody has
+written down. The sweep's shepherd writes it: it reads the
 comments again just before posting, then puts an ask on the pull request
 (`skills/writing/SKILL.md`, "Asking for a ruling") from the newest review's open findings, with what
 to do about each, or from the specification and the last comment when there is no review. The row
