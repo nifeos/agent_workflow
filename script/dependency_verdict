@@ -1081,6 +1081,14 @@ def arm_run_cases(add):
     for merge_state in ('BEHIND', 'DIRTY'):
         case(merge_state, f'rebase {t} {H} u7', state(merge_state=merge_state))
     case('armed', f'armed {t} {H} u7', state(armed=True))
+    case('held and behind', f'held {t} {H} u7 draft', state(draft=True, merge_state='BEHIND'))
+    case('behind with a failed check', f'rebase {t} {H} u7',
+         state(merge_state='BEHIND', failed=['lint']))
+    case('armed, two merge methods', f'armed {t} {H} u7',
+         both(state(armed=True), lambda f: f['settings'].update(mergeCommitAllowed=True)))
+    case('labelled, two merge methods', f'setting {t} {H} u7 methods=merge,squash auto-merge=on',
+         both(lambda f: f['settings'].update(mergeCommitAllowed=True),
+              lambda f: f['pull'].update(labels=labelled('dependency-review'))))
     case('in the queue', f'armed {t} {H} u7', state(queue='QUEUED'))
     case('armed with a failed check', f'check {t} {H} u7 lint', state(armed=True, failed=['lint']))
     for attempt in (1, 2):
