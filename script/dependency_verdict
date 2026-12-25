@@ -881,7 +881,10 @@ def stall_cases(add):
             ('a verdict after the edited one', turned + [later], {'r22': app},
              (f'flagged {t} {H} u-later', 3)),
             ('an edited one at another head', turned + [elsewhere], {'r24': app},
-             (f'flagged {t} {H} u-new', 3))):
+             (f'flagged {t} {H} u-new', 3)),
+            ('an edited one, and a later review with no marker', turned + [review(
+                submitted='2026-12-14T02:00:00Z', url='u-plain', ident=25, marker=False)],
+             {'r22': app}, (f'none {t} {H} malformed u-new', 4))):
         add(f'read, {label}', call_main(ask, run=reader(
             dict(verdicts, **{'repos/o/r/pulls/1/reviews': [reviews]}), edited)), want)
     add('read, an edited verdict, closed', call_main(ask, run=reader(dict(
