@@ -560,10 +560,11 @@ def sonnets(round_, passing, free, limit, allowed):
             continue
 
         owner = stale.parse_owner(node['body'])
-        # a lane that another owner holds does not wait here; one whose junior ended does
+        # a lane that another owner holds does not wait here; one whose junior ended does, and a
+        # killed launcher leaves `running` in the state file
         theirs = owner not in (None, 'none') and not any(
             state.get('agent') == junior.AGENT and state.get('owner') == owner
-            and state.get('status') == 'ended' for state in known)
+            and junior.junior_state(state.get('session')) != 'running' for state in known)
         behind = behind or (kind == 'opus' and not theirs)
 
         event, what = step.event(kind, node)

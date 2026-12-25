@@ -12130,6 +12130,14 @@ Recommendation: A, because the class of the issue stands and only this cause hol
                     got[case] = lanes_word(Board(secure(comments=[line], reviews=[],
                                                         owner=state['owner'])), returning())
             with lanes(claude_seniors=1):
+                state = ended('e', worktree=tree, parent=dict(claude_parent))
+                line = said(f"WAITING junior-start {state['session']} on {sonnet_pr}", 10, 30)
+                path = junior.session_path(sid('e'), '.json')
+                junior.write_state(path, dict(junior.read_state(path), status='running',
+                                              ended=None))
+                got['its launcher is gone and its state reads running'] = lanes_word(
+                    Board(secure(comments=[line], reviews=[], owner=state['owner'])), returning())
+            with lanes(claude_seniors=1):
                 node = secure()
                 node['body'] = '**Lane:** `lane/x`\n\nSecurity: yes\n'
                 got['no owner line'] = lanes_word(Board(node))
