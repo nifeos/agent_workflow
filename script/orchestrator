@@ -103,7 +103,8 @@ The policy's `[pass]` `starts_per_day` (200 when absent) limits the starts that 
 passes seat no owner once 80 percent of them are used.
 
 `take <session>` claims the lane of the ended junior `<session>` for an agent that is about to route
-it, so that no pass starts a senior on it too. It waits up to a minute for a pass that runs, reads
+it, so that no pass starts a senior on it too for five minutes, nor later when a senior that
+names the pull request started in that time. It waits up to a minute for a pass that runs, reads
 local files only, and prints one line: `taken <session> <pull request>` (exit 0), `left <session>
 <pull request> (<why>)` (exit 3) when a pass, another taker or a run has the lane, or `untracked
 <session>` (exit 4) when this host has no end that a pass could take. A session of the wrong form or
