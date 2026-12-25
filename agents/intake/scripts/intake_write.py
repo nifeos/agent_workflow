@@ -623,7 +623,7 @@ it, a member's too."""
                [f'tools: {", ".join(tools)}'], 'tools')
         allow = [f'  - {{ action: {tool}, resource: "*", effect: allow }}' for tool in tools]
         expect(front, ['description: >-', *description, 'mode: primary',
-                       'model: vercel/deepseek/deepseek-v4.1-flash-1017', 'permissions:',
+                       'model: vercel/deepseek/deepseek-v4.1-flash-1214', 'permissions:',
                        '  - { action: "*", resource: "*", effect: deny }', *allow], 'frontmatter')
         comment = ('<!-- Copied from agents/intake.md. The self-test of '
                    'agents/intake/scripts/intake_write.py compares the two. -->')
