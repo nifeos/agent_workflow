@@ -57,7 +57,8 @@ problems. That check clones partsfoundry/crate-workflows, so a full lint reads G
 palette cannot be read, lint fails and says so. `copy_problems` is the run of that command, and
 `label_problems` is the walk over the files `check_label_colors` reads and the stale-exception
 decision. `scan` calls `label_problems` once. `--selftest` runs `scan` over scratch folders only,
-and `main` only with arguments that it refuses, so it stays offline.
+and `main` only with arguments that it refuses or with stand-ins for `scan` and `copy_problems`, so
+it stays offline.
 
 When `script/hooks/refuse-rule-breaks` exists, it must be executable and pass its own `--selftest`;
 `script/lint --selftest` tests the checker only and does not run it. Likewise, when
@@ -685,12 +686,28 @@ def alone_details():
 
 
 def argument_details():
-    """Case 6: the default bound, and the arguments that `main` refuses."""
+    """Case 6: the default bound, and what `main` does with its arguments."""
+    global scan, copy_problems
     details = [("case 6: default_jobs() is from 1 to 8", 1 <= default_jobs() <= 8, True)]
     for arguments in (["--jobs", "0"], ["--jobs", "x"], ["--jobs"]):
         with contextlib.redirect_stderr(io.StringIO()):
             code = main(["script/lint"] + arguments)
         details.append((f"case 6: {' '.join(arguments)} is a usage error", code, 1))
+    passed_on = []
+
+    def record(_root, jobs=None):
+        passed_on.append(jobs)
+        return []
+
+    saved = scan, copy_problems
+    scan, copy_problems = record, lambda _root: []
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            main(["script/lint", "--jobs", "1"])
+            main(["script/lint"])
+    finally:
+        scan, copy_problems = saved
+    details.append(("case 6: main passes the bound of --jobs on to scan", passed_on, [1, None]))
     return details
 
 
