@@ -822,6 +822,10 @@ It takes the label off when none of these holds. The caller's `blocked-label` in
 - A repository whose caller names no label gets `blocked`. There the label alone does not say
   whether somebody holds the pull request. The asks and the hold lines do.
 
+The word `stuck` that `script/dependency_verdict arm-run` prints ("Dependency reviews") is not this
+label: it says that the arm workflow ran twice and did not arm the pull request. Neither `arm-run`
+nor the arm workflow reads the label.
+
 ## The stalled draft
 
 Neither `stuck` nor `blocked` alone means that a draft is parked, since the workflow puts its label
