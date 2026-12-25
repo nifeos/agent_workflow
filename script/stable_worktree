@@ -655,6 +655,9 @@ def main(argv):
 
 # ---- the self-test -----------------------------------------------------------------------------
 
+# What a case waits for ends the wait when it happens; this only ends a broken case.
+WAIT_SECONDS = 300
+
 # A table with no launcher in it, and the same table under a launcher; pid 50 is the caller, and
 # only the rows are read, so no real process is needed.
 ALONE = {50: (1, ['sh', 'selftest']), 1: (0, ['/sbin/init'])}
@@ -662,6 +665,8 @@ LAUNCHED = {50: (1, ['sh', 'selftest']),
             1: (0, ['python3', 'script/opencode_junior', 'start', '/w', '/b'])}
 
 # A second process: it enters, starts a child of its own, then `exec`s and waits for its stdin.
+# The child waits for a file, or for that file's folder to go: the scratch folder is removed
+# right after the file is written, and a child that missed it would hold our stderr open.
 ENTERS = """
 import importlib.machinery, importlib.util, os, subprocess, sys
 sys.dont_write_bytecode = True
@@ -675,8 +680,9 @@ def refuse(*args):
 module.load('stable').run_gh = refuse
 module.enter(sys.argv[2], True)
 waits = ('import os, sys, time\\n'
-         'end = time.time() + 30\\n'
-         'while not os.path.exists(sys.argv[1]) and time.time() < end:\\n'
+         'end = time.time() + 600\\n'
+         'while (not os.path.exists(sys.argv[1]) and os.path.isdir(os.path.dirname(sys.argv[1]))\\n'
+         '       and time.time() < end):\\n'
          '    time.sleep(0.02)\\n')
 child = subprocess.Popen([sys.executable, '-I', '-c', waits, sys.argv[3]],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
@@ -710,6 +716,18 @@ def put(path, data):
 def get(path):
     with open(path, 'rb') as f:
         return f.read()
+
+
+def taken(path):
+    """Whether another handle holds the lock file `path`."""
+    handle = os.open(path, os.O_RDWR)
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(handle)
+    return False
 
 
 class World:
@@ -762,7 +780,8 @@ class World:
         if self.waiting is not None:
             asked, answer = self.waiting
             asked.set()
-            answer.wait(60)
+            # the case always sets it; a limit would let a blocked start go on
+            answer.wait()
         if self.fault == 'exit':
             return 1, '', 'gh: Bad Gateway (HTTP 502)\n'
         if self.fault == 'errors':
@@ -835,14 +854,7 @@ class World:
         return None
 
     def held(self, letter):
-        handle = os.open(lock_path(self.folder, self.commits[letter]), os.O_RDWR)
-        try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return True
-        finally:
-            os.close(handle)
-        return False
+        return taken(lock_path(self.folder, self.commits[letter]))
 
     def age(self, letter, hours):
         then = time.time() - hours * 3600
@@ -1259,24 +1271,26 @@ def case_slow_read(w):
     w.on()
     asked, answer = threading.Event(), threading.Event()
     w.waiting = (asked, answer)
-    found = {}
+    found, started = {}, []
 
     def start(name, nested):
         thread = threading.Thread(
             target=lambda: found.update({name: enter(w.clone, nested, w.env)}), daemon=True)
         thread.start()
+        started.append(thread)
         return thread
 
-    top = start('top', False)
     try:
-        expect('the read began', asked.wait(10), True)
+        start('top', False)
+        expect('the read began', asked.wait(WAIT_SECONDS), True)
+        expect('the read holds no lock', taken(os.path.join(w.folder, 'lock')), False)
         nested = start('nested', True)
-        nested.join(10)
+        nested.join(WAIT_SECONDS)
         blocked = nested.is_alive()
     finally:
         answer.set()
-    top.join(30)
-    nested.join(30)
+        for thread in started:
+            thread.join(WAIT_SECONDS)
     expect('a nested start waits for no read', blocked, False)
     expect('both', found, {'top': w.tree('B'), 'nested': w.tree('B')})
 
@@ -1320,16 +1334,34 @@ def case_keep(w):
     expect('after off', (kept(old), w.held('B')), (None, True))
     release()
     handle = os.open(os.path.join(w.folder, 'lock'), os.O_RDWR)
-    raised = []
-    thread = threading.Thread(target=lambda: raised.append(kept(old)), daemon=True)
+    raised, asked, reached = [], [], threading.Event()
+
+    def session():
+        try:
+            raised.append(kept(old))
+        finally:
+            reached.set()
+
+    thread = threading.Thread(target=session, daemon=True)
+    flock = fcntl.flock
+
+    def noting(fd, operation):
+        if (threading.current_thread() is thread and operation == fcntl.LOCK_EX
+                and os.path.samestat(os.fstat(fd), os.fstat(handle))):
+            asked.append(True)
+            reached.set()
+        return flock(fd, operation)
+
     try:
-        fcntl.flock(handle, fcntl.LOCK_EX)
+        flock(handle, fcntl.LOCK_EX)
+        fcntl.flock = noting
         thread.start()
-        thread.join(1)
-        expect('it waits for the lock', thread.is_alive(), True)
+        expect('it asks or ends', reached.wait(WAIT_SECONDS), True)
+        expect('it waits for the lock', (bool(asked), raised), (True, []))
     finally:
+        fcntl.flock = flock
         os.close(handle)
-    thread.join(30)
+    thread.join(WAIT_SECONDS)
     expect('then it holds', (thread.is_alive(), raised, w.held('B')), (False, [None], True))
 
 
@@ -1351,7 +1383,7 @@ def case_make_off(w):
     made(w, 'make off again', 'D')
     expect('nothing new', worktrees(w.folder), [w.commits['D']])
     expect('a changed file is put back', get(notes), b'one\ntwo\n')
-    expect('the lock time is new', time.time() - os.stat(lock).st_mtime < 60, True)
+    expect('the lock time is new', time.time() - os.stat(lock).st_mtime < KEEP_SECONDS, True)
     os.unlink(lock)
     made(w, 'make with no lock file', 'D')
     expect('the lock file is made', os.path.exists(lock), True)
@@ -1478,7 +1510,8 @@ def selftest():
     """Every case over its own scratch repository and state folder, with no network."""
     saved = dict(os.environ)
     stable = load('stable')
-    real_gh = stable.run_gh
+    real_gh, real_timeout = stable.run_gh, stable.GIT_TIMEOUT
+    stable.GIT_TIMEOUT = WAIT_SECONDS
     for name in (*stable.GIT_REDIRECTS, 'OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
                  'OPENCODE_BIN'):
         os.environ.pop(name, None)
@@ -1503,7 +1536,7 @@ def selftest():
                 finally:
                     release()
     finally:
-        stable.run_gh = real_gh
+        stable.run_gh, stable.GIT_TIMEOUT = real_gh, real_timeout
         os.environ.clear()
         os.environ.update(saved)
     if failures:

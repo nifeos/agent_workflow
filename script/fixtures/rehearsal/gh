@@ -58,7 +58,7 @@ UNFINISHED_QUERY = 'f6a1472d9d3fd58b0fc832b808d753df81ebe11e5a42cb302a210514db4a
 # SEARCH in script/unfinished_cap.py
 UNFINISHED_SEARCH = 'org:nifeos org:partsfoundry is:pr is:open'
 # SEARCH_QUERY in script/stale_lanes
-BOARD_QUERY = 'fca71cc535dc0301eba85a7265e10c7624671db2231b1aa5d85af1179271e4b1'
+BOARD_QUERY = 'ca14ab907598c2ec0eddc63989f8298ad44c9335f959e555e73e5dd0164b19cf'
 # BOARD in script/orchestrator_sonnets.py
 BOARD_SEARCH = ('is:pr is:open is:public draft:true archived:false org:nifeos '
                 'org:partsfoundry')
