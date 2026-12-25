@@ -861,8 +861,9 @@ def verdict(state):
     which a silent provider leaves, is a refusal too.
 
     Two limits: a run whose provider stops answering midway, in a way that the launcher does not
-    end, ends as a time limit after answered turns and says nothing, and `provider.invalid-request`
-    or `provider.invalid-output` of one run stops the passes as any refusal does.
+    end, ends as a time limit after answered turns and says nothing, and an error that concerns one
+    run alone, such as `provider.invalid-request`, `provider.invalid-output` or
+    `provider.content-filter`, stops the passes as any refusal does.
     """
     code = state.get('exit')
     if code == 'launcher error' or (isinstance(code, str) and code.startswith('signal ')):

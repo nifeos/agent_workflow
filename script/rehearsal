@@ -32,7 +32,7 @@ call because the month is used up ends as failed and leaves a hold on the host
 (nifeos/agent_workflow#429), a pass would report it and starts nothing, a second start is refused
 with everything left as it was, an hour later a pass would ask the provider, and a probe that is
 answered ends the hold; `local-fault`, in which three seats end with an error that is not the
-provider's and a pass still starts work on it, and fails when that error counts as a refusal; and
+provider's and a pass still starts work; it fails when that error counts as a refusal; and
 `host-restarts`, in which a seat and its lane are killed while the start of a second seat is queued:
 both runs stay listed as dead, and the next `drain` takes their slots back and starts the queued
 seat. `host-restarts` fails when an interrupted run is counted as going, is not listed or keeps its
