@@ -1886,7 +1886,8 @@ def session_config(host, config=None):
     `host`, as compact JSON: its default agent, the provider pin of `config` (the tracked
     `opencode/opencode.json` when None) and each `vercel` model of that file, pinned as `host` says.
     Every model is named at every value, since opencode runs its default model in place of one that
-    it does not know.
+    it does not know. A file with no `vercel` model is refused, and so is one whose provider pin, or
+    at `token-pass` a model's own pin, is not the pass alone.
 
     Name: provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#585."""
     problem = 'opencode/opencode.json does not pin every other vercel model to token-pass'
@@ -1901,7 +1902,8 @@ def session_config(host, config=None):
             models = json.loads(override)['providers']['vercel']['models']
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         raise Failure(problem)
-    if not pass_pinned(body):
+    held = [body] if override else [body, *(model['body'] for model in models.values())]
+    if not models or not all(map(pass_pinned, held)):
         raise Failure(problem)
     return json.dumps({'default_agent': 'orchestrator',
                        'providers': {'vercel': {'body': body, 'models': models}}},
@@ -8528,6 +8530,23 @@ def selftest_flash_host(expect):
         expect('flash_host session_config without the provider body', refused,
                'opencode/opencode.json does not pin every other vercel model to token-pass')
 
+        def unpinned_model(body):
+            return lambda providers: providers['vercel']['models'][both[0]].update(body=body)
+
+        for label, change in (
+                ('the provider on deepinfra', provider_hosts(['deepinfra'])),
+                ('no models', lambda providers: providers['vercel'].update(models={})),
+                ('a model on deepinfra', unpinned_model(
+                    {'providerOptions': {'gateway': {'only': ['deepinfra']}}})),
+                ('a model with no body', unpinned_model(None))):
+            write_tracked(change)
+            try:
+                refused = session_config('token-pass', other)
+            except Failure as err:
+                refused = str(err)
+            expect(f'flash_host session_config, {label}', refused,
+                   'opencode/opencode.json does not pin every other vercel model to token-pass')
+
         def printed(gateway):
             """What `session-config` must print when both Flash models have `gateway`."""
             return {'default_agent': 'orchestrator', 'providers': {'vercel': {
@@ -11065,8 +11084,8 @@ def selftest_orchestrator(expect):
                    (3, 2, 1, 4))
 
             value, calls = counted(
-                'count-skip', {'o/a': {1: ''}, 'o/b': {2: ''}}, False, 60,
-                read=lambda: line_run(None, folder='launchable-skip', skip=['O/B']))
+                'count-skip', {'o/a': {1: ''}, 'O/b': {2: ''}}, False, 60,
+                read=lambda: line_run(None, folder='launchable-skip', skip=['o/B']))
             expect('orchestrator launchable count leaves out seat_skip',
                    (value[:2], any('name=b' in args for args in calls)),
                    ((0, f'slots 1/7 {sep} launchable 1 {sep} queued 1\n'), False))
