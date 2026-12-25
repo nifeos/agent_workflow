@@ -108,6 +108,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import config  # noqa: E402
 import deps  # noqa: E402
+import palette  # noqa: E402
 import ruling  # noqa: E402
 import triage  # noqa: E402
 import trust  # noqa: E402
@@ -542,8 +543,8 @@ def hold(repo, number, values, settings):
     if held_already:
         landed_hold(repo, number, settings, trusted)
     else:
-        triage.ensure_label(repo, HOLD, '554400',
-                            'Held: not claimable until the hold is cleared.')
+        palette.ensure(gh, repo, HOLD, palette.color('blocked'),
+                       'Held: not claimable until the hold is cleared.')
         gh('issue', 'edit', number, '-R', repo, '--add-label', HOLD)
     refs = ', '.join(wanted)
     try:
@@ -967,8 +968,8 @@ def selftest_cases(fake):
     cases += [
         ('hold 1: the hold', made, done(repo, f'{repo}#100')),
         ('hold 1: the writes in order', writes,
-         [('label', 'create', HOLD, '-R', repo, '--color', '554400', '--description',
-           'Held: not claimable until the hold is cleared.'),
+         [('label', 'create', HOLD, '-R', repo, '--color', palette.color('blocked'),
+           '--description', 'Held: not claimable until the hold is cleared.'),
           ('issue', 'edit', '1', '-R', repo, '--add-label', HOLD),
           ('api', f'repos/{repo}/issues/1/comments', '-f',
            f'body={HELD.format(refs=f"{repo}#100")}')]),

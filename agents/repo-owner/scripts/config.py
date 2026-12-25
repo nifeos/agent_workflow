@@ -11,7 +11,7 @@ overlays `DEFAULTS` key by key.
 The sections and keys are: `[lease]` (`repository`, `label`, `title`, `ttl_minutes`); `[outbox]`
 (`repository`, `approver`, `pending_label`, `sent_label`); `[labels]` (`ready`, `primary_ready`,
 `holds`, `closed`, `ignore`, `ledger`, `ledger_title`, `ledger_description`, `request`,
-`request_description`, `ready_color`, `ready_description`); `[claim]` (`command`; empty when the
+`request_description`, `ready_description`); `[claim]` (`command`; empty when the
 organization has no claim command); `[triage]`
 (`budget`, the most untriaged issues one owner run acts on; `age_hours`, the age past which an
 untriaged issue is stale for `triage.py stale`); `[governance]`
@@ -93,7 +93,6 @@ DEFAULTS = {
         'ledger_description': 'The roadmap, dependencies and health of this repository.',
         'request': 'request',
         'request_description': 'A request from another repository of the project.',
-        'ready_color': 'fbca04',
         'ready_description': 'Assessed, ordered and claimable unless a hold label says otherwise.',
     },
     'claim': {
@@ -157,8 +156,7 @@ SECTIONS = {
     'outbox': ('repository', 'approver', 'pending_label', 'sent_label'),
     'labels': (
         'ready', 'primary_ready', 'holds', 'closed', 'ignore', 'ledger', 'ledger_title',
-        'ledger_description', 'request', 'request_description', 'ready_color',
-        'ready_description',
+        'ledger_description', 'request', 'request_description', 'ready_description',
     ),
     'claim': ('command',),
     'triage': ('budget', 'age_hours'),

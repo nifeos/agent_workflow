@@ -237,6 +237,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import config  # noqa: E402
+import palette  # noqa: E402
 import trust  # noqa: E402
 
 Failure = config.Failure
@@ -736,16 +737,13 @@ def stale_line(repo, items, labels, age_hours, current, trusted, settings):
 
 
 def ensure_label(repo, name, color, description):
-    try:
-        gh('label', 'create', name, '-R', repo, '--color', color, '--description', description)
-    except Failure:
-        pass
+    palette.ensure(gh, repo, name, color, description)
 
 
 def apply_ready_label(repo, number, labels):
     """Add the primary ready label and drop the other ready labels; return the primary."""
     primary = labels['primary_ready']
-    ensure_label(repo, primary, labels['ready_color'], labels['ready_description'])
+    ensure_label(repo, primary, palette.color('triaged'), labels['ready_description'])
     current = json.loads(gh('issue', 'view', str(number), '-R', repo,
                             '--json', 'labels') or '{}')
     gh('issue', 'edit', str(number), '-R', repo, '--add-label', primary)
@@ -1193,7 +1191,7 @@ def main(argv):
             print(f'#{args.number}: {primary}')
             return 0
         if args.command == 'security':
-            ensure_label(args.repo, 'security', '00bbee',
+            ensure_label(args.repo, 'security', palette.color('security'),
                          'Security work: its lane takes a Claude Opus senior '
                          '(script/senior_model).')
             gh('issue', 'edit', str(args.number), '-R', args.repo, '--add-label', 'security')
@@ -1203,11 +1201,10 @@ def main(argv):
             print(f'{args.command} needs --label', file=sys.stderr)
             return 2
         if args.command == 'hold':
-            color = {'needs-architect': 'b60205', 'needs-bench': '667788', 'blocked': '554400',
-                     'held-by-lane': 'ffaa77',
-                     'held-for-red-trunk': '44aa66'}.get(args.label, 'd93f0b')
-            ensure_label(args.repo, args.label, color,
-                         'Held: not claimable until the hold is cleared.')
+            color = palette.find(args.label)
+            if color is not None:
+                ensure_label(args.repo, args.label, color,
+                             'Held: not claimable until the hold is cleared.')
         action = '--add-label' if args.command == 'hold' else '--remove-label'
         gh('issue', 'edit', str(args.number), '-R', args.repo, action, args.label)
         print(f'#{args.number}: {args.command} {args.label}')
@@ -1272,7 +1269,7 @@ def selftest():
         ('default ignore labels', labels['ignore'],
          ('repo-owners', 'outbound-pending', 'outbound-sent')),
         ('default ledger label', labels['ledger'], 'repo-ledger'),
-        ('default ready color', labels['ready_color'], 'fbca04'),
+        ('default ready color', palette.color('triaged'), palette.load()['triaged']),
         ('default ready description', labels['ready_description'],
          'Assessed, ordered and claimable unless a hold label says otherwise.'),
         ('default claim command', settings['claim']['command'], 'script/claim'),
@@ -1353,10 +1350,25 @@ def selftest():
             os.environ['REPO_OWNER_CONFIG'] = saved_env
     cases += [
         ('hold label created on demand', (hold_rc, calls[:2], len(calls)),
-         (0, [('label', 'create', labels['holds'][0], '-R', 'o/r', '--color', 'b60205',
+         (0, [('label', 'create', labels['holds'][0], '-R', 'o/r', '--color',
+               palette.color(labels['holds'][0]),
                '--description', 'Held: not claimable until the hold is cleared.'),
               ('issue', 'edit', '4', '-R', 'o/r', '--add-label', labels['holds'][0])], 2)),
     ]
+    del calls[:]
+    saved_env = os.environ.pop('REPO_OWNER_CONFIG', None)
+    globals()['gh'] = fake_hold_gh
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            unknown_rc = main(['hold', 'o/r', '4', '--label', 'no-such-label'])
+    finally:
+        globals()['gh'] = saved_gh
+        if saved_env is not None:
+            os.environ['REPO_OWNER_CONFIG'] = saved_env
+    cases.append(
+        ('hold with an unknown label creates no label',
+         (unknown_rc, [call for call in calls if call[:2] == ('label', 'create')]),
+         (0, [])))
 
     def run_security(argv):
         del calls[:]
@@ -1375,7 +1387,8 @@ def selftest():
     cases.append(
         ('security creates the label and then adds it', run_security(['security', 'o/r', '4']),
          (0, '#4: security\n',
-          [('label', 'create', 'security', '-R', 'o/r', '--color', '00bbee', '--description',
+          [('label', 'create', 'security', '-R', 'o/r', '--color', palette.color('security'),
+            '--description',
             'Security work: its lane takes a Claude Opus senior (script/senior_model).'),
            ('issue', 'edit', '4', '-R', 'o/r', '--add-label', 'security')])))
     cases.append(
@@ -1396,12 +1409,11 @@ def selftest():
         override_path = os.path.join(tmp, 'override.toml')
         with open(override_path, 'w', encoding='utf-8') as f:
             f.write('[labels]\nready = ["go"]\nprimary_ready = "go"\n'
-                    'ready_color = "00ff00"\nready_description = "Go now."\n')
+                    'ready_description = "Go now."\n')
         override = config.load(env={'REPO_OWNER_CONFIG': override_path})['labels']
         cases += [
             ('override ready labels', override['ready'], ('go',)),
             ('override primary ready', override['primary_ready'], 'go'),
-            ('override ready color', override['ready_color'], '00ff00'),
             ('default triage budget', settings['triage']['budget'], 10),
             ('default triage age hours', settings['triage']['age_hours'], 24),
         ]

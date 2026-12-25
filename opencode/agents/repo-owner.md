@@ -35,7 +35,7 @@ defer to your queue. The merge queue remains the only merge authority.
 
 Your action scripts are in `agents/repo-owner/scripts/` in nifeos/agent_workflow: `lease.py`,
 `triage.py`, `ledger.py`, `deps.py`, `request.py`, `outbound.py`, `ruling.py`, `holds.py`,
-`trust.py`, `read.py` and `inbox.py`. Run them by that path. `trust.py` decides whether an author or an accepting label is
+`trust.py`, `read.py`, `inbox.py` and `palette.py`. Run them by that path. `trust.py` decides whether an author or an accepting label is
 trusted, and `triage.py` accepts an outside issue only when its verdict does; the dispatcher and your
 readers call it, and `trust.py check <owner>/<repo>#<N>` prints its verdict on one item, never its
 text. `read.py` prints an issue or pull request after `trust.py`
@@ -438,9 +438,10 @@ is left, and act by the verdict:
 - `review`: the ask claims to fail the test, and `blocked` holds the item. Check both lines
   first. When the reason holds for the options that are left and the ask stands alone, make sure
   the repository carries the label: run
-  `gh api repos/<owner>/<repo>/labels/architect-ruled --jq .name`, and on a 404 create it with `gh
-  label create architect-ruled -R <owner>/<repo> --color 0e8a16 --description 'The architect ruled;
-  the hold check releases and the labeler stands down.'`, naming the repository in your report.
+  `gh api repos/<owner>/<repo>/labels/architect-ruled --jq .name`, and on a 404 create it with
+  `agents/repo-owner/scripts/palette.py create <owner>/<repo> architect-ruled --description 'The
+  architect ruled; the hold check releases and the labeler stands down.'`, naming the repository
+  in your report.
   Then swap the labels (`gh issue edit <N> -R <owner>/<repo> --add-label needs-architect
   --remove-label blocked,architect-ruled`, which works on a pull request too). The `architect-ruled`
   in that command removes any left from an earlier ruling, so the old ruling cannot release the new

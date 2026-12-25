@@ -1,0 +1,19 @@
+{
+  "architect-ruled": "0e8a16",
+  "blocked": "554400",
+  "escaped-defect": "00ff00",
+  "held-by-lane": "ffaa77",
+  "held-for-red-trunk": "44aa66",
+  "main-red": "cc0000",
+  "needs-architect": "b60205",
+  "needs-bench": "667788",
+  "outbound-pending": "ff1177",
+  "outbound-sent": "444433",
+  "pin-drift": "224477",
+  "repo-ledger": "663355",
+  "repo-owners": "bb9977",
+  "repo-owners-lock": "88cc44",
+  "request": "ff99bb",
+  "security": "00bbee",
+  "triaged": "fbca04"
+}
