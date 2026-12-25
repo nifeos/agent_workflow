@@ -44,17 +44,17 @@ digit follows.
   the copy. `LABEL_CREATORS` names the one file that may hold a label creation call:
   `agents/repo-owner/scripts/palette.py`.
 - In every other file: `gh\\s+label\\s+create`, and `colou?r` followed by quotes, `]`, `=`, `:`,
-  `,` or spaces and then six hexadecimal digits, in any letter case.
+  `,` or spaces, an optional `#` and then six hexadecimal digits, in any letter case.
 
 `COLOR_EXCEPTIONS` lists the file, color literal and reason of the literals that are not label
-colors. An entry that matches nothing in an existing file is itself a problem, so the table cannot
-go stale. `check_label_colors`, `COLOR_EXCEPTIONS`, `LABEL_CREATORS`, `label_problems` and
-`copy_problems` are provisional, minted in nifeos/agent_workflow#620 part 1.
+colors. An entry that matches nothing, also because its file is gone, is itself a problem, so the
+table cannot go stale. `check_label_colors`, `COLOR_EXCEPTIONS`, `LABEL_CREATORS`, `label_problems`
+and `palette_copy_problems` are provisional, minted in nifeos/agent_workflow#620 part 1 and #672.
 
 `main` runs `agents/repo-owner/scripts/palette.py check-copy` after `scan` and adds its lines to the
 problems. That check clones partsfoundry/crate-workflows, so a full lint reads GitHub once; when the
-palette cannot be read, lint fails and says so. `copy_problems` is the run of that command, and
-`label_problems` is the walk over the files `check_label_colors` reads and the stale-exception
+palette cannot be read, lint fails and says so. `palette_copy_problems` is the run of that command,
+and `label_problems` is the walk over the files `check_label_colors` reads and the stale-exception
 decision. `scan` calls `label_problems` once. `--selftest` runs neither `scan` nor `main`, so both
 stay offline.
 
@@ -83,7 +83,9 @@ not see a color built from parts, a label created by a raw API call without a co
 command inside a Python string. They also do not see a script that adds a label name to an issue
 without creating the label first (`ruling.py`, `trust.py`, `script/app_installations`,
 `script/orchestrator_asks.py`): if GitHub creates a missing label there, GitHub picks its color.
-Whether it does was not tested.
+Whether it does was not tested. Three more forms are not seen: the creation command with a global
+option before `label`, the command continued over two lines with a backslash, and the call that
+unpacks a list.
 """
 
 import ast
@@ -104,9 +106,9 @@ EM_DASH = "—"
 SKIP_WORDS = {"o'clock"}
 
 COLOR = re.compile(r"#?[0-9a-fA-F]{6}\Z")
-COLOR_IN_STRING = re.compile(r"(?:color=|--color )[0-9a-fA-F]{6}(?![0-9a-fA-F])")
+COLOR_IN_STRING = re.compile(r"(?:color=|--color )([0-9a-fA-F]{6})(?![0-9a-fA-F])")
 TEXT_LABEL_CREATE = re.compile(r"gh\s+label\s+create", re.I)
-TEXT_COLOR = re.compile(r"""colou?r["'\]\=:,\s]+([0-9a-fA-F]{6})(?![0-9a-fA-F])""", re.I)
+TEXT_COLOR = re.compile(r"""colou?r["'\]\=:,\s]+#?([0-9a-fA-F]{6})(?![0-9a-fA-F])""", re.I)
 COLOR_EXCEPTIONS = (
     ("script/permission_probe", "ededed",
      "throwaway probe-* labels in the probe's own repository, deleted by the same run; they are "
@@ -232,7 +234,7 @@ def label_problems(root):
     return problems
 
 
-def copy_problems(root, run=subprocess.run):
+def palette_copy_problems(root, run=subprocess.run):
     """The lines of `palette.py check-copy`, or one line naming a silent exit code."""
     script = os.path.join(root, PALETTE_SCRIPT)
     result = run([sys.executable, script, "check-copy"], capture_output=True, text=True)
@@ -565,6 +567,11 @@ def selftest():
         ("an exception passes",
          check_label_colors("script/permission_probe",
                             "#!/usr/bin/env python3\nx = 'ededed'\n"), 0),
+        ("an exception for a color inside a string passes",
+         check_label_colors("script/lane_measures",
+                            "#!/usr/bin/env python3\nx = 'color=a1b2c3'\n"), 0),
+        ("a non-Python color with a hash fails",
+         check_label_colors("skills/q/SKILL.md", "color: '#123456'\n"), 1),
         ("a Python syntax error fails",
          check_label_colors("agents/x.py", "x = (\n"), 1),
     ]
@@ -650,13 +657,14 @@ def selftest():
     diff_run = runner(1, stdout="triaged: copy ffffff, shared fbca04\n")
     silent_run = runner(1)
     copy_details = [
-        ("copy_problems is quiet on exit 0", copy_problems("/root", run=clean_run), []),
-        ("copy_problems returns the difference lines",
-         copy_problems("/root", run=diff_run), ["triaged: copy ffffff, shared fbca04"]),
-        ("copy_problems names a silent exit code",
-         (len(copy_problems("/root", run=silent_run)) == 1
-          and "exit 1" in copy_problems("/root", run=silent_run)[0]), True),
-        ("copy_problems runs palette.py check-copy",
+        ("palette_copy_problems is quiet on exit 0",
+         palette_copy_problems("/root", run=clean_run), []),
+        ("palette_copy_problems returns the difference lines",
+         palette_copy_problems("/root", run=diff_run), ["triaged: copy ffffff, shared fbca04"]),
+        ("palette_copy_problems names a silent exit code",
+         (len(palette_copy_problems("/root", run=silent_run)) == 1
+          and "exit 1" in palette_copy_problems("/root", run=silent_run)[0]), True),
+        ("palette_copy_problems runs palette.py check-copy",
          ("check-copy" in clean_run.calls[0][0]
           and clean_run.calls[0][0][1].endswith("scripts/palette.py")), True),
     ]
@@ -678,7 +686,7 @@ def main(argv):
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 1
     problems = scan(ROOT)
-    problems += copy_problems(ROOT)
+    problems += palette_copy_problems(ROOT)
     for p in problems:
         print(p)
     if problems:
