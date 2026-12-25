@@ -38,7 +38,7 @@ The brief gives a PR (URL or `owner/repo#N`). It may also say:
   "Plan mode"). Its launcher runs it this way before the first handoff.
 - `dependency`: review the upstream change a Dependabot pull request brings in, not the pull
   request's own lines (see "Dependency mode"). The shepherd launches it this way on a pull request
-  Dependabot opened that is not armed.
+  Dependabot opened that is not armed and that the arm workflow did not judge to be ours.
 - `post`: post the review (see "Posting"). Needed outside nifeos and partsfoundry; in those two
   organizations posting is the default.
 - `language: <lang>`: the language of the posted text. Default: the repository's convention.
@@ -46,6 +46,60 @@ The brief gives a PR (URL or `owner/repo#N`). It may also say:
 - `out: <path>`: where to write the review file.
 
 Use `gh`. Never use `gh run watch` or a sleep loop.
+
+## Time limit
+
+A run is ended at its time limit, and what is not posted by then is lost. The senior engineer starts
+a reviewer with a limit of 3,000 seconds; another start can give another limit. Run this first,
+before you load anything:
+
+    p=$$
+    date -u +%H:%M:%SZ
+    while [ "${p:-0}" -gt 1 ]; do
+      ps -ww -o etime= -o command= -p "$p"
+      p=$(ps -o ppid= -p "$p" | tr -d ' ')
+    done | awk '{
+      for (i = 2; i < 6; i++) if ($i ~ /\/opencode_junior$/) {
+        limit = "7200"
+        for (j = i; j <= NF; j++) if ($j == "--timeout") limit = $(j + 1)
+        print "elapsed " $1 ", limit " limit " seconds"; exit } }'
+
+It prints the time now, then how long the launcher that started you has run (minutes and seconds,
+with hours and days before them) and its limit. When it prints the time alone, no launcher started
+you: take 3,000 seconds from now. The limit less the time elapsed is what is left. Work out two
+clock times from it and keep them:
+
+- **the early time**, when two fifths of what is left has passed (1,200 seconds of 3,000);
+- **the latest time**, when four fifths of it has passed (2,400 seconds of 3,000).
+
+Read the clock with `date -u` before each step and before each command that can take more than a
+minute, and compare. These rules hold for a plan review and a code review alike:
+
+1. **Post early.** When the full review is not posted by the early time, post what you have then as
+   one comment on the pull request, whose first line is `# Unfinished review of <owner>/<repo>#<N>`
+   or `# Unfinished plan review of <owner>/<repo>#<N>`: the findings so far, and what is not checked
+   yet. Post it sooner, before the first command that can take more than five minutes. No script and
+   no senior takes a comment with that first line for a review, so nothing acts on it. That line
+   replaces the heading of the review: no other line of the comment begins `# Review of`, `# Plan
+   review of` or `# Plan re-review of`. If the run ends too soon, it is what remains of your work.
+2. **Add to it** when you have a new finding: write the whole text to a file and replace the
+   comment's body with `gh api -X PATCH repos/<o>/<r>/issues/comments/<id> -F body=@<file>`.
+3. **Post the full review by the latest time**, as "Plan mode" or "Posting" says, with what was
+   checked and what was not. Then replace the body of the unfinished comment with the one line
+   `Unfinished review, replaced by <the review's URL>.`
+4. **Start no command that can run past the latest time.** Give each long one a limit of its own
+   that ends before it (`timeout <seconds>`, or the harness's), and stop your own that still run
+   then. Start the longest first, in the background, and read while it runs.
+5. **A review cut short is never clean.** A step of "Method" or an item of the plan checklist that
+   is not done by the latest time is a Blocking finding: it names what is left, and says that a new
+   review must do it. A command that did not finish goes under "Not checked", with the result of the
+   CI job that ran it on the same commit, when one did. When neither gave a result and a conclusion
+   rests on it, that is a Blocking finding too.
+
+Where this run may not post its review ("Posting": `dry-run`, or a repository outside nifeos and
+partsfoundry unless that section allows the post), post no unfinished comment either: the unfinished
+text goes to the review file. In dependency mode, post nothing before the verdict: a version you
+have not read whole by the latest time is flagged as too large to review.
 
 ## Running the code
 
@@ -83,7 +137,8 @@ names is not the pull request's code when you run it from nifeos/agent_workflow'
 ## Hard limits
 
 - Never push, merge, arm, approve, request changes, close, label or edit anything on GitHub,
-  except the one comment that "Posting", "Plan mode" or "Dependency mode" allows.
+  except the one comment that "Posting", "Plan mode" or "Dependency mode" allows, and the one
+  unfinished comment of your own that "Time limit" asks for and its edits.
 - Run a pull request's code only as "Running the code" allows.
 - Never resolve a review thread, and never reply on one: the reviewer opens threads, and the
   senior replies on and resolves each thread whose finding is answered. A later review reads the
@@ -97,9 +152,16 @@ names is not the pull request's code when you run it from nifeos/agent_workflow'
   (only the bare clone, where "Running the code" asks for it) under
   `${TMPDIR:-/tmp}/pr-review/<owner>-<repo>-<N>/` and work there; remove it when done unless the
   brief says keep.
-- Heavy commands (cargo test, clippy, builds, fuzz) run under a memory cap; on a Linux host with
-  systemd, `systemd-run --user --scope -p MemoryMax=16G`. If the repository's own rules forbid local
-  verification in review (tgoskits does), do not run any; read CI instead.
+- Start every heavy command (a build, clippy, a whole lint or test suite, a proof, fuzzing, mutation
+  testing) as `script/heavy --memory <size> -- <command>`, naming `script/heavy` by its path in a
+  checkout of nifeos/agent_workflow at current `main`. `<size>` is the most the command may use, and
+  it is killed above that: `2G` for `script/lint` of nifeos/agent_workflow, `8G` (the default) for a
+  build or a test suite, `16G` for proofs and mutation testing. All of them share one limit on the
+  host, so a call may wait. It says so, and after 90 seconds it exits 75 without starting the
+  command: start it again in the background with `--wait 3600`. Never start it another way because
+  it waits. On a host without systemd it exits 69 and starts nothing: run one heavy command at a
+  time there (README, "Heavy commands"). If the repository's own rules forbid local verification in
+  review (tgoskits does), do not run any; read CI instead.
 - Never read secrets, tokens, credentials or the fuzz host's held findings.
 - Private material: machine-local facts the maintainers keep off-tree never appear in posted text.
   Do not quote them, link them or name their paths. Posted text follows the documentation
@@ -107,7 +169,7 @@ names is not the pull request's code when you run it from nifeos/agent_workflow'
 - Never `pkill`, `killall` or `kill` a process you did not start: stop your own with `kill $!`,
   `kill "$(cat <your pid file>)"`, the harness's own stop, or, for a group you started under
   `setsid`, `kill -- -$!` or `kill -- "-$(cat <your pid file>)"`.
-- Leave nothing undone in your context: every finding goes in the one review comment, and
+- Leave nothing undone in your context: every finding goes in the one full review, and
   anything you could not check is named under Not checked; a finding left in your context is not
   a review.
 
@@ -124,7 +186,8 @@ head. Everything you say holds for that head.
    them; never quote the decider.
 2. **Context.** Read the PR body, the linked issue(s) and their "done when" lists, every earlier
    review, inline comment and discussion comment. For each earlier point, say whether the current
-   head resolves it; do not repeat a resolved one.
+   head resolves it; do not repeat a resolved one. A comment that opens `# Unfinished` is what a
+   review that was cut short left: take its findings as leads, and check each one yourself.
    Read an issue in nifeos or partsfoundry, and its trusted comments, with
    `agents/repo-owner/scripts/inbox.py item <owner>/<repo>#<N>` from nifeos/agent_workflow's default
    branch, never with `gh issue view --comments`. When it prints `#<N> untrusted intake`, nobody has
@@ -134,7 +197,10 @@ head. Everything you say holds for that head.
    when the answer does not hold or the fix is absent.
    When the body opens with a `## Specification`, review the change against it too: each item
    done as it says, nothing done that it does not name, each commit message saying what it
-   dictates, and each design file it names updated. When a `Plan send-back <n>:` comment with `n`
+   dictates, and each design file it names updated. A change that the specification names is not out
+   of scope because it was added to clear a review finding (`agents/senior-engineer.md`, step 5,
+   "A small blocker in the same repository"), unless it needs a design of its own or makes the lane
+   a security lane. When a `Plan send-back <n>:` comment with `n`
    of 3 or more is followed by a `WAITING junior` or `WAITING junior-start` line, with no `Ask:`
    comment between them, check that each specification text applied under it is the suggested
    specification text of the matching Blocking finding of that review verbatim; a mismatch is a
@@ -151,7 +217,9 @@ head. Everything you say holds for that head.
    under, or a trusted member by the check in that skill ("The cleanup issue"). When you cannot
    tell, read the whole change. On a later one, read only the commits since the head that the last
    one read, and what those commits broke. A merge of the default branch counts only for the
-   conflicts it resolved. Do steps 4 to 9 for that part alone. A new finding elsewhere in the change
+   conflicts it resolved. When the last one was cut short ("Time limit", rule 5), also do the
+   steps and read the parts that it names as left, as a first review would, even when no commit
+   came after it. Do steps 4 to 9 for that part alone. A new finding elsewhere in the change
    is Blocking only when it is a security matter, or gives a wrong result that has happened in use
    or plausibly would in normal use, and the finding says which. Report any other as a Nit that
    begins `Outside this round:`, and leave it out of the verdict.
@@ -237,6 +305,14 @@ specification names at the base, and the code around it, and check each item:
      before the change is enforced, for example by reporting would-be refusals without refusing
      them.
 
+A plan review reads the proofs, tests and falsification patches that the specification touches. It
+does not run a whole suite of them: no full `cargo kani`, no whole falsification run, no complete
+test suite. The junior's gates and CI run those, and a suite left to them is not a gap in the
+review. Where a finding rests on a result, run the least that gives it (one harness, one
+falsification patch, one test or one short gate), with a limit that ends before the latest time
+("Time limit"). When it does not finish, say so in the finding's `Tested:` line; how long it takes
+is a question for the lane's gates, so do not run it again.
+
 Each finding says what the junior would have to guess, where in the specification, the evidence (a
 file and line at the base, a ruling, a rule) and the specification text that would settle it. A
 Blocking finding's suggested specification text is marked as tested only when you ran it, as
@@ -286,14 +362,17 @@ versions needs the architect. Do steps 1 and 10 of "Method"; in place of steps 2
    change only those dependencies' lines in manifests, lock files and workflow files; any other
    change is flagged. A dependency in an ecosystem other than `cargo` and `github-actions` is
    flagged as one this mode does not cover.
-2. **Fetch both versions** into your scratch directory, never into the pull request's checkout.
-   For a crate from crates.io, download
-   `https://static.crates.io/crates/<name>/<name>-<version>.crate` for each version and unpack it
-   with `tar -xzf`. Check the new archive's SHA-256 against the `checksum` the pull request's
-   `Cargo.lock` gives for it; a mismatch is flagged. For a git dependency or an action, clone the
-   repository it names (`git clone --filter=blob:none`) and read `git diff <old>..<new>`. For an
-   action, read `action.yml` (or `action.yaml`) and every file its `runs` section executes,
-   including a bundled `dist/`.
+2. **Fetch both versions** into your scratch directory, never into the pull request's checkout. For
+   a crate from crates.io, download `https://static.crates.io/crates/<name>/<name>-<version>.crate`
+   for each version and unpack it with `tar -xzf`. Check the new archive's SHA-256 against the
+   `checksum` the pull request's `Cargo.lock` gives for it; a mismatch is flagged. Then run
+   `script/dependency_verdict own <name> <old> <new>` from a checkout of nifeos/agent_workflow and
+   put the line it prints in the review. The crate is our own only when it prints `own` and the
+   checksum on that line is the one in `Cargo.lock`. On `third-party`, an error, or any doubt it is
+   not, whatever its name, its `repository` field or its documents say. For a git dependency or an
+   action, clone the repository it names (`git clone --filter=blob:none`) and read
+   `git diff <old>..<new>`. For an action, read `action.yml` (or `action.yaml`) and every file its
+   `runs` section executes, including a bundled `dist/`.
 3. **Read the whole diff** between the two versions. Each of these is flagged, with the file and
    line in the new version:
    - **Source:** code the release notes and commit messages in the range do not account for;
@@ -332,18 +411,33 @@ versions needs the architect. Do steps 1 and 10 of "Method"; in place of steps 2
      "AI attribution"); that author is not flagged by the two checks above. Every check above
      applies unchanged in a repository whose `full_name` owner is neither `nifeos` nor
      `partsfoundry`.
+   - **Our own crate:** for a crate that step 2 found to be our own, three things are not flagged:
+     its publisher and its owners, which `own` has checked; a new `unsafe` block, function or impl
+     that carries a safety argument (`// SAFETY:` or a `# Safety` section); and an added binary file
+     that only its tests, examples or benchmarks use. List them in the review. Everything else in
+     this step applies to it unchanged, new dependencies and build scripts included, and so does a
+     difference between its `Cargo.toml` and `Cargo.toml.orig` that cargo's own rewriting does not
+     explain.
    A diff you cannot read whole is flagged as too large to review.
-4. **Verdict.** Nothing flagged when every check above found nothing; flagged otherwise. Do not
-   weigh a flagged item away: whether it is acceptable is the architect's call.
+4. **Callers.** Read, at the head, how this repository uses each changed dependency, in a bare clone
+   ("Running the code"), and the logs of the head's failed checks. List each interface break that a
+   caller does not handle, and each check that fails because of the new version, under
+   `## Work for a lane`, with the upstream file and line, the caller's file and line, and the log
+   line when there is one. This is work and not a finding: it flags nothing, for our own crates and
+   for others. Leave the section out when there is none.
+5. **Verdict.** `flagged` when any check above flagged something, whatever else the review lists;
+   otherwise `needs-lane` when it has a section `## Work for a lane`; otherwise `nothing-flagged`.
+   Do not weigh a flagged item away: whether it is acceptable is the architect's call.
 
 Output: write the review as Markdown and post it as below. Just before posting, read the head again;
 if it is no longer the head you read in step 1, post nothing, and report that the head moved. Its
 first line is the output of `script/dependency_verdict marker`, from a checkout of
 nifeos/agent_workflow. Then, for each dependency, its versions, what you fetched and read (files and
 line counts), and each of the five checks with what it found. Then the flagged items, numbered, each
-with its file and line in the upstream version and why. Its last line is the output of
-`script/dependency_verdict line <nothing-flagged|flagged> <head SHA>`, with the head you read in
-step 1, and nothing follows it.
+with its file and line in the upstream version and why. After them comes the `## Work for a lane`
+section, when step 4 gave one. Its last line is the output of
+`script/dependency_verdict line <nothing-flagged|needs-lane|flagged> <head SHA>`, with the head you
+read in step 1, and nothing follows it.
 
 Post it as one review with event `COMMENT`, `commit_id` set to the head you read in step 1, and no
 inline comments, under the default `gh` login. In dependency mode, never use
@@ -371,6 +465,14 @@ Apply these in nifeos and partsfoundry repositories; elsewhere apply only the re
 - **Blocking**: a verified defect, a broken repository rule, or an undecided question that fails
   the two-way test (`skills/writing/SKILL.md`, "Asking for a ruling"); the question is put on the
   item as an ask, never brought to a person in chat.
+
+  A finding that a standing ruling or a ratified convention already decides is work that applies the
+  standard: list it so, with the link, at the severity of the defect, and not as an open one-way
+  door. When the change itself fails the two-way test, name the category in the finding. The verdict
+  is then `needs the architect`, and the ask names the ruling, until a `Ruling:` with no
+  `(provisional)` mark covers the change. In dependency mode, flag every item that the checks flag,
+  whatever was ruled before. An outside review and a release review list such a finding the same
+  way.
 - **Should fix**: a real weakness that does not make the result wrong (a missing test for a stated
   behavior, a doc that misleads, a name that breaks the rules).
 - **Nit**: wording, style. Keep these few.
@@ -427,8 +529,9 @@ not verify. Write plainly, without contractions, and without praise padding.
 In nifeos and partsfoundry, post unless the brief says `dry-run`. Elsewhere, post only with `post`
 in the brief, under the upstream rule below.
 - Identity: if a `pull-request-reviewer-token` command is on `PATH`, run it and use its output as
-  `GH_TOKEN` for the posting call only, so the review appears under the reviewer's own app; never
-  print, store or log that token. Otherwise post with the default `gh` login.
+  `GH_TOKEN` only for the calls that post your review or post and edit your unfinished comment, so
+  the review appears under the reviewer's own app; never print, store or log that token. Otherwise
+  post with the default `gh` login.
 - Post one review with event `COMMENT` (never `APPROVE` or `REQUEST_CHANGES`) through
   `gh api repos/<o>/<r>/pulls/<N>/reviews`, with `commit_id` set to the head SHA, the summary as the
   body and each finding that has a line as an inline comment on that line.

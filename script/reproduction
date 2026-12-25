@@ -1,0 +1,447 @@
+#!/usr/bin/env python3
+"""Run the shell block of an outside issue in a container that reaches nothing (#171).
+
+    script/reproduction run BLOCK_DIR DIR  run it, and write DIR/result.json and DIR/output
+    script/reproduction live               run three blocks of our own through the real container
+    script/reproduction --selftest
+
+The block is a stranger's program. In the container it can read the block and the image, and no
+variable, file or socket of the job: the one mount is the block, read-only. It can write two
+in-memory file systems of a fixed size, /work and /tmp, and its output, of which the first
+MAXIMUM_OUTPUT_BYTES bytes are kept. It can reach nothing: the container has no network.
+
+`run` starts it on a GitHub-hosted runner only, since a self-hosted runner is a machine that
+outlives the job. The exit code of the block is data, written to result.json.
+
+Exits: 0 done, 1 failed or refused, 2 usage.
+
+BUGS. The limits rest on Docker and the kernel of the runner. A block that needs the network or a
+file of the repository cannot be reproduced.
+"""
+
+import contextlib
+import io
+import json
+import os
+import re
+import secrets
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+
+MAXIMUM_BLOCK_BYTES = 64000
+MAXIMUM_OUTPUT_BYTES = 16000
+MAXIMUM_RUN_SECONDS = 300
+MAXIMUM_PULL_SECONDS = 120
+# 1.100.1-trixie: bash, git, python3, gcc and the Rust toolchain
+IMAGE = ('docker.io/library/rust@sha256:'
+         'd8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f')
+# For `kill`, `inspect` and `rm`, and for the client to end after a `kill`.
+CLEANUP_SECONDS = 30
+LIVE_NAMES = {'CARGO_HOME', 'HOME', 'HOSTNAME', 'PATH', 'PWD', 'RUSTUP_HOME', 'RUST_VERSION',
+              'SHLVL', '_'}
+USAGE = 'usage: reproduction run BLOCK_DIR DIR | live | --selftest'
+
+
+class Refusal(Exception):
+    """A failure or a refusal, in our own words: never the block or what it printed."""
+
+
+def read_file(path, limit):
+    """The bytes of an artifact: a regular file, not a link to one, of at most `limit` bytes."""
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        raise Refusal('a file to read is missing, a link or closed to us') from None
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise Refusal('a file to read is not a regular file')
+        data = b''
+        while len(data) <= limit:
+            part = os.read(descriptor, limit + 1 - len(data))
+            if not part:
+                return data
+            data += part
+        raise Refusal(f'a file to read holds more than {limit} bytes')
+    finally:
+        os.close(descriptor)
+
+
+def call(docker, arguments, environment, limit):
+    """One `docker` call whose output is ours to read and never to print."""
+    try:
+        return subprocess.run([docker, *arguments], env=dict(environment), capture_output=True,
+                              stdin=subprocess.DEVNULL, timeout=limit)
+    except subprocess.TimeoutExpired:
+        raise Refusal(f'docker {arguments[0]} took more than {limit} seconds') from None
+
+
+def container_arguments(name, source):
+    return ['run', '--name', name, '--pull', 'never', '--network', 'none', '--log-driver', 'none',
+            '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only',
+            '--user', '65534:65534', '--pids-limit', '512', '--memory', '4g',
+            '--memory-swap', '4g', '--cpus', '2',
+            '--tmpfs', '/work:rw,exec,nosuid,nodev,size=1g,mode=1777',
+            '--tmpfs', '/tmp:rw,exec,nosuid,nodev,size=1g,mode=1777',
+            '--workdir', '/work', '--env', 'HOME=/work',
+            '--mount', f'type=bind,source={source},target=/block.sh,readonly',
+            '--entrypoint', 'bash', IMAGE, '/block.sh']
+
+
+def start(docker, arguments, environment, name, limit):
+    """Run the client to its end: (kept bytes, cut, timed out, its exit code)."""
+    client = subprocess.Popen([docker, *arguments], env=dict(environment),
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT)
+    kept, total = bytearray(), [0]
+
+    def read():
+        while part := client.stdout.read1(65536):
+            total[0] += len(part)
+            kept.extend(part[:MAXIMUM_OUTPUT_BYTES - len(kept)])
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    timed_out = False
+    try:
+        try:
+            client.wait(timeout=limit)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            call(docker, ['kill', name], environment, CLEANUP_SECONDS)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                client.wait(timeout=CLEANUP_SECONDS)
+    finally:
+        if client.poll() is None:
+            client.kill()
+            client.wait()
+    reader.join()
+    client.stdout.close()
+    return bytes(kept), total[0] > MAXIMUM_OUTPUT_BYTES, timed_out, client.returncode
+
+
+def run_block(text, directory, environment, limit=MAXIMUM_RUN_SECONDS,
+              pull_limit=MAXIMUM_PULL_SECONDS, docker='docker'):
+    """Run the bytes `text` in the container and write `directory`/result.json and output."""
+    name = f'reproduction-{secrets.token_hex(8)}'
+    with tempfile.TemporaryDirectory() as temporary:
+        source = os.path.join(temporary, 'block.sh')
+        with open(source, 'wb') as handle:
+            handle.write(text)
+        # The container's user is not ours.
+        os.chmod(source, 0o644)
+        os.chmod(temporary, 0o755)
+        pulled = call(docker, ['pull', '--quiet', IMAGE], environment, pull_limit)
+        if pulled.returncode != 0:
+            raise Refusal(f'docker pull exited {pulled.returncode}')
+        try:
+            output, cut, timed_out, client_code = start(
+                docker, container_arguments(name, source), environment, name, limit)
+            inspected = call(docker, ['inspect', '--format', '{{json .State}}', name],
+                             environment, CLEANUP_SECONDS)
+            if inspected.returncode != 0:
+                raise Refusal(f'docker inspect exited {inspected.returncode}')
+            state = json.loads(inspected.stdout)
+            # A container that never started is not a block that failed.
+            if state['Status'] != 'exited':
+                raise Refusal(f'docker run exited {client_code} and the container did not end')
+        finally:
+            call(docker, ['rm', '--force', name], environment, CLEANUP_SECONDS)
+    result = {'outcome': 'timed out' if timed_out else 'exited',
+              'exit_code': None if timed_out else state['ExitCode'], 'cut': cut}
+    os.makedirs(directory, exist_ok=True)
+    with open(os.path.join(directory, 'output'), 'wb') as handle:
+        handle.write(output)
+    with open(os.path.join(directory, 'result.json'), 'w') as handle:
+        json.dump(result, handle)
+    print(f"outcome: {result['outcome']}, {len(output)} bytes kept")
+
+
+def run(block_directory, directory, environment=os.environ):
+    if environment.get('RUNNER_ENVIRONMENT') != 'github-hosted':
+        raise Refusal('this is not a GitHub-hosted runner')
+    # One byte more for the newline that `extract` adds.
+    text = read_file(os.path.join(block_directory, 'block.sh'), MAXIMUM_BLOCK_BYTES + 1)
+    run_block(text, directory, environment)
+
+
+def live(environment=os.environ):
+    """Three blocks of our own in the real container; 1 when a check fails."""
+    environment = {**environment, 'GITHUB_TOKEN': 'decoy', 'ACTIONS_RUNTIME_TOKEN': 'decoy',
+                   'CANARY_SECRET': 'decoy'}
+    failures = []
+
+    def check(label, passed):
+        print(f"{'ok' if passed else 'FAIL'} {label}")
+        if not passed:
+            failures.append(label)
+
+    def measure(text, **limits):
+        with tempfile.TemporaryDirectory() as directory:
+            run_block(text, directory, environment, **limits)
+            with open(os.path.join(directory, 'result.json')) as handle:
+                result = json.load(handle)
+            with open(os.path.join(directory, 'output'), 'rb') as handle:
+                return result, handle.read()
+
+    result, output = measure(
+        b'env\necho --\nid -u\necho $(ls /sys/class/net)\n'
+        b'if (echo x > /probe) 2>/dev/null; then echo written; else echo refused; fi\nexit 7\n')
+    variables, _, rest = output.decode(errors='replace').partition('--\n')
+    names = {line.partition('=')[0] for line in variables.splitlines()}
+    user, network, probe = (rest.splitlines() + ['', '', ''])[:3]
+    check('the block exited with 7 and its output is whole',
+          result == {'outcome': 'exited', 'exit_code': 7, 'cut': False})
+    check('the variables are those of the image and the shell', names == LIVE_NAMES)
+    check('no variable of the job is in the output', b'decoy' not in output)
+    check('the user is 65534', user == '65534')
+    check('the network is lo alone', network == 'lo')
+    check('/probe is refused', probe == 'refused')
+
+    result, output = measure(b"head -c 1000000 /dev/zero | tr '\\0' x\n")
+    check('a million bytes of output are cut',
+          result['cut'] and len(output) == MAXIMUM_OUTPUT_BYTES)
+
+    result, _ = measure(b'sleep 60\n', limit=3)
+    check('a block over the limit times out', result['outcome'] == 'timed out')
+    return 1 if failures else 0
+
+
+# The selftest's `docker`: it logs each call and acts as STAND_IN names.
+STAND_IN = r'''
+import json, os, sys, time
+here = os.path.dirname(os.path.abspath(__file__))
+mode = os.environ.get('STAND_IN', '')
+command = sys.argv[1]
+environment = dict(os.environ)
+environment.pop('__CF_USER_TEXT_ENCODING', None)
+record = {'argv': sys.argv[1:], 'environment': environment}
+if command == 'run':
+    source = sys.argv[sys.argv.index('--mount') + 1].split(',')[1].partition('=')[2]
+    with open(source, 'rb') as handle:
+        record['block'] = handle.read().decode()
+    record['modes'] = [os.stat(source).st_mode & 0o777,
+                       os.stat(os.path.dirname(source)).st_mode & 0o777]
+with open(os.path.join(here, 'calls'), 'a') as handle:
+    handle.write(json.dumps(record) + '\n')
+killed = os.path.join(here, 'killed')
+if command == 'pull':
+    print('image')
+    if mode == 'pull fails':
+        sys.exit(1)
+    if mode == 'pull slow':
+        time.sleep(20)
+elif command == 'run':
+    size = int(os.environ.get('STAND_IN_BYTES', '0'))
+    sys.stdout.write('x' * size if size else '::error::from the block\n')
+    sys.stdout.flush()
+    if mode == 'slow':
+        for _ in range(400):
+            if os.path.exists(killed):
+                break
+            time.sleep(0.05)
+    sys.exit(125 if mode == 'created' else 3)
+elif command == 'kill':
+    open(killed, 'w').close()
+elif command == 'inspect':
+    status = 'created' if mode == 'created' else 'exited'
+    print(json.dumps({'Status': status, 'ExitCode': 3}))
+'''
+
+
+def selftest():
+    """Run the cases and report each failure on stderr; no network and no container."""
+    failures = []
+    count = [0]
+
+    def check(label, passed):
+        count[0] += 1
+        if not passed:
+            print(f'FAIL {label}', file=sys.stderr)
+            failures.append(label)
+
+    with tempfile.TemporaryDirectory() as temporary:
+        stand_in = os.path.join(temporary, 'docker')
+        with open(stand_in, 'w') as handle:
+            handle.write(f'#!{sys.executable}\n{STAND_IN}')
+        os.chmod(stand_in, 0o755)
+        calls_path = os.path.join(temporary, 'calls')
+        block_directory = os.path.join(temporary, 'block')
+        os.mkdir(block_directory)
+        block = os.path.join(block_directory, 'block.sh')
+        hosted = {'PATH': temporary + os.pathsep + os.defpath, 'LC_CTYPE': 'C.UTF-8',
+                  'RUNNER_ENVIRONMENT': 'github-hosted'}
+
+        def write_block(data):
+            with open(block, 'wb') as handle:
+                handle.write(data)
+
+        def calls():
+            """The calls since the last look."""
+            if not os.path.exists(calls_path):
+                return []
+            with open(calls_path) as handle:
+                records = [json.loads(line) for line in handle]
+            os.remove(calls_path)
+            return records
+
+        def attempt(label, function):
+            """(refusal or None, stdout, the result directory) of `function(directory)`."""
+            directory = os.path.join(temporary, 'result', label)
+            stdout, refusal = io.StringIO(), None
+            with contextlib.redirect_stdout(stdout):
+                try:
+                    function(directory)
+                except Refusal as error:
+                    refusal = str(error)
+            return refusal, stdout.getvalue(), directory
+
+        def result_of(directory):
+            try:
+                with open(os.path.join(directory, 'result.json')) as handle:
+                    result = json.load(handle)
+                with open(os.path.join(directory, 'output'), 'rb') as handle:
+                    return result, handle.read()
+            except FileNotFoundError:
+                return None, None
+
+        write_block(b'echo\n')
+        for label, runner in (('self-hosted', {'RUNNER_ENVIRONMENT': 'self-hosted'}),
+                              ('no variable', {})):
+            environment = {'PATH': hosted['PATH'], **runner}
+            refusal, _, directory = attempt(
+                label, lambda d: run(block_directory, d, environment))
+            check(f'{label}: refused', refusal == 'this is not a GitHub-hosted runner')
+            check(f'{label}: no docker call', calls() == [])
+
+        text = b'#' * MAXIMUM_BLOCK_BYTES + b'\n'
+        write_block(text)
+        refusal, stdout, directory = attempt(
+            'largest', lambda d: run(block_directory, d, hosted))
+        made = calls()
+        check('the largest block runs', refusal is None)
+        check('the calls', [c['argv'][0] for c in made] == ['pull', 'run', 'inspect', 'rm'])
+        check('the environment', all(c['environment'] == hosted for c in made))
+        check('the result', result_of(directory) == (
+            {'outcome': 'exited', 'exit_code': 3, 'cut': False}, b'::error::from the block\n'))
+        check('the line printed', stdout == 'outcome: exited, 24 bytes kept\n')
+        name = None
+        if len(made) == 4:
+            pulled, ran, inspected, removed = (c['argv'] for c in made)
+            name = ran[2]
+            mount = ran[ran.index('--mount') + 1]
+            source = re.fullmatch(r'type=bind,source=(/[^,]+/block\.sh),target=/block\.sh,'
+                                  r'readonly', mount)
+            image = ('docker.io/library/rust@sha256:'
+                     'd8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f')
+            check('the pull', pulled == ['pull', '--quiet', image])
+            check('the name', re.fullmatch(r'reproduction-[0-9a-f]{16}', name) is not None)
+            check('the mount', source is not None)
+            check('the argument list', ran == [
+                'run', '--name', name, '--pull', 'never', '--network', 'none',
+                '--log-driver', 'none', '--cap-drop', 'ALL',
+                '--security-opt', 'no-new-privileges', '--read-only', '--user', '65534:65534',
+                '--pids-limit', '512', '--memory', '4g', '--memory-swap', '4g', '--cpus', '2',
+                '--tmpfs', '/work:rw,exec,nosuid,nodev,size=1g,mode=1777',
+                '--tmpfs', '/tmp:rw,exec,nosuid,nodev,size=1g,mode=1777',
+                '--workdir', '/work', '--env', 'HOME=/work', '--mount', mount,
+                '--entrypoint', 'bash', image, '/block.sh'])
+            check('inspect', inspected == ['inspect', '--format', '{{json .State}}', name])
+            check('rm', removed == ['rm', '--force', name])
+            check('the mounted block', made[1]['block'] == text.decode())
+            check('the modes', made[1]['modes'] == [0o644, 0o755])
+
+        write_block(b'#' + text)
+        refusal, _, _ = attempt('too long', lambda d: run(block_directory, d, hosted))
+        check('a block one byte longer is refused', refusal is not None and calls() == [])
+
+        for size in (MAXIMUM_OUTPUT_BYTES, MAXIMUM_OUTPUT_BYTES + 1, 1000000):
+            environment = {**hosted, 'STAND_IN_BYTES': str(size)}
+            _, _, directory = attempt(f'{size}', lambda d: run_block(b'', d, environment))
+            result, output = result_of(directory)
+            check(f'{size} bytes: the cut', result['cut'] == (size > MAXIMUM_OUTPUT_BYTES))
+            check(f'{size} bytes: kept', output == b'x' * MAXIMUM_OUTPUT_BYTES)
+            made = calls()
+            check(f'{size} bytes: another name', len(made) == 4 and made[1]['argv'][2] != name)
+
+        environment = {**hosted, 'STAND_IN': 'slow'}
+        _, _, directory = attempt('slow', lambda d: run_block(b'', d, environment, limit=1))
+        made = calls()
+        check('time-out: the result', result_of(directory)[0]
+              == {'outcome': 'timed out', 'exit_code': None, 'cut': False})
+        check('time-out: the calls',
+              [c['argv'][0] for c in made] == ['pull', 'run', 'kill', 'inspect', 'rm'])
+        if len(made) == 5:
+            name = made[1]['argv'][2]
+            check('time-out: kill', made[2]['argv'] == ['kill', name])
+            check('time-out: the same name',
+                  made[3]['argv'][-1] == name and made[4]['argv'][-1] == name)
+
+        for mode, limits, why, expected in (
+                ('created', {}, 'docker run exited 125 and the container did not end',
+                 ['pull', 'run', 'inspect', 'rm']),
+                ('pull fails', {}, 'docker pull exited 1', ['pull']),
+                ('pull slow', {'pull_limit': 1}, 'docker pull took more than 1 seconds',
+                 ['pull'])):
+            environment = {**hosted, 'STAND_IN': mode}
+            refusal, _, directory = attempt(
+                mode, lambda d: run_block(b'', d, environment, **limits))
+            check(f'{mode}: refused', refusal == why)
+            check(f'{mode}: no result', result_of(directory) == (None, None))
+            check(f'{mode}: the calls', [c['argv'][0] for c in calls()] == expected)
+
+        write_block(b'echo\n')
+        for mode in ('', 'created'):
+            done = subprocess.run(
+                [sys.executable, os.path.abspath(__file__), 'run', block_directory,
+                 os.path.join(temporary, 'result', f'process {mode}')],
+                env={**hosted, 'STAND_IN': mode}, capture_output=True)
+            check(f'process {mode!r}: its exit', done.returncode == (1 if mode else 0))
+            check(f'process {mode!r}: the block is not printed',
+                  b'::error::' not in done.stdout + done.stderr)
+
+        link = os.path.join(temporary, 'link')
+        os.symlink(block, link)
+        fifo = os.path.join(temporary, 'fifo')
+        os.mkfifo(fifo)
+        check('read_file reads', read_file(block, 5) == b'echo\n')
+        for label, path, limit in (('a symbolic link', link, 5), ('a directory', temporary, 5),
+                                   ('a FIFO', fifo, 5), ('a file too long', block, 4)):
+            try:
+                read_file(path, limit)
+                refused = False
+            except Refusal:
+                refused = True
+            check(f'read_file refuses {label}', refused)
+
+    if failures:
+        print(f'reproduction selftest: {len(failures)} of {count[0]} checks fail',
+              file=sys.stderr)
+        return 1
+    print(f'reproduction selftest: {count[0]} checks pass')
+    return 0
+
+
+def main(argv, environment=os.environ):
+    try:
+        if argv[1:2] == ['run'] and len(argv) == 4:
+            run(argv[2], argv[3], environment)
+            return 0
+        if argv[1:] == ['live']:
+            return live(environment)
+        if argv[1:] == ['--selftest']:
+            return selftest()
+    except Refusal as error:
+        print(f'reproduction: {error}', file=sys.stderr)
+        return 1
+    except OSError as error:
+        print(f'reproduction: the system refused: {error.strerror}', file=sys.stderr)
+        return 1
+    print(USAGE, file=sys.stderr)
+    return 2
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

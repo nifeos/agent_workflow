@@ -31,7 +31,7 @@ WORKFLOWS_REPO = "crate-workflows"
 WORKFLOWS_URL = "https://github.com/partsfoundry/crate-workflows.git"
 MARKER = "<!-- pin-drift: crate-workflows pins -->"
 LABEL = "pin-drift"
-LABEL_COLOR = "d4c5f9"
+LABEL_COLOR = "224477"
 LABEL_DESCRIPTION = "A partsfoundry crate repository pins an older or unreadable crate-workflows tag."
 TITLE = "Crate repositories behind the newest crate-workflows tag"
 

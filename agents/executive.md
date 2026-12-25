@@ -63,14 +63,15 @@ You set these dials, within these limits:
 | Cap on unfinished pull requests | `unfinished_limit` | 16 to 32 |
 | Owners seated at once | `seats_max` | at most 4 |
 | Which repositories go first | `seat_first` | no limit |
+| Starts that passes make in 24 hours | `starts_per_day` | no limit |
 | Which issues go first | the directions file | no limit |
 
-You also maintain `unfinished_exempt`, the list of exemptions from the cap. These five keys are in
+You also maintain `unfinished_exempt`, the list of exemptions from the cap. These six keys are in
 the host policy file; `script/orchestrator.py` ("THE POLICY") says where that file is, what each
-key does and when a key may be added. Change no other key. `starts_per_day` and the rest are the
-architect's, and so is `seat_skip`: it is not an order, because a pass seats no owner in a listed
-repository, even for an ask. An absent `seats_max` is no limit: add it when "THE POLICY" allows,
-and take it out only when a checkout goes back behind it, as that section says. After each edit run
+key does and when a key may be added. Change no other key. The rest are the architect's, and so is
+`seat_skip`: it is not an order, because a pass seats no owner in a listed repository, even for an
+ask. An absent `seats_max` is no limit, and an absent `starts_per_day` is 200: add either when "THE
+POLICY" allows, and take it out only before a checkout goes back behind it. After each edit run
 `script/orchestrator status` in the checkout that the fleet runs from. It exits 1 on a file that its
 own checkout cannot read, and says nothing about an older one.
 

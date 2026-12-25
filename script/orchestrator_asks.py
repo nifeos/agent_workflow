@@ -1,8 +1,8 @@
 """What a pass asks on a pull request when it cannot start the Claude senior of a lane, Sonnet or
-Opus.
+Opus, and on an issue when it cannot start the first Opus senior of it.
 
-`script/orchestrator_sonnets.py` loads this module and calls it; it is not a command. It loads
-nothing: the caller passes the modules that a function reads.
+`script/orchestrator_sonnets.py` and `script/orchestrator_opus_issues.py` call this module; it is
+not a command. It loads nothing: the caller passes the modules that a function reads.
 
 THE ASKS. A lane whose Claude senior, Sonnet or Opus, is due, and that only a person or another
 agent can move, gets one `Ask:` comment and the label `blocked`, so that the reason is on the pull
@@ -10,6 +10,12 @@ request and not only in `pass.log`. There are two kinds of due lane: a Sonnet la
 `STOP sonnet-fallback`, and an Opus lane, a security lane after an answered plan or final review or
 the end of its junior. The comment holds the lane by rule 9 of `script/sonnet_fallback.py`, and
 `ruling.py asks` finds it.
+
+An ask can also be on an issue: a security issue with no pull request, whose Opus senior a pass
+cannot start (`script/orchestrator_opus_issues.py`). That is the third kind, `issue`, and its event
+is `label <time>`, the time the label `security` was set. On an issue the comment holds nothing: the
+label `blocked` does, and where that label was refused, the count of runs or of refused starts since
+the label was set.
 
 What is published: the constants of this file, the event, and nothing else. No message of the
 launcher, no path and no text of the pull request. The list of causes, CAUSES, is closed. The write
@@ -48,7 +54,9 @@ Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#526: this mo
 `sonnet_text`, `asked`, `post` and the words `asked`, `ask-failed`, `ask-label-failed` and
 `ask-cap`. Provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495: `OPUS_ASK`,
 `ASKED_BY`, `NAMES`, `FULL`, `CLOSE`, `CLEAR`, `cause_text`, `plain`, `passes_by`, `opus_text`,
-`text_of` and the cause `list`.
+`text_of` and the cause `list`. Provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495:
+`ISSUE_ASK`, `issue_text`, the kind `issue` and the event `label <time>`. Provisional, minted
+2026-12-24 (UTC) in nifeos/agent_workflow#613: `STANDING_LINE`.
 """
 
 import re
@@ -59,8 +67,10 @@ SONNET_ASK = ('Ask: how does this lane go on, since an unattended pass cannot st
               'Sonnet senior?')
 OPUS_ASK = ('Ask: how does this lane go on, since an unattended pass cannot start its Claude '
             'Opus senior?')
-ASKED_BY = {'sonnet': SONNET_ASK, 'opus': OPUS_ASK}
-NAMES = {'sonnet': 'Sonnet', 'opus': 'Opus'}
+ISSUE_ASK = ('Ask: how does this issue go on, since an unattended pass cannot start its Claude '
+             'Opus senior?')
+ASKED_BY = {'sonnet': SONNET_ASK, 'opus': OPUS_ASK, 'issue': ISSUE_ASK}
+NAMES = {'sonnet': 'Sonnet', 'opus': 'Opus', 'issue': 'Opus'}
 REFUSED = ('sonnet senior refused: ', 'opus senior refused: ')
 # per key the published text, where `{name}` stands for that of NAMES
 CAUSES = {
@@ -92,8 +102,11 @@ REASONS = (
 )
 # `None` stands where the state of a junior whose launcher died keeps no end time
 EVENT = re.compile(r'stop [0-9TZ:-]+|(?:plan|final)-review https://github\.com/[\w./#-]+'
-                   r'|junior ses_[0-9a-f]{26} (?:[0-9TZ:-]+|None)')
+                   r'|junior ses_[0-9a-f]{26} (?:[0-9TZ:-]+|None)|label [0-9TZ:-]+')
 
+# the `Standing rulings:` line of each ask
+STANDING_LINE = ('Standing rulings: `skills/queue/SKILL.md` and any earlier ruling here; they do '
+                 'not say how this lane goes on after this event.')
 # the last option of each ask, and the recommendation to clear the cause
 CLOSE = '- C. Close the pull request. Cost to reverse: reopening it.'
 CLEAR = 'Recommendation: A, because the work so far stays and only this cause holds it.'
@@ -148,6 +161,7 @@ def sonnet_text(key, event, opus):
     if security and not opus:
         paragraphs.append('Fails the two-way test: security and trust; only a person starts the '
                           'senior of a security lane.')
+    paragraphs.append(STANDING_LINE)
     take_over = ('A person takes the lane over, with a Claude Opus senior for a security lane, and '
                  'puts the new owner on the owner line before the ruling is posted. Cost to '
                  'reverse: nothing outside this pull request.')
@@ -186,6 +200,7 @@ def opus_text(key, event):
                'Cost to reverse: nothing outside this pull request.',
                CLOSE)
     paragraphs = [OPUS_ASK,
+                  STANDING_LINE,
                   *_account('opus', 'the lane is security work, its Claude Opus senior is due', key,
                             event),
                   '\n'.join(options),
@@ -193,8 +208,34 @@ def opus_text(key, event):
     return '\n\n'.join(paragraphs) + '\n'
 
 
+def issue_text(key, event):
+    """The body of the ask about the cause `key` on `event` of an issue with no pull request."""
+    options = ('Options:',
+               '- A. Clear the cause. For two seniors that ended, read their last reports, and say '
+               'on the issue what is left to do. For three refused starts, read the log of the '
+               'pass on its host and remove the reason it gives. Then take the label `security` '
+               'off and set it again, post the ruling, and remove `blocked`: a pass starts the '
+               'Opus senior again. Cost to reverse: nothing outside this issue.',
+               '- B. A person starts the lane with a Claude Opus senior, and leaves `blocked` on '
+               'the issue until its draft is open. Cost to reverse: nothing outside this issue.',
+               '- C. Close the issue. Cost to reverse: reopening it.')
+    paragraphs = [ISSUE_ASK,
+                  STANDING_LINE,
+                  'Background: the issue carries the label `security`, so its lane takes a Claude '
+                  'Opus senior, and it has no pull request. The label `blocked` keeps it out of the '
+                  'ready list until this is ruled.',
+                  f'Cause: {cause_text("issue", key)}.',
+                  f'Event: `{event}`.',
+                  '\n'.join(options),
+                  'Recommendation: A, because the class of the issue stands and only this cause '
+                  'holds it.']
+    return '\n\n'.join(paragraphs) + '\n'
+
+
 def text_of(kind, key, event, opus):
-    """The body of the ask about a `kind` lane; `opus` is as `sonnet_text` takes it."""
+    """The body of the ask about a `kind` lane or issue; `opus` is as `sonnet_text` takes it."""
+    if kind == 'issue':
+        return issue_text(key, event)
     return opus_text(key, event) if kind == 'opus' else sonnet_text(key, event, opus)
 
 
@@ -217,7 +258,8 @@ def asked(node, kind, key, event, fallback, trusted):
 
 
 def post(round_, passing, pull_request, text):
-    """Comment `text` on `pull_request` and label it `blocked`; whether the comment was posted."""
+    """Comment `text` on `pull_request`, which may be an issue, and label it `blocked`; whether the
+    comment was posted."""
     repository, _, number = pull_request.partition('#')
     path = f'repos/{repository}/issues/{number}'
     try:
@@ -229,6 +271,7 @@ def post(round_, passing, pull_request, text):
         round_.read(round_.gh_read, 'api', '-X', 'POST', path + '/labels', '-f',
                     'labels[]=blocked')
     except passing.ReadFailed as err:
-        # not tried again, since the comment holds the lane
+        # not tried again, since the comment holds the lane. On an issue it holds nothing: the
+        # count of runs or of refused starts does
         round_.count('ask-label-failed', f'{pull_request} {err}')
     return True

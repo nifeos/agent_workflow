@@ -3,23 +3,23 @@
   "providers": {
     "vercel": {
       "models": {
-        "deepseek/deepseek-v4.1-flash-1017": {
+        "deepseek/deepseek-v4.1-flash-1214": {
           "body": {
             "providerOptions": {
               "gateway": {
                 "order": [
-                  "alibaba"
+                  "token-pass"
                 ]
               }
             }
           }
         },
-        "deepseek/deepseek-v4.1-flash-1214": {
+        "deepseek/deepseek-v4.1-flash-1017": {
           "body": {
             "providerOptions": {
               "gateway": {
                 "only": [
-                  "fireworks"
+                  "token-pass"
                 ]
               }
             }

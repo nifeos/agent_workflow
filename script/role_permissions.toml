@@ -54,11 +54,9 @@ app = "reviewer"
 [roles.shepherd]
 permissions = { pull_requests = "write", issues = "write", actions = "write", contents = "write", checks = "read", statuses = "read" }
 
-# ruled 2026-12-19: it comments and labels on its one repository and reads contents, nothing else;
-# `definition` names where its definition comes from until `agents/intake.md` lands.
+# ruled 2026-12-19: it comments and labels on its one repository and reads contents, nothing else.
 [roles.intake]
 permissions = { issues = "write", contents = "read" }
-definition = "nifeos/agent_workflow#160"
 
 # no token: it holds no shell.
 [roles.research-gatherer]

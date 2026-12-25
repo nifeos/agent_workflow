@@ -11,10 +11,16 @@ reserve_usd = 1.0
 unfinished_limit = 24
 unfinished_exempt = ["o/r", "o/r#7"]
 # The Claude Code seniors this host runs at once, Opus and Sonnet together; 0 when absent, which
-# starts no Opus senior. Over 0 an opencode senior is also refused on a lane or an issue shown to be
-# security work. A checkout older than this key refuses the file ("unknown key"), so add it only
-# once every checkout on the host that starts runs has it, and take it out before one goes back.
+# starts no Opus senior. Over 0 a pass also starts the first Opus senior of an issue labelled
+# `security`, and an opencode senior is refused on a lane or an issue shown to be security work.
+# Set it over 0 on one host only: two hosts can each start a senior on one issue before its draft
+# exists. A checkout older than this key refuses the file ("unknown key"), so add it only once every
+# checkout on the host that starts runs has it, and take it out before one goes back.
 # claude_seniors = 1
+# What serves the Flash routes: `token-pass` when absent; the other values spend prepaid credit.
+# A checkout older than this key refuses the file ("unknown key").
+# README.md, "What serves the Flash routes", has the steps.
+# flash_host = "token-pass-then-deepinfra"
 
 [remediate]
 prune_command = "python3 helpers/prune_worktrees.py --remove && python3 helpers/prune_build_output.py --remove"
@@ -29,16 +35,19 @@ minutes_per_rank = 60
 # nothing, and 200 is used when the key is absent. It counts only the starts that passes make, not
 # what a started run starts in turn and not a start a person makes, so it stops a loop that runs
 # away and is not a budget. 200 is above the about 165 starts that the 24 hours before it was chosen
-# would have made: 99 senior runs and 65 owner seats on one host. A launcher from a checkout older
-# than this section refuses a file that has it ("unknown section"), so add it only after the checkout
-# that the fleet runs from has it.
+# would have made: 99 senior runs and 65 owner seats on one host. Seats stop at 80 percent, 160 of
+# the default 200, so a host whose passes make more starts than that in a day seats no owner for
+# part of it. For seats all day, set the value above the day's starts divided by 0.8. A launcher
+# from a checkout older than this section refuses a file that has it ("unknown section"), so add it
+# only after the checkout that the fleet runs from has it.
 [pass]
 starts_per_day = 200
 # The next three say where passes seat repository owners. A checkout older than these keys refuses
 # the file ("unknown key"), so add them only once each checkout that starts runs has them.
-# Repositories that a pass seats before the others, in this order; [] when absent.
+# Repositories that a pass seats before the others, in this order, save a repository with a due
+# `main-red` issue, which comes first; [] when absent.
 seat_first = ["o/r"]
-# Repositories that a pass never seats; [] when absent.
+# Repositories that a pass never seats, and starts no lane from an issue in; [] when absent.
 seat_skip = ["o/s"]
 # No seat starts while this many run or are queued on the host; no limit when absent, 0 none.
 seats_max = 4

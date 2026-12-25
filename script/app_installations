@@ -108,6 +108,7 @@ The names are provisional (nifeos/record:design/naming.md).
 import argparse
 import contextlib
 import http.client
+import importlib.util
 import io
 import json
 import os
@@ -845,6 +846,8 @@ def issue_body(findings):
     lines = [MARKER,
              "Fails the two-way test: security and trust; an App installation decides which "
              "repositories an App can reach, and only the architect changes one.",
+             "Standing rulings: `script/app_installations.toml` and any earlier ruling here; they "
+             "say what each App should reach, and an installation still differs.",
              "`script/app_installations report` found App installations that do not match "
              "`script/app_installations.toml`. Only the architect changes an installation, in a "
              "browser; the table changes only in a pull request."]
@@ -1031,6 +1034,15 @@ def main(argv):
     except Exception as error:  # noqa: BLE001 - an unexpected fault must not exit 1
         print(f"app_installations: read failed: {type(error).__name__}", file=sys.stderr)
         return 3
+
+
+def load_ruling():
+    """The repo-owner script `ruling.py`, whose gate reads the report issue's body."""
+    path = os.path.join(HERE, "..", "agents", "repo-owner", "scripts", "ruling.py")
+    spec = importlib.util.spec_from_file_location("ruling", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def selftest():
@@ -1767,6 +1779,8 @@ def selftest():
                 "Fails the two-way test: security and trust; an App installation decides which "
                 "repositories an App can reach, and only the architect changes one."],
                 "the two-way line is not the second line")
+            missing = load_ruling().lacks(opened_body, True)
+            check(missing == [], f"the gate would refuse the body: it lacks {missing!r}")
             check(made.get("title") == TITLE, f"title {made.get('title')!r}")
             check(made.get("labels") == [LABEL], f"labels {made.get('labels')!r}")
             check("example-org/b" in opened_body, "the body does not name example-org/b")

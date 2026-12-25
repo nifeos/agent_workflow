@@ -5,7 +5,8 @@
     script/sandbox_egress.py forward --socket PATH -- COMMAND [ARG]...
 
 This is a module: `EgressProxy` is an HTTP CONNECT proxy that listens on a Unix socket outside a
-sandbox. Nothing uses it yet. `--selftest` checks it, and `forward` runs inside the sandbox.
+sandbox. `script/sandbox run --egress github` uses it. `--selftest` checks it, and `forward` runs
+inside the sandbox.
 
 THE HOSTS. It admits `github.com` and `api.github.com` on port 443, as exact names and never as a
 pattern or a suffix. A CONNECT proxy sees the host a client names and then carries TLS that it
@@ -24,13 +25,15 @@ connection is made only to a public address among the answers, and the log line 
 the client is told that the tunnel is open.
 
 THE DIRECTORIES. The socket is in a directory of its own, mode 0700, that no sandboxed process can
-write. The sandbox gets that directory by `--read-only`, which does not stop `connect`. The log is
-outside every directory that the sandbox sees. `start()` refuses a socket directory that is a
-symbolic link, is not a directory, is not the caller's or has any group or other permission. It
-cannot check what a sandbox mounts, so the caller has to.
+write. `script/sandbox` binds that directory read-only at `/run/egress` in the sandbox, and a
+read-only mount does not stop `connect`. The log is outside every directory that the sandbox sees.
+`start()` refuses a socket directory that is a symbolic link, is not a directory, is not the
+caller's or has any group or other permission. It cannot check what a sandbox mounts, so the caller
+has to.
 
 THE FORWARDER. `git`, `gh`, `curl` and opencode reach a proxy at a TCP address and not at a Unix
-socket. `forward` runs as the sandbox's first process. It listens on `127.0.0.1` port 3128, carries
+socket. `forward` is the command that the sandbox's first process starts. It listens
+on `127.0.0.1` port 3128, carries
 each connection to the socket at PATH and runs COMMAND. It sets `HTTPS_PROXY` and `https_proxy` to
 that address and `NO_PROXY` and `no_proxy` to the loopback's names, and it removes `HTTP_PROXY`,
 `http_proxy`, `ALL_PROXY` and `all_proxy`. It is no part of the boundary: a command that kills,
@@ -57,10 +60,9 @@ There is no idle limit and no byte count. `forward` is for a network namespace o
 its port is open to every process on the same loopback, and a second one there exits 3. A program
 that reads none of the variables reaches nothing. A command that itself exits 2, 3, 126 or 127
 reads as one of the exits above. Bytes that the command wrote to a tunnel and did not wait for may
-be lost when it exits. Processes that the command leaves behind end with it when `forward` is
-process 1. As process 1, `forward` does not see a signal that arrives before its handler is
-installed, which is a fraction of a second after the container starts. The command then runs on, so
-a caller that must stop it sends the signal again.
+be lost when it exits. In `script/sandbox`, `catatonit` is process 1 and `forward` is its child,
+and the processes that the command leaves behind end with the sandbox when `forward` exits. A signal
+that arrives before the handler is installed ends `forward`, so the command does not start.
 
 Name: provisional, minted 2026-12-24 (UTC) by lane/242-egress-proxy (#242), and `forward`, minted
 2026-12-24 (UTC) by lane/242-egress-forwarder (#242).
@@ -439,8 +441,8 @@ def _accept_forward(listener, path):
 
 def _wait_for(process):
     """Reap every child until `process` ends, and return its exit code."""
-    # Not `process.wait()`: as process 1 the forwarder inherits every orphan in the sandbox, and
-    # each one stays a zombie until this process reaps it.
+    # Not `process.wait()`: when it is process 1 the forwarder inherits every orphan in the
+    # sandbox, and each one stays a zombie until this process reaps it.
     while True:
         pid, status = os.wait()
         if pid == process.pid:
@@ -463,6 +465,8 @@ def forward(path, command):
             with contextlib.suppress(ProcessLookupError):
                 os.kill(process.pid, signum)
 
+    # An ignored SIGCHLD is inherited, and the kernel then reaps a child before its code is read.
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
     for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(signum, handle)
     try:
@@ -738,6 +742,8 @@ def _case_head(directory):
         answer = rig.ask(b"CONNECT " + b"a" * (1 << 20))
         _expect_answer(answer, 400, "refused malformed request")
         with _patched(HEAD_TIMEOUT=0.5):
+            # A client that sends nothing is ended by the time limit of its one read.
+            _expect_answer(rig.ask(b""), 400, "refused malformed request")
             client = rig.client(b"CONNECT")
             began = time.monotonic()
             while time.monotonic() - began < 2:
@@ -767,7 +773,8 @@ def _case_limit(directory):
         _expect(rig.lines()[-1].endswith(" - - refused too many connections"), f"{rig.lines()}")
         first.close()
         deadline = time.monotonic() + 2
-        answer = rig.ask(request)
+        # The loop always runs once, so the lines that run do not depend on when the slot is free.
+        answer = b"HTTP/1.1 503"
         while answer.startswith(b"HTTP/1.1 503") and time.monotonic() < deadline:
             time.sleep(0.05)
             answer = rig.ask(request)
@@ -818,8 +825,10 @@ def _case_log(directory):
 
 def _case_start(directory):
     deadline = time.monotonic() + WAIT
-    while threading.active_count() > 1 and time.monotonic() < deadline:
+    busy = True  # so that the loop always runs once, whatever the threads do
+    while busy and time.monotonic() < deadline:
         time.sleep(0.02)  # threads of earlier cases still close descriptors
+        busy = threading.active_count() > 1
     real, wide, taken = (os.path.join(directory, name) for name in ("real", "wide", "taken"))
     for path in (real, wide, taken):
         os.mkdir(path, 0o700)
@@ -1052,9 +1061,9 @@ def _finish(child, send=None):
     return child.returncode, output, errors
 
 
-def _ready(child):
-    _expect(select.select([child.stdout], [], [], 4 * WAIT)[0], "no `ready` in time")
-    line = child.stdout.readline()
+def _ready(stream):
+    _expect(select.select([stream], [], [], 4 * WAIT)[0], "no `ready` in time")
+    line = stream.readline()
     _expect(line == b"ready\n", f"read {line!r} and not `ready`")
 
 
@@ -1146,9 +1155,11 @@ def _case_exits(directory):
         handle.write("exit 0\n")
     os.chmod(plain, 0o600)
     ran = _shell("echo ran")
+    ignored = "egress.signal.signal(egress.signal.SIGCHLD, egress.signal.SIG_IGN)"
     taken = _listener().getsockname()[1]
     table = (("exit 37", rig.path, _shell("exit 37"), "", 37, 0),
              ("killed", rig.path, _shell("kill -9 $$"), "", 137, 0),
+             ("SIGCHLD ignored", rig.path, _shell("exit 7"), ignored, 7, 0),
              ("not found", rig.path, [os.path.join(directory, "absent")], "", 127, 1),
              ("not executable", rig.path, [plain], "", 126, 1),
              ("no socket", os.path.join(directory, "absent.sock"), ran, "", 3, 1),
@@ -1170,9 +1181,16 @@ def _case_signals(directory):
     rig = _Rig(directory)
     wait = _shell('trap "exit 7" TERM INT HUP; echo ready; i=0; '
                   "while [ $i -lt 600 ]; do sleep 0.05; i=$((i+1)); done")
+    # `forward` says on standard error that it waits for the command. A signal sent before that
+    # takes the path of `during_start` below. The two calls share a line, so no line starts between.
+    waiting = """
+wait = egress.os.wait
+egress.os.wait = lambda: (print("ready", file=sys.stderr, flush=True), wait())[1]
+"""
     for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-        child = _forward(rig.path, wait)
-        _ready(child)
+        child = _forward(rig.path, wait, waiting)
+        _ready(child.stdout)
+        _ready(child.stderr)
         child.send_signal(signum)
         code, _, errors = _finish(child)
         _expect(code == 7, f"{signum.name}: exit {code}: {errors[-200:]!r}")
@@ -1232,7 +1250,7 @@ except ConnectionResetError:
 def _case_gone(directory):
     rig = _Rig(directory)
     child = _forward(rig.path, _python(_UNTIL_THE_END))
-    _ready(child)
+    _ready(child.stdout)
     rig.proxy.stop()
     code, _, errors = _finish(child, b"go\n")
     _expect(code == 0, f"exit {code}: {errors[-200:]!r}")

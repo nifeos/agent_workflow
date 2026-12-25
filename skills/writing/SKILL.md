@@ -40,8 +40,10 @@ At the start of any writing work, read:
 
 ## Filing an issue
 
-First decide whether the finding needs an issue. Each issue costs a triage, a lane, a review and a
-merge, so take the first of these that fits:
+First decide whether the finding needs an issue. A mechanical change in the same repository that the
+open pull request itself needs goes into that pull request, unless it would make the lane a security
+lane (`agents/senior-engineer.md`, "Work", step 5, "A small blocker in the same repository"). Each
+issue costs a triage, a lane, a review and a merge, so take the first of these that fits:
 
 1. **Its own issue**, when the finding gives a wrong result, is a security matter, blocks other
    work, or was asked for by a person. In some repositories a finding must also show the harm ("The
@@ -149,16 +151,22 @@ brings a decision in chat or keeps a buffer of them.
 Only a decision that fails the two-way test goes to the architect. It fails when it is one of
 these: a one-way door, security and trust, money, an outward step, a public name, or a standing
 approval. Any other decision is a two-way door: it never carries `needs-architect`, and the
-repository owner rules it provisionally (`agents/repo-owner.md`, "Asks").
+repository owner rules it provisionally (`agents/repo-owner.md`, "Asks"). The one exception is a
+hold that nife's labeler or merge drain put on a pull request: while a rule still fires, only the
+architect releases it, and the owner posts its reading as a recommendation (the same section, "A
+labeler hold is the architect's alone").
 
 1. The ask's author posts the `Ask:` comment in the form below, then adds `blocked`, which keeps the
    item out of every lane while the ask waits. On a ready pull request the author also makes it a
    draft (`gh pr ready <N> --undo`), which is what holds it. The author never adds
-   `needs-architect`.
-2. The repository owner reviews the ask at its next turn. It checks the `Fails the two-way test:`
-   line first. When the line is missing or its reason does not hold, the owner rules the ask. When
-   the reason holds, the owner replaces `blocked` with `needs-architect`, and removes any
-   `architect-ruled` left from an earlier ruling so it cannot release the new hold.
+   `needs-architect`. When a labeler hold is on already, the author leaves every label as it is.
+2. The repository owner reviews the ask at its next turn. It checks the `Standing rulings:` line
+   first: it opens each link, and leaves out an option that a standing rule forbids. Then it checks
+   the `Fails the two-way test:` line against the options that are left. When the line is missing or
+   its reason does not hold, the owner rules the ask, unless it is about a labeler hold. When the
+   reason holds, the owner replaces `blocked` with `needs-architect`, and removes any
+   `architect-ruled` left from an earlier ruling so it cannot release the new hold. A full ask about
+   a one-way door that a standing ruling decides is posted again as the confirmation below.
 
 The review is of the ask itself, by a role other than its author, so a review that ran before the
 ask existed does not count. A fresh `pull-request-reviewer` reviews an ask the owner wrote.
@@ -168,12 +176,14 @@ package](https://github.com/nifeos/record/blob/main/notes/crate-reviews.md#clear
 package it clears, and the repository for a move already ruled, are not asked again, although
 creating a repository is an outward step.
 
-The ask comment stands alone on the item in one fixed form and opens with `Ask:`:
+The ask comment stands alone on the item in one of two fixed forms and opens with `Ask:`:
 
 ```markdown
 Ask: <the decision, in one sentence>
 
 Fails the two-way test: <category>; <one sentence saying why>
+
+Standing rulings: <links>; <why they do not decide it>
 
 Background: <two to four short paragraphs in plain words: what the thing is, why it matters now, what constrains it>
 
@@ -188,12 +198,42 @@ Recommendation: <option>, because <reason>.
 `public name` and `standing approval`. An ask about a two-way door leaves the line out, and an ask
 without the line is never the architect's. In nifeos/agent_workflow a workflow
 (`.github/workflows/needs-architect-gate.yml`) replaces `needs-architect` with `blocked` on an item
-whose newest ask lacks it. An issue that a script files for the architect carries the line in its
-body and needs no ask.
+whose newest ask lacks either line. An issue that a script files for the architect carries both
+lines in its body and needs no ask.
 
-Write one ask per item, with no lane jargon. Each option states what reversing it costs. The ask
-comment is the one form for a decision; a pull request body carries no separate section of
-questions.
+Every ask has the `Standing rulings:` line. It is `Standing rulings: <links>; <why they do not
+decide it>`, or `Standing rulings: none found in <where you looked>`. Look in the record (for a
+crate, its review entries too), in the repository's `AGENTS.md`, and in the rulings on the item
+itself. A standing ruling is a decision in the record, a rule in an `AGENTS.md`, or a ruling on an
+item by a trusted person. When it carries the mark `(provisional)`, say so in the line: it decides a
+two-way door, and never a confirmation. Read a linked item or comment only through `inbox.py`; a
+link that it does not print counts as no ruling. When the item already has a ruling, name it and say
+what has changed since, so that it no longer decides: "none found" is no answer there. Write the
+line without a line break, because the gate reads one line.
+
+An option that a standing rule forbids is not an option. Leave it out, or name it under
+`Background`, and apply the two-way test to the options that are left, also when only one is left.
+
+When a standing ruling already decides a one-way door, the ask is one line to confirm
+([ruled on #555](https://github.com/nifeos/agent_workflow/issues/555#issuecomment-8042720462)), and
+it stands alone in this form, with no background and no options:
+
+```markdown
+Ask: Confirm: <the answer>, which <link to the ruling> decides for <the question, in a few words>.
+
+Fails the two-way test: one-way door; <one sentence saying why>
+
+Standing rulings: <link to the ruling>; <how it decides this>
+```
+
+A ruling decides the question when it leaves one option. When two rulings disagree, when one has to
+be stretched to a case that it does not name, or when the options that are left still take judgment,
+write the full ask. The architect replies `Ruling: yes`, or `Ruling:` and what he wants instead.
+Nothing is acted on before he replies, and no provisional ruling stands in for the reply.
+
+Write one ask per item, with no lane jargon. Each option of a full ask states what reversing it
+costs. The ask comment is the one form for a decision; a pull request body carries no separate
+section of questions.
 
 The decision-maker replies on the item with a line that starts `Ruling:`. The repository owner
 handles it under the trust gate: a `Ruling:` line from an untrusted author is ignored. When a
@@ -205,7 +245,8 @@ A new `needs-architect` ask removes an `architect-ruled` left from an earlier ru
 ruling cannot release the new hold. An owner's provisional ruling on a two-way door does not add
 `architect-ruled`. When the decision-maker rules outside GitHub, whoever he tells comments
 `Ruling: <what he ruled or did>` on the item, then removes `needs-architect` and adds
-`architect-ruled`.
+`architect-ruled`. On a pull request with a labeler hold, the labels change only when the architect
+has answered the hold and each other ask that is his there (`agents/repo-owner.md`, "Rulings").
 
 ## Gates before a push
 

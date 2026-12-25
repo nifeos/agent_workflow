@@ -7,10 +7,11 @@ THE POLICY. `POLICY_ENV` (`AGENT_WORKFLOW_ORCHESTRATOR`) names an explicit TOML 
 variable is unset, the policy is `$XDG_CONFIG_HOME/agent_workflow/orchestrator.toml`, with
 `~/.config` when `XDG_CONFIG_HOME` is unset or empty. A policy that is absent falls back to
 `DEFAULTS` and says so once on stderr. A found file overlays `DEFAULTS` key by key; an unknown
-section or key, or a value of the wrong type or range, is refused. The fourteen keys are `slots`,
+section or key, or a value of the wrong type or range, is refused. The keys are `slots`,
 `per_owner`, `disk_floor_gb`, `reserve_usd`, `unfinished_limit`, `unfinished_exempt`,
-`claude_seniors`, `prune_command`, `order`, `minutes_per_rank`, `starts_per_day`, `seat_first`,
-`seat_skip` and `seats_max`; `load_policy` adds `source`, the path it read or `built-in-defaults`.
+`claude_seniors`, `flash_host`, `prune_command`, `order`, `minutes_per_rank`, `starts_per_day`,
+`seat_first`, `seat_skip` and `seats_max`; `load_policy` adds `source`, the path it read or
+`built-in-defaults`.
 
 `[host]` `unfinished_limit` and `unfinished_exempt` are read by the launcher's cap on unfinished
 pull requests (`script/unfinished_cap.py`). `unfinished_limit` is an integer at least 0 and is 24
@@ -23,17 +24,27 @@ minted by lane/unfinished-cap.
 
 `[host]` `claude_seniors` is the number of Claude Code seniors, Opus and Sonnet together, that the
 host runs at once. It is an integer at least 0 and is 0 when absent, from `CAP_DEFAULTS`: 0 starts
-no Opus senior. Over 0 the launcher also refuses an opencode senior on a lane or an issue shown to
-be security work, and reads the pull request or the issue for that. The bound refuses no Sonnet
-start. A checkout older than the key refuses a whole policy file that holds it (`unknown key`), so a
-person adds it only once every checkout on the host that starts runs has this code, and takes it out
-before one goes back behind it. The name `claude_seniors` is provisional, minted 2026-12-23 (UTC) in
-nifeos/agent_workflow#495.
+no Opus senior. Over 0 a pass also starts the first Opus senior of a security issue that has no pull
+request (`script/orchestrator_opus_issues.py`). The launcher then also refuses an opencode senior on
+a lane or an issue shown to be security work, and reads the pull request or the issue for that. The
+bound refuses no Sonnet start. A checkout older than the key refuses a whole policy file that holds
+it (`unknown key`), so a person adds it only once every checkout on the host that starts runs has
+this code, and takes it out before one goes back behind it. The name `claude_seniors` is
+provisional, minted 2026-12-23 (UTC) in nifeos/agent_workflow#495.
+
+`[host]` `flash_host` names what on the Vercel AI Gateway serves both Flash models: a key of
+`FLASH_HOSTS`, which gives the hosts it allows. It is `token-pass` when absent, from
+`CAP_DEFAULTS`: the Token Pass alone. Each other value spends prepaid AI Gateway Credits. Any
+value outside `FLASH_HOSTS` makes the whole policy file bad. A checkout older than the key refuses
+a whole policy file that holds it (`unknown key`), so a person adds it only once every checkout on
+the host that starts runs has this code, and takes it out before one goes back behind it. The name
+`flash_host`, its values and `FLASH_HOSTS` are provisional, minted by lane/429-provider-setting.
 
 `[pass]` `starts_per_day` is read by `script/orchestrator pass` alone, is an integer at least 0
 (0 means that a pass starts nothing) and is 200 when absent, from `PASS_DEFAULTS`. It counts the
 starts that passes make in the last 24 hours. It does not count what a started run starts in turn,
-nor a start that a person makes, so it stops a loop that runs away and is not a budget. It is 200
+nor a start that a person makes, so it stops a loop that runs away and is not a budget. Passes seat
+no owner once 80 percent of it is used ("THE SEATS" in script/orchestrator_pass.py). It is 200
 because the 24 hours before it was chosen had 99 senior runs and 65 owner seats on one host, about
 165 starts that passes would make. A launcher from a checkout older than the one that added
 `[pass]` refuses a policy file that holds it (`unknown section`), so a person adds the section only
@@ -43,12 +54,14 @@ are provisional.
 `[pass]` `seat_first`, `seat_skip` and `seats_max` are read by `script/orchestrator pass` alone,
 for the repository owners it seats, from `PASS_DEFAULTS`. `seat_first` and `seat_skip` are lists of
 `<owner>/<repo>` strings, compared without case, and are `[]` when absent: a pass seats the
-repositories of `seat_first` before the others, in that order, and seats none of `seat_skip`, which
-wins over `seat_first`. `seats_max` is an integer at least 0 (0 seats nobody) and is no limit when
-absent: a pass starts no seat while that many run or are queued on the host, whoever started them.
-A launcher and a pass from a checkout older than the one that added these keys refuse a policy file
-that holds one (`unknown key`), so a person adds them only once every checkout on the host that
-starts runs has this code, and takes them out again before one goes back behind it.
+repositories of `seat_first` before the others, in that order, save a repository with a due
+`main-red` issue, which comes before them, and seats none of `seat_skip`, which wins over
+`seat_first`. `seat_skip` also keeps a pass from starting a lane from an issue there.
+`seats_max` is an integer at least 0 (0 seats nobody) and is no limit when absent: a pass starts no
+seat while that many run or are queued on the host, whoever started them. A launcher and a pass from
+a checkout older than the one that added these keys refuse a policy file that holds one (`unknown
+key`), so a person adds them only once every checkout on the host that starts runs has this code,
+and takes them out again before one goes back behind it.
 
 Name: provisional, `starts_per_day`, minted 2026-12-22 (UTC) by lane/388-orchestrator-pass;
 `seat_first`, `seat_skip` and `seats_max`, minted 2026-12-23 (UTC) by lane/388-pass-seat-policy.
@@ -193,11 +206,12 @@ DEFAULTS = {
 # self-test compares.
 PASS_DEFAULTS = {'starts_per_day': 200, 'seat_first': [], 'seat_skip': [], 'seats_max': None}
 # The launcher's bounds, apart from DEFAULTS for the same reason.
-CAP_DEFAULTS = {'unfinished_limit': 24, 'unfinished_exempt': [], 'claude_seniors': 0}
+CAP_DEFAULTS = {'unfinished_limit': 24, 'unfinished_exempt': [], 'claude_seniors': 0,
+                'flash_host': 'token-pass'}
 UNFINISHED_ENTRY = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(#[1-9][0-9]*)?')
 SECTIONS = {
     'host': ('slots', 'per_owner', 'disk_floor_gb', 'reserve_usd', 'unfinished_limit',
-             'unfinished_exempt', 'claude_seniors'),
+             'unfinished_exempt', 'claude_seniors', 'flash_host'),
     'remediate': ('prune_command',),
     'queue': ('order', 'minutes_per_rank'),
     'pass': ('starts_per_day', 'seat_first', 'seat_skip', 'seats_max'),
@@ -205,6 +219,12 @@ SECTIONS = {
 ORDER = 'oldest-waiting-first'
 DEADLINE_ORDER = 'earliest-deadline-first'
 ORDERS = (ORDER, DEADLINE_ORDER)
+# Each value of `flash_host`, and the hosts on the Vercel gateway it allows, in the order they are
+# tried. `token-pass` is paid by the Token Pass, any other host by prepaid credit. The first entry is
+# the default. A host is added only after a check that it serves both pinned snapshots.
+FLASH_HOSTS = {'token-pass': ('token-pass',),
+               'token-pass-then-deepinfra': ('token-pass', 'deepinfra'),
+               'deepinfra': ('deepinfra',)}
 EPOCH = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
 LATEST = datetime.datetime.max.replace(tzinfo=datetime.timezone.utc)
 STARTED = 'started'
@@ -296,6 +316,10 @@ def _check_value(path, key, value):
     elif key == 'claude_seniors':
         if not _is_int(value) or value < 0:
             raise Error(f'{path}: claude_seniors must be an integer at least 0')
+    elif key == 'flash_host':
+        if not isinstance(value, str) or value not in FLASH_HOSTS:
+            raise Error(f'{path}: flash_host must be one of '
+                        + ', '.join(repr(host) for host in FLASH_HOSTS))
     elif key == 'unfinished_limit':
         if not _is_int(value) or value < 0:
             raise Error(f'{path}: unfinished_limit must be an integer at least 0')
@@ -320,7 +344,7 @@ def _overlay(path, document, values):
 
 
 def load_policy(env=None, announce=True):
-    """The flat policy: the fourteen keys and `source`. A missing default file falls back to
+    """The flat policy: every key and `source`. A missing default file falls back to
     DEFAULTS, PASS_DEFAULTS and CAP_DEFAULTS and says so on stderr; an explicit file that is missing
     or bad is an Error."""
     env = os.environ if env is None else env

@@ -5,7 +5,7 @@ description: >-
   proposals that need calef's approval. It changes no organization setting unless the
   policy and a recorded approval allow it.
 mode: primary
-model: vercel/deepseek/deepseek-v4.1-flash-1017
+model: vercel/deepseek/deepseek-v4.1-flash-1214
 permissions:
   - { action: "*", resource: "*", effect: deny }
   - { action: read, resource: "*", effect: allow }

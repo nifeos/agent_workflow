@@ -5,8 +5,9 @@
 
 A session of the intake role reads text that anyone can write, so it starts only after `start` has
 counted it. The launcher calls `start` with a record that `trust.route_untrusted` returned and the
-numeric id of the account that wrote the text. The session's reader and writer call `current`, and
-the reader calls `record_read`. This makes no network call and starts no process.
+numeric id of the account that wrote the text. The session's reader and writer call `current`, the
+reader calls `record_read` and the writer calls `claim_write`, which lets each session write once.
+This makes no network call and starts no process.
 
 The caps count the sessions that started less than `WINDOW` ago: `SESSIONS_PER_DAY` in all,
 `SESSIONS_PER_AUTHOR_PER_DAY` for one account and `SESSIONS_PER_ITEM_PER_DAY` for one item. They
@@ -17,7 +18,8 @@ The state is `agent_workflow/intake.json` under `$XDG_STATE_HOME`, or `~/.local/
 no title, body, comment or login. The account is its numeric id, which a rename does not change.
 A malformed or unreadable state refuses every start.
 
-Names: all provisional, minted by lane/170-intake-reader (#170).
+Names: all provisional, minted by lane/170-intake-reader (#170). lane/170-intake-end-code minted
+`end_code` and `END_CODE`.
 
 BUGS.
 
@@ -38,6 +40,7 @@ import io
 import json
 import os
 import re
+import secrets
 import sys
 import tempfile
 import uuid
@@ -63,6 +66,7 @@ WINDOW = datetime.timedelta(days=1)
 SESSION = 'AGENT_WORKFLOW_INTAKE_SESSION'
 TIME_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
 UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
+END_CODE = re.compile(r'[0-9a-f]{8}')
 
 
 class Refused(Failure):
@@ -97,20 +101,24 @@ def _locked(path):
 def _check_session(record):
     if not (isinstance(record, dict)
             and set(record) == {'repository', 'number', 'kind', 'author', 'started', 'removed',
-                                'partial'}
+                                'partial', 'written', 'end_code'}
             and isinstance(record['repository'], str)
             and _is_int(record['number'], 1)
             and isinstance(record['kind'], str)
             and _is_int(record['author'], 1)
-            and isinstance(record['partial'], bool)):
+            and isinstance(record['partial'], bool)
+            and isinstance(record['written'], bool)):
         return False
     try:
         trust._when(record['started'])
     except Failure:
         return False
-    removed = record['removed']
-    return removed is None or (
-        isinstance(removed, dict)
+    removed, code = record['removed'], record['end_code']
+    if removed is None:
+        return code is None
+    return (
+        isinstance(code, str) and bool(END_CODE.fullmatch(code))
+        and isinstance(removed, dict)
         and all(isinstance(name, str) and _is_int(count, 0) for name, count in removed.items()))
 
 
@@ -192,7 +200,8 @@ def start(record, author, settings, env=None, now=None):
         session = str(uuid.uuid4())
         sessions[session] = {
             'repository': repository, 'number': number, 'kind': record['kind'], 'author': author,
-            'started': now.strftime(TIME_FORMAT), 'removed': None, 'partial': False}
+            'started': now.strftime(TIME_FORMAT), 'removed': None, 'partial': False,
+            'written': False, 'end_code': None}
         _save(path, {'sessions': sessions})
     return session
 
@@ -212,7 +221,12 @@ def current(env=None):
 
 
 def record_read(session, removed, partial, env=None):
-    """Keep the greater count of each removed class for `session`, and `partial` once set."""
+    """Keep the greater count of each removed class for `session`, and `partial` once set.
+
+    Return a new end code, which replaces the one before. The reader prints it on its last line, so
+    an agent that hands it back to the writer has seen the end of that output. It is new in each
+    call, because a later read can be cut when the first was not.
+    """
     env = os.environ if env is None else env
     if not (isinstance(removed, dict)
             and all(name in visible_text.CLASSES and _is_int(count, 0)
@@ -231,7 +245,31 @@ def record_read(session, removed, partial, env=None):
             kept[name] = max(count, kept.get(name, 0))
         record['removed'] = kept
         record['partial'] = record['partial'] or partial
+        code = record['end_code'] = secrets.token_hex(4)
         _save(path, state)
+    return code
+
+
+def claim_write(session, env=None):
+    """Take the one write of `session`, and return its record as saved.
+
+    The writer calls this before its request to GitHub, so a write that fails is not tried again:
+    a second comment is worse than none.
+    """
+    env = os.environ if env is None else env
+    path = state_path(env)
+    with _locked(path):
+        state = _load(path)
+        record = state['sessions'].get(session)
+        if record is None:
+            raise Failure('intake: there is no such session')
+        if record['removed'] is None:
+            raise Failure('intake: read the item before writing')
+        if record['written']:
+            raise Failure('intake: this session has already written')
+        record['written'] = True
+        _save(path, state)
+    return record
 
 
 def selftest():
@@ -285,7 +323,8 @@ def selftest():
         session = start(record, account, settings, env=env, now=now)
         expect(json.loads(contents(env)), {'sessions': {session: {
             'repository': 'nifeos/nife', 'number': 7, 'kind': 'comment', 'author': account,
-            'started': '2026-12-24T12:00:00Z', 'removed': None, 'partial': False}}}, 'state')
+            'started': '2026-12-24T12:00:00Z', 'removed': None, 'partial': False,
+            'written': False, 'end_code': None}}}, 'state')
 
     def two(env):
         bad = [dict(routed(), title='text'), dict(routed(), role='lane'),
@@ -344,9 +383,12 @@ def selftest():
         short = json.loads(contents(env))
         del short['sessions'][session]['partial']
         texts = ['{"sessions": ', json.dumps(short)]
-        for key, value in (('author', str(account)), ('removed', {'control': -1})):
+        for changes in ({'author': str(account)},
+                        {'removed': {'control': -1}, 'end_code': '0a1b2c3d'},
+                        {'written': 0}, {'removed': {}, 'end_code': None},
+                        {'end_code': '0a1b2c3d'}, {'removed': {}, 'end_code': '0a1b2c3'}):
             state = json.loads(contents(env))
-            state['sessions'][session][key] = value
+            state['sessions'][session].update(changes)
             texts.append(json.dumps(state))
         for text in texts:
             with open(state_path(env), 'w', encoding='utf-8') as handle:
@@ -364,9 +406,13 @@ def selftest():
 
     def ten(env):
         session = begin(env)
-        record_read(session, {'tag-character': 3, 'control': 1}, True, env=env)
-        record_read(session, {'tag-character': 1, 'bidi-control': 2}, False, env=env)
-        record = current(dict(env, **{SESSION: session}))[1]
+        own = dict(env, **{SESSION: session})
+        first = record_read(session, {'tag-character': 3, 'control': 1}, True, env=env)
+        expect(current(own)[1]['end_code'], first, 'the first code')
+        second = record_read(session, {'tag-character': 1, 'bidi-control': 2}, False, env=env)
+        record = current(own)[1]
+        expect(record['end_code'], second, 'the second code')
+        expect(second != first, True, 'a new code')
         expect(record['removed'], {'tag-character': 3, 'control': 1, 'bidi-control': 2},
                'removed')
         expect(record['partial'], True, 'partial')
@@ -392,9 +438,10 @@ def selftest():
             first = start(routed(), account, settings, env=env)
             start(routed(), account, settings, env=env)
             record_read(first, {}, False, env=env)
+            claim_write(first, env=env)
         finally:
             globals().update(real)
-        expect(seen, [('_load', True), ('_save', True)] * 3, 'lock held')
+        expect(seen, [('_load', True), ('_save', True)] * 4, 'lock held')
         expect(os.stat(state_path(env)).st_mode & 0o777, 0o600, 'file mode')
         before = contents(env)
         refusal(lambda: record_read(str(uuid.uuid4()), {}, False, env=env))
@@ -404,7 +451,23 @@ def selftest():
         refusal(lambda: _save(state_path(env), {}))
         expect(contents(env), before, 'state')
 
-    cases = (one, two, three, four, five, six, seven, eight, nine, ten, eleven)
+    def twelve(env):
+        session = begin(env)
+
+        def refused(one, want):
+            before = contents(env)
+            expect(refusal(lambda: claim_write(one, env=env)), want, 'message')
+            expect(contents(env), before, 'state')
+
+        refused(session, 'intake: read the item before writing')
+        record_read(session, {}, False, env=env)
+        claimed = claim_write(session, env=env)
+        expect(claimed, current(dict(env, **{SESSION: session}))[1], 'the record returned')
+        expect(claimed['written'], True, 'written')
+        refused(session, 'intake: this session has already written')
+        refused(str(uuid.uuid4()), 'intake: there is no such session')
+
+    cases = (one, two, three, four, five, six, seven, eight, nine, ten, eleven, twelve)
     bad = 0
     for number, case in enumerate(cases, 1):
         with tempfile.TemporaryDirectory() as folder:

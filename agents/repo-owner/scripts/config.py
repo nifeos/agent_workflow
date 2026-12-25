@@ -20,7 +20,8 @@ untriaged issue is stale for `triage.py stale`); `[governance]`
 authors; `review_bots`, the bot logins whose review counts as a lane's review, trusted for
 nothing else; `wait_bots`, the bot logins whose `WAITING` line counts as a lane's wait and whose
 own pull request is read as a lane, and who also counts as an author whose pull request or issue
-states its security class (`script/security_senior.py`), trusted for nothing else;
+states its security class and as the account that sets the label `security` on an issue
+(`script/security_senior.py`), trusted for nothing else;
 `accepted_label`, the label a human
 member applies to accept an outside issue; `acceptance_not_before`, the UTC time after which an
 accepting label event can count, empty when none counts; `untrusted_role`, the role untrusted
@@ -124,11 +125,11 @@ DEFAULTS = {
             'senior-engineer': 'vercel/deepseek/deepseek-v4.1-flash-1214',
             'lane': 'vercel/deepseek/deepseek-v4.1-flash-1214',
             'pull-request-reviewer': 'vercel/deepseek/deepseek-v4.1-flash-1214',
-            'junior-engineer': 'vercel/deepseek/deepseek-v4.1-flash-1017',
-            'research-gatherer': 'vercel/deepseek/deepseek-v4.1-flash-1017',
-            'shepherd': 'vercel/deepseek/deepseek-v4.1-flash-1017',
-            'technical-writer': 'vercel/deepseek/deepseek-v4.1-flash-1017',
-            'organization-steward': 'vercel/deepseek/deepseek-v4.1-flash-1017',
+            'junior-engineer': 'vercel/deepseek/deepseek-v4.1-flash-1214',
+            'research-gatherer': 'vercel/deepseek/deepseek-v4.1-flash-1214',
+            'shepherd': 'vercel/deepseek/deepseek-v4.1-flash-1214',
+            'technical-writer': 'vercel/deepseek/deepseek-v4.1-flash-1214',
+            'organization-steward': 'vercel/deepseek/deepseek-v4.1-flash-1214',
         },
         'trailers': {
             'vercel/deepseek/deepseek-v4.1-flash-1214': {
