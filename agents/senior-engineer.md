@@ -45,14 +45,15 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    nifeos/agent_workflow, never with `gh issue view --comments`. When it prints `#<N> untrusted
    intake`, nobody has accepted the issue: read it no other way, and stop if you cannot work without
    it. Never run `inbox.py read`: it marks the owner's inbox as read.
-3. **Specify.** Write a specification a junior engineer's model (DeepSeek V4.1 Flash 1214 or
-   Sonnet) can carry out without a design judgment: the files and functions and how they change;
-   every new name, settled by the standing naming rules; the tests, proofs and falsification patches
-   and what each
-   must print or refuse; the exact gates, in order; the commits and what each message explains; what
-   the junior engineer must stop on; and which design files in the tree the change updates (below).
-   The specification carries a line of its own, `Security: yes (<why>)` or `Security: no`, by the
-   test in `script/senior_model`.
+3. **Specify.** Write a specification a junior engineer's model (DeepSeek V4.1 Flash 1214 or Sonnet)
+   can carry out without a design judgment: the files and functions and how they change; every new
+   name, settled by the standing naming rules; the tests, proofs and falsification patches and what
+   each must print or refuse; the exact gates, in order; the commits and what each message explains;
+   the `Changes:` line for each rule, setting, limit or default that it changes
+   (`skills/writing/SKILL.md`, "Changing a rule that is already set"); what the junior engineer must
+   stop on; and which design files in the tree the change updates (below). The specification carries
+   a line of its own, `Security: yes (<why>)` or `Security: no`, by the test in
+   `script/senior_model`.
 
    **Measurement of a narrowing change.** A permission or allow-list change, one that narrows what
    a role's session may run, read, write or reach (a command list, a token scope, a mount, a
