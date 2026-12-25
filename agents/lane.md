@@ -307,7 +307,10 @@ neither while one of these holds, and say in your report which one:
   (`skills/queue/SKILL.md`, "The stuck label"), as in a crate repository that names no label and
   pins crate-workflows v36 or earlier, that label alone is not one either: remove it when you mark
   the pull request ready. In every other repository, nifeos/agent_workflow and nifeos/nife included,
-  `blocked` is one until its reason is over;
+  `blocked` is one until its reason is over. When the final review lists a ruling for every change
+  that needs the architect, first release a labeler's `needs-architect` as
+  `skills/writing/SKILL.md`, "Release a hold under a ruling", says; when `ruling.py release`
+  refuses, the hold stands;
 - its newest `Ask:` comment by a trusted author has no later ruling by a trusted person. The ask's
   author adds `blocked` and not `needs-architect`, so here that label is a hold: leave it on;
 - its body names a wait that is not met, in whatever words;

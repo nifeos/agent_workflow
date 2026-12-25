@@ -360,10 +360,11 @@ Post it as one pull request comment (`gh api repos/<o>/<r>/issues/<N>/comments`)
 identity and attribution rules of "Posting", unless the brief says `dry-run`. Never edit the
 specification yourself.
 
-A verdict of `needs the architect` names a question that fails the two-way test, and the category
-it fails on (`skills/writing/SKILL.md`, "Asking for a ruling"). The senior puts it on the pull
-request as an ask, and the question is never brought to a person in chat. This review came before
-the ask, so it is not the independent review of it.
+A verdict of `needs the architect` names a question that fails the two-way test, and the category it
+fails on (`skills/writing/SKILL.md`, "Asking for a ruling"), and that no ruling of the architect
+answers by naming the exact change. The senior puts it on the pull request as an ask, and the
+question is never brought to a person in chat. This review came before the ask, so it is not the
+independent review of it.
 
 ## Dependency mode
 
@@ -493,8 +494,9 @@ Apply these in nifeos and partsfoundry repositories; elsewhere apply only the re
   A finding that a standing ruling or a ratified convention already decides is work that applies the
   standard: list it so, with the link, at the severity of the defect, and not as an open one-way
   door. When the change itself fails the two-way test, name the category in the finding. The verdict
-  is then `needs the architect`, and the ask names the ruling, until a `Ruling:` with no
-  `(provisional)` mark covers the change. In dependency mode, flag every item that the checks flag,
+  is then `needs the architect`, and the ask names the ruling, unless a ruling of the architect
+  names the exact change ("Changes that a ruling covers" below). An outward step always keeps that
+  verdict until he has ruled on that step. In dependency mode, flag every item that the checks flag,
   whatever was ruled before. An outside review and a release review list such a finding the same
   way.
 - **Should fix**: a real weakness that does not make the result wrong (a missing test for a stated
@@ -511,6 +513,42 @@ Apply these in nifeos and partsfoundry repositories; elsewhere apply only the re
   partsfoundry/crate-workflows, the finding also says whether the defect has happened in use, or
   plausibly would in normal use, because it gets its own issue only then ("The stopping rules"
   there gives the exceptions).
+
+## Changes that a ruling covers
+
+In a final review of a pull request that carries `needs-architect`, or that makes a change that
+fails the two-way test, list every such change: each match that the newest run of the labeler on
+this head printed in its log (its comment can be older than the head), a false one included, and
+each other break or edit to a decision that you find in the whole diff. This list covers the whole
+diff on a later final review too, even where step 3 of "Method" narrows the rest. For each, open the
+ruling that the pull request links, through `inbox.py`, and read what came after it on that item and
+on the pull request, since a later ruling can narrow it. It covers the change only when all of these
+hold:
+
+- it is a ruling by the architect, with no `(provisional)` mark;
+- it names this change. A general rule that implies it is not enough, and neither is a ruling on a
+  similar change;
+- for an edit to a decision of the record: the edit only brings the text level with what he has
+  ruled, or with what has landed under his ruling. It decides nothing new, changes nothing that was
+  decided and drops no condition.
+
+When you cannot tell, it is not covered. When the labeler's run on this head has not finished, or
+did not judge every rule, write `Not covered by a ruling: the labeler has not judged this head`.
+When two rulings cover one change together, split it into two lines, each with the part that its
+ruling names. Then write, under this heading in the review, one line for each change, outside any
+code block and with no line break:
+
+```
+Covered by a ruling: <the change>; <the URL of the ruling's comment>
+Not covered by a ruling: <the change, and why>
+```
+
+When every change is covered, write `Not covered by a ruling: none` once, and the verdict is not
+`needs the architect` for them. Write the verdict in the exact words of the structure, with nothing
+after them: the hold is not a condition to name there. `agents/repo-owner/scripts/ruling.py release`
+reads these lines and the verdict, and takes the labeler's hold off on the strength of them. When
+one is not covered, the verdict is `needs the architect`. A pull request with no such change gets no
+such line.
 
 ## Output
 
@@ -534,6 +572,7 @@ scratch file with a shell command (a `cat` heredoc), never an editor tool. Struc
 - Scenario: <concrete input or state → wrong result>
 - Evidence: <code path, test you ran and its output, log line, spec section>
 - Suggested change: <specific>
+## Changes that a ruling covers (when there are any)
 ## Earlier review points
 ## Verification (CI on the head, what ran, failures and their cause; local runs if any)
 ## Prior art and best in class
