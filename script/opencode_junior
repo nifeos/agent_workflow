@@ -472,7 +472,12 @@ session gets. Every session it starts finds `script/session_path/gh` before the 
 the reads that `script/gh_reads.py` names with a read-only App token, and the rest with the login.
 
 THE CLAUDE LIMIT. No command here reads how much of the Claude subscription is left: a start is the
-test. A run's log may hold `rate_limit_event`, and nothing reads it yet. The limit is reached when a
+test. Each Claude run keeps the last `rate_limit_event` of its log as `claude-usage.json` beside the
+orchestrator's state, with three fields: `read`, `status` and `week`; no start reads that file yet.
+`week` comes from `unifiedWindows` and `usageScopes`, which are not documented and may go. The names
+`claude-usage.json`, `read`, `week`, `claude_log`, `claude_reading`, `keep_claude_reading`,
+`claude_week_path` and `read_claude_week` are provisional, minted 2026-12-25 (UTC) in
+nifeos/agent_workflow#556. The limit is reached when a
 Claude Code run ends before its first turn and its reason names the limit. The line is `Claude Code
 did not start the <who>: <reason>`, where `<who>` is `reviewer` or the senior's role and `<reason>`
 is Claude Code's own text, else the last line of its stderr, else its exit code. A reviewer's
@@ -2683,16 +2688,19 @@ def last_line(path):
     return lines[-1] if lines else None
 
 
-def claude_result(log):
-    """The standing result object of the Claude Code run that wrote `log`, one JSON object a line,
-    else None. It is the last object whose top-level `type` is `result`, unless a later line shows
+def claude_log(log):
+    """`(result, limit)` of the Claude Code run that wrote `log`, one JSON object a line. `limit` is
+    `rate_limit_info` of the last object whose `type` is `rate_limit_event` and whose
+    `rate_limit_info` is an object, else None.
+
+    `result` is the standing result object, else None. It is the last object whose top-level `type` is `result`, unless a later line shows
     that the run went on: an `assistant` or `user` line with no `parent_tool_use_id`, or a line
     that is not blank and not a JSON object. Claude Code documents that a turn can start after a
     result, so a stream cut off in that turn would else end on the success of the turn before. An
     object of any other `type` changes nothing. What is left: a stream cut off with code 0 after the
     notice that starts a turn, and before that turn's first line, still ends on the result before
     it."""
-    result = None
+    result = limit = None
     try:
         with open(log, encoding='utf-8', errors='replace') as f:
             for line in f:
@@ -2706,12 +2714,116 @@ def claude_result(log):
                     result = None
                 elif obj.get('type') == 'result':
                     result = obj
+                elif obj.get('type') == 'rate_limit_event':
+                    if isinstance(obj.get('rate_limit_info'), dict):
+                        limit = obj['rate_limit_info']
                 elif (obj.get('type') in ('assistant', 'user')
                       and obj.get('parent_tool_use_id') is None):
                     result = None
     except OSError:
+        return None, None
+    return result, limit
+
+
+def claude_result(log):
+    """The standing result object of the run that wrote `log`, else None (`claude_log`)."""
+    return claude_log(log)[0]
+
+
+# The documented values of `status` of a usage limit, the least severe first.
+CLAUDE_STATUSES = ('allowed', 'allowed_warning', 'rejected')
+
+
+def claude_share(value):
+    """Whether `value` is a share of a limit: a finite number of at least 0, and no bool."""
+    return type(value) in (int, float) and 0 <= value < float('inf')
+
+
+def claude_week(limit):
+    """The largest share of a weekly limit that `limit` shows: every `seven_day` window of
+    `unifiedWindows`, and each limit that a model has to itself in `usageScopes`, where one that is
+    `at_limit` counts as at least 1. None when `seven_day` or one of those limits cannot be read,
+    since the largest of the rest could then pass a full one off as free."""
+    windows, scopes = limit.get('unifiedWindows'), limit.get('usageScopes')
+    if not isinstance(windows, dict) or 'seven_day' not in windows:
         return None
-    return result
+    if not isinstance(scopes, dict) or not isinstance(scopes.get('others'), dict):
+        return None
+    shares = []
+    for name, window in windows.items():
+        if name.startswith('seven_day'):
+            shares.append(window.get('utilization') if isinstance(window, dict) else None)
+    entries = list(scopes['others'].values())
+    if scopes.get('claimed') is not None:
+        entries.append(scopes['claimed'])
+    for entry in entries:
+        if not isinstance(entry, dict) or type(entry.get('at_limit')) is not bool:
+            return None
+        share = entry.get('utilization')
+        shares.append(share)
+        if entry['at_limit']:
+            shares.append(1)
+    if not all(claude_share(share) for share in shares):
+        return None
+    return max(shares)
+
+
+def claude_reading(limit, started):
+    """The record to keep of `limit`, as `claude_log` gives it, for a run that began at the aware
+    time `started`, or None when there is no event or its `status` is not a documented one. An event
+    has no time of its own, so `read` is the start of the run: the record looks older than it is,
+    never newer. No other field and no text of the event is kept."""
+    if limit is None or limit.get('status') not in CLAUDE_STATUSES:
+        return None
+    return {'read': utc_stamp(started), 'status': limit['status'], 'week': claude_week(limit)}
+
+
+def claude_week_path(orchestrator):
+    """`claude-usage.json`, beside the orchestrator's state file."""
+    return os.path.join(os.path.dirname(orchestrator.default_state_path()), 'claude-usage.json')
+
+
+def read_claude_week(path):
+    """The record at `path`, or None when the file is absent, cannot be read or is not valid."""
+    try:
+        with open(path, encoding='utf-8') as f:
+            record = json.load(f)
+        parse_utc(record['read'])
+        status, week = record['status'], record['week']
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if status not in CLAUDE_STATUSES or not (week is None or claude_share(week)):
+        return None
+    return record
+
+
+def keep_claude_reading(limit, started):
+    """Keep the reading of a Claude run that began at the aware time `started` in
+    `claude-usage.json`. With no reading it writes nothing, and the old record ages.
+
+    A run that started later replaces the record, also when its last event is older than the stored
+    one. When the stored `read` is not earlier than `started` and not in the future, the two runs
+    overlapped: the record then keeps the later `read`, the larger `week` (null when either is null)
+    and the more severe `status`. Two runs that end at the same moment can still lose one record.
+
+    It never changes the run: a fault is one line on stderr, since a review that is posted must not
+    fail over a record."""
+    try:
+        record = claude_reading(limit, started)
+        if record is None:
+            return
+        path = claude_week_path(load_orchestrator())
+        old = read_claude_week(path)
+        # `read` has whole seconds, so the two are compared in whole seconds
+        if old is not None \
+                and started.replace(microsecond=0) <= parse_utc(old['read']) <= utc_clock():
+            weeks = (old['week'], record['week'])
+            record = {'read': old['read'],
+                      'status': max(old['status'], record['status'], key=CLAUDE_STATUSES.index),
+                      'week': None if None in weeks else max(weeks)}
+        write_launchable(path, record)
+    except Exception as err:
+        print(f'opencode_junior: Claude usage not kept: {collapse(err)}', file=sys.stderr)
 
 
 def claude_usage(obj):
@@ -2770,7 +2882,7 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout):
     in no argument list. A senior's `--session-id` is `claude_session_id(session)`, a reviewer's a
     random UUID; `claude_tools` gives the tools. A run Claude Code ended before its first turn is a
     refused start, since it wrote no review: `script/review_wait` then prints `review-refused` and
-    the wait stands. An exit 0 whose output has no standing result object (`claude_result`) is a run
+    the wait stands. An exit 0 whose output has no standing result object (`claude_log`) is a run
     without a review, not a refused start. A run the model declined exits 1, and its message opens
     with the model and, for a reviewer, the fallback `CLAUDE_FALLBACKS` gives it. A signal is never
     a refused start, since a run killed after it posted a review must reach `review_wait`'s read of
@@ -2792,9 +2904,12 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout):
     with tempfile.TemporaryFile(mode='w+', encoding='utf-8') as stdin:
         stdin.write(prompt)
         stdin.seek(0)
+        started = utc_clock().replace(microsecond=0)
         code, interrupted, log, err = run_child(command, worktree, claude_env(worktree), timeout,
                                                 stdin=stdin)
-    obj = claude_result(log)
+    obj, limit = claude_log(log)
+    # before any refusal, so that a refused run records too
+    keep_claude_reading(limit, started)
     declined = claude_declined(obj)
     timed_out = code == 'timeout'
     if interrupted is not None:
@@ -12962,6 +13077,193 @@ def selftest_claude(expect):
                  launcher('continue', tmp, claude_session, message),
                  'a Claude Code session is not continued; start a new one'),
             ]
+            def clean(run):
+                return [row for row in run.stderr.splitlines() if row]
+
+            week_path = claude_week_path(module)
+
+            def stored():
+                try:
+                    with open(week_path, 'rb') as f:
+                        return f.read()
+                except OSError:
+                    return None
+
+            def put(content):
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(week_path)
+                if content is not None:
+                    with open(week_path, 'w', encoding='utf-8') as f:
+                        f.write(content if isinstance(content, str) else json.dumps(content))
+
+            def limited(week=0.4, status='allowed', windows=None, scopes=None, **more):
+                return {'status': status,
+                        'unifiedWindows': windows if windows is not None else
+                        {'five_hour': {'utilization': 0.99}, 'seven_day': {'utilization': week}},
+                        'usageScopes': scopes if scopes is not None else {'others': {}}, **more}
+
+            def event(limit):
+                return line('rate_limit_event', rate_limit_info=limit)
+
+            moment = utc_clock().replace(microsecond=0)
+
+            def before(minutes):
+                return moment - datetime.timedelta(minutes=minutes)
+
+            events = os.path.join(tmp, 'events.jsonl')
+            quoted = line('assistant', message=event(limited(status='rejected')))
+            with open(events, 'w', encoding='utf-8') as f:
+                f.write('\n'.join((event(limited(week=0.1)), event(limited(week=0.2)),
+                                   event(None), quoted, result())) + '\n')
+            found, limit = claude_log(events)
+            expect('claude log gives the last event',
+                   (limit, found == claude_result(events), found['type']),
+                   (limited(week=0.2), True, 'result'))
+            expect('claude record is whole',
+                   claude_reading(limited(overageStatus='x'), moment),
+                   {'read': utc_stamp(moment), 'status': 'allowed', 'week': 0.4})
+
+            def week_of(**fields):
+                return claude_reading(limited(**fields), moment)['week']
+
+            def windows(**other):
+                return {'seven_day': {'utilization': 0.4}, **other}
+
+            def entry(share, at_limit=False):
+                return {'utilization': share, 'at_limit': at_limit, 'resets_at': 1}
+
+            def others(*entries, **more):
+                return {'others': {f'id{n}': one for n, one in enumerate(entries)}, **more}
+
+            included = 'seven_day_overage_included'
+            weeks = [
+                ('a second weekly window',
+                 week_of(windows=windows(**{included: {'utilization': 0.95}})), 0.95),
+                ('true in the second window',
+                 week_of(windows=windows(**{included: {'utilization': True}})), None),
+                ('the second window alone',
+                 week_of(windows={included: {'utilization': 0.95}}), None),
+                ('no unifiedWindows',
+                 claude_reading({'status': 'allowed', 'usageScopes': {'others': {}}},
+                                moment)['week'], None),
+                ('an entry of others', week_of(scopes=others(entry(0.9))), 0.9),
+                ('claimed', week_of(scopes={'others': {}, 'claimed': entry(0.9)}), 0.9),
+                ('at_limit counts as 1', week_of(scopes=others(entry(0.5, True))), 1),
+                ('at_limit over 1', week_of(scopes=others(entry(1.2, True))), 1.2),
+                ('an empty others', week_of(scopes={'others': {}}), 0.4),
+                ('claimed is null', week_of(scopes={'others': {}, 'claimed': None}), 0.4),
+                ('no usageScopes',
+                 claude_reading({'status': 'allowed', 'unifiedWindows': windows()},
+                                moment)['week'], None),
+                ('usageScopes is a list', week_of(scopes=[]), None),
+                ('usageScopes without others', week_of(scopes={'claimed': entry(0.1)}), None),
+                ('an entry without utilization',
+                 week_of(scopes=others({'at_limit': False})), None),
+                ('at_limit is a string', week_of(scopes=others(entry(0.1, 'no'))), None),
+                *((f'week {value!r}', week_of(week=value), None)
+                  for value in (True, '0.5', float('nan'), -1)),
+            ]
+            expect('claude week: all weekly limits count',
+                   [(label, got) for label, got, _want in weeks],
+                   [(label, want) for label, _got, want in weeks])
+
+            def record(minutes, week, status='allowed'):
+                return {'read': utc_stamp(before(minutes)), 'status': status, 'week': week}
+
+            def kept(old, minutes=120, **fields):
+                """The record after a run started `minutes` ago keeps its reading over `old`."""
+                put(old)
+                keep_claude_reading(limited(**fields), before(minutes))
+                return json.loads(stored())
+
+            put(record(10, 0.81))
+            untouched = stored()
+            keep_claude_reading(limited(status='new'), moment)
+            keep_claude_reading(None, moment)
+            expect('claude record stays without a reading', stored(), untouched)
+
+            expect('claude overlapping runs keep the higher reading',
+                   [kept(record(10, 0.81), week=0.5), kept(record(10, 0.81), week=0.85),
+                    kept(record(10, 0.5, 'rejected'), week=0.4, status='allowed_warning'),
+                    kept(record(10, 0.4, 'allowed_warning'), week=0.5, status='rejected')],
+                   [record(10, 0.81), record(10, 0.85), record(10, 0.5, 'rejected'),
+                    record(10, 0.5, 'rejected')])
+            expect('claude record in the future or not JSON is replaced',
+                   [kept(record(-60, 0.81), week=0.5), kept('{', week=0.5)],
+                   [record(120, 0.5)] * 2)
+            expect('claude later run replaces the record',
+                   kept(record(10, 0.81, 'rejected'), minutes=5, week=0.2), record(5, 0.2))
+            put(None)
+            keep_claude_reading(limited(week=0.85), moment)
+            keep_claude_reading(limited(week=0.5), moment.replace(microsecond=500000))
+            expect('claude runs of one second overlap', json.loads(stored()), record(0, 0.85))
+            no_week = {'status': 'allowed'}
+            put(record(10, None))
+            keep_claude_reading(limited(week=0.5), before(120))
+            first_null = json.loads(stored())
+            put(record(10, 0.5))
+            keep_claude_reading(no_week, before(120))
+            expect('claude overlapping runs keep a null week',
+                   [first_null, json.loads(stored())], [record(10, None)] * 2)
+            expect('claude stored record that is not valid is replaced',
+                   [kept([], week=0.5), kept(record(10, True), week=0.5),
+                    kept(record(10, 0.9, 'new'), week=0.5)],
+                   [record(120, 0.5)] * 3)
+
+            def no_orchestrator():
+                raise Failure('cannot load it')
+
+            put(None)
+            real_loader = globals()['load_orchestrator']
+            globals()['load_orchestrator'] = no_orchestrator
+            said = io.StringIO()
+            try:
+                with contextlib.redirect_stderr(said):
+                    keep_claude_reading(limited(), moment)
+                raised = False
+            except Failure:
+                raised = True
+            finally:
+                globals()['load_orchestrator'] = real_loader
+            expect('claude record with no orchestrator',
+                   (raised, said.getvalue(), stored()),
+                   (False, 'opencode_junior: Claude usage not kept: cannot load it\n', None))
+
+            whole = stream(good, limit='allowed').replace(
+                line('rate_limit_event', rate_limit_info={'status': 'allowed'}),
+                event(limited()))
+            began_file = out_path('began')
+            r = launcher(*start, FAKE_CLAUDE_STREAM=whole, FAKE_CLAUDE_RUN=(
+                f'date -u +%Y-%m-%dT%H:%M:%SZ > {shlex.quote(began_file)}; '
+                'printf "%s\\n" "$FAKE_CLAUDE_STREAM"; sleep 2'))
+            got = json.loads(stored() or b'{}')
+            began = text('began').strip()
+            expect('claude record has the start of the run',
+                   (r.returncode, sorted(got), got.get('week'),
+                    bool(got) and parse_utc(got['read']) <= parse_utc(began)),
+                   (0, ['read', 'status', 'week'], 0.4, True))
+
+            put(None)
+            r = launcher(*start, FAKE_CLAUDE_CODE='1',
+                         FAKE_CLAUDE_OUT=stream(refused, limit='rejected'))
+            got = json.loads(stored() or b'{}')
+            expect('claude refused run keeps its reading',
+                   (r.returncode, did_not + 'usage limit' in r.stderr, got.get('status')),
+                   (1, True, 'rejected'))
+
+            put(None)
+            sound = launcher(*start, FAKE_CLAUDE_OUT=whole)
+            put(None)
+            os.mkdir(week_path)
+            faulted = launcher(*start, FAKE_CLAUDE_OUT=whole)
+            os.rmdir(week_path)
+            extra_lines = [row for row in clean(faulted) if row not in clean(sound)]
+            expect('claude record that cannot be written changes nothing',
+                   (faulted.returncode, header(faulted), len(extra_lines),
+                    all(row.startswith('opencode_junior: Claude usage not kept: ')
+                        for row in extra_lines)),
+                   (sound.returncode, header(sound), 1, True))
+
             expect('claude refusals',
                    [(label, r.returncode, message in r.stderr, empty_state())
                     for label, r, message in refusals],
