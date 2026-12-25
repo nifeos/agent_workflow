@@ -1029,11 +1029,11 @@ membership, apps, the organization Actions policy, visibility, rename, archive, 
 organization steward or the configured decision-maker. Never read a secret value. Never weaken a
 ruleset or a branch protection without recorded approval.
 
-A drift between the file and the live repository is a finding other than a label's ("Labels" below).
-When the file is wrong, open a pull request that fixes it. When the live repository is wrong, open
-an issue titled `Settings request: <the settings>` with the Work form, put the whole output of
-`check-settings` in it, hold it with `triage.py hold <owner>/<repo> <N> --label blocked`, and record
-it in `Health`. It waits for the session that runs the orchestrator, which applies it
+A drift between the file and the live repository, other than a label's ("Labels" below), is a
+finding. When the file is wrong, open a pull request that fixes it. When the live repository is
+wrong, open an issue titled `Settings request: <the settings>` with the Work form, put the whole
+output of `check-settings` in it, hold it with `triage.py hold <owner>/<repo> <N> --label blocked`,
+and record it in `Health`. It waits for the session that runs the orchestrator, which applies it
 (`skills/queue/SKILL.md`, "Settings requests"), so brief no lane on it. When one is open already,
 comment on it instead.
 
