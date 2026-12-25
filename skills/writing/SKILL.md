@@ -183,9 +183,11 @@ Only a decision that fails the two-way test goes to the architect. It fails when
 a one-way door, security and trust, money, an outward step, a public name, or a standing approval.
 Any other decision is a two-way door: it never carries `needs-architect`, and the repository owner
 rules it provisionally (`agents/repo-owner.md`, "Asks"). The one exception is a hold that a labeler
-of nifeos/nife or nifeos/record, or nife's merge drain, put on a pull request: while what it matched
-is still there, only the architect releases it, and the owner posts its reading as a recommendation
-(the same section, "A labeler hold is the architect's alone").
+of nifeos/nife, nifeos/record or a crate, or nife's merge drain, put on a pull request: while what
+it matched is still there, only a ruling of the architect releases it. A ruling that he has already
+given releases it when it names the exact change ("Release a hold under a ruling" below). Otherwise
+the owner posts its reading as a recommendation (the same section, "A labeler hold is the
+architect's alone").
 
 1. The ask's author posts the `Ask:` comment in the form below, then adds `blocked`, which keeps the
    item out of every lane while the ask waits. On a ready pull request the author also makes it a
@@ -197,7 +199,9 @@ is still there, only the architect releases it, and the owner posts its reading 
    its reason does not hold, the owner rules the ask, unless it is about a labeler hold. When the
    reason holds, the owner replaces `blocked` with `needs-architect`, and removes any
    `architect-ruled` left from an earlier ruling so it cannot release the new hold. A full ask about
-   a one-way door that a standing ruling decides is posted again as the confirmation below.
+   a one-way door that a standing ruling decides is posted again as the confirmation below, or
+   withdrawn when a ruling of the architect names the exact change and no hold is on that
+   `ruling.py release` does not take.
 
 The review is of the ask itself, by a role other than its author, so a review that ran before the
 ask existed does not count. A fresh `pull-request-reviewer` reviews an ask the owner wrote.
@@ -246,9 +250,24 @@ line without a line break, because the gate reads one line.
 An option that a standing rule forbids is not an option. Leave it out, or name it under
 `Background`, and apply the two-way test to the options that are left, also when only one is left.
 
-When a standing ruling already decides a one-way door, the ask is one line to confirm
-([ruled on #555](https://github.com/nifeos/agent_workflow/issues/555#issuecomment-8042720462)), and
-it stands alone in this form, with no background and no options:
+Write no ask when a ruling of the architect names the exact change
+([ruled on #555](https://github.com/nifeos/agent_workflow/issues/555#issuecomment-8073528188)). An
+edit to a decision of the record is such a change when it only brings the text level with what he
+has ruled, or with what has landed under his ruling, and decides nothing new
+([ruled on nifeos/record#898](https://github.com/nifeos/record/issues/898#issuecomment-8074013311)).
+An edit that changes what was decided, drops a condition or has no ruling to link is not one. The
+pull request links the ruling in its body, and its final review confirms that the ruling names the
+change ("Release a hold under a ruling" below).
+
+When a standing ruling decides a one-way door in any other way, the ask is one line to confirm. It
+is for these, and it stands alone in the form below, with no background and no options:
+
+- a change that a general rule only implies, and a part of a change that the ruling does not name;
+- an outward step;
+- a hold that `ruling.py release` does not take: a `needs-architect` that a person's login put on, a
+  labeler's hold in nifeos/nife, whose merge drain puts a released label back (nifeos/nife#5372),
+  and the hold on a new correction of error in nifeos/record, about which the ask is the full one
+  unless a ruling decides it.
 
 ```markdown
 Ask: Confirm: <the answer>, which <link to the ruling> decides for <the question, in a few words>.
@@ -272,13 +291,42 @@ handles it under the trust gate: a `Ruling:` line from an untrusted author is ig
 ruling needs discussion, the decision-maker may open a short session on that one item, discuss it,
 post the ruling on the item and exit. That is optional and not the main path.
 
-A ruling swaps the labels on the item: `needs-architect` comes off and `architect-ruled` goes on.
-A new `needs-architect` ask removes an `architect-ruled` left from an earlier ruling, so the old
+A ruling swaps the labels on the item: `needs-architect` comes off and `architect-ruled` goes on. A
+new `needs-architect` ask removes an `architect-ruled` left from an earlier ruling, so the old
 ruling cannot release the new hold. An owner's provisional ruling on a two-way door does not add
 `architect-ruled`. When the decision-maker rules outside GitHub, whoever he tells comments
 `Ruling: <what he ruled or did>` on the item, then removes `needs-architect` and adds
 `architect-ruled`. On a pull request with a labeler hold, the labels change only when the architect
-has answered the hold and each other ask that is his there (`agents/repo-owner.md`, "Rulings").
+has answered the hold and each other ask that is his there (`agents/repo-owner.md`, "Rulings"), or
+as the next section says.
+
+### Release a hold under a ruling
+
+A labeler puts `needs-architect` on a pull request without knowing what the architect has ruled.
+When his ruling names every change there that needs him, the lane releases the hold and he is not
+asked again:
+
+1. The body of the pull request links the comment of each ruling.
+2. The final review at the current head lists each such change with its ruling, and says that no
+   other is left (`agents/pull-request-reviewer.md`, "Changes that a ruling covers"). The author of
+   the change is never the only judge.
+3. When each finding is answered with no new commit, the lane's senior runs
+   `agents/repo-owner/scripts/ruling.py release <owner>/<repo>#<N>` from a checkout of
+   nifeos/agent_workflow at current `main`. The script checks the review, the rulings and who put
+   the label on, posts a comment that names them, and removes `needs-architect` alone. A new commit
+   ends the release: the labeler judges it again, and it needs a new final review.
+
+When the script refuses, the hold stays. When the final review is missing, older than the label or
+than a ruling on the pull request, at another head, lacks a line or adds words to its verdict, get a
+new one. When a link is missing or is not the comment's own address, correct it. When GitHub did not
+answer, run the command again. Post the ask when the review lists a change as not covered, when a
+ruling that it names does not count, or when the script does not take the hold at all. Never take
+the label off in another way.
+
+**No agent writes a ruling to clear a hold.** A `Ruling:` line in the architect's name is written by
+him, or by the agent that he himself told, in his meaning and on the item that he ruled. Every agent
+shares one GitHub login with him, so the script cannot tell who wrote a ruling or a review, and this
+rule is what stands there.
 
 ## Gates before a push
 
