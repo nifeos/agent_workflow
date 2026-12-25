@@ -36,8 +36,9 @@ When `script/hooks/refuse-rule-breaks` exists, it must be executable and pass it
 `script/installation_token`, `script/app_installations`, `script/sandbox`,
 `script/sandbox_egress.py`, `script/sandbox_token.py`, `script/visible_text`,
 `script/orchestrator`, `script/gh_reads`, `script/stable`,
-`script/stable_worktree` or `script/canary` exists, it must be executable and `--selftest` must
-exit 0, and likewise for `script/opencode_junior`'s `check` and `script/owners`'s `check`.
+`script/stable_worktree`, `script/canary`, `script/pull_request_body` or `script/heavy` exists, it
+must be executable and `--selftest` must exit 0, and likewise for `script/opencode_junior`'s
+`check` and `script/owners`'s `check`.
 It runs `--selftest` of every executable regular file directly under `agents/<role>/scripts/`, so a
 role script's selftest cannot go unrun. Every executable regular file directly under `script/`,
 `script/hooks/` or `agents/<role>/scripts/` must start with `#!`. Without one, a shell runs a Python
@@ -220,7 +221,7 @@ def scan(root):
                  "ownership_table", "installation_token", "app_installations", "sandbox",
                  "sandbox_egress.py", "sandbox_token.py",
                  "visible_text", "owners", "review_wait", "orchestrator", "gh_reads", "stable",
-                 "stable_worktree", "canary"):
+                 "stable_worktree", "canary", "pull_request_body", "heavy"):
         script = os.path.join(root, "script", name)
         if os.path.isfile(script):
             if not os.access(script, os.X_OK):

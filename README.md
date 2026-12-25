@@ -38,12 +38,14 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/lane_tokens --selftest`, `script/dependency_verdict --selftest`,
 `script/merge_records --selftest`, `script/block_edit --selftest`, `script/trial_cost --selftest`,
 `script/pin_drift --selftest`, `script/permission_probe --selftest`,
+`script/pull_request_body --selftest`,
 `script/installation_token --selftest`, `script/app_installations --selftest`,
 `script/sandbox --selftest`, `script/sandbox_egress.py --selftest`,
 `script/sandbox_token.py --selftest`,
 `script/ownership_table --selftest`,
 `script/visible_text --selftest`, `script/owners --selftest`, `script/gh_reads --selftest`,
 `script/stable --selftest`, `script/stable_worktree --selftest`, `script/canary --selftest`,
+`script/heavy --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
 `script/lint` runs `script/owners check` too, so an action script with no registered owner, a
 duplicate action or a missing owner definition is a red run.
@@ -759,6 +761,47 @@ repositories to add and to remove, and it counts private repositories without na
 holds no run time, so a mismatch that persists leaves it alone, and a failed read touches no issue.
 The repo owner of that repository runs it at most once a day.
 
+## Heavy commands
+
+Every heavy command of the fleet (a build, clippy, a whole lint or test suite, a proof, fuzzing,
+mutation testing) starts through `script/heavy`. It reserves the memory the command may use, out of
+one limit for the host, so while they run the heavy commands together cannot take more than that.
+
+Files that a command leaves on a tmpfs, as `/tmp` is on many hosts, stay in memory after it ends and
+are not counted.
+
+```
+script/heavy [--memory SIZE] [--wait SECONDS] -- COMMAND [ARGUMENT]...
+script/heavy --memory 2G -- python3 script/lint
+```
+
+A SIZE is a number followed by `M` or `G`, in units of 1024. `--memory` is the most the command may
+use, and the command is killed above that; it defaults to `8G`, or to the limit when that is
+smaller.
+
+The limit is half of the host's physical memory. To set another one, write it to
+`~/.config/agent_workflow/heavy.toml` (under `XDG_CONFIG_HOME` when that is set):
+
+```toml
+limit = "48G"
+```
+
+A call that would pass the limit says at once on standard error that it waits, and starts when there
+is room. After `--wait` seconds, 90 by default, it exits 75 without starting the command: start it
+again in the background with a longer `--wait`, such as `--wait 3600`.
+
+It needs a systemd user manager that can limit memory. Without one it exits 69 and starts nothing,
+and heavy commands then run one at a time on that host.
+
+To see what runs inside the limit, list the scopes of its slice (it fails when nothing has run since
+the slice was last stopped or the host started):
+
+```
+systemd-cgls --user-unit agent_workflow_heavy.slice
+```
+
+The exit statuses, and what the limit does not count, are in the docstring of `script/heavy`.
+
 ## The sandbox
 
 `script/sandbox run --session NAME [--read-only PATH]... [--pass-environment NAME]... [--chdir PATH]
@@ -1240,6 +1283,13 @@ author, so a lane whose body becomes its merge message is still counted.
 
 The cost is one GraphQL query per 25 pull requests, about 11 points each, and one search per day of
 the range.
+
+## Pull request bodies
+
+`script/pull_request_body` reads and writes a pull request's body, and refuses a write when the
+body changed since the read, so an edit from an old copy does not erase an owner line or another
+session's text. GitHub has no conditional write of a body, so a window of about a second is left
+(BUGS in the script).
 
 ## Merge records
 

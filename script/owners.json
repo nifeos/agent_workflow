@@ -93,7 +93,7 @@
   "dependency_verdict": {
     "script": "script/dependency_verdict",
     "owner": "pull-request-reviewer",
-    "description": "Print and read the verdict of a dependency review, and test a Dependabot stall and our own crates."
+    "description": "Print and read the verdict of a dependency review, read the arm workflow's judgment, and test a Dependabot stall and our own crates."
   },
   "gh_reads": {
     "script": "script/gh_reads",
@@ -164,6 +164,11 @@
     "script": "script/pin_drift",
     "owner": "repo-owner",
     "description": "Report every crate whose crate-workflows pin is behind the newest tag."
+  },
+  "pull_request_body": {
+    "script": "script/pull_request_body",
+    "owner": "senior-engineer",
+    "description": "Read and write a pull request's body, and refuse a write that would undo a change made since the read."
   },
   "rehearsal": {
     "script": "script/rehearsal",
@@ -249,5 +254,10 @@
     "script": "script/canary",
     "owner": "senior-engineer",
     "description": "Run the fleet once on one seeded repository, inside limits, and report what it used."
+  },
+  "heavy": {
+    "script": "script/heavy",
+    "owner": "senior-engineer",
+    "description": "Start a heavy command inside the host's one memory limit, or wait for room."
   }
 }
