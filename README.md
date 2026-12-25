@@ -1787,7 +1787,9 @@ any sign of a second reason alone.
 `holds.py landed <owner>/<repo>` lists the open issues labelled `blocked` whose blockers have all
 landed and that nothing else it reads holds, for the repository's owner to decide. It changes
 nothing on GitHub. All three read only the comments of trusted authors, so an
-outsider's comment neither lists an issue, nor releases one, nor takes one off the list.
+outsider's comment neither lists an issue, nor releases one, nor takes one off the list. While an
+account that is neither the author nor a member was the last to edit one of them, the hold is the
+owner's: `release` names the issue with that reason, and `landed` does not list it.
 
 ## Dependency reviews
 

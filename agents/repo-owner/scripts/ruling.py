@@ -54,6 +54,16 @@ the workflow's token sees only public organization members, so an organization r
 every private member's ask, and an outsider never holds write permission. A withdrawn ask is not read: here the comment `Ask withdrawn:
 <the ask's URL>`, the provisional form `asks` describes, counts when its author can write.
 
+A comment that another account edited last does not speak for its author, unless that account is a
+member of a trusted organization (`altered` in `trust.py`). An item where that happened to a trusted
+author's comment is not decided here, since an older ask or ruling must not speak in its place:
+`pending` leaves it out, `apply` prints `<owner>/<repo>#<N> unchanged: another account edited a
+comment`, and `asks` prints it as `owner` with the comment's URL. The owner reads what was edited; a
+member then deletes the comment, or vouches for its text by an edit that changes it. `gate` replaces
+the label with `blocked` on such an item, so the owner reads it; there the authors and the editors
+that count are instead those who can write to the repository, member or not, and an editor is a
+person.
+
 `pending` and `apply` read the item and its comments under the trust gate in `trust.py`: a
 `Ruling:` line from an untrusted author is ignored and changes nothing, and no untrusted text is
 printed or returned. Membership is read once per run. A comment whose body starts with `Ask:`
@@ -80,7 +90,8 @@ provisional (<date>)`) is read as the owner's, so the item keeps `needs-architec
 `Ruling:` line without the mark is posted.
 
 Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#613: `STANDING`, `standing`,
-`lacks`, `earlier_ruling` and the form `Standing rulings:`.
+`lacks`, `earlier_ruling` and the form `Standing rulings:`. Provisional, minted 2026-12-25 (UTC) by
+lane/242-edited-comments (#242): `own_comments` and `LACKS_OWN_WORDS`.
 """
 
 import contextlib
@@ -111,6 +122,7 @@ STANDING = re.compile(
     re.M | re.I)
 LACKS_FAILS = 'a valid `Fails the two-way test: <category>; <why>` line'
 LACKS_STANDING = 'a valid `Standing rulings:` line'
+LACKS_OWN_WORDS = "its authors' own words, since another account edited a comment"
 LACKS_CHANGE = ('a `Standing rulings:` line that says why the earlier ruling on this item no '
                 'longer decides')
 REFUSED = ('`needs-architect` was replaced with `blocked`: this item lacks {lacking}, so {step} '
@@ -144,6 +156,16 @@ def pages(path):
             raise config.Failure(f'{path}: a page is not a list')
         items.extend(page)
     return items
+
+
+def own_comments(repo, number, trusted):
+    """The comments of one item, and the first of them by a trusted author that an account other
+    than its author and the members edited last, or None."""
+    comments = pages(f'repos/{repo}/issues/{number}/comments?per_page=100')
+    kept = [comment for comment in comments
+            if isinstance(comment, dict) and trusted_ask(comment.get('user'), trusted)]
+    edited = trust.altered(kept, lambda user: trust.human_member(user, trusted), run=gh)
+    return comments, edited[0] if edited else None
 
 
 def find_ruling(comments, trusted, since):
@@ -256,7 +278,9 @@ def pending(repo, settings):
     numbers = {found['number'] for found in labelled(repo, LABEL)}
     for number in sorted(numbers):
         events = pages(f'repos/{repo}/issues/{number}/events?per_page=100')
-        comments = pages(f'repos/{repo}/issues/{number}/comments?per_page=100')
+        comments, edited = own_comments(repo, number, trusted)
+        if edited is not None:
+            continue
         found = find_ruling(comments, trusted, latest_label_since(events))
         if found is not None:
             print(f'{repo}#{number} {found[1]}')
@@ -386,7 +410,10 @@ def asks(repo, settings):
         found = items[number]
         reference = f'{repo}#{number}'
         labels = item_names(found, reference)
-        comments = pages(f'repos/{repo}/issues/{number}/comments?per_page=100')
+        comments, edited = own_comments(repo, number, trusted)
+        if edited is not None:
+            print(f'{reference} owner {item_url(edited, reference)}')
+            continue
         ask = newest_ask(comments, lambda user: trusted_ask(user, trusted))
         if ask is None:
             if LABEL not in labels:
@@ -446,10 +473,12 @@ def gate(target, settings):
         print(f'{reference} unchanged: no needs-architect')
         return 0
     bots = frozenset(login.lower() for login in settings['trust']['bots'])
-    comments = pages(f'repos/{repo}/issues/{number}/comments?per_page=100')
     def counts(user):
         return writes(repo, user, bots)
 
+    comments = pages(f'repos/{repo}/issues/{number}/comments?per_page=100')
+    edited = trust.altered([comment for comment in comments if isinstance(comment, dict)],
+                           lambda user: user.get('type') == 'User' and counts(user), run=gh)
     ask = newest_ask(comments, counts)
     if ask is None:
         text = found.get('body') if counts(found.get('user')) else None
@@ -457,7 +486,10 @@ def gate(target, settings):
     else:
         text = ask.get('body')
         before = ask.get('created_at')
-    missing = lacks(text, earlier_ruling(comments, counts, before))
+    if any(counts(comment.get('user')) for comment in edited):
+        missing = [LACKS_OWN_WORDS]
+    else:
+        missing = lacks(text, earlier_ruling(comments, counts, before))
     if not missing:
         if RULED in labels:
             gh('api', '-X', 'DELETE', f'repos/{repo}/issues/{number}/labels/{RULED}')
@@ -489,7 +521,10 @@ def apply(target, settings, dry_run):
         print(f'{reference} unchanged: no needs-architect')
         return 0
     events = pages(f'repos/{repo}/issues/{number}/events?per_page=100')
-    comments = pages(f'repos/{repo}/issues/{number}/comments?per_page=100')
+    comments, edited = own_comments(repo, number, trusted)
+    if edited is not None:
+        print(f'{reference} unchanged: another account edited a comment')
+        return 0
     found = find_ruling(comments, trusted, latest_label_since(events))
     if found is None:
         print(f'{reference} unchanged: no trusted ruling')
@@ -557,8 +592,9 @@ def selftest():
             found['label'] = {'name': label}
         return found
 
-    def comment(comment_id, at, body, user=member, url=None):
+    def comment(comment_id, at, body, user=member, url=None, editor=None):
         return {'id': comment_id, 'created_at': at, 'body': body, 'user': user,
+                'node_id': f'{comment_id} {body}', 'editor': editor,
                 'html_url': url or f'https://github.com/o/r/issues/0#issuecomment-{comment_id}'}
 
     found_items = {}
@@ -599,8 +635,19 @@ def selftest():
                 'body': found['body'], 'user': found['user'],
                 'html_url': found['html_url']}
 
+    def edits(ids):
+        found = [one for item in found_items.values() for page in item['comments'] for one in page
+                 if isinstance(one, dict) and one.get('node_id') in ids]
+        return json.dumps([
+            {'id': one['node_id'], 'body': one['body'] or '',
+             'lastEditedAt': one['editor'] and '2027-03-01T00:00:00Z',
+             'author': {'__typename': 'User', 'login': 'member'}, 'editor': one['editor']}
+            for one in found])
+
     def fake(*args):
         calls.append(args)
+        if args[:2] == ('api', 'graphql'):
+            return edits({word[len('ids[]='):] for word in args if word.startswith('ids[]=')})
         if args[:3] == ('api', '--paginate', '--slurp'):
             path = args[3]
             page = re.fullmatch(
@@ -676,6 +723,34 @@ def selftest():
     listing('o/r', LABEL, [31, 10, 7, 9, 11, 12, 13, 14])
 
     second = '\n\nStanding rulings: #1; it is silent.'
+    app = {'__typename': 'Bot', 'login': 'nifeos-agents'}
+    person = {'__typename': 'User', 'login': 'member'}
+    whole = 'Ask: which?\n\nFails the two-way test: money; it costs.' + second
+    held = [[event('labeled', '2027-01-01T00:00:00Z', LABEL)]]
+    add('o/edited', 1, [LABEL], events=held, comments=[[
+        comment(901, '2027-01-02T00:00:00Z', 'Ruling: Use option A.'),
+        comment(902, '2027-01-03T00:00:00Z', 'Use option C.', editor=app,
+                url='u902')]])
+    add('o/edited', 2, [LABEL], events=held, comments=[[
+        comment(903, '2027-01-02T00:00:00Z', whole, editor=app, url='u903')]])
+    add('o/edited', 3, [LABEL], events=held, comments=[[
+        comment(904, '2027-01-03T00:00:00Z', 'Ruling: Use option D.', editor=person)]])
+    # Asks that `gate` judges: the older one is whole and the newer one lost its opening words, an
+    # outsider's comment, one that another writer edited, and one that a bot edited.
+    outsider = {'login': 'outsider', 'type': 'User'}
+    asked = '2027-01-02T00:00:00Z'
+    add('o/edited', 4, [LABEL], events=held, comments=[[
+        comment(905, asked, whole), comment(906, '2027-01-03T00:00:00Z', 'Hello.', editor=app)]])
+    add('o/edited', 5, [LABEL], comments=[[
+        comment(907, asked, whole), comment(908, asked, 'Hello.', user=outsider, editor=app)]])
+    add('o/edited', 6, [LABEL], comments=[[
+        comment(909, asked, whole, editor={'__typename': 'User', 'login': 'writer'})]])
+    add('o/edited', 7, [LABEL], comments=[[
+        comment(910, asked, whole, editor={'__typename': 'Bot', 'login': 'github-actions'})]])
+    can('o/edited', 'outsider', 'read')
+    can('o/edited', 'writer', 'write')
+    listing('o/edited', LABEL, [1, 2, 3, 5])
+    can('o/edited', 'member', 'admin')
     u41 = 'https://github.com/o/asks/issues/41#issuecomment-410'
     u42 = 'https://github.com/o/asks/issues/42#issuecomment-420'
     u43 = 'https://github.com/o/asks/issues/43#issuecomment-430'
@@ -1031,6 +1106,22 @@ def selftest():
              'o/asks#44 architect https://github.com/o/asks/issues/44\n'
              'o/asks#45 owner no-ask\n'
              'o/asks#46 owner no-ask\n', ())))
+
+        edited = [run_main(argv)[:3] for argv in (
+            ['pending', 'o/edited'], ['apply', 'o/edited#1'], ['asks', 'o/edited'],
+            *(['gate', f'o/edited#{number}'] for number in (2, 4, 5, 6, 7)))]
+        cases.append((
+            'an item with a comment that an app edited is the owner\'s, whatever else it says',
+            edited,
+            [(0, 'o/edited#3 Use option D.\n', ''),
+             (0, 'o/edited#1 unchanged: another account edited a comment\n', ''),
+             (0, 'o/edited#1 owner u902\no/edited#2 owner u903\no/edited#3 owner no-ask\n'
+                 'o/edited#5 architect https://github.com/o/r/issues/0#issuecomment-907\n', ''),
+             *((0, f'o/edited#{number} {said}\n', '') for number, said in (
+                 (2, 'replaced needs-architect with blocked'),
+                 (4, 'replaced needs-architect with blocked'),
+                 (5, 'kept needs-architect: money'), (6, 'kept needs-architect: money'),
+                 (7, 'replaced needs-architect with blocked')))]))
 
         asked, gate_kept = run_main(['asks', 'o/mixed']), run_main(['gate', 'o/mixed#50'])
         cases.append((

@@ -42,6 +42,12 @@ edit time in one query, and `review_acceptance`, the pure verdict on them. `acce
 `check` use them. `ReadBudget` caps those reads at `pull_request_reads_per_run` across every
 repository of one run.
 
+`altered` finds the comments and reviews whose text is not their author's: another account edited
+them last, and it is not one the caller counts. GitHub names the author of such a text and not its
+editor, so a reader does not act on an item while `altered` returns one of its trusted comments.
+`altered` and `EDITORS_QUERY`: provisional, minted 2026-12-25 (UTC) by lane/242-edited-comments
+(#242).
+
 `[trust] review_bots` and `load_review_trust`: provisional, minted 2026-12-22 (UTC) by
 lane/468-review-author (#468). `[trust] wait_bots` and `wait_trust`: provisional, minted 2026-12-22
 (UTC) by lane/waiting-author.
@@ -117,6 +123,8 @@ BUGS.
 22. A page with fewer than `PAGE_SIZE` entries ends the read of a timeline. If GitHub ever answers
     a short page before the last one, a label or rename event after it is not read; the counts of
     `BUGS` 8 then differ, and the item is refused.
+23. `altered` sees the last editor only. A member who edits a comment vouches for its whole text,
+    also for what another account wrote into it before.
 """
 
 import contextlib
@@ -252,6 +260,10 @@ ISSUE_QUERY = (
     'issueOrPullRequest(number: $number) { __typename ... on Issue { lastEditedAt '
     'timelineItems(itemTypes: [LABELED_EVENT, UNLABELED_EVENT, RENAMED_TITLE_EVENT]) '
     '{ totalCount } } } } }')
+
+EDITORS_QUERY = (
+    'query($ids: [ID!]!) { nodes(ids: $ids) { id ... on Comment { body lastEditedAt '
+    'author { __typename login } editor { __typename login } } } }')
 
 PULL_REQUEST_QUERY = (
     'query($owner: String!, $name: String!, $number: Int!) { '
@@ -549,6 +561,54 @@ def acceptance(repository, item, trust, run=gh):
         raise Failure(f'{repository}#{item["number"]}: read {len(events)} label and rename '
                       f'events, GitHub counts {event_count}')
     return label_acceptance(item, trust, events, edited_at)
+
+
+def _account(node):
+    """An author or editor of GitHub's graph as a REST `user`, or None for a deleted account."""
+    if node is None:
+        return None
+    login, kind = node['login'], node['__typename']
+    if not isinstance(login, str) or not login or not isinstance(kind, str):
+        raise TypeError('an account has no login or type')
+    return {'login': f'{login}[bot]' if kind == 'Bot' else login, 'type': kind}
+
+
+def _editors(ids, run):
+    """The author, the last editor and the text of each comment or review, by its node ID. The
+    editor is None when nobody edited it, and an empty `user` when the account that did is gone."""
+    found = {}
+    for start in range(0, len(ids), PAGE_SIZE):
+        asked = ids[start:start + PAGE_SIZE]
+        out = run('api', 'graphql', *(word for one in asked for word in ('-f', f'ids[]={one}')),
+                  '-f', 'query=' + EDITORS_QUERY, '--jq', '.data.nodes')
+        try:
+            nodes = json.loads(out)
+            for node in nodes:
+                edited = node['lastEditedAt'] is not None
+                found[node['id']] = (_account(node['author']),
+                                     (_account(node['editor']) or {}) if edited else None,
+                                     node['body'])
+        except (ValueError, TypeError, KeyError):
+            raise Failure('the edit record of a comment is malformed')
+        if not set(asked) <= set(found):
+            raise Failure('a comment has no edit record')
+    return found
+
+
+def altered(comments, counts, run=gh):
+    """The comments whose text is not their author's: another account edited them last, and
+    `counts` is false for it. Each comment or review is as REST answers it, with its `node_id`. A
+    comment whose text is no longer the one it was given is refused, since the editor asked for here
+    would not be that text's."""
+    ids = [comment.get('node_id') for comment in comments]
+    if not all(isinstance(one, str) and one for one in ids):
+        raise Failure('a comment has no node ID')
+    editors = _editors(ids, run)
+    if any(editors[one][2] != (comment.get('body') or '') for comment, one in zip(comments, ids)):
+        raise Failure('a comment changed while it was read')
+    return [comment for comment, one in zip(comments, ids)
+            if editors[one][1] is not None and editors[one][1] != editors[one][0]
+            and not counts(editors[one][1])]
 
 
 def trusted_comments(comments, trust):
@@ -1753,6 +1813,63 @@ def selftest(load=config.load):
                 {'author': 'github-actions[bot]'}]
     add('untrusted comments dropped', trusted_comments(comments, trust),
         ([{'author': 'calef'}, {'author': 'github-actions[bot]'}], 1))
+
+    person = {'__typename': 'User', 'login': 'calef'}
+    app = {'__typename': 'Bot', 'login': 'nifeos-agents'}
+    edited = '2027-01-01T00:00:00Z'
+    records = {
+        'never': (person, None, None),
+        'author': (person, edited, person),
+        'member': (app, edited, person),
+        'app': (person, edited, app),
+        'the app\'s own': (app, edited, app),
+        'gone': (person, edited, None),
+        'both gone': (None, edited, None),
+    }
+    batches = []
+
+    def fake_edits(*args):
+        ids = [word[len('ids[]='):] for word in args if word.startswith('ids[]=')]
+        batches.append((len(ids), args[-4:]))
+        return json.dumps([
+            {'id': one, 'body': 'text', 'author': records[one.split('#')[0]][0],
+             'lastEditedAt': records[one.split('#')[0]][1],
+             'editor': records[one.split('#')[0]][2]} for one in ids])
+
+    def judged(names, run=fake_edits):
+        return [found['node_id'] for found in altered(
+            [{'node_id': name, 'body': 'text'} for name in names],
+            lambda user: human_member(user, trust),
+            run=run)]
+
+    add('a text that another account edited last is not its author\'s', judged(records),
+        ['app', 'gone', 'both gone'])
+    add('the edit query',
+        (EDITORS_QUERY, list(batches)),
+        ('query($ids: [ID!]!) { nodes(ids: $ids) { id ... on Comment { body lastEditedAt '
+         'author { __typename login } editor { __typename login } } } }',
+         [(7, ('-f', 'query=' + EDITORS_QUERY, '--jq', '.data.nodes'))]))
+    batches.clear()
+    add('edits are read a page at a time',
+        (judged([f'never#{n}' for n in range(100)] + ['app#1']), [size for size, _ in batches]),
+        (['app#1'], [100, 1]))
+    batches.clear()
+    add('no comment, no read', (judged([]), list(batches)), ([], []))
+    for name, answer in (
+            ('not JSON', 'x'), ('null', 'null'), ('a missing node', '[null]'),
+            ('no edit time', '[{"id": "never", "body": "text", "author": null, "editor": null}]'),
+            ('another node', '[{"id": "x", "body": "text", "author": null, "lastEditedAt": null, '
+             '"editor": null}]'),
+            ('no text', '[{"id": "never", "author": null, "lastEditedAt": null, "editor": null}]'),
+            ('another text', '[{"id": "never", "body": "new", "author": null, '
+             '"lastEditedAt": null, "editor": null}]'),
+            ('an editor with no login', '[{"id": "never", "body": "text", "author": null, '
+             '"lastEditedAt": "t", "editor": {"__typename": "User", "login": null}}]')):
+        add(f'an edit record that is refused: {name}',
+            error_of(lambda answer=answer: judged(['never'], lambda *_args: answer)) is not None,
+            True)
+    add('a comment with no node ID refused', error_of(lambda: judged([None])),
+        'a comment has no node ID')
 
     calls = []
 
