@@ -24,6 +24,10 @@ For every Markdown file in the tree (fenced code blocks and inline code skipped)
 - no contraction ("don't", "it's", "won't" and the rest); the house rule is to spell them out;
 - no em dash.
 
+For every Markdown file under `agents/`, `opencode/agents/` and `skills/`, code blocks and inline
+code included, `check_scratch` refuses `/tmp`, which is memory on many hosts. Scratch goes under
+`${TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/tmp}`.
+
 Possessives ("the lane's branch") are not contractions and pass. `it's` always fails, because the
 possessive is `its`.
 
@@ -287,6 +291,19 @@ def check_prose(path, text):
     return problems
 
 
+# `/tmp` itself, not `/var/tmp`, `~/.cache/tmp` or `$HOME/.cache}/tmp`.
+SYSTEM_TEMPORARY = re.compile(r"(?<![\w}.])/tmp\b")
+SCRATCH_ROOT = "${TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/tmp}"
+
+
+def check_scratch(path, text):
+    """One problem for each line of a definition or skill that names the system temporary folder."""
+    if not (path.startswith(("agents/", "opencode/agents/", "skills/")) and path.endswith(".md")):
+        return []
+    return [f"{path}:{n}: /tmp is memory on many hosts; put scratch under {SCRATCH_ROOT}"
+            for n, line in enumerate(text.split("\n"), 1) if SYSTEM_TEMPORARY.search(line)]
+
+
 def check_interpreter(relative, head):
     """An executable script's first two bytes must be `#!`."""
     if head == b"#!":
@@ -377,7 +394,9 @@ def scan(root):
         for f in sorted(files):
             if f.endswith(".md"):
                 full = os.path.join(dirpath, f)
-                problems += check_prose(os.path.relpath(full, root), open(full).read())
+                relative, text = os.path.relpath(full, root), open(full).read()
+                problems += check_prose(relative, text)
+                problems += check_scratch(relative, text)
     directories = [os.path.join(root, "script"), os.path.join(root, "script", "hooks")]
     agents = os.path.join(root, "agents")
     if os.path.isdir(agents):
@@ -500,6 +519,14 @@ def selftest():
         ("an alias whose body differs fails", check_same(
             "l", "---\nname: l\n---\nBody.\n\nName: provisional.\n",
             "s", "---\nname: s\n---\nBody!\n\nName: ratified 2026-12-12.\n"), 1),
+        ("a fallback to /tmp fails",
+         check_scratch("agents/a.md", "`${TMPDIR:-/tmp}`\n"), 1),
+        ("the scratch root passes",
+         check_scratch("agents/a.md", "`${TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/tmp}`\n"), 0),
+        ("/var/tmp passes", check_scratch("skills/q/SKILL.md", "/var/tmp\n"), 0),
+        ("~/.cache/tmp passes", check_scratch("opencode/agents/a.md", "~/.cache/tmp\n"), 0),
+        ("/tmp inside a fence fails",
+         check_scratch("skills/q/SKILL.md", "```\ncd /tmp/x\n```\n"), 1),
         ("an executable with #! passes", check_interpreter("script/x", b"#!"), 0),
         ("an executable with no #! fails", check_interpreter("script/x", b'""'), 1),
         ("a Python file without a color passes",
