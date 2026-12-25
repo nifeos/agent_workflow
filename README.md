@@ -1514,6 +1514,8 @@ the REST API with `Accept: application/vnd.github.full+json`, and adds the `sour
 count for HTML comments in the Markdown `body`; when `body_html` is missing or `None` and `body` is
 non-empty, it raises `visible_text.NotRendered` rather than reading the Markdown source.
 `item(document)` adds `Title: <title>` when the document has a `title`.
+`code_blocks(document)` returns the language and the exact text of each code block of `body_html`,
+for a caller that needs a block as the page shows it.
 
 A script puts `script/` on `sys.path`, imports `visible_text`, and reads
 `visible_text.plain(text).text`, `visible_text.from_html(html).text` or
