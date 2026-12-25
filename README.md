@@ -537,6 +537,11 @@ and lets a junior work under its senior: a `junior-engineer` whose ancestors in 
 the owner. `: lane-owner` prints nothing in a shell; the hook answers it with the agent's owner
 string.
 
+The hook refuses the repository owner's role the settings commands wider than
+`agents/repo-owner/scripts/label_repair.py`: `apply-settings`, `sync-labels`, and creating, editing
+or cloning a label with `gh`. It takes the role from the event, or from this machine's ledger. Other
+roles are not judged by this rule.
+
 It matches only where a command can start, so a heredoc, an `echo` or a `grep` that mentions these
 words passes. Its header lists what it does not catch (`BUGS`).
 

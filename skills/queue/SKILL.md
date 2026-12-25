@@ -645,7 +645,7 @@ judge from a dependency's name whether it is ours, and never arm on this table:
 | `rebase` | comment `@dependabot rebase`; the row is `parked: sweep (dependabot command)` |
 | `check` | read the failed checks' logs. A flake or an infrastructure failure is re-run once, by its row in "Routing". A check that fails on the default branch too is a bug that has already merged. When an open `main-red` issue by a trusted author (by the test in "Seating owners") names the failure, start nothing and push nothing; the row is `parked: sweep (main red)`, and this row, not the `main-red` row in "Routing", decides at the next sweep. Otherwise, when a trusted comment on the pull request opens `Escaped defect:` and names the check, start nothing; when, besides, no open `escaped-defect` issue names the check and `script/owner_state show <the owner string in that comment>` prints neither `running` nor `idle`, report it to the maintainer. When no such comment is there, route it as an escaped defect and, only once the senior has started, comment `Escaped defect: <the failed checks> in <the arm run's URL>, with <the senior's owner string>`. When the start is refused, post no comment, and the next sweep tries again. The row is `parked: sweep (escaped defect)`. When the default branch has the fix and this head does not contain it, comment `@dependabot rebase`; the row is `parked: sweep (dependabot command)`. Any other failure is work for a lane: file the issue and the `Dependency lane:` comment as the `needs-lane` row below says, with the arm run's URL as printed in place of the review's in the `Dependency lane:` comment, with the failed runs linked in the issue, and with a lane ordered to make the bump and to fix what fails. The row is `parked: sweep (lane issue)` |
 | `armed` | the mover is `queue` |
-| `setting` | the arm workflow arms only where the repository allows auto-merge and exactly one merge method. When no trusted comment on the pull request opens `Arming setting:`, file an issue in the repository with the Work form. It links the pull request and the arm run, gives what the line prints as allowed, and asks its repository owner to run `script/apply-settings <owner>/<repo>`, with `--member <crate>` for each crate of a workspace, from a checkout of partsfoundry/crate-workflows. Then comment `Arming setting: <the issue's URL>`. The row is `parked: sweep (setting issue)`. When the issue in that comment is closed and the word is still `setting`, report it to the maintainer |
+| `setting` | the arm workflow arms only where the repository allows auto-merge and exactly one merge method. When no trusted comment on the pull request opens `Arming setting:`, file an issue in the repository with the Work form, titled `Settings request: auto-merge and one merge method`, with the label `blocked`. It links the pull request and the arm run and gives what the line prints as allowed ("Settings requests"). Then comment `Arming setting: <the issue's URL>`. The row is `parked: sweep (setting issue)`. When the issue in that comment is closed and the word is still `setting`, report it to the maintainer |
 | `label` | the label is left from an older head or an older judgment, and the arm workflow does not arm while it is on: remove `dependency-review`, then `gh run rerun <run id> -R <owner>/<repo>`; the row is `parked: sweep (arm run)` |
 | `rerun` | `gh run rerun <run id> -R <owner>/<repo>`, without `--failed`, so that it judges the head again; the row is `parked: sweep (arm run)`. When GitHub refuses the re-run, report it to the maintainer |
 | `stuck` | the arm workflow ran twice and did not arm it: report the run's URL to the maintainer |
@@ -1054,9 +1054,12 @@ Each sweep runs these steps:
    update time past the merge, so the row leaves the next sweep. A comment never ends a hold. Leave
    the label `blocked` to the repository's owner, whom a pass seats, where it may, once every
    blocker of the issue that a script can read has landed ("Seating owners").
-8. Open `weekly-failure` issues in both organizations each need a lane. Which crate repositories
-   are behind the newest crate-workflows tag is read from the open `pin-drift` issue in
-   nifeos/agent_workflow, not remembered: the weekly pin drift workflow maintains it.
+8. Open `weekly-failure` issues in both organizations each need a lane. Which crate repositories are
+   behind the newest crate-workflows tag is read from the open `pin-drift` issue in
+   nifeos/agent_workflow, not remembered: the weekly pin drift workflow maintains it. List the open
+   settings requests with
+   `gh search issues --owner nifeos --owner partsfoundry --state open --label blocked "Settings request" in:title`,
+   and report each as `MAINTAINER <issue URL> settings request` ("Settings requests").
 9. Any row without a mover gets one in the same turn, by the routing table. A pull request
    `script/stale_lanes` listed is such a row. When the routing table gives a mover GitHub does not
    record (`parked: ...` or `watcher on ...`), record it in the local state with
@@ -1087,6 +1090,34 @@ the others with `--timeout 0` between calls. It answers a message that arrived b
 again. The repeated calls are one wait: the report line comes before the first of them. The `wait`
 that ends prints the run's report. A sweep whose `wait` was cut short is read with
 `script/opencode_junior wait <session> --line --timeout 0`.
+
+### Settings requests
+
+An issue titled `Settings request: ...` asks for a repository's settings to be applied. A repository
+owner opens it for drift that is not a label, and a sweep opens it for the `setting` row. The
+session that runs the orchestrator answers it; no seat, lane or sweep does. At each check for a due
+sweep, that session lists the open requests with the search in step 8 of "The hourly sweep" and
+answers each one it has not answered yet.
+
+1. Read it with `agents/repo-owner/scripts/inbox.py item`, and leave one that prints
+   `untrusted intake`.
+2. In a fresh clone of partsfoundry/crate-workflows, check out the commit that the repository's
+   `weekly.yml` pins, or `main` when it pins none, to read only, and run
+   `script/check-settings <owner>/<repo>`, with `--member <crate>` for each crate of a workspace.
+   When it exits 0, say so on the issue and close it. When it exits 2, nothing was judged: comment
+   that, and leave the issue open. Otherwise put its whole output on the issue as a comment; step 3
+   counts it as part of the issue.
+3. Apply only when the repository pins a commit, the issue names every difference and the apply does
+   not weaken a ruleset or a branch protection. Otherwise comment what is in the way; a weakening is
+   an ask (`skills/writing/SKILL.md`, "Asking for a ruling").
+4. Run `script/apply-settings` with the same arguments and `--dry-run`, read the plan, and run it
+   again without `--dry-run`. After an apply from a pinned commit, run
+   `script/apply-settings <owner>/<repo> --labels-only` from `main`, because releases up to v36 set
+   old label colors.
+5. Run `check-settings` again, comment its output and the commit of crate-workflows, and close the
+   issue when it reports no difference. When a difference is left that the apply cannot clear, such
+   as an environment to remove, name it on the issue, leave the issue open, and report it as
+   `MAINTAINER <issue URL> <the difference>`. Do not write the setting by hand.
 
 ## Seating owners
 
