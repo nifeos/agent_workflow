@@ -45,7 +45,7 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/ownership_table --selftest`,
 `script/visible_text --selftest`, `script/owners --selftest`, `script/gh_reads --selftest`,
 `script/stable --selftest`, `script/stable_worktree --selftest`, `script/canary --selftest`,
-`script/heavy --selftest`,
+`script/heavy --selftest`, `script/reproduction --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
 `script/lint` runs `script/owners check` too, so an action script with no registered owner, a
 duplicate action or a missing owner definition is a red run.
@@ -56,6 +56,8 @@ does there (across an `exec` too), and so must the `ps` output `script/owner_sta
 `script/stranger_run --selftest` checks the stranger runner's verdicts without starting a container.
 `script/rule_hook_plugin_test` checks that the opencode plugin refuses what the rule hook refuses, and
 refuses every call when the hook cannot run.
+A separate job, `reproduction`, runs `script/reproduction live`, which starts three blocks of our own
+in the real container. It is not a required check, because it pulls an image.
 A separate job, `coverage`, reports on each pull request the share of each Python script's lines that
 its self-tests run, on the base and on the head, and fails when a script's share falls while more
 than 3 further lines do not run, or when a self-test fails under the measure on the head and not on
@@ -1546,6 +1548,10 @@ outsider's title would otherwise reach the agent in every later session.
 input, builds one comment from them as plain text, and writes once for each session. It takes no
 target. The code derives the labels from the answers, and leaves off one that the repository does
 not define.
+
+`script/reproduction run` runs the shell block of an outside issue, on a GitHub-hosted runner, in a
+container with no network, which sees no variable, socket or file of the job but the block itself
+(#171). No workflow uses it yet (#639).
 
 ## Starting context
 

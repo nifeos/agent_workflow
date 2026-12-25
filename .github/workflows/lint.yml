@@ -23,6 +23,15 @@ jobs:
       - run: python3 script/rule_hook_plugin_test
       - run: python3 script/line_coverage --selftest
       - run: python3 script/heavy --selftest
+  reproduction:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: python3 script/reproduction live
   opencode-junior-macos:
     runs-on: macos-latest
     timeout-minutes: 20
