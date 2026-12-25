@@ -129,8 +129,9 @@ gh api --paginate repos/<owner>/<repo>/issues/<N>/comments --jq '.[] | "\(.id) \
 6. Handle asks and rulings: run `ruling.py asks <owner>/<repo>` and answer each item it lists
    ("Asks"), then run `ruling.py pending <owner>/<repo>` and apply each item it lists ("Rulings").
    Then check the configured hold labels (`labels.holds`). A held item is not delegated.
-   Then run `holds.py landed <owner>/<repo>` and decide each `owner` row ("Landed holds"), and
-   only then run `deps.py migrate <owner>/<repo>` ("Dependencies").
+   Then run `holds.py release <owner>/<repo>`, then `holds.py landed <owner>/<repo>`, and decide
+   each `owner` row that `landed` prints ("Landed holds"). Only then run
+   `deps.py migrate <owner>/<repo>` ("Dependencies").
 7. Top up before you report, whatever item the brief names: after the item and the triage step,
    and before the ledger update and the report, launch lanes for the launchable issues as "The
    top-up" says. Then drain the inbox and release the seat ("Drain and release"). A one-item brief
@@ -542,10 +543,11 @@ comment: do not edit its body. If GitHub refuses a cross-repository native add, 
 `Blocked-by:` line instead; it clears under the same rule. Where a new `Blocked-by:` line would be
 written into an accepted issue whose author is outside `[trust]`, do not edit its body: run
 `holds.py hold <owner>/<repo> <N> --for <owner>/<repo>#<M>`, with one `--for` for each blocker. It
-puts `blocked` on and records the wait in a comment, `Held for: <blockers>`, which `holds.py landed`
-reads later. Do not edit that comment. When `hold` refuses a blocker, because it is outside the
-trusted organizations, hold the issue with `triage.py hold <owner>/<repo> <N> --label blocked` and
-comment the blocker's link and why the line is not written.
+puts `blocked` on and records the wait in a comment, `Held for: <blockers>`, which
+`holds.py release` and `holds.py landed` read later. Do not edit that comment. When `hold` refuses
+a blocker, because it is outside the trusted organizations, hold the issue with
+`triage.py hold <owner>/<repo> <N> --label blocked` and comment the blocker's link and why the line
+is not written.
 
 At each turn, after rulings and before the top-up, run `deps.py migrate <owner>/<repo>`. It turns
 each existing issue-to-issue `Blocked-by:` line, and each issue-to-pull-request line whose pull
@@ -570,6 +572,12 @@ request, and the blocked side names what it waits for.
 
 ### Landed holds
 
+`holds.py release <owner>/<repo>` takes `blocked` off an issue when a `Held for:` record explains
+the whole hold and every blocker is a merged pull request, and comments `Hold released: ...`. It
+takes off no other label. Its `owner` rows say why it left a hold alone, and `landed` lists the same
+issues. Leave an issue whose row ends `changed while it was read, so the next run looks again` for
+the next run, although `landed` may list it too.
+
 `holds.py landed <owner>/<repo>` prints `<ref> owner its blockers have landed: ...` for an issue
 that carries `blocked` although every blocker it names has landed and no script sees another hold.
 The row is not a release: the hold may have a reason that only a comment states. Read the issue with
@@ -584,7 +592,9 @@ kept:` as below. Otherwise do one of these.
 - Nothing else holds it: `triage.py release <owner>/<repo> <N> --label blocked`.
 - Its work is done: close it as completed, with the evidence.
 - It waits for something else: write that wait as an edge and release the label. Where no edge can
-  be written, keep the label and comment `Hold kept:` as below.
+  be written, leave the label on and run
+  `holds.py hold <owner>/<repo> <N> --for <owner>/<repo>#<M>`, which records the new wait. When it
+  refuses the blocker, comment `Hold kept:` as below.
 - It waits for the bench: replace `blocked` with `needs-bench`.
 - It waits for something that no script can see, such as a date or a release: comment `Hold kept:
   <the reason and what ends it>`, with `Hold kept:` at the start of the comment. That takes the row

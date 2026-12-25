@@ -68,10 +68,11 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    says so and names how the change will be measured before it is enforced, for example by
    reporting would-be refusals without refusing them.
 4. **Put it at the top of the pull request body**, under `## Specification`, right after the
-   `**Lane:** <branch>` line (`gh pr edit <N> --body-file <file>`). Change it in place when it
-   changes; it is never a comment. After the lane is recorded, edit the body from `gh pr view <N>
-   --json body` rather than from the draft, or run `record` again, so the `Lane measures:` line
-   stays. Keep drafts in your own scratch space, outside every repository.
+   `**Lane:** <branch>` line (`script/pull_request_body write <owner>/<repo>#<N> <file>`, on a file
+   that its `read` wrote). Change it in place when it changes; it is never a comment. Before each
+   edit, `read` the body again rather than editing an older draft, so that the owner line, the
+   `Lane measures:` line and whatever another session wrote stay (`skills/queue/SKILL.md`, "The
+   owner line"). Keep drafts in your own scratch space, outside every repository.
 5. **Plan and code review.** Two independent reviews cover the work, each gated by its own scope.
    A fresh `pull-request-reviewer` does each, never a fork, and each has one rule: answer every
    finding, or say on the pull request why not, then record the review.
@@ -112,6 +113,12 @@ not code: the one edit you make yourself is a pull request's body or a comment.
      with the pull request's URL, and answer with a junior's commit. Run it again only when an
      answer changed a file, whatever the file holds, or when the review says that it was cut
      short: its Blocking finding is answered by a new review alone.
+   - **A small blocker in the same repository.** When a review finding needs a mechanical change
+     elsewhere in the same repository, such as a pin moved to a newer tag, add it to this pull
+     request's specification, with a `Closes #<M>` line when an issue for it exists, and have the
+     junior make it. File an issue and wait for it only when the change belongs to another
+     repository, needs a design of its own, or would make this lane a security lane
+     (`script/senior_model`).
    - After every finding is answered, reply on each inline review thread and resolve every thread
      whose finding is answered, as "Review threads" says, before the pull request is armed.
 
@@ -490,6 +497,15 @@ below (README, "The rule hook"); the rules hold where it is not.
 - Never `--no-verify`: fix what the hook reports, or stop and report it.
 - Never amend, rebase, reset or force-push, even before the first push: a fix is a new commit;
   bring main in with a merge.
+- Start every heavy command (a build, clippy, a whole lint or test suite, a proof, fuzzing, mutation
+  testing) as `script/heavy --memory <size> -- <command>`, naming `script/heavy` by its path in a
+  checkout of nifeos/agent_workflow at current `main`. `<size>` is the most the command may use, and
+  it is killed above that: `2G` for `script/lint` of nifeos/agent_workflow, `8G` (the default) for a
+  build or a test suite, `16G` for proofs and mutation testing. All of them share one limit on the
+  host, so a call may wait. It says so, and after 90 seconds it exits 75 without starting the
+  command: start it again in the background with `--wait 3600`. Never start it another way because
+  it waits. On a host without systemd it exits 69 and starts nothing: run one heavy command at a
+  time there (README, "Heavy commands").
 - Never poll CI: end the turn with `WAITING`.
 - Never `pkill`, `killall` or `kill` a process you did not start: stop your own with `kill $!`,
   `kill "$(cat <your pid file>)"`, the harness's own stop, or, for a group you started under
