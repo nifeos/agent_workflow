@@ -80,7 +80,8 @@ issue costs a triage, a lane, a review and a merge, so take the first of these t
    stopping rules" below). A security finding goes where `skills/escaped-defects/SKILL.md`,
    "Security findings", says.
 2. **The open pull request**, when the finding is small and in a file that the pull request already
-   changes: fix it there.
+   changes: fix it there. A nit from a final review that has only nits is the exception
+   (`agents/senior-engineer.md`, step 8).
 3. **The cleanup issue**, for any other small finding ("The cleanup issue" below).
 
 A finding is small when no result, permission or merge is wrong because of it: a stale comment, a
