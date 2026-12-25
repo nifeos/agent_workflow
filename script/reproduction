@@ -533,6 +533,40 @@ def label_selftest(temporary, hosted, check):
     check('report: another event', reported(result(), name='bug') == (1, None))
 
 
+def workflow_selftest(check):
+    """What `.github/workflows/reproduce.yml` gives each job, read as text without its comments."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(root, '.github', 'workflows', 'reproduce.yml')) as handle:
+        text = ''.join(line for line in handle if not line.lstrip().startswith('#'))
+    parts = re.split(r'(?m)^  ([\w-]+):\n', text.partition('\njobs:\n')[2])
+    jobs = dict(zip(parts[1::2], parts[2::2]))
+    check('workflow: the jobs', list(jobs) == ['extract', 'run', 'report'])
+    check('workflow: no permission of its own', '\npermissions: {}\n' in text)
+    check('workflow: the cache is closed',
+          '\ncache-mode: none\n' in text and text.count('cache-mode') == 1)
+    check('workflow: the runners',
+          re.findall(r'runs-on:(.*)', text) == [' ubuntu-latest'] * 3)
+    check('workflow: every action is pinned', all(
+        re.search(r'uses: [\w./-]+@[0-9a-f]{40}( |$)', line)
+        for line in text.splitlines() if 'uses:' in line))
+    check('workflow: no secret', 'secrets' not in text)
+    check('workflow: no expression in a command',
+          all('${{' not in line for line in text.splitlines() if 'run:' in line))
+    repository = ['job.workflow_repository', 'job.workflow_sha']
+    for name, permissions, expressions in (
+            ('extract', '\n      issues: read',
+             [*repository, 'github.token', 'runner.temp']),
+            ('run', ' {}', [*repository, 'runner.temp', 'runner.temp']),
+            ('report', '\n      issues: write',
+             ["!cancelled() && needs.extract.result == 'success'", *repository, 'runner.temp',
+              'github.token'])):
+        job = jobs.get(name, '')
+        check(f'workflow {name}: its permissions', re.findall(
+            r'(?m)^    permissions:(.*(?:\n      .*)*)', job) == [permissions])
+        check(f'workflow {name}: its expressions',
+              re.findall(r'\$\{\{ *(.*?) *\}\}', job) == expressions)
+
+
 # The selftest's `docker`: it logs each call and acts as STAND_IN names.
 STAND_IN = r'''
 import json, os, sys, time
@@ -745,6 +779,7 @@ def selftest():
             check(f'read_file refuses {label}', refused)
 
         label_selftest(temporary, hosted, check)
+        workflow_selftest(check)
 
     if failures:
         print(f'reproduction selftest: {len(failures)} of {count[0]} checks fail',
