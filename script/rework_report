@@ -60,6 +60,9 @@ FINISHED = r'^status: *(BUILT|DONE|COMPLETE)\b'
 FACTORY = ('nifeos/agent_workflow', 'partsfoundry/crate-workflows',
            'partsfoundry/crate-workflows-test')
 USAGE = 'usage: script/rework_report [--until WHEN] <checkout>... | --selftest'
+# Settings of whoever runs this that would change what git prints.
+GIT = ('git', '-c', 'core.quotePath=false', '-c', 'color.ui=false', '-c', 'log.showSignature=false',
+       '-c', 'diff.interHunkContext=0')
 HUNK = re.compile(rb'@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@')
 
 # `order` is the change's place in the history, so the newest of two changes sorts last.
@@ -72,8 +75,7 @@ class Failure(Exception):
 
 def git(path, *args, none=None):
     """The stdout of git in `path`; `none` is an exit status that means an empty answer."""
-    out = subprocess.run(['git', '-C', path, '-c', 'core.quotePath=false', *args],
-                         capture_output=True)
+    out = subprocess.run([*GIT, '-C', path, *args], capture_output=True)
     if out.returncode == none:
         return ''
     if out.returncode != 0:
@@ -114,7 +116,7 @@ def open_checkout(path, until):
 
 def history(top, end, since):
     """Each change with its files: `(Change, {path: (removed, added)}, [(old, new)])`."""
-    command = ['git', '-C', top, '-c', 'core.quotePath=false', 'log', '--first-parent',
+    command = [*GIT, '-C', top, 'log', '--first-parent',
                '--diff-merges=first-parent', '--reverse', '-p', '-U0', '-M', '--no-color',
                '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/',
                f'--since={since}', '--format=%x00%H%x00%ct%x00%s', end, '--']
@@ -374,9 +376,10 @@ def selftest():
                 commit(repo, day, f'day {day}', files)
             return repo
 
-        def script(*args, fail=''):
+        def script(*args, fail='', config='/dev/null'):
             return subprocess.run([sys.executable, os.path.abspath(__file__), *args],
-                                  capture_output=True, text=True, env=dict(env, FAIL=fail))
+                                  capture_output=True, text=True,
+                                  env=dict(env, FAIL=fail, GIT_CONFIG_GLOBAL=config))
 
         def read(*repos):
             return script('--until', '2026-06-30', *repos).stdout
@@ -486,6 +489,28 @@ def selftest():
         check('12 a shallow clone', (done.returncode, done.stdout), (1, ''))
         check('12 no checkout', script().returncode, 2)
         check('12 a bad until', script('--until', 'soon', one).returncode, 2)
+
+        # A signer that signs nothing: git prints its stderr when it shows a signature.
+        signer = os.path.join(scratch, 'signer')
+        with open(signer, 'w') as handle:
+            handle.write('#!/bin/sh\necho "[GNUPG:] SIG_CREATED " >&2\n'
+                         'echo "-----BEGIN PGP SIGNATURE-----"\n'
+                         'echo "-----END PGP SIGNATURE-----"\n')
+        os.chmod(signer, 0o755)
+        thirteen = make('thirteen', (12, {'r.md': [a, x, b], road + '1.md': block('PARTIAL')}))
+        run_git(thirteen, 'config', 'gpg.program', signer)
+        run_git(thirteen, 'config', 'commit.gpgSign', 'true')
+        commit(thirteen, 5, 'change', {'r.md': [c, x, y], road + '1.md': block('BUILT')})
+        commit(thirteen, 1, 'back', {'r.md': [a, x, b]})
+        plain = read(thirteen)
+        check('13 counts', row(plain, 'thirteen'), [2, 4, 2, 2])
+        for setting in ('[color]\n\tui = always\n', '[log]\n\tshowSignature = true\n',
+                        '[diff]\n\tinterHunkContext = 3\n'):
+            config = os.path.join(scratch, 'config')
+            with open(config, 'w') as handle:
+                handle.write(setting)
+            done = script('--until', '2026-06-30', thirteen, config=config)
+            check(f'13 the same report with {setting.split()[-3]}', done.stdout, plain)
 
     if failures:
         print('\n'.join(failures), file=sys.stderr)
