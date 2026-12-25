@@ -28,8 +28,15 @@ skill links to them and never restates them.
 ## Checks
 
 `script/lint` checks that each definition's frontmatter parses, that its `name` matches its file,
-that an agent sets `model`, and that no Markdown file holds a contraction or an em dash. CI runs it
-on every pull request, and a pull request merges only when it passes. `script/lint` also runs
+that an agent sets `model`, and that no Markdown file holds a contraction or an em dash. It also
+refuses a label color literal outside its listed exceptions and a label creation by hand in every
+text file under `agents/`, `opencode/`, `script/`, `skills/` and `.github/` and in `README.md`:
+only `agents/repo-owner/scripts/palette.py` may create a label, and every script takes its color
+from the checked copy `agents/repo-owner/label_palette.json`. `script/lint` runs
+`agents/repo-owner/scripts/palette.py check-copy`, which clones partsfoundry/crate-workflows, so a
+full lint reads GitHub once; when the palette cannot be read, lint fails and says that the palette
+could not be read. CI runs it on every pull request, and a pull request merges only when it passes.
+`script/lint` also runs
 `script/hooks/refuse-rule-breaks --selftest`, `script/lane_measures --selftest`,
 `script/starting_context --selftest`, `script/opencode_junior --selftest`,
 `script/opencode_junior check`, `script/orchestrator --selftest`, `script/agent_id --selftest`,
