@@ -35,6 +35,14 @@ differ, the skill wins.
   run `script/opencode_junior drain` again and again until it prints `orchestrator: queue empty` or
   `orchestrator: queued`, or fails, and run the waiter for each `session` it prints. It drains
   every queued start, your own or not; one that was not detached holds `drain` until it ends.
+- At each check, after step 0 and the report line, and before you seat or sweep, look at the
+  executive's directions file. It is `directions.md` in the directory of the host's policy file:
+  `${XDG_CONFIG_HOME:-$HOME/.config}/agent_workflow/`, or the directory of the file that
+  `AGENT_WORKFLOW_ORCHESTRATOR` names. Run `cksum` on it, and read the whole file when its sum
+  differs from the one you last read, at the start of a session and after any compaction. Follow it
+  as "Seating owners" says; the maintainer's own messages win over it. With no such file, go on
+  without it and say nothing. When it is there and cannot be read, write the error to the maintainer
+  and go on without it.
 - When `script/opencode_junior status --line` prints `launchable unread` and exits 1, write the
   line with the reason from its stderr in the same message and carry on. `launchable unread` with
   its reason is a valid line. When a refresh is refused and an older count is kept, the line
