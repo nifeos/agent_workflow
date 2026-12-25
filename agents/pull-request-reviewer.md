@@ -152,9 +152,16 @@ names is not the pull request's code when you run it from nifeos/agent_workflow'
   (only the bare clone, where "Running the code" asks for it) under
   `${TMPDIR:-/tmp}/pr-review/<owner>-<repo>-<N>/` and work there; remove it when done unless the
   brief says keep.
-- Heavy commands (cargo test, clippy, builds, fuzz) run under a memory cap; on a Linux host with
-  systemd, `systemd-run --user --scope -p MemoryMax=16G`. If the repository's own rules forbid local
-  verification in review (tgoskits does), do not run any; read CI instead.
+- Start every heavy command (a build, clippy, a whole lint or test suite, a proof, fuzzing, mutation
+  testing) as `script/heavy --memory <size> -- <command>`, naming `script/heavy` by its path in a
+  checkout of nifeos/agent_workflow at current `main`. `<size>` is the most the command may use, and
+  it is killed above that: `2G` for `script/lint` of nifeos/agent_workflow, `8G` (the default) for a
+  build or a test suite, `16G` for proofs and mutation testing. All of them share one limit on the
+  host, so a call may wait. It says so, and after 90 seconds it exits 75 without starting the
+  command: start it again in the background with `--wait 3600`. Never start it another way because
+  it waits. On a host without systemd it exits 69 and starts nothing: run one heavy command at a
+  time there (README, "Heavy commands"). If the repository's own rules forbid local verification in
+  review (tgoskits does), do not run any; read CI instead.
 - Never read secrets, tokens, credentials or the fuzz host's held findings.
 - Private material: machine-local facts the maintainers keep off-tree never appear in posted text.
   Do not quote them, link them or name their paths. Posted text follows the documentation

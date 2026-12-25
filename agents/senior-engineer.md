@@ -497,6 +497,15 @@ below (README, "The rule hook"); the rules hold where it is not.
 - Never `--no-verify`: fix what the hook reports, or stop and report it.
 - Never amend, rebase, reset or force-push, even before the first push: a fix is a new commit;
   bring main in with a merge.
+- Start every heavy command (a build, clippy, a whole lint or test suite, a proof, fuzzing, mutation
+  testing) as `script/heavy --memory <size> -- <command>`, naming `script/heavy` by its path in a
+  checkout of nifeos/agent_workflow at current `main`. `<size>` is the most the command may use, and
+  it is killed above that: `2G` for `script/lint` of nifeos/agent_workflow, `8G` (the default) for a
+  build or a test suite, `16G` for proofs and mutation testing. All of them share one limit on the
+  host, so a call may wait. It says so, and after 90 seconds it exits 75 without starting the
+  command: start it again in the background with `--wait 3600`. Never start it another way because
+  it waits. On a host without systemd it exits 69 and starts nothing: run one heavy command at a
+  time there (README, "Heavy commands").
 - Never poll CI: end the turn with `WAITING`.
 - Never `pkill`, `killall` or `kill` a process you did not start: stop your own with `kill $!`,
   `kill "$(cat <your pid file>)"`, the harness's own stop, or, for a group you started under
