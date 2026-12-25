@@ -46,7 +46,7 @@ repository of one run.
 them last, and it is not one the caller counts. GitHub names the author of such a text and not its
 editor, so a reader does not act on an item while `altered` returns one of its trusted comments.
 `altered` and `EDITORS_QUERY`: provisional, minted 2026-12-25 (UTC) by lane/242-edited-comments
-(#242).
+(#242). `edited_by_another`: provisional, minted 2026-12-25 (UTC) by lane/242-edited-board (#242).
 
 `[trust] review_bots` and `load_review_trust`: provisional, minted 2026-12-22 (UTC) by
 lane/468-review-author (#468). `[trust] wait_bots` and `wait_trust`: provisional, minted 2026-12-22
@@ -609,6 +609,21 @@ def altered(comments, counts, run=gh):
     return [comment for comment, one in zip(comments, ids)
             if editors[one][1] is not None and editors[one][1] != editors[one][0]
             and not counts(editors[one][1])]
+
+
+def edited_by_another(node, trust):
+    """True when the text of a comment or review of GitHub's graph is not its author's: another
+    account edited it last, and that account is not a trusted member. The node holds
+    `lastEditedAt`, `author` and `editor`; a deleted editor is another account. Every session of a
+    role writes as the one bot in `[trust] wait_bots`, so its edit of its own text counts as
+    another's."""
+    if node.get('lastEditedAt') is None:
+        return False
+    editor = _account(node.get('editor')) or {}
+    if human_member(editor, trust):
+        return False
+    shared = {login.lower() for login in trust.settings['wait_bots']}
+    return editor != _account(node.get('author')) or editor['login'].lower() in shared
 
 
 def trusted_comments(comments, trust):
@@ -1826,6 +1841,10 @@ def selftest(load=config.load):
         'gone': (person, edited, None),
         'both gone': (None, edited, None),
     }
+    add('the same rule for a node of the graph',
+        [name for name, (author, at, editor) in records.items()
+         if edited_by_another({'author': author, 'lastEditedAt': at, 'editor': editor}, trust)],
+        ['app', 'the app\'s own', 'gone', 'both gone'])
     batches = []
 
     def fake_edits(*args):

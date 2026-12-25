@@ -157,9 +157,10 @@ Rules:
   `script/stale_lanes` prints `release` for a stale one and `leave` for a live one, and neither for a
   pull request whose own author is not trusted. On `release` the shepherd reads the pull request
   again, posts `Owner stale: <owner> idle since <time>; released`, with the newest of those times,
-  sets the owner to `none`, and routes the pull request in the same turn as one that nobody owns. One
-  that is armed and can still move is left to the queue, and a fork's owner line is never read this
-  way.
+  sets the owner to `none`, and routes the pull request in the same turn as one that nobody owns. A
+  line that ends in `waiting a comment was edited by another account` is the exception: the shepherd
+  releases the owner and goes no further (`agents/shepherd.md`, "Stalled lanes"). One that is armed
+  and can still move is left to the queue, and a fork's owner line is never read this way.
 - **Juniors** work under the owner their brief names: the senior's, or in a bracketed lane their
   own string. They read the line, confirm it, and never rewrite it or set `lane.owner`. Where the
   rule hook is wired, it lets a `junior-engineer` commit under an owner whose UUID is among its
