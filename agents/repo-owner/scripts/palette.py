@@ -10,7 +10,7 @@ hexadecimal digits. It holds only the names the scripts and instructions of this
 with the colors of `label_palette` in `settings/repository-settings.json` of partsfoundry/crate-workflows.
 The copy is checked, not read at run time: no crate-workflows checkout exists where these scripts
 run, `script/pin_drift` runs in Actions with only this repository, and the lease table lock is one
-atomic POST whose colour cannot wait on another repository's read. `palette.py check-copy` clones
+atomic POST whose color cannot wait on another repository's read. `palette.py check-copy` clones
 crate-workflows into a temporary directory and refuses a copy that differs from its palette.
 `script/lint` runs `check-copy` on every full run.
 
@@ -24,9 +24,9 @@ the commands are part of nifeos/agent_workflow#620.
 Exit 0 on success, 1 when a request, the clone or the copy fails, 2 on bad usage.
 
 BUGS. The copy is a snapshot: when an entry used here changes upstream, the copy is red on every
-full lint until a commit follows it. A label whose color changed upstream is never recolored by
-these scripts; the next repair command is outside this part. `create` reads and then creates, so a
-label made by another writer between the two calls is refused by GitHub and exits 1.
+full lint until a commit follows it. These scripts never recolor a label whose color changed
+upstream; the repair command is part 2 of nifeos/agent_workflow#620. `create` reads and then
+creates, so a label made by another writer between the two calls is refused by GitHub and exits 1.
 """
 
 import argparse
@@ -107,14 +107,18 @@ def clone(directory, run=subprocess.run):
     detail = 'no attempt made'
     for _attempt in range(3):
         target = tempfile.mkdtemp(prefix='crate-workflows-', dir=directory)
-        result = run(['git', 'clone', '--quiet', '--depth', '1', '--single-branch',
-                      '--branch', 'main', SOURCE_URL, target],
-                     capture_output=True, text=True, timeout=60, env=env)
-        if result.returncode != 0:
-            detail = (result.stderr or result.stdout or 'no output').strip()
+        try:
+            result = run(['git', 'clone', '--quiet', '--depth', '1', '--single-branch',
+                          '--branch', 'main', SOURCE_URL, target],
+                         capture_output=True, text=True, timeout=60, env=env)
+            if result.returncode != 0:
+                detail = (result.stderr or result.stdout or 'no output').strip()
+                continue
+            rev = run(['git', '-C', target, 'rev-parse', 'HEAD'], capture_output=True, text=True,
+                      timeout=60, env=env)
+        except subprocess.TimeoutExpired:
+            detail = 'timed out after 60 s'
             continue
-        rev = run(['git', '-C', target, 'rev-parse', 'HEAD'], capture_output=True, text=True,
-                  timeout=60, env=env)
         if rev.returncode != 0:
             detail = (rev.stderr or rev.stdout or 'no output').strip()
             continue
@@ -363,6 +367,19 @@ def selftest():
         expect('clone fails after three attempts',
                ('failed after 3 attempts' in (message or ''), 'network down' in (message or '')),
                (True, True))
+
+    timeouts = {'count': 0}
+
+    def fake_run_timeout(argv, **kwargs):
+        timeouts['count'] += 1
+        raise subprocess.TimeoutExpired(argv, 60)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        message = error_of(lambda: clone(tmp, run=fake_run_timeout))
+        expect('clone fails after three timed-out attempts',
+               ('failed after 3 attempts' in (message or ''),
+                'timed out after 60 s' in (message or ''), timeouts['count']),
+               (True, True, 3))
 
     def fake_check_run(argv, **kwargs):
         if 'clone' in argv:

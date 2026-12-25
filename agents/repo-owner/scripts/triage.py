@@ -1269,7 +1269,6 @@ def selftest():
         ('default ignore labels', labels['ignore'],
          ('repo-owners', 'outbound-pending', 'outbound-sent')),
         ('default ledger label', labels['ledger'], 'repo-ledger'),
-        ('default ready color', palette.color('triaged'), palette.load()['triaged']),
         ('default ready description', labels['ready_description'],
          'Assessed, ordered and claimable unless a hold label says otherwise.'),
         ('default claim command', settings['claim']['command'], 'script/claim'),
@@ -1369,6 +1368,25 @@ def selftest():
         ('hold with an unknown label creates no label',
          (unknown_rc, [call for call in calls if call[:2] == ('label', 'create')]),
          (0, [])))
+    ready_calls = []
+
+    def fake_ready_gh(*args, input_text=None):
+        ready_calls.append(args)
+        if args[:2] == ('issue', 'view'):
+            return '{"labels": []}'
+        return ''
+
+    globals()['gh'] = fake_ready_gh
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            ready_primary = apply_ready_label('o/r', 1, labels)
+    finally:
+        globals()['gh'] = saved_gh
+    ready_creates = [call for call in ready_calls if call[:2] == ('label', 'create')]
+    cases.append(
+        ('apply_ready_label creates the ready label with the color of triaged',
+         (ready_primary, [call[call.index('--color') + 1] for call in ready_creates]),
+         (labels['primary_ready'], [palette.color('triaged')])))
 
     def run_security(argv):
         del calls[:]

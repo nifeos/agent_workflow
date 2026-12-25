@@ -78,7 +78,7 @@ not see a color built from parts, a label created by a raw API call without a co
 command inside a Python string. They also do not see a script that adds a label name to an issue
 without creating the label first (`ruling.py`, `trust.py`, `script/app_installations`,
 `script/orchestrator_asks.py`): if GitHub creates a missing label there, GitHub picks its color.
-Whether it did was not tested.
+Whether it does was not tested.
 """
 
 import ast
