@@ -1769,11 +1769,13 @@ Limits:
 `needs-architect` is only for a decision that fails the two-way test (`skills/writing/SKILL.md`,
 "Asking for a ruling"). When the label is added in this repository,
 `.github/workflows/needs-architect-gate.yml` runs `agents/repo-owner/scripts/ruling.py gate` on the
-item. It keeps the label when the newest `Ask:` by someone who can write to the repository carries
-a valid `Fails the two-way test:` line and a valid `Standing rulings:` line, and otherwise replaces
-it with `blocked` and says so in a comment. In both cases it removes an `architect-ruled` left
-from an earlier ruling. `ruling.py asks <owner>/<repo>` lists the asks that wait on the repository's
-owner, and the labelled items whose reason the owner audits.
+item. It keeps the label when the newest `Ask:` by someone who can write to the repository carries a
+valid `Fails the two-way test:` line and a valid `Standing rulings:` line, and otherwise replaces it
+with `blocked` and says so in a comment. It also replaces the label while an account that is neither
+the author nor a person who can write to the repository was the last to edit a comment by someone
+who can write. In both cases it removes an `architect-ruled` left from an earlier ruling.
+`ruling.py asks <owner>/<repo>` lists the asks that wait on the repository's owner, and the labelled
+items whose reason the owner audits.
 
 ## Landed holds
 

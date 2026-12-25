@@ -473,11 +473,19 @@ def gate(target, settings):
         print(f'{reference} unchanged: no needs-architect')
         return 0
     bots = frozenset(login.lower() for login in settings['trust']['bots'])
-    def counts(user):
-        return writes(repo, user, bots)
+    known = {}
 
+    def counts(user):
+        login = user.get('login') if isinstance(user, dict) else None
+        if login not in known:
+            known[login] = writes(repo, user, bots)
+        return known[login]
+
+    # Only a comment whose author counts is looked up: a comment by anyone else changes nothing,
+    # also when its text changes during this run, and no later run would judge the item again.
     comments = pages(f'repos/{repo}/issues/{number}/comments?per_page=100')
-    edited = trust.altered([comment for comment in comments if isinstance(comment, dict)],
+    edited = trust.altered([comment for comment in comments
+                            if isinstance(comment, dict) and counts(comment.get('user'))],
                            lambda user: user.get('type') == 'User' and counts(user), run=gh)
     ask = newest_ask(comments, counts)
     if ask is None:
@@ -486,7 +494,7 @@ def gate(target, settings):
     else:
         text = ask.get('body')
         before = ask.get('created_at')
-    if any(counts(comment.get('user')) for comment in edited):
+    if edited:
         missing = [LACKS_OWN_WORDS]
     else:
         missing = lacks(text, earlier_ruling(comments, counts, before))
@@ -592,9 +600,9 @@ def selftest():
             found['label'] = {'name': label}
         return found
 
-    def comment(comment_id, at, body, user=member, url=None, editor=None):
+    def comment(comment_id, at, body, user=member, url=None, editor=None, later=None):
         return {'id': comment_id, 'created_at': at, 'body': body, 'user': user,
-                'node_id': f'{comment_id} {body}', 'editor': editor,
+                'node_id': f'{comment_id} {body}', 'editor': editor, 'later': later or body,
                 'html_url': url or f'https://github.com/o/r/issues/0#issuecomment-{comment_id}'}
 
     found_items = {}
@@ -639,7 +647,7 @@ def selftest():
         found = [one for item in found_items.values() for page in item['comments'] for one in page
                  if isinstance(one, dict) and one.get('node_id') in ids]
         return json.dumps([
-            {'id': one['node_id'], 'body': one['body'] or '',
+            {'id': one['node_id'], 'body': one['later'] or '',
              'lastEditedAt': one['editor'] and '2027-03-01T00:00:00Z',
              'author': {'__typename': 'User', 'login': 'member'}, 'editor': one['editor']}
             for one in found])
@@ -736,7 +744,8 @@ def selftest():
     add('o/edited', 3, [LABEL], events=held, comments=[[
         comment(904, '2027-01-03T00:00:00Z', 'Ruling: Use option D.', editor=person)]])
     # Asks that `gate` judges: the older one is whole and the newer one lost its opening words, an
-    # outsider's comment, one that another writer edited, and one that a bot edited.
+    # outsider's comment, one that another writer edited, one that a bot edited, and an outsider's
+    # comment whose text changes between the two reads.
     outsider = {'login': 'outsider', 'type': 'User'}
     asked = '2027-01-02T00:00:00Z'
     add('o/edited', 4, [LABEL], events=held, comments=[[
@@ -747,6 +756,9 @@ def selftest():
         comment(909, asked, whole, editor={'__typename': 'User', 'login': 'writer'})]])
     add('o/edited', 7, [LABEL], comments=[[
         comment(910, asked, whole, editor={'__typename': 'Bot', 'login': 'github-actions'})]])
+    add('o/edited', 8, [LABEL], comments=[[
+        comment(911, asked, whole),
+        comment(912, asked, 'Hello.', user=outsider, later='Hello again.')]])
     can('o/edited', 'outsider', 'read')
     can('o/edited', 'writer', 'write')
     listing('o/edited', LABEL, [1, 2, 3, 5])
@@ -1109,7 +1121,7 @@ def selftest():
 
         edited = [run_main(argv)[:3] for argv in (
             ['pending', 'o/edited'], ['apply', 'o/edited#1'], ['asks', 'o/edited'],
-            *(['gate', f'o/edited#{number}'] for number in (2, 4, 5, 6, 7)))]
+            *(['gate', f'o/edited#{number}'] for number in (2, 4, 5, 6, 7, 8)))]
         cases.append((
             'an item with a comment that an app edited is the owner\'s, whatever else it says',
             edited,
@@ -1121,7 +1133,8 @@ def selftest():
                  (2, 'replaced needs-architect with blocked'),
                  (4, 'replaced needs-architect with blocked'),
                  (5, 'kept needs-architect: money'), (6, 'kept needs-architect: money'),
-                 (7, 'replaced needs-architect with blocked')))]))
+                 (7, 'replaced needs-architect with blocked'),
+                 (8, 'kept needs-architect: money')))]))
 
         asked, gate_kept = run_main(['asks', 'o/mixed']), run_main(['gate', 'o/mixed#50'])
         cases.append((
