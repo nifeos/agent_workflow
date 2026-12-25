@@ -49,7 +49,11 @@ BUGS.
 - The reservation is what the command may use, not what it uses, so memory can stand idle while a
   call waits.
 - A call that gives up loses its place.
+- What a command leaves on a tmpfs (`/tmp` on many hosts) stays in memory after it ends and is not
+  in the sum. While it runs, those files count against its own `--memory`.
 - systemd only.
+
+The names `heavy`, `heavy.toml`, `agent_workflow_heavy.slice` and `HEAVY_SLICE` are provisional.
 """
 
 import contextlib
@@ -351,20 +355,29 @@ class Live:
             "while not os.path.exists(sys.argv[2]) and time.monotonic() < end:\n"
             "    time.sleep(0.05)\n")
     MARK = "import sys\nopen(sys.argv[1], 'w').close()\nsys.exit(int(sys.argv[2]))\n"
+    NO_SWAP = ("with open('/proc/self/cgroup') as handle:\n"
+               "    path = handle.read().strip().split(':', 2)[2]\n"
+               "with open('/sys/fs/cgroup' + path + '/memory.swap.max') as handle:\n"
+               "    print(handle.read().strip())\n")
 
     def __init__(self, directory):
         self.directory = directory
         self.slice = f"heavyselftest{os.getpid()}.slice"
-        settings = os.path.join(directory, "agent_workflow")
-        os.mkdir(settings)
-        with open(os.path.join(settings, "heavy.toml"), "w") as handle:
-            handle.write('limit = "128M"\n')
+        os.mkdir(os.path.join(directory, "agent_workflow"))
+        self.set_limit("128M")
         self.environment = {**os.environ, "XDG_CONFIG_HOME": directory, "HEAVY_SLICE": self.slice}
         self.processes = []
         self.count = 0
 
     def file(self, name):
         return os.path.join(self.directory, name)
+
+    def set_limit(self, size):
+        """Replace the settings file in one step: a waiting call reads it at each look."""
+        path = os.path.join(self.directory, "agent_workflow", "heavy.toml")
+        with open(f"{path}.new", "w") as handle:
+            handle.write(f'limit = "{size}"\n')
+        os.replace(f"{path}.new", path)
 
     def start(self, command, memory="64M", wait=60, path=None):
         """Start a call in a process group of its own; `.output` names its output and errors."""
@@ -555,6 +568,36 @@ def case_lock_until_scope(live, check):
           and os.path.exists(live.file("slow-second")))
 
 
+def case_raised_limit(live, check):
+    first, second = live.holder("first"), live.holder("second")
+    third = live.marking("raised")
+    live.waiting(third)
+    try:
+        live.set_limit("192M")
+        check("a raised limit reaches a waiting call",
+              live.end(third) == 0 and os.path.exists(live.file("raised"))
+              and first.poll() is None and second.poll() is None)
+    finally:
+        live.set_limit("128M")
+
+
+def case_no_swap(live, check):
+    command = live.start([sys.executable, "-c", live.NO_SWAP])
+    check("a command runs with no swap",
+          live.end(command) == 0 and live.said(command) == "0\n")
+
+
+def case_signals(live, check):
+    # Not Python as the command: it would ignore both signals again by itself.
+    command = live.start(["grep", "SigIgn", "/proc/self/status"])
+    status = live.end(command)
+    words = live.said(command).split()
+    ignored = int(words[1], 16) if status == 0 and len(words) == 2 else -1
+    check("SIGPIPE and SIGXFSZ have their default action in the command",
+          ignored >= 0 and not any(ignored & 1 << (number - 1)
+                                   for number in (signal.SIGPIPE, signal.SIGXFSZ)))
+
+
 def selftest_live(check):
     """Part two: the cases against the user manager."""
     with tempfile.TemporaryDirectory() as directory:
@@ -562,7 +605,8 @@ def selftest_live(check):
         try:
             for case in (case_acceptance, case_gives_up, case_killed_holder, case_nested,
                          case_above_the_limit, case_killed_above_its_memory, case_queue,
-                         case_arguments, case_lock_until_scope):
+                         case_arguments, case_lock_until_scope, case_raised_limit,
+                         case_no_swap, case_signals):
                 try:
                     case(live, check)
                 except (AssertionError, subprocess.TimeoutExpired) as error:
