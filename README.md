@@ -147,8 +147,9 @@ together. No junior runs, so the hand-off is not rehearsed. Of `script/orchestra
 dry run is run, in `provider-refuses`, `local-fault` and `slots-kept`, since a real pass refuses
 to run inside a session the launcher started and a scenario must pass there; `reviewer-refused` runs
 `script/review_wait next` and `script/opencode_junior drain` in place of a pass. Its returning
-senior is a child process of the shepherd's script, since the stand-in for opencode has no
-`subagent` tool. `inbox.py`, `read.py`, `ruling.py`, `holds.py` and `deps.py migrate` are not run;
+senior is a child process of the shepherd's script: the shepherd's queued start is not rehearsed,
+and `selftest_shepherd_seniors` covers it. `inbox.py`, `read.py`, `ruling.py`, `holds.py` and
+`deps.py migrate` are not run;
 and the stand-in knows only what is written in it, so a change in GitHub's own answers is not seen.
 
 ## The canary
@@ -1101,9 +1102,10 @@ Some work stays on Claude:
 
 - The routing of the shepherd and the maintainer. A Claude Code shepherd launches and resumes
   Claude Code agents with the Agent tool and SendMessage, and is woken by its own background
-  commands; opencode can do none of that for a Claude Code agent. An opencode shepherd starts its
-  roles as opencode subagents and runs `script/opencode_junior wait` and `script/pr_wait` in the
-  foreground of a turn, since opencode has no background command that wakes it. On a sweep, each
+  commands; opencode can do none of that for a Claude Code agent. An opencode shepherd's standard
+  seniors go on the launcher's queue and its other roles run as opencode subagents, and it runs
+  `script/opencode_junior wait` and `script/pr_wait` in the foreground of a turn, since opencode
+  has no background command that wakes it. On a sweep, each
   pull request that needs a watch run gets the local state annotation `parked: sweep (no watch
   run)` and a `WAITING watch <owner>/<repo>#<N>` line in its report; whoever launched the shepherd,
   or a pass on that host, starts one `watch` run for each line, which holds a launcher slot until it

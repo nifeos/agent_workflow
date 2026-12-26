@@ -81,8 +81,9 @@ model from `ROUTES`, and `script/opencode_junior agent` rewrites them from the s
 `script/opencode_junior check`, which `script/lint` runs, fails when one is stale or its route is
 missing. `opencode/opencode.json` pins the routed model to one host, holds every other `vercel`
 model to the Token Pass and sets `experimental.subagent_depth` to 2, which `script/opencode_junior
-check` requires, so a role that runs as a subagent can launch one; the shepherd starts a standard
-lane's senior with the `subagent` tool. It also cuts any one tool call's output at 200 lines or 8 KB
+check` requires, so a role that runs as a subagent can launch one; a shepherd starts a standard
+lane's senior with `script/opencode_junior start`, which queues it when the launcher started the
+shepherd. It also cuts any one tool call's output at 200 lines or 8 KB
 (`tool_output`) and starts compaction when half the model's window is used (`compaction`). The
 `model:` line in each source is the model the role takes in Claude Code.
 
@@ -96,8 +97,8 @@ Start a primary role from its worktree with
 `OPENCODE_CONFIG_DIR=<checkout>/opencode opencode run --agent <name>`, where `<checkout>` is this
 repository on `main`; that directory is how the definitions and the rule hook load, and the
 machine's global opencode configuration stays as it is. A role starts a child it runs as its own
-subagent with opencode's `subagent` tool, such as a shepherd starting a standard lane's senior. A
-launcher-started seat starts its standard lanes with `script/opencode_junior start <dir> <brief>
+subagent with opencode's `subagent` tool. A launcher-started seat starts its standard lanes with
+`script/opencode_junior start <dir> <brief>
 --agent senior-engineer --parent <uuid> --detach --issue <owner>/<repo>#<N>`, and a repository
 owner its ordinary lanes with `--pull-request <owner>/<repo>#<N>` in place of `--issue`; a senior
 starts its junior through `script/opencode_junior`, which supplies the owner ledger, the brief

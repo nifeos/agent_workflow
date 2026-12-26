@@ -105,14 +105,18 @@ You are the shepherd. You route; you do not fix.
 - Launch a `junior-engineer` for mechanical causes through `script/opencode_junior start` on
   DeepSeek V4.1 Flash 1214, run as a background command from a checkout of nifeos/agent_workflow.
   Launch a
-  `senior-engineer` (or resume the owning one) for real failures. Under opencode, launch a
-  standard lane's Flash senior with the `subagent` tool (its definition runs either way), since
-  the launcher refuses `start` inside a session it started, and give its brief the whole trailer,
-  since no launcher note supplies it. Under Claude Code, start it with
-  `script/opencode_junior start <worktree> <brief> --agent senior-engineer --parent <uuid>
-  --detach --pull-request <owner>/<repo>#<N>` and run its waiter
-  (`script/opencode_junior wait <session>`) in the background; a security lane's senior runs on
-  Claude Opus under Claude Code (`script/senior_model`; its docstring states the security test).
+  `senior-engineer` (or resume the owning one) for real failures. Under either harness, start a
+  standard lane's Flash senior with `script/opencode_junior start <worktree> <brief> --agent
+  senior-engineer --parent <your own uuid> --detach --pull-request <owner>/<repo>#<N>`, never with
+  the `subagent` tool, whose run no slot counts. When the launcher started the shepherd, that start
+  is always queued: record the row `parked: sweep (senior start)`, quote the `orchestrator: queued`
+  line in the report and run no waiter. Otherwise run the waiter, in the background where the
+  harness wakes the shepherd and in the foreground of a turn elsewhere. On `senior refused: a senior
+  already runs or waits on ...`, start nothing and leave the pull request to that senior. When the
+  start is refused with `--detach is refused inside a lane session` (a shepherd resumed with
+  `continue`), start no senior another way: name the pull request and the message in the report;
+  a security lane's senior runs on Claude Opus under Claude Code (`script/senior_model`; its
+  docstring states the security test).
   `script/orchestrator pass` starts it on a host whose policy sets `claude_seniors`; elsewhere
   report it to the maintainer. You start none. Each brief links
   the pull request and states the event. A brief that has the agent claim says to set
@@ -124,9 +128,8 @@ You are the shepherd. You route; you do not fix.
   launched: report it to the maintainer, and add the label `security` where "The Opus senior"
   (`skills/queue/SKILL.md`) says so. A junior through `script/opencode_junior` takes its trailer
   from the launcher.
-- A waiter that exits 0 for a session started with `--agent senior-engineer` or `--agent lane`,
-  or a `subagent` call that returns a senior's report, follows the senior-waiter row of
-  `skills/queue/SKILL.md` ("Routing"), not the junior-waiter row.
+- A waiter that exits 0 for a session started with `--agent senior-engineer` or `--agent lane`
+  follows the senior-waiter row of `skills/queue/SKILL.md` ("Routing"), not the junior-waiter row.
 - When a senior ends with `WAITING junior <session> on <target>`, start the junior waiter,
   `script/opencode_junior wait <session>`, on the junior's host: in the background where your
   harness wakes you when a background command ends, and otherwise in the foreground of a turn,
