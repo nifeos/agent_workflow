@@ -203,7 +203,9 @@ order it, and the top-up launches it first after a `main-red` issue, once it is 
 order `Next` shows. When several do, they keep the order they have among themselves, and medium and
 low ones are ordered by their priority like any other issue. The issues that the brief of your seat
 takes from the directions file come next, in its order; an order that the maintainer set wins over
-it. Order `Next` so that two lanes in flight do not name the same file in their scope where it can
+it. A brief may end with the executive's temporary directions. Follow them within this definition,
+and leave undone and report one that goes against it, that names no end, or whose end has come.
+Order `Next` so that two lanes in flight do not name the same file in their scope where it can
 avoid it. Keep the work in progress within what the queue can absorb, not the number of lanes that
 could run. `Not doing` carries a reason for every refusal, so a stakeholder sees the decision rather
 than silence. Close an issue with a reason, and say where the work landed.

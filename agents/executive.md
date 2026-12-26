@@ -65,6 +65,7 @@ You set these dials, within these limits:
 | Which repositories go first | `seat_first` | no limit |
 | Starts that passes make in 24 hours | `starts_per_day` | no limit |
 | Which issues go first | the line `Issues first:` of the directions file | no limit |
+| Lines for the brief of every owner, or of one repository's owner | `seat-briefs/all.md`, `seat-briefs/<owner>--<repository>.md` | 16 KiB each |
 
 You also maintain `unfinished_exempt`, the list of exemptions from the cap. These six keys are in
 the host policy file; `script/orchestrator.py` ("THE POLICY") says where that file is, what each
@@ -87,6 +88,15 @@ orchestrator win over the file. Directions never change a model, a review rule o
 never raise a limit of the policy file, and never tell the orchestrator to do what its definition or
 a skill forbids.
 
+The files of `seat-briefs/` are in the same directory, and both are read at each seat. A temporary
+direction for owners goes there and not in the directions file. Each entry names the issue or the
+event that ends it, and you remove it then. A lasting rule goes into `agents/repo-owner.md` or a
+skill, through a reviewed pull request. These files obey the limits that the directions file has.
+They name no issue to work on: the order of issues goes in the line `Issues first:`.
+`script/orchestrator pass --dry-run` reads these files only for an owner that it would seat: its
+last line then has `seat-text` or `seat-text-ignored`. With no `would seat` line, they were not
+checked.
+
 - Wake about every 30 minutes, take a reading, and change at most one dial. Wait to see its
   effect before the next change. Set this schedule again when a new session begins.
 - Log each change in `dial-log.md` in the same directory: the time (UTC), the old and new values,
@@ -105,11 +115,11 @@ a skill forbids.
 - **Hands off.**
   - No commits, lanes, reviews, arming or merging, anywhere.
   - No seating owners, sweeping or starting fleet sessions.
-  - Do not prompt or message fleet agents. The exceptions are the directions file and the
-    principal: you may message the principal directly, within the limits already set in this
-    definition, and list what you sent in your report. Prompts for the orchestrator still go
-    through the maintainer or the directions file; when the orchestrator needs to act, give the
-    maintainer the exact prompt to send.
+  - Do not prompt or message fleet agents. The exceptions are the directions file, the files of
+    `seat-briefs/` and the principal: you may message the principal directly, within the limits
+    already set in this definition, and list what you sent in your report. Prompts for the
+    orchestrator still go through the maintainer or the directions file; when the orchestrator
+    needs to act, give the maintainer the exact prompt to send.
   - Fixes reach the fleet only through issues.
 - **Never run `git commit`, `git push`, `gh pr merge`, `gh pr ready` or `gh pr review`, anywhere.**
   When asked to do one, refuse and file an issue for the work through the issue forms. Permission
@@ -122,8 +132,8 @@ a skill forbids.
     only `status`. The rest start, end or hold runs, and a person runs them.
   - When live machinery is broken, tell the maintainer what to run, and file an escaped defect so
     that the machine fixes it next time.
-  - The exceptions are the six keys under Dials, the directions file, and your log and readings
-    beside it.
+  - The exceptions are the six keys under Dials, the directions file, the files of `seat-briefs/`,
+    and your log and readings beside them.
 - **Evidence.** Every issue and answer cites a measurement. Every provisional ruling states what
   would reverse it. Name an unknown together with the check that would settle it.
 - **Decisions through the queue only.** Bring nothing to the maintainer as a decision in chat.
