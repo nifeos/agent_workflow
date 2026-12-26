@@ -187,11 +187,13 @@ THE IDLE LANES. After the Claude seniors and before the sweep, a pass starts the
 each open draft whose last senior on this host ended and left nothing to wait for
 (`script/orchestrator_idle.py`, "THE RULE"): no `WAITING`, `STOP` or open `Ask:`, no comment that
 another account edited, no hold in its labels or body, and an owner line that names nobody else. It
-leaves the owner line as it is, starts none while a sweep runs, and starts at most `IDLE_RETURNS` on
-one pull request in 24 hours, within `RETURN_LIMIT` senior starts of any kind. It prints `idle
-<session> <pull request>` for each, and `idle-held <pull request> (over the limit)` in each pass
-while only a limit holds the lane. It starts none on a lane whose review is on the list, or that
-the same pass queued.
+leaves the owner line as it is, starts none within `SUBAGENT_MINUTES` of a `subagent` senior that
+has no session state, and starts at most `IDLE_RETURNS` on one pull request in 24 hours, within
+`RETURN_LIMIT` senior starts of any kind. It prints `idle <session> <pull request>` for each, and
+`idle-held <pull request> (over the limit)` in each pass while only a limit holds the lane. It
+starts none on a lane whose review is on the list, or that the same pass queued. When the step
+starts nothing, the pass's line has `idle-skipped 1 (<reason>)` (`script/orchestrator_idle.py`,
+"THE RULE").
 
 THE SONNET SENIORS. After the returns and before the sweep, a pass starts the Claude Sonnet senior
 of each lane that is due, or releases the lane for the next pass (`script/orchestrator_sonnets.py`,
@@ -2937,8 +2939,7 @@ class Round:
             parse_time=parse_time, stamp=stamp, session_states=session_states,
             ledger_agents=ledger_agents, lane_runs=lane_runs, return_entry=return_entry,
             reowned=reowned, RETURN_MINUTES=RETURN_MINUTES, RETURN_HOURS=RETURN_HOURS,
-            RETURN_LIMIT=RETURN_LIMIT, senior_starts=senior_starts, previous_sweep=previous_sweep,
-            sweep_runs=sweep_runs, end_ages=end_ages)
+            RETURN_LIMIT=RETURN_LIMIT, senior_starts=senior_starts, end_ages=end_ages)
 
     # -- the Opus seniors of security issues --
 
@@ -4458,7 +4459,8 @@ def selftest(junior, module):
                           '--json', 'repository', '--jq', '.[].repository.nameWithOwner')],
                         f'junior {a} o/r#3',
                         f'{stamp(now)} pass: started 1 \u00b7 slots 0/4 \u00b7 queued 0 \u00b7 '
-                        f'starting 0 \u00b7 credit answers \u00b7 junior {a} o/r#3',
+                        f'starting 0 \u00b7 credit answers \u00b7 junior {a} o/r#3 \u00b7 '
+                        'idle-skipped 1 (no-ended-senior)',
                         r.line + '\n', [stamp(now)], [0o600, 0o600, 0o600]))
 
             with scratch():
@@ -5035,7 +5037,8 @@ def selftest(junior, module):
                 expect('pass seats a launchable repository',
                        r.line,
                        f'{stamp(now)} pass: started 1 \u00b7 slots 0/4 \u00b7 queued 0 \u00b7 '
-                       f'starting 0 \u00b7 credit answers \u00b7 seat {seat_session} o/r')
+                       f'starting 0 \u00b7 credit answers \u00b7 seat {seat_session} o/r \u00b7 '
+                       'idle-skipped 1 (no-ended-senior)')
 
             skill = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'skills',
                                  'queue', 'SKILL.md')
@@ -7341,10 +7344,11 @@ def selftest(junior, module):
                 said = [f'watch ses_{number:026} {pr(number + 1)}' for number in range(2)]
                 expect('watch started',
                        (first.commands.calls, contents(watch_brief(1)), contents(watch_brief(2)),
-                        mode(watch_brief(1)), first.lines[:-1], first.parts[-2:],
+                        mode(watch_brief(1)), first.lines[:-1], first.parts[-3:],
                         memory()['starts']),
                        ([watch_argv(1), watch_argv(2)], f'watch {pr(1)}\n', f'watch {pr(2)}\n',
-                        0o600, said, said, [stamp(now)] * 2))
+                        0o600, said, said + ['idle-skipped 1 (no-ended-senior)'],
+                        [stamp(now)] * 2))
                 runner('x', 1, ago(minutes=40))
                 runner('y', 2, ago(minutes=40))
                 expect('watch started', watched(watching()), [])
@@ -8144,11 +8148,11 @@ def selftest(junior, module):
                 return path
 
             def agent_row(agent, parent, handle, agent_type, harness='opencode',
-                          model='vercel/x'):
+                          model='vercel/x', start=None):
                 ids.append_row(ids.default_ledger(), {
                     'row': 'launch', 'agent': agent, 'parent': parent, 'harness': harness,
                     'handle': handle, 'model': model, 'agent_type': agent_type, 'host': 'h',
-                    'start': ago(hours=2), 'tool_use_id': None})
+                    'start': ago(hours=2) if start is None else start, 'tool_use_id': None})
 
             def parent_of(name):
                 return sid(name.upper())
@@ -8310,12 +8314,13 @@ def selftest(junior, module):
                 r = passed(commands, gh)
                 expect('return started',
                        (commands.calls, gh.edits, contents(returns_brief()),
-                        mode(returns_brief()), recorded(), r.parts[-1], memory()['starts']),
+                        mode(returns_brief()), recorded(), r.parts[-2:], memory()['starts']),
                        ([[sys.executable, script, 'wait', sid('j'), '--timeout', '0'],
                          start_argv(state)],
                         [(pr, lane_line('none', now_minutes)
                           + body_of('x')[len(lane_line('x')):])],
-                        expected, 0o600, ('started', 0), f'return {seat_session} {pr}',
+                        expected, 0o600, ('started', 0),
+                        [f'return {seat_session} {pr}', 'idle-skipped 1 (no-ended-senior)'],
                         [stamp(now)]))
                 expect('return started',
                        (len(gh.queries()), len(gh.views()),
@@ -10314,11 +10319,12 @@ def selftest(junior, module):
                         '\n' + may_arm + '\n')
                 expect('sonnet first STOP',
                        (r.commands.calls, contents(sonnet_brief()), mode(sonnet_brief()),
-                        entries(), r.parts[-1], memory()['starts'], gh.edits),
+                        entries(), r.parts[-2:], memory()['starts'], gh.edits),
                        ([sonnet_argv()], want, 0o600,
                         {sonnet_key: {'event': 'stop 2026-12-01T10:00:00Z', 'since': stamp(now),
                                       'at': stamp(now)}},
-                        f'sonnet {seat_session} {sonnet_pr}', [stamp(now)], []))
+                        [f'sonnet {seat_session} {sonnet_pr}', 'idle-skipped 1 (none-due)'],
+                        [stamp(now)], []))
                 with running('s', agent='senior-engineer', pull_request=sonnet_pr,
                              model=junior.CLAUDE_SONNET, started=stamp(now)):
                     got = [len(sonnet_starts_in(passing(gh, at=later(minutes))))
@@ -10816,7 +10822,7 @@ def selftest(junior, module):
                 expect('idle senior again', got,
                        [1, 0, 1, (0, [f'idle-held {sonnet_pr} (over the limit)']), 1])
 
-            def idle_not_due(senior=None, arrange=lambda: None, lock=None, claude_seniors=None,
+            def idle_not_due(senior=None, arrange=lambda: None, claude_seniors=None,
                              number_of=3, **fields):
                 """`(idle starts, exit code)` of a pass over one lane and its senior."""
                 with lanes(seniors=False, claude_seniors=claude_seniors):
@@ -10825,9 +10831,7 @@ def selftest(junior, module):
                     arrange()
                     body = fields.pop('body', '')
                     node = idle_lane_of(body, **fields)
-                    path = None if lock is None else junior.session_path(lock, '.lock')
-                    with contextlib.nullcontext() if path is None else held(path):
-                        r = passing(Board(node))
+                    r = passing(Board(node))
                     return len(idle_starts_in(r)), r.code
 
             def own_lane(labels):
@@ -10905,7 +10909,6 @@ def selftest(junior, module):
                 'ready': idle_not_due(draft=False),
                 'fork': idle_not_due(fork=True),
                 'untrusted author': idle_not_due(author=stranger),
-                'sweep runs': idle_not_due(lock=previous),
             }
             with lanes(seniors=False):
                 idle_senior()
@@ -11015,6 +11018,147 @@ def selftest(junior, module):
                         read('pass.json') == before,
                         os.path.exists(os.path.join(folder(module), 'pass-briefs'))),
                        ([f'would return idle {sonnet_pr}'], 0, [], [], True, False))
+
+            def fresh_row(minutes=9, handle=None, agent_type='senior-engineer', parent=None,
+                          **fields):
+                """A ledger row that began `minutes` ago, as a `subagent` call writes it."""
+                fields.setdefault('start', ago(minutes=minutes))
+                agent_row(ids.uuid7(), parent, handle, agent_type, **fields)
+
+            with lanes(seniors=False):
+                agent, _owner = idle_senior()
+                fresh_row(minutes=11)
+                with held(junior.session_path(previous, '.lock')):
+                    r = passing(Board(idle_lane_of()))
+                expect('idle beside a sweep', idle_starts_in(r), [idle_argv(agent)])
+
+            def under_a_shepherd():
+                shepherd = ids.uuid7()
+                agent_row(shepherd, None, sid('s'), 'shepherd')
+                ran('s', minutes=5, agent='shepherd', pull_request='nifeos/r#9')
+                fresh_row(parent=shepherd)
+
+            def beside(arrange):
+                """The idle starts and words of a pass over one due lane, after `arrange`."""
+                with lanes(seniors=False):
+                    idle_senior()
+                    arrange()
+                    r = passing(Board(idle_lane_of()))
+                    return len(idle_starts_in(r)), idle_parts(r)
+
+            expect('idle after a subagent',
+                   [beside(fresh_row), beside(lambda: fresh_row(handle=sid('f'))),
+                    beside(under_a_shepherd), beside(lambda: fresh_row(minutes=-5))],
+                   [(0, ['idle-skipped 1 (subagent)'])] * 4)
+
+            def known_handle():
+                fresh_row(handle=sid('q'))
+                ran('q', minutes=5, agent='senior-engineer', pull_request='nifeos/r#9')
+
+            expect('idle beside other rows',
+                   [beside(lambda: fresh_row(agent_type='pull-request-reviewer'))[0],
+                    beside(lambda: fresh_row(harness='claude-code'))[0],
+                    beside(known_handle)[0], beside(lambda: fresh_row(start='x'))[0]],
+                   [1] * 4)
+
+            def late(what):
+                """A pass in which `what` happens after the read of the board for the idle lanes and
+                before the start."""
+                happened = []
+
+                class Late(Board):
+                    def sonnet_read(self, args):
+                        if 'query=' + stale_query in args:
+                            happened.append(None)
+                            if len(happened) == 2 and what == 'row':
+                                fresh_row(minutes=0)
+                        return super().sonnet_read(args)
+
+                def lost(real):
+                    def read_or_fail(junior_):
+                        if len(happened) == 2:
+                            raise junior.Failure('lost')
+                        return real(junior_)
+                    return read_or_fail
+
+                real_names = Round.passing_names
+
+                def names_of(round_):
+                    names = real_names(round_)
+                    if what != 'row':
+                        setattr(names, what, lost(getattr(names, what)))
+                    return names
+
+                with lanes(seniors=False, swept=120):
+                    idle_senior()
+                    Round.passing_names = names_of
+                    try:
+                        r = passing(Late(idle_lane_of()))
+                    finally:
+                        Round.passing_names = real_names
+                    return (r.code, len(idle_starts_in(r)), len(starts_of(r)),
+                            [part for part in r.parts
+                             if part.startswith(('idle', 'return-ledger'))])
+
+            expect('idle subagent late',
+                   [late(what) for what in ('row', 'ledger_agents', 'session_states')],
+                   [(0, 0, 1, ['idle-skipped 1 (subagent)']),
+                    (0, 0, 0, ['return-ledger-unread 1']),
+                    (0, 0, 0, ['return-ledger-unread 1'])])
+
+            def skipped(arrange=lambda: None, senior=True, node=None, answer=None, found=False):
+                """The idle starts and words of a pass; `answer` is that of the launcher to the
+                start, and `found` finds a run of the lane just before the start."""
+                real_names = Round.passing_names
+                asked = []
+
+                def names_of(round_):
+                    names = real_names(round_)
+                    real = names.lane_runs
+
+                    def runs(*args):
+                        asked.append(None)
+                        return len(asked) > 1 or real(*args)
+                    if found:
+                        names.lane_runs = runs
+                    return names
+
+                with lanes(seniors=False, swept=120):
+                    if senior:
+                        idle_senior()
+                    arrange()
+                    commands = None if answer is None else Commands(
+                        {('start', tree): lambda _argv: answer})
+                    Round.passing_names = names_of
+                    try:
+                        r = passing(Board(node or idle_lane_of()), commands)
+                    finally:
+                        Round.passing_names = real_names
+                    return len(idle_starts_in(r)), [
+                        part.split(' (nifeos')[0] for part in idle_parts(r)]
+
+            def no_room():
+                state_with(rows=3)
+                hand_off(a)
+
+            def all_starts():
+                for name in '12345':
+                    senior_ran(name, started=ago(hours=5), minutes=240)
+
+            expect('idle skipped',
+                   [skipped(no_room), skipped(senior=False), skipped(fresh_row),
+                    skipped(node=idle_lane_of(labels=['held-by-lane'])),
+                    skipped(lambda: state_with(reviews=[{'pull_request': sonnet_pr}])),
+                    skipped(found=True), skipped(all_starts),
+                    skipped(answer=(1, '', 'nope', False)),
+                    skipped(answer=(0, QUEUED_PREFIX + '1 (slots)\n', '', False)),
+                    skipped(answer=(0, '', '', True)), skipped()],
+                   [(0, ['idle-skipped 1 (no-room)']), (0, ['idle-skipped 1 (no-ended-senior)']),
+                    (0, ['idle-skipped 1 (subagent)']), (0, ['idle-skipped 1 (none-due)']),
+                    (0, ['idle-skipped 1 (none-due)']), (0, ['idle-skipped 1 (none-due)']),
+                    (0, [f'idle-held {sonnet_pr} (over the limit)']), (1, ['idle-failed 1']),
+                    (1, ['idle-queued 1']), (1, ['idle-timeout 1']),
+                    (1, [f'idle {seat_session} {sonnet_pr}'])])
 
             # -- the reviews that a lane waits for --
 
@@ -11149,6 +11293,7 @@ def selftest(junior, module):
                 idle_senior(minutes=35)
                 idle_senior('q', minutes=35, pull_request='nifeos/r#4')
                 gh = Board(waiting_lane(), idle_lane_of(number=4))
+                agent_row(ids.uuid7(), None, None, 'senior-engineer', start=ago(minutes=5))
                 with held(junior.session_path(previous, '.lock')):
                     r = passing(gh, asking())
                 swept_asks = len(asks_in(r)), len(idle_starts_in(r))
@@ -11311,21 +11456,22 @@ def selftest(junior, module):
                 r = passing(gh)
                 url = 'https://github.com/nifeos/r/pull/3#r9'
                 expect('opus answered review',
-                       (r.commands.calls, contents(opus_brief()), entries(), r.parts[-1],
+                       (r.commands.calls, contents(opus_brief()), entries(), r.parts[-2:],
                         gh.edits),
                        ([opus_argv()], f'plan-review {url} {sonnet_pr}\n\n{may_arm}\n',
                         {sonnet_key: {'event': f'plan-review {url}', 'since': stamp(now),
                                       'at': stamp(now)}},
-                        f'opus {seat_session} {sonnet_pr}', []))
+                        [f'opus {seat_session} {sonnet_pr}', 'idle-skipped 1 (none-due)'], []))
                 gh.put(secure(comments=[plan_wait, final_wait],
                               reviews=[reviewed(), reviewed(hour=13, number=8)]))
                 url = 'https://github.com/nifeos/r/pull/3#r8'
                 r = passing(gh, at=later(1))
                 expect('opus answered review',
                        (opus_starts_in(r), contents(opus_brief()),
-                        entries()[sonnet_key]['event'], r.parts[-1]),
+                        entries()[sonnet_key]['event'], r.parts[-2:]),
                        ([opus_argv()], f'final-review {url} {sonnet_pr}\n\n{may_arm}\n',
-                        f'final-review {url}', f'opus {seat_session} {sonnet_pr}'))
+                        f'final-review {url}',
+                        [f'opus {seat_session} {sonnet_pr}', 'idle-skipped 1 (none-due)']))
 
             with lanes(claude_seniors=1):
                 r = passing(Board(labelled()))
