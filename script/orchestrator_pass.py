@@ -388,11 +388,12 @@ THE CREDIT. No command reads the allowance of the provider the fleet runs on
 launcher writes (`script/provider_hold.py`) and by the opencode session states on this host;
 `credit_word` gives the rule. While a hold stands for the host that `flash_host` names, the word is
 `refused`, however old the refusal is, and a hold that an answer ended is an answered run. A run on
-another host says nothing. Only an error of the provider counts as a refusal, or a time limit of a
-run that got no answered turn (`verdict`). The launcher ends a run that waits at the Token Pass's
-five-hour limit with an `error provider.rate-limit` line, and the rule on a time limit is for a
-silence that it does not recognize. Any other error, such as of opencode's own database, says
-nothing of the provider. When a refusal decides the word, the line of the pass has `refused by
+another host says nothing. A hold counts only while a role of the launcher, with the host's own
+routes, runs on a `vercel/` model. Only an error of the provider counts as a refusal, or a time
+limit of a run that got no answered turn (`verdict`). The launcher ends a run that waits at the
+Token Pass's five-hour limit with an `error provider.rate-limit` line, and the rule on a time limit
+is for a silence that it does not recognize. Any other error, such as of opencode's own database,
+says nothing of the provider. When a refusal decides the word, the line of the pass has `refused by
 <session> (<cause>)` after `credit <word>`, and when a standing hold does, `refused by <session>
 (<word of the hold>)`.
 
@@ -419,7 +420,9 @@ start opus <pull request>`, `would release <pull request>` or `skip opus <pull r
 `would hold <repository> (<session> <session>)`, `would seat <repository> (<reference>)` and, for
 each repository it drops, `skip <repository> <reason>`.
 
-BUGS. `launchable` counts issues with the label `security` too, which no seat starts. A record that
+BUGS. While one role is still on `vercel/`, a hold there stops the pass for every role, those on a
+gateway of the host included.
+`launchable` counts issues with the label `security` too, which no seat starts. A record that
 is `hand-off-starting` is counted and never touched; a person looks at it. An
 edit that somebody else makes to the body of a pull request between the read and the write of a
 return is lost. A repository has the label `security` only once an agent has created it there
@@ -981,14 +984,22 @@ def run_host(state):
     return 'token-pass' if isinstance(model, str) and model.startswith('vercel/') else None
 
 
+def flash_host_of(routes, setting):
+    """`setting`, the value of `flash_host`, when a model of `routes` begins `vercel/`, else None.
+    None means that no role runs on a host of `flash_host`, so neither its hold nor a run on it
+    says anything of the provider in use."""
+    return setting if any(model.startswith('vercel/') for model in routes.values()) else None
+
+
 def credit_word(junior, reserve, now, credit_state, record, setting):
     """`(word, why)`: what the provider's last runs allow, `answers`, `unproven`, `silent`,
     `refused`, `unread` or `low`. Only opencode runs count. The newest ended run that says anything
     decides. `record` is that of the hold, and `setting` the host that `flash_host` names: a hold
     that stands for it is `refused` whatever the runs say, a hold of it that an answer ended is an
-    answered run, and a run on another host says nothing. When a refusal of a run decides the word,
-    `why` is `<session> (<cause>)`; for a standing hold it is `<session> (<the hold's word>)`; else
-    it is ''."""
+    answered run, and a run on another host says nothing. `setting` is None when no role runs on a
+    host of it: then no hold counts, and only runs on another provider do. When a refusal of a run
+    decides the word, `why` is `<session> (<cause>)`; for a standing hold it is
+    `<session> (<the hold's word>)`; else it is ''."""
     ours = record if record is not None and record['host'] == setting else None
     if ours is not None and 'until' not in ours:
         return 'refused', f"{ours['session']} ({ours['word']})"
@@ -2016,7 +2027,8 @@ class Round:
         hold = self.junior.load_provider_hold()
         self.word, self.why = credit_word(
             self.junior, policy['reserve_usd'], self.clock(), self.credit_state,
-            hold.read(hold.path(self.module.default_state_path())), policy['flash_host'])
+            hold.read(hold.path(self.module.default_state_path())),
+            flash_host_of(self.junior.resolve_models()[0], policy['flash_host']))
         allowed = ALLOWED.get(self.word, 0)
         if allowed == 0 and not reviews:
             return self.end(records, f'credit-{self.word}', free)
@@ -9353,6 +9365,70 @@ def selftest(junior, module):
                 r = passed(commands)
                 expect('provider a pause made while the probe runs ends the pass',
                        (commands.made(), r.parts[-1]), ([('probe',)], 'paused'))
+
+            @contextlib.contextmanager
+            def routed(home, gateway):
+                """`REPO_OWNER_CONFIG` for one case: a file of `home` that moves the roles of
+                `gateway` to a gateway of the host, or, when `gateway` is None, no file."""
+                before = os.environ.pop('REPO_OWNER_CONFIG', None)
+                if gateway is not None:
+                    path = os.path.join(home, 'routes.toml')
+                    with open(path, 'w', encoding='utf-8') as f:
+                        f.write('[models.routes]\n' + ''.join(
+                            f'{role} = "gateway/test"\n' for role in gateway))
+                    os.environ['REPO_OWNER_CONFIG'] = path
+                try:
+                    yield
+                finally:
+                    os.environ.pop('REPO_OWNER_CONFIG', None)
+                    if before is not None:
+                        os.environ['REPO_OWNER_CONFIG'] = before
+
+            every = tuple(junior.BUILTIN_ROUTES)
+            all_but_one = tuple(role for role in every if role != 'shepherd')
+
+            with scratch() as home, routed(home, every):
+                put_hold()
+                hand_off(a)
+                r = passed()
+                expect('provider a hold stops nothing when every role moved',
+                       ('credit refused' in r.parts, r.commands.made()),
+                       (False, [('junior-start', a)]))
+
+            with scratch() as home, routed(home, every):
+                put_hold()
+                ran('1', minutes=1, code=1, host=None, model='gateway/test',
+                    summary=f'session {sid("1")}\nexit 1\nerror provider.quota: spent\n')
+                hand_off(a)
+                parts = passed().parts
+                expect('provider a refused gateway run counts when every role moved',
+                       ('credit refused' in parts,
+                        f'refused by {sid("1")} (provider.quota: spent)' in parts),
+                       (True, True))
+
+            with scratch(answered=False) as home, routed(home, every):
+                ran('1', minutes=1, host='token-pass')
+                hand_off(a)
+                expect('provider an answer on Vercel says nothing when every role moved',
+                       'credit unproven' in passed().parts, True)
+
+            for label, gateway in (('provider a hold stops the pass while one role is left',
+                                    all_but_one),
+                                   ('provider a hold stops the pass with the shipped routes',
+                                    None)):
+                with scratch() as home, routed(home, gateway):
+                    put_hold()
+                    hand_off(a)
+                    parts = passed().parts
+                    expect(label, ('credit refused' in parts,
+                                   'refused by ses_h (month-used)' in parts), (True, True))
+
+            got = [flash_host_of(dict.fromkeys(every, 'gateway/test'), 'token-pass'),
+                   flash_host_of({**dict.fromkeys(every, 'gateway/test'),
+                                  'shepherd': 'vercel/x'}, 'token-pass'),
+                   flash_host_of(junior.resolve_models(env={})[0], 'token-pass')]
+            expect('flash_host_of names the setting only while a role is on vercel',
+                   got, [None, 'token-pass', 'token-pass'])
 
             # -- take --
 
