@@ -6032,6 +6032,35 @@ def selftest(junior, module):
                        node(labels={'nodes': {}}))],
                    ['read'] + ['failed'] * 5)
 
+            def ready_parsed(change):
+                world = World('o/r')
+                query = probe_query(['o/r'], ('triaged',), ('blocked',))
+                answer = json.loads(Allowance(world=world).probe(query))
+                change(answer['data']['r0']['ready'])
+                try:
+                    parse_probe(json.dumps(answer), ['o/r'], shipped.settings['labels'], ())
+                except ReadFailed:
+                    return 'failed'
+                return 'read'
+
+            def of_node(**fields):
+                return lambda ready: ready['nodes'][0].update(fields)
+
+            def blocker(state, closed):
+                return of_node(blockedBy={'nodes': [{'state': state, 'closedAt': closed}]})
+
+            def event(kind, at):
+                return of_node(timelineItems={'nodes': [
+                    {'__typename': kind, 'createdAt': at, 'label': {'name': 'triaged'}}]})
+
+            expect('pass ready malformed',
+                   [ready_parsed(change) for change in (
+                       lambda ready: None, blocker('MERGED', None),
+                       event('ClosedEvent', ago(days=1)), event('LabeledEvent', None),
+                       blocker('CLOSED', None), of_node(assignees={'totalCount': None}),
+                       lambda ready: ready.update(nodes={}), of_node(number='1'))],
+                   ['read'] + ['failed'] * 7)
+
             with scratch():
                 remember(holds={'since': ago(days=1), 'repositories': {}},
                          seats={'o/a': {'at': ago(hours=5)}})
