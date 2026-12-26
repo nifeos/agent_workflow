@@ -249,7 +249,7 @@ example after a top-up. A refused probe costs nothing, and an answered one about
 
 Check first:
 
-1. The code is there. `script/opencode_junior status` ends its `policy` line with
+1. The code is there. The `policy` line of `script/opencode_junior status` holds
    `flash_host=token-pass`, run from the commit that the fleet runs ("The promoted commit") and from
    every other checkout on the machine that starts runs. A checkout without the key refuses the
    whole file once the key is in it.
@@ -270,8 +270,8 @@ Then add the line to the policy file, under `[host]`:
     flash_host = "token-pass-then-deepinfra"
 
 It can go in before the pass is used up, so that nothing is refused on the day. `"deepinfra"` instead
-leaves the pass alone and spends credit at once. Run `script/opencode_junior status` and read the value
-at the end of the `policy` line.
+leaves the pass alone and spends credit at once. Run `script/opencode_junior status` and read the
+value of `flash_host` in the `policy` line.
 A run that is already going keeps the host it began with. Every later start and `continue` uses the
 new one, and only the orchestrator's own session needs a restart ("The orchestrator"). The first
 call of a continued session pays the full input price, since the new host has none of it cached.
@@ -1386,6 +1386,27 @@ A pass also reads one line of `directions.md` beside the policy file, `Issues fi
 <owner>/<repo>#<N> ...`, and seats those repositories, after `seat_first`, with those issues first. A
 file or line that it cannot use is ignored whole, and the line of the pass has
 `directions-ignored (<why>)`. `script/orchestrator_directions.py` states the form and the refusals.
+
+### The token ceiling
+
+Every opencode run that `start`, `continue`, `drain` or `junior-start` makes is ended when its
+session has used more than `[budget] session_tokens` tokens, with 150000000 when absent: the sum
+of the session's input, output, reasoning, cache read and cache write tokens and of every session
+below it, over all its runs. Subagents count because the run pays for them. The launcher reads
+opencode's store every 30 seconds, so a run can pass the ceiling by what it uses in that time, and
+ends it with exit 1, the lines `exit stopped: token ceiling` and `error token-ceiling: <total>
+tokens, over [budget] session_tokens = <n>`. A detached run records `stopped: token ceiling` and
+its outcome is `failed`. A store that cannot be read stops nothing and says so once on stderr;
+`probe` has no ceiling, and neither do Claude Code runs, since opencode's store does not hold their
+tokens. Set `session_tokens` under `[budget]` in the host's policy file to change it; it is an
+integer at least 1. `script/opencode_junior status` ends its `policy` line with
+`session_tokens=<n>`. The launcher refuses `continue` and `hand-off` of a session over the ceiling,
+with one line that says how many tokens it has used and to mint a fresh session for what is left.
+After a junior's stop a senior hands what is left to a fresh junior; after a senior's stop a pass
+starts the next senior, as after any senior that ended on a draft with no `WAITING` or `STOP` line
+(`script/orchestrator_idle.py`). A `continue` hand-off that already waits for a session over the
+ceiling is refused at each `junior-start`: remove it with `script/opencode_junior withdraw
+<session>` and hand off what is left to a fresh junior.
 
 ### The timer
 

@@ -746,6 +746,19 @@ and writes no ledger row and no session state. It prints `provider <host> answer
 prints, after the `policy` line, `provider <host> held <word> since=<time> probed=<time or never>
 session=<session>`, or `provider <host> no hold`.
 
+The launcher also ends an opencode run whose session has used more than `[budget] session_tokens`
+tokens, 150000000 when the policy does not set it: the sum of input, output, reasoning, cache read
+and cache write tokens of the session and of every session below it, over all its runs. The run
+ends with exit 1 and the lines `exit stopped: token ceiling` and `error token-ceiling: <total>
+tokens, over [budget] session_tokens = <ceiling>`, and a detached run records `stopped: token
+ceiling` with outcome `failed`. `continue` and `hand-off` of a session over the ceiling are refused
+with one line that says what it has used and to mint a fresh session for what is left. `probe` has
+no ceiling, and neither do Claude Code runs, since opencode's store does not hold their tokens.
+`status` ends its `policy` line with `session_tokens=<n>`, and `script/session_tokens.py` reads the
+store (`tree_total`). Names `TOKEN_CEILING`, `token_ceiling`, `refuse_over_ceiling`,
+`SESSION_TOKENS_PATH`, `load_session_tokens` and `selftest_token_ceiling` are provisional, minted
+2026-12-26 (UTC) by lane/375-spend-limits.
+
 `--selftest` runs the summary over a recorded stream and export in
 `script/fixtures/opencode_junior/`, the resumability test over a recorded start export, a session
 the export does not name, a failed export, a session from another worktree, an older export that
@@ -841,6 +854,11 @@ It also runs the hold over `fake_opencode`, a store that the case writes and a s
 `claude`: the four words, each command refused with nothing taken, the probe, the run that is ended
 while it waits and the ones that are not, another host, a gateway role and a recovered run.
 
+It also runs the token ceiling over `fake_opencode` and a store that each case writes: the stopped
+foreground start and its child and gateway route, the runs that are not stopped, a run that waits
+at the five-hour limit under the ceiling, a signal during the watch, a detached stub, the refusals
+of `continue` and `hand-off`, the policy key and the `policy` line.
+
 Exit 0 on success, 2 when `wait` times out, `continue` cannot find the session under the worktree,
 the fleet is paused or the provider is held, and 1 on bad usage or any failure.
 
@@ -848,6 +866,9 @@ Name: provisional, minted 2026-12-13 (UTC) in nifeos/agent_workflow#37.
 
 BUGS. While a queued start with its own `--model vercel/…` waits, a hold on the host of `flash_host`
 stops the whole drain, even when every role has moved off `vercel/`.
+The token ceiling is read every `WATCH_SECONDS`, so a run can pass it by what it uses in that
+time; a store that cannot be read stops nothing and prints one line on stderr, and Claude Code runs
+have no ceiling since their tokens are not in opencode's store.
 The store that the launcher reads for a run that waits is opencode's own, and so is its
 schema. A run that a person makes with opencode itself is not held. Outside a launched session,
 `stop` takes the caller's `--parent` as given. A run whose parent has ended can be stopped by no
@@ -1064,6 +1085,8 @@ UNFINISHED_CAP_PATH = os.path.join(ROOT, 'script', 'unfinished_cap.py')
 STABLE_WORKTREE_PATH = os.path.join(ROOT, 'script', 'stable_worktree')
 # Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#579.
 PROVIDER_HOLD_PATH = os.path.join(ROOT, 'script', 'provider_hold.py')
+# Name: provisional, minted 2026-12-26 (UTC) by lane/375-spend-limits.
+SESSION_TOKENS_PATH = os.path.join(ROOT, 'script', 'session_tokens.py')
 SONNET_FALLBACK_PATH = os.path.join(ROOT, 'script', 'sonnet_fallback.py')
 REVIEW_WAIT_PATH = os.path.join(ROOT, 'script', 'review_wait')
 STALE_LANES_PATH = os.path.join(ROOT, 'script', 'stale_lanes')
@@ -1237,6 +1260,9 @@ WATCH_SECONDS = 30
 PROBE_SECONDS = 120
 PROBE_ROLE = 'research-gatherer'
 PROBE_MESSAGE = 'Answer with the one word ok. Use no tool.'
+# The exit a run records when its session has passed the policy's token ceiling.
+# Name: provisional, minted 2026-12-26 (UTC) by lane/375-spend-limits.
+TOKEN_CEILING = 'stopped: token ceiling'
 COMMAND_WIDTH = 2000
 DEFAULT_WAIT = 86400
 WAIT_POLL = 2
@@ -1794,7 +1820,7 @@ def summary(events, code, log_path, info, err_path, recovered=False):
     """`(text, exit)` for a finished run; `code` is opencode's exit code or 'timeout'. With
     `recovered`, the error lines begin with `recovered `. A run that used tokens and whose cost is 0
     has no price, so its line is `cost unknown`."""
-    exit_code = 1 if code == 'timeout' else code
+    exit_code = 1 if code in ('timeout', TOKEN_CEILING) else code
     session = next((e['sessionID'] for e in events
                     if isinstance(e.get('sessionID'), str) and e['sessionID']), None)
     if session is None:
@@ -2009,9 +2035,24 @@ def flash_override(orchestrator, model):
     return setting if model.startswith('vercel/') else None, host_override(setting)
 
 
+def token_ceiling(orchestrator):
+    """The `session_tokens` of the host's policy, which `orchestrator` reads.
+    Name: provisional, minted 2026-12-26 (UTC) by lane/375-spend-limits."""
+    try:
+        return orchestrator.load_policy(announce=False)['session_tokens']
+    except orchestrator.Error as err:
+        raise Failure(str(err))
+
+
 def load_provider_hold():
     """script/provider_hold.py as a module."""
     return load_beside('provider_hold', PROVIDER_HOLD_PATH)
+
+
+def load_session_tokens():
+    """script/session_tokens.py as a module.
+    Name: provisional, minted 2026-12-26 (UTC) by lane/375-spend-limits."""
+    return load_beside('session_tokens', SESSION_TOKENS_PATH)
 
 
 def held_record(orchestrator, host):
@@ -2033,6 +2074,17 @@ def refuse_held(orchestrator, host):
     if record is not None:
         raise ProviderHeld(f"no start on {host}: {load_provider_hold().text(record)} (since "
                            f"{record['since']}); script/opencode_junior probe asks it again")
+
+
+def refuse_over_ceiling(session, ceiling):
+    """Raise Failure when the tokens of `session` are over `ceiling`; None refuses nothing.
+    Name: provisional, minted 2026-12-26 (UTC) by lane/375-spend-limits."""
+    if ceiling is None:
+        return
+    total = load_session_tokens().tree_total(load_provider_hold().store_path(os.environ), session)
+    if total is not None and total > ceiling:
+        raise Failure(f'session {session} has used {total} tokens, over [budget] '
+                      f'session_tokens = {ceiling}; mint a fresh session for what is left')
 
 
 def provider_line(orchestrator, host):
@@ -2883,10 +2935,12 @@ def run_child(command, worktree, env, timeout, stdin=None, seat=None, paths=None
     return code, interrupted, log, err
 
 
-def run_junior(binary, worktree, args, timeout, agent=AGENT, override=None, host=None):
+def run_junior(binary, worktree, args, timeout, agent=AGENT, override=None, host=None,
+               ceiling=None):
     """Run one opencode session and return `(text, exit code, code)`. With `host`, the value of
     `flash_host` for a `vercel/` run, a run that waits at the five-hour limit is ended, and how the
-    run ended notes or ends the hold on that host."""
+    run ended notes or ends the hold on that host. With `ceiling`, the run is also ended when the
+    session's tokens pass it."""
     command = [binary, 'run', '--standalone', '--agent', agent, '--format', 'json', *args]
     seat = None
     if agent == SEAT_ROLE and '--session' in args:
@@ -2905,16 +2959,32 @@ def run_junior(binary, worktree, args, timeout, agent=AGENT, override=None, host
     collected = []
     named = args[args.index('--session') + 1] if '--session' in args else None
     env = opencode_env(worktree, config, route=copy)
-    waited, watch = [], None
+    waited, over, watch = [], [], None
     began = time.time() * 1000
-    if host is not None and named is not None:
+    if named is not None and (host is not None or ceiling is not None):
         hold = load_provider_hold()
+        tokens = load_session_tokens() if ceiling is not None else None
+        warned = []
 
         def watch():
-            found = hold.retry_refusal(hold.store_path(env), named, began, time.time() * 1000)
-            if found is not None:
-                waited.append(found)
-            return found is not None
+            if host is not None:
+                found = hold.retry_refusal(hold.store_path(env), named, began,
+                                           time.time() * 1000)
+                if found is not None:
+                    waited.append(found)
+                    return True
+            if ceiling is not None:
+                total = tokens.tree_total(hold.store_path(env), named)
+                if total is None:
+                    if not warned:
+                        warned.append(True)
+                        print(f'opencode_junior: the tokens of {named} cannot be read; no token '
+                              f'ceiling holds', file=sys.stderr)
+                    return False
+                if total > ceiling:
+                    over.append(total)
+                    return True
+            return False
 
     code, interrupted, log, err = run_child(
         command, worktree, env, timeout, stdin=None, seat=seat, paths=paths, collected=collected,
@@ -2927,6 +2997,12 @@ def run_junior(binary, worktree, args, timeout, agent=AGENT, override=None, host
     # so `recovered` never takes such a run for a recovered one
     events += [{'type': 'error', 'sessionID': named, 'error': {'type': kind, 'message': message}}
                for kind, message in waited]
+    if over and interrupted is None:
+        code = TOKEN_CEILING
+        events.append({'type': 'error', 'sessionID': named,
+                       'error': {'type': 'token-ceiling',
+                                 'message': f'{over[0]} tokens, over [budget] '
+                                            f'session_tokens = {ceiling}'}})
     session = next((e['sessionID'] for e in events
                     if isinstance(e.get('sessionID'), str) and e['sessionID']), None)
     document = export_document(binary, session, worktree) if session else None
@@ -4091,8 +4167,11 @@ def start_run(args, admitted, held):
         raise Failure('a Claude Code reviewer runs in the foreground; drop --detach')
     binary = find_claude() if model in CLAUDE_CODE_MODELS else find_binary()
     line = trailer(model)
-    flash, override = ((None, None) if model in CLAUDE_CODE_MODELS
-                       else flash_override(orchestrator, model))
+    if model in CLAUDE_CODE_MODELS:
+        flash, override, ceiling = None, None, None
+    else:
+        flash, override = flash_override(orchestrator, model)
+        ceiling = token_ceiling(orchestrator)
     if admitted is None and flash is not None:
         refuse_held(orchestrator, flash)
     if ids.parse_brief_line(brief) is not None:
@@ -4193,7 +4272,7 @@ def start_run(args, admitted, held):
                 else:
                     text, exit_code, code = run_junior(binary, args.worktree, run_args,
                                                        args.timeout, role, override=override,
-                                                       host=flash)
+                                                       host=flash, ceiling=ceiling)
             finally:
                 os.close(fd)
             if getattr(args, 'line', False):
@@ -4225,7 +4304,7 @@ def start_run(args, admitted, held):
         if model in CLAUDE_CODE_MODELS:
             return run_claude(binary, args.worktree, session, model, role, prompt, args.timeout)
         return run_junior(binary, args.worktree, run_args, args.timeout, role, override=override,
-                          host=flash)
+                          host=flash, ceiling=ceiling)
 
     try:
         return detach(session_path(session, '.json'), state, work)
@@ -4682,7 +4761,8 @@ def run_status(args, count=None, now=None):
     print(f"policy {policy['source']} slots={policy['slots']} per_owner={policy['per_owner']} "
           f"disk_floor_gb={policy['disk_floor_gb']} reserve_usd={policy['reserve_usd']} "
           f"prune_command={json.dumps(policy['prune_command'])} order={policy['order']} "
-          f"minutes_per_rank={policy['minutes_per_rank']} flash_host={policy['flash_host']}")
+          f"minutes_per_rank={policy['minutes_per_rank']} flash_host={policy['flash_host']} "
+          f"session_tokens={policy['session_tokens']}")
     print(provider_line(orchestrator, policy['flash_host'])
           or f"provider {policy['flash_host']} no hold")
     kept = read_unfinished(unfinished_path(orchestrator)) or {'count': 'unread', 'read': 'none'}
@@ -4852,8 +4932,10 @@ def run_continue(args):
         trailer(args.model)
     orchestrator = load_orchestrator()
     host, override = flash_override(orchestrator, model)
+    ceiling = token_ceiling(orchestrator)
     if host is not None:
         refuse_held(orchestrator, host)
+    refuse_over_ceiling(args.session, ceiling)
     binary = find_binary()
     stable = load_stable_worktree()
     try:
@@ -4888,7 +4970,7 @@ def run_continue(args):
             if stored is not None:
                 write_state(path, dict(stored, model=model))
             text, exit_code, code = run_junior(binary, args.worktree, run_args, args.timeout, role,
-                                               override=override, host=host)
+                                               override=override, host=host, ceiling=ceiling)
         finally:
             os.close(fd)
         if getattr(args, 'line', False):
@@ -4904,7 +4986,7 @@ def run_continue(args):
                  started=utc_now(), ended=None, exit=None, summary=None, launcher_pid=None)
     return detach(session_path(args.session, '.json'), state,
                   lambda: run_junior(binary, args.worktree, run_args, args.timeout, role,
-                                     override=override, host=host))
+                                     override=override, host=host, ceiling=ceiling))
 
 
 def write_hand_off(session, record, text):
@@ -5073,6 +5155,8 @@ def run_hand_off(args, table=None, pid=None, state_path=None):
                 or state.get('worktree') != worktree):
             raise Failure(f"session {args.session} worked on {state.get('pull_request')} in "
                           f"another worktree or pull request")
+    if state is not None:
+        refuse_over_ceiling(args.session, token_ceiling(load_orchestrator()))
     write_hand_off(args.session, {
         'session': args.session, 'owner': f"opencode@{local_host()}/{junior['agent']}",
         'kind': 'start' if state is None else 'continue',
@@ -5434,6 +5518,8 @@ def outcome(state):
         return 'running'
     if state_role(state) != AGENT:
         return 'ended' if state['exit'] == 0 else 'failed'
+    if state['exit'] == TOKEN_CEILING:
+        return 'failed'
     line = last_message(state).split('\n', 1)[0].strip()
     if line == 'Outcome: stopped':
         return 'stopped'
@@ -8278,7 +8364,7 @@ def selftest_busy(expect):
             orchestrator = load_orchestrator()
             path = orchestrator.default_state_path()
             ids = load_agent_id()
-            globals()['run_junior'] = lambda *a, override=None, host=None: ('', 0, 0)
+            globals()['run_junior'] = lambda *a, override=None, host=None, ceiling=None: ('', 0, 0)
 
             def state_of(rows=(), queue=()):
                 orchestrator.save_state(path, {'rows': list(rows), 'queue': list(queue),
@@ -9246,12 +9332,15 @@ def selftest_provider(expect):
                 with contextlib.closing(sqlite3.connect(path)) as db, db:
                     if not tables:
                         return
-                    db.execute('create table session_v2 (id text primary key, parent_id text)')
+                    db.execute('create table session_v2 (id text primary key, parent_id text, '
+                               'tokens_input integer, tokens_output integer, '
+                               'tokens_reasoning integer, tokens_cache_read integer, '
+                               'tokens_cache_write integer)')
                     db.execute('create table session_message (id text primary key, session_id '
                                'text, type text, seq integer, time_created integer, '
                                'time_updated integer, data text)')
                     for number, (session, parent, offset, data) in enumerate(rows):
-                        db.execute('insert or ignore into session_v2 values (?, ?)',
+                        db.execute('insert or ignore into session_v2 (id, parent_id) values (?, ?)',
                                    (session, parent))
                         made = int(time.time() * 1000 + offset)
                         db.execute('insert into session_message values (?, ?, ?, ?, ?, ?, ?)',
@@ -9412,6 +9501,444 @@ def selftest_provider(expect):
         globals().update(real)
         TRAILERS.clear()
         TRAILERS.update(trailers)
+        os.environ.clear()
+        os.environ.update(saved)
+
+
+def selftest_token_ceiling(expect):
+    """The token ceiling (#375): a stopped run and its child and gateway route, the runs that are
+    not stopped, a waiting run, a signal, a detached run, the refusals of `continue` and
+    `hand-off`, the policy key and the `policy` line. No model, no network."""
+    window = 'Your Vercel Token Pass 5-hour limit is used up. Try again later.'
+    saved = dict(os.environ)
+    names = ('WATCH_SECONDS', 'WAIT_SLICE')
+    real = {name: globals()[name] for name in names}
+    trailers = dict(TRAILERS)
+    routes = dict(ROUTES)
+    real_tokens = globals()['load_session_tokens']
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = os.path.realpath(tmp)
+
+            def write(name, text, mode=None):
+                path = os.path.join(tmp, name)
+                with open(path, 'w', encoding='utf-8') as f:
+                    f.write(text)
+                if mode is not None:
+                    os.chmod(path, mode)
+                return path
+
+            brief = write('brief.md', 'do the thing')
+            policy = os.path.join(tmp, 'policy.toml')
+            bindir = os.path.join(tmp, 'bin')
+            os.mkdir(bindir)
+            env = {name: value for name, value in saved.items()
+                   if not name.startswith(('FAKE_OPENCODE_', 'GIT_'))
+                   and name not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
+                                    'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG', 'OPENCODE_CONFIG',
+                                    'OPENCODE_CONFIG_CONTENT')}
+            env.update(OPENCODE_BIN=STAND_IN, HOME=tmp,
+                       XDG_CACHE_HOME=os.path.join(tmp, 'cache'),
+                       XDG_STATE_HOME=os.path.join(tmp, 'state'),
+                       XDG_CONFIG_HOME=os.path.join(tmp, 'config'),
+                       OPENCODE_DB=os.path.join(tmp, 'opencode.db'),
+                       AGENT_WORKFLOW_ORCHESTRATOR=policy,
+                       AGENT_WORKFLOW_LEDGER=os.path.join(tmp, 'agents.jsonl'),
+                       INSTALLATION_TOKEN_CONFIG=os.path.join(tmp, 'no-tokens.toml'),
+                       GIT_CEILING_DIRECTORIES=os.path.dirname(tmp),
+                       PATH=bindir + os.pathsep + saved.get('PATH', os.defpath),
+                       FAKE_OPENCODE_PID_FILE=os.path.join(tmp, 'pid'))
+            os.environ.clear()
+            os.environ.update(env)
+
+            def set_policy(tokens=1000, host=None, slots=1024):
+                write('policy.toml', f'[host]\nslots = {slots}\nper_owner = 1024\n'
+                      'disk_floor_gb = 0\n'
+                      + ('' if host is None else f'flash_host = "{host}"\n')
+                      + '\n[remediate]\nprune_command = ""\n\n[budget]\nsession_tokens = '
+                      f'{tokens}\n')
+
+            set_policy()
+            ids = load_agent_id()
+            ledger = env['AGENT_WORKFLOW_LEDGER']
+            orchestrator = load_orchestrator()
+            state_file = orchestrator.default_state_path()
+            hold = load_provider_hold()
+            record_file = hold.path(state_file)
+
+            def clear_record():
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(record_file)
+
+            def record():
+                return hold.read(record_file) or {}
+
+            def clear_pid():
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(env['FAKE_OPENCODE_PID_FILE'])
+
+            def drop_store():
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(env['OPENCODE_DB'])
+
+            def build_store(sessions=(), messages=(), columns=True):
+                """A store with `sessions` of (session, parent, tokens) and `messages` of
+                (session, data, offset_ms); `tokens` maps the five columns to integers or None."""
+                path = env['OPENCODE_DB']
+                drop_store()
+                with contextlib.closing(sqlite3.connect(path)) as db, db:
+                    if columns:
+                        db.execute('create table session_v2 (id text primary key, parent_id text, '
+                                   'tokens_input integer, tokens_output integer, '
+                                   'tokens_reasoning integer, tokens_cache_read integer, '
+                                   'tokens_cache_write integer)')
+                    else:
+                        db.execute('create table session_v2 (id text primary key, '
+                                   'parent_id text)')
+                    db.execute('create table session_message (id text primary key, session_id '
+                               'text, type text, seq integer, time_created integer, '
+                               'time_updated integer, data text)')
+                    for session, parent, tokens in sessions:
+                        if columns:
+                            tokens = tokens or {}
+                            db.execute(
+                                'insert or replace into session_v2 values (?, ?, ?, ?, ?, ?, ?)',
+                                (session, parent, tokens.get('input'), tokens.get('output'),
+                                 tokens.get('reasoning'), tokens.get('cache_read'),
+                                 tokens.get('cache_write')))
+                        else:
+                            db.execute('insert or replace into session_v2 values (?, ?)',
+                                       (session, parent))
+                    for number, (session, data, offset) in enumerate(messages):
+                        made = int(time.time() * 1000 + offset)
+                        db.execute('insert into session_message values (?, ?, ?, ?, ?, ?, ?)',
+                                   (str(number), session, 'assistant', number, made, made, data))
+
+            def wait_data():
+                millis = time.time() * 1000
+                return json.dumps({
+                    'model': {'providerID': 'vercel', 'id': 'deepseek'},
+                    'retry': {'attempt': 2, 'at': int(millis + 7200000),
+                              'error': {'type': 'provider.rate-limit', 'message': window,
+                                        'status': 429}}})
+
+            counts = [itertools.count(1)]
+
+            def mint(session):
+                ids.mint(ledger, None, 'opencode', handle=session, model=FLASH,
+                         agent_type=AGENT)
+
+            def capture(thunk):
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    try:
+                        code = thunk()
+                    except Exception as story:
+                        code = f'raised {type(story).__name__}: {story}'
+                return code, out.getvalue(), err.getvalue()
+
+            def foreground(rows, messages=lambda s: (), columns=True, seconds=0.8,
+                           no_store=False):
+                session = 'ses_' + f'{next(counts[0]):026x}'
+                mint(session)
+                clear_pid()
+                clear_record()
+                if no_store:
+                    drop_store()
+                else:
+                    build_store(rows(session), messages(session), columns)
+                args = parse(['start', tmp, brief, '--session', session, '--timeout',
+                              str(seconds)])[1]
+                began = time.monotonic()
+                code, out, err = capture(lambda: run_start(args))
+                taken = time.monotonic() - began
+                free = all(each['session'] != session
+                           for each in orchestrator.load_state(state_file)['rows'])
+                return code, out, err, free, taken, session
+
+            def failure_of(thunk):
+                try:
+                    return None, thunk()
+                except Failure as err:
+                    return str(err), None
+
+            globals().update(WATCH_SECONDS=0.1, WAIT_SLICE=0.1)
+
+            code, out, err, free, taken, session = foreground(
+                lambda s: [(s, None, {'input': 1000, 'output': 1})], seconds=60)
+            pid_file = env['FAKE_OPENCODE_PID_FILE']
+            pid = int(open(pid_file, encoding='utf-8').read()) if os.path.exists(pid_file) else None
+            lines = out.split('\n')
+            expect('token ceiling a foreground start is stopped',
+                   (code, 'exit stopped: token ceiling' in lines,
+                    'error token-ceiling: 1001 tokens, over [budget] session_tokens = 1000'
+                    in lines, free, err, pid is not None and gone(pid), taken < 30),
+                   (1, True, True, True, '', True, True))
+
+            code, out, err, free, _taken, session = foreground(
+                lambda s: [(s, None, {}), ('ses_child', s, {'input': 1001})], seconds=60)
+            expect('token ceiling a child session is counted',
+                   (code, 'exit stopped: token ceiling' in out.split('\n'),
+                    'error token-ceiling: 1001 tokens, over [budget] session_tokens = 1000'
+                    in out.split('\n'), free, err), (1, True, True, True, ''))
+
+            original_agent = ROUTES[AGENT]
+            ROUTES[AGENT] = 'gateway/ceiling-1214'
+            TRAILERS['gateway/ceiling-1214'] = {'name': 'Test', 'address': 'noreply@example.com'}
+            try:
+                code, out, err, free, _taken, session = foreground(
+                    lambda s: [(s, None, {'input': 1001})], seconds=60)
+            finally:
+                ROUTES[AGENT] = original_agent
+                TRAILERS.pop('gateway/ceiling-1214', None)
+            expect('token ceiling a gateway run has the ceiling too',
+                   (code, 'exit stopped: token ceiling' in out.split('\n'),
+                    'error token-ceiling: 1001 tokens, over [budget] session_tokens = 1000'
+                    in out.split('\n'), free, err), (1, True, True, True, ''))
+
+            code, out, err, free, _taken, session = foreground(
+                lambda s: [(s, None, {'cache_read': 1000})], seconds=0.8)
+            expect('token ceiling exactly the ceiling is not stopped',
+                   (code, 'exit timeout' in out.split('\n'), free, 'cannot be read' in err),
+                   (1, True, True, False))
+
+            code, out, err, free, _taken, session = foreground(
+                lambda s: [(s, None, {'input': 1}), ('ses_unrelated', None, {'input': 1001})],
+                seconds=0.8)
+            expect('token ceiling an unrelated session is not counted',
+                   (code, 'exit timeout' in out.split('\n'), free, 'cannot be read' in err),
+                   (1, True, True, False))
+
+            code, out, err, free, _taken, session = foreground(
+                lambda s: [], no_store=True, seconds=0.8)
+            line = (f'opencode_junior: the tokens of {session} cannot be read; no token ceiling '
+                    'holds\n')
+            expect('token ceiling no store is not stopped and says so once',
+                   (code, 'exit timeout' in out.split('\n'), err == line,
+                    err.count('cannot be read') == 1), (1, True, True, True))
+
+            code, out, err, free, _taken, session = foreground(
+                lambda s: [(s, None, {})], columns=False, seconds=0.8)
+            line = (f'opencode_junior: the tokens of {session} cannot be read; no token ceiling '
+                    'holds\n')
+            expect('token ceiling a store without token columns is not stopped and says so once',
+                   (code, 'exit timeout' in out.split('\n'), err == line,
+                    err.count('cannot be read') == 1), (1, True, True, True))
+
+            code, out, err, free, taken, session = foreground(
+                lambda s: [(s, None, {'input': 500})],
+                lambda s: [(s, wait_data(), 60000)], seconds=60)
+            expect('token ceiling a waiting run under the ceiling still ends as before',
+                   (code, 'error provider.rate-limit: ' + window in out.split('\n'),
+                    record().get('word'), free, 'error token-ceiling' not in out,
+                    taken < 30),
+                   (1, True, 'window-used', True, True, True))
+            clear_record()
+
+            class StandIn:
+                def tree_total(self, store, session):
+                    os.kill(os.getpid(), signal.SIGTERM)
+                    return 1001
+
+            globals()['load_session_tokens'] = lambda: StandIn()
+            try:
+                session = 'ses_' + f'{next(counts[0]):026x}'
+                clear_pid()
+                text, exit_code, code = run_junior(
+                    STAND_IN, tmp, ['--session', session], 60, ceiling=1000)
+            finally:
+                globals()['load_session_tokens'] = real_tokens
+            expect('token ceiling a signal during the watch keeps its own code',
+                   (exit_code, 'exit signal SIGTERM' in text.split('\n'),
+                    'error token-ceiling' not in text), (143, True, True))
+
+            set_policy()
+            session = 'ses_' + f'{next(counts[0]):026x}'
+            mint(session)
+            clear_pid()
+            clear_record()
+            build_store([(session, None, {'input': 1001})])
+            args = parse(['start', tmp, brief, '--session', session, '--detach',
+                          '--pull-request', 'o/r#1', '--timeout', '60'])[1]
+            code, _out, _err = capture(lambda: run_start(args))
+            deadline = time.monotonic() + 10
+            state = None
+            while time.monotonic() < deadline:
+                state = read_state(session_path(session, '.json'))
+                if (isinstance(state, dict) and state.get('status') == 'ended'
+                        and not launcher_running(session)):
+                    break
+                time.sleep(0.05)
+            stopped = dict(state or {}, summary='header\n\nOutcome: stopped\n')
+            first = return_brief(state or {}, 'head').split('\n')[0] if state else None
+            expect('token ceiling a detached stub records the exit and fails',
+                   (code, (state or {}).get('status'), (state or {}).get('exit'),
+                    outcome(state or {}), outcome(stopped), first),
+                   (0, 'ended', TOKEN_CEILING, 'failed', 'failed',
+                    f'junior {session} failed o/r#1'))
+
+            tree = os.path.join(tmp, 'tree')
+            for words in (['init', '-q', '-b', 'lane/x', tree],
+                          ['-C', tree, '-c', 'user.name=t', '-c', 'user.email=t@example.com',
+                           'commit', '-q', '--allow-empty', '-m', 'x']):
+                subprocess.run(['git', *words], env=env, check=True, capture_output=True)
+
+            def continue_args(session):
+                return parse(['continue', tree, session, brief])[1]
+
+            set_policy()
+            over_session = 'ses_' + f'{next(counts[0]):026x}'
+            write_state(session_path(over_session, '.json'),
+                        {'session': over_session, 'model': FLASH, 'status': 'ended', 'exit': 0})
+            with open(session_path(over_session, '.json'), 'rb') as f:
+                over_state = f.read()
+            build_store([(over_session, None, {'input': 1001})])
+            orchestrator_before = (open(state_file, 'rb').read()
+                                   if os.path.exists(state_file) else None)
+            failure, code = failure_of(lambda: run_continue(continue_args(over_session)))
+            orchestrator_after = (open(state_file, 'rb').read()
+                                  if os.path.exists(state_file) else None)
+            message = (f'session {over_session} has used 1001 tokens, over [budget] '
+                       f'session_tokens = 1000; mint a fresh session for what is left')
+            expect('token ceiling continue over the ceiling is refused',
+                   (failure, code, open(session_path(over_session, '.json'), 'rb').read()
+                    == over_state, orchestrator_after == orchestrator_before,
+                    os.path.exists(session_path(over_session, HAND_OFF))),
+                   (message, None, True, True, False))
+
+            exact_session = 'ses_' + f'{next(counts[0]):026x}'
+            write_state(session_path(exact_session, '.json'),
+                        {'session': exact_session, 'model': FLASH, 'status': 'ended', 'exit': 0})
+            build_store([(exact_session, None, {'input': 1000})])
+            os.environ['FAKE_OPENCODE_EXPORT'] = '1'
+            os.environ['FAKE_OPENCODE_SAY'] = 'done'
+            try:
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    failure, code = failure_of(
+                        lambda: run_continue(continue_args(exact_session)))
+            finally:
+                os.environ.pop('FAKE_OPENCODE_EXPORT', None)
+                os.environ.pop('FAKE_OPENCODE_SAY', None)
+            expect('token ceiling continue at the ceiling passes', (failure, code), (None, 0))
+
+            def hand_off_case(total):
+                caller = 'ses_' + f'{next(counts[0]):026x}'
+                senior_agent = ids.mint(ledger, None, 'opencode', handle=caller, model=FLASH,
+                                        agent_type='senior-engineer')
+                junior = 'ses_' + f'{next(counts[0]):026x}'
+                ids.mint(ledger, senior_agent, 'opencode', handle=junior, model=FLASH,
+                         agent_type=AGENT)
+                fd = take_lock(session_path(caller, '.lock'))
+                try:
+                    orchestrator.save_state(state_file, {'rows': [{
+                        'session': caller, 'owner': 'none', 'lane': 'lane-x',
+                        'started': utc_now(), 'heartbeat': utc_now(), 'pid': 20}],
+                        'queue': [], 'last_prune': None})
+                    write_state(session_path(junior, '.json'),
+                                {'session': junior, 'status': 'ended',
+                                 'pull_request': 'o/r#1', 'worktree': tree, 'model': FLASH})
+                    build_store([(junior, None, {'input': total})])
+                    table = {1: (0, ['/sbin/init']),
+                             20: (1, ['python3', 'script/opencode_junior', 'start', '/w', '/b']),
+                             50: (20, ['opencode', 'run', '--standalone', '--agent',
+                                       'senior-engineer', '--format', 'json', '--session',
+                                       caller])}
+                    args = parse(['hand-off', tree, brief, '--session', junior,
+                                  '--pull-request', 'o/r#1'])[1]
+                    with open(session_path(junior, '.json'), 'rb') as f:
+                        before = f.read()
+                    orchestrator_before = (open(state_file, 'rb').read()
+                                           if os.path.exists(state_file) else None)
+                    out, err = io.StringIO(), io.StringIO()
+                    failure = None
+                    try:
+                        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                            code = run_hand_off(args, table=table, pid=50, state_path=state_file)
+                    except Failure as story:
+                        failure = str(story)
+                        code = None
+                    with open(session_path(junior, '.json'), 'rb') as f:
+                        unchanged = f.read() == before
+                    orchestrator_after = (open(state_file, 'rb').read()
+                                          if os.path.exists(state_file) else None)
+                    exists = os.path.exists(session_path(junior, HAND_OFF))
+                    return (failure, code, out.getvalue(), exists, unchanged,
+                            orchestrator_after == orchestrator_before, junior)
+                finally:
+                    os.close(fd)
+                    for ending in ('.lock', '.json'):
+                        with contextlib.suppress(FileNotFoundError):
+                            os.unlink(session_path(caller, ending))
+                    for ending in ('.json', HAND_OFF, HAND_OFF_TEXT):
+                        with contextlib.suppress(FileNotFoundError):
+                            os.unlink(session_path(junior, ending))
+
+            failure, code, out, exists, unchanged, same, junior = hand_off_case(1001)
+            message = (f'session {junior} has used 1001 tokens, over [budget] '
+                       f'session_tokens = 1000; mint a fresh session for what is left')
+            expect('token ceiling hand-off over the ceiling is refused',
+                   (failure, code, out, exists, unchanged, same),
+                   (message, None, '', False, True, True))
+
+            failure, code, out, exists, unchanged, same, junior = hand_off_case(1000)
+            expect('token ceiling hand-off at the ceiling passes',
+                   (failure, code, out.strip(), exists),
+                   (None, 0, f'WAITING junior-start {junior} on o/r#1', True))
+
+            def error_of(thunk):
+                try:
+                    thunk()
+                except orchestrator.Error as err:
+                    return str(err)
+                return None
+
+            absent = write('budget-absent.toml', '[host]\nslots = 4\nper_owner = 1\n')
+            got = orchestrator.load_policy(
+                env={'AGENT_WORKFLOW_ORCHESTRATOR': absent}, announce=False)
+            expect('token ceiling policy defaults to 150000000', got['session_tokens'],
+                   150000000)
+            valued = write('budget-valued.toml', '[budget]\nsession_tokens = 5000\n')
+            got = orchestrator.load_policy(
+                env={'AGENT_WORKFLOW_ORCHESTRATOR': valued}, announce=False)
+            expect('token ceiling policy reads the value', got['session_tokens'], 5000)
+            for label, body in (
+                    ('zero', '[budget]\nsession_tokens = 0\n'),
+                    ('negative', '[budget]\nsession_tokens = -1\n'),
+                    ('a bool', '[budget]\nsession_tokens = true\n'),
+                    ('a float', '[budget]\nsession_tokens = 1.5\n'),
+                    ('text', '[budget]\nsession_tokens = "x"\n')):
+                bad = write('budget-bad.toml', body)
+                expect(f'token ceiling policy refuses {label}',
+                       error_of(lambda: orchestrator.load_policy(
+                           env={'AGENT_WORKFLOW_ORCHESTRATOR': bad}, announce=False)),
+                       f'{bad}: session_tokens must be an integer at least 1')
+            unknown = write('budget-unknown.toml', '[budget]\nother = 1\n')
+            expect('token ceiling policy refuses an unknown key',
+                   error_of(lambda: orchestrator.load_policy(
+                       env={'AGENT_WORKFLOW_ORCHESTRATOR': unknown}, announce=False)),
+                   f"{unknown}: unknown key 'other' in [budget]")
+
+            set_policy()
+            real_credit = orchestrator.credit_state
+            out, err = io.StringIO(), io.StringIO()
+            try:
+                orchestrator.credit_state = lambda *a, **k: (None, 0.0)
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = run_status(None)
+            finally:
+                orchestrator.credit_state = real_credit
+            policy_line = next((line for line in out.getvalue().split('\n')
+                                if line.startswith('policy ')), '')
+            expect('token ceiling status ends its policy line with session_tokens',
+                   (code, policy_line.endswith(' session_tokens=1000')), (0, True))
+    finally:
+        globals().update(real)
+        globals()['load_session_tokens'] = real_tokens
+        TRAILERS.clear()
+        TRAILERS.update(trailers)
+        ROUTES.clear()
+        ROUTES.update(routes)
         os.environ.clear()
         os.environ.update(saved)
 
@@ -11077,7 +11604,7 @@ def selftest_orchestrator(expect):
                         for line in lines),
                     f'policy {policy_source} slots=7 per_owner=2 disk_floor_gb=3 '
                     'reserve_usd=1.0 prune_command="" order=oldest-waiting-first '
-                    'minutes_per_rank=60 flash_host=token-pass' in lines,
+                    'minutes_per_rank=60 flash_host=token-pass session_tokens=150000000' in lines,
                     'budget credit unread (measured cost 0.00 USD)' in lines),
                    (0, True, True, True, True, True, True))
             out = io.StringIO()
@@ -15704,7 +16231,8 @@ def selftest_stable(expect):
                 os.makedirs(path)
             started = []
 
-            def run_junior(binary, worktree, run_args, timeout, role, override=None, host=None):
+            def run_junior(binary, worktree, run_args, timeout, role, override=None, host=None,
+                           ceiling=None):
                 rows = orchestrator.snapshot(state_path)['rows']
                 row = next(r for r in rows if r['session'] == run_args[1])
                 started.append((worktree, row['lane'], run_args[3]))
@@ -17061,6 +17589,7 @@ def selftest_cases():
     selftest_flash_host(expect)
     selftest_route_file(expect)
     selftest_provider(expect)
+    selftest_token_ceiling(expect)
     selftest_stop(expect)
     selftest_claude(expect)
     selftest_sonnet_senior(expect)
