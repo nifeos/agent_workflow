@@ -66,8 +66,9 @@ BOARD_SEARCH = ('is:pr is:open is:public draft:true archived:false org:nifeos '
                 'org:partsfoundry')
 # DELETE_LABEL in agents/repo-owner/scripts/lease.py
 DELETE_LABEL_QUERY = 'a9d29a6652cdce610fe40dbf150b794e953b00054c1ec3a78a6620a0828f0735'
-# REFUSALS_QUERY in agents/repo-owner/scripts/deps.py
+# REFUSALS_QUERY and REFUSALS_OF_QUERY in agents/repo-owner/scripts/deps.py
 REFUSALS_QUERY = '751be4345c9e1123abaa0dcf61f6f04e5015b4ef3f181500b1e21d289df98ac1'
+REFUSALS_OF_QUERY = '37291a7c2b29cc3d12ac5a7b265a0a1eb428076f95343686ed81e6a0b3ae4d05'
 
 # What each query's caller sends beside `query`: its `--paginate` and `--slurp`, and each input
 # with the flag it is passed by.
@@ -76,6 +77,7 @@ NATIVE_CALL = ([], {'owner': '-f', 'name': '-f', 'number': '-F'})  # triage.read
 SET_PRIORITY_CALL = ([], {'issue': '-f', 'field': '-f', 'option': '-f'})  # triage.set_priority
 SET_TYPE_CALL = ([], {'issue': '-f', 'type': '-f'})  # triage.set_type
 REFUSALS_CALL = ([], {'owner': '-f', 'name': '-f', 'number': '-F'})  # deps.refusals
+REFUSALS_OF_CALL = ([], {'owner': '-f', 'name': '-f'})  # deps.read_refusals_of
 PR_WAIT_CALL = ([], {'owner': '-F', 'name': '-F', 'n': '-F'})  # snapshot; no page follows here
 DELETE_LABEL_CALL = ([], {'id': '-f'})  # drop_lock
 # unfinished_cap.read; no page follows here
@@ -107,6 +109,11 @@ class GitHubError(Exception):
 
 def normalize(text):
     return ' '.join(text.split())
+
+
+ISSUE_ALIAS = re.compile(r'i(\d+):issue\(number:\1\)\{\.\.\.refusals\}')
+ISSUES_RUN = re.compile(r'i(\d+):issue\(number:\1\)\{\.\.\.refusals\}'
+                        r'(?:\s+i(\d+):issue\(number:\2\)\{\.\.\.refusals\})*')
 
 
 def digest(text):
@@ -393,11 +400,12 @@ def graphql(state, words, jq):
     query_flag, query = inputs.pop('query', (None, None))
     if query_flag != '-f':
         raise Unmatched('graphql without -f query')
-    known = digest(query)
+    known = digest(ISSUES_RUN.sub('ISSUES', query))
     calls = {ISSUES_QUERY: ISSUES_CALL,
              PR_WAIT_QUERY: PR_WAIT_CALL, DELETE_LABEL_QUERY: DELETE_LABEL_CALL,
              UNFINISHED_QUERY: UNFINISHED_CALL, BOARD_QUERY: BOARD_CALL,
-             REFUSALS_QUERY: REFUSALS_CALL, NATIVE_QUERY: NATIVE_CALL,
+             REFUSALS_QUERY: REFUSALS_CALL, REFUSALS_OF_QUERY: REFUSALS_OF_CALL,
+             NATIVE_QUERY: NATIVE_CALL,
              SET_PRIORITY_MUTATION: SET_PRIORITY_CALL, SET_TYPE_MUTATION: SET_TYPE_CALL}
     wanted = calls.get(known)
     if wanted is None:
@@ -429,6 +437,11 @@ def graphql(state, words, jq):
         return [issues_page(state, name)]
     if known == REFUSALS_QUERY:
         return test_four(state, name, int(values['number']))
+    if known == REFUSALS_OF_QUERY:
+        numbers = [int(number) for number in ISSUE_ALIAS.findall(query)]
+        return {'data': {'repository': {
+            f'i{number}': test_four(state, name, number)['data']['repository']['issue']
+            for number in numbers}}}
     return pull_request(state, name, int(values['n']))
 
 

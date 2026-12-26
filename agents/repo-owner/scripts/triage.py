@@ -29,7 +29,8 @@ The configured transition ready label (default `agent-ready`) is accepted during
 and is removed when `label` runs. The claim itself belongs to the repository claim command from the
 configuration (`claim.command`); this script reads and labels, and does not claim.
 
-`ready` reads test 4 (`deps.py refusals`) for each accepted issue, one call each, and marks only the
+`ready` reads test 4 (`deps.py refusals`) for each accepted issue, up to 20 in one call
+(`deps.read_refusals_of`), and marks only the
 issue that merged lane pull requests alone refuse (`deps.merged_parts`); the owner's definition says
 what to do with it. An open pull request that closes or holds an issue does not take it off the
 list: the configured claim command refuses such an issue, so a stale ready line is a report to
@@ -229,7 +230,8 @@ command migrate with `--write <count>`, minted 2026-12-24 (UTC) in nifeos/agent_
 command raise with `--priority <word>`, and raise_to, are provisional, minted 2026-12-24 (UTC) in
 nifeos/agent_workflow#602. own_words is provisional, minted 2026-12-25 (UTC) by
 lane/242-edited-readers. CLEANUP_TITLE and the mark `merged part:` are provisional, minted
-2026-12-26 (UTC) in nifeos/agent_workflow#724.
+2026-12-26 (UTC) in nifeos/agent_workflow#724. open_issues is provisional, minted 2026-12-26 (UTC)
+in nifeos/agent_workflow#448.
 """
 
 import argparse
@@ -386,6 +388,22 @@ def issues(repo):
             raise Failure(f'{repo}: the issue list is malformed')
         items.extend(_issue_from_node(node) for node in nodes)
     return items
+
+
+def open_issues(repo):
+    """The open issues of `repo`, as `gh issue list` gives them, which `ready` and `untriaged` can
+    read. It carries no title, body, author or Priority, reads at most 1,000 issues, and has only
+    the number, labels and assignees fields so that the App's token can answer
+    (`script/gh_reads.py`)."""
+    out = gh('issue', 'list', '-R', repo, '--state', 'open', '--json',
+             'number,labels,assignees', '--limit', '1000')
+    try:
+        found = json.loads(out)
+    except ValueError:
+        raise Failure(f'{repo}: the issue list is malformed')
+    if not isinstance(found, list):
+        raise Failure(f'{repo}: the issue list is malformed')
+    return found
 
 
 def native_priority(node):
@@ -1199,12 +1217,25 @@ def main(argv):
             for issue in ready(issues(args.repo), labels):
                 kept = accepted if issue_accepted(args.repo, issue, trusted) else refused
                 kept.append(issue)
-            for issue in sorted(accepted, key=by_priority):
+            ordered = sorted(accepted, key=by_priority)
+            numbers = [issue['number'] for issue in ordered
+                       if issue['title'] != CLEANUP_TITLE]
+            refusals = {}
+            for start in range(0, len(numbers), deps.REFUSALS_TOGETHER):
+                chunk = numbers[start:start + deps.REFUSALS_TOGETHER]
+                try:
+                    refusals.update(deps.read_refusals_of(args.repo, chunk, run=gh))
+                except Failure:
+                    pass
+            for issue in ordered:
                 level = priority_for(issue) or 'no priority'
                 mark = ''
                 if issue['title'] != CLEANUP_TITLE:
                     try:
-                        found = deps.read_refusals(args.repo, issue['number'], run=gh)
+                        if issue['number'] in refusals:
+                            found = refusals[issue['number']]
+                        else:
+                            found = deps.read_refusals(args.repo, issue['number'], run=gh)
                         parts = deps.merged_parts(found, settings['trust']['organizations'])
                         if parts:
                             mark = f" merged part: {' '.join(parts)}"
@@ -1970,6 +2001,44 @@ def selftest():
             spec.loader.exec_module(gh_reads)
             cases.append(('the issues query stays on the login token',
                           gh_reads.moves(list(query_call or ())), False))
+            open_fixture = [
+                {'number': 1, 'labels': [{'name': 'triaged'}, {'name': 'needs-bench'}],
+                 'assignees': []},
+                {'number': 2, 'labels': [{'name': 'triaged'}],
+                 'assignees': [{'login': 'calef'}]},
+                {'number': 3, 'labels': [], 'assignees': []},
+                {'number': 4, 'labels': [{'name': 'triaged'}], 'assignees': []},
+            ]
+            open_calls = []
+
+            def fake_open(*args, input_text=None):
+                open_calls.append(args)
+                return json.dumps(open_fixture)
+
+            direct_gh = globals()['gh']
+            globals()['gh'] = fake_open
+            try:
+                opened = open_issues('o/r')
+            finally:
+                globals()['gh'] = direct_gh
+            cases.append((
+                'open_issues sends the App-readable issue list',
+                (list(open_calls),
+                 gh_reads.moves(list(open_calls[0])) if open_calls else None,
+                 [i['number'] for i in ready(opened, labels)]),
+                ([('issue', 'list', '-R', 'o/r', '--state', 'open', '--json',
+                   'number,labels,assignees', '--limit', '1000')],
+                 True, [4])))
+            bad_open = []
+            for text in ('not json', '{}'):
+                direct_gh = globals()['gh']
+                globals()['gh'] = lambda *a, text=text, **k: text
+                try:
+                    bad_open.append(error_of(lambda: open_issues('o/r')))
+                finally:
+                    globals()['gh'] = direct_gh
+            cases.append(('open_issues refuses a malformed answer', bad_open,
+                          ['o/r: the issue list is malformed'] * 2))
             cases += [
                 ('issues query requests __typename for comment authors',
                  'nodes { author { __typename login } body lastEditedAt editor { __typename login } }'
@@ -2059,20 +2128,33 @@ def selftest():
                 listing, _ = fake_inbox(fixture)
                 read = []
 
-                def fake(*args, input_text=None):
-                    if 'query=' + deps.REFUSALS_QUERY not in args:
-                        return listing(*args, input_text=input_text)
-                    number = int(next(a for a in args if a.startswith('number='))[7:])
-                    read.append(number)
+                def refusal(number):
                     if number not in events:
                         raise Failure('gh exited 1')
-                    return json.dumps({'data': {'repository': {'issue': {
+                    return {
                         'blockedBy': {'nodes': [{'state': 'OPEN'}] if number in blocked else []},
                         'closedByPullRequestsReferences': {'nodes': []},
-                        'timelineItems': {'nodes': [events[number]]}}}}})
+                        'timelineItems': {'nodes': [events[number]]}}
+
+                def fake(*args, input_text=None):
+                    query = next((a for a in args if a.startswith('query=')), '')
+                    if query == 'query=' + deps.REFUSALS_QUERY:
+                        number = int(next(a for a in args
+                                          if a.startswith('number='))[7:])
+                        read.append(number)
+                        return json.dumps({'data': {'repository': {'issue': refusal(number)}}})
+                    if 'fragment refusals on Issue{' in query:
+                        numbers = [int(n) for n in re.findall(
+                            r'i(\d+):issue\(number:\1\)\{\.\.\.refusals\}', query)]
+                        read.append(tuple(numbers))
+                        if any(number not in events for number in numbers):
+                            raise Failure('gh exited 1')
+                        return json.dumps({'data': {'repository': {
+                            f'i{n}': refusal(n) for n in numbers}}})
+                    return listing(*args, input_text=input_text)
 
                 rc, out, err = run_main(['ready', 'o/r'], fake)
-                return (rc, out.splitlines(), err.splitlines()), sorted(read)
+                return (rc, out.splitlines(), err.splitlines()), sorted(read, key=repr)
 
             got, _ = part_run({1: part(1)}, [ready_issue(1)])
             cases.append(('ready marks a merged part', got,
@@ -2094,6 +2176,14 @@ def selftest():
             cases.append(('ready leaves the line of a failed read', got,
                           (0, ['#1 issue 1 [no priority] merged part: nifeos/x#38',
                                '#6 issue 6 [no priority]'], ['triage: #6: test 4 not read'])))
+            got, read = part_run(
+                {1: part(1), 2: part(2, 'OPEN'), 3: part(3, 'OPEN')},
+                [ready_issue(1), ready_issue(2), ready_issue(3)])
+            cases.append((
+                'ready reads test 4 of three issues in one call', (got, read),
+                ((0, ['#1 issue 1 [no priority] merged part: nifeos/x#38',
+                      '#2 issue 2 [no priority]', '#3 issue 3 [no priority]'], []),
+                 [(1, 2, 3)])))
             cases.append(('ready makes no read for an untrusted issue',
                           part_run({}, [ready_issue(7, author={'login': 'stranger'})]),
                           ((0, ['#7 untrusted intake'], []), [])))
