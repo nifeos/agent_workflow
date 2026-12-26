@@ -9822,6 +9822,44 @@ def selftest_token_ceiling(expect):
                 os.environ.pop('FAKE_OPENCODE_SAY', None)
             expect('token ceiling continue at the ceiling passes', (failure, code), (None, 0))
 
+            def passes_the_ceiling(*extra):
+                """Continue a session that is under the ceiling at the start and over it at the
+                first look of the watch, with the words `extra`: what `capture` returns."""
+                totals = iter((500,))
+
+                class Passes:
+                    def tree_total(self, store, session):
+                        return next(totals, 1001)
+
+                globals()['load_session_tokens'] = lambda: Passes()
+                os.environ['FAKE_OPENCODE_EXPORT'] = '1'
+                try:
+                    args = parse(['continue', tree, exact_session, brief, *extra])[1]
+                    return capture(lambda: run_continue(args))
+                finally:
+                    globals()['load_session_tokens'] = real_tokens
+                    os.environ.pop('FAKE_OPENCODE_EXPORT', None)
+
+            code, out, _err = passes_the_ceiling('--timeout', '5')
+            expect('token ceiling a continued run is stopped',
+                   (code, 'exit stopped: token ceiling' in out.split('\n')), (1, True))
+
+            write_state(session_path(exact_session, '.json'),
+                        {'session': exact_session, 'model': FLASH, 'status': 'ended', 'exit': 0,
+                         'runs': 1})
+            code, _out, _err = passes_the_ceiling('--timeout', '5', '--detach')
+            deadline = time.monotonic() + 30
+            state = None
+            while time.monotonic() < deadline:
+                state = read_state(session_path(exact_session, '.json')) or {}
+                if (state.get('runs') == 2 and state.get('status') == 'ended'
+                        and not launcher_running(exact_session)):
+                    break
+                time.sleep(0.05)
+            expect('token ceiling a detached continued run is stopped',
+                   (code, (state or {}).get('status'), (state or {}).get('exit')),
+                   (0, 'ended', TOKEN_CEILING))
+
             def hand_off_case(total):
                 caller = 'ses_' + f'{next(counts[0]):026x}'
                 senior_agent = ids.mint(ledger, None, 'opencode', handle=caller, model=FLASH,
