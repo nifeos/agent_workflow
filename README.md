@@ -105,7 +105,7 @@ is left behind. `script/rehearsal --list` prints its scenarios:
   when a dead owner's live lease can be taken, when its stale one cannot, when the lane that it
   left does not merge, or when its slot is not given back.
 - `provider-refuses`: a seat whose provider refuses its first call because the month is used up ends
-  as failed and leaves a hold: `status` shows it, a pass says that it would report it and starts
+  as refused and leaves a hold: `status` shows it, a pass says that it would report it and starts
   nothing, a second start is refused with the queue, the lease and the issues as they were, an hour
   later a pass says that it would ask the provider, and a `probe` that is answered ends the hold. It
   fails when a refusal makes no hold, when anything starts while it stands, or when an answer does
@@ -230,7 +230,11 @@ the queue. Queued starts, hand-offs, branches and sessions stay where they are.
 A run that waits at the Token Pass's five-hour limit is ended within a minute, unless its next try
 is less than ten minutes away, and counts as such a refusal. A run on a gateway of the host neither
 makes nor meets a hold. The hold is one file, `provider.json`, beside the orchestrator's state file
-(`script/provider_hold.py`).
+(`script/provider_hold.py`). A start that the provider refuses, or one that Claude Code does not
+start, reads `refused` in `script/opencode_junior wait` and with `--line` when the launcher can
+tell that the run did no work; the docstring of `script/opencode_junior` gives the rule. The
+launcher keeps a mark beside the session, and `script/opencode_junior status` prints `refused <n>
+in the last hour: <the oldest one's message>` right after its `provider` line when there is one.
 
 | the hold says | the provider | what a person does |
 |---|---|---|
@@ -1071,7 +1075,7 @@ wait`. When the junior ends, that agent, or a pass, for an end that nobody took 
 or whose taker started no senior within five,
 claims the end (for an agent, `script/orchestrator take <session>`), releases the junior's owner and
 launches a fresh senior with the waiter's output: the returning senior on `done`, an answering
-senior on `stopped` or `failed`. The returning senior judges the diff against the specification,
+senior on `stopped`, `failed` or `refused`. The returning senior judges the diff against the specification,
 runs the code review, and finishes the lane (`agents/senior-engineer.md`, "Return").
 
 The three phases run on the model in "Model routing" above, and `agents/senior-engineer.md` ("The

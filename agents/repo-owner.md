@@ -941,8 +941,9 @@ that outlives you (#166).
   status read accounts for the lane just launched. After the last launch, run
   `script/opencode_junior wait <session> --timeout 3000`, with a tool timeout of 3600000
   milliseconds, for each lane in turn, and again on exit 2
-  (`lane <session> running <owner>/<repo>#<N>`), until it prints `lane <session> succeeded` or
-  `failed`. The launcher stops a seat lane still running when your run ends, so end the run only
+  (`lane <session> running <owner>/<repo>#<N>`), until it prints `lane <session> succeeded`,
+  `failed` or `refused`. The launcher stops a seat lane still running when your run ends, so end
+  the run only
   after every lane's wait has printed that line.
 - An owner session whose harness runs background commands launches a standard lane with
   `script/opencode_junior start <worktree> <brief> --agent senior-engineer --parent <uuid> --issue
