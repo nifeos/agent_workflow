@@ -50,6 +50,16 @@ a `continue` read the value when they run, so a queued start reads it when `drai
 bad policy file stops both. Every other `vercel` model is held to `token-pass`, whatever
 `flash_host` says, by the pin on the provider (`providers.vercel.body`).
 
+A launched run takes its agents, permissions, plugins, hooks, providers and models from the
+launcher and from this user's own settings. An opencode run takes its MCP servers from there too; a
+Claude Code run has only those built into Claude Code. From its folder it takes the text of
+`AGENTS.md` files and nothing else (`project_instructions`). For opencode the launcher sets
+`OPENCODE_CONFIG_PROJECT_DISABLE` and names the files in `instructions`; for Claude Code it passes
+`--setting-sources user` and `--strict-mcp-config` and gives their text with
+`--append-system-prompt-file`. It passes neither `--safe-mode` nor `--bare`, which turn off the
+user's own hooks, the rule hook and `owner_state` among them. A run does not start in a repository
+where an `AGENTS.md` is a link that leads out of the repository.
+
 The host's route file, which `OPENCODE_CONFIG` names, may set routes and nothing else: the provider
 `gateway` and a model for each role of `ROLES` and for the orchestrator's own session
 (`orchestrator`, `SESSION_AGENT`), in the closed form that `check_route_file` holds. `start`,
@@ -610,7 +620,8 @@ session; word is `running` while it runs, `succeeded` or `failed` by the exit fo
 other role; the target is `pull_request`, else `issue`, else `repository`, else `-`; the exit is
 `none` when the state has none; and the text is the last message's first `Result: ` line, else its
 first line that is neither blank nor an `Outcome:` line, else the summary header's first `error `
-line, else the header's `log ` line, else `(no message)`, with every run of whitespace
+line, else its `launcher error: ` line without that prefix, since `exit=` already says it, else the
+header's `log ` line, else `(no message)`, with every run of whitespace
 collapsed. The whole line is cut to 200 characters, `...` replacing what does not fit. After it come
 the last message's lines that begin `WAITING `, `STOP ` or `MAINTAINER ` (after leading whitespace),
 each cut the same way, in message order. `--line` is refused with `--detach`, and a start that
@@ -982,6 +993,14 @@ queued Opus start waits behind the OpenRouter credit reserve in `drain`, though 
 the bound is per host. `routes` cannot tell whether the gateway answers, nor whether it serves the
 snapshot that the trailer names. It does not notice a changed trailer of a shipped model except by
 printing it, or a key file that holds only white space.
+The harness does not offer the folder's skills. When an opencode run reads a file or lists a
+folder, opencode adds each `AGENTS.md` between that place and the run's folder; Claude Code adds
+none, so there the agent opens such a file itself. The check for links is made once, at the start:
+it does not see a link that the run itself makes or checks out, nor an `AGENTS.md` that opencode
+finds behind a link to a folder. A run in a folder that is in no git worktree is not checked, so it
+can also meet such a link in a checkout below that folder. A Claude senior that is refused for a
+link counts as a launcher error, so it holds back the next Claude senior as any launcher error does,
+and it is refused again at each try until the link is gone.
 """
 
 import concurrent.futures

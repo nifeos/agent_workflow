@@ -1163,6 +1163,8 @@ The launcher drops the variable from every run it starts. `--standalone` gives t
 server, so it does not depend on the environment a background service started with. The definition
 is written by hand, outside `ROLES` and `ROUTES`, so `script/opencode_junior check` does not read
 it. The definition names DeepSeek V4.1 Flash 1214, the maintainer's choice for this session.
+`session-config` leaves the configuration of the checkout on, since this session needs the agent in
+`.opencode/agents/`, while every run that the launcher starts has it off.
 
 On a host with a gateway ("A gateway of the host"), start it with the files:
 
