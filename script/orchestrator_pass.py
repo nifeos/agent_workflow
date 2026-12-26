@@ -649,6 +649,7 @@ minted 2026-12-26 (UTC) in nifeos/agent_workflow#714.
 import contextlib
 import datetime
 import fcntl
+import functools
 import hashlib
 import io
 import json
@@ -1403,7 +1404,10 @@ def session_states(junior):
 def well_formed(memory):
     """Whether the seats' three keys of `pass.json`, the capped seats', the sweep's, the watch
     runs', the returns', the Sonnet seniors', the holds', `untriaged`, `opus_issues`, `idle`,
-    `review_asks`, `new_work_held_since` and `new_work_held_at` have their shapes."""
+    `review_asks`, `unstarted`, `new_work_held_since` and `new_work_held_at` have their shapes."""
+    if 'unstarted' in memory and not (isinstance(memory['unstarted'], dict)
+                                      and parse_time(memory['unstarted'].get('at'))):
+        return False
     for key in ('new_work_held_since', 'new_work_held_at'):
         if key in memory and not parse_time(memory[key]):
             return False
@@ -3053,8 +3057,9 @@ class Round:
         lane whose senior ended with nothing to wait for (`script/orchestrator_idle.py`): `(free,
         allowed, stop)`, where `stop` ends the pass's new starts."""
         step = self.load_step('orchestrator_idle')
-        return step.idle(self, self.passing_names(), self.load_step('orchestrator_sonnets'), free,
-                         limit, allowed)
+        report = functools.partial(self.load_step('orchestrator_unstarted').unstarted, idle=step)
+        return step.idle(self, self.passing_names(), self.load_step('orchestrator_sonnets'), report,
+                         free, limit, allowed)
 
     def load_step(self, name):
         """The module `script/<name>.py` that lies beside this one."""
@@ -4350,6 +4355,32 @@ def selftest(junior, module):
             self.world = world or World()
             # the reads for the Sonnet seniors, apart, so that `calls` holds the others
             self.reads = []
+            # the calls about the ledger issue of the list of lanes that no pass moves
+            self.ledger_calls = []
+
+        def ledger_call(self, args):
+            """The answer to a call about that ledger issue, or None for any other."""
+            if any('labels:["repo-ledger"]' in arg for arg in args):
+                self.ledger_calls.append(args)
+                if self.world.ledger_fails == 'read':
+                    raise junior.Failure('gh: no ledger')
+                return json.dumps({'data': {'repository': {'issues': {
+                    'nodes': self.world.ledger}}}})
+            if (args[:2] != ('api', '-X')
+                    or not args[3].startswith('repos/nifeos/agent_workflow/issues/')):
+                return None
+            self.ledger_calls.append(args)
+            if self.world.ledger_fails == 'write':
+                raise junior.Failure('gh: no write')
+            comments = self.world.ledger[0]['comments']['nodes']
+            text = args[-1].removeprefix('body=')
+            if args[2] == 'POST':
+                comments.append({'databaseId': len(comments) + 1, 'body': text,
+                                 'viewerDidAuthor': True})
+            else:
+                number = int(args[3].rsplit('/', 1)[1])
+                next(one for one in comments if one['databaseId'] == number)['body'] = text
+            return '{}'
 
         def sonnet_read(self, args):
             """The answer to a read for the Sonnet seniors, or None for any other."""
@@ -4375,7 +4406,9 @@ def selftest(junior, module):
             return json.dumps({'data': {'repository': {'pullRequest': dict(node, state='OPEN')}}})
 
         def __call__(self, *args):
-            said = self.sonnet_read(args)
+            said = self.ledger_call(args)
+            if said is None:
+                said = self.sonnet_read(args)
             if said is not None:
                 return said
             self.calls.append(args)
@@ -4488,6 +4521,9 @@ def selftest(junior, module):
             self.items = []
             self.pulls = []
             self.lanes = []
+            self.ledger = [{'number': 9, 'comments': {'nodes': []}}]
+            # 'read' or 'write': the call about the ledger issue that fails
+            self.ledger_fails = None
             self.members_fail = False
             self.search_fails = False
             # the repositories whose held issues were listed, the issues looked at and the
@@ -10806,6 +10842,9 @@ def selftest(junior, module):
                         number = int(args[-1].removeprefix('number='))
                         return json.dumps({'data': {'repository': {'issue': {
                             'comments': {'nodes': self.threads.get(number, [])}}}}})
+                    said = self.ledger_call(args)
+                    if said is not None:
+                        return said
                     if '-X' in args:
                         return self.write(args)
                     item = re.fullmatch(r'repos/([^/]+/[^/]+)/issues/([0-9]+)', args[-1])
@@ -10868,11 +10907,12 @@ def selftest(junior, module):
                         '\n' + may_arm + '\n')
                 expect('sonnet first STOP',
                        (r.commands.calls, contents(sonnet_brief()), mode(sonnet_brief()),
-                        entries(), r.parts[-2:], memory()['starts'], gh.edits),
+                        entries(), r.parts[-3:], memory()['starts'], gh.edits),
                        ([sonnet_argv()], want, 0o600,
                         {sonnet_key: {'event': 'stop 2026-12-01T10:00:00Z', 'since': stamp(now),
                                       'at': stamp(now)}},
-                        [f'sonnet {seat_session} {sonnet_pr}', 'idle-skipped 1 (none-due)'],
+                        [f'sonnet {seat_session} {sonnet_pr}',
+                         'unstarted 1 on nifeos/agent_workflow#9', 'idle-skipped 1 (none-due)'],
                         [stamp(now)], []))
                 with running('s', agent='senior-engineer', pull_request=sonnet_pr,
                              model=junior.CLAUDE_SONNET, started=stamp(now)):
@@ -12217,6 +12257,305 @@ def selftest(junior, module):
                 got.append(len(idle_starts_in(passing(Board(idle_lane_of()), asking()))))
             expect('ask review or senior', got,
                    [[f'would ask review {sonnet_pr} final'], (1, 0), (1, 1), (1, 1), 0])
+
+            # -- the lanes that no pass moves --
+
+            def comments_on_ledger(gh):
+                return gh.world.ledger[0]['comments']['nodes']
+
+            def rows_of(gh):
+                return [line for one in comments_on_ledger(gh)
+                        for line in one['body'].split('\n') if line.startswith('| [')]
+
+            def row_of(reason, number=3, at='08:00', repository='r'):
+                return (f'| [nifeos/{repository}#{number}](https://redirect.github.com/nifeos/'
+                        f'{repository}/pull/{number}) | 2026-12-01T{at}:00Z | {reason} |')
+
+            def unstarted_parts(result):
+                return [part for part in result.parts if part.startswith('unstarted')]
+
+            def listed_of(senior=None, arrange=lambda: None, body='', repository='r',
+                          replace=None, **fields):
+                """The rows of a pass over one lane and its senior; None: no senior."""
+                with lanes(seniors=False, claude_seniors=0):
+                    if senior is not False:
+                        idle_senior(**(senior or {}))
+                    arrange()
+                    node = idle_lane_of(body, **fields)
+                    node['repository'] = {'nameWithOwner': f'nifeos/{repository}'}
+                    if replace is not None:
+                        node['body'] = replace
+                    gh = Board(node)
+                    gh.items.update({'nifeos/r#2': open_item, 'nifeos/s#4': open_item})
+                    passing(gh)
+                    return rows_of(gh)
+
+            def other_senior():
+                """An ended senior of another lane, so that the step reads the board."""
+                idle_senior('o', pull_request='nifeos/r#9')
+
+            def dead_run():
+                ran('j', agent='senior-engineer', pull_request=sonnet_pr, status='running',
+                    ended=None, exit=None, summary=None, started=ago(minutes=100), worktree=clone)
+
+            def unknown_senior():
+                senior_ran()
+
+            def twice():
+                remember(idle={sonnet_pr: [ago(hours=5), ago(hours=4)]})
+
+            def early(line):
+                return [said(line, 9, 30)]
+
+            many = ''.join(
+                '\nBlocked-by: ' + ' '.join(f'nifeos/r#{n}' for n in range(first, first + 6))
+                for first in (11, 21)) + '\n'
+            got = {
+                'label': listed_of(labels=['held-for-red-trunk', 'held-by-lane']),
+                'blocked': listed_of({'pull_request': 'nifeos/agent_workflow#3',
+                                      'worktree': aw_tree}, labels=['blocked'],
+                                     repository='agent_workflow'),
+                'no owner line': listed_of(replace='**Lane:** `lane/x`\n\nSecurity: no\n'),
+                'no run': listed_of(False, other_senior),
+                'junior ended': listed_of(arrange=newer_junior),
+                'dead run': listed_of(arrange=dead_run),
+                'claude': listed_of({'model': junior.CLAUDE_SONNET}),
+                'stopped': listed_of({'code': 130, 'launcher_pid': 77}, stop_mark),
+                'no ledger entry': listed_of(False, unknown_senior),
+                'unknown owner': listed_of(owner='claude-code@h/y'),
+                'held body': listed_of(body='\nHeld on a ruling.\n'),
+                'edited': listed_of(comments=edited_last(said('Pushed.', 8), an_app)),
+                'stop': listed_of(comments=[said(stopped_line, 8)]),
+                'ask': listed_of(comments=[said('Ask: which?', 8, 10)]),
+                'review': listed_of(comments=early('WAITING plan-review on x')),
+                'landed': listed_of(comments=early('WAITING plan-review x'),
+                                    reviews=[reviewed(hour=10)]),
+                'words': listed_of(comments=early('WAITING the next part')),
+                'many': listed_of(body=many),
+                'old': listed_of({'minutes': 25 * 60, 'began': 27 * 60}, other_senior),
+                'no worktree': listed_of({'worktree': os.path.join(checkouts_real, 'gone')}),
+                'items': listed_of(body='\nBlocked-by: nifeos/r#2, nifeos/s#4\n'),
+                'twice': listed_of(arrange=twice),
+            }
+            want = {
+                'label': 'it has the label `held-by-lane`',
+                'blocked': 'it has the label `blocked`',
+                'no owner line': 'its body has no owner line',
+                'no run': 'no run of it is known on this host',
+                'junior ended': 'its junior ended and no senior followed',
+                'dead run': 'its last run is gone and left no end',
+                'claude': 'its last senior ran on Claude',
+                'stopped': 'its last senior was stopped',
+                'no ledger entry': 'the ledger has no entry for its last senior',
+                'unknown owner': 'its owner line names a run that this host does not know',
+                'held body': 'a line of its body holds it',
+                'edited': 'another account edited a comment',
+                'stop': 'it waits for a Claude Sonnet senior',
+                'ask': 'an `Ask:` has no ruling',
+                'review': 'it waits for a review',
+                'landed': 'its review landed and no senior followed',
+                'words': 'its `WAITING` line names more than items that can end',
+                'many': 'it waits for too many items',
+                'old': 'its last senior ended over 24 hours ago',
+                'no worktree': 'this host has no worktree of its branch',
+                'items': 'it waits for `nifeos/r#2`, `nifeos/s#4`',
+                'twice': 'two starts in 24 hours did not move it',
+            }
+            times = {'ask': '08:10', 'review': '09:30', 'landed': '10:00', 'words': '09:30'}
+            expect('unstarted rows', got, {
+                name: [row_of(reason, at=times.get(name, '08:00'),
+                              repository='agent_workflow' if name == 'blocked' else 'r')]
+                for name, reason in want.items()})
+
+            got = {}
+            for name, security in (
+                    ('no wait', {}),
+                    ('answered', {'comments': early('WAITING plan-review x'),
+                                  'reviews': [reviewed(hour=10)]}),
+                    ('waits', {'comments': early('WAITING the next part')}),
+                    ('asks', {'comments': early('Ask: which?')}),
+                    ('edited', {'comments': edited_last(said('Pushed.', 9, 30), an_app)}),
+                    ('unknown', {'owner': 'claude-code@h/y'}),
+                    ('no owner line', {'replace': '**Lane:** `lane/x`\n\nSecurity: yes\n'})):
+                security.setdefault('stated', 'Security: yes')
+                got[name] = listed_of(**security)
+            with lanes(seniors=False, claude_seniors=0):
+                _agent, owner = idle_senior()
+                gh = Board(idle_lane_of(owner=owner, labels=['security']))
+                passing(gh)
+                got['ended'] = rows_of(gh)
+            expect('unstarted Opus rows', got, {
+                'no wait': [row_of('no answered review or ended junior')],
+                'answered': [row_of('it waits for a Claude Opus senior', at='10:00')],
+                'waits': [row_of('its `WAITING` line still stands', at='09:30')],
+                'asks': [row_of('an Ask: waits for its ruling', at='09:30')],
+                'edited': [row_of('another account edited a comment', at='09:30')],
+                'unknown': [row_of('its owner line names a run that this host does not know')],
+                'no owner line': [row_of('its body has no owner line')],
+                'ended': [row_of('it needs a Claude Opus senior, and its owner line names an '
+                                 'ended run')],
+            })
+
+            def holder():
+                return running('q', agent='senior-engineer', owner='claude-code@h/y',
+                               pull_request='nifeos/r#9')
+
+            got = {
+                'ready': listed_of(draft=False),
+                'fork': listed_of(fork=True),
+                'untrusted author': listed_of(author=stranger),
+                'ended 9 minutes ago': listed_of({'minutes': 9}),
+                'comment 5 minutes ago': listed_of(comments=[recently]),
+                'needs-architect': listed_of(labels=['needs-architect', 'held-by-lane']),
+                'needs-bench': listed_of(labels=['needs-bench']),
+                'starts': listed_of(),
+            }
+            with lanes(seniors=False):
+                idle_senior()
+                with live_shepherd():
+                    gh = Board(idle_lane_of(labels=['held-by-lane']))
+                    passing(gh)
+                    got['runs'] = rows_of(gh)
+            with lanes(seniors=False):
+                idle_senior()
+                with holder():
+                    gh = Board(idle_lane_of(owner='claude-code@h/y'))
+                    passing(gh)
+                    got['running holder'] = rows_of(gh)
+            expect('unstarted not listed', got, dict.fromkeys(got, []))
+
+            held_lane = functools.partial(idle_lane_of, labels=['held-by-lane'])
+            held_row = row_of('it has the label `held-by-lane`')
+
+            def quiet(minute, arrange=lambda: None):
+                return listed_of(arrange=arrange, labels=['held-by-lane'],
+                                 comments=[said('here', 10, minute)])
+
+            expect('unstarted quiet, on the list or running',
+                   [quiet(0), quiet(1), quiet(0, listed(sonnet_pr))],
+                   [[row_of('it has the label `held-by-lane`', at='10:00')], [], []])
+
+            def ledger_verbs(gh):
+                """The calls about the ledger issue since the last look."""
+                verbs = [args[2] if args[1] == '-X' else 'read' for args in gh.ledger_calls]
+                gh.ledger_calls.clear()
+                return verbs
+
+            noted = 'unstarted 1 on nifeos/agent_workflow#9'
+            with lanes(seniors=False):
+                idle_senior()
+                gh = Board(held_lane())
+                got = []
+
+                def step(minutes):
+                    r = passing(gh, at=later(minutes))
+                    got.append((ledger_verbs(gh), unstarted_parts(r)))
+
+                step(0)
+                first = comments_on_ledger(gh)[0]['body']
+                got.append(memory()['unstarted'])
+                step(59)
+                comments_on_ledger(gh)[0]['body'] = first.replace('\n', '\r\n') + '\r\n'
+                step(60)
+                gh.put(idle_lane_of(labels=['held-for-red-trunk']))
+                step(121)
+                changed = rows_of(gh)
+                gh.put(idle_lane_of(draft=False))
+                step(182)
+                expect('unstarted comment', got, [
+                    (['read', 'POST'], [noted]), {'at': stamp(now)}, ([], []),
+                    (['read'], [noted]), (['read', 'PATCH'], [noted]),
+                    (['read', 'PATCH'], ['unstarted 0 on nifeos/agent_workflow#9'])])
+                expect('unstarted comment text',
+                       (first, changed, comments_on_ledger(gh)[0]['body'].split('\n\n')[-1]),
+                       (f"## Lanes that no pass moves\n\nOpen draft pull requests that nothing "
+                        "on the fleet's host works on and that no pass starts, oldest\nfirst. A "
+                        'pass rewrites this list at most once an hour, when it changes. It is a '
+                        'report, not work\nto claim: move a lane, or answer what holds it, and it '
+                        'leaves the list.\n\n| pull request | last moved (UTC) | why no pass '
+                        f'starts it |\n|---|---|---|\n{held_row}',
+                        [row_of('it has the label `held-for-red-trunk`')], 'None now.'))
+
+            def ledger_pass(node, **ledger):
+                """The calls, words and comments of a pass over `node` and that ledger."""
+                with lanes(seniors=False):
+                    idle_senior()
+                    gh = Board(node)
+                    for name, value in ledger.items():
+                        setattr(gh.world, name, value)
+                    r = passing(gh)
+                    return (ledger_verbs(gh), unstarted_parts(r),
+                            len(comments_on_ledger(gh)) if gh.world.ledger else 0)
+
+            issue = {'number': 9, 'comments': {'nodes': []}}
+            other = {'number': 9, 'comments': {'nodes': [
+                {'databaseId': 1, 'body': '## Lanes that no pass moves\n', 'viewerDidAuthor': False}
+            ]}}
+            expect('unstarted ledger', [
+                ledger_pass(idle_lane_of(draft=False)),
+                ledger_pass(held_lane(), ledger=[issue, issue]),
+                ledger_pass(held_lane(), ledger=[other]),
+            ], [
+                (['read'], [], 0),
+                (['read'], ['unstarted-failed 1 (2 open issues with the label repo-ledger)'], 0),
+                (['read', 'POST'], [noted], 2),
+            ])
+
+            got = []
+            for failing_call, message in (('read', 'gh: no ledger'), ('write', 'gh: no write')):
+                with lanes(seniors=False):
+                    idle_senior()
+                    gh = Board(idle_lane_of(), held_lane(number=4))
+                    gh.world.ledger_fails = failing_call
+                    r = passing(gh)
+                    tried = len(ledger_verbs(gh))
+                    got.append((tried, unstarted_parts(r), len(idle_starts_in(r))))
+                    r = passing(gh, at=later(30))
+                    got.append((ledger_verbs(gh), unstarted_parts(r)))
+            expect('unstarted failed', got, [
+                (1, ['unstarted-failed 1 (gh: no ledger)'], 1), ([], []),
+                (2, ['unstarted-failed 1 (gh: no write)'], 1), ([], [])])
+
+            def marked(number, **fields):
+                node = idle_lane_of(number=number, **fields)
+                node['title'] = hostile
+                return node
+
+            hostile = '| @someone <b>'
+            with lanes(seniors=False, claude_seniors=0):
+                idle_senior()
+                idle_senior('q', pull_request='nifeos/r#4')
+                idle_senior('o', pull_request='nifeos/r#5')
+                wait = early(f'WAITING {hostile}')
+                gh = Board(marked(3, comments=wait), marked(4, branch=hostile),
+                           marked(5, comments=wait, stated='Security: yes'))
+                passing(gh)
+                body = comments_on_ledger(gh)[0]['body']
+                expect('unstarted quotes nothing',
+                       ([word for word in ('@someone', '<b>') if word in body], rows_of(gh)),
+                       ([], [row_of('its `WAITING` line names more than items that can end',
+                                    at='09:30'),
+                             row_of('its `WAITING` line still stands', number=5, at='09:30')]))
+
+            with lanes(seniors=False):
+                idle_senior()
+                gh = Board(held_lane())
+                remember(unstarted={'at': ago(minutes=1)})
+                before = read('pass.json')
+                r = passing(gh, dry=True)
+                expect('unstarted dry run',
+                       ([line for line in r.lines if line.startswith('unstarted ')],
+                        gh.ledger_calls, read('pass.json') == before),
+                       ([f'unstarted {sonnet_pr} 4h it has the label `held-by-lane`'], [], True))
+
+            got = []
+            for bad in ([], {'at': 'x'}):
+                with lanes(seniors=False):
+                    idle_senior()
+                    remember(unstarted=bad)
+                    r = passing(Board(held_lane()))
+                    got.append((r.code, r.commands.calls))
+            expect('unstarted pass.json malformed', got, [(1, [])] * 2)
 
             # -- the Opus seniors --
 

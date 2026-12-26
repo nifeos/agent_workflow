@@ -143,7 +143,8 @@ provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#544. `SUBAGENT_MIN
 and `none-due`: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544. `WAIT_ITEMS`,
 `WAIT_WORDS`, `named_items`, `body_items`, `wait_end` and the word `idle-wait-unread`: provisional,
 minted 2026-12-26 (UTC) in nifeos/agent_workflow#544. `ended_subagents`: provisional, minted
-2026-12-26 (UTC) in nifeos/agent_workflow#544.
+2026-12-26 (UTC) in nifeos/agent_workflow#544. `newest_run`, `last_touch` and the reasons that
+`idle_lane` returns: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544.
 """
 
 import datetime
@@ -183,15 +184,20 @@ def names(state, key, owner):
     return owner not in (None, 'none') and state.get('owner') == owner
 
 
-def last_senior(states, junior, key, owner):
-    """The state of the last senior of `key`, or None (line 3)."""
+def newest_run(states, junior, key, owner):
+    """The newest by `started` of the states of a lane role or a junior that name `key`, or
+    None."""
     named = [state for state in states
              if state.get('agent') in (*junior.LANE_ROLES, junior.AGENT)
              and names(state, key, owner)]
-    if not named:
-        return None
-    newest = max(named, key=lambda state: str(state.get('started') or ''))
-    if (newest.get('agent') not in junior.LANE_ROLES or newest.get('status') != 'ended'
+    return max(named, key=lambda state: str(state.get('started') or ''), default=None)
+
+
+def last_senior(states, junior, key, owner):
+    """The state of the last senior of `key`, or None (line 3)."""
+    newest = newest_run(states, junior, key, owner)
+    if (newest is None or newest.get('agent') not in junior.LANE_ROLES
+            or newest.get('status') != 'ended'
             or junior.load_provider_hold().parse_time(newest.get('ended')) is None):
         return None
     return newest
@@ -301,11 +307,22 @@ def wait_end(round_, items, answers):
     return newest
 
 
+def last_touch(node):
+    """The newest of the body's last edit, else the creation, and the comments and reviews of
+    `node`, as the string that GitHub gives."""
+    touched = [node.get('lastEditedAt') or node['createdAt']]
+    for field, time in (('comments', 'createdAt'), ('reviews', 'submittedAt')):
+        touched += [one.get(time) for one in node[field]['nodes']]
+    return max(at for at in touched if at is not None)
+
+
 def idle_lane(node, passing, sonnets, step, age_of, state):
-    """`(last senior, worktree, items)` when lines 1 to 9 hold for `node`, else None, save that
-    with items nothing here asks whether they are over, or how long ago the senior or they ended.
-    `step` is a `Step` of `script/orchestrator_sonnets.py` that holds the session states and the
-    ledger, `age_of` is what `end_ages` gives and `state` is the orchestrator's state."""
+    """`(last senior, worktree, items)` when lines 1 to 9 hold for `node`, save that with items
+    nothing here asks whether they are over, or how long ago the senior or they ended. Else the
+    reason that a person reads why no senior is started (`script/orchestrator_unstarted.py`), or
+    None for a lane that is not to be listed. `step` is a `Step` of
+    `script/orchestrator_sonnets.py` that holds the session states and the ledger, `age_of` is
+    what `end_ages` gives and `state` is the orchestrator's state."""
     junior, fallback, stale = step.junior, step.fallback, step.stale
     now = step.round.clock()
     wait = datetime.timedelta(minutes=passing.RETURN_MINUTES)
@@ -316,59 +333,83 @@ def idle_lane(node, passing, sonnets, step, age_of, state):
     pull_request = sonnets.pull_request_of(node)
     key = pull_request.lower()
     labels = [label['name'] for label in node['labels']['nodes']]
-    if (any(label in HELD_LABELS for label in labels)
-            or ('blocked' in labels and repository == OWN_REPOSITORY)
-            or sonnets.opus_lane(node, fallback, step.classes)):
-        return None
+    held_labels = [label for label in HELD_LABELS if label in labels]
+    if repository == OWN_REPOSITORY and 'blocked' in labels:
+        held_labels.append('blocked')
+    if held_labels or sonnets.opus_lane(node, fallback, step.classes):
+        # a person's list already has the first two
+        if not held_labels or held_labels[0] in ('needs-architect', 'needs-bench'):
+            return None
+        return f'it has the label `{held_labels[0]}`'
     owner = stale.parse_owner(body)
     if owner is None:
-        return None
+        return 'its body has no owner line'
     last = last_senior(step.states, junior, key, owner)
     if last is None:
-        return None
+        newest = newest_run(step.states, junior, key, owner)
+        if newest is None:
+            return 'no run of it is known on this host'
+        if newest.get('status') == 'ended' and newest.get('agent') == junior.AGENT:
+            return 'its junior ended and no senior followed'
+        session = newest.get('session')
+        if isinstance(session, str) and junior.launcher_running(session):
+            return None
+        return 'its last run is gone and left no end'
     session, model = last.get('session'), last.get('model')
-    if (not isinstance(session, str) or not re.fullmatch(junior.ANY_SESSION_FORM, session)
-            or (isinstance(model, str) and model.startswith('claude-code/'))
-            or junior.with_stop_mark(last).get('stopped_by')
-            or step.ids.by_handle(step.records, session) is None):
-        return None
+    unknown = 'the ledger has no entry for its last senior'
+    if not isinstance(session, str) or not re.fullmatch(junior.ANY_SESSION_FORM, session):
+        return unknown
+    if isinstance(model, str) and model.startswith('claude-code/'):
+        return 'its last senior ran on Claude'
+    if junior.with_stop_mark(last).get('stopped_by'):
+        return 'its last senior was stopped'
+    if step.ids.by_handle(step.records, session) is None:
+        return unknown
     if owner != 'none':
         holders = [one for one in step.states
                    if one.get('owner') == owner and names(one, key, owner)]
-        if not holders or any(one.get('status') != 'ended' for one in holders):
+        if not holders:
+            return 'its owner line names a run that this host does not know'
+        if any(one.get('status') != 'ended' for one in holders):
             return None
     ended = passing.parse_time(last['ended'])
     if age_of(ended) < wait:
         return None
     held = body_items(body, repository, key, stale)
-    if held is None or not stale.wait_author_trusted(node['author']):
+    if held is None:
+        return 'a line of its body holds it'
+    if not stale.wait_author_trusted(node['author']):
         return None
-    touched = [node.get('lastEditedAt') or node['createdAt']]
-    for field, time in (('comments', 'createdAt'), ('reviews', 'submittedAt')):
-        touched += [one.get(time) for one in node[field]['nodes']]
-    if any(now - passing.parse_time(at) < wait for at in touched if at is not None):
+    if now - passing.parse_time(last_touch(node)) < wait:
         return None
-    if (stale.edited_comment(node)
-            or fallback.newest_stop(node, stale.wait_author_trusted) is not None
-            or fallback.open_ask(node, stale.wait_author_trusted)):
-        return None
+    if stale.edited_comment(node):
+        return 'another account edited a comment'
+    if fallback.newest_stop(node, stale.wait_author_trusted) is not None:
+        return 'it waits for a Claude Sonnet senior'
+    if fallback.open_ask(node, stale.wait_author_trusted):
+        return 'an `Ask:` has no ruling'
     started = str(last.get('started') or '')
     newer = [event for event in stale.timed_events(node) if (event[0] or '') > started]
-    line = stale.waiting_state(newer, '')[0]
+    line, answered = stale.waiting_state(newer, '')
     waited = () if line is None else named_items(line, repository, key, stale)
     if waited is None:
-        return None
+        if answered:
+            return 'its review landed and no senior followed'
+        if REVIEW_WAIT.match(line):
+            return 'it waits for a review'
+        return 'its `WAITING` line names more than items that can end'
     items = tuple(sorted({*held, *waited}))
+    if len(items) > WAIT_ITEMS:
+        return 'it waits for too many items'
     # with items, the upper bound of line 9 waits for the time at which they ended
-    if (len(items) > WAIT_ITEMS
-            or (not items and age_of(ended) > datetime.timedelta(hours=passing.RETURN_HOURS))):
-        return None
+    if not items and age_of(ended) > datetime.timedelta(hours=passing.RETURN_HOURS):
+        return f'its last senior ended over {passing.RETURN_HOURS} hours ago'
     worktree = step.branch_worktree(repository, node['headRefName'])
     if worktree is None and last.get('pull_request'):
         found = last.get('worktree')
         worktree = found if isinstance(found, str) and os.path.isdir(found) else None
     if worktree is None:
-        return None
+        return 'this host has no worktree of its branch'
     moving = {'session': session, 'pull_request': pull_request, 'worktree': worktree}
     if passing.lane_runs(junior, step.round.module, state, moving, step.states, step.ids,
                          step.records):
@@ -523,10 +564,11 @@ def prune(round_, passing):
         round_.memory['idle'] = kept
 
 
-def idle(round_, passing, sonnets, free, limit, allowed):
+def idle(round_, passing, sonnets, report, free, limit, allowed):
     """Ask for each review that is due, and start a senior for each idle lane that is due:
     `(free, allowed, stop)`, where `stop` ends the pass's new starts. `sonnets` is
-    `script/orchestrator_sonnets.py`."""
+    `script/orchestrator_sonnets.py` and `report` is `unstarted` of
+    `script/orchestrator_unstarted.py` with this module bound to its `idle`."""
     prune(round_, passing)
     if any(note.startswith('github-failed') for note in round_.notes):
         return free, allowed, False
@@ -578,7 +620,7 @@ def idle(round_, passing, sonnets, free, limit, allowed):
             if review is not None:
                 reviews.append((node, *review))
             lane = None if fresh else idle_lane(node, passing, sonnets, step, age_of, state)
-            if lane is not None:
+            if isinstance(lane, tuple):
                 found.append((node, *lane))
         return (sorted(found, key=lambda one: (one[1]['ended'], one[1]['session'])),
                 sorted(reviews, key=lambda one: one[2]))
@@ -604,6 +646,7 @@ def idle(round_, passing, sonnets, free, limit, allowed):
     # the list too: another caller may have queued one, and a dry run puts none on it
     queued.update(str(entry.get('pull_request')).lower()
                   for entry in round_.module.reviews(round_.module.snapshot()))
+    report(round_, passing, sonnets, step=step, nodes=nodes, age_of=age_of, listed=queued)
     day_ago = round_.clock() - datetime.timedelta(hours=24)
     # whether the pass's line already shows what came of the idle lanes: a start or a note
     said = False
