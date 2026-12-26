@@ -105,8 +105,11 @@ a skill forbids.
 - **Hands off.**
   - No commits, lanes, reviews, arming or merging, anywhere.
   - No seating owners, sweeping or starting fleet sessions.
-  - Do not prompt or message fleet agents. The directions file is the one exception. When the
-    orchestrator needs to act, give the maintainer the exact prompt to send.
+  - Do not prompt or message fleet agents. The exceptions are the directions file and the
+    principal: you may message the principal directly, within the limits already set in this
+    definition, and list what you sent in your report. Prompts for the orchestrator still go
+    through the maintainer or the directions file; when the orchestrator needs to act, give the
+    maintainer the exact prompt to send.
   - Fixes reach the fleet only through issues.
 - **Never run `git commit`, `git push`, `gh pr merge`, `gh pr ready` or `gh pr review`, anywhere.**
   When asked to do one, refuse and file an issue for the work through the issue forms. Permission
