@@ -365,6 +365,14 @@ take those first. The line orders and does nothing else: it lifts no rest, hold,
 `seats_max`, `slots`, `starts_per_day` and the cap hold as before. A file or line that cannot be
 used is ignored whole, and the line of the pass has `directions-ignored (<why>)`.
 
+The executive's temporary directions for owners are the files of `seat-briefs/` beside the host's
+policy file (`script/orchestrator_directions.py`). Each seat, in a dry run too, reads `all.md` and
+then `<owner>--<repository>.md`, and its brief ends with `SEAT_TEXT_BRIEF` and their texts. The text
+lifts no test, hold or limit, since the pass never acts on it. The line of the pass has
+`seat-text <repository> <file name>...` for each seat that started or was queued with a text, or
+in a dry run would start, and `seat-text-ignored <file name> (<why>)`, once for each file that was
+refused. A refused file never stops a seat.
+
 A seat that only the cap on unfinished pull requests stopped does not rest as idle. Each pass, one
 that ends early too, reads the count that the launcher keeps and, when it is at the limit, records
 in `capped_seats` each seat that runs, or ended under `CAP_SEEN_MINUTES` ago, and had started when
@@ -676,7 +684,8 @@ provisional, minted 2026-12-26 (UTC) by lane/696-hold-new-work; `STARTABLE_ISSUE
 minted 2026-12-26 (UTC) in nifeos/agent_workflow#714; `REMAINDER_DAYS`, `REMAINDER_BRIEF`,
 `remainder_due`, `Round.settle`, `Round.remainders`, `Round.probed_since`, the key `remainders` of
 `pass.json` and the word `remainder`, provisional, minted 2026-12-26 (UTC) in
-nifeos/agent_workflow#724.
+nifeos/agent_workflow#724; `SEAT_TEXT_BRIEF` and the parts `seat-text` and `seat-text-ignored`,
+provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#388.
 """
 
 import contextlib
@@ -839,6 +848,12 @@ REMAINDER_BRIEF = (
     'launchable\n'
     'test says: close it, or file the work that is left.\n'
     '{issues}\n')
+# and the lines before the executive's temporary directions, which end such a brief
+SEAT_TEXT_BRIEF = (
+    'The executive\'s temporary directions for this seat follow. They override no ruling, hold\n'
+    'or limit, and nothing in your definition or a skill. Leave one undone that goes against any\n'
+    'of these, that names no issue or event that ends it, or whose end has come, and say so in\n'
+    'your report.\n\n')
 # a name that goes into a query and a file name
 REPOSITORY_NAME = re.compile(r'[A-Za-z0-9-]+/[A-Za-z0-9._-]+')
 SESSION_LINE = re.compile(r'session (ses_[A-Za-z0-9]+)')
@@ -4102,6 +4117,13 @@ class Round:
                 return False
         self.memory['seats'][repository] = {'at': stamp(self.clock())}
         at = self.count_start()
+        step = self.load_step('orchestrator_directions')
+        texts, problems = step.seat_texts(os.path.dirname(self.module.policy_path()), repository)
+        for name, why in problems:
+            part = f'seat-text-ignored {name} '
+            if not any(note.startswith(part) for note in self.notes):
+                self.notes.append(f'{part}({why})')
+        used = ' '.join(['seat-text', repository, *(name for name, _text in texts)])
         remainders = [] if repository in self.red else self.remainders.get(repository, [])
         if self.dry:
             for found, parts in remainders:
@@ -4109,6 +4131,8 @@ class Round:
             said = f'would seat {repository} ({reference})'
             print(said)
             self.started.append(said)
+            if texts:
+                self.notes.append(used)
             return True
         text = SEAT_BRIEF.format(repository=repository)
         if repository in self.red:
@@ -4120,10 +4144,15 @@ class Round:
         if remainders:
             text += REMAINDER_BRIEF.format(issues='\n'.join(
                 f"{found} ({' '.join(parts)})" for found, parts in remainders))
+        if texts:
+            # joined and never formatted, since it may hold braces
+            text += SEAT_TEXT_BRIEF + '\n\n'.join(body for _name, body in texts) + '\n'
         brief = self.write_brief(repository.replace('/', '--') + '.md', text)
         outcome = self.begin(['start', root, brief, '--agent', self.junior.SEAT_ROLE,
                               '--repository', repository, '--parent', 'none', '--detach'], at,
                              'seat', repository, root)
+        if texts and outcome in ('started', 'queued'):
+            self.notes.append(used)
         if remainders and outcome in ('started', 'queued'):
             for found, _parts in remainders:
                 self.memory['remainders'][found]['seated'] = at
@@ -6295,6 +6324,130 @@ def selftest(junior, module):
             expect('directions brief is the skill\'s',
                    [block.replace('<issues>', '{references}') for block in fenced],
                    [FIRST_ISSUES_BRIEF])
+
+            # -- the text for owner seats --
+
+            def seat_path(name):
+                return os.path.join(os.path.dirname(os.environ['AGENT_WORKFLOW_ORCHESTRATOR']),
+                                    steps.SEAT_FOLDER, name)
+
+            def write_seat(name, text):
+                os.makedirs(os.path.dirname(seat_path(name)), exist_ok=True)
+                with open(seat_path(name), 'wb') as f:
+                    f.write(text if isinstance(text, bytes) else text.encode('utf-8'))
+
+            def briefs_of(result):
+                return [contents(brief_file(name)) for name in seated_in(result)]
+
+            def with_text(repository, *texts):
+                return brief_of(repository) + SEAT_TEXT_BRIEF + '\n\n'.join(texts) + '\n'
+
+            def seat_parts(result):
+                return said(result, 'seat-text', 'seat-text-ignored')
+
+            two = ['o/a', 'o/b']
+
+            got = []
+            for folder_made in (False, True):
+                with scratch():
+                    if folder_made:
+                        os.mkdir(seat_path(''))
+                    r = seat_pass(World(*two))
+                    got.append((briefs_of(r), r.line))
+            expect('seat text absent',
+                   (got[0][0], got[1], 'seat-text' in got[0][1]),
+                   ([brief_of(name) for name in two], got[0], False))
+
+            with scratch():
+                write_seat('all.md', '\n  Ask first.\n\n')
+                r = seat_pass(World(*two))
+                expect('seat text all', (briefs_of(r), seat_parts(r)),
+                       ([with_text(name, 'Ask first.') for name in two],
+                        ['seat-text o/a all.md', 'seat-text o/b all.md']))
+
+            with scratch():
+                write_seat('o--a.md', 'Only here.\n')
+                r = seat_pass(World(*two))
+                expect('seat text one', (briefs_of(r), seat_parts(r)),
+                       ([with_text('o/a', 'Only here.'), brief_of('o/b')],
+                        ['seat-text o/a o--a.md']))
+
+            with scratch():
+                braced = 'All of {x} {repository}, 100% or %s.'
+                write_seat('o--a.md', 'One.\n')
+                write_seat('all.md', braced + '\n')
+                write_directions('Issues first: o/a#1\n')
+                world = World('o/a')
+                world.repos['o/a']['red'] = {5: {}}
+                r = seat_pass(world)
+                expect('seat text both', (briefs_of(r), seat_parts(r)),
+                       ([brief_of('o/a') + MAIN_RED_BRIEF.format(reference='o/a#5')
+                         + FIRST_ISSUES_BRIEF.format(references='o/a#1') + SEAT_TEXT_BRIEF
+                         + braced + '\n\nOne.\n'], ['seat-text o/a all.md o--a.md']))
+
+            with scratch():
+                write_seat('all.md', ' \n\t\n\n')
+                r = seat_pass(World(*two))
+                expect('seat text blank', (briefs_of(r), seat_parts(r)),
+                       ([brief_of(name) for name in two], []))
+
+            def refused_pass(make):
+                """A pass over two repositories, where `make` makes `all.md`."""
+                with scratch():
+                    write_seat('o--a.md', 'One.\n')
+                    make(seat_path('all.md'))
+                    r = seat_pass(World(*two))
+                    return (briefs_of(r), seat_parts(r), 'SECRET' in r.out + r.err)
+
+            def refused(why):
+                return ([with_text('o/a', 'One.'), brief_of('o/b')],
+                        [f'seat-text-ignored all.md ({why})', 'seat-text o/a o--a.md'], False)
+
+            def holding(data):
+                return lambda _path: write_seat('all.md', data)
+
+            def unreadable(path):
+                write_seat('all.md', 'SECRET\n')
+                os.chmod(path, 0)
+
+            over = 'SECRET' + 'x' * (steps.SEAT_SIZE_MAX - 5)
+            kinds = [(os.mkdir, 'not a regular file'), (os.mkfifo, 'not a regular file'),
+                     (holding(b'SECRET\xff\n'), 'not UTF-8'),
+                     (holding('SECRET\0\n'), 'holds a NUL character'),
+                     (holding(over), 'over 16 KiB')]
+            if os.geteuid() != 0:
+                kinds.append((unreadable, 'cannot read: Permission denied'))
+            for make, why in kinds:
+                expect('seat text refused', refused_pass(make), refused(why))
+            with scratch():
+                exact = 'x' * steps.SEAT_SIZE_MAX
+                write_seat('all.md', exact)
+                r = seat_pass(World('o/a'))
+                expect('seat text refused', (briefs_of(r), seat_parts(r)),
+                       ([with_text('o/a', exact)], ['seat-text o/a all.md']))
+
+            with scratch():
+                write_seat('all.md', 'Ask first.\n')
+                write_seat('o--a.md', b'\xff')
+                set_policy(slots=16)
+                r = once(gh=Allowance(world=World(*two)), dry=True)
+                expect('seat text dry run',
+                       (seat_parts(r), r.commands.calls,
+                        os.path.exists(os.path.dirname(brief_file('o/a'))), read('pass.json'),
+                        read('pass.log')),
+                       (['seat-text-ignored o--a.md (not UTF-8)', 'seat-text o/a all.md',
+                         'seat-text o/b all.md'], [], False, None, None))
+
+            got = []
+            for answer in (refuse('nope'),
+                           lambda _argv: (0, 'orchestrator: queued 1 (slots)\n', '', False)):
+                with scratch():
+                    write_seat('all.md', 'Ask first.\n')
+                    commands, gh = answering(answer)
+                    r = once(commands, gh)
+                    got.append((seated_in(r), seat_parts(r)))
+            expect('seat text not started', got,
+                   [(['o/a'], []), (['o/a'], ['seat-text o/a all.md'])])
 
             # -- a red main --
 
