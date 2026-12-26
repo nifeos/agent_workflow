@@ -1319,6 +1319,9 @@ repository rests 30 minutes after a pass tried to seat it or its seat ended, and
 seat that failed or started no lane, because the seating tests do not see the whole launchable test.
 An open issue with the label `main-red` by a trusted author, which says that main is red there, lifts
 both rests and puts its repository first, for up to two seats that end.
+A ready issue that only merged lane pull requests hold, each saying `Part of` it, gives its
+repository a seat to close it or file the work that is left, and again only after something newer
+or 7 days.
 A seat that exited 0, started no lane and ran while the cap on unfinished pull requests was full is
 the exception: its repository rests 10 minutes after the attempt, and after that only while the
 count is at the limit. The cap does this once for a repository: while a second such seat is still
