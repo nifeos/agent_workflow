@@ -51,7 +51,7 @@ bad policy file stops both. Every other `vercel` model is held to `token-pass`, 
 `flash_host` says, by the pin on the provider (`providers.vercel.body`).
 
 The host's route file, which `OPENCODE_CONFIG` names, may set routes and nothing else: the provider
-`gateway` and a model for `junior-engineer` and `repo-owner`, in the closed form that
+`gateway` and a model for each role of `ROLES`, in the closed form that
 `check_route_file` holds. `start`, `continue`, `drain`, `junior-start`, `probe` and `status` refuse
 any other file, and a run reads a copy of what was checked. A host moves a role to its own route
 with that file and the one `REPO_OWNER_CONFIG` names (README, "A gateway of the host"); the note of a
@@ -1035,7 +1035,6 @@ FOLLOWS = ('start', 'continue', 'drain', 'junior-start', 'probe')
 # start (`routes` reports one instead), and the form it must have, closed at every level. Names:
 # provisional, minted 2026-12-24 (UTC).
 ROUTE_FILE_COMMANDS = FOLLOWS + ('status',)
-ROUTE_FILE_ROLES = ('junior-engineer', 'repo-owner')
 ROUTE_FILE_PROVIDER = 'gateway'
 ROUTE_FILE_PACKAGE = '@opencode/ai/providers/openai-compatible'
 ROUTE_FILE_URL = (r'https?://([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?'
@@ -2130,7 +2129,7 @@ def check_route_file(env=None):
             models = route_provider(provider, at)
     if 'agents' in top:
         routes = [f'{ROUTE_FILE_PROVIDER}/{model}' for model in models]
-        for _, role, at in route_object(*top['agents'], ROUTE_FILE_ROLES):
+        for _, role, at in route_object(*top['agents'], ROLES):
             for _, model, spot in route_object(role, at, ('model',), ('model',)):
                 if model not in routes:
                     raise route_failure(f'{spot} is not gateway/<a model of this file>')
@@ -7243,7 +7242,8 @@ def selftest_host_routes(expect, tmp):
                 row, state),
                (0, ['run', '--standalone', '--agent', role, '--format', 'json', '--session',
                     session, '--title', 't', '--model', want],
-                '\n'.join([ids.brief_line(agent, None), *notes]), True if files else 'unset',
+                '\n'.join([ids.brief_line(agent or 'none', None), *notes]),
+                True if files else 'unset',
                 want, want if detached else None))
 
     note = 'Launcher note (script/opencode_junior): '
@@ -7276,6 +7276,17 @@ def selftest_host_routes(expect, tmp):
         start(f'a moved role {flags}', AGENT, moved, replaces=True, flags=flags, files=both)
     start('a role that did not move', 'technical-writer', FLASH, files=both)
     start('a moved role, --model', AGENT, FLASH, flags=('--model',), files=both)
+
+    lines = ''.join(f'{role} = "{moved}"\n' for role in ROLES)
+    write(route + '.step3',
+          json.dumps(dict(document, agents={role: {'model': moved} for role in ROLES})))
+    write(settings + '.step3', step1.replace(f'junior-engineer = "{moved}"\n', lines))
+    use(route, 3)
+    use(settings, 3)
+    for role in [role for role in ROLES if ROLES[role]['mode'] in ('primary', 'all')]:
+        start('every role moved', role, moved, replaces=True, flags=('--detach',), files=both)
+    use(route, 1)
+    use(settings, 1)
 
     session = mint_session()
     ids.mint(env['AGENT_WORKFLOW_LEDGER'], None, 'opencode', handle=session, model=FLASH,
@@ -9215,6 +9226,13 @@ def selftest_routes_command(expect):
         expect('routes command: the step 1 files', routes('step 1', files), first)
         expect('routes command: the step 2 files',
                routes('step 2', {name: path + '.step2' for name, path in files.items()}), second)
+        every = dict(both, agents={role: {'model': moved} for role in ROLES})
+        every_toml = toml.replace(f'{AGENT} = "{moved}"\n',
+                                  ''.join(f'{role} = "{moved}"\n' for role in ROLES))
+        put(doc=every, text=every_toml)
+        expect('routes command: every role', routes('every role', files),
+               (0, output(tuple(ROLES), 'set'), ''))
+        put()
         for step, command, want in ((1, commands[0], first), (2, commands[1], second)):
             label = f'the README\'s command of step {step}'
             expect(f'routes command: {label}', run(label, ['sh', '-c', command], ROOT, {}), want)
@@ -9246,6 +9264,10 @@ def selftest_routes_command(expect):
         def undefined(role, model):
             return f'{role}: no opencode file defines the model {model}'
 
+        put(doc=dict(every, agents={role: entry for role, entry in every['agents'].items()
+                                    if role != 'shepherd'}), text=every_toml)
+        problems('every role, one line left out of the route file',
+                 [differs('shepherd', moved, 'no model')])
         put(text=re.sub(r'(?m)^snapshot = .*\n', '', toml))
         problems('1, a trailer with no snapshot',
                  [f"the model '{moved}' names no snapshot, so its trailer cannot say which build "
@@ -9351,7 +9373,8 @@ def selftest_route_file(expect):
                     'models': {'m': {'name': 'M', 'limit': {'context': 100, 'output': 10},
                                      'capabilities': {'tools': True, 'input': ['text'],
                                                       'output': ['text']}}}}},
-                        'agents': {name: {'model': 'gateway/m'} for name in ROUTE_FILE_ROLES}}
+                        'agents': {name: {'model': 'gateway/m'}
+                                   for name in (AGENT, 'repo-owner')}}
 
             def put(path, value):
                 """A change of `good()`: the value at `path`, or no key there for `drop`."""
@@ -9391,14 +9414,17 @@ def selftest_route_file(expect):
                         any(one in message for one in secrets_of)), (words, False))
 
             expect('route file the form is as specified',
-                   (ROUTE_FILE_ROLES, ROUTE_FILE_PROVIDER, ROUTE_FILE_PACKAGE,
-                    ROUTE_FILE_REASONING, ROUTE_FILE_MAX_TOKENS, ROUTE_FILE_MEDIA,
+                   (ROUTE_FILE_PROVIDER, ROUTE_FILE_PACKAGE, ROUTE_FILE_REASONING, ROUTE_FILE_MAX_TOKENS, ROUTE_FILE_MEDIA,
                     ROUTE_FILE_LIMIT),
-                   (('junior-engineer', 'repo-owner'), 'gateway',
+                   ('gateway',
                     '@opencode/ai/providers/openai-compatible',
                     ('reasoning', 'reasoning_content', 'reasoning_text'),
                     ('max_tokens', 'max_completion_tokens'),
                     ('text', 'image', 'audio', 'video', 'pdf'), 9007199254740991))
+            expect('route file the roles are those that a run may have', tuple(ROLES),
+                   ('junior-engineer', 'research-gatherer', 'senior-engineer', 'lane', 'shepherd',
+                    'technical-writer', 'pull-request-reviewer', 'organization-steward',
+                    'repo-owner'))
 
             refused = []
 
@@ -9415,9 +9441,13 @@ def selftest_route_file(expect):
                 refuse(f'{word} in a role', (*role, word), 1, f'junior-engineer.{word} is not all')
             for word in sorted(set(tracked) - {'providers'}):
                 refuse(f'{word} at the top', (word,), {}, f': {word} is not allowed')
-            for word in sorted(set(ROLES) - set(ROUTE_FILE_ROLES) | {'orchestrator'}):
+            for word in ('orchestrator', 'no-such-role'):
                 refuse(f'the role {word}', ('agents', word), {'model': 'gateway/m'},
                        f'agents.{word} is not allowed')
+            for name in ROLES:
+                for word in ('permissions', 'mode'):
+                    refuse(f'{word} for {name}', ('agents', name), {word: 1},
+                           f'agents.{name}.{word} is not allowed')
             for word in tracked['providers']:
                 refuse(f'{word} beside gateway', ('providers', word), {}, f'providers.{word} is no')
                 refuse(f'{word} for gateway', ('providers',), {word: good()['providers'][
@@ -9465,7 +9495,7 @@ def selftest_route_file(expect):
                 refused.append((f'the model key {word}', lambda doc, word=word: (
                     put((*gateway, 'models'), {word: {}})(doc),
                     put(('agents',), {name: {'model': f'gateway/{word}'}
-                                      for name in ROUTE_FILE_ROLES})(doc)) and None,
+                                      for name in ROLES})(doc)) and None,
                     'is not a model key'))
             for text in ('1e6', '1e400'):
                 refused.append((f'a limit of {text}', raw((*model, 'limit', 'context'), text),
@@ -9505,6 +9535,8 @@ def selftest_route_file(expect):
                     ((*gateway, 'compatibility', 'maxTokensField'), ROUTE_FILE_MAX_TOKENS),
                     ((*model, 'capabilities', 'input'), [list(ROUTE_FILE_MEDIA)])):
                 accepted.extend((f'{at[-1]} {value}', put(at, value)) for value in values)
+            accepted.extend((f'the role {name} alone',
+                             put(('agents',), {name: {'model': 'gateway/m'}})) for name in ROLES)
             for label, change in accepted:
                 expect(f'route file accepts {label}', changed(change)[0], '')
 
