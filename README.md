@@ -503,10 +503,11 @@ with `--model` runs on the model it names.
   the gateway changes what it serves. A session that is running then goes on signing the old one, so
   let the sessions on the gateway end first. While the gateway may change it without notice, write
   `snapshot = "none"`: the trailer is then `DeepSeek V4.1 Flash`, which stays true.
-- A subagent of a moved role runs on the gateway too, and no launcher note reaches it: it signs the
-  trailer in its brief. So the brief of any subagent of a moved role names the gateway's trailer.
-  Every role of the launcher can be moved, and the launcher refuses a route file that names any
-  other, the orchestrator included.
+- A moved role that is launched as a subagent runs on the gateway too, and no launcher note reaches
+  it: it signs the trailer in its brief. So that brief names the gateway's trailer, whatever route
+  the session that launches it runs on. A subagent whose own role has not moved stays on the shipped
+  route, and its brief names that route's trailer. Every role of the launcher can be moved, and the
+  launcher refuses a route file that names any other, the orchestrator included.
 - opencode holds no price for the gateway's model, so a run there shows `cost unknown`, and its
   spending is read at the gateway. `script/orchestrator`'s total leaves it out. A session that ran
   on both providers shows only the Vercel part, as if it were the whole. For a lane with any run on

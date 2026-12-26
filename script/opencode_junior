@@ -9414,8 +9414,8 @@ def selftest_route_file(expect):
                         any(one in message for one in secrets_of)), (words, False))
 
             expect('route file the form is as specified',
-                   (ROUTE_FILE_PROVIDER, ROUTE_FILE_PACKAGE, ROUTE_FILE_REASONING, ROUTE_FILE_MAX_TOKENS, ROUTE_FILE_MEDIA,
-                    ROUTE_FILE_LIMIT),
+                   (ROUTE_FILE_PROVIDER, ROUTE_FILE_PACKAGE, ROUTE_FILE_REASONING,
+                    ROUTE_FILE_MAX_TOKENS, ROUTE_FILE_MEDIA, ROUTE_FILE_LIMIT),
                    ('gateway',
                     '@opencode/ai/providers/openai-compatible',
                     ('reasoning', 'reasoning_content', 'reasoning_text'),
