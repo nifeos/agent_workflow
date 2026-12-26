@@ -24,7 +24,9 @@ owner.
 `<ref> owner its blockers have landed: <ref> (<reason>)[, ...]` for each one whose hold looks over,
 and `<ref> untrusted intake` for each one the trust gate does not accept, of which it reads nothing
 more. It writes nothing on GitHub. The owner decides each row (`agents/repo-owner.md`, "Landed
-holds").
+holds"). A blocker that is an issue closed as completed by an account that is not trusted
+(`trust.closer_trusted`) counts as landed for this list, with the reason `closed by another account
+<time>`, so that the owner judges it. An edge that `deps.graph` prints still holds the issue.
 
 The blockers of an issue are those of its record, its native dependencies, the `Blocked-by:` and
 `Blocked on:` lines of its body, and the references of the trusted comments
@@ -63,7 +65,7 @@ first of these doubts that is true:
 3. `<ref> is not in the trusted organizations`, of a blocker;
 4. `<ref> is an issue, not a merged pull request`, of a blocker: a merge needs write access to the
    repository, but an author can close an issue of their own, so the owner reads who closed it and
-   whether its work is done;
+   whether its work is done, both for `completed` and for `closed by another account`;
 5. `a comment came after the hold`: a trusted comment other than the record was written or edited
    since the label, and is not a `Dependency cleared:` or a `Hold released:` comment with nothing
    after its list. A comment with the output of a reproduction is left out by
@@ -266,15 +268,18 @@ def record(comments, since):
     return found
 
 
-def landing(ref):
+def landing(ref, trusted):
     """`(reason, time, merged)` when the blocker has landed, or None while it still blocks.
-    `merged` is true when the blocker is a pull request."""
-    target = deps.target_state(ref)
+    `merged` is true when the blocker is a pull request. An issue closed as completed by another
+    account has landed for the list, so that the owner judges it."""
+    target = deps.target_state(ref, trusted)
     if target['kind'] != 'missing' and (
             target.get('state') not in ('open', 'closed')
             or not isinstance(target.get('merged_at'), (str, type(None)))):
         raise config.Failure(f'{ref}: the state of the blocker cannot be read')
     reason = deps.clear_reason(target)
+    if deps.closed_by_another(target):
+        reason = f"closed by another account {target.get('closed_at')}"
     if reason is None:
         return None
     at = target.get('merged_at') or target.get('closed_at')
@@ -331,7 +336,7 @@ def examine(repo, issue, labels, trusted, graph):
         return None
     landed_on = []
     for target in waited_on:
-        found = landing(target)
+        found = landing(target, trusted)
         if found is None:
             return None
         landed_on.append((target, *found))
@@ -555,12 +560,12 @@ def hold(repo, number, values, settings):
     ref = f'{repo}#{number}'
     wanted = waited_for(values, ref, settings['trust']['organizations'])
     held_already = check_holdable(repo, number, settings['labels'])
+    trusted = trust.load_trust(settings, run=gh)
     for value in wanted:
-        target = deps.target_state(value)
+        target = deps.target_state(value, trusted)
         if (target['kind'] == 'missing' or target.get('state') != 'open'
                 or target.get('merged_at')):
             raise config.Failure(f'{value}: not open, so there is nothing to wait for')
-    trusted = trust.load_trust(settings, run=gh)
     if held_already:
         landed_hold(repo, number, settings, trusted)
     else:
@@ -633,7 +638,7 @@ class FakeGitHub:
             'pull': pull, 'labels': None if labels is None else list(labels), 'body': body,
             'author': author,
             'native': list(native), 'unread': 0, 'state': 'open', 'state_reason': None,
-            'closed_at': None,
+            'closed_at': None, 'closed_by': None,
             'merged_at': None, 'comments': [], 'events': [], 'long': False,
             'edited': None}
         self.touch(ref)
@@ -652,10 +657,10 @@ class FakeGitHub:
              'actor': {'login': 'member', 'type': 'User'}, 'app': False})
         self.touch(ref)
 
-    def close(self, ref, at, merged=False, reason='completed'):
+    def close(self, ref, at, merged=False, reason='completed', by='member'):
         item = self.items[ref]
         item.update(state='closed', closed_at=at, state_reason=None if item['pull'] else reason,
-                    merged_at=at if merged else None)
+                    closed_by=by, merged_at=at if merged else None)
         self.touch(ref)
 
     def listed(self, repo, pull, label=None):
@@ -776,7 +781,8 @@ class FakeGitHub:
                     raise config.Failure('gh: Not Found (HTTP 404)')
                 pull = {'merged_at': item['merged_at']} if item['pull'] else None
                 return json.dumps({'state': item['state'], 'state_reason': item['state_reason'],
-                                   'closed_at': item['closed_at'], 'pull_request': pull})
+                                   'closed_at': item['closed_at'],
+                                   'closed_by': item['closed_by'], 'pull_request': pull})
         self.unknown.append(args)
         raise config.Failure(f'unexpected call {args}')
 
@@ -1104,6 +1110,29 @@ def selftest_cases(fake):
     code, out, err = waits('nifeos/h12', labels=None)
     cases.append(('hold 11: an issue read without labels',
                   (code, out, 'no label list' in err, list(fake.writes)), (1, '', True, [])))
+
+    for closer, reason in (('stranger', f'closed by another account {t2}'),
+                           ('member', f'completed {t2}')):
+        repo = f'nifeos/c-{closer}'
+        fake.add(f'{repo}#2')
+        waits(repo, f'{repo}#2')
+        fake.close(f'{repo}#2', t2, by=closer)
+        fake.writes.clear()
+        listed = run('landed', repo), run('release', repo), list(fake.writes)
+        fake.items[f'{repo}#1']['native'] = [f'{repo}#2']
+        native = run('landed', repo), run('release', repo)
+        fake.items[f'{repo}#1']['native'] = []
+        fake.comment(f'{repo}#1', t3, f'Dependency cleared: {repo}#2 (x)')
+        owner = f'{repo}#1 owner {repo}#2 is an issue, not a merged pull request\n'
+        given = (0, row(repo, 1, (f'{repo}#2', reason)), '')
+        cases += [
+            (f'closed by {closer}: listed, and released by no script', listed,
+             (given, (0, owner, ''), [])),
+            (f'closed by {closer}: a native edge', native,
+             (nothing, nothing) if closer == 'stranger' else (given, (0, owner, ''))),
+            (f'closed by {closer}: the edge gone and a Dependency cleared comment',
+             run('landed', repo), given),
+        ]
 
     fake.calls.clear()
     usage = [run('hold', 'nifeos/h1', *words)[0] for words in

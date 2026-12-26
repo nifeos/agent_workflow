@@ -185,6 +185,7 @@ def rest_item(name, found):
         'state': 'open' if found['state'] == 'OPEN' else 'closed',
         'state_reason': found.get('state_reason'),
         'closed_at': found.get('closed_at'),
+        'closed_by': None if found['state'] == 'OPEN' else {'login': 'calef', 'type': 'User'},
         'labels': [{'name': label} for label in found['labels']],
         'assignees': [{'login': login} for login in found['assignees']],
         'user': {'login': found['author'], 'type': 'User'},

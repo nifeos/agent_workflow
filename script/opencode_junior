@@ -10538,9 +10538,10 @@ label = [{'name': 'triaged'}]
 closed = {'state': 'closed', 'state_reason': None, 'closed_at': '2026-12-01T00:00:00Z',
           'pull_request': None}
 targets = {'11': dict(closed, pull_request={'merged_at': '2026-12-01T00:00:00Z'}),
-           '12': dict(closed, state_reason='completed'),
+           '12': dict(closed, state_reason='completed', closed_by='calef'),
            '13': dict(closed, state_reason='not_planned'),
-           '14': dict(closed, pull_request={'merged_at': None})}
+           '14': dict(closed, pull_request={'merged_at': None}),
+           '15': dict(closed, state_reason='completed', closed_by='stranger')}
 
 
 def answer(value):
@@ -11503,14 +11504,15 @@ def selftest_orchestrator(expect):
 
             value, calls = counted(
                 'count', {'o/a': {1: 'Blocked-by: o/x#11', 2: 'Blocked-by: o/x#12',
-                                  3: 'Blocked-by: o/x#13', 4: 'Blocked-by: o/x#14', 6: ''},
+                                  3: 'Blocked-by: o/x#13', 4: 'Blocked-by: o/x#14', 6: '',
+                                  7: 'Blocked-by: o/x#15'},
                           'o/b': {5: ''}}, False, 60)
             outside_query = 'query=' + load_repo_script('trust').PULL_REQUEST_QUERY
             expect('orchestrator launchable count',
                    (value, member_reads(calls),
                     sum(1 for args in calls if outside_query in args),
                     sum(1 for args in calls if args[1:] and args[1].startswith('repos/o/x/'))),
-                   (3, 2, 1, 4))
+                   (3, 2, 1, 5))
 
             value, calls = counted(
                 'count-skip', {'o/a': {1: ''}, 'O/b': {2: ''}}, False, 60,
