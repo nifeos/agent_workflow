@@ -1246,10 +1246,11 @@ so they start whatever the credit word of the fleet's provider is. Under `order 
 "earliest-deadline-first"` a hand-off behind an earlier queued deadline waits for a later pass. For
 an ended junior, a pass returns a senior only where a Flash senior specified the lane, and it releases the junior's
 owner first (`script/orchestrator_pass.py`, "THE RETURNS"). It starts the Sonnet senior of a lane
-with `STOP sonnet-fallback` on the STOP, after an answered review and after its junior's end
-(`script/orchestrator_sonnets.py`, "THE SONNET SENIORS"), and, over a `claude_seniors` of 0, the
-Opus senior of a security lane after an answered review and after its junior's end ("THE OPUS
-SENIORS" there). It starts the first Opus senior of a security issue from the issue, once a trusted
+with `STOP sonnet-fallback` on the STOP, after an answered review, after its junior's end and after
+the end of a named wait (`script/orchestrator_sonnets.py`, "THE SONNET SENIORS"), and, over a
+`claude_seniors` of 0, the Opus senior of a security lane after an answered review, after its
+junior's end and after the end of a named wait ("THE OPUS SENIORS" there).
+It starts the first Opus senior of a security issue from the issue, once a trusted
 account has labelled it `security` (`script/orchestrator_opus_issues.py`). Where only a person or
 another agent can clear what stops the start of a Claude senior, Sonnet or Opus, it asks on the pull
 request, or on the issue where there is none. It returns a senior for an ended junior while a sweep
@@ -1300,8 +1301,9 @@ a lane has a STOP or waits for a review of itself or, over a `claude_seniors` of
 is open, 2 REST requests for the member lists. Only while a senior ended here
 within a day, it reads the drafts once more for the
 idle lanes and the reviews, about 3 GraphQL points for each 50, with a sweep running too, and one
-GraphQL request for each review that it asks for. It also makes one REST request in a pass for each
-item that a lane, otherwise due, waits for. Over a
+GraphQL request for each review that it asks for. It also makes one REST request for each item that
+a lane waits for, once in a pass: for an idle lane that is otherwise due, and for a lane of a Claude
+senior whose wait names items. Over a
 `claude_seniors` of 0, each pass that has a slot free makes one search
 request more, and for each labelled issue that it looks at, the reads of the seating tests. It also
 costs one `git fetch`, and, where following `stable` is on, one more GraphQL request to read the
