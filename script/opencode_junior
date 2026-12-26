@@ -472,7 +472,11 @@ reviewer starts nothing itself, since it is not a senior. Models: `--model
 claude-code/claude-opus-5.6` runs the reviewer under Claude Code, in the foreground, and every
 Claude model through OpenRouter or Vercel is refused. A Claude Opus model for any other role is
 refused, except `claude-code/claude-opus-5.6` for a lane's role within the host's bound ("THE OPUS
-SENIOR" below): otherwise the maintainer starts an Opus senior from a Claude Code session. A Claude
+SENIOR" below): otherwise the maintainer starts an Opus senior from a Claude Code session.
+`--model claude-code/claude-sonnet-5.6` runs a reviewer too, only for the first plan review of a
+lane that is not security work: before anything is admitted, `refuse_sonnet_review` asks
+`review_model` of `script/review_wait` about the brief, and every other review on Sonnet, one it
+cannot judge included, is refused with `a review on Claude Sonnet is refused: <why>`. A Claude
 Sonnet senior is below ("THE SONNET SENIOR"). A Claude Code start runs this
 checkout's `agents/<role>.md` through `--agents`, the prompt on standard input, `--permission-mode
 dontAsk` and `--allowedTools` set to that definition's tools, so it gains nothing the definition
@@ -482,7 +486,8 @@ continued.
 It also gets `--settings '{"switchModelsOnFlag": false}'`, so a request the model flags ends the
 run as an error instead of quietly on a model nobody named: a declined run's message opens
 `Result: declined by claude-code/claude-opus-5.6; fallback claude-code/claude-opus-5.5`, the line
-`script/review_wait` reads to start the review once more on `claude-code/claude-opus-5.5`, and its
+`script/review_wait` reads to start the review once more on `claude-code/claude-opus-5.5` (a
+declined Sonnet review names `claude-code/claude-opus-5.6`), and its
 header says `error declined`; every run's header also names the models its `modelUsage` lists, so a
 silent switch would show. An exit 0 whose output has no standing result object is a run without a
 review, not a refused start.
@@ -512,8 +517,9 @@ middle with no standing result object gives the same line (BUGS), so read the pu
 THE SONNET SENIOR (nifeos/agent_workflow#418). A lane whose pull request carries
 `STOP sonnet-fallback` moves to a Claude Sonnet senior, and `start --agent senior-engineer|lane
 --model claude-code/claude-sonnet-5.6 --detach --pull-request <owner>/<repo>#<N>` starts it. No
-other role runs on Sonnet, no role is routed to it, and `--issue` is refused with it: the form is
-`a Claude Sonnet senior needs --detach and --pull-request`.
+other role runs on Sonnet save a reviewer on a first plan review (above), no role is routed to it,
+and `--issue` is refused with it: the form is `a Claude Sonnet senior needs --detach and
+--pull-request`.
 
 One senior, not two. A pass holds a lane whose comments carry the STOP line, and this start is
 refused with `a senior already runs or waits on <pull request>` while a session state of this host
@@ -657,7 +663,8 @@ the model with `--model`. The class of a lane (`script/senior_model`) decides it
 that is not security work has a senior on DeepSeek V4.1 Flash 1214 under opencode, and a security
 lane has one on Claude Opus ("THE OPUS SENIOR"). A Flash senior whose plan is sent back twice gives
 the lane to a Claude Sonnet senior ("THE SONNET SENIOR"). A plan or final review is by a
-`pull-request-reviewer` on Claude Opus, whatever the senior. "THE CLAUDE LIMIT" says what happens
+`pull-request-reviewer` on Claude Opus, whatever the senior, save that the first plan review of a
+lane that is not security work may be on Claude Sonnet. "THE CLAUDE LIMIT" says what happens
 when the subscription is used up. opencode is billed per token through Vercel AI Gateway. The Claude
 Code definitions in `agents/` keep their own models.
 
@@ -1058,6 +1065,7 @@ STABLE_WORKTREE_PATH = os.path.join(ROOT, 'script', 'stable_worktree')
 # Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#579.
 PROVIDER_HOLD_PATH = os.path.join(ROOT, 'script', 'provider_hold.py')
 SONNET_FALLBACK_PATH = os.path.join(ROOT, 'script', 'sonnet_fallback.py')
+REVIEW_WAIT_PATH = os.path.join(ROOT, 'script', 'review_wait')
 STALE_LANES_PATH = os.path.join(ROOT, 'script', 'stale_lanes')
 SENIOR_MODEL_PATH = os.path.join(ROOT, 'script', 'senior_model')
 # Name: provisional, minted 2026-12-23 (UTC).
@@ -1112,15 +1120,15 @@ FLASH = 'vercel/deepseek/deepseek-v4.1-flash-1214'
 # its rows and pins stay so that a session that began on it can go on. Name: provisional, minted
 # 2026-12-24 (UTC).
 FLASH_EARLIER = 'vercel/deepseek/deepseek-v4.1-flash-1017'
-# The Claude model a reviewer runs under Claude Code (maintainer, 2026-12-21 UTC): the launcher
-# starts it through the `claude` program, never through OpenRouter, whose guardrail blocks Claude on
-# purpose. No role is routed to it: a lane that needs one names it with `--model`.
+# The Claude model a reviewer runs under Claude Code (maintainer, 2026-12-21 UTC), for every review
+# but a first plan review that CLAUDE_SONNET below may take: the launcher starts it through the
+# `claude` program, never through OpenRouter, whose guardrail blocks Claude on purpose. No role is
+# routed to it: a lane that needs one names it with `--model`.
 CLAUDE_OPUS = 'claude-code/claude-opus-5.6'
 # The model a declined review runs once more on (maintainer, 2026-12-21 UTC): Opus 5.6 can decline
 # work Opus 5.5 answers, and Claude Code hides a decline by default, so `script/review_wait` starts
 # the second run by this id when the first result line says the model declined.
 CLAUDE_OPUS_FALLBACK = 'claude-code/claude-opus-5.5'
-CLAUDE_FALLBACKS = {CLAUDE_OPUS: CLAUDE_OPUS_FALLBACK}
 # The Claude Opus models. Only a reviewer runs on them here, save CLAUDE_OPUS for a lane's role
 # within the host's bound (`refuse_model`).
 CLAUDE_OPUS_MODELS = (CLAUDE_OPUS, CLAUDE_OPUS_FALLBACK)
@@ -1134,13 +1142,23 @@ SENIOR_NOTE = ('Launcher note (script/opencode_junior): you are a Claude {name} 
                'You hold no Agent and no SendMessage. Do not start a reviewer: post the WAITING '
                'plan-review or WAITING final-review line, release the owner line and end. Start a '
                'junior with mint and hand-off.')
-# The model of a lane whose plan was sent back twice (nifeos/agent_workflow#418): only a lane role
-# runs on it, only from the proof of `refuse_sonnet_start`. No role is routed to it, and a declined
-# run has no fallback. Provisional, minted 2026-12-22 (UTC).
+# The model of a lane whose plan was sent back twice (nifeos/agent_workflow#418), where a lane role
+# runs on it only from the proof of `refuse_sonnet_start`, and a declined senior has no fallback.
+# A reviewer runs on it too, only for the first plan review of a lane that is not security work
+# (`refuse_sonnet_review`, nifeos/agent_workflow#699). No role is routed to it. Provisional, minted
+# 2026-12-22 (UTC).
 CLAUDE_SONNET = 'claude-code/claude-sonnet-5.6'
+# The model that a reviewer's run goes once more on, by the model it ran on
+# (`script/review_wait`, item 3 of its contract).
+CLAUDE_FALLBACKS = {CLAUDE_OPUS: CLAUDE_OPUS_FALLBACK, CLAUDE_SONNET: CLAUDE_OPUS}
 # The Claude models that a lane's role runs on, each with the name its note and refusals give it.
 # Name: provisional, minted 2026-12-23 (UTC).
 CLAUDE_SENIORS = {CLAUDE_SONNET: 'Sonnet', CLAUDE_OPUS: 'Opus'}
+# The note a reviewer on Claude Sonnet gets: the line that its review is found by. Name:
+# provisional, minted 2026-12-26 (UTC).
+SONNET_REVIEW_NOTE = ('Launcher note (script/opencode_junior): your review must hold the line '
+                      '`This review ran on Claude Sonnet 5.6.` under its heading. It records '
+                      'which model reviewed, and is not the attribution your definition forbids.')
 # Name: provisional, minted 2026-12-23 (UTC).
 OPUS_REFUSED = ('only a pull-request-reviewer runs on Claude Opus through this launcher; the '
                 'maintainer starts an Opus senior from a Claude Code session')
@@ -1375,16 +1393,31 @@ def senior_bound(orchestrator):
 def refuse_model(model, role, seniors=0):
     """Refuse a model this launcher does not run for `role`: Claude through a gateway, Claude Opus
     under Claude Code for any role but a reviewer, save CLAUDE_OPUS for a lane's role when the
-    bound `seniors` is over 0, and Claude Sonnet for any role but a lane's. Called before
-    admission, so a refusal leaves no row and no queue entry."""
+    bound `seniors` is over 0, and Claude Sonnet for any role but a lane's or a reviewer's
+    (`refuse_sonnet_review` then judges the reviewer's brief). Called before admission, so a
+    refusal leaves no row and no queue entry."""
     if model.startswith(('openrouter/anthropic/', 'vercel/anthropic/')):
         raise Failure('Claude runs only under Claude Code; start a reviewer with --model '
                       + CLAUDE_OPUS)
     if model in CLAUDE_OPUS_MODELS and role != REVIEW_ROLE:
         if model != CLAUDE_OPUS or role not in LANE_ROLES or seniors <= 0:
             raise Failure(OPUS_REFUSED)
-    if model == CLAUDE_SONNET and role not in LANE_ROLES:
-        raise Failure('only a senior-engineer or lane runs on Claude Sonnet through this launcher')
+    if model == CLAUDE_SONNET and role not in (*LANE_ROLES, REVIEW_ROLE):
+        raise Failure('only a senior-engineer, a lane or a pull-request-reviewer runs on Claude '
+                      'Sonnet through this launcher')
+
+
+def refuse_sonnet_review(brief):
+    """Refuse a reviewer on Claude Sonnet unless `review_model` of `script/review_wait` gives that
+    model for `brief`. A question that cannot be asked is a refusal too. Name: provisional, minted
+    2026-12-26 (UTC)."""
+    try:
+        model, why = load_beside('review_wait', REVIEW_WAIT_PATH).review_model(brief, run=gh_read)
+    except Exception as err:
+        model, why = None, ' '.join(str(err).split())[:200]
+    if model != CLAUDE_SONNET:
+        raise Failure(f'a review on Claude Sonnet is refused: {why}; start it with --model '
+                      + CLAUDE_OPUS)
 
 
 def refuse_continue_claude(model):
@@ -3373,13 +3406,16 @@ def read_only_note(role):
 def launcher_notes(role, host, agent, line, model=None):
     """The notes above a brief: the owner and trailer notes for a role that writes, and one saying
     it is read-only for a role that does not, since that role commits nothing. A Claude Code
-    reviewer gets the trailer note alone, since it takes no lane and so has no owner to be told
-    of. A Claude senior gets its owner note, the trailer note and SENIOR_NOTE."""
+    reviewer gets the trailer note, since it takes no lane and so has no owner to be told of, and
+    on Claude Sonnet SONNET_REVIEW_NOTE too. A Claude senior gets its owner note, the trailer note
+    and SENIOR_NOTE."""
     if read_only(role):
         return [read_only_note(role)]
     if claude_senior(model, role):
         return [owner_note(host, agent, 'claude-code'), trailer_note(line),
                 SENIOR_NOTE.format(name=CLAUDE_SENIORS[model])]
+    if model == CLAUDE_SONNET and role == REVIEW_ROLE:
+        return [trailer_note(line), SONNET_REVIEW_NOTE]
     if model in CLAUDE_CODE_MODELS:
         return [trailer_note(line)]
     return [owner_note(host, agent), trailer_note(line, replaces=host_route(role, model))]
@@ -4045,6 +4081,8 @@ def start_run(args, admitted, held):
     if admitted is not None and model == CLAUDE_OPUS and role in LANE_ROLES and seniors == 0:
         raise SeniorRefused('opus senior refused: this host allows 0 Claude Code seniors')
     refuse_model(model, role, seniors)
+    if model == CLAUDE_SONNET and role == REVIEW_ROLE:
+        refuse_sonnet_review(brief)
     # Here and not in `parse`, so that at a bound of 0 the refusal of the model comes first.
     if model == CLAUDE_OPUS and claude_senior(model, role) and (
             not args.detach or (args.pull_request is None and issue is None)):
@@ -4067,7 +4105,7 @@ def start_run(args, admitted, held):
         parent = parent_arg(args.parent)
         owner = owner_of(ids, parent)
         session = admitted['session'] if admitted is not None else mint_session()
-    if model == CLAUDE_SONNET:
+    if model == CLAUDE_SONNET and claude_senior(model, role):
         held.append(refuse_sonnet_start(args.pull_request, session))
     elif model == CLAUDE_OPUS and claude_senior(model, role):
         held.extend(refuse_opus_start(args.pull_request or issue, session, seniors,
@@ -5859,7 +5897,7 @@ def parse(argv):
         raise Failure(f'--repository needs --agent {SEAT_ROLE}')
     if ns.repository is not None and ns.pull_request is not None:
         raise Failure('--repository names the repository; drop --pull-request')
-    if (command == 'start' and ns.model == CLAUDE_SONNET
+    if (command == 'start' and ns.model == CLAUDE_SONNET and ns.agent != REVIEW_ROLE
             and (not ns.detach or ns.pull_request is None or ns.issue is not None)):
         raise Failure('a Claude Sonnet senior needs --detach and --pull-request')
     if ns.issue is not None:
@@ -13898,6 +13936,16 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 args = sys.argv[1:]
 with open(os.path.join(ROOT, 'gh-calls'), 'a') as f:
     f.write(' '.join(args[:2]) + '\n')
+if args[:3] == ['api', '--paginate', '--slurp']:
+    if os.path.exists(os.path.join(ROOT, 'gh-fails')):
+        sys.exit('gh: no')
+    path = os.path.join(ROOT, 'rest-%s-%s.json' % tuple(args[3].split('/')[-2:]))
+    found = []
+    if os.path.exists(path):
+        with open(path) as f:
+            found = json.load(f)
+    print(json.dumps([found]))
+    sys.exit(0)
 if args[:2] == ['api', '--paginate']:
     if os.path.exists(os.path.join(ROOT, 'gh-fails')):
         sys.exit('gh: no')
@@ -14210,6 +14258,78 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                      if record['handle'] in (first, 'session-' + derived)]),
                    ('01234567-89ab-4cde-8f01-234567890000', sample, 4, None,
                     [(agent, 'claude-code', 'session-' + derived)]))
+
+            # A reviewer on Claude Sonnet, for a first plan review alone (#699)
+            def review_words(number, text=None):
+                path = os.path.join(tmp, f'review-{number}.md')
+                with open(path, 'w') as f:
+                    f.write(text or f'plan https://github.com/o/r/pull/{number}\n')
+                return ['start', tree, path, '--agent', REVIEW_ROLE, '--parent', parent,
+                        '--model', CLAUDE_SONNET]
+
+            put(90, pull())
+            forget('runs', 'args', 'stdin')
+            r = run(*review_words(90))
+            expect('sonnet review 1: a first plan review runs, with its note',
+                   (r.returncode, read('runs'), rows(), SONNET_REVIEW_NOTE in read('stdin'),
+                    'claude-sonnet-5-6' in read('args').splitlines()),
+                   (0, 'run\n', (0, 0), True, True))
+            put(91, pull(labels=listed('name', ['security'])))
+            put(92, pull())
+            with open(os.path.join(tmp, 'rest-92-comments.json'), 'w') as f:
+                json.dump([{'created_at': when(1), 'body': '# Plan review of o/r#92',
+                            'html_url': 'https://r/92', 'user': {'login': 'member',
+                                                                 'type': 'User'}}], f)
+            unread = ('the review history or the security test cannot be read: review_wait: gh '
+                      'could not read o/r#93: gh: no')
+            for label, words, why, fails in (
+                    ('a security lane', review_words(91), 'it carries the security label', False),
+                    ('a repeat plan review', review_words(92), 'https://r/92 reviewed it already',
+                     False),
+                    ('a final brief', review_words(90, 'final https://github.com/o/r/pull/90\n'),
+                     'the brief is not one plan line', False),
+                    ('a history that cannot be read', review_words(93), unread, True)):
+                forget('runs', 'gh-fails')
+                if fails:
+                    with open(os.path.join(tmp, 'gh-fails'), 'w') as f:
+                        f.write('')
+                before = len(ids.read_rows(ids.default_ledger()))
+                r = run(*words)
+                forget('gh-fails')
+                expect(f'sonnet review 2: {label} is refused',
+                       (said_by(r), read('runs'), rows(),
+                        len(ids.read_rows(ids.default_ledger())) - before),
+                       ((1, f'opencode_junior: a review on Claude Sonnet is refused: {why}; start '
+                            f'it with --model {CLAUDE_OPUS}'), '', (0, 0), 0))
+            forget('runs')
+            r = run(*review_words(90), '--detach', '--pull-request', 'o/r#90')
+            expect('sonnet review 3: a detached reviewer stays refused',
+                   (said_by(r), read('runs')),
+                   ((1, 'opencode_junior: a Claude Code reviewer runs in the foreground; drop '
+                        '--detach'), ''))
+            r = run('start', tree, brief, '--agent', AGENT, '--parent', parent, '--model',
+                    CLAUDE_SONNET, '--detach', '--pull-request', 'o/r#90')
+            expect('sonnet review 4: a junior on Sonnet is refused', (said_by(r), read('runs')),
+                   ((1, 'opencode_junior: only a senior-engineer, a lane or a '
+                        'pull-request-reviewer runs on Claude Sonnet through this launcher'), ''))
+
+            # in this process, since only here can the script that is asked be made to be missing
+            missing = os.path.join(tmp, 'no-review-wait')
+            asked_of = REVIEW_WAIT_PATH
+            forget('runs')
+            before = len(ids.read_rows(ids.default_ledger()))
+            globals()['REVIEW_WAIT_PATH'] = missing
+            try:
+                namespace = parse(review_words(90))[1]
+                said_why = str(raises_failure(lambda: run_start(namespace)))
+            finally:
+                globals()['REVIEW_WAIT_PATH'] = asked_of
+            expect('sonnet review 5: with no script/review_wait to ask, the start is refused',
+                   (said_why.startswith('a review on Claude Sonnet is refused: cannot load '
+                                        f'{missing}: '),
+                    said_why.endswith(f'; start it with --model {CLAUDE_OPUS}'), read('runs'),
+                    rows(), len(ids.read_rows(ids.default_ledger())) - before),
+                   (True, True, '', (0, 0), 0))
 
             # 2: no STOP
             put(2, pull(comments=[]))
@@ -14594,15 +14714,15 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                    (refused(none), before, True))
 
             # 15: which role runs on which Claude model
-            sonnet_only = ('only a senior-engineer or lane runs on Claude Sonnet through this '
-                           'launcher')
+            sonnet_only = ('only a senior-engineer, a lane or a pull-request-reviewer runs on '
+                           'Claude Sonnet through this launcher')
             expect('sonnet 15 each Claude model has its roles',
                    [raises_failure(lambda m=m, role=role: refuse_model(m, role))
                     for m, role in ((CLAUDE_SONNET, REVIEW_ROLE), (CLAUDE_SONNET, AGENT),
                                     (CLAUDE_OPUS, 'senior-engineer'),
                                     (CLAUDE_SONNET, 'senior-engineer'), (CLAUDE_SONNET, 'lane'),
                                     (CLAUDE_OPUS, REVIEW_ROLE))],
-                   [sonnet_only, sonnet_only,
+                   [None, sonnet_only,
                     'only a pull-request-reviewer runs on Claude Opus through this launcher; the '
                     'maintainer starts an Opus senior from a Claude Code session',
                     None, None, None])
