@@ -1244,10 +1244,11 @@ SENIORS" there). It starts the first Opus senior of a security issue from the is
 account has labelled it `security` (`script/orchestrator_opus_issues.py`). Where only a person or
 another agent can clear what stops the start of a Claude senior, Sonnet or Opus, it asks on the pull
 request, or on the issue where there is none. It returns a senior for an ended junior while a sweep
-runs too (the senior for an idle lane leaves the owner line and waits for the sweep to end), and an
-agent that routes an ended junior itself runs `script/orchestrator take <session>` first. It also
-puts on the review queue a plan or final review that a lane waits for and that nobody queued, and
-the next pass starts it. While the
+runs too, and one for an idle lane too. The latter leaves the owner line, so a pass starts none
+while a senior that a `subagent` call began in the last 10 minutes has no session state, since that
+senior may not have written its owner line yet. An agent that routes an ended junior itself runs
+`script/orchestrator take <session>` first. A pass also puts on the review queue a plan or final
+review that a lane waits for and that nobody queued, and the next pass starts it. While the
 provider refuses calls a pass starts no run on it, reports that once and asks again once an hour
 ("When the provider refuses"). A pass
 calls no model and waits for no run. A person runs it, or the timer below, once a person has turned

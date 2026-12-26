@@ -35,13 +35,23 @@ THE RULE. A pull request is due when every line below holds.
     before line 10.
 
 The step reads nothing with no room for a start, after a `github-failed` of the same pass, or with
-no senior that ended here within `RETURN_HOURS`. While the sweep runs, it reads the board for the
-reviews and starts no idle lane, since a sweep starts seniors with `subagent`, which leaves no
-session state. It starts one Flash senior for each due
-lane, oldest end first, and leaves the owner line, since an owner `none` that nobody follows would
-hide the lane from the sweep. It writes the attempt to the key `idle` of `pass.json` before the
-start, so a start that fails twice ends the loop for the day. A start that fails, is queued or times
-out ends the new starts of the pass.
+no senior that ended here within `RETURN_HOURS`. A `subagent` call leaves no session state, so a
+senior that one began is seen at first only by its launch row in the agent ledger. While some
+opencode row of a lane role began less than `SUBAGENT_MINUTES` ago and no session state has its
+handle, the step reads the board for the reviews and starts no idle lane (`fresh_subagent`). It asks
+again, of a fresh read of the ledger and the states, just before each start, and when either read
+fails there it counts `return-ledger-unread` and ends the pass's new starts. A running sweep alone
+holds nothing. It starts one Flash senior for each due lane, oldest end first, and leaves the owner
+line, since an owner `none` that nobody follows would hide the lane from the sweep. It writes the
+attempt to the key `idle` of `pass.json` before the start, so a start that fails twice ends the loop
+for the day. A start that fails, is queued or times out ends the new starts of the pass.
+
+When the step starts nothing, the line of the pass has `idle-skipped 1 (<reason>)`: `no-room` (no
+room for a start), `no-ended-senior` (no senior ended here within `RETURN_HOURS`), `subagent` (one
+of the asks of `fresh_subagent` was true) or `none-due` (neither was: no lane was due, or each due
+lane was left out for its review on the list or for a run of it found just before the start). It
+has no such word beside `idle-held`, `idle-failed`, `idle-queued` or `idle-timeout`, after a
+`github-failed`, or when the ledger or the session states cannot be read.
 
 THE REVIEWS. A review is asked for when every line below holds.
 
@@ -73,11 +83,11 @@ THE REVIEWS. A review is asked for when every line below holds.
 11. `passing.lane_runs` is false for `{'session': '', 'pull_request': ..., 'worktree': ...}`.
 
 The step shares the board read of `idle` and its early returns: no read with no room for a start,
-after a `github-failed`, or with no senior that ended here within `RETURN_HOURS`. A running sweep
-holds the idle lanes only, and the asks go on, since a sweep often runs and `add` keeps one entry
-when both ask. The step asks before it starts the idle lanes. It takes no slot, no count of the day
-and nothing from `free` or `allowed`: the next pass starts the review, under the limits that hold
-for every waiting review (`script/orchestrator_pass.py`, "THE REVIEWS").
+after a `github-failed`, or with no senior that ended here within `RETURN_HOURS`. A fresh `subagent`
+senior holds the idle lanes only, and the asks go on, since a sweep often runs and `add` keeps one
+entry when both ask. The step asks before it starts the idle lanes. It takes no slot, no count of
+the day and nothing from `free` or `allowed`: the next pass starts the review, under the limits that
+hold for every waiting review (`script/orchestrator_pass.py`, "THE REVIEWS").
 
 A lane can be due for both, when the wait line of an earlier senior is still its newest and a later
 senior ended with no line. The review wins, since the line still stands and the landed review starts
@@ -85,13 +95,15 @@ the next senior, and a senior beside it would change the head that the reviewer 
 is held, parked or failed leaves no entry, so the senior starts in the same pass.
 
 BUGS. A senior started with `--issue` that set the owner line to `none` is not found. A session
-whose launcher died without writing its end is left to nifeos/agent_workflow#387. A senior that a
-shepherd starts with `subagent` just before a pass is seen only by the owner line it writes. The two
-starts are per host. A `WAITING` line that stands only in the body is not read. A review that a
-senior asks for with a line only in the body is left to the sweep. So is one on a host where no
-launched senior ended within `RETURN_HOURS`, and one whose worktree is on another host. A pass that
-has no credit or no room for a start asks for none. Two hosts with a worktree of the branch can each
-queue the review.
+whose launcher died without writing its end is left to nifeos/agent_workflow#387. A `subagent` call
+that a sweep or another shepherd begins after the second ask, or on a lane that the pass has just
+returned, and a senior that has written no owner line `SUBAGENT_MINUTES` after its launch row, are
+seen only by the owner line: the second senior stops at a live owner (`skills/queue/SKILL.md`, "The
+owner line"). The two starts are per host. A `WAITING` line that stands only in the body is not
+read. A review that a senior asks for with a line only in the body is left to the sweep. So is one
+on a host where no launched senior ended within `RETURN_HOURS`, and one whose worktree is on another
+host. A pass that has no credit or no room for a start asks for none. Two hosts with a worktree of
+the branch can each queue the review.
 
 Name: provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#544: this module,
 `IDLE_RETURNS`, `BLOCKER`, `names`, `last_senior`, `idle_lane`, `brief`, `idle`,
@@ -99,7 +111,9 @@ Name: provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#544: this mo
 `idle-lane` and the words `idle`, `idle-held`, `idle-failed`, `idle-queued` and `idle-timeout`.
 `REVIEW_HOLDS`, `REVIEW_WAIT`, `review_due`, `review_from`, `ask_review`, the key `review_asks` and
 the words `review-asked`, `review-ask-held`, `review-ask-parked` and `review-ask-failed`:
-provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#544.
+provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#544. `SUBAGENT_MINUTES`,
+`fresh_subagent`, the word `idle-skipped` and its reasons `no-room`, `no-ended-senior`, `subagent`
+and `none-due`: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544.
 """
 
 import datetime
@@ -109,6 +123,9 @@ import sys
 
 # the senior starts that this step makes on one pull request in 24 hours
 IDLE_RETURNS = 2
+# how young a `subagent` senior with no session state holds the idle lanes; of 95 seniors that
+# shepherds started and that wrote an owner line, the slowest took 7.7 minutes
+SUBAGENT_MINUTES = 10
 # a body line that names a blocker, and what it names
 BLOCKER = re.compile(r'[\s>*_-]*blocked[- ](?:on|by)[\s*_]*:(.*)', re.IGNORECASE)
 HELD_LABELS = ('needs-architect', 'needs-bench', 'held-by-lane', 'held-for-red-trunk', 'security')
@@ -141,6 +158,23 @@ def last_senior(states, junior, key, owner):
             or junior.load_provider_hold().parse_time(newest.get('ended')) is None):
         return None
     return newest
+
+
+def fresh_subagent(junior, passing, records, states, now):
+    """Whether some opencode record of a lane role in the ledger's `records` started less than
+    `SUBAGENT_MINUTES` before `now`, or after it, and no state of `states` has its handle as its
+    session. A record whose start is no time counts for nothing."""
+    young = datetime.timedelta(minutes=SUBAGENT_MINUTES)
+    for record in records.values():
+        if record['harness'] != 'opencode' or record['agent_type'] not in junior.LANE_ROLES:
+            continue
+        began = passing.parse_time(record['start'])
+        if began is None or now - began >= young:
+            continue
+        handle = record['handle']
+        if handle is None or all(state.get('session') != handle for state in states):
+            return True
+    return False
 
 
 def held_by_body(body, stale):
@@ -368,8 +402,10 @@ def idle(round_, passing, sonnets, free, limit, allowed):
     `(free, allowed, stop)`, where `stop` ends the pass's new starts. `sonnets` is
     `script/orchestrator_sonnets.py`."""
     prune(round_, passing)
-    if (not round_.room(free, limit, allowed)
-            or any(note.startswith('github-failed') for note in round_.notes)):
+    if any(note.startswith('github-failed') for note in round_.notes):
+        return free, allowed, False
+    if not round_.room(free, limit, allowed):
+        round_.count('idle-skipped', 'no-room')
         return free, allowed, False
     junior = round_.junior
     age_of = passing.end_ages(junior, round_.module, round_.clock())
@@ -382,11 +418,10 @@ def idle(round_, passing, sonnets, free, limit, allowed):
     if not any(state.get('agent') in junior.LANE_ROLES and state.get('status') == 'ended'
                and (ended := passing.parse_time(state.get('ended'))) is not None
                and age_of(ended) <= hours for state in states):
+        round_.count('idle-skipped', 'no-ended-senior')
         return free, allowed, False
     try:
         ids, records = passing.ledger_agents(junior)
-        sweeping = passing.sweep_runs(junior, round_.module, round_.module.snapshot(),
-                                      passing.previous_sweep(junior))
     except junior.Failure:
         round_.count('return-ledger-unread')
         return free, allowed, True
@@ -398,6 +433,7 @@ def idle(round_, passing, sonnets, free, limit, allowed):
     classes = junior.load_beside('senior_model', junior.SENIOR_MODEL_PATH)
     step = sonnets.Step(round_, passing, fallback, stale, classes, None, None)
     step.states, step.ids, step.records = states, ids, records
+    fresh = fresh_subagent(junior, passing, records, states, round_.clock())
 
     def judge(nodes):
         state = round_.module.snapshot()
@@ -406,7 +442,7 @@ def idle(round_, passing, sonnets, free, limit, allowed):
             review = review_due(node, passing, sonnets, step, state)
             if review is not None:
                 reviews.append((node, *review))
-            lane = None if sweeping else idle_lane(node, passing, sonnets, step, age_of, state)
+            lane = None if fresh else idle_lane(node, passing, sonnets, step, age_of, state)
             if lane is not None:
                 found.append((node, *lane))
         return (sorted(found, key=lambda one: (one[1]['ended'], one[1]['session'])),
@@ -434,6 +470,8 @@ def idle(round_, passing, sonnets, free, limit, allowed):
     queued.update(str(entry.get('pull_request')).lower()
                   for entry in round_.module.reviews(round_.module.snapshot()))
     day_ago = round_.clock() - datetime.timedelta(hours=24)
+    # whether the pass's line already shows what came of the idle lanes: a start or a note
+    said = False
     for node, last, worktree in due:
         pull_request = sonnets.pull_request_of(node)
         key = pull_request.lower()
@@ -444,12 +482,22 @@ def idle(round_, passing, sonnets, free, limit, allowed):
         if (len(round_.memory.get('idle', {}).get(key, [])) >= IDLE_RETURNS
                 or len(seniors) >= passing.RETURN_LIMIT):
             round_.notes.append(f'idle-held {pull_request} (over the limit)')
+            said = True
             continue
         if not round_.room(free, limit, allowed):
             continue
         moving = {'session': last['session'], 'pull_request': pull_request, 'worktree': worktree}
+        try:
+            states_now = passing.session_states(junior)
+            records_now = passing.ledger_agents(junior)[1]
+        except junior.Failure:
+            round_.count('return-ledger-unread')
+            return free, allowed, True
+        if fresh_subagent(junior, passing, records_now, states_now, round_.clock()):
+            fresh = True
+            break
         if passing.lane_runs(junior, round_.module, round_.module.snapshot(), moving,
-                             passing.session_states(junior), ids, records):
+                             states_now, ids, records):
             continue
         if round_.dry:
             round_.count_start()
@@ -467,7 +515,10 @@ def idle(round_, passing, sonnets, free, limit, allowed):
                              parent, '--detach', '--pull-request', pull_request],
                             round_.count_start(), 'idle', pull_request) != 'started':
                 return free, allowed, True
+        said = True
         free -= 1
         if allowed is not None:
             allowed -= 1
+    if not said:
+        round_.count('idle-skipped', 'subagent' if fresh else 'none-due')
     return free, allowed, False
