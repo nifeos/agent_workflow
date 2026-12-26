@@ -33,8 +33,8 @@ gh pr view "$PR" -R "$REPO" --json body --jq .body > "$OUT/shepherd-body"
 head -n 1 "$OUT/shepherd-body" | grep -q '\*\*Owner:\*\* `none`' || exit 1
 
 # from script/agent_id: script/agent_id new --parent <its own uuid> --line
-# rehearsal: the stand-in for opencode has no `subagent` tool, so the shepherd mints the child's ID
-# and runs the returning senior as its own child process
+# rehearsal: the shepherd's queued start is not rehearsed, and `selftest_shepherd_seniors` covers
+# it, so the shepherd mints the child's ID and runs the returning senior as its own child process
 "$ROOT/script/agent_id" new --parent "$AGENT" --harness opencode --agent-type senior-engineer \
     --line > "$OUT/returning-brief"
 # from agents/shepherd.md: final-review <review URL> <owner>/<repo>#<N>

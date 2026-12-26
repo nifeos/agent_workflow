@@ -68,8 +68,8 @@ BUGS.
 - A refusal on which opencode waits without an error, which the launcher ends or a pass reads from
   `exit timeout`, is not rehearsed. Only a dry pass runs, so the single report of a hold is shown in
   the self-test of the pass and not here.
-- The returning senior in `reviewer-refused` is a child process of the shepherd's script, since the
-  stand-in for opencode has no `subagent` tool.
+- The returning senior in `reviewer-refused` is a child process of the shepherd's script: the
+  shepherd's queued start is not rehearsed, and `selftest_shepherd_seniors` covers it.
 - `inbox.py`, `read.py`, `ruling.py`, `holds.py` and `deps.py migrate`, which an owner also runs,
   are not run.
 - The stand-in for GitHub knows only what is written in it: a change in GitHub's own answers is not

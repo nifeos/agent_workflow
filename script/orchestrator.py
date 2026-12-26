@@ -115,7 +115,9 @@ request's. Otherwise it appends the request to the queue and names its position,
 reason (`slots full`, `per_owner cap`, `slots kept` or `queued behind deadline <time>`); the
 launcher prints that line and exits 0. With `queue` false, a refusal records nothing and returns
 the same reason with no position; the launcher uses it for a seat lane, which is never queued.
-`drain` starts the request `next_index` names when a slot frees, or reports the same refusal with
+`enqueue` records a request without trying to admit it; the launcher uses it for a senior that a
+launched shepherd starts. `drain` starts the request `next_index` names when a slot frees, or
+reports the same refusal with
 the queue unchanged. Under `order = "oldest-waiting-first"` (the
 default) that is the oldest request. Under `"earliest-deadline-first"` a request's deadline is
 the time it was queued plus its rank (a queue entry's `args.rank`, 0 when it names none) times
@@ -125,6 +127,8 @@ rank (`script/opencode_junior`). A `requested` time that does not parse counts a
 deadline never moves, so no request starves, and ranks keep their order however deep the queue
 grows. `register_pid` and `release` set and remove a row; `continue` resumes a session and
 takes no slot.
+
+Name: provisional, `enqueue`, minted 2026-12-26 (UTC) in nifeos/agent_workflow#727.
 
 A pass that leaves work waiting for want of a slot writes `kept` with `keep_slots`, and `admit`
 then refuses new work those slots: after the tests of `slots` and `per_owner` and before that of
@@ -871,6 +875,14 @@ def _admit(policy, path, request, session, owner, lane, pid, out, queue, check_d
         state['rows'].append(_row(session, owner, lane, pid))
         save_state(path, state)
         return {'admitted': True}
+
+
+def enqueue(path, request, owner, lane, reason):
+    """Queue `request` without trying to admit it, under `reason`."""
+    with locked(path):
+        state = load_state(path)
+        refuse_closed(state)
+        return _refuse(state, path, True, owner, lane, request, reason)
 
 
 def register_pid(session, pid, path=None):
