@@ -610,6 +610,9 @@ def read_refusals(repo, number, run=None):
     if not all(isinstance(nodes, list) for nodes in lists):
         raise Failure(malformed)
     blockers, closers, events = lists
+    if not all(isinstance(node, dict) and isinstance(node.get('state'), str)
+               for node in (*blockers, *closers)):
+        raise Failure(malformed)
     found = [('blockedBy', None) for node in blockers if node['state'] == 'OPEN']
     found += [('closedBy', None) for node in closers if node['state'] in ('OPEN', 'MERGED')]
     lanes = []
@@ -1589,6 +1592,13 @@ def selftest_body():
     cases.append(('refusals: a failed read',
                   [run_refusals(None), run_refusals(missing),
                    run_refusals(answer(), failing=True)], [(1, [])] * 3))
+    for field in ('blockedBy', 'closedByPullRequestsReferences'):
+        got = []
+        for node in (None, 'OPEN', {}, {'state': None}):
+            broken = answer()
+            broken[field]['nodes'] = [node]
+            got.append(run_refusals(broken))
+        cases.append((f'refusals: a malformed node of {field}', got, [(1, [])] * 4))
     when = '2026-12-20T00:00:00Z'
 
     def merged(number=38, repo='o/r', stamp=when):
