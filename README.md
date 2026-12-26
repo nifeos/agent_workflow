@@ -1252,15 +1252,20 @@ account has labelled it `security` (`script/orchestrator_opus_issues.py`). Where
 another agent can clear what stops the start of a Claude senior, Sonnet or Opus, it asks on the pull
 request, or on the issue where there is none. It returns a senior for an ended junior while a sweep
 runs too, and one for an idle lane too. The latter leaves the owner line, so a pass starts none
-while a senior that a `subagent` call began in the last 10 minutes has no session state and its
-parent still runs, since that senior may not have written its owner line yet. An agent that routes
+while a senior that a `subagent` call began in the last 10 minutes has no session state and does not
+count as ended (`script/orchestrator_idle.py`, "THE RULE"), since that senior may not have written
+its owner line yet. An agent that routes
 an ended junior itself runs `script/orchestrator take <session>` first. A pass also puts on the
 review queue a plan or final review that a lane waits for and that nobody queued, and the next pass
 starts it. While the provider refuses calls a pass starts no run on it, reports that once and asks
-again once an hour ("When the provider refuses"). A pass calls no model and waits for no run. A
-person runs it, or the timer below, once a person has turned that on. Like `pause` and `start`, it
-is refused inside a session the launcher started. `script/orchestrator pass --dry-run` prints what a
-pass would do, starts nothing and is allowed there. `script/orchestrator status` also prints the
+again once an hour ("When the provider refuses"). Once an hour a pass keeps one comment on the
+ledger issue of nifeos/agent_workflow that lists each open draft that nothing works on and that no
+pass starts, with the reason (`script/orchestrator_unstarted.py`), and after an ended sweep its line
+has `maintainer <n> (<session>)`, the count of that sweep's `MAINTAINER` lines. A pass calls no
+model and waits for no run. A person runs it, or the timer below, once a person has turned that on.
+Like `pause` and `start`, it is refused inside a session the launcher started. `script/orchestrator
+pass --dry-run` prints what a pass would do, starts nothing and is allowed there.
+`script/orchestrator status` also prints the
 last pass, and `checkout not moved since <time> (<why>)` when passes have noted `not-moved` for more
 than 30 minutes. That line does not say that the checkout is behind main. When the last pass ended
 `on-branch` it prints `checkout on a branch since <time>: no pass starts anything`.
