@@ -59,8 +59,10 @@ could not be read. CI runs it on every pull request, and a pull request merges o
 and `--selftest` of every executable under `agents/<role>/scripts/`.
 `script/lint` runs `script/owners check` too, so an action script with no registered owner, a
 duplicate action or a missing owner definition is a red run.
-CI also runs `script/opencode_junior --selftest`, `script/trial_log --selftest`,
-`script/owner_state --selftest` and `script/stable_worktree --selftest` on macOS, where a detached
+CI also runs self-tests on macOS, in two jobs: `opencode-junior-macos` runs
+`script/opencode_junior --selftest`, and `orchestrator-macos` runs the `--selftest` of
+`script/orchestrator`, `script/stable_worktree`, `script/trial_log`, `script/owner_state`,
+`script/stale_lanes` and `script/installation_token`. There a detached
 junior's double fork, `setsid` and lock must behave as on Linux, `fcntl.flock` must behave as it
 does there (across an `exec` too), and so must the `ps` output `script/owner_state` reads.
 `script/stranger_run --selftest` checks the stranger runner's verdicts without starting a container.
@@ -1231,7 +1233,8 @@ starts that the launcher queued (`script/opencode_junior drain`, once for each),
 junior that ended and that nobody took in ten minutes, or whose taker started no senior within
 five, the Claude Sonnet senior of each lane that is
 due and, over a `claude_seniors` of 0, the Claude Opus senior of each security lane that is due, a
-senior for each lane whose senior ended with nothing to wait for (`script/orchestrator_idle.py`), the
+senior for each lane whose senior ended with nothing to wait for, or with a wait whose named items
+have all merged or closed as completed (`script/orchestrator_idle.py`), the
 hourly sweep when it is due, the watch runs that an ended sweep, shepherd or senior asks for, over a
 `claude_seniors` of 0 the first Claude Opus senior of one security issue that has no pull request,
 and then a repository owner in each repository that passes the seating tests of
@@ -1250,19 +1253,19 @@ SENIORS" there). It starts the first Opus senior of a security issue from the is
 account has labelled it `security` (`script/orchestrator_opus_issues.py`). Where only a person or
 another agent can clear what stops the start of a Claude senior, Sonnet or Opus, it asks on the pull
 request, or on the issue where there is none. It returns a senior for an ended junior while a sweep
-runs too (the senior for an idle lane leaves the owner line and waits for the sweep to end), and an
-agent that routes an ended junior itself runs `script/orchestrator take <session>` first. It also
-puts on the review queue a plan or final review that a lane waits for and that nobody queued, and
-the next pass starts it. While the
-provider refuses calls a pass starts no run on it, reports that once and asks again once an hour
-("When the provider refuses"). A pass
-calls no model and waits for no run. A person runs it, or the timer below, once a person has turned
-that on. Like `pause` and `start`, it is refused inside a session the launcher started.
-`script/orchestrator pass --dry-run` prints what a pass would do, starts nothing and is allowed
-there. `script/orchestrator status` also prints the last pass, and `checkout not moved since <time>
-(<why>)` when passes have noted `not-moved` for more than 30 minutes. That line does not say that
-the checkout is behind main. When the last pass ended `on-branch` it prints `checkout on a branch
-since <time>: no pass starts anything`.
+runs too, and one for an idle lane too. The latter leaves the owner line, so a pass starts none
+while a senior that a `subagent` call began in the last 10 minutes has no session state and its
+parent still runs, since that senior may not have written its owner line yet. An agent that routes
+an ended junior itself runs `script/orchestrator take <session>` first. A pass also puts on the
+review queue a plan or final review that a lane waits for and that nobody queued, and the next pass
+starts it. While the provider refuses calls a pass starts no run on it, reports that once and asks
+again once an hour ("When the provider refuses"). A pass calls no model and waits for no run. A
+person runs it, or the timer below, once a person has turned that on. Like `pause` and `start`, it
+is refused inside a session the launcher started. `script/orchestrator pass --dry-run` prints what a
+pass would do, starts nothing and is allowed there. `script/orchestrator status` also prints the
+last pass, and `checkout not moved since <time> (<why>)` when passes have noted `not-moved` for more
+than 30 minutes. That line does not say that the checkout is behind main. When the last pass ended
+`on-branch` it prints `checkout on a branch since <time>: no pass starts anything`.
 
 A pass that leaves work waiting with no slot free keeps the slots that this work needs: for 10
 minutes the launcher refuses new work those slots, so that a new lane does not take one before the
@@ -1292,7 +1295,8 @@ a lane has a STOP or waits for a review of itself or, over a `claude_seniors` of
 is open, 2 REST requests for the member lists. Only while a senior ended here
 within a day, it reads the drafts once more for the
 idle lanes and the reviews, about 3 GraphQL points for each 50, with a sweep running too, and one
-GraphQL request for each review that it asks for. Over a
+GraphQL request for each review that it asks for. It also makes one REST request in a pass for each
+item that a lane, otherwise due, waits for. Over a
 `claude_seniors` of 0, each pass that has a slot free makes one search
 request more, and for each labelled issue that it looks at, the reads of the seating tests. It also
 costs one `git fetch`, and, where following `stable` is on, one more GraphQL request to read the

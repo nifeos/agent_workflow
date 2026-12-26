@@ -77,7 +77,8 @@ this host, oldest first, the starts that the launcher queued, a senior for each 
 and that nobody took, and the Claude Sonnet senior of each lane that is due, and, over a
 `claude_seniors` of 0 in the policy's `[host]`, the Claude Opus senior of each security lane that is
 due (`script/orchestrator_sonnets.py`), then a senior for each lane whose senior ended with nothing
-to wait for (`script/orchestrator_idle.py`), and, over a bound of 0, the first Opus senior of a security
+to wait for, or with a wait whose named items have all merged or closed as completed
+(`script/orchestrator_idle.py`), and, over a bound of 0, the first Opus senior of a security
 issue that has no pull request (`script/orchestrator_opus_issues.py`), which `[pass]` `seat_skip`
 keeps out of the repositories it lists, within the limits of `script/orchestrator_pass.py`, which
 says each step, its limits and its files. It then starts a repository owner in each repository that

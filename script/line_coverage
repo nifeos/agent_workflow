@@ -9,21 +9,25 @@
 run and the lines that did. The scripts are the regular files directly under `script/`,
 `script/hooks/` and `agents/<role>/scripts/` that end in `.py` or whose first line names python. A
 script has a self-test when it is executable and `--selftest` is in its text, or in the text of the
-file of the same name with `.py` added beside it. The self-tests run one after another, each with
-the checkout as working directory, a limit of 900 seconds and an environment of `PATH`, a scratch
-`HOME` and `LANG` alone. Each is run by the `python3` of a virtual environment made for the measure,
+file of the same name with `.py` added beside it. The self-tests run two at a time. The slowest
+start first, and those that must run by themselves run before the others. Each has the checkout as
+working directory, a limit of 1,500 seconds and an environment of `PATH`, a scratch `HOME` of its
+own and `LANG` alone. Each is run by the `python3` of a virtual environment made for the measure,
 which holds the recorder: a module, imported by a `.pth` file, that writes each line of the checkout
-the first time a process runs it (`sys.monitoring`, Python 3.12 or later). The lines that can run
-are those of the compiled code. A function or class at the top of a module whose name contains
-`selftest`, in upper or lower case, is left out of both counts.
+the first time a process runs it (`sys.monitoring`, Python 3.12 or later). Two processes may append
+to the one file of lines at once: each line is one `write` to a descriptor opened with `O_APPEND`,
+so none overwrites or splits another. The lines that can run are those of the compiled code. A
+function or class at the top of a module whose name contains `selftest`, in upper or lower case, is
+left out of both counts.
 
 A self-test that exits with a failure is run once more, and counts as failed only when the second
 run fails too; one that runs out of time is not repeated. The lines of both runs count. It prints
 one line for each run of a self-test with its exit status and seconds, and the whole standard error
-of a run that did not exit 0. A self-test whose second run passes is printed as such, and `compare`
-names it. Only the job `coverage` runs `measure` on this repository, so `lint` and `rehearsal` run
-nothing twice. It exits 0 when the result is written, even when a self-test failed, since `compare`
-decides, and 2 on a wrong call or a Python without `sys.monitoring`.
+of a run that did not exit 0, in one write, so that the texts of two scripts do not mix. A self-test
+whose second run passes is printed as such, and `compare` names it. Only the job `coverage` runs
+`measure` on this repository, so `lint` and `rehearsal` run nothing twice. It exits 0 when the
+result is written, even when a self-test failed, since `compare` decides, and 2 on a wrong call or a
+Python without `sys.monitoring`.
 
 `compare` prints a Markdown table of the scripts whose numbers differ, the totals, and every
 script's share on the head, and appends the same text to the file `GITHUB_STEP_SUMMARY` names when
@@ -49,6 +53,7 @@ Name: provisional, minted 2026-12-23 (UTC) by lane/446-line-coverage (#446).
 """
 
 import ast
+import concurrent.futures
 import json
 import os
 import platform
@@ -57,8 +62,15 @@ import sys
 import tempfile
 import time
 
-LIMIT = 900
+LIMIT = 1500
 NOISE = 3
+JOBS = 2
+# The self-tests that take the longest, longest first. They start before the others, so that the
+# longest of all does not start last and add its whole time to the run.
+SLOWEST = ("script/opencode_junior", "script/orchestrator", "script/canary")
+# The self-tests that run by themselves, before the others. The self-test of `script/stale_lanes`
+# fails when a file in `script/__pycache__` changes while it runs, and other self-tests write there.
+ALONE = ("script/stale_lanes",)
 OUT_OF_TIME = "out of time"
 
 # The module the virtual environment imports. The two paths are written into it, so a child with an
@@ -181,6 +193,46 @@ def run_self_test(root, script, programs, home, errors):
             return OUT_OF_TIME
 
 
+def order(scripts):
+    """The scripts that run by themselves, and the rest with the slowest first."""
+    alone = [script for script in scripts if script in ALONE]
+    rest = sorted((script for script in scripts if script not in ALONE),
+                  key=lambda script: SLOWEST.index(script) if script in SLOWEST else len(SLOWEST))
+    return alone, rest
+
+
+def run_with_retry(root, script, programs, scratch):
+    """The status of the last run of a self-test, and that of a failed first run that a second run
+    made good, or None."""
+    own = tempfile.mkdtemp(dir=scratch)
+    home = os.path.join(own, "home")
+    errors = os.path.join(own, "errors")
+    os.mkdir(home)
+    first = None
+    # A failure is run once more, so that one failure of a self-test that depends on timing
+    # does not count. One out of time is not: two limits exceed the job's own. It can go
+    # once nifeos/agent_workflow#403 is fixed.
+    for _ in range(2):
+        start = time.monotonic()
+        status = run_self_test(root, script, programs, home, errors)
+        text = status if status == OUT_OF_TIME else f"exit {status}"
+        report = [f"{script}: {text}, {time.monotonic() - start:.1f} s"]
+        if status != 0:
+            lines = read_bytes(errors).decode(errors="replace").splitlines()
+            report += [f"  {line}" for line in lines]
+        elif first is not None:
+            report.append(f"{script}: failed once, and a second run passed")
+        # One write, so that the texts of two scripts do not mix.
+        sys.stdout.write("\n".join(report) + "\n")
+        sys.stdout.flush()
+        if status == 0:
+            return status, first
+        if status == OUT_OF_TIME:
+            break
+        first = status
+    return status, None
+
+
 def measure(checkout, result):
     if not hasattr(sys, "monitoring"):
         print("line_coverage: Python 3.12 or later is needed")
@@ -192,34 +244,29 @@ def measure(checkout, result):
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temporary:
         scratch = os.path.realpath(temporary)
         data = os.path.join(scratch, "lines")
-        home = os.path.join(scratch, "home")
-        errors = os.path.join(scratch, "errors")
-        os.mkdir(home)
         programs = make_recorder(scratch, root, data)
         # What can run is read before any self-test can change a file.
         can_run = {script: lines_that_can_run(os.path.join(root, script)) for script in scripts}
+        alone, rest = order([script for script in scripts if has_self_test(root, script)])
+        outcomes = {script: run_with_retry(root, script, programs, scratch) for script in alone}
+        pool = concurrent.futures.ThreadPoolExecutor(JOBS)
+        try:
+            futures = {pool.submit(run_with_retry, root, script, programs, scratch): script
+                       for script in rest}
+            # `result` raises what a worker raised.
+            for future in concurrent.futures.as_completed(futures):
+                outcomes[futures[future]] = future.result()
+        finally:
+            pool.shutdown(cancel_futures=True)
+        # In the order of `scripts`, whatever ended first.
         for script in scripts:
-            if not has_self_test(root, script):
+            if script not in outcomes:
                 continue
-            # A failure is run once more, so that one failure of a self-test that depends on timing
-            # does not count. One out of time is not: two limits exceed the job's own. It can go
-            # once nifeos/agent_workflow#403 is fixed.
-            for _ in range(2):
-                start = time.monotonic()
-                status = run_self_test(root, script, programs, home, errors)
-                text = status if status == OUT_OF_TIME else f"exit {status}"
-                print(f"{script}: {text}, {time.monotonic() - start:.1f} s", flush=True)
-                if status == 0:
-                    if script in failed:
-                        retried[script] = failed.pop(script)
-                        print(f"{script}: failed once, and a second run passed", flush=True)
-                    break
+            status, first = outcomes[script]
+            if status != 0:
                 failed[script] = status
-                lines = read_bytes(errors).decode(errors="replace").splitlines()
-                if lines:
-                    print("\n".join(f"  {line}" for line in lines), flush=True)
-                if status == OUT_OF_TIME:
-                    break
+            elif first is not None:
+                retried[script] = first
         ran = {}
         if os.path.exists(data):
             for entry in read_bytes(data).splitlines():
@@ -372,6 +419,31 @@ SELFTEST_SCRIPTS = {
 }
 
 
+# A self-test that waits for another one to run beside it, and then takes a file in its `HOME`.
+SELFTEST_MEET = """#!/usr/bin/env python3
+import os
+import sys
+import time
+
+if sys.argv[1:] == ["--selftest"]:
+    top = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    met = os.path.join(top, "met")
+    os.makedirs(met, exist_ok=True)
+    open(os.path.join(met, "{own}"), "w").close()
+    deadline = time.monotonic() + 20
+    while not os.path.exists(os.path.join(met, "{other}")):
+        if time.monotonic() > deadline:
+            sys.exit("the other self-test did not come")
+        time.sleep(0.05)
+    try:
+        open(os.path.join(os.environ["HOME"], "mine"), "x").close()
+    except FileExistsError:
+        sys.exit("mine was there already")
+"""
+SELFTEST_SCRIPTS["script/meet_first"] = SELFTEST_MEET.format(own="first", other="second")
+SELFTEST_SCRIPTS["script/meet_second"] = SELFTEST_MEET.format(own="second", other="first")
+
+
 def selftest_marked(script, mark):
     """The number of the line of a self-test script that carries `# @<mark>`."""
     for number, line in enumerate(SELFTEST_SCRIPTS[script].split("\n"), 1):
@@ -437,7 +509,22 @@ def selftest_measure(top, cases):
         ("a script that names /usr/bin/python3 is recorded", ran("script/system", "ran"), result),
         ("a script whose self-test is in its .py file is run", ran("script/short", "ran"),
          result),
+        ("two self-tests run at once",
+         not {"script/meet_first", "script/meet_second"} & set(result["failed"]),
+         (result["failed"], done.stdout)),
+        ("each script has its own HOME", "mine was there already" not in done.stdout,
+         done.stdout),
     ]
+
+
+def selftest_order(cases):
+    listed = ["script/a", "script/canary", "script/stale_lanes", "script/orchestrator", "script/b",
+              "script/opencode_junior"]
+    wanted = (["script/stale_lanes"],
+              ["script/opencode_junior", "script/orchestrator", "script/canary", "script/a",
+               "script/b"])
+    cases.append(("the slowest start first, and stale_lanes runs alone", order(listed) == wanted,
+                  order(listed)))
 
 
 def selftest_result(run, lines=100, failed=None, python="3.12.0", retried=None):
@@ -485,6 +572,7 @@ def selftest():
     with tempfile.TemporaryDirectory() as top:
         selftest_measure(top, cases)
         selftest_compare(top, cases)
+    selftest_order(cases)
     bad = [(label, seen) for label, passed, seen in cases if not passed]
     for label, seen in bad:
         print(f"line_coverage selftest: {label}: {str(seen)[:600]}", file=sys.stderr)
