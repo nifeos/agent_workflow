@@ -739,6 +739,19 @@ and writes no ledger row and no session state. It prints `provider <host> answer
 prints, after the `policy` line, `provider <host> held <word> since=<time> probed=<time or never>
 session=<session>`, or `provider <host> no hold`.
 
+The launcher also ends an opencode run whose session has used more than `[budget] session_tokens`
+tokens, 150000000 when the policy does not set it: the sum of input, output, reasoning, cache read
+and cache write tokens of the session and of every session below it, over all its runs. The run
+ends with exit 1 and the lines `exit stopped: token ceiling` and `error token-ceiling: <total>
+tokens, over [budget] session_tokens = <ceiling>`, and a detached run records `stopped: token
+ceiling` with outcome `failed`. `continue` and `hand-off` of a session over the ceiling are refused
+with one line that says what it has used and to mint a fresh session for what is left. `probe` has
+no ceiling, and neither do Claude Code runs, since opencode's store does not hold their tokens.
+`status` ends its `policy` line with `session_tokens=<n>`, and `script/session_tokens.py` reads the
+store (`tree_total`). Names `TOKEN_CEILING`, `token_ceiling`, `refuse_over_ceiling`,
+`SESSION_TOKENS_PATH`, `load_session_tokens` and `selftest_token_ceiling` are provisional, minted
+2026-12-26 (UTC) by lane/375-spend-limits.
+
 `--selftest` runs the summary over a recorded stream and export in
 `script/fixtures/opencode_junior/`, the resumability test over a recorded start export, a session
 the export does not name, a failed export, a session from another worktree, an older export that
@@ -834,6 +847,11 @@ It also runs the hold over `fake_opencode`, a store that the case writes and a s
 `claude`: the four words, each command refused with nothing taken, the probe, the run that is ended
 while it waits and the ones that are not, another host, a gateway role and a recovered run.
 
+It also runs the token ceiling over `fake_opencode` and a store that each case writes: the stopped
+foreground start and its child and gateway route, the runs that are not stopped, a run that waits
+at the five-hour limit under the ceiling, a signal during the watch, a detached stub, the refusals
+of `continue` and `hand-off`, the policy key and the `policy` line.
+
 Exit 0 on success, 2 when `wait` times out, `continue` cannot find the session under the worktree,
 the fleet is paused or the provider is held, and 1 on bad usage or any failure.
 
@@ -841,6 +859,9 @@ Name: provisional, minted 2026-12-13 (UTC) in nifeos/agent_workflow#37.
 
 BUGS. While a queued start with its own `--model vercel/…` waits, a hold on the host of `flash_host`
 stops the whole drain, even when every role has moved off `vercel/`.
+The token ceiling is read every `WATCH_SECONDS`, so a run can pass it by what it uses in that
+time; a store that cannot be read stops nothing and prints one line on stderr, and Claude Code runs
+have no ceiling since their tokens are not in opencode's store.
 The store that the launcher reads for a run that waits is opencode's own, and so is its
 schema. A run that a person makes with opencode itself is not held. Outside a launched session,
 `stop` takes the caller's `--parent` as given. A run whose parent has ended can be stopped by no
