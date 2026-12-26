@@ -29,7 +29,8 @@ lower case, `at`, the time of its last try or refused proof, and, once a proof g
 `since`, the time its label was set, `failed`, the refused starts, and `asked`, the cause asked about
 (`script/orchestrator_opus_issues.py`); `repositories`, the list of
 repositories with a ledger, as `at` and `names`, or empty; `seats`, per repository `at`, the time a
-pass last tried to seat it or failed to read it; `capped_seats`, per session of a seat, the time a
+pass last tried to seat it or failed to read it, and, for a seat of the second round, `triage`, the
+time of the repository's place before that seat; `capped_seats`, per session of a seat, the time a
 pass last found that the cap may have stopped it; `checked`, per repository `at` and `activity`,
 written when the full check found no work, with `cap`, true, when the cap dropped a ready or an
 untriaged issue there; `untriaged`, per repository `issues`, the digest of the untriaged issues and
@@ -280,18 +281,25 @@ ready issues. Such an issue is startable when it has no assignee, no label of `[
 `closed` or `ignore`, no open issue that blocks it and, over a `claude_seniors` of 0, not the label
 `security`; it has been startable since the newest of its creation, its labellings with a `ready`
 label, the removals of a `holds` label, its unassignments and the closings of its blockers
-(`startable_since`). The pass drops a repository that has a
+(`startable_since`). The probe also reads its body and its Priority field, and its level is the
+Priority in force (`triage.priority_for`). The pass drops a repository that has a
 seat running or queued (`seated`), has a live lease (`leased`), rests (`resting`: `REST_MINUTES`
 after an attempt or a seat, and `IDLE_REST_MINUTES` after a seat that failed or started no lane,
 save one that the cap stopped), has not changed since the full check found no work (`nothing-new`:
 `RECHECK_MINUTES`, or `CHANGED_MINUTES` whatever changed), or has nothing counted (`no-work`); save
 a repository with a due `main-red` issue, which is never dropped for `resting`, `nothing-new` or
-`no-work`. A seat that the second round below started (`triage` in its entry of `seats`) does not
-rest its repository when it was the newest to end, exited 0, and an issue there has been startable
-only since after the pass started it. The others are taken one at a time, by the time since which
-their oldest startable issue has been startable, the earliest first; a repository with no such issue
-counts from the newest of its attempt and its seat, and one never tried comes before all. For each
-seat of a repository with a startable issue, the line of the pass has
+`no-work`. The others are taken one at a time, by their best startable issue (`best_startable`):
+the highest rank first, where the rank is that of its level in `triage.LEVELS`, or below all of
+them with no Priority, and each full 24 hours that it has been startable raise a rank below `high`
+by one, up to `high`; at the same rank, the one startable longest first. Repositories with no
+startable issue come after all of these: one never tried first, then by the newest of the attempt
+and the seat, the longest ago first. A seat that the second round below started writes `triage` in
+its entry of `seats`: the repository's place before it, which is the `triage` of the entry that it
+replaces, else the newest of the earlier attempt and seat, else the time of this attempt. While the
+newest entry has it, an issue there counts as startable from that time when that is earlier; its
+rank still comes from its own days. Such a seat does not rest its repository when it was the newest
+to end, exited 0, and an issue there has been startable only since after the pass started it. For
+each seat of a repository with a startable issue, the line of the pass has
 `waited <repository>#<number> <minutes>m` for the oldest one. A repository qualifies for a ready
 issue that passes tests 1 to 4 of the launchable test, for an ask that waits on the owner or, when
 it has neither, for an untriaged issue that an owner can act on (`triage.for_owner`) or a landed
@@ -467,7 +475,9 @@ A status that is wrongly `false` can hold new work again after a stretch of 30 m
 which no pass asked.
 The wait is read from the `STARTABLE_ISSUES` oldest triaged issues and their last 20 events, a
 dependency written only in text is not seen until the full check, and a repository whose oldest
-issue its owner leaves unstarted comes first again after each rest.
+issue its owner leaves unstarted comes first again after each rest. An issue has its own Priority
+here: the Priority that a blocker takes from the issues behind it comes with
+nifeos/agent_workflow#706.
 `launchable` counts issues with the label `security` too, which no seat starts. A record that
 is `hand-off-starting` is counted and never touched; a person looks at it. An
 edit that somebody else makes to the body of a pull request between the read and the write of a
@@ -626,8 +636,8 @@ nifeos/agent_workflow#544, whose other names `script/orchestrator_idle.py` lists
 `new_work_held_since` and `new_work_held_at` and the words
 `cheap-routes-busy`, `cheap-routes-busy-too-long`, `new-work-status-unread` and `would hold back`,
 provisional, minted 2026-12-26 (UTC) by lane/696-hold-new-work; `STARTABLE_ISSUES`,
-`startable_since`, `Round.triaged_since`, the key `triage` of an entry of `seats` and the word
-`waited`, provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#714.
+`startable_since`, `Round.best_startable`, `Round.triaged_since`, the key `triage` of an entry of
+`seats` and the word `waited`, provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#714.
 """
 
 import contextlib
@@ -1230,8 +1240,10 @@ def probe_query(names, ready, held):
             f'r{index}:repository(owner:{json.dumps(owner)},name:{json.dumps(repository)}){{'
             f'ready:issues(states:OPEN,labels:{json.dumps(list(ready))},'
             f'first:{STARTABLE_ISSUES},orderBy:{{field:CREATED_AT,direction:ASC}})'
-            '{totalCount nodes{number createdAt assignees{totalCount} '
+            '{totalCount nodes{number createdAt body assignees{totalCount} '
             'labels(first:20){nodes{name}} blockedBy(first:10){nodes{state closedAt}} '
+            'issueFieldValues(first:20){nodes{... on IssueFieldSingleSelectValue'
+            '{name field{... on IssueFieldSingleSelect{name}}}}} '
             'timelineItems(last:20,itemTypes:[LABELED_EVENT,UNLABELED_EVENT,UNASSIGNED_EVENT])'
             '{nodes{__typename ... on LabeledEvent{createdAt label{name}} '
             '... on UnlabeledEvent{createdAt label{name}} '
@@ -1281,13 +1293,14 @@ def startable_since(node, labels, left_out):
     return max(times)
 
 
-def parse_probe(out, names, label_settings, left_out):
+def parse_probe(out, names, label_settings, left_out, triage):
     """Per name `((ready, held, open, others), activity, red, startable)`, where `others` is the
     open issues less one for the ledger, at least 0, and `red` lists the `main-red` issues, newest
     first, each as `number`, `created` (a time), `body`, `author` (may be None), `assigned` (a
-    count) and `labels` (`[{'name': ...}]`), and `startable` lists `(since, number)` of each ready
-    issue of the answer that `startable_since` gives a time, with `label_settings` and `left_out`,
-    oldest first; ReadFailed when the answer is not whole."""
+    count) and `labels` (`[{'name': ...}]`), and `startable` lists `(since, number, level)` of each
+    ready issue of the answer that `startable_since` gives a time, with `label_settings` and
+    `left_out`, oldest first, where `level` is its Priority in force, as `triage`, the repo-owner
+    script, gives it, or None; ReadFailed when the answer is not whole."""
     try:
         data = json.loads(out)['data']
         found = {}
@@ -1320,13 +1333,16 @@ def parse_probe(out, names, label_settings, left_out):
             if not isinstance(entry['ready']['nodes'], list):
                 raise TypeError('ready')
             for node in entry['ready']['nodes']:
-                if type(node['number']) is not int:
+                if not (type(node['number']) is int
+                        and (node['body'] is None or isinstance(node['body'], str))
+                        and isinstance(node['issueFieldValues']['nodes'], list)):
                     raise TypeError('ready')
                 since = startable_since(node, label_settings, left_out)
                 if since is not None:
-                    startable.append((since, node['number']))
+                    level = triage.priority_for(triage._issue_from_node(node))
+                    startable.append((since, node['number'], level))
             found[name] = ((*counts[:3], max(counts[3] - 1, 0)), ' '.join(times), red,
-                           sorted(startable))
+                           sorted(startable, key=lambda issue: issue[:2]))
     except (KeyError, TypeError, ValueError):
         raise ReadFailed('the probe answer is malformed')
     return found
@@ -1415,7 +1431,7 @@ def well_formed(memory):
     if not all(isinstance(entry, dict) and parse_time(entry.get('at'))
                for entry in (*seats.values(), *checked.values())):
         return False
-    if not all(entry.get('triage', True) is True for entry in seats.values()):
+    if not all(parse_time(entry['triage']) for entry in seats.values() if 'triage' in entry):
         return False
     return all(isinstance(entry.get('activity'), str) and isinstance(entry.get('cap', False), bool)
                for entry in checked.values())
@@ -1950,6 +1966,8 @@ class Round:
         self.cap_module = None
         # per repository, the issues that `work` or `untriaged` read in this pass
         self.issues = {}
+        # per repository that `candidates` gave, its place before a seat of this pass, or None
+        self.places = {}
         # per repository, the digest of its untriaged issues and landed holds that `tried_enough`
         # made in this pass
         self.digests = {}
@@ -3350,11 +3368,13 @@ class Round:
                 if not self.seat(repository, reference):
                     return None
                 if startable:
-                    since, number = startable[0]
+                    since, number, _level = startable[0]
                     minutes = int((self.clock() - since).total_seconds() // 60)
                     self.notes.append(f'waited {repository}#{number} {minutes}m')
                 if second:
-                    self.memory['seats'][repository]['triage'] = True
+                    seated = self.memory['seats'][repository]
+                    place = self.places[repository]
+                    seated['triage'] = seated['at'] if place is None else stamp(place)
                     self.memory['checked'].pop(repository, None)
                     # a new digest, or an entry that is old enough, starts again at 1
                     entry = self.memory['untriaged'].get(repository)
@@ -3413,7 +3433,8 @@ class Round:
                 part = names[first:first + PROBE_SIZE]
                 out = self.read(self.gh_read, 'api', 'graphql', '-f',
                                 'query=' + probe_query(part, ready, held))
-                found.update(parse_probe(out, part, scripts.settings['labels'], left_out))
+                found.update(parse_probe(out, part, scripts.settings['labels'], left_out,
+                                         scripts.triage))
         except ReadFailed:
             # so that a renamed repository is not asked for again until the list says so
             self.memory['repositories'] = {}
@@ -3509,9 +3530,9 @@ class Round:
     def candidates(self, scripts, names, probed, leased):
         """The names that may have work: those with a due `main-red` issue, which it puts in
         `red`, before the others; among each, those of `seat_first` in its order, then those of
-        `first_issues` in the order of their first issue, then the rest. Among each, by the time
-        since which the oldest startable issue has been startable, else by the newest of the attempt
-        and the seat, one never tried before all."""
+        `first_issues` in the order of their first issue, then the rest. Among each, those with a
+        startable issue by `best_startable`, then the others, one never tried first, then by the
+        newest of the attempt and the seat."""
         first = [name.lower() for name in self.policy['seat_first']]
         ordered = [name for name, _number in self.first_issues]
         state = self.module.snapshot()
@@ -3566,9 +3587,12 @@ class Round:
             lower = repository.lower()
             position = first.index(lower) if lower in first else len(first)
             directed = ordered.index(lower) if lower in ordered else len(ordered)
-            since = startable[0][0] if startable else max(times, default=None)
-            order.append((repository not in self.red, position, directed, since is not None,
-                          since, repository))
+            last = max(times, default=None)
+            place = parse_time(entry.get('triage'))
+            self.places[repository] = place or last
+            best = self.best_startable(startable, self.clock(), place)
+            order.append((repository not in self.red, position, directed, best is None,
+                          best or (last is not None, last), repository))
         return [entry[-1] for entry in sorted(order)]
 
     def main_red(self, scripts, repository, red, state, tried, seats):
@@ -3614,6 +3638,24 @@ class Round:
             return reference
         return None
 
+    def best_startable(self, startable, now, place):
+        """The sort key of a repository by its best issue of `startable`, as the probe gives it, or
+        None when that is empty: `(-rank, since)`, so that the smallest comes first. The docstring
+        above says what the rank is. `since` is `place`, that of a triage-only seat or None, when
+        that is earlier."""
+        if not startable:
+            return None
+        levels = self.scripts().triage.LEVELS
+        high = levels.index('high')
+        keys = []
+        for since, _number, level in startable:
+            rank = -1 if level is None else levels.index(level)
+            if rank < high:
+                rank = min(high, rank + max((now - since).days, 0))
+            keys.append((-rank, since))
+        rank, since = min(keys)
+        return rank, since if place is None else min(since, place)
+
     def triaged_since(self, entry, seat, startable):
         """Whether a triage-only seat made work startable, which lifts its rest. `entry` is that
         of `seats`, `seat` `(ended, state)` of the newest ended seat or None and `startable` that
@@ -3623,7 +3665,7 @@ class Round:
         at = parse_time(entry['at'])
         ended, state = seat
         return (type(state.get('exit')) is int and state['exit'] == 0 and ended > at
-                and any(since > at for since, _number in startable))
+                and any(since > at for since, _number, _level in startable))
 
     def resting(self, scripts, tried, seat, with_lane, again):
         """Whether a repository rests. `tried` is the last attempt and `seat` `(ended, state)` of
@@ -4198,10 +4240,13 @@ def selftest(junior, module):
             return [(argv[2], *argv[3:4]) for argv in self.calls]
 
     def ready_node(number, created='2026-11-30T00:00:00Z', labels=('triaged',), assigned=0,
-                   blockers=(), events=()):
+                   blockers=(), events=(), body='', priority=None):
         """A node of `ready` of the probe. `blockers` holds the time each closed, or None for an
-        open one; `events` holds `(kind, time, label or None)`."""
+        open one; `events` holds `(kind, time, label or None)`; `priority` is the option of the
+        native field."""
+        field = [] if priority is None else [{'name': priority, 'field': {'name': 'Priority'}}]
         return {'number': number, 'createdAt': created, 'assignees': {'totalCount': assigned},
+                'body': body, 'issueFieldValues': {'nodes': field},
                 'labels': {'nodes': [{'name': label} for label in labels]},
                 'blockedBy': {'nodes': [{'state': 'OPEN' if at is None else 'CLOSED',
                                          'closedAt': at} for at in blockers]},
@@ -4211,15 +4256,15 @@ def selftest(junior, module):
                     for kind, at, label in events]}}
 
     def ready_nodes(repo):
-        """What the probe reads of the ready issues of `repo`; `fields` may give `created` and
-        `events` of each."""
+        """What the probe reads of the ready issues of `repo`; `fields` may give `created`,
+        `events`, `body` and `priority` of each."""
         nodes = []
         for number in repo['ready']:
             fields = repo['fields'].get(number, {})
             nodes.append(ready_node(
                 number, labels=('triaged', *fields.get('labels', ())),
-                events=fields.get('events', ()),
-                **({'created': fields['created']} if 'created' in fields else {})))
+                **{key: fields[key] for key in ('created', 'events', 'body', 'priority')
+                   if key in fields}))
         return sorted(nodes, key=lambda node: node['createdAt'])[:STARTABLE_ISSUES]
 
     class Allowance:
@@ -4471,7 +4516,9 @@ def selftest(junior, module):
                     issues=self.issues, ready=shipped.triage.ready,
                     untriaged=shipped.triage.untriaged, for_owner=shipped.triage.for_owner,
                     author_login=shipped.triage.author_login,
-                    severity_word=shipped.triage.severity_word),
+                    severity_word=shipped.triage.severity_word, LEVELS=shipped.triage.LEVELS,
+                    priority_for=shipped.triage.priority_for,
+                    _issue_from_node=shipped.triage._issue_from_node),
                 deps=types.SimpleNamespace(
                     graph=self.graph, refs=shipped.deps.refs, refusals=self.refusals,
                     edges_and_withheld=self.edges_and_withheld),
@@ -5599,7 +5646,8 @@ def selftest(junior, module):
                        {'checked': {'o/r': {'at': ago(minutes=1)}}},
                        {'checked': {'o/r': {'at': 'x', 'activity': ''}}},
                        {'capped_seats': []}, {'capped_seats': {'ses_x': 'x'}},
-                       {'seats': {'o/r': {'at': ago(minutes=1), 'triage': 1}}})
+                       {'seats': {'o/r': {'at': ago(minutes=1), 'triage': 1}}},
+                       {'seats': {'o/r': {'at': ago(minutes=1), 'triage': True}}})
             for keys in damaged:
                 with scratch():
                     remember(**keys)
@@ -6019,7 +6067,8 @@ def selftest(junior, module):
                 answer = json.loads(Allowance(world=world).probe(query))
                 change(answer['data']['r0']['red'])
                 try:
-                    parse_probe(json.dumps(answer), ['o/r'], shipped.settings['labels'], ())
+                    parse_probe(json.dumps(answer), ['o/r'], shipped.settings['labels'], (),
+                                shipped.triage)
                 except ReadFailed:
                     return 'failed'
                 return 'read'
@@ -6040,7 +6089,8 @@ def selftest(junior, module):
                 answer = json.loads(Allowance(world=world).probe(query))
                 change(answer['data']['r0']['ready'])
                 try:
-                    parse_probe(json.dumps(answer), ['o/r'], shipped.settings['labels'], ())
+                    parse_probe(json.dumps(answer), ['o/r'], shipped.settings['labels'], (),
+                                shipped.triage)
                 except ReadFailed:
                     return 'failed'
                 return 'read'
@@ -6060,8 +6110,9 @@ def selftest(junior, module):
                        lambda ready: None, blocker('MERGED', None),
                        event('ClosedEvent', ago(days=1)), event('LabeledEvent', None),
                        blocker('CLOSED', None), of_node(assignees={'totalCount': None}),
-                       lambda ready: ready.update(nodes={}), of_node(number='1'))],
-                   ['read'] + ['failed'] * 7)
+                       lambda ready: ready.update(nodes={}), of_node(number='1'),
+                       of_node(body=1), of_node(issueFieldValues={'nodes': {}}))],
+                   ['read'] + ['failed'] * 9)
 
             with scratch():
                 remember(holds={'since': ago(days=1), 'repositories': {}},
@@ -6143,13 +6194,13 @@ def selftest(junior, module):
                 world = capped_world()
                 r = seat_pass(world, unfinished_limit=1)
                 expect('seat at the cap', (seated_in(r), said(r, *seating), world.graphs),
-                       (['o/b', 'o/c'], ['unfinished 1/1', 'cap 1 (o/a)'], []))
+                       (['o/c', 'o/b'], ['unfinished 1/1', 'cap 1 (o/a)'], []))
             with scratch(swept=120):
                 state_with(reviews=[waiting_review(1)])
                 hand_off(a)
                 r = seat_pass(capped_world(), unfinished_limit=1)
                 expect('seat at the cap', ([call[2] for call in r.commands.calls], seated_in(r)),
-                       (['next', 'junior-start', 'start', 'start', 'start'], ['o/b', 'o/c']))
+                       (['next', 'junior-start', 'start', 'start', 'start'], ['o/c', 'o/b']))
 
             with scratch():
                 world = full('o/a', pulls=[lane_pull(1, author='outsider'),
@@ -6665,20 +6716,53 @@ def selftest(junior, module):
                        {'blockers': [None]})],
                    [None] * 6)
 
-            def waits(**hours):
-                """A world of `o/<name>`, each with issue 1 startable for so many hours."""
+            def waits(**repos):
+                """A world of `o/<name>`, each with the issues that its value lists as `(hours
+                startable, fields)`; a number alone is one issue with no other field."""
                 world = World()
-                for name, count in hours.items():
-                    world.add(f'o/{name}', fields={1: {'created': ago(hours=count)}})
+                for name, issues in repos.items():
+                    issues = issues if isinstance(issues, list) else [issues]
+                    issues = [each if isinstance(each, tuple) else (each, {}) for each in issues]
+                    world.add(f'o/{name}', ready=list(range(1, len(issues) + 1)), fields={
+                        number: {'created': ago(hours=hours), **fields}
+                        for number, (hours, fields) in enumerate(issues, 1)})
                 return world
+
+            low, medium, high, urgent = ({'priority': word}
+                                         for word in ('Low', 'Medium', 'High', 'Urgent'))
 
             def two_waits():
                 remember(seats={'o/a': {'at': ago(hours=1)}, 'o/b': {'at': ago(hours=5)}})
-                return waits(b=2, a=3)
+                return waits(b=(2, medium), a=(3, medium))
 
             with scratch():
                 expect('pass longest startable first', seated_in(seat_pass(two_waits())),
                        ['o/a', 'o/b'])
+
+            def ordered(**repos):
+                with scratch():
+                    return seated_in(seat_pass(waits(**repos)))
+
+            expect('pass high before an older medium', ordered(a=(3, medium), b=(2, high)),
+                   ['o/b', 'o/a'])
+            expect('pass a day raises a medium to high', ordered(a=(2, high), b=(25, medium)),
+                   ['o/b', 'o/a'])
+            expect('pass a day raises a low to medium',
+                   [ordered(a=(3, medium), b=(25, low)), ordered(a=(25, low), b=(2, high))],
+                   [['o/b', 'o/a'], ['o/b', 'o/a']])
+            expect('pass the days raise no further than high',
+                   [ordered(a=(120, low), b=(1, urgent)), ordered(a=(1, high), b=(120, low))],
+                   [['o/b', 'o/a'], ['o/b', 'o/a']])
+            expect('pass no Priority comes after low', ordered(a=3, b=(2, low)), ['o/b', 'o/a'])
+            expect('pass the Priority is read from the field, the body and the Severity',
+                   ordered(a=(3, medium), b=(2, {'body': 'Priority: high'}),
+                           c=(1, {'labels': ('escaped-defect',), 'body': 'Severity: high'})),
+                   ['o/c', 'o/b', 'o/a'])
+            with scratch():
+                r = seat_pass(waits(a=[(5, medium), (1, high)], b=(0.5, high), c=(2, high)))
+                expect('pass the best issue gives the place, the oldest is named',
+                       (seated_in(r), 'waited o/a#1 300m' in r.parts),
+                       (['o/c', 'o/a', 'o/b'], True))
 
             def beside_an_ask(**policy):
                 """`two_waits` and `o/c`, which has only an ask and was seated 4 hours ago, with
@@ -6696,12 +6780,57 @@ def selftest(junior, module):
             with scratch():
                 expect('pass longest startable first, an ask',
                        beside_an_ask(seat_first=['o/d']),
-                       ['o/f', 'o/d', 'o/e', 'o/c', 'o/a', 'o/b'])
+                       ['o/f', 'o/d', 'o/e', 'o/a', 'o/b', 'o/c'])
+
+            with scratch():
+                remember(seats={'o/b': {'at': ago(hours=4)}, 'o/c': {'at': ago(hours=9)},
+                                'o/e': {'at': ago(hours=1)}})
+                world = waits(e=(1, medium))
+                for name in ('o/b', 'o/c', 'o/d'):
+                    world.add(name, ready=[], held=1, asks=[f'{name}#4 owner https://x'])
+                expect('pass nothing startable comes last', seated_in(seat_pass(world)),
+                       ['o/e', 'o/d', 'o/c', 'o/b'])
+
+            def triage_seats(rounds):
+                """`o/a` and `o/b`, seated 10 and 5 hours ago, get `rounds` triage-only seats each.
+                Then each has a medium issue startable, `o/a` after `o/b`. Returns the `triage` of
+                their entries, the order of the pass that finds those, their entries after it and
+                the order of the pass after that."""
+                with scratch():
+                    remember(seats={'o/a': {'at': ago(hours=10)}, 'o/b': {'at': ago(hours=5)}})
+                    world = World()
+                    for name in ('o/a', 'o/b'):
+                        world.add(name, ready=[], untriaged={1: {}})
+                    for turn_number in range(rounds):
+                        minute = 40 * turn_number
+                        for repo in world.repos.values():
+                            repo['untriaged'] = {turn_number + 1: {}}
+                        pass_at(world, minute)
+                        for session, name in zip((str(turn_number), str(turn_number + 4)),
+                                                 ('o/a', 'o/b')):
+                            seat_ran(session, name, -(minute + 2), started=-(minute + 1))
+                    kept = [memory()['seats'][name].get('triage') for name in ('o/a', 'o/b')]
+                    last = 40 * rounds - 40
+                    for name, at in (('o/a', last + 3), ('o/b', last + 1)):
+                        world.repos[name].update(ready=[9], untriaged={}, fields={9: {
+                            'priority': 'Medium',
+                            'events': [('LabeledEvent', stamp(later(at)), 'triaged')]}})
+                    first = seated_in(pass_at(world, last + 5))
+                    entries = [sorted(memory()['seats'][name]) for name in ('o/a', 'o/b')]
+                    for session, name in (('2', 'o/a'), ('3', 'o/b')):
+                        seat_ran(session, name, -(last + 7), started=-(last + 6))
+                    return kept, first, entries, seated_in(pass_at(world, last + 45))
+
+            places = [ago(hours=10), ago(hours=5)]
+            expect('pass a triage seat keeps the first place', triage_seats(1),
+                   (places, ['o/a', 'o/b'], [['at'], ['at']], ['o/b', 'o/a']))
+            expect('pass a second triage seat keeps the first place', triage_seats(2)[:2],
+                   (places, ['o/a', 'o/b']))
 
             def after_triage(entry=None, ended=5, code=0, since=10):
                 """A pass over `o/r` after a seat that the pass started 20 minutes ago."""
                 with scratch():
-                    remember(seats={'o/r': {'at': ago(minutes=20), 'triage': True}
+                    remember(seats={'o/r': {'at': ago(minutes=20), 'triage': ago(hours=2)}
                                     if entry is None else entry})
                     seat_ran('1', 'o/r', ended, code=code, lane=False, started=19)
                     world = World().add('o/r', fields={1: {
@@ -6735,7 +6864,7 @@ def selftest(junior, module):
                 expect('pass triage seat lifts one rest',
                        (first, marked, second, entry, seated_in(third),
                         'resting 1' in third.parts),
-                       (['o/a'], (True, False), ['o/a'], {'at': stamp(later(5))}, [], True))
+                       (['o/a'], (stamp(now), False), ['o/a'], {'at': stamp(later(5))}, [], True))
 
             def noted(dry):
                 with scratch():
@@ -7063,7 +7192,8 @@ def selftest(junior, module):
                    [f'{name}.{function}' for name, functions in (
                        ('lease', ('find_issue', 'parse_table', 'live')),
                        ('triage', ('issues', 'ready', 'untriaged', 'for_owner', 'author_login',
-                                   'severity_word')),
+                                   'severity_word', 'LEVELS', 'priority_for',
+                                   '_issue_from_node')),
                        ('deps', ('graph', 'refs')),
                        ('trust', ('load_trust', 'item', 'acceptance', 'TRUSTED', 'ACCEPTED',
                                   'author_trusted', 'wait_trust')),
