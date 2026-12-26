@@ -83,7 +83,9 @@ keeps out of the repositories it lists, within the limits of `script/orchestrato
 says each step, its limits and its files. It then starts a repository owner in each repository that
 passes the seating tests of `skills/queue/SKILL.md`, within the policy's `[pass]` `seat_first`,
 `seat_skip` and `seats_max` and the cap on unfinished pull requests ("THE SEATS" in
-`script/orchestrator_pass.py`). It calls no model and waits for no run. It prints `review <pull
+`script/orchestrator_pass.py`). While the gateway's status at `[pass]` `new_work_status` holds new
+work, it starts no first Opus senior of a security issue, and owners only for a red `main`
+("NEW WORK" there). It calls no model and waits for no run. It prints `review <pull
 request>` for each review it starts, one line for each record, `junior <session> <pull request>` or
 `skip <session> <reason>`, `queued <session> <lane>` or `queued foreground <lane>` for each queued
 start, `return <session> <pull request>` for each senior it returns to a lane, `sonnet <session>
@@ -104,8 +106,8 @@ request>`, `skip opus <pull request>
 <reason>`, `would start opus <issue>`, `skip opus <issue> <reason>`, `would ask <pull request or
 issue> <cause>`, `would sweep` or `skip sweep <word>`, `would watch
 <pull request>`, `would hold <repository> (<session> <session>)`, `would seat <repository>
-(<reference>)`, `skip <repository> <reason>` and a last line that begins `dry-run`; it starts
-nothing and writes no file of the pass.
+(<reference>)`, `would hold back <what>`, `skip <repository> <reason>` and a last line that begins
+`dry-run`; it starts nothing and writes no file of the pass.
 The policy's `[pass]` `starts_per_day` (200 when absent) limits the starts that passes make, and
 passes seat no owner once 80 percent of them are used.
 

@@ -41,9 +41,10 @@ is not in a list that has names; the names under `holds` stay. `idle`, there onl
 24 hours old, holds per pull request, in lower case, the times of the starts of the idle lanes.
 `review_asks`, there only while the board holds one of them, holds per pull request, in lower case,
 the time of the wait line whose review a pass asked for.
-`new_work_held_since`, there from a read of the gateway's status that said new work waits until one
-that says it starts, holds the time of the first of those reads; a pass that would ask and has no
-`new_work_status` removes it, so that a key added again starts the hours afresh. It
+`new_work_held_since` and `new_work_held_at`, there from a read of the gateway's status that said
+new work waits until one that says it starts, hold the time of the first read of those in a row and
+of the newest ("NEW WORK"); a pass that would ask and has no `new_work_status` removes both, so that
+a key added again starts the hours afresh. It
 is written through a temporary file and `os.replace`.
 `pass.log` has one line for each pass. A `pass.json` that cannot be parsed refuses the pass, because
 the count of starts is unknown. A pass that holds the lock and fails writes `<time> pass: failed
@@ -355,9 +356,11 @@ seated only in the repositories with a due `main-red` issue, since a red main st
 under way. The line of the pass then ends with `cheap-routes-busy`, unless the seats ended it with
 another word, and a dry run prints `would hold back <what>` for each start that is held. The hold
 ends after `NEW_WORK_HOURS` of `false` in a row, by the clock of the pass and not by the status,
-with the note `cheap-routes-busy-too-long`. Any other answer, or none, holds nothing and leaves the
-time of the first `false` as it was, with the note `new-work-status-unread (<cause>)`: `no answer`,
-`http <code>`, `too long` or `not a status`. No line names the address.
+with the note `cheap-routes-busy-too-long`. The two hours start again at a `false` that comes
+`NEW_WORK_GAP_MINUTES` or more after the newest one before it, since a pass on a full host does not
+ask and the status may have been `true` in between. Any other answer, or none, holds nothing and
+leaves both times as they were, with the note `new-work-status-unread (<cause>)`: `no answer`, `http
+<code>`, `too long` or `not a status`. No line names the address.
 
 THE HOLD. When the last two owner seats of a repository that say something of it both failed on this
 host, passes seat it no more and open one issue there, titled `HOLD_TITLE`, or comment on the open
@@ -591,8 +594,10 @@ nifeos/agent_workflow#634; `FIRST_ISSUES_BRIEF`, `Round.first_issues`, `Round.re
 `Round.listed` and the part `directions-ignored`, provisional, minted 2026-12-25 (UTC) in
 nifeos/agent_workflow#502; `Round.idle`, provisional, minted 2026-12-25 (UTC) in
 nifeos/agent_workflow#544, whose other names `script/orchestrator_idle.py` lists;
-`Round.new_work_held`, `Round.new_work_waits`, `read_status`, `status_opener`, `NoRedirect`,
-`NEW_WORK_HOURS`, `STATUS_SECONDS`, `STATUS_BYTES`, the key `new_work_held_since` and the words
+`Round.new_work_held`, `Round.forget_new_work`, `Round.new_work_waits`, `read_status`,
+`status_opener`, `NoRedirect`,
+`NEW_WORK_HOURS`, `NEW_WORK_GAP_MINUTES`, `STATUS_SECONDS`, `STATUS_BYTES`, the keys
+`new_work_held_since` and `new_work_held_at` and the words
 `cheap-routes-busy`, `cheap-routes-busy-too-long`, `new-work-status-unread` and `would hold back`,
 provisional, minted 2026-12-26 (UTC) by lane/696-hold-new-work.
 """
@@ -676,6 +681,8 @@ SWEEP_MINUTES = 60
 # How long the gateway's status may hold back new work, how long each wait on the socket of one
 # read of it may take and how much of its answer is read.
 NEW_WORK_HOURS = 2
+# how long after the newest `false` of the status the next one starts the hours again
+NEW_WORK_GAP_MINUTES = 30
 STATUS_SECONDS = 5
 STATUS_BYTES = 65536
 # how long after a shepherd or a senior ended a pass still starts the watch runs it asked for
@@ -1256,9 +1263,10 @@ def session_states(junior):
 def well_formed(memory):
     """Whether the seats' three keys of `pass.json`, the capped seats', the sweep's, the watch
     runs', the returns', the Sonnet seniors', the holds', `untriaged`, `opus_issues`, `idle`,
-    `review_asks` and `new_work_held_since` have their shapes."""
-    if 'new_work_held_since' in memory and not parse_time(memory['new_work_held_since']):
-        return False
+    `review_asks`, `new_work_held_since` and `new_work_held_at` have their shapes."""
+    for key in ('new_work_held_since', 'new_work_held_at'):
+        if key in memory and not parse_time(memory[key]):
+            return False
     if 'holds' in memory:
         holds = memory['holds']
         if not (isinstance(holds, dict) and parse_time(holds.get('since'))
@@ -2143,21 +2151,32 @@ class Round:
         word = self.seats(free, limit, allowed)
         return self.finish(word or ('cheap-routes-busy' if self.new_work_waits else None))
 
+    def forget_new_work(self):
+        """Drop the times of the status's `false`."""
+        for key in ('new_work_held_since', 'new_work_held_at'):
+            self.memory.pop(key, None)
+
     def new_work_held(self):
         """Whether new work waits: the gateway's status says that only a dearer route is open
         ("NEW WORK" above)."""
         address = self.policy['new_work_status']
         if address is None:
-            self.memory.pop('new_work_held_since', None)
+            self.forget_new_work()
             return False
         start, cause = read_status(self.opener, address)
         if cause is not None:
             self.notes.append(f'new-work-status-unread ({cause})')
             return False
         if start:
-            self.memory.pop('new_work_held_since', None)
+            self.forget_new_work()
             return False
-        since = self.memory.setdefault('new_work_held_since', stamp(self.clock()))
+        now = stamp(self.clock())
+        newest = self.memory.get('new_work_held_at')
+        if (newest is None or self.clock() - parse_time(newest)
+                >= datetime.timedelta(minutes=NEW_WORK_GAP_MINUTES)):
+            self.memory['new_work_held_since'] = now
+        since = self.memory.setdefault('new_work_held_since', now)
+        self.memory['new_work_held_at'] = now
         if self.clock() - parse_time(since) < datetime.timedelta(hours=NEW_WORK_HOURS):
             return True
         self.notes.append('cheap-routes-busy-too-long')
@@ -12755,6 +12774,9 @@ Recommendation: A, because the class of the issue stands and only this cause hol
             def since():
                 return memory().get('new_work_held_since')
 
+            def newest():
+                return memory().get('new_work_held_at')
+
             with lanes(claude_seniors=1):
                 status = Status(goes)
                 r = issue_pass(due(), opener=status)
@@ -12793,7 +12815,8 @@ Recommendation: A, because the class of the issue stands and only this cause hol
             for minutes in (119, 120):
                 with lanes(claude_seniors=1):
                     gh = due()
-                    issue_pass(gh, opener=Status())
+                    for between in (0, 29, 58, 87, 116):
+                        issue_pass(gh, between, opener=Status())
                     r = issue_pass(gh, minutes, opener=Status())
                     got.append((started_new(r), held_word(r), since()))
             expect('new work waits for two hours at most', got,
@@ -12802,12 +12825,34 @@ Recommendation: A, because the class of the issue stands and only this cause hol
             with lanes(claude_seniors=1):
                 gh = due()
                 issue_pass(gh, opener=Status())
-                issue_pass(gh, 60, opener=Status(goes))
-                removed = since()
-                r = issue_pass(gh, 121, opener=Status())
+                issue_pass(gh, 10, opener=Status(goes))
+                removed = (since(), newest())
+                r = issue_pass(gh, 20, opener=Status())
                 expect('new work: true starts the hours again',
                        (removed, since(), held_word(r)),
-                       (None, stamp(later(121)), (True, False)))
+                       ((None, None), stamp(later(20)), (True, False)))
+
+            with lanes(claude_seniors=1):
+                gh = due()
+                issue_pass(gh, opener=Status())
+                state_with(rows=16)
+                status = Status(goes)
+                issue_pass(gh, 60, opener=status)
+                state_with()
+                r = issue_pass(gh, 180, opener=Status())
+                expect('new work: an old false starts no hours',
+                       (status.calls, started_new(r), held_word(r), since()),
+                       ([], neither, (True, False), stamp(later(180))))
+
+            got = []
+            for minutes in (29, 30):
+                with lanes(claude_seniors=1):
+                    gh = due()
+                    issue_pass(gh, opener=Status())
+                    issue_pass(gh, minutes, opener=Status())
+                    got.append((since(), newest()))
+            expect('new work: a gap of 30 minutes starts the hours again', got,
+                   [(stamp(now), stamp(later(29))), (stamp(later(30)), stamp(later(30)))])
 
             first_false = ago(minutes=30)
             unread = (
@@ -12828,12 +12873,14 @@ Recommendation: A, because the class of the issue stands and only this cause hol
             got, want = [], []
             for answer, cause in unread:
                 with lanes(claude_seniors=1):
-                    remember(new_work_held_since=first_false)
+                    remember(new_work_held_since=first_false, new_work_held_at=first_false)
                     r = issue_pass(due(), opener=Status(answer))
                     named = address in r.out + r.err + read('pass.log')
                     got.append((started_new(r), f'new-work-status-unread ({cause})' in r.parts,
-                                held_word(r), since(), named, 'secret-host' in r.out + r.err))
-                    want.append((both, True, (False, False), first_false, False, False))
+                                held_word(r), since(), newest(), named,
+                                'secret-host' in r.out + r.err))
+                    want.append((both, True, (False, False), first_false, first_false, False,
+                                 False))
             expect('new work: an unreadable status holds nothing', got, want)
 
             with lanes(claude_seniors=1):
@@ -12850,11 +12897,11 @@ Recommendation: A, because the class of the issue stands and only this cause hol
                        (started_new(r), status.calls), (both, []))
 
             with lanes(claude_seniors=1):
-                remember(new_work_held_since=ago(hours=3))
+                remember(new_work_held_since=ago(hours=3), new_work_held_at=ago(minutes=1))
                 gh = due()
                 set_policy(slots=16, per_owner=3, claude_seniors=1)
                 issue_pass(gh, opener=Status())
-                expect('new work: no address forgets the first false', since(), None)
+                expect('new work: no address forgets both times', (since(), newest()), (None, None))
 
             with lanes(claude_seniors=1):
                 status = Status()
