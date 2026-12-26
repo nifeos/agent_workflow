@@ -888,8 +888,9 @@ An issue is launchable when all six tests hold. The action scripts are in
    has the whole rule, with the forms of `Part of` that count.
 
    When only merged lane pull requests refuse an issue, `triage.py ready` ends its line with
-   `merged part:` and them. Read the issue and those pull requests with `inbox.py item`, then do one
-   of these:
+   `merged part:` and them. It marks neither the cleanup issue nor an issue that a pull request
+   outside the trusted organizations refuses; such a pull request is no evidence. Read the issue and
+   those pull requests with `inbox.py item`, then do one of these:
 
    - Nothing is left: close it as completed, with the pull requests as evidence.
    - Work is left that no open issue carries: file it as its own issue (`skills/writing/SKILL.md`,

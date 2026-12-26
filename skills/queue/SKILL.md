@@ -1247,11 +1247,24 @@ A repository also gets its owner when tests 1 and 2 hold and `agents/repo-owner/
 asks <owner>/<repo>` prints a line whose second word is `owner` or `review`, whatever test 4
 says: an ask waits on the owner.
 
-When tests 1 and 2 hold and a repository has neither an issue that passes test 4 nor such an ask,
+A repository also gets its owner for an issue that only merged parts hold: a ready issue, not the
+cleanup issue, that test 4 refuses for nothing but merged lane pull requests of the trusted
+organizations. `script/orchestrator pass` seats for it, and again only after a newer merge, after
+the issue became startable anew, after a seat that failed, or after 7 days
+(`script/orchestrator_pass.py`, "THE SEATS"). That seat's brief has these lines after the others,
+with one line for each such issue, as `<owner>/<repo>#<N> (<pull requests>)`:
+
+```
+Only merged pull requests hold these issues. Read each one and do what test 4 of the launchable
+test says: close it, or file the work that is left.
+<issues>
+```
+
+When tests 1 and 2 hold and a repository has none of these,
 `script/orchestrator pass` also seats an owner there when an untriaged issue does not wait on its
 author (`agents/repo-owner/scripts/triage.py`, `for_owner`) or when
 `agents/repo-owner/scripts/holds.py landed <owner>/<repo>` prints a line whose second word is
-`owner`, after every repository that has one of the two.
+`owner`, after every repository that has one of these.
 
 It seats one owner at a time, save as this paragraph says below, and only while
 `script/opencode_junior status` prints `slots <used>/<total>` with `<used>` below `<total>`; when
@@ -1263,7 +1276,8 @@ Only when `wait` prints `repo-owner <session> succeeded` or `failed` does it che
 repository. With a `seats_max` over 1 in the host's policy, the orchestrator's session does not wait
 for that: it may check and seat the next repository while fewer than `seats_max` owner seats run or
 are queued, and it runs `wait` for each seat that it started. The seat's brief names no item, save
-that of a repository with a due `main-red` issue and those of the directions file:
+that of a repository with a due `main-red` issue, those of the directions file and those that only
+merged parts hold:
 
 ```
 Take the seat for <owner>/<repo> and run one turn as agents/repo-owner.md says: the start of
