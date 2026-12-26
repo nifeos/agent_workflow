@@ -195,6 +195,9 @@ the junior's last message.
 With a route file, an opencode run also writes `<log base>.route.json`, the checked copy that its
 `OPENCODE_CONFIG` names (name provisional, minted 2026-12-24 (UTC)).
 
+A Claude Code run in a folder with `AGENTS.md` files also writes `<log base>.instructions.md`, their
+text as the run was given it, with mode 0600 (name provisional, minted 2026-12-26 (UTC)).
+
 Both also write `<log base>.commands`, the commands file: one line for each shell command the
 junior ran, `<exit>\\t<command>`. `<exit>` is the exit code of the whole shell call, which is its
 last command's, or `-` when opencode did not give one; a gate counts only from a line that runs it
@@ -15754,6 +15757,11 @@ def selftest_run_configuration(expect):
             link('c/cased/x/Agents.MD', 'outside.md')
             expect('configuration a link out under another letter case is refused',
                    found('c', 'c/cased'), out('x/Agents.MD', 'outside.md'))
+            os.makedirs(at('outside-rules'))
+            repository('c/folder')
+            link('c/folder/AGENTS.md', 'outside-rules')
+            expect('configuration a link out to a folder is refused', found('c', 'c/folder'),
+                   out('AGENTS.md', 'outside-rules'))
 
             repository('d/repo')
             put('d/repo/docs/rules.md')
@@ -15896,6 +15904,21 @@ def selftest_run_configuration(expect):
             expect('configuration a route copy, the pins and the file stand together',
                    given and (given[0], given[1], given[2].endswith('.route.json')),
                    ('1', dict(pins, instructions=[rules]), True))
+
+            def copies():
+                return sorted(os.path.join(folder, name)
+                              for folder, _, names in os.walk(os.path.join(tmp, 'cache'))
+                              for name in names if name.endswith('.route.json'))
+
+            before = copies()
+            os.remove(rules)
+            os.symlink(brief, rules)
+            r, given = run('start', tree, brief, '--parent', 'none', OPENCODE_CONFIG=route)
+            expect('configuration a refused start leaves no route copy',
+                   (r.returncode != 0, given,
+                    'a link leads out of the worktree: "AGENTS.md"' in r.stderr,
+                    bool(before), copies() == before),
+                   (True, None, True, True, True))
     finally:
         os.environ.clear()
         os.environ.update(saved)
