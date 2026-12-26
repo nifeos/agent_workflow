@@ -426,8 +426,8 @@ Without the `environment` file the unit does not start at all, so no pass runs q
 shipped routes.
 
 **Undo step 1.** Delete the drop-in, then `systemctl --user daemon-reload`; the `show` line above is
-then empty. This also undoes step 2. If step 2 was done, put the `.step1` files in use as well.
-Otherwise the drop-in, when it is written again, moves the repository owners too. Keep the other
+then empty. This also undoes every later step. If one was done, put the `.step1` files in use as
+well. Otherwise the drop-in, when it is written again, moves the later roles too. Keep the other
 three files until every session that began with them has ended.
 
 **Step 2: the repository owners.**
@@ -456,22 +456,28 @@ engineers stay on the gateway.
 A start that falls between the two renames is whole: it runs on the model that `repo-owner.toml`
 names at that moment, and the provider is in both forms of `opencode.json`.
 
+**The other roles.** Each further role moves as the repository owners did: copy the kept files of
+the last step to the next number, add the role's line to each of the two, check them with `routes`,
+put them in use, `opencode.json` first, and look at the state of the first detached run, or at the
+gateway's own log for a role that runs in the foreground. Undo a step by putting the kept files of
+the step before in use, `repo-owner.toml` first. `lane` and `senior-engineer` are one definition
+under two names, so move them in one step.
+
 **What happens to sessions in either undo.**
 
 - One that is running goes on with the model it began with until it ends, and no edit of the files
   moves it. It also keeps the route file it began with, and so does each run that it starts. So a
-  junior engineer or a repository owner that it launches as a subagent still runs on the gateway
-  after the undo, whatever model the session itself runs on, and no state shows it. The gateway is
-  out of use only when every opencode session that began with the files, and every run that such a
-  session started, has ended. A pass that is running when the drop-in goes keeps the variables until
-  it ends.
+  moved role that it launches as a subagent still runs on the gateway after the undo, whatever
+  model the session itself runs on, and no state shows it. The gateway is out of use only when
+  every opencode session that began with the files, and every run that such a session started, has
+  ended. A pass that is running when the drop-in goes keeps the variables until it ends.
 - When the gateway is down, end the sessions that run on it. For a junior engineer:
   `script/opencode_junior stop <session> --parent <uuid>`, with the uuid of the agent that started
-  it, which `script/agent_id show <session>` prints. `stop` refuses a repository owner that a pass
-  started, since it has no parent. A person ends that one by sending SIGTERM to the `launcher_pid`
-  in its state file, after `ps -ww -o args= -p <launcher_pid>` has shown `script/opencode_junior`
-  with that session or its repository, or with `drain` alone when the start had waited in the queue.
-  The launcher then ends the whole run.
+  it, which `script/agent_id show <session>` prints. `stop` refuses a repository owner or a
+  shepherd that a pass started, since it has no parent. A person ends that one by sending SIGTERM
+  to the `launcher_pid` in its state file, after `ps -ww -o args= -p <launcher_pid>` has shown
+  `script/opencode_junior` with that session or its repository, or with `drain` alone when the start
+  had waited in the queue. The launcher then ends the whole run.
 - After the undo of step 1, the next `continue` of a session that began on the gateway, such as a
   junior sent back to work, runs on the role's shipped route, says so on stderr, and its note names
   that route's trailer. After the undo of step 2 alone, a continued owner session stays on the
@@ -480,11 +486,10 @@ names at that moment, and the provider is in both forms of `opencode.json`.
 
 **What it covers.** What the timer's pass starts, and what those sessions start. A pass, a `start`,
 a `continue`, a `junior-start`, a `hand-off` or a `drain` run in any other shell, a person's or the
-orchestrator's, uses the shipped routes, and a gateway session continued there moves to the shipped
-route and says so on stderr. To keep it on the gateway, run the command as
-`(set -a; . <folder>/environment; <command>)`. A repository owner that the orchestrator seats from
-its own session runs on the shipped route. A Claude Code session that the launcher started does not
-have `OPENCODE_CONFIG`; `start` and `continue` are refused in it anyway, and the junior that it
+orchestrator's, uses the shipped routes, whatever its role, and a gateway session continued there
+moves to the shipped route and says so on stderr. To keep it on the gateway, run the command as
+`(set -a; . <folder>/environment; <command>)`. A Claude Code session that the launcher started does
+not have `OPENCODE_CONFIG`; `start` and `continue` are refused in it anyway, and the junior that it
 hands off is started by the pass, with the files. So count runs by the `model` in each session's
 state and never by role. A session that began on Vercel stays there when it is continued. A start
 with `--model` runs on the model it names.
@@ -499,9 +504,9 @@ with `--model` runs on the model it names.
   let the sessions on the gateway end first. While the gateway may change it without notice, write
   `snapshot = "none"`: the trailer is then `DeepSeek V4.1 Flash`, which stays true.
 - A subagent of a moved role runs on the gateway too, and no launcher note reaches it: it signs the
-  trailer in its brief. So a brief for a junior engineer that is launched as a subagent names the
-  gateway's trailer. Only `junior-engineer` and `repo-owner` can be moved: the launcher refuses a
-  route file that names another role.
+  trailer in its brief. So the brief of any subagent of a moved role names the gateway's trailer.
+  Every role of the launcher can be moved, and the launcher refuses a route file that names any
+  other, the orchestrator included.
 - opencode holds no price for the gateway's model, so a run there shows `cost unknown`, and its
   spending is read at the gateway. `script/orchestrator`'s total leaves it out. A session that ran
   on both providers shows only the Vercel part, as if it were the whole. For a lane with any run on
@@ -519,6 +524,8 @@ with `--model` runs on the model it names.
 - When the provider's entry is missing or the gateway is away, no other provider is tried.
 - An agent ID minted by a session without the variables, for a junior that a pass then starts, has
   the shipped model in the agent ledger. The session's state has the right one.
+- A hold on Vercel stops the pass for every role, those on the gateway included, until Vercel
+  answers a probe or `flash_host` changes. A `start` by hand of a role on the gateway is not held.
 
 ## The rule hook
 
