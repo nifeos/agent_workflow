@@ -277,11 +277,13 @@ and so does the first Claude senior of a security issue, which is new work), and
 have a ledger (kept `REPOSITORIES_MINUTES`), the lease issue, and one probe query for each
 `PROBE_SIZE` repositories that counts the ready and held issues, the open issues and the open pull
 requests and gives the newest update, the repository's activity, and the `STARTABLE_ISSUES` oldest
-ready issues. Such an issue is startable when it has no assignee, no label of `[labels]` `holds`,
-`closed` or `ignore`, no open issue that blocks it and, over a `claude_seniors` of 0, not the label
-`security`; it has been startable since the newest of its creation, its labellings with a `ready`
-label, the removals of a `holds` label, its unassignments and the closings of its blockers
-(`startable_since`). The probe also reads its body and its Priority field, and its level is the
+ready issues. The pass reads the other ready issues of a repository that has more in a query of its
+own, `READY_PAGE` at a time (`ready_query`), so that all of them are read. Such an issue is
+startable when it has no assignee, no label of `[labels]` `holds`, `closed` or `ignore`, no open
+issue that blocks it and, over a `claude_seniors` of 0, not the label `security`; it has been
+startable since the newest of its creation, its labellings with a `ready` label, the removals of a
+`holds` label, its unassignments and the closings of its blockers (`startable_since`). The probe
+also reads its body and its Priority field, and its level is the
 Priority in force (`triage.priority_for`). The pass drops a repository that has a
 seat running or queued (`seated`), has a live lease (`leased`), rests (`resting`: `REST_MINUTES`
 after an attempt or a seat, and `IDLE_REST_MINUTES` after a seat that failed or started no lane,
@@ -473,11 +475,10 @@ A queued start with its own `--model vercel/…` stops
 `drain` under such a hold, and that ends the pass, even when every role has moved.
 A status that is wrongly `false` can hold new work again after a stretch of 30 minutes or more in
 which no pass asked.
-The wait is read from the `STARTABLE_ISSUES` oldest triaged issues and their last 20 events, a
-dependency written only in text is not seen until the full check, and a repository whose oldest
-issue its owner leaves unstarted comes first again after each rest. An issue has its own Priority
-here: the Priority that a blocker takes from the issues behind it comes with
-nifeos/agent_workflow#706.
+The wait is read from the last 20 events of an issue, a dependency written only in text is not seen
+until the full check, and a repository whose oldest issue its owner leaves unstarted comes first
+again after each rest. An issue has its own Priority here: the Priority that a blocker takes from
+the issues behind it comes with nifeos/agent_workflow#706.
 `launchable` counts issues with the label `security` too, which no seat starts. A record that
 is `hand-off-starting` is counted and never touched; a person looks at it. An
 edit that somebody else makes to the body of a pull request between the read and the write of a
@@ -636,8 +637,9 @@ nifeos/agent_workflow#544, whose other names `script/orchestrator_idle.py` lists
 `new_work_held_since` and `new_work_held_at` and the words
 `cheap-routes-busy`, `cheap-routes-busy-too-long`, `new-work-status-unread` and `would hold back`,
 provisional, minted 2026-12-26 (UTC) by lane/696-hold-new-work; `STARTABLE_ISSUES`,
-`startable_since`, `Round.best_startable`, `Round.triaged_since`, the key `triage` of an entry of
-`seats` and the word `waited`, provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#714.
+`READY_PAGE`, `READY_NODE`, `ready_query`, `read_ready`, `startable_since`, `Round.best_startable`,
+`Round.triaged_since`, the key `triage` of an entry of `seats` and the word `waited`, provisional,
+minted 2026-12-26 (UTC) in nifeos/agent_workflow#714.
 """
 
 import contextlib
@@ -761,6 +763,8 @@ UNTRIAGED_HOURS = 24
 PROBE_SIZE = 20
 # the oldest ready issues per repository that the probe reads, to see how long work has waited
 STARTABLE_ISSUES = 10
+# the ready issues of a repository with more that one query of its own reads
+READY_PAGE = 50
 # the title of the issue that says a repository is held, by which a pass finds it again
 HOLD_TITLE = 'Unattended passes hold this repository: two owner seats in a row failed'
 # how long before a seat's end another run must have been answered for its timeout, or its refused
@@ -1230,6 +1234,29 @@ def seat_scripts(junior):
     return types.SimpleNamespace(settings=loaded['triage'].config.load(), **loaded)
 
 
+# what a query reads of each ready issue, and `read_ready` reads of its answer
+READY_NODE = (
+    'pageInfo{hasNextPage endCursor} '
+    'nodes{number createdAt body assignees{totalCount} '
+    'labels(first:20){nodes{name}} blockedBy(first:10){nodes{state closedAt}} '
+    'issueFieldValues(first:20){nodes{... on IssueFieldSingleSelectValue'
+    '{name field{... on IssueFieldSingleSelect{name}}}}} '
+    'timelineItems(last:20,itemTypes:[LABELED_EVENT,UNLABELED_EVENT,UNASSIGNED_EVENT])'
+    '{nodes{__typename ... on LabeledEvent{createdAt label{name}} '
+    '... on UnlabeledEvent{createdAt label{name}} '
+    '... on UnassignedEvent{createdAt}}}}')
+
+
+def ready_query(name, ready, cursor):
+    """The GraphQL query for the `READY_PAGE` ready issues of the repository `name` after
+    `cursor`, oldest first."""
+    owner, repository = name.split('/', 1)
+    return (f'query{{repository(owner:{json.dumps(owner)},name:{json.dumps(repository)}){{'
+            f'ready:issues(states:OPEN,labels:{json.dumps(list(ready))},first:{READY_PAGE},'
+            f'after:{json.dumps(cursor)},orderBy:{{field:CREATED_AT,direction:ASC}})'
+            f'{{{READY_NODE}}}}}}}')
+
+
 def probe_query(names, ready, held):
     """One GraphQL query with an alias `r<n>` for each repository."""
     newest = 'first:1,orderBy:{field:UPDATED_AT,direction:DESC}'
@@ -1240,14 +1267,7 @@ def probe_query(names, ready, held):
             f'r{index}:repository(owner:{json.dumps(owner)},name:{json.dumps(repository)}){{'
             f'ready:issues(states:OPEN,labels:{json.dumps(list(ready))},'
             f'first:{STARTABLE_ISSUES},orderBy:{{field:CREATED_AT,direction:ASC}})'
-            '{totalCount nodes{number createdAt body assignees{totalCount} '
-            'labels(first:20){nodes{name}} blockedBy(first:10){nodes{state closedAt}} '
-            'issueFieldValues(first:20){nodes{... on IssueFieldSingleSelectValue'
-            '{name field{... on IssueFieldSingleSelect{name}}}}} '
-            'timelineItems(last:20,itemTypes:[LABELED_EVENT,UNLABELED_EVENT,UNASSIGNED_EVENT])'
-            '{nodes{__typename ... on LabeledEvent{createdAt label{name}} '
-            '... on UnlabeledEvent{createdAt label{name}} '
-            '... on UnassignedEvent{createdAt}}}}} '
+            f'{{totalCount {READY_NODE}}} '
             f'held:issues(states:OPEN,labels:{json.dumps(list(held))}){{totalCount}} '
             'issues:issues(states:OPEN){totalCount} '
             'open:pullRequests(states:OPEN){totalCount} '
@@ -1293,17 +1313,42 @@ def startable_since(node, labels, left_out):
     return max(times)
 
 
+def read_ready(connection, label_settings, left_out, triage):
+    """`(startable, cursor)` of a `ready` of an answer: `(since, number, level)` of each issue that
+    `startable_since` gives a time, and the cursor after which there are more, or None. A malformed
+    answer raises KeyError, TypeError or ValueError."""
+    if not isinstance(connection['nodes'], list):
+        raise TypeError('ready')
+    startable = []
+    for node in connection['nodes']:
+        if not (type(node['number']) is int
+                and (node['body'] is None or isinstance(node['body'], str))
+                and isinstance(node['issueFieldValues']['nodes'], list)):
+            raise TypeError('ready')
+        since = startable_since(node, label_settings, left_out)
+        if since is not None:
+            level = triage.priority_for(triage._issue_from_node(node))
+            startable.append((since, node['number'], level))
+    page = connection['pageInfo']
+    more, cursor = page['hasNextPage'], page['endCursor']
+    if type(more) is not bool or more and not (isinstance(cursor, str) and cursor):
+        raise TypeError('pageInfo')
+    return startable, cursor if more else None
+
+
 def parse_probe(out, names, label_settings, left_out, triage):
-    """Per name `((ready, held, open, others), activity, red, startable)`, where `others` is the
+    """`(found, more)`. `found` has per name `((ready, held, open, others), activity, red,
+    startable)`, where `others` is the
     open issues less one for the ledger, at least 0, and `red` lists the `main-red` issues, newest
     first, each as `number`, `created` (a time), `body`, `author` (may be None), `assigned` (a
     count) and `labels` (`[{'name': ...}]`), and `startable` lists `(since, number, level)` of each
     ready issue of the answer that `startable_since` gives a time, with `label_settings` and
     `left_out`, oldest first, where `level` is its Priority in force, as `triage`, the repo-owner
-    script, gives it, or None; ReadFailed when the answer is not whole."""
+    script, gives it, or None; `more` has, per name whose answer has not all its ready issues, the
+    cursor after which they are. ReadFailed when the answer is not whole."""
     try:
         data = json.loads(out)['data']
-        found = {}
+        found, more = {}, {}
         for index, name in enumerate(names):
             entry = data[f'r{index}']
             counts = tuple(entry[key]['totalCount']
@@ -1329,23 +1374,14 @@ def parse_probe(out, names, label_settings, left_out, triage):
                     raise TypeError('labels')
                 red.append({'number': number, 'created': created, 'body': node['body'],
                             'author': node['author'], 'assigned': assigned, 'labels': labels})
-            startable = []
-            if not isinstance(entry['ready']['nodes'], list):
-                raise TypeError('ready')
-            for node in entry['ready']['nodes']:
-                if not (type(node['number']) is int
-                        and (node['body'] is None or isinstance(node['body'], str))
-                        and isinstance(node['issueFieldValues']['nodes'], list)):
-                    raise TypeError('ready')
-                since = startable_since(node, label_settings, left_out)
-                if since is not None:
-                    level = triage.priority_for(triage._issue_from_node(node))
-                    startable.append((since, node['number'], level))
+            startable, cursor = read_ready(entry['ready'], label_settings, left_out, triage)
+            if cursor is not None:
+                more[name] = cursor
             found[name] = ((*counts[:3], max(counts[3] - 1, 0)), ' '.join(times), red,
                            sorted(startable, key=lambda issue: issue[:2]))
     except (KeyError, TypeError, ValueError):
         raise ReadFailed('the probe answer is malformed')
-    return found
+    return found, more
 
 
 def session_states(junior):
@@ -3433,12 +3469,37 @@ class Round:
                 part = names[first:first + PROBE_SIZE]
                 out = self.read(self.gh_read, 'api', 'graphql', '-f',
                                 'query=' + probe_query(part, ready, held))
-                found.update(parse_probe(out, part, scripts.settings['labels'], left_out,
-                                         scripts.triage))
+                answered, more = parse_probe(out, part, scripts.settings['labels'], left_out,
+                                             scripts.triage)
+                for name, cursor in more.items():
+                    startable = answered[name][3] + self.rest_of_ready(scripts, name, cursor,
+                                                                       left_out)
+                    answered[name] = (*answered[name][:3],
+                                      sorted(startable, key=lambda issue: issue[:2]))
+                found.update(answered)
         except ReadFailed:
             # so that a renamed repository is not asked for again until the list says so
             self.memory['repositories'] = {}
             raise
+        return found
+
+    def rest_of_ready(self, scripts, name, cursor, left_out):
+        """The startable issues among the ready ones of `name` after `cursor`, as `read_ready` gives
+        them; ReadFailed when a page fails or is malformed, a cursor given twice included."""
+        labels = scripts.settings['labels']
+        found, seen = [], set()
+        while cursor is not None:
+            seen.add(cursor)
+            out = self.read(self.gh_read, 'api', 'graphql', '-f',
+                            'query=' + ready_query(name, labels['ready'], cursor))
+            try:
+                startable, cursor = read_ready(json.loads(out)['data']['repository']['ready'],
+                                               labels, left_out, scripts.triage)
+                if cursor in seen:
+                    raise ValueError('endCursor')
+            except (KeyError, TypeError, ValueError):
+                raise ReadFailed('the probe answer is malformed')
+            found += startable
         return found
 
     def hold_repositories(self, names, states):
@@ -4265,7 +4326,14 @@ def selftest(junior, module):
                 number, labels=('triaged', *fields.get('labels', ())),
                 **{key: fields[key] for key in ('created', 'events', 'body', 'priority')
                    if key in fields}))
-        return sorted(nodes, key=lambda node: node['createdAt'])[:STARTABLE_ISSUES]
+        return sorted(nodes, key=lambda node: node['createdAt'])
+
+    def ready_page(nodes, first, size):
+        """The `size` of `nodes` after `first`, with the `pageInfo` of GitHub; a cursor is the
+        count of the nodes before the next page."""
+        end = first + size
+        return {'pageInfo': {'hasNextPage': len(nodes) > end, 'endCursor': str(end)},
+                'nodes': nodes[first:end]}
 
     class Allowance:
         """The stand-in for `gh_read`: it answers by its arguments, from the repositories of
@@ -4331,7 +4399,27 @@ def selftest(junior, module):
                     'timelineItems': {'nodes': []}}}}})
             return self.probe(query)
 
+        def page(self, query, owner, name, cursor):
+            repo = self.world.repos[f'{owner}/{name}']
+            if self.world.page_fails is True:
+                raise junior.Failure('page refused')
+            found = ready_page(ready_nodes(repo), int(cursor),
+                               int(re.search(r'first:([0-9]+),after', query)[1]))
+            if self.world.page_fails == 'cursor':
+                found['pageInfo'] = {'hasNextPage': True, 'endCursor': cursor}
+            return json.dumps({'data': {'repository': {'ready': found}}})
+
+        def pages(self):
+            """The repository and the cursor of each query for further ready issues."""
+            found = (re.search(r'repository\(owner:"([^"]*)",name:"([^"]*)"\)\{ready:.*after:"'
+                               r'([^"]*)"', call[-1]) for call in self.calls)
+            return [(f'{each[1]}/{each[2]}', each[3]) for each in found if each]
+
         def probe(self, query):
+            single = re.match(r'query\{repository\(owner:"([^"]*)",name:"([^"]*)"\)\{ready:'
+                              r'issues\([^)]*after:"([^"]*)"', query)
+            if single:
+                return self.page(query, *single.groups())
             if self.world.probe_fails:
                 raise junior.Failure('probe refused')
             data = {}
@@ -4354,7 +4442,7 @@ def selftest(junior, module):
                     key=lambda node: node['createdAt'], reverse=True)
                 data[alias] = {'red': {'nodes': found},
                                'ready': {'totalCount': len(repo['ready']),
-                                         'nodes': ready_nodes(repo)},
+                                         **ready_page(ready_nodes(repo), 0, STARTABLE_ISSUES)},
                                'held': {'totalCount': repo['held']},
                                'open': {'totalCount': repo['open']},
                                # the last one is the ledger
@@ -4387,6 +4475,8 @@ def selftest(junior, module):
             self.repos = {}
             self.leases = {}
             self.probe_fails = False
+            # True, or 'cursor' for a page that gives its own cursor again
+            self.page_fails = False
             self.hooks = {}
             self.graphs = []
             self.items = []
@@ -6111,8 +6201,11 @@ def selftest(junior, module):
                        event('ClosedEvent', ago(days=1)), event('LabeledEvent', None),
                        blocker('CLOSED', None), of_node(assignees={'totalCount': None}),
                        lambda ready: ready.update(nodes={}), of_node(number='1'),
-                       of_node(body=1), of_node(issueFieldValues={'nodes': {}}))],
-                   ['read'] + ['failed'] * 9)
+                       of_node(body=1), of_node(issueFieldValues={'nodes': {}}),
+                       lambda ready: ready.pop('pageInfo'),
+                       lambda ready: ready.update(
+                           pageInfo={'hasNextPage': True, 'endCursor': None}))],
+                   ['read'] + ['failed'] * 11)
 
             with scratch():
                 remember(holds={'since': ago(days=1), 'repositories': {}},
@@ -6763,6 +6856,34 @@ def selftest(junior, module):
                 expect('pass the best issue gives the place, the oldest is named',
                        (seated_in(r), 'waited o/a#1 300m' in r.parts),
                        (['o/c', 'o/a', 'o/b'], True))
+
+            def many(count):
+                """`o/a`, whose `count` ready issues are held but the newest, and `o/b`, with ten
+                ready issues."""
+                held = ('needs-architect',)
+                return waits(a=[(200 - number, {'labels': held}) for number in range(1, count)]
+                             + [(2, {})], b=[(1, {})] * STARTABLE_ISSUES)
+
+            def read_all(count):
+                with scratch():
+                    r = seat_pass(many(count))
+                    return seated_in(r), r.gh.pages(), said(r, 'waited')[0]
+
+            expect('pass reads every ready issue', read_all(12),
+                   (['o/a', 'o/b'], [('o/a', '10')], 'waited o/a#12 120m'))
+            expect('pass reads every page of ready issues',
+                   read_all(STARTABLE_ISSUES + READY_PAGE + 1),
+                   (['o/a', 'o/b'], [('o/a', '10'), ('o/a', '60')], 'waited o/a#61 120m'))
+            for label, fails, word in (
+                    ('pass a failed page of ready issues', True, 'page refused'),
+                    ('pass a repeated cursor of ready issues', 'cursor',
+                     'the probe answer is malformed')):
+                with scratch():
+                    world = many(12)
+                    world.page_fails = fails
+                    r = seat_pass(world)
+                    expect(label, (seated_in(r), r.parts[-1], memory()['repositories']),
+                           ([], f'github-failed {word}', {}))
 
             def beside_an_ask(**policy):
                 """`two_waits` and `o/c`, which has only an ask and was seated 4 hours ago, with
