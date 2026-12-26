@@ -570,8 +570,8 @@ threads-open row instead of arming it. List the threads with the first query in
 | the junior waiter exits 0 (`junior <session> done`, `stopped` or `failed`) | run `script/orchestrator take <session>` ("The junior waiter"), and only when "The junior waiter" lets you go on: release the junior's owner (`none`, with the time), then launch a fresh `senior-engineer` on the lane's arm (`sonnet` when the pull request carries a `STOP sonnet-fallback` line, `opus` for a security lane, else `flash`) with the waiter's whole output as its brief, and nothing about marking ready or arming (below the table); a `sonnet` arm starts as "The Sonnet senior" says, where no timer runs, since a pass starts it otherwise; a shepherd under opencode reports a security lane's senior, or an `opus` arm, to the maintainer instead of launching it; or a pass does it, for an end that nobody took in ten minutes, or whose taker started no senior within five, and starts the `sonnet` arm, or the `flash` arm on a lane that a Flash senior specified, the latter with a brief that says when that senior may mark ready and arm ("The junior waiter"); a returning Flash senior's start that is queued or finds its worktree busy waits for the next sweep, as "The junior waiter" says |
 | the junior waiter exits 2 (`running`) | not an event; start the waiter again |
 | `script/review_wait` prints `review-landed <url>` (exit 0), or a shepherd's brief opens `review-ended <owner>/<repo>#<N> landed <url>` | the reviewer ended and its review is on the pull request: take the `new-lane` route for that one pull request in the same turn, without waiting for the sweep or for the lane to read as idle, and read no other pull request |
-| `script/review_wait` prints `review-missing <result line>` (exit 2), or a brief opens `review-ended <owner>/<repo>#<N> missing` | the reviewer ended and left no review that counts: it posted none, or another account edited it last. It is a failure, never an answered wait. A review that Opus 5.6 declined has already run once more on Opus 5.5 when its time allowed, so start no second reviewer for this wait; record `parked: sweep (review missing)` and report the result line to the maintainer |
-| `script/review_wait` prints `review-refused <message>` (exit 3) | the launcher started no reviewer, or Opus 5.6 declined and the run on Opus 5.5 was refused (stderr names the decline); leave the wait standing for the sweep, which starts on Opus 5.6 again. A message that begins `parked:` comes from `add`: a reviewer ended without posting a review under 24 hours ago and nothing was queued, so leave the row as it is, with its time, and report the line |
+| `script/review_wait` prints `review-missing <result line>` (exit 2), or a brief opens `review-ended <owner>/<repo>#<N> missing` | the reviewer ended and left no review that counts: it posted none, or another account edited it last. It is a failure, never an answered wait. A review that Opus 5.6 declined has already run once more on Opus 5.5 when its time allowed, and a Sonnet run that left no review has already run once more on Opus, or waits for it as `review-queued`, so start no second reviewer for this wait; record `parked: sweep (review missing)` and report the result line to the maintainer |
+| `script/review_wait` prints `review-refused <message>` (exit 3) | the launcher started no reviewer, or a run left no review and the launcher refused the next one: the run on Opus 5.5 after a decline, or the run on Opus after Sonnet (stderr names the run that ended). A Sonnet run whose Opus run was not refused has already run once more on Opus, or waits for it as `review-queued`. Leave the wait standing for the sweep, which starts the review again on the model that `review_wait` picks. A message that begins `parked:` comes from `add`: a reviewer ended without posting a review under 24 hours ago and nothing was queued, so leave the row as it is, with its time, and report the line |
 | `script/review_wait` prints `review-queued <position> (<reason>)` or `review-queued running` (exit 4) | the review waits on this host, or runs already, and starts without you. A shepherd wakes when a queued one ends; one that already runs in someone's own foreground run is acted on by its starter. Start no other reviewer, and leave the wait standing |
 | a `junior-start` route, or a `hand-off` line in `script/opencode_junior status` | "The junior hand-off" |
 | a `review` or `sonnet` route, or `new-lane` on an answered review wait | as `agents/shepherd.md` ("Stalled lanes") says |
@@ -1247,11 +1247,24 @@ A repository also gets its owner when tests 1 and 2 hold and `agents/repo-owner/
 asks <owner>/<repo>` prints a line whose second word is `owner` or `review`, whatever test 4
 says: an ask waits on the owner.
 
-When tests 1 and 2 hold and a repository has neither an issue that passes test 4 nor such an ask,
+A repository also gets its owner for an issue that only merged parts hold: a ready issue, not the
+cleanup issue, that test 4 refuses for nothing but merged lane pull requests of the trusted
+organizations. `script/orchestrator pass` seats for it, and again only after a newer merge, after
+the issue became startable anew, after a seat that failed, or after 7 days
+(`script/orchestrator_pass.py`, "THE SEATS"). That seat's brief has these lines after the others,
+with one line for each such issue, as `<owner>/<repo>#<N> (<pull requests>)`:
+
+```
+Only merged pull requests hold these issues. Read each one and do what test 4 of the launchable
+test says: close it, or file the work that is left.
+<issues>
+```
+
+When tests 1 and 2 hold and a repository has none of these,
 `script/orchestrator pass` also seats an owner there when an untriaged issue does not wait on its
 author (`agents/repo-owner/scripts/triage.py`, `for_owner`) or when
 `agents/repo-owner/scripts/holds.py landed <owner>/<repo>` prints a line whose second word is
-`owner`, after every repository that has one of the two.
+`owner`, after every repository that has one of these.
 
 It seats one owner at a time, save as this paragraph says below, and only while
 `script/opencode_junior status` prints `slots <used>/<total>` with `<used>` below `<total>`; when
@@ -1263,7 +1276,8 @@ Only when `wait` prints `repo-owner <session> succeeded` or `failed` does it che
 repository. With a `seats_max` over 1 in the host's policy, the orchestrator's session does not wait
 for that: it may check and seat the next repository while fewer than `seats_max` owner seats run or
 are queued, and it runs `wait` for each seat that it started. The seat's brief names no item, save
-that of a repository with a due `main-red` issue and those of the directions file:
+that of a repository with a due `main-red` issue, those of the directions file and those that only
+merged parts hold:
 
 ```
 Take the seat for <owner>/<repo> and run one turn as agents/repo-owner.md says: the start of
