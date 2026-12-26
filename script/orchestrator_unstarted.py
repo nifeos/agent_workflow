@@ -19,11 +19,11 @@ WHICH. A lane is listed when every line below holds.
 4. It has a reason, and its name matches `NAME`.
 
 THE REASON. For an Opus lane (`opus_lane`): an owner other than `none` is an ended run or a run that
-this host does not know, and a body may have no owner line; with the owner `none` it is what `opus_refusal` gives, in words that quote
-no `WAITING` line. For every other lane it is what `idle_lane` returns: a reason as it is; None is
-not listed; a lane with items waits for them; a lane without items is listed only once
-`IDLE_RETURNS` starts in 24 hours did not move it, since else a pass starts it. No text of a comment,
-a body or a title goes into the comment.
+this host does not know, and a body may have no owner line; with the owner `none` it is what
+`opus_refusal` gives, in words that quote no `WAITING` line. For every other lane it is what
+`idle_lane` returns: a reason as it is; None is not listed; a lane with items waits for them; a lane
+without items is listed only once `IDLE_RETURNS` starts in 24 hours did not move it, since else a
+pass starts it. No text of a comment, a body or a title goes into the comment.
 
 THE COMMENT. The one open issue of `OWN_REPOSITORY` with the label `repo-ledger` holds it; any other
 number of such issues is a failure. It is the first comment of the viewer that starts with
