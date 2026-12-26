@@ -222,8 +222,9 @@ again by itself.
 
 A refusal that will not pass by itself in minutes puts a hold on the host that `flash_host` names.
 While it stands, nothing new starts or continues there: `start`, `continue` and `junior-start` of a
-`vercel/` model, and `drain` whole, exit 2 with a line that begins `no start on <host>:`, and
-nothing is taken from a queue. Queued starts, hand-offs, branches and sessions stay where they are.
+`vercel/` model, and `drain` while a role, or a queued start's own `--model`, is on a `vercel/`
+model, exit 2 with a line that begins `no start on <host>:`, and a refused `drain` takes nothing from
+the queue. Queued starts, hand-offs, branches and sessions stay where they are.
 A run that waits at the Token Pass's five-hour limit is ended within a minute, unless its next try
 is less than ten minutes away, and counts as such a refusal. A run on a gateway of the host neither
 makes nor meets a hold. The hold is one file, `provider.json`, beside the orchestrator's state file
@@ -542,8 +543,11 @@ stays there when it is continued. A start with `--model` runs on the model it na
 - When the provider's entry is missing or the gateway is away, no other provider is tried.
 - An agent ID minted by a session without the variables, for a junior that a pass then starts, has
   the shipped model in the agent ledger. The session's state has the right one.
-- A hold on Vercel stops the pass for every role, those on the gateway included, until Vercel
-  answers a probe or `flash_host` changes. A `start` by hand of a role on the gateway is not held.
+- While one role is still on Vercel, a hold there stops the pass for every role, those on the
+  gateway included, until Vercel answers a probe or `flash_host` changes. Once every role has moved,
+  a hold on Vercel stops only what still runs there: the `continue` of a session that began on
+  Vercel, and a queued start with its own `--model vercel/…`, which stops the queue and ends each
+  pass until the hold ends. A `start` by hand of a role on the gateway is never held.
 
 ## The rule hook
 

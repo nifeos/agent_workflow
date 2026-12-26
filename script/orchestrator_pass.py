@@ -105,7 +105,10 @@ nobody asked for ("THE REVIEWS" there), and the line of the pass then counts `re
 
 THE HAND-OFFS. Run `script/opencode_junior junior-start` for each record while a slot is free and
 the limits allow one more. `junior-start` makes every check itself; `TABLE` below says what each of
-its refusals does to the pass. A refusal of the host or of a person (`STOPS`) ends the pass.
+its refusals does to the pass. A refusal of the host or of a person (`STOPS`) ends the pass. While
+no role of the launcher runs on a `vercel/` model ("THE CREDIT"), a refusal that begins
+`no start on ` is one of a session that began on Vercel: it stops only that hand-off, which waits
+and is asked again by each pass.
 
 THE QUEUED STARTS. Unless the hand-offs stopped for a reason in `STOPS` other than `behind-queue`,
 which means that a queued start has the earlier deadline, run `script/opencode_junior drain` once
@@ -411,11 +414,12 @@ THE CREDIT. No command reads the allowance of the provider the fleet runs on
 launcher writes (`script/provider_hold.py`) and by the opencode session states on this host;
 `credit_word` gives the rule. While a hold stands for the host that `flash_host` names, the word is
 `refused`, however old the refusal is, and a hold that an answer ended is an answered run. A run on
-another host says nothing. Only an error of the provider counts as a refusal, or a time limit of a
-run that got no answered turn (`verdict`). The launcher ends a run that waits at the Token Pass's
-five-hour limit with an `error provider.rate-limit` line, and the rule on a time limit is for a
-silence that it does not recognize. Any other error, such as of opencode's own database, says
-nothing of the provider. When a refusal decides the word, the line of the pass has `refused by
+another host says nothing. A hold counts only while a role of the launcher, with the host's own
+routes, runs on a `vercel/` model. Only an error of the provider counts as a refusal, or a time
+limit of a run that got no answered turn (`verdict`). The launcher ends a run that waits at the
+Token Pass's five-hour limit with an `error provider.rate-limit` line, and the rule on a time limit
+is for a silence that it does not recognize. Any other error, such as of opencode's own database,
+says nothing of the provider. When a refusal decides the word, the line of the pass has `refused by
 <session> (<cause>)` after `credit <word>`, and when a standing hold does, `refused by <session>
 (<word of the hold>)`.
 
@@ -442,7 +446,13 @@ start opus <pull request>`, `would release <pull request>` or `skip opus <pull r
 `would hold <repository> (<session> <session>)`, `would seat <repository> (<reference>)` and, for
 each repository it drops, `skip <repository> <reason>`.
 
-BUGS. `launchable` counts issues with the label `security` too, which no seat starts. A record that
+BUGS. While one role is still on `vercel/`, a hold there stops the pass for every role, those on a
+gateway of the host included.
+A queued start with its own `--model vercel/…` stops
+`drain` under such a hold, and that ends the pass, even when every role has moved.
+A status that is wrongly `false` can hold new work again after a stretch of 30 minutes or more in
+which no pass asked.
+`launchable` counts issues with the label `security` too, which no seat starts. A record that
 is `hand-off-starting` is counted and never touched; a person looks at it. An
 edit that somebody else makes to the body of a pull request between the read and the write of a
 return is lost. A repository has the label `security` only once an agent has created it there
@@ -1024,9 +1034,10 @@ def credit_word(junior, reserve, now, credit_state, record, setting):
     `refused`, `unread` or `low`. Only opencode runs count. The newest ended run that says anything
     decides. `record` is that of the hold, and `setting` the host that `flash_host` names: a hold
     that stands for it is `refused` whatever the runs say, a hold of it that an answer ended is an
-    answered run, and a run on another host says nothing. When a refusal of a run decides the word,
-    `why` is `<session> (<cause>)`; for a standing hold it is `<session> (<the hold's word>)`; else
-    it is ''."""
+    answered run, and a run on another host says nothing. `setting` is None when no role runs on a
+    host of it: then no hold counts, and only runs on another provider do. When a refusal of a run
+    decides the word, `why` is `<session> (<cause>)`; for a standing hold it is
+    `<session> (<the hold's word>)`; else it is ''."""
     ours = record if record is not None and record['host'] == setting else None
     if ours is not None and 'until' not in ours:
         return 'refused', f"{ours['session']} ({ours['word']})"
@@ -1839,6 +1850,8 @@ class Round:
         self.slots = 0
         self.word = '-'
         self.why = ''
+        # `flash_host_of` of this pass: None while no role runs on a host of `flash_host`
+        self.flash = None
         self.started = []
         self.notes = []
         self.tally = {}
@@ -2095,9 +2108,11 @@ class Round:
         if len(self.memory['starts']) >= limit:
             return self.end(records, 'daily-limit', free)
         hold = self.junior.load_provider_hold()
+        self.flash = self.junior.flash_host_of(self.junior.resolve_models()[0],
+                                               policy['flash_host'])
         self.word, self.why = credit_word(
             self.junior, policy['reserve_usd'], self.clock(), self.credit_state,
-            hold.read(hold.path(self.module.default_state_path())), policy['flash_host'])
+            hold.read(hold.path(self.module.default_state_path())), self.flash)
         allowed = ALLOWED.get(self.word, 0)
         if allowed == 0 and not reviews:
             return self.end(records, f'credit-{self.word}', free)
@@ -2359,6 +2374,8 @@ class Round:
                 self.started.append(said)
                 continue
             self.skip(record, reason, detail)
+            if self.flash is None and detail.startswith('no start on '):
+                continue
             if reason in STOPS:
                 stop = (reason, detail)
         return free, allowed, stop
@@ -3867,6 +3884,7 @@ def selftest(junior, module):
     and for the commands that run `review_wait next`, `junior-start`, `withdraw`, `drain` and
     `start`, and a fixed clock; no network and no opencode. The stand-ins for `next` and `drain`
     change the scratch state as those commands do. Returns `(cases, failures)`."""
+    import copy
     import importlib.machinery
     import importlib.util
     import itertools
@@ -4404,6 +4422,26 @@ def selftest(junior, module):
             entry.update(fields)
             return entry
 
+        # A pass asks the launcher for its routes, which parses the whole launcher, and hundreds of
+        # cases run a pass. One answer is kept per route file, by its path and its text.
+        resolve, resolved = junior.resolve_models, {}
+
+        def kept_models(env=None, **options):
+            if env is not None or options:
+                return resolve(env, **options)
+            path = os.environ.get('REPO_OWNER_CONFIG')
+            key = None
+            if path:
+                try:
+                    with open(path, 'rb') as f:
+                        key = path, f.read()
+                except OSError:
+                    return resolve()
+            if key not in resolved:
+                resolved[key] = resolve()
+            return copy.deepcopy(resolved[key])
+
+        junior.resolve_models = kept_models
         try:
             with scratch():
                 hand_off(a)
@@ -9497,6 +9535,101 @@ def selftest(junior, module):
                 expect('provider a pause made while the probe runs ends the pass',
                        (commands.made(), r.parts[-1]), ([('probe',)], 'paused'))
 
+            @contextlib.contextmanager
+            def routed(home, gateway):
+                """`REPO_OWNER_CONFIG` for one case: a file of `home` that moves the roles of
+                `gateway` to a gateway of the host, or, when `gateway` is None, no file."""
+                before = os.environ.pop('REPO_OWNER_CONFIG', None)
+                if gateway is not None:
+                    path = os.path.join(home, 'routes.toml')
+                    with open(path, 'w', encoding='utf-8') as f:
+                        f.write('[models.routes]\n' + ''.join(
+                            f'{role} = "gateway/test"\n' for role in gateway)
+                            + '[models.trailers."gateway/test"]\nname = "Test"\n'
+                            'address = "noreply@example.com"\nsnapshot = "none"\n')
+                    os.environ['REPO_OWNER_CONFIG'] = path
+                try:
+                    yield
+                finally:
+                    os.environ.pop('REPO_OWNER_CONFIG', None)
+                    if before is not None:
+                        os.environ['REPO_OWNER_CONFIG'] = before
+
+            every = tuple(junior.BUILTIN_ROUTES)
+            all_but_one = tuple(role for role in every if role != 'shepherd')
+
+            with scratch() as home, routed(home, every):
+                put_hold()
+                hand_off(a)
+                r = passed()
+                expect('provider a hold stops nothing when every role moved',
+                       ('credit refused' in r.parts, r.commands.made()),
+                       (False, [('junior-start', a)]))
+
+            with scratch() as home, routed(home, every):
+                put_hold()
+                ran('1', minutes=1, code=1, host=None, model='gateway/test',
+                    summary=f'session {sid("1")}\nexit 1\nerror provider.quota: spent\n')
+                hand_off(a)
+                parts = passed().parts
+                expect('provider a refused gateway run counts when every role moved',
+                       ('credit refused' in parts,
+                        f'refused by {sid("1")} (provider.quota: spent)' in parts),
+                       (True, True))
+
+            with scratch(answered=False) as home, routed(home, every):
+                ran('1', minutes=1, host='token-pass')
+                hand_off(a)
+                expect('provider an answer on Vercel says nothing when every role moved',
+                       'credit unproven' in passed().parts, True)
+
+            for label, gateway in (('provider a hold stops the pass while one role is left',
+                                    all_but_one),
+                                   ('provider a hold stops the pass with the shipped routes',
+                                    None)):
+                with scratch() as home, routed(home, gateway):
+                    put_hold()
+                    hand_off(a)
+                    parts = passed().parts
+                    expect(label, ('credit refused' in parts,
+                                   'refused by ses_h (month-used)' in parts), (True, True))
+
+            def real_drain(_argv):
+                """The launcher's own `drain`, in place of the stand-in."""
+                done = subprocess.run(
+                    [sys.executable, junior.__file__, 'drain'], stdin=subprocess.DEVNULL,
+                    env=dict(os.environ, FAKE_OPENCODE_SAY='done', FAKE_OPENCODE_EXPORT='1'),
+                    capture_output=True, text=True, timeout=120)
+                return done.returncode, done.stdout + done.stderr
+
+            with scratch() as home, routed(home, every):
+                put_hold()
+                ran('8', minutes=1, host=None, model='gateway/test')
+                state = ended()
+                tree = os.path.join(home, 'tree')
+                os.mkdir(tree)
+                brief = os.path.join(home, 'brief.md')
+                with open(brief, 'w', encoding='utf-8') as f:
+                    f.write('do the thing')
+                state_with(queue=[{'requested': ago(minutes=1), 'owner': 'p', 'lane': 'l',
+                                   'args': {'worktree': tree, 'brief': brief, 'parent': 'none',
+                                            'timeout': 30}}])
+                r = passed(returning(drain=real_drain), Pulls(state))
+                expect('provider the own drain of the launcher lets the pass reach its returns',
+                       (module.snapshot()['queue'], len(seniors(r))), ([], 1))
+
+            refused = ('no start on token-pass: the Token Pass credits are used up (since '
+                       '2026-12-01T12:00:00Z); script/opencode_junior probe asks it again')
+            with scratch() as home, routed(home, every):
+                put_hold()
+                hand_off(a, 20)
+                hand_off(b)
+                r = passed(Commands({('junior-start', a): refuse(refused)}))
+                expect('provider a continued Vercel session stops only its own hand-off',
+                       (r.commands.made(), r.skips(), f'junior {b} o/r#3' in r.lines),
+                       ([('junior-start', a), ('junior-start', b)], [f'skip {a} host-refused'],
+                        True))
+
             # -- take --
 
             def taking(session=None, **options):
@@ -13464,6 +13597,7 @@ Recommendation: A, because the class of the issue stands and only this cause hol
             expect('issue proof: gh fails',
                    proved(ProofGh(fails=True))[0], 'raised')
         finally:
+            junior.resolve_models = resolve
             signal.signal(signal.SIGINT, interrupt)
             for name, value in saved.items():
                 if value is None:

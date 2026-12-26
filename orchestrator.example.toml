@@ -53,7 +53,7 @@ seat_skip = ["o/s"]
 seats_max = 4
 # The address of the gateway's status, `http://` or `https://`; none when absent. While it answers
 # that new work waits, a pass starts no first Opus senior of a security issue and seats only for a
-# red `main`, for two hours at most ("NEW WORK" in script/orchestrator_pass.py). A checkout older
+# red `main`, for two hours at a time ("NEW WORK" in script/orchestrator_pass.py). A checkout older
 # than this key refuses the file ("unknown key"), so add it only once each checkout that starts
 # runs has it.
 # new_work_status = "https://gateway.invalid/status"
