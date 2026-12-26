@@ -93,7 +93,9 @@ direction for owners goes there and not in the directions file. Each entry names
 event that ends it, and you remove it then. A lasting rule goes into `agents/repo-owner.md` or a
 skill, through a reviewed pull request. These files obey the limits that the directions file has.
 They name no issue to work on: the order of issues goes in the line `Issues first:`.
-`script/orchestrator pass --dry-run` shows `seat-text` and `seat-text-ignored`.
+`script/orchestrator pass --dry-run` reads these files only for an owner that it would seat: its
+last line then has `seat-text` or `seat-text-ignored`. With no `would seat` line, they were not
+checked.
 
 - Wake about every 30 minutes, take a reading, and change at most one dial. Wait to see its
   effect before the next change. Set this schedule again when a new session begins.

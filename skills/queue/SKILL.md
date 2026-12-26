@@ -1234,10 +1234,10 @@ The orchestrator's session, where it seats, adds the same. The line of the pass 
 `seat-text <repository> <file name>...` for each seat that started or was queued with a text, and
 `seat-text-ignored <file name> (<why>)` for a file that was refused.
 
-For the session, the architect's own messages win over the file. The file says what to do first
-among what the session may do already: it never raises a limit of the policy file, changes a model,
-a review rule or another gate, or allows what the session's definition or this skill forbids. The
-session leaves such a direction undone and says so in its reply.
+For the session, the architect's own messages win over the directions file. The file says what
+to do first among what the session may do already: it never raises a limit of the policy file,
+changes a model, a review rule or another gate, or allows what the session's definition or this
+skill forbids. The session leaves such a direction undone and says so in its reply.
 
 A red main lifts a repository's rest. Whoever or whatever files the issue for a red main, a failure
 that every pull request there meets, sets the label `main-red` on it; a repository that has no such
