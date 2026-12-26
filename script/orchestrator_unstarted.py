@@ -18,12 +18,13 @@ WHICH. A lane is listed when every line below holds.
    false for it.
 4. It has a reason, and its name matches `NAME`.
 
-THE REASON. For an Opus lane (`opus_lane`): an owner other than `none` is an ended run or a run that
-this host does not know, and a body may have no owner line; with the owner `none` it is what
-`opus_refusal` gives, in words that quote no `WAITING` line. For every other lane it is what
-`idle_lane` returns: a reason as it is; None is not listed; a lane with items waits for them; a lane
-without items is listed only once `IDLE_RETURNS` starts in 24 hours did not move it, since else a
-pass starts it. No text of a comment, a body or a title goes into the comment.
+THE REASON. For an Opus lane (`opus_lane`): an owner other than `none` is an ended run, a run that
+is gone and left no end, or a run that this host does not know, and a body may have no owner line;
+with the owner `none` it is what `opus_refusal` gives, in words that quote no `WAITING` line. For
+every other lane it is what `idle_lane` returns: a reason as it is; None is not listed; a lane with
+items waits for them; a lane without items is listed only once `IDLE_RETURNS` starts of the idle
+lanes, or `RETURN_LIMIT` senior starts, in 24 hours did not move it, since else a pass starts it. No
+text of a comment, a body or a title goes into the comment.
 
 THE COMMENT. The one open issue of `OWN_REPOSITORY` with the label `repo-ledger` holds it; any other
 number of such issues is a failure. It is the first comment of the viewer that starts with
@@ -42,7 +43,8 @@ BUGS. The list is as old as the last pass that read the board, and a pass with n
 senior that ended here within `RETURN_HOURS`, reads none. Two hosts rewrite one comment in turn. A
 lane whose owner works outside the launcher (a Claude Code session) is listed after 2 quiet hours.
 An item of a wait may have ended since. A comment after the first 100 of the ledger issue is not
-found, and a second one is posted.
+found, and a second one is posted. A lane is not listed while an older state with its owner has no
+end, although its launcher is gone.
 
 Name: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544: this module, `unstarted`,
 `UNSTARTED_MINUTES`, `UNSTARTED_HOURS`, `UNSTARTED_ROWS`, `HEADING`, `NAME`, the key `unstarted` of
@@ -75,9 +77,11 @@ def opus_reason(node, sonnets, step):
     if owner is None:
         return 'its body has no owner line'
     if owner != 'none':
-        if any(state.get('owner') == owner and state.get('status') == 'ended'
-                                     for state in step.states):
+        holders = [state for state in step.states if state.get('owner') == owner]
+        if any(state.get('status') == 'ended' for state in holders):
             return 'it needs a Claude Opus senior, and its owner line names an ended run'
+        if holders:
+            return 'its last run is gone and left no end'
         return 'its owner line names a run that this host does not know'
     reason = sonnets.opus_refusal(node, step.fallback, stale, junior.junior_state)
     if reason is None:
@@ -100,6 +104,10 @@ def reason_of(node, passing, sonnets, idle, step, age_of, state):
     key = sonnets.pull_request_of(node).lower()
     if len(step.round.memory.get('idle', {}).get(key, [])) >= idle.IDLE_RETURNS:
         return 'two starts in 24 hours did not move it'
+    day_ago = step.round.clock() - datetime.timedelta(hours=24)
+    starts = [at for at in passing.senior_starts(step.junior, key, step.states) if at > day_ago]
+    if len(starts) >= passing.RETURN_LIMIT:
+        return f'{passing.RETURN_LIMIT} senior starts in 24 hours did not move it'
     return None
 
 

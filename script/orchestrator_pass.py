@@ -12366,6 +12366,7 @@ def selftest(junior, module):
                 'no worktree': listed_of({'worktree': os.path.join(checkouts_real, 'gone')}),
                 'items': listed_of(body='\nBlocked-by: nifeos/r#2, nifeos/s#4\n'),
                 'twice': listed_of(arrange=twice),
+                'all starts': listed_of(arrange=all_starts),
             }
             want = {
                 'label': 'it has the label `held-by-lane`',
@@ -12390,6 +12391,7 @@ def selftest(junior, module):
                 'no worktree': 'this host has no worktree of its branch',
                 'items': 'it waits for `nifeos/r#2`, `nifeos/s#4`',
                 'twice': 'two starts in 24 hours did not move it',
+                'all starts': '6 senior starts in 24 hours did not move it',
             }
             times = {'ask': '08:10', 'review': '09:30', 'landed': '10:00', 'words': '09:30'}
             expect('unstarted rows', got, {
@@ -12397,9 +12399,15 @@ def selftest(junior, module):
                               repository='agent_workflow' if name == 'blocked' else 'r')]
                 for name, reason in want.items()})
 
+            def dead_owner():
+                ran('j', agent='senior-engineer', owner='claude-code@h/y',
+                    pull_request=sonnet_pr, status='running', ended=None, exit=None, summary=None,
+                    started=ago(minutes=100), worktree=clone)
+
             got = {}
             for name, security in (
                     ('no wait', {}),
+                    ('dead', {'owner': 'claude-code@h/y', 'arrange': dead_owner}),
                     ('answered', {'comments': early('WAITING plan-review x'),
                                   'reviews': [reviewed(hour=10)]}),
                     ('waits', {'comments': early('WAITING the next part')}),
@@ -12415,6 +12423,7 @@ def selftest(junior, module):
                 passing(gh)
                 got['ended'] = rows_of(gh)
             expect('unstarted Opus rows', got, {
+                'dead': [row_of('its last run is gone and left no end')],
                 'no wait': [row_of('no answered review or ended junior')],
                 'answered': [row_of('it waits for a Claude Opus senior', at='10:00')],
                 'waits': [row_of('its `WAITING` line still stands', at='09:30')],
