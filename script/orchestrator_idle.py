@@ -72,7 +72,8 @@ THE REVIEWS. A review is asked for when every line below holds.
 1. The node is an open draft, not from a fork, by an author that `stale.wait_author_trusted`
    accepts.
 2. It has none of the labels `needs-architect`, `needs-bench`, `held-by-lane` and
-   `held-for-red-trunk`. `security` does not hold it: the reviewer is Claude Opus on every lane.
+   `held-for-red-trunk`. `security` does not hold it: `review_wait` gives such a lane a reviewer
+   on Claude Opus.
 3. The owner line is `none`.
 4. `stale.waiting_state(stale.timed_events(node), '')` gives a line that is not answered. The line
    is `plan-review on <target>` or `final-review on <target>`, and the first word of the target,

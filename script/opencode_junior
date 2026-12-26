@@ -473,7 +473,7 @@ claude-code/claude-opus-5.6` runs the reviewer under Claude Code, in the foregro
 Claude model through OpenRouter or Vercel is refused. A Claude Opus model for any other role is
 refused, except `claude-code/claude-opus-5.6` for a lane's role within the host's bound ("THE OPUS
 SENIOR" below): otherwise the maintainer starts an Opus senior from a Claude Code session.
-`--model claude-code/claude-sonnet-5.6` runs a reviewer too, only for the first plan review of a
+`--model claude-code/claude-sonnet-5.6` runs a reviewer too, only for a plan review of a
 lane that is not security work: before anything is admitted, `refuse_sonnet_review` asks
 `review_model` of `script/review_wait` about the brief, and every other review on Sonnet, one it
 cannot judge included, is refused with `a review on Claude Sonnet is refused: <why>`. A Claude
@@ -517,7 +517,7 @@ middle with no standing result object gives the same line (BUGS), so read the pu
 THE SONNET SENIOR (nifeos/agent_workflow#418). A lane whose pull request carries
 `STOP sonnet-fallback` moves to a Claude Sonnet senior, and `start --agent senior-engineer|lane
 --model claude-code/claude-sonnet-5.6 --detach --pull-request <owner>/<repo>#<N>` starts it. No
-other role runs on Sonnet save a reviewer on a first plan review (above), no role is routed to it,
+other role runs on Sonnet save a reviewer on a plan review (above), no role is routed to it,
 and `--issue` is refused with it: the form is `a Claude Sonnet senior needs --detach and
 --pull-request`.
 
@@ -663,7 +663,7 @@ the model with `--model`. The class of a lane (`script/senior_model`) decides it
 that is not security work has a senior on DeepSeek V4.1 Flash 1214 under opencode, and a security
 lane has one on Claude Opus ("THE OPUS SENIOR"). A Flash senior whose plan is sent back twice gives
 the lane to a Claude Sonnet senior ("THE SONNET SENIOR"). A plan or final review is by a
-`pull-request-reviewer` on Claude Opus, whatever the senior, save that the first plan review of a
+`pull-request-reviewer` on Claude Opus, whatever the senior, save that a plan review of a
 lane that is not security work may be on Claude Sonnet. "THE CLAUDE LIMIT" says what happens
 when the subscription is used up. opencode is billed per token through Vercel AI Gateway. The Claude
 Code definitions in `agents/` keep their own models.
@@ -1121,9 +1121,9 @@ FLASH = 'vercel/deepseek/deepseek-v4.1-flash-1214'
 # 2026-12-24 (UTC).
 FLASH_EARLIER = 'vercel/deepseek/deepseek-v4.1-flash-1017'
 # The Claude model a reviewer runs under Claude Code (maintainer, 2026-12-21 UTC), for every review
-# but a first plan review that CLAUDE_SONNET below may take: the launcher starts it through the
+# but a plan review that CLAUDE_SONNET below may take: the launcher starts it through the
 # `claude` program, never through OpenRouter, whose guardrail blocks Claude on purpose. No role is
-# routed to it: a lane that needs one names it with `--model`.
+# routed to it: `script/review_wait` names the model of a review.
 CLAUDE_OPUS = 'claude-code/claude-opus-5.6'
 # The model a declined review runs once more on (maintainer, 2026-12-21 UTC): Opus 5.6 can decline
 # work Opus 5.5 answers, and Claude Code hides a decline by default, so `script/review_wait` starts
@@ -1144,7 +1144,7 @@ SENIOR_NOTE = ('Launcher note (script/opencode_junior): you are a Claude {name} 
                'junior with mint and hand-off.')
 # The model of a lane whose plan was sent back twice (nifeos/agent_workflow#418), where a lane role
 # runs on it only from the proof of `refuse_sonnet_start`, and a declined senior has no fallback.
-# A reviewer runs on it too, only for the first plan review of a lane that is not security work
+# A reviewer runs on it too, only for a plan review of a lane that is not security work
 # (`refuse_sonnet_review`, nifeos/agent_workflow#699). No role is routed to it. Provisional, minted
 # 2026-12-22 (UTC).
 CLAUDE_SONNET = 'claude-code/claude-sonnet-5.6'
@@ -1199,8 +1199,8 @@ BUILTIN_TRAILERS = {
         'name': 'DeepSeek V4.1 Flash',
         'address': 'noreply@deepseek.com',
     },
-    # The Claude models a reviewer runs on under Claude Code (nifeos/agent_workflow#376): a plan or
-    # final review starts with `--model claude-code/claude-opus-5.6`, and one that Opus 5.6
+    # The Claude models a reviewer runs on under Claude Code (nifeos/agent_workflow#376):
+    # `script/review_wait` names the model of a plan or final review, and one that Opus 5.6
     # declines runs once more on `claude-code/claude-opus-5.5`. Neither id names a snapshot, so each
     # row says none, and the trailer is the plain `Claude Opus 5.6` or `Claude Opus 5.5` that the
     # hook's `trailer-address` rule expects.
@@ -14259,7 +14259,7 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                    ('01234567-89ab-4cde-8f01-234567890000', sample, 4, None,
                     [(agent, 'claude-code', 'session-' + derived)]))
 
-            # A reviewer on Claude Sonnet, for a first plan review alone (#699)
+            # A reviewer on Claude Sonnet, for a plan review alone (#699)
             def review_words(number, text=None):
                 path = os.path.join(tmp, f'review-{number}.md')
                 with open(path, 'w') as f:
@@ -14270,22 +14270,27 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
             put(90, pull())
             forget('runs', 'args', 'stdin')
             r = run(*review_words(90))
-            expect('sonnet review 1: a first plan review runs, with its note',
+            expect('sonnet review 1: a plan review runs, with its note',
                    (r.returncode, read('runs'), rows(), SONNET_REVIEW_NOTE in read('stdin'),
                     'claude-sonnet-5-6' in read('args').splitlines()),
                    (0, 'run\n', (0, 0), True, True))
             put(91, pull(labels=listed('name', ['security'])))
-            put(92, pull())
-            with open(os.path.join(tmp, 'rest-92-comments.json'), 'w') as f:
-                json.dump([{'created_at': when(1), 'body': '# Plan review of o/r#92',
-                            'html_url': 'https://r/92', 'user': {'login': 'member',
-                                                                 'type': 'User'}}], f)
+            for number, heading in ((92, '# Plan review of o/r#92'), (94, '# Review of o/r#94')):
+                put(number, pull())
+                with open(os.path.join(tmp, f'rest-{number}-comments.json'), 'w') as f:
+                    json.dump([{'created_at': when(1), 'body': heading,
+                                'html_url': f'https://r/{number}',
+                                'user': {'login': 'member', 'type': 'User'}}], f)
+            forget('runs')
+            r = run(*review_words(92))
+            expect('sonnet review 1: a repeat plan review runs',
+                   (r.returncode, read('runs'), rows()), (0, 'run\n', (0, 0)))
             unread = ('the review history or the security test cannot be read: review_wait: gh '
                       'could not read o/r#93: gh: no')
             for label, words, why, fails in (
                     ('a security lane', review_words(91), 'it carries the security label', False),
-                    ('a repeat plan review', review_words(92), 'https://r/92 reviewed it already',
-                     False),
+                    ('an earlier final review', review_words(94),
+                     'https://r/94 reviewed it already', False),
                     ('a final brief', review_words(90, 'final https://github.com/o/r/pull/90\n'),
                      'the brief is not one plan line', False),
                     ('a history that cannot be read', review_words(93), unread, True)):
