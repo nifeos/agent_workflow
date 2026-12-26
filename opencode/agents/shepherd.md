@@ -108,7 +108,11 @@ You are the shepherd. You route; you do not fix.
   `senior-engineer` (or resume the owning one) for real failures. Under opencode, launch a
   standard lane's Flash senior with the `subagent` tool (its definition runs either way), since
   the launcher refuses `start` inside a session it started, and give its brief the whole trailer,
-  since no launcher note supplies it. Under Claude Code, start it with
+  since no launcher note supplies it. When you are a `subagent` yourself, as when a repository
+  owner's seat routed one pull request to you, opencode refuses that call: start no senior, comment
+  on the pull request with the route, record the row `parked: sweep (<route>)` as
+  `skills/queue/SKILL.md` ("The watch run") says, and name it in your report. Under Claude Code,
+  start it with
   `script/opencode_junior start <worktree> <brief> --agent senior-engineer --parent <uuid>
   --detach --pull-request <owner>/<repo>#<N>` and run its waiter
   (`script/opencode_junior wait <session>`) in the background; a security lane's senior runs on

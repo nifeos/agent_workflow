@@ -694,7 +694,7 @@ not pin a routed model to exactly one host with no fallback, in the form its pro
 (`providerOptions.gateway.only` for `vercel`, `provider.order` with `allow_fallbacks` false for
 `openrouter`), does not hold every other `vercel` model to `token-pass` (`providers.vercel.body`),
 does not set
-`experimental.subagent_depth` to 2 (a role launched as a subagent must be able to launch one), or
+`experimental.subagent_depth` to 1 (a session may launch a subagent, which may launch none), or
 when `TRAILERS` has no row for a routed model or its row cannot name the snapshot that runs, or when
 "The bracket" table in `agents/senior-engineer.md` names a role or a model other than the one
 `ROUTES` gives that phase; else it prints `opencode_junior: clean`. It needs no network and no
@@ -1634,9 +1634,9 @@ def config_problems(config, models=None):
     if not pass_pinned(provider_body):
         problems.append('opencode_junior: opencode/opencode.json does not pin every other vercel '
                         'model to token-pass')
-    if depth != 2:
+    if type(depth) is not int or depth != 1:
         problems.append('opencode_junior: opencode/opencode.json does not set '
-                        'experimental.subagent_depth to 2')
+                        'experimental.subagent_depth to 1')
     return problems
 
 
@@ -16499,13 +16499,15 @@ def selftest_cases():
                 code = report_problems(check_problems(source, target, config))
             expect(f'check {label} exit', code, 1)
             expect(f'check {label} stdout', out.getvalue(), '')
-        with open(config, 'w') as f:
-            f.write(fixture('config_pinned.json').replace('"subagent_depth": 2',
-                                                          '"subagent_depth": 1'))
-        expect('check shallow depth',
-               'opencode_junior: opencode/opencode.json does not set '
-               'experimental.subagent_depth to 2'
-               in check_problems(source, target, config), True)
+        for label, setting in (('of 2', '"subagent_depth": 2'),
+                               ('of 0', '"subagent_depth": 0'),
+                               ('of true', '"subagent_depth": true'),
+                               ('left out', '"other": 1')):
+            with open(config, 'w') as f:
+                f.write(fixture('config_pinned.json').replace('"subagent_depth": 1', setting))
+            expect(f'check depth {label}', check_problems(source, target, config),
+                   ['opencode_junior: opencode/opencode.json does not set '
+                    'experimental.subagent_depth to 1'])
         with open(config, 'w') as f:
             f.write(fixture('config_pinned.json'))
         with open(target, 'w') as f:
