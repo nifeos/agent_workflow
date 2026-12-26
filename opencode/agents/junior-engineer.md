@@ -103,7 +103,7 @@ rules hold where it is not.
   it is killed above that: `2G` for `script/lint` of nifeos/agent_workflow, `8G` (the default) for a
   build or a test suite, `16G` for proofs and mutation testing. All of them share one limit on the
   host, so a call may wait. It says so, and after 90 seconds it exits 75 without starting the
-  command. Then start it again as your harness needs, whatever its message says:
+  command. Then start it again as your harness needs:
   - under Claude Code, in the background with `--wait 3600` and a tool timeout of 7200000 ms: its
     end wakes you;
   - under opencode, in the foreground with `--wait 1800` and a tool timeout of 3600000 ms, and never
