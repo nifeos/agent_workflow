@@ -108,8 +108,9 @@ otherwise `CLAUDE_OPUS`, with the first that fails as `why`:
 
 1. The brief is exactly `plan https://github.com/<owner>/<repo>/pull/<N>`, with or without one
    newline at its end.
-2. The pull request's comments and reviews hold no plan or final review by an author whose review
-   counts, whoever edited it since.
+2. The pull request's comments and reviews hold no final review (one of the first three lines of
+   its body opens with `# Review of`) by an author whose review counts, whoever edited it since. A
+   plan review or re-review does not count.
 3. `security_shown` gives None for the pull request.
 
 Any exception in 2 or 3 is Opus. `run` stands in for `trust.gh`, as in `kind`. The files of a pull
@@ -189,8 +190,8 @@ and may make a short review full (`agents/pull-request-reviewer.md`, "Method", s
 
 # BUGS
 
-- A lane that says `Security: no` wrongly gets a Sonnet first plan review. Every later review of
-  it is on Opus.
+- A lane that says `Security: no` wrongly gets Sonnet for each of its plan reviews, and Opus at
+  its first code review.
 - `next` runs at a pass or at the orchestrator's check, not when a slot frees.
 - The reviews that one caller adds share its `per_owner` cap, so a sweep's reviews run at most
   that many at once.
@@ -474,13 +475,15 @@ def security_shown(pr, run):
 
 
 def earlier_review(data):
-    """The URL (`-` when empty) of a plan or final review in `data`, what `fetch_pull_request`
-    gives, by an author whose review counts (`author_counts`); None when there is none. Who edited
-    it since does not matter: the pull request was reviewed."""
-    opens = load_stale_lanes().opens_review
+    """The URL (`-` when empty) of a final review in `data`, what `fetch_pull_request` gives, by
+    an author whose review counts (`author_counts`); None when there is none. One of the first
+    three lines of its body opens with `FINAL_HEADER`, so a plan review is none. Who edited it
+    since does not matter: the change was reviewed."""
     for field in ('comments', 'reviews'):
         for item in data.get(field) or []:
-            if opens(item.get('body') or '') and author_counts(item.get('user')):
+            if any(line.lstrip().startswith(FINAL_HEADER)
+                   for line in (item.get('body') or '').split('\n')[:3]) \
+                    and author_counts(item.get('user')):
                 return item.get('html_url') or '-'
     return None
 
@@ -2052,16 +2055,19 @@ def selftest_model(check, posted, member, stranger):
     ask('the label', (opus, 'it carries the security label'), read=node(labels=('security',)))
     ask('Security: yes', (opus, 'its body says Security: yes'), read=node('Security: yes'))
     ask('no Security: line', (opus, 'its body has no Security: no line'), read=node(''))
-    for label, heading in (('a plan review', '# Plan review of o/r#9'),
-                           ('a plan re-review', '# Plan re-review of o/r#9'),
-                           ('a final review', '# Review of o/r#9')):
-        ask(f'{label} by a member', (opus, 'c/1 reviewed it already'), comments=[said(heading)])
-        ask(f'{label} as a pull request review', (opus, 'c/1 reviewed it already'),
-            reviews=[said(heading)])
-    ask('an edited review still counts', (opus, 'c/1 reviewed it already'),
-        comments=[{**said('# Plan review of o/r#9'), 'altered': True}])
+    reviewed = (opus, 'c/1 reviewed it already')
+    for label, heading, want in (
+            ('a plan review', '# Plan review of o/r#9', (sonnet, None)),
+            ('a plan re-review', '# Plan re-review of o/r#9', (sonnet, None)),
+            ('a final review', '# Review of o/r#9', reviewed),
+            ('a final review headed on line 3', 'a\nb\n# Review of o/r#9', reviewed),
+            ('a final heading on line 4', 'a\nb\nc\n# Review of o/r#9', (sonnet, None))):
+        ask(f'{label} by a member', want, comments=[said(heading)])
+        ask(f'{label} as a pull request review', want, reviews=[said(heading)])
+    ask('an edited final review still counts', reviewed,
+        comments=[{**said('# Review of o/r#9'), 'altered': True}])
     ask('a review by a stranger', (sonnet, None),
-        comments=[said('# Plan review of o/r#9', stranger)])
+        comments=[said('# Review of o/r#9', stranger)])
     ask('a comment that is no review', (sonnet, None), comments=[said('Looks fine')])
     for label, text in (('a final brief', brief.replace('plan', 'final')),
                         ('a second line', brief + '\nand more'),
