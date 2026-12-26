@@ -3113,15 +3113,15 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout):
     This checkout's definition of `role` is passed as `--agents`, so nothing need be installed in
     the home directory. Claude Code reads the user's settings alone and no MCP server but its
     built-in ones, and is given the `project_instructions` of the folder in a file, since with those
-    settings it reads none itself. The prompt goes to an unnamed temporary file on standard input, so it is
-    in no argument list. A senior's `--session-id` is `claude_session_id(session)`, a reviewer's a
-    random UUID; `claude_tools` gives the tools. A run Claude Code ended before its first turn is a
-    refused start, since it wrote no review: `script/review_wait` then prints `review-refused` and
-    the wait stands. An exit 0 whose output has no standing result object (`claude_log`) is a run
-    without a review, not a refused start. A run the model declined exits 1, and its message opens
-    with the model and, for a reviewer, the fallback `CLAUDE_FALLBACKS` gives it. A signal is never
-    a refused start, since a run killed after it posted a review must reach `review_wait`'s read of
-    the pull request."""
+    settings it reads none itself. The prompt goes to an unnamed temporary file on standard input,
+    so it is in no argument list. A senior's `--session-id` is `claude_session_id(session)`, a
+    reviewer's a random UUID; `claude_tools` gives the tools. A run Claude Code ended before its
+    first turn is a refused start, since it wrote no review: `script/review_wait` then prints
+    `review-refused` and the wait stands. An exit 0 whose output has no standing result object
+    (`claude_log`) is a run without a review, not a refused start. A run the model declined exits 1,
+    and its message opens with the model and, for a reviewer, the fallback `CLAUDE_FALLBACKS` gives
+    it. A signal is never a refused start, since a run killed after it posted a review must reach
+    `review_wait`'s read of the pull request."""
     source = read_text(os.path.join(ROOT, 'agents', role + '.md'), 'definition')
     description_lines, body = split_source(source)
     tools = claude_tools(role, source)
@@ -13302,6 +13302,8 @@ def selftest_claude(expect):
                    and not key.startswith('FAKE_CLAUDE_')}
             env['OPENCODE_BIN'] = STAND_IN
             env['CLAUDE_BIN'] = fake
+            # a home of its own, so that no file above the folder is named to a run
+            env['HOME'] = os.path.realpath(tmp)
             env['GIT_CEILING_DIRECTORIES'] = os.path.dirname(os.path.realpath(tmp))
 
             def out_path(name):
@@ -13881,7 +13883,7 @@ def selftest_sonnet_senior(expect):
     names = ('XDG_CACHE_HOME', 'XDG_STATE_HOME', 'AGENT_WORKFLOW_ORCHESTRATOR',
              'AGENT_WORKFLOW_LEDGER', 'CLAUDE_BIN', 'PATH', 'FAKE_CLAUDE_OUT', 'FAKE_CLAUDE_CODE',
              'FAKE_CLAUDE_ERR', 'FAKE_CLAUDE_RUN', 'FAKE_CLAUDE_DIR', 'OPENCODE_BIN',
-             'FAKE_OPENCODE_SAY', 'OPENROUTER_API_KEY')
+             'FAKE_OPENCODE_SAY', 'OPENROUTER_API_KEY', 'HOME')
     previous = {name: os.environ.get(name) for name in names}
     script = os.path.abspath(__file__)
     agent_id = os.path.join(os.path.dirname(script), 'agent_id')
@@ -14027,6 +14029,8 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
 
     try:
         with tempfile.TemporaryDirectory() as tmp:
+            # a home of its own, so that no file above the folder is named to a run
+            os.environ['HOME'] = os.path.realpath(tmp)
             os.environ['XDG_CACHE_HOME'] = os.path.join(tmp, 'cache')
             os.environ['XDG_STATE_HOME'] = os.path.join(tmp, 'state')
             os.environ['AGENT_WORKFLOW_LEDGER'] = os.path.join(tmp, 'agents.jsonl')
@@ -15792,7 +15796,6 @@ def selftest_run_configuration(expect):
                        f'cannot read the instructions {json.dumps(at("i/repo/AGENTS.md"))}: '
                        'Permission denied')
 
-            os.environ['HOME'] = at('a')
             pins = '{"providers":{}}'
 
             def configured(folder, override):
