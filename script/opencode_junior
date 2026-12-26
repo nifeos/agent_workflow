@@ -51,11 +51,13 @@ bad policy file stops both. Every other `vercel` model is held to `token-pass`, 
 `flash_host` says, by the pin on the provider (`providers.vercel.body`).
 
 The host's route file, which `OPENCODE_CONFIG` names, may set routes and nothing else: the provider
-`gateway` and a model for each role of `ROLES`, in the closed form that
-`check_route_file` holds. `start`, `continue`, `drain`, `junior-start`, `probe` and `status` refuse
-any other file, and a run reads a copy of what was checked. A host moves a role to its own route
-with that file and the one `REPO_OWNER_CONFIG` names (README, "A gateway of the host"); the note of a
-role so moved says that its trailer replaces the one the brief names.
+`gateway` and a model for each role of `ROLES` and for the orchestrator's own session
+(`orchestrator`, `SESSION_AGENT`), in the closed form that `check_route_file` holds. `start`,
+`continue`, `drain`, `junior-start`, `probe`, `status` and `session-config` refuse any other file,
+and a run reads a copy of what was checked, without the `orchestrator` entry, since no launched run
+uses it. A host moves a role to its own route with that file and the one `REPO_OWNER_CONFIG` names
+(README, "A gateway of the host"); the note of a role so moved says that its trailer replaces the
+one the brief names.
 
 The opencode binary is `$OPENCODE_BIN` when set, else `opencode` on `PATH`, else
 `~/.opencode/bin/opencode`; none found is exit 1 with `opencode_junior: opencode not found`.
@@ -650,7 +652,8 @@ exists. When `agents/repo-owner/config.toml` is present, or `REPO_OWNER_CONFIG` 
 `[models.routes]` and `[models.trailers]` entries overlay the built-in tables key by key before any
 command runs. An explicit `REPO_OWNER_CONFIG` path that is missing or malformed is refused.
 `check`, `agent`, `routes` and `session-config` are the exceptions: they use the shipped routes,
-whatever the environment says, and `routes` then reads the host's files itself.
+whatever the environment says; `routes` then reads the host's files itself, and `session-config`
+reads the route file.
 
 `research-gatherer` gathers research on DeepSeek V4.1 Flash 1214 (nifeos/agent_workflow#54): it
 reads documents, code
@@ -679,7 +682,10 @@ check holds it to the routing table, so the two cannot drift apart (#56).
 
 `routes` takes no argument, starts nothing and writes nothing. It reads the two files of a gateway
 of the host (the route file and `REPO_OWNER_CONFIG`) and prints one line for each role of `ROLES`,
-`<role> <model> <shipped|host> <trailer>`, then whether each of the two variables is set, and either
+`<role> <model> <shipped|host> <trailer>`, then one for the orchestrator's own session,
+`orchestrator <model> host -` when the route file names it and else `orchestrator - shipped -`,
+which the comparison of the two files leaves out; then whether each of the two variables is set, and
+either
 `opencode_junior: the routes are whole` or, on stderr, one line for each problem, with exit 1. A
 problem is a routed model with no trailer, a file that cannot be used, a model that no opencode file
 defines, a role that the two files route differently, a key file that is missing or empty, a section
@@ -695,8 +701,10 @@ that role stays on the shipped one.
 `session-config` prints one line, the JSON that `OPENCODE_CONFIG_CONTENT` holds for the
 orchestrator's own session: `default_agent`, the pin of the `vercel` provider and both Flash models,
 pinned as `flash_host` says. Both models are named at every value, `token-pass` included, because
-opencode runs its default model in place of one that it does not know. A bad policy file is exit 1
-with nothing on stdout. It starts nothing and writes nothing.
+opencode runs its default model in place of one that it does not know. When the route file names
+`orchestrator`, the line also holds that agent's model, since the checkout's own definition of the
+orchestrator wins over the route file and only this variable wins over the definition. A bad policy
+file or route file is exit 1 with nothing on stdout. It starts nothing and writes nothing.
 
 `start` and `continue` put `--` right before the brief or message, so a text that begins with `--`
 is sent as text, not read as a flag.
@@ -1036,6 +1044,9 @@ FOLLOWS = ('start', 'continue', 'drain', 'junior-start', 'probe')
 # provisional, minted 2026-12-24 (UTC).
 ROUTE_FILE_COMMANDS = FOLLOWS + ('status',)
 ROUTE_FILE_PROVIDER = 'gateway'
+# The agent of the orchestrator's own session. The route file may name it beside the roles of
+# `ROLES`, and no run that the launcher starts is one. Name: provisional, minted 2026-12-26 (UTC).
+SESSION_AGENT = 'orchestrator'
 ROUTE_FILE_PACKAGE = '@opencode/ai/providers/openai-compatible'
 ROUTE_FILE_URL = (r'https?://([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?'
                   r'(/[A-Za-z0-9._~/-]*)?')
@@ -1880,13 +1891,14 @@ def host_override(host, config=None):
                       separators=(',', ':'))
 
 
-def session_config(host, config=None):
+def session_config(host, config=None, route=None):
     """The `OPENCODE_CONFIG_CONTENT` of the orchestrator's own session under the `flash_host` value
     `host`, as compact JSON: its default agent, the provider pin of `config` (the tracked
     `opencode/opencode.json` when None) and each `vercel` model of that file, pinned as `host` says.
     Every model is named at every value, since opencode runs its default model in place of one that
     it does not know. A file with no `vercel` model is refused, and so is one whose provider pin, or
-    at `token-pass` a model's own pin, is not the pass alone.
+    at `token-pass` a model's own pin, is not the pass alone. A `route`, the checked route file,
+    that names the orchestrator adds that agent's model.
 
     Name: provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#585."""
     problem = 'opencode/opencode.json does not pin every other vercel model to token-pass'
@@ -1904,9 +1916,12 @@ def session_config(host, config=None):
     held = [body] if override else [body, *(model['body'] for model in models.values())]
     if not models or not all(map(pass_pinned, held)):
         raise Failure(problem)
-    return json.dumps({'default_agent': 'orchestrator',
-                       'providers': {'vercel': {'body': body, 'models': models}}},
-                      sort_keys=True, separators=(',', ':'))
+    made = {'default_agent': SESSION_AGENT,
+            'providers': {'vercel': {'body': body, 'models': models}}}
+    entry = (route or {}).get('agents', {}).get(SESSION_AGENT)
+    if entry:
+        made['agents'] = {SESSION_AGENT: {'model': entry['model']}}
+    return json.dumps(made, sort_keys=True, separators=(',', ':'))
 
 
 def run_session_config():
@@ -1920,7 +1935,7 @@ def run_session_config():
         setting = orchestrator.load_policy(announce=False)['flash_host']
     except orchestrator.Error as err:
         raise Failure(str(err))
-    print(session_config(setting))
+    print(session_config(setting, route=check_route_file()))
     return 0
 
 
@@ -2129,7 +2144,7 @@ def check_route_file(env=None):
             models = route_provider(provider, at)
     if 'agents' in top:
         routes = [f'{ROUTE_FILE_PROVIDER}/{model}' for model in models]
-        for _, role, at in route_object(*top['agents'], ROLES):
+        for _, role, at in route_object(*top['agents'], (*ROLES, SESSION_AGENT)):
             for _, model, spot in route_object(role, at, ('model',), ('model',)):
                 if model not in routes:
                     raise route_failure(f'{spot} is not gateway/<a model of this file>')
@@ -2710,6 +2725,11 @@ def run_junior(binary, worktree, args, timeout, agent=AGENT, override=None, host
     route, paths, copy = check_route_file(), None, None
     if route is not None:
         paths = log_paths()
+        # no launched run is the orchestrator, and an older launcher refuses a copy that names it
+        if SESSION_AGENT in route.get('agents', {}):
+            del route['agents'][SESSION_AGENT]
+            if not route['agents']:
+                del route['agents']
         copy = write_route_copy(route, paths[0])
     collected = []
     named = args[args.index('--session') + 1] if '--session' in args else None
@@ -5159,6 +5179,9 @@ def run_routes(env=None):
                 pass
         origin = 'shipped' if model == shipped.get(role) else 'host'
         lines.append(f'{role} {model or "-"} {origin} {signed}')
+    entry = (route or {}).get('agents', {}).get(SESSION_AGENT)
+    lines.append(f'{SESSION_AGENT} {entry["model"]} host -' if entry
+                 else f'{SESSION_AGENT} - shipped -')
     lines += [f'{name} {"set" if env.get(name) else "unset"}'
               for name in ('REPO_OWNER_CONFIG', 'OPENCODE_CONFIG')]
     if not problems:
@@ -9206,15 +9229,17 @@ def selftest_routes_command(expect):
                 os.remove(key)
             write(key, secret)
 
-        def output(hosts, state):
-            """The whole stdout of a whole pair that moves `hosts`."""
+        def output(hosts, state, session='- shipped'):
+            """The whole stdout of a whole pair that moves `hosts`, with `session` for the model
+            and origin of the orchestrator."""
             made = []
             for role in ROLES:
                 model = moved if role in hosts else shipped[role]
                 signed = ('Co-Authored-By: DeepSeek V4.1 Flash 1214 <noreply@deepseek.com>'
                           if role in hosts else trailer(model, trailers))
                 made.append(f'{role} {model} {"host" if role in hosts else "shipped"} {signed}')
-            made += [f'REPO_OWNER_CONFIG {state}', f'OPENCODE_CONFIG {state}',
+            made += [f'orchestrator {session} -',
+                     f'REPO_OWNER_CONFIG {state}', f'OPENCODE_CONFIG {state}',
                      'opencode_junior: the routes are whole']
             return '\n'.join(made) + '\n'
 
@@ -9226,6 +9251,10 @@ def selftest_routes_command(expect):
         expect('routes command: the step 1 files', routes('step 1', files), first)
         expect('routes command: the step 2 files',
                routes('step 2', {name: path + '.step2' for name, path in files.items()}), second)
+        put(doc=dict(good, agents=dict(good['agents'], orchestrator={'model': moved})))
+        expect('routes command: the step 1 files with the orchestrator',
+               routes('orchestrator', files),
+               (0, output((AGENT,), 'set', f'{moved} host'), ''))
         every = dict(both, agents={role: {'model': moved} for role in ROLES})
         every_toml = toml.replace(f'{AGENT} = "{moved}"\n',
                                   ''.join(f'{role} = "{moved}"\n' for role in ROLES))
@@ -9441,9 +9470,14 @@ def selftest_route_file(expect):
                 refuse(f'{word} in a role', (*role, word), 1, f'junior-engineer.{word} is not all')
             for word in sorted(set(tracked) - {'providers'}):
                 refuse(f'{word} at the top', (word,), {}, f': {word} is not allowed')
-            for word in ('orchestrator', 'no-such-role'):
-                refuse(f'the role {word}', ('agents', word), {'model': 'gateway/m'},
-                       f'agents.{word} is not allowed')
+            refuse('the role no-such-role', ('agents', 'no-such-role'), {'model': 'gateway/m'},
+                   'agents.no-such-role is not allowed')
+            for word in ('permissions', 'mode', 'prompt'):
+                refuse(f'{word} for the orchestrator', ('agents', 'orchestrator'),
+                       {'model': 'gateway/m', word: 1},
+                       f'agents.orchestrator.{word} is not allowed')
+            refuse('a tracked route for the orchestrator', ('agents', 'orchestrator'),
+                   {'model': FLASH}, 'agents.orchestrator.model is not gateway/<a')
             for name in ROLES:
                 for word in ('permissions', 'mode'):
                     refuse(f'{word} for {name}', ('agents', name), {word: 1},
@@ -9536,7 +9570,8 @@ def selftest_route_file(expect):
                     ((*model, 'capabilities', 'input'), [list(ROUTE_FILE_MEDIA)])):
                 accepted.extend((f'{at[-1]} {value}', put(at, value)) for value in values)
             accepted.extend((f'the role {name} alone',
-                             put(('agents',), {name: {'model': 'gateway/m'}})) for name in ROLES)
+                             put(('agents',), {name: {'model': 'gateway/m'}}))
+                            for name in (*ROLES, 'orchestrator'))
             for label, change in accepted:
                 expect(f'route file accepts {label}', changed(change)[0], '')
 
@@ -9644,6 +9679,53 @@ def selftest_route_file(expect):
                         if not line.startswith(('session ', 'log ', 'commands '))]
 
             start = ('start', tree, brief, '--parent', 'none')
+            seated = good()
+            seated['agents']['orchestrator'] = {'model': 'gateway/m'}
+            write(route, json.dumps(seated))
+            plain = session_config('token-pass')
+            expect('route file session_config without a route is as before',
+                   'agents' in json.loads(plain), False)
+            expect('route file session_config with roles alone adds nothing',
+                   session_config('token-pass', route=good()), plain)
+            expect('route file session_config adds the model of the session alone',
+                   json.loads(session_config('token-pass', route=seated)),
+                   dict(json.loads(plain), agents={'orchestrator': {'model': 'gateway/m'}}))
+            r = run('session-config', named=route)
+            expect('route file session-config carries the model of the session',
+                   (r.returncode, r.stdout),
+                   (0, session_config('token-pass', route=seated) + '\n'))
+            write(bad, '{"extra": 1}')
+            r = run('session-config', named=bad)
+            expect('route file session-config refuses a bad file',
+                   (r.returncode, r.stdout, r.stderr.split('\n')[0]),
+                   (1, '', 'opencode_junior: OPENCODE_CONFIG: extra is not allowed'))
+
+            given = os.path.join(tmp, 'given')
+
+            def copied(*args):
+                """The exit of the run `args` under `route`, and the copy opencode was given."""
+                if os.path.exists(given):
+                    os.remove(given)
+                r = run(*args, named=route,
+                        FAKE_OPENCODE_RUN=f'cp "$OPENCODE_CONFIG" {q(given)}')
+                return (r.returncode, json.loads(read(given) or 'null')), r
+
+            want = (0, good())
+            got, r = copied(*start)
+            expect('route file a start leaves the orchestrator out of the copy', got, want)
+            got, _ = copied('continue', tree, session_of_text(r.stdout) or 'none', brief)
+            expect('route file a continue leaves the orchestrator out of the copy', got, want)
+            alone = dict(seated, agents={'orchestrator': {'model': 'gateway/m'}})
+            write(route, json.dumps(alone))
+            expect('route file the copy of the orchestrator alone has no agents',
+                   copied(*start)[0], (0, {'providers': good()['providers']}))
+            r = run(*start, '--agent', 'orchestrator', named=route,
+                    FAKE_OPENCODE_RUN=f'touch {q(seen)}')
+            expect('route file start refuses the orchestrator as an agent',
+                   (r.returncode, r.stderr.split('\n')[0], os.path.exists(seen)),
+                   (1, "opencode_junior: no agent 'orchestrator'; ROLES names no such role",
+                    False))
+
             write(route, json.dumps(good()))
             copies = [os.path.join(tmp, f'copy{i}') for i in range(2)]
             inside = (f'printf %s "$OPENCODE_CONFIG" > {q(seen)}; echo x > {q(route)}; '
