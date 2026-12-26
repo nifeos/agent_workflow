@@ -7,9 +7,9 @@ not a command. It loads nothing: the caller passes the modules that a function r
 THE ASKS. A lane whose Claude senior, Sonnet or Opus, is due, and that only a person or another
 agent can move, gets one `Ask:` comment and the label `blocked`, so that the reason is on the pull
 request and not only in `pass.log`. There are two kinds of due lane: a Sonnet lane, one with a
-`STOP sonnet-fallback`, and an Opus lane, a security lane after an answered plan or final review or
-the end of its junior. The comment holds the lane by rule 10 of `script/sonnet_fallback.py`, and
-`ruling.py asks` finds it.
+`STOP sonnet-fallback`, and an Opus lane, a security lane after an answered plan or final review,
+the end of its junior or the end of a named wait. The comment holds the lane by rule 10 of
+`script/sonnet_fallback.py`, and `ruling.py asks` finds it.
 
 An ask can also be on an issue: a security issue with no pull request, whose Opus senior a pass
 cannot start (`script/orchestrator_opus_issues.py`). That is the third kind, `issue`, and its event
@@ -18,7 +18,8 @@ label `blocked` does, and where that label was refused, the count of runs or of 
 the label was set.
 
 What is published: the constants of this file, the event, and nothing else. No message of the
-launcher, no path and no text of the pull request. The list of causes, CAUSES, is closed. The write
+launcher, no path and no text of the pull request, save that the event of an ended wait names its
+items, which are taken from the lines of the lane. The list of causes, CAUSES, is closed. The write
 goes through the `gh` login of the host, with which a pass already writes owner lines and hold
 issues.
 
@@ -56,7 +57,8 @@ Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#526: this mo
 `ASKED_BY`, `NAMES`, `FULL`, `CLOSE`, `CLEAR`, `cause_text`, `plain`, `passes_by`, `opus_text`,
 `text_of` and the cause `list`. Provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495:
 `ISSUE_ASK`, `issue_text`, the kind `issue` and the event `label <time>`. Provisional, minted
-2026-12-24 (UTC) in nifeos/agent_workflow#613: `STANDING_LINE`.
+2026-12-24 (UTC) in nifeos/agent_workflow#613: `STANDING_LINE`. Provisional, minted 2026-12-26
+(UTC) in nifeos/agent_workflow#544: the event `wait <items> <time>`.
 """
 
 import re
@@ -102,7 +104,8 @@ REASONS = (
 )
 # `None` stands where the state of a junior whose launcher died keeps no end time
 EVENT = re.compile(r'stop [0-9TZ:-]+|(?:plan|final)-review https://github\.com/[\w./#-]+'
-                   r'|junior ses_[0-9a-f]{26} (?:[0-9TZ:-]+|None)|label [0-9TZ:-]+')
+                   r'|junior ses_[0-9a-f]{26} (?:[0-9TZ:-]+|None)|label [0-9TZ:-]+'
+                   r'|wait (?:[a-z0-9-]+/[a-z0-9._-]+#[0-9]+ ){1,10}[0-9TZ:-]+')
 
 # the `Standing rulings:` line of each ask
 STANDING_LINE = ('Standing rulings: `skills/queue/SKILL.md` and any earlier ruling here; they do '
@@ -167,8 +170,8 @@ def sonnet_text(key, event, opus):
                  'reverse: nothing outside this pull request.')
     if security and opus:
         take_over = ('Add the label `security`, then post the ruling, and a pass starts a Claude '
-                     'Opus senior once a plan or final review is answered or a junior has ended. '
-                     'Cost to reverse: removing the label.')
+                     'Opus senior once a plan or final review is answered, a junior has ended or a '
+                     'named wait has ended. Cost to reverse: removing the label.')
     options = ('Options:',
                '- A. Clear the cause, then post the ruling, and a pass starts the Sonnet senior. '
                'For a missing security line, apply the test in `script/senior_model` of '

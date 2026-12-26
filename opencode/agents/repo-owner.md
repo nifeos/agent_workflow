@@ -887,10 +887,19 @@ An issue is launchable when all six tests hold. The action scripts are in
    "The owner line"). One that only mentions the issue does not refuse it. The docstring of `deps.py`
    has the whole rule, with the forms of `Part of` that count.
 
-   When only merged lane pull requests refuse an issue, and it still has work that no open issue
-   carries, file that work as its own issue (`skills/writing/SKILL.md`, "Filing an issue") and name
-   the merged pull request in it. The top-up launches the new issue; the old one stays open as the
-   umbrella.
+   When only merged lane pull requests refuse an issue, `triage.py ready` ends its line with
+   `merged part:` and them. Read the issue and those pull requests with `inbox.py item`, then do one
+   of these:
+
+   - Nothing is left: close it as completed, with the pull requests as evidence.
+   - Work is left that no open issue carries: file it as its own issue (`skills/writing/SKILL.md`,
+     "Filing an issue"), name the merged pull request in it, and record it as a blocker of the old
+     one with `gh issue edit <N> -R <owner>/<repo> --add-blocked-by <URL of the new issue>`. The new
+     issue does not name the old one in its Dependencies field, or the two wait for each other. The
+     top-up launches the new issue; the old one stays open as the umbrella.
+   - An open issue carries it already: only record that blocker.
+   - Only an event is outstanding: hold it, with the label `blocked` and a comment that names the
+     event.
 
 5. Its Dependencies (or Needs) field names no issue or pull request that is still open, in any
    repository. Read each one's state alone with `gh issue view <N> -R <owner>/<repo> --json state

@@ -67,7 +67,7 @@ BOARD_SEARCH = ('is:pr is:open is:public draft:true archived:false org:nifeos '
 # DELETE_LABEL in agents/repo-owner/scripts/lease.py
 DELETE_LABEL_QUERY = 'a9d29a6652cdce610fe40dbf150b794e953b00054c1ec3a78a6620a0828f0735'
 # REFUSALS_QUERY in agents/repo-owner/scripts/deps.py
-REFUSALS_QUERY = '45b52603aa7a3d0ecafc5ba5c75cccdeb91ede5b8a2d334a6bf5621e4c4a1d9a'
+REFUSALS_QUERY = '751be4345c9e1123abaa0dcf61f6f04e5015b4ef3f181500b1e21d289df98ac1'
 
 # What each query's caller sends beside `query`: its `--paginate` and `--slurp`, and each input
 # with the flag it is passed by.

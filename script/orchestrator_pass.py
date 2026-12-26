@@ -190,25 +190,26 @@ THE IDLE LANES. After the Claude seniors and before the sweep, a pass starts the
 each open draft whose last senior on this host ended and left nothing to wait for
 (`script/orchestrator_idle.py`, "THE RULE"): no `WAITING`, `STOP` or open `Ask:`, no comment that
 another account edited, no hold in its labels or body, and an owner line that names nobody else. A
-wait, in a `WAITING` or `Blocked-by:` line, whose named items have all merged or closed as completed
-holds nothing; when GitHub does not answer for an item, the pass's line has
-`idle-wait-unread 1 (<pull request>)`. It
-leaves the owner line as it is, starts none within `SUBAGENT_MINUTES` of a `subagent` senior that
-has no session state and does not count as ended (`script/orchestrator_idle.py`, "THE RULE"), and
-starts at most `IDLE_RETURNS` on one pull
-request in 24 hours, within `RETURN_LIMIT` senior starts of any kind. It prints `idle <session>
+wait, in a `WAITING` or `Blocked-by:` line, whose named items have all ended
+(`script/sonnet_fallback.py`, "WHAT ENDS A WAIT") holds nothing; when GitHub does not answer for an
+item, the pass's line has `idle-wait-unread 1 (<pull request>)`. It leaves the owner line as it is,
+starts none within `SUBAGENT_MINUTES` of a `subagent` senior that has no session state and does not
+count as ended (`script/orchestrator_idle.py`, "THE RULE"), and starts at most `IDLE_RETURNS` on one
+pull request in 24 hours, within `RETURN_LIMIT` senior starts of any kind. It prints `idle <session>
 <pull request>` for each, and `idle-held <pull request> (over the limit)` in each pass while only a
 limit holds the lane. It starts none on a lane whose review is on the list, or that the same pass
 queued. When the step starts nothing, the pass's line has `idle-skipped 1 (<reason>)`
-(`script/orchestrator_idle.py`, "THE RULE"). Once an hour the same step keeps one comment that
-names each idle lane that no pass moves, with the reason (`script/orchestrator_unstarted.py`).
+(`script/orchestrator_idle.py`, "THE RULE"). Once an hour the same step keeps one comment that names
+each idle lane that no pass moves, with the reason (`script/orchestrator_unstarted.py`).
 
 THE SONNET SENIORS. After the returns and before the sweep, a pass starts the Claude Sonnet senior
 of each lane that is due, or releases the lane for the next pass (`script/orchestrator_sonnets.py`,
 "THE SONNET SENIORS"). Over a `claude_seniors` of 0 in `[host]` the same step starts the Claude Opus
 senior of a security lane that is due ("THE OPUS SENIORS" there). At 0, which it is when absent, it
-starts none. When only a person or another agent can clear what stops a start, the step asks on the
-pull request (`script/orchestrator_asks.py`).
+starts none. A named wait that has ended makes either due too; an item of it that cannot be read
+leaves the lane, and the pass's line has `claude-wait-unread 1 (<pull request>)`. When only a person
+or another agent can clear what stops a start, the step asks on the pull request
+(`script/orchestrator_asks.py`).
 
 THE SWEEP. The hourly sweep of `skills/queue/SKILL.md` ("The hourly sweep") starts after the queued
 starts and before the seats, when a slot is free, the day has a start left, the credit word allows
@@ -578,6 +579,9 @@ second round reads takes up to about 5 seconds, with no limit on their number, a
 `pass.lock` meanwhile, so a `take` can answer `left` for it. The step for the Opus seniors of issues
 does not follow the line of the directions file. The two rounds of seats stand, so a repository with
 ready work comes before a listed one that has only untriaged issues.
+
+Name: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544: `Round.item_end` and
+`item_ends`.
 
 Name: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544: `Round.count_maintainer`,
 the key `sweep_counted` of `pass.json` and the word `maintainer`.
@@ -2028,6 +2032,8 @@ class Round:
         self.digests = {}
         # what `scripts` loads, once in a pass
         self.loaded = None
+        # per item of a wait that `item_end` has read in this pass, `(end, None)` or the failure
+        self.item_ends = {}
         # the asks that this pass has posted, or in a dry run would
         self.asks_posted = 0
         # What the two security steps found in this pass. As they stand, nobody looked, and a
@@ -3222,16 +3228,36 @@ class Round:
 
     # -- the seats --
 
+    def item_end(self, item, wait_trusted):
+        """`item_end` of `script/sonnet_fallback.py` for `item`, read once in a pass; ReadFailed
+        when it cannot be read, and again for each later ask."""
+        if item not in self.item_ends:
+            fallback = self.junior.load_sonnet_fallback()
+            try:
+                self.item_ends[item] = (self.read(fallback.item_end, self.gh_read, item,
+                                                  wait_trusted), None)
+            except ReadFailed as err:
+                self.item_ends[item] = (None, err)
+        end, failed = self.item_ends[item]
+        if failed is not None:
+            raise failed
+        return end
+
     def read(self, function, *args):
-        """`function(*args)`, a read of GitHub, within `READ_SECONDS`; ReadFailed otherwise."""
+        """`function(*args)`, a read of GitHub, within `READ_SECONDS`; ReadFailed otherwise. A
+        read inside another keeps the time limit of the outer one, which goes on after it."""
         def alarm(_signum, _frame):
             raise ReadTimeout()
 
         former = signal.signal(signal.SIGALRM, alarm)
+        # the seconds that an outer read has left, 0 when there is none
+        outer, began = 0, time.monotonic()
         try:
             try:
                 try:
-                    signal.setitimer(signal.ITIMER_REAL, READ_SECONDS)
+                    outer = signal.setitimer(signal.ITIMER_REAL, READ_SECONDS)[0]
+                    if 0 < outer < READ_SECONDS:
+                        signal.setitimer(signal.ITIMER_REAL, outer)
                     return function(*args)
                 finally:
                     signal.setitimer(signal.ITIMER_REAL, 0)
@@ -3242,6 +3268,9 @@ class Round:
                 raise ReadFailed(first or type(err).__name__)
         finally:
             signal.signal(signal.SIGALRM, signal.SIG_DFL if former is None else former)
+            if outer:
+                signal.setitimer(signal.ITIMER_REAL,
+                                 max(outer - (time.monotonic() - began), 0.01))
 
     def limited(self, free, limit, allowed):
         """The word that lets no seat start, or None."""
@@ -5733,6 +5762,34 @@ def selftest(junior, module):
                     signal.signal(signal.SIGALRM, before)
                 expect('pass github hangs', (seats_of(r), r.parts[-1], after),
                        ([], 'github-failed o/r no answer in 0.2 s', (former, (0.0, 0.0))))
+
+            def limited_read(first, then):
+                '''What an outer `Round.read` of an inner read of `first` and then `then` gives,
+                and the timer after it.'''
+                def both():
+                    try:
+                        Round.read(None, first)
+                    except ReadFailed:
+                        pass
+                    then()
+                    return 'ended'
+
+                try:
+                    got = Round.read(None, both)
+                except ReadFailed as err:
+                    got = str(err)
+                return got, signal.getitimer(signal.ITIMER_REAL)
+
+            seconds = READ_SECONDS
+            globals()['READ_SECONDS'] = 0.2
+            try:
+                got = [limited_read(lambda: None, lambda: time.sleep(1)),
+                       limited_read(lambda: time.sleep(1), lambda: time.sleep(1)),
+                       limited_read(lambda: None, lambda: None)]
+            finally:
+                globals()['READ_SECONDS'] = seconds
+            late = ('no answer in 0.2 s', (0.0, 0.0))
+            expect('read limit', got, [late, late, ('ended', (0.0, 0.0))])
 
             with scratch():
                 world = World(*one)
@@ -11451,9 +11508,9 @@ def selftest(junior, module):
                 return {'state': 'closed', 'closed_at': ago(minutes=minutes),
                         'pull_request': {'merged_at': ago(minutes=minutes)}}
 
-            def closed(reason='completed', minutes=60):
+            def closed(reason='completed', minutes=60, closer=member):
                 return {'state': 'closed', 'closed_at': ago(minutes=minutes),
-                        'state_reason': reason}
+                        'state_reason': reason, 'closed_by': closer}
 
             open_item = {'state': 'open', 'closed_at': None, 'state_reason': None}
 
@@ -11628,6 +11685,9 @@ def selftest(junior, module):
                     {'nifeos/r#2': {'state': 'closed', 'closed_at': ago(minutes=60),
                                     'pull_request': {'merged_at': None}}}, 'nifeos/r#2'),
                 'not planned': idle_wait({'nifeos/r#2': closed('not_planned')}, 'nifeos/r#2'),
+                'closed by a stranger': idle_wait({'nifeos/r#2': closed(closer=stranger)},
+                                                  'nifeos/r#2'),
+                'closed by nobody': idle_wait({'nifeos/r#2': closed(closer=None)}, 'nifeos/r#2'),
                 'one of two': idle_wait({**one, 'nifeos/s#4': open_item},
                                         'nifeos/r#2 and nifeos/s#4'),
                 'both old': idle_wait({'nifeos/r#2': merged(25 * 60)}, 'nifeos/r#2',
@@ -12305,8 +12365,9 @@ def selftest(junior, module):
                 return [part for part in result.parts if part.startswith('unstarted')]
 
             def listed_of(senior=None, arrange=lambda: None, body='', repository='r',
-                          replace=None, **fields):
-                """The rows of a pass over one lane and its senior; None: no senior."""
+                          replace=None, items=None, parts=None, **fields):
+                """The rows of a pass over one lane and its senior; None: no senior. `parts`
+                takes the parts of the pass's line."""
                 with lanes(seniors=False, claude_seniors=0):
                     if senior is not False:
                         idle_senior(**(senior or {}))
@@ -12316,8 +12377,11 @@ def selftest(junior, module):
                     if replace is not None:
                         node['body'] = replace
                     gh = Board(node)
-                    gh.items.update({'nifeos/r#2': open_item, 'nifeos/s#4': open_item})
-                    passing(gh)
+                    gh.items.update({'nifeos/r#2': open_item, 'nifeos/s#4': open_item}
+                                    if items is None else items)
+                    r = passing(gh)
+                    if parts is not None:
+                        parts.extend(r.parts)
                     return rows_of(gh)
 
             def other_senior():
@@ -12434,6 +12498,16 @@ def selftest(junior, module):
                 'ended': [row_of('it needs a Claude Opus senior, and its owner line names an '
                                  'ended run')],
             })
+
+            got, parts = {}, []
+            for name, items in (('ended wait', {'nifeos/r#2': merged()}), ('unread', {})):
+                got[name] = listed_of(stated='Security: yes', items=items, parts=parts,
+                                      comments=early('WAITING nifeos/r#2'))
+            expect('unstarted Opus rows', (got, [part for part in parts
+                                                 if part.startswith('claude-')]), ({
+                'ended wait': [row_of('it waits for a Claude Opus senior', at='09:30')],
+                'unread': [row_of('its `WAITING` line still stands', at='09:30')],
+            }, ['claude-wait-unread 1 (nifeos/r#3)']))
 
             def holder():
                 return running('q', agent='senior-engineer', owner='claude-code@h/y',
@@ -12745,6 +12819,165 @@ def selftest(junior, module):
                     got.append((len(opus_starts_in(r)), len(sonnet_starts_in(r))))
             expect('opus and a STOP', got, [(1, 0), (0, 1)])
 
+            def opus_ran(name, code=0):
+                senior_ran(name, tree, junior.CLAUDE_OPUS, 0, code=code)
+
+            def waits(line, body='', comments=(), **changes):
+                '''An Opus lane whose `WAITING` line is `line`, with `body` added to its body.'''
+                first = [] if line is None else [said(f'WAITING {line}', 9, 30)]
+                one = secure(comments=[*first, *comments], reviews=[], **changes)
+                one['body'] += body
+                return one
+
+            def wait_brief(items):
+                return (f'The event is the end of a wait on {sonnet_pr}: each of {items} has '
+                        'merged or closed.\n\nTake each `Blocked on:` or `Blocked-by:` line that '
+                        'names only these out of the body.\n\nTake the lane as '
+                        '`skills/queue/SKILL.md` says, read the specification, the comments '
+                        'and the branch, and go on from where it stands. End with the lane '
+                        'finished, handed off, or on a `WAITING` or `Ask:` line that names what it '
+                        'waits on.\n\n'
+                        f'{may_arm}\n')
+
+            with lanes(claude_seniors=1):
+                gh = Board(waits('nifeos/r:51882739607 on the merge of nifeos/r#2'))
+                gh.items['nifeos/r#2'] = merged()
+                r = passing(gh)
+                event = f'wait nifeos/r#2 {ago(minutes=60)}'
+                expect('opus ended wait',
+                       (r.commands.calls, contents(opus_brief()), entries()[sonnet_key]['event'],
+                        gh.edits),
+                       ([opus_argv()], wait_brief('nifeos/r#2'), event, []))
+                r = passing(gh, at=later(1))
+                expect('opus ended wait',
+                       (opus_starts_in(r), [part for part in opus_parts(r)
+                                            if part.startswith('opus-')]),
+                       ([], [f'opus-rests 1 ({sonnet_pr})']))
+                opus_ran('s')
+                opus_ran('t')
+                r = passing(gh, at=later(61))
+                expect('opus ended wait',
+                       (opus_starts_in(r), [part for part in opus_parts(r)
+                                            if part.startswith('opus-')],
+                        [f'Event: `{event}`.' in one[2] for one in gh.posts
+                         if one[0] == 'comment']),
+                       ([], [f'opus-held 1 ({sonnet_pr} 2 runs did not move it)'], [True]))
+
+            hour = ago(minutes=60)
+            both = {'nifeos/r#2': merged(), 'nifeos/s#4': closed(minutes=30)}
+            got, want = {}, {}
+            for case, one, items, event in (
+                    ('a completed issue', waits('nifeos/r#2'), {'nifeos/r#2': closed()},
+                     f'wait nifeos/r#2 {hour}'),
+                    ('only the body', waits(None, '\nWAITING nifeos/r#2\n'),
+                     {'nifeos/r#2': merged()}, f'wait nifeos/r#2 {hour}'),
+                    ('two items', waits('nifeos/s#4 and nifeos/r#2'), both,
+                     f'wait nifeos/r#2 nifeos/s#4 {ago(minutes=30)}'),
+                    ('blocked-by', waits('nifeos/r#2', '\nBlocked-by: nifeos/s#4\n'), both,
+                     f'wait nifeos/r#2 nifeos/s#4 {ago(minutes=30)}')):
+                with lanes(claude_seniors=1):
+                    gh = Board(one)
+                    gh.items.update(items)
+                    r = passing(gh)
+                    got[case] = (len(opus_starts_in(r)),
+                                 entries().get(sonnet_key, {}).get('event'))
+                    want[case] = (1, event)
+            expect('opus ended wait: due', got, want)
+
+            ran_out = {name: merged() for name in
+                       ('nifeos/r#2', 'nifeos/r#3', 'o/r#2',
+                        *(f'nifeos/r#{number}' for number in range(11, 22)))}
+            first_six = ' and '.join(f'nifeos/r#{number}' for number in range(11, 17))
+            last_five = ' '.join(f'nifeos/r#{number}' for number in range(17, 22))
+            got = {}
+            for case, one, items in (
+                    ('open', waits('nifeos/r#2'), {'nifeos/r#2': open_item}),
+                    ('closed unmerged', waits('nifeos/r#2'), {'nifeos/r#2': {
+                        'state': 'closed', 'closed_at': hour,
+                        'pull_request': {'merged_at': None}}}),
+                    ('not planned', waits('nifeos/r#2'), {'nifeos/r#2': closed('not_planned')}),
+                    ('closed by a stranger', waits('nifeos/r#2'),
+                     {'nifeos/r#2': closed(closer=stranger)}),
+                    ('closed by nobody', waits('nifeos/r#2'),
+                     {'nifeos/r#2': closed(closer=None)}),
+                    ('another word', waits('nifeos/r#2 on the bumps'), ran_out),
+                    ('another organization', waits('o/r#2 to merge'), ran_out),
+                    ('itself', waits(sonnet_pr), ran_out),
+                    ('eleven items', waits(first_six, f'\nBlocked-by: {last_five}\n'), ran_out),
+                    ('blocked-by open', waits('nifeos/r#2', '\nBlocked-by: nifeos/s#4\n'),
+                     {**ran_out, 'nifeos/s#4': open_item}),
+                    ('held on', waits('nifeos/r#2', '\nHeld on a ruling.\n'), ran_out),
+                    ('ask', waits('nifeos/r#2', comments=[said('Ask: which?', 10, 40)]), ran_out),
+                    ('another owner', waits('nifeos/r#2', owner='claude-code@h/y'), ran_out),
+                    ('a stranger waits', waits(None, comments=[
+                        said('WAITING nifeos/r#2', 9, 30, author=stranger)]), ran_out)):
+                with lanes(claude_seniors=1):
+                    gh = Board(one)
+                    gh.items.update(items)
+                    r = passing(gh)
+                    got[case] = (len(starts_of(r)), len(gh.edits), r.code)
+            expect('opus wait still holds', got, dict.fromkeys(got, (0, 0, 0)))
+
+            got = []
+            for item in (merged(), open_item):
+                with lanes():
+                    gh = Board(lane(comments=[stop_comment,
+                                              said('WAITING nifeos/r#2', 10, 30)]))
+                    gh.items['nifeos/r#2'] = item
+                    r = passing(gh)
+                    got.append((len(sonnet_starts_in(r)),
+                                entries().get(sonnet_key, {}).get('event')))
+            expect('sonnet ended wait', got, [(1, f'wait nifeos/r#2 {hour}'), (0, None)])
+
+            def proofs(item, reader=True):
+                '''`(the answer of the Opus proof, of the Sonnet one, the reads of items)` on the
+                node that `read` gives over a stand-in `run`, without its reader if not
+                `reader`.'''
+                proof = junior.load_sonnet_fallback()
+                sweep = junior.load_beside('stale_lanes', junior.STALE_LANES_PATH)
+                sweep.wait_author_trusted = sweep.review_author_trusted = (
+                    lambda author: author == member)
+                classes = junior.load_beside('senior_model', junior.SENIOR_MODEL_PATH)
+                security = junior.load_beside('security_senior', junior.SECURITY_SENIOR_PATH)
+                answers, reads = [], []
+                for one in (waits('nifeos/r#2'),
+                            lane(comments=[stop_comment, said('WAITING nifeos/r#2', 10, 30)])):
+                    one['state'] = 'OPEN'
+                    for key in ('labels', 'files', 'closingIssuesReferences'):
+                        found = one.get(key, {'nodes': []})['nodes']
+                        one[key] = {'totalCount': len(found), 'nodes': found}
+
+                    def run(*args, one=one):
+                        if args[:2] == ('api', 'graphql'):
+                            return json.dumps({'data': {'repository': {'pullRequest': one}}})
+                        reads.append(args[-1])
+                        if item is None:
+                            raise junior.Failure('gh: no item')
+                        return json.dumps(item)
+
+                    node = proof.read(sonnet_pr, run)
+                    if not reader:
+                        del node['item_end'], node['pull_request']
+                    try:
+                        if not answers:
+                            answers.append(security.refusal(
+                                node, sonnet_pr, proof, sweep, sweep.wait_author_trusted, classes,
+                                lambda session: 'unknown'))
+                        else:
+                            answers.append(proof.refusal(
+                                node, sonnet_pr, sweep, sweep.wait_author_trusted,
+                                classes.security_refusal, lambda session: 'unknown'))
+                    except junior.Failure as err:
+                        answers.append(str(err))
+                return (*answers, reads)
+
+            asked_for = ['repos/nifeos/r/issues/2'] * 2
+            stands = 'it waits on nifeos/r#2'
+            expect('launcher proofs of a named wait',
+                   [proofs(merged()), proofs(open_item), proofs(None), proofs(merged(), False)],
+                   [(None, None, asked_for), (stands, stands, asked_for),
+                    ('gh: no item', 'gh: no item', asked_for), (stands, stands, [])])
+
             claude_parent = {'harness': 'claude-code', 'model': junior.CLAUDE_OPUS}
 
             def handed_off(parent=claude_parent, **changes):
@@ -12857,9 +13090,6 @@ def selftest(junior, module):
                                 [part for part in opus_parts(r) if part.startswith('opus-')]))
             expect('opus bound of this pass', got,
                    [(1, ['opus-bound 1 (nifeos/r#4 1 of 1 Claude seniors run)']), (2, [])])
-
-            def opus_ran(name, code=0):
-                senior_ran(name, tree, junior.CLAUDE_OPUS, 0, code=code)
 
             with lanes(claude_seniors=1):
                 gh = Board(secure())
@@ -13028,7 +13258,7 @@ Event: `stop 2026-12-01T10:00:00Z`.
 
 Options:
 - A. Clear the cause, then post the ruling, and a pass starts the Sonnet senior. For a missing security line, apply the test in `script/senior_model` of nifeos/agent_workflow first, and add the line only when it passes. Cost to reverse: one edit of the body.
-- B. Add the label `security`, then post the ruling, and a pass starts a Claude Opus senior once a plan or final review is answered or a junior has ended. Cost to reverse: removing the label.
+- B. Add the label `security`, then post the ruling, and a pass starts a Claude Opus senior once a plan or final review is answered, a junior has ended or a named wait has ended. Cost to reverse: removing the label.
 - C. Close the pull request. Cost to reverse: reopening it.
 
 Recommendation: B, because the Sonnet senior may not have a security lane.
@@ -14038,6 +14268,22 @@ Recommendation: A, because the class of the issue stands and only this cause hol
                 lanes_word(gh)
                 got['a Sonnet lane that rests'] = lanes_word(gh, minutes=1)
             expect('security_lanes: nothing waits', got, dict.fromkeys(got, True))
+
+            with lanes(claude_seniors=1):
+                gh = Board(waits('nifeos/r#2'), waits('nifeos/r#2', number=4))
+                unmoved = lanes_word(gh)
+                expect('opus wait unread', (unmoved, gh.item_reads, entries()),
+                       (True, ['nifeos/r#2'], {}))
+            with lanes(claude_seniors=1):
+                idle_senior('q', pull_request='nifeos/r#5')
+                gh = Board(waits('nifeos/r#2'), waits('nifeos/r#2', number=4),
+                           idle_lane_of(number=5))
+                r = passing(gh)
+                expect('opus wait unread',
+                       (sorted(part for part in r.parts if part.startswith('claude-')), r.code,
+                        len(opus_starts_in(r)), len(idle_starts_in(r)), gh.item_reads),
+                       (['claude-wait-unread 1 (nifeos/r#3)', 'claude-wait-unread 1 (nifeos/r#4)'],
+                        0, 0, 1, ['nifeos/r#2']))
 
             got = {}
             with lanes(claude_seniors=1):
