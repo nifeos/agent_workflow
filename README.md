@@ -59,8 +59,10 @@ could not be read. CI runs it on every pull request, and a pull request merges o
 and `--selftest` of every executable under `agents/<role>/scripts/`.
 `script/lint` runs `script/owners check` too, so an action script with no registered owner, a
 duplicate action or a missing owner definition is a red run.
-CI also runs `script/opencode_junior --selftest`, `script/trial_log --selftest`,
-`script/owner_state --selftest` and `script/stable_worktree --selftest` on macOS, where a detached
+CI also runs self-tests on macOS, in two jobs: `opencode-junior-macos` runs
+`script/opencode_junior --selftest`, and `orchestrator-macos` runs the `--selftest` of
+`script/orchestrator`, `script/stable_worktree`, `script/trial_log`, `script/owner_state`,
+`script/stale_lanes` and `script/installation_token`. There a detached
 junior's double fork, `setsid` and lock must behave as on Linux, `fcntl.flock` must behave as it
 does there (across an `exec` too), and so must the `ps` output `script/owner_state` reads.
 `script/stranger_run --selftest` checks the stranger runner's verdicts without starting a container.
