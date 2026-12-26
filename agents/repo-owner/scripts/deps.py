@@ -78,8 +78,13 @@ none.
 of a merged lane pull request and None otherwise; `merged_parts` lists those pull requests when they
 are all that refuses the issue and each is in a repository of a trusted organization, else nothing.
 The umbrella rule: the issue that carries what is left is recorded as a blocker of the old one, so
-an open blocker, not prose, drops the old issue. Name: `read_refusals` and `merged_parts` are
-provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#724.
+an open blocker, not prose, drops the old issue. `read_refusals_of` gives the same pairs for a list
+of numbers as a dict from each number to its pairs, 20 in one call; a call that raises `Failure` is
+cut in halves down to single reads, and a failed read raises, so no number is missing from the dict.
+Name: `read_refusals_of`, `refusals_from`, `refusals_query`, `REFUSALS_FIELDS` and
+`REFUSALS_TOGETHER` are provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#448;
+`read_refusals` and `merged_parts` are provisional, minted 2026-12-26 (UTC) in
+nifeos/agent_workflow#724.
 
 Every command but `refusals` reads at most 1000 open issues and 1000 open pull requests of the
 repository.
@@ -105,6 +110,7 @@ misses a lane whose branch does not carry the number and that says only `Refs`, 
 
 import argparse
 import contextlib
+import importlib.util
 import io
 import json
 import os
@@ -126,16 +132,18 @@ FULL = re.compile(r'(?:https?://github\.com/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+
                   r'(?:/(?:issues|pull)/|#)([0-9]+)')
 HASH = re.compile(r'#([0-9]+)')
 ISSUE_REF = re.compile(r'([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([0-9]+)')
-REFUSALS_QUERY = '''
-query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){
-  issue(number:$number){
+REFUSALS_FIELDS = '''
     blockedBy(first:20){nodes{state}}
     closedByPullRequestsReferences(first:20,includeClosedPrs:true){nodes{state}}
     timelineItems(last:100,itemTypes:[CROSS_REFERENCED_EVENT]){nodes{
       ... on CrossReferencedEvent{source{
         ... on PullRequest{number state body headRefName mergedAt
-          repository{nameWithOwner}}}}}}}}}
+          repository{nameWithOwner}}}}}}'''
+REFUSALS_QUERY = '''
+query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){
+  issue(number:$number){''' + REFUSALS_FIELDS + '''}}}
 '''
+REFUSALS_TOGETHER = 20
 
 Failure = config.Failure
 
@@ -594,18 +602,24 @@ def refused_by(pull, repo, number):
     return None
 
 
-def read_refusals(repo, number, run=None):
-    """What refuses issue `number` of `repo` a new lane, as `(line, merged_at)` pairs; `merged_at`
-    is the `mergedAt` of a merged lane pull request, else None."""
-    owner, _, name = repo.partition('/')
-    out = (run or gh)('api', 'graphql', '-f', f'owner={owner}', '-f', f'name={name}',
-                      '-F', f'number={number}', '-f', f'query={REFUSALS_QUERY}')
+def refusals_query(numbers):
+    """One GraphQL query of test 4 for `numbers`, each an alias `i<N>`."""
+    aliases = ' '.join(f'i{int(number)}:issue(number:{int(number)}){{...refusals}}'
+                       for number in numbers)
+    return ('query($owner:String!,$name:String!){repository(owner:$owner,name:$name){'
+            + aliases + '}} fragment refusals on Issue{' + REFUSALS_FIELDS + '}')
+
+
+def refusals_from(issue, repo, number):
+    """What refuses issue `number` of `repo` a new lane from the `issue` object of a test 4
+    answer, as `(line, merged_at)` pairs; `Failure` when it is malformed."""
     malformed = f'{repo}#{number}: the read of test 4 is malformed'
+    if not isinstance(issue, dict):
+        raise Failure(malformed)
     try:
-        issue = json.loads(out)['data']['repository']['issue']
         lists = [issue[key]['nodes'] for key in
                  ('blockedBy', 'closedByPullRequestsReferences', 'timelineItems')]
-    except (ValueError, KeyError, TypeError):
+    except (KeyError, TypeError):
         raise Failure(malformed)
     if not all(isinstance(nodes, list) for nodes in lists):
         raise Failure(malformed)
@@ -626,6 +640,52 @@ def read_refusals(repo, number, run=None):
                     merged_at = None
                 lanes.append((line, merged_at))
     return found + lanes
+
+
+def read_refusals(repo, number, run=None):
+    """What refuses issue `number` of `repo` a new lane, as `(line, merged_at)` pairs; `merged_at`
+    is the `mergedAt` of a merged lane pull request, else None."""
+    owner, _, name = repo.partition('/')
+    out = (run or gh)('api', 'graphql', '-f', f'owner={owner}', '-f', f'name={name}',
+                      '-F', f'number={number}', '-f', f'query={REFUSALS_QUERY}')
+    try:
+        issue = json.loads(out)['data']['repository']['issue']
+    except (ValueError, KeyError, TypeError):
+        raise Failure(f'{repo}#{number}: the read of test 4 is malformed')
+    return refusals_from(issue, repo, number)
+
+
+def read_refusals_of(repo, numbers, run=None):
+    """What refuses each of `numbers` of `repo`, as a dict from each number to the pairs
+    `read_refusals` gives; `REFUSALS_TOGETHER` in one call, cut in halves when a call raises."""
+    found = {}
+    numbers = list(numbers)
+    for start in range(0, len(numbers), REFUSALS_TOGETHER):
+        found.update(read_refusals_slice(repo, numbers[start:start + REFUSALS_TOGETHER], run))
+    return found
+
+
+def read_refusals_slice(repo, numbers, run=None):
+    """`read_refusals_of` for one slice of at most `REFUSALS_TOGETHER` numbers."""
+    if len(numbers) == 1:
+        return {numbers[0]: read_refusals(repo, numbers[0], run)}
+    try:
+        owner, _, name = repo.partition('/')
+        out = (run or gh)('api', 'graphql', '-f', f'owner={owner}', '-f', f'name={name}',
+                          '-f', f'query={refusals_query(numbers)}')
+        try:
+            repository = json.loads(out)['data']['repository']
+        except (ValueError, KeyError, TypeError):
+            raise Failure(f'{repo}#{numbers[0]}: the read of test 4 is malformed')
+        if not isinstance(repository, dict):
+            raise Failure(f'{repo}#{numbers[0]}: the read of test 4 is malformed')
+        return {number: refusals_from(repository.get(f'i{int(number)}'), repo, number)
+                for number in numbers}
+    except Failure:
+        middle = len(numbers) // 2
+        found = read_refusals_slice(repo, numbers[:middle], run)
+        found.update(read_refusals_slice(repo, numbers[middle:], run))
+        return found
 
 
 def refusals(repo, number, run=None):
@@ -1629,6 +1689,115 @@ def selftest_body():
     cases.append(('merged_parts: stranger/x beside a trusted one',
                   parts(merged(), merged(5, repo='stranger/x')), []))
     cases.append(('merged_parts: no mergedAt', parts(merged(stamp=None)), []))
+    refusal_issues = {
+        1: answer([cross('Part of o/r#1', branch='lane/40-y', number=38)]),
+        2: answer(blockers=('OPEN',)),
+        3: answer(),
+    }
+    a_calls = []
+
+    def fake_a(*args, input_text=None):
+        a_calls.append(args)
+        if any(a.startswith('number=') for a in args):
+            number = int(next(a for a in args if a.startswith('number='))[7:])
+            return json.dumps({'data': {'repository': {'issue': refusal_issues[number]}}})
+        return json.dumps({'data': {'repository': {
+            f'i{n}': refusal_issues[n] for n in (1, 2, 3)}}})
+
+    got = read_refusals_of('o/r', [1, 2, 3], run=fake_a)
+    want = {n: read_refusals('o/r', n, run=lambda *a, n=n: json.dumps(
+        {'data': {'repository': {'issue': refusal_issues[n]}}})) for n in (1, 2, 3)}
+    cases.append((
+        'read_refusals_of reads three issues in one call', (got, list(a_calls)),
+        (want, [('api', 'graphql', '-f', 'owner=o', '-f', 'name=r', '-f',
+                 'query=' + refusals_query([1, 2, 3]))])))
+
+    b_calls = []
+
+    def fake_b(*args, input_text=None):
+        b_calls.append(args)
+        if any(a.startswith('number=') for a in args):
+            return json.dumps({'data': {'repository': {'issue': answer()}}})
+        query = next(a for a in args if a.startswith('query='))[6:]
+        numbers = [int(n) for n in re.findall(
+            r'i(\d+):issue\(number:\1\)\{\.\.\.refusals\}', query)]
+        return json.dumps({'data': {'repository': {
+            f'i{n}': answer() for n in numbers}}})
+
+    got = read_refusals_of('o/r', list(range(1, 22)), run=fake_b)
+    cases.append((
+        'read_refusals_of reads 21 in a batch and a single query',
+        (len(got), all(pairs == [] for pairs in got.values()), list(b_calls)),
+        (21, True,
+         [('api', 'graphql', '-f', 'owner=o', '-f', 'name=r', '-f',
+           'query=' + refusals_query(range(1, 21))),
+          ('api', 'graphql', '-f', 'owner=o', '-f', 'name=r', '-F', 'number=21',
+           '-f', 'query=' + REFUSALS_QUERY)])))
+
+    c_calls = []
+    got = read_refusals_of('o/r', [], run=lambda *a: c_calls.append(a))
+    cases.append(('read_refusals_of with no numbers makes no call',
+                  (got, c_calls), ({}, [])))
+
+    d_issues = {
+        1: answer(blockers=('OPEN',)),
+        2: answer(),
+        3: answer([cross('Part of o/r#3', branch='lane/40-y', number=38)]),
+        4: answer(closers=('MERGED',)),
+    }
+    d_calls = []
+
+    def fake_d(*args, input_text=None):
+        d_calls.append(args)
+        if not any(a.startswith('number=') for a in args):
+            raise Failure('gh exited 1')
+        number = int(next(a for a in args if a.startswith('number='))[7:])
+        return json.dumps({'data': {'repository': {'issue': d_issues[number]}}})
+
+    got = read_refusals_of('o/r', [1, 2, 3, 4], run=fake_d)
+    want = {n: read_refusals('o/r', n, run=lambda *a, n=n: json.dumps(
+        {'data': {'repository': {'issue': d_issues[n]}}})) for n in (1, 2, 3, 4)}
+    batches = [c for c in d_calls if not any(a.startswith('number=') for a in c)]
+    cases.append(('read_refusals_of halves a failed batch down to single reads',
+                  (got, len(batches)), (want, 3)))
+
+    e_calls = []
+
+    def fake_e(*args, input_text=None):
+        e_calls.append(args)
+        if any(a.startswith('number=') for a in args):
+            number = int(next(a for a in args if a.startswith('number='))[7:])
+            issue = None if number == 1 else answer()
+            return json.dumps({'data': {'repository': {'issue': issue}}})
+        return json.dumps({'data': {'repository': {'i1': None, 'i2': answer()}}})
+
+    got = error_of(lambda: read_refusals_of('o/r', [1, 2], run=fake_e))
+    single = error_of(lambda: read_refusals(
+        'o/r', 1, run=lambda *a: json.dumps(
+            {'data': {'repository': {'issue': None}}})))
+    cases.append(('read_refusals_of and read_refusals refuse a null issue',
+                  (got, single), ('o/r#1: the read of test 4 is malformed',) * 2))
+
+    def fake_f(*args, input_text=None):
+        if any(a.startswith('number=') for a in args):
+            number = int(next(a for a in args if a.startswith('number='))[7:])
+            issue = answer(blockers=('OPEN',)) if number == 2 else answer()
+            return json.dumps({'data': {'repository': {'issue': issue}}})
+        return json.dumps({'data': {'repository': {'i1': answer()}}})
+
+    got = read_refusals_of('o/r', [1, 2], run=fake_f)
+    cases.append(('read_refusals_of reads a missing alias alone',
+                  got, {1: [], 2: [('blockedBy', None)]}))
+
+    reads_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                              '..', '..', '..', 'script', 'gh_reads.py')
+    spec = importlib.util.spec_from_file_location('gh_reads', reads_path)
+    gh_reads = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gh_reads)
+    batch_call = ('api', 'graphql', '-f', 'owner=o', '-f', 'name=r', '-f',
+                  'query=' + refusals_query([1, 2]))
+    cases.append(('the batch query stays off the App token',
+                  gh_reads.moves(list(batch_call)), False))
     cases.append(('refusals: bad usage',
                   [run_refusals(answer(), argv=argv)[0] for argv in (
                       ('refusals', 'o/r'), ('refusals', 'o/r#37', '--json'),
