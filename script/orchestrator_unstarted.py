@@ -3,7 +3,8 @@ which it last moved, on one comment.
 
 `script/orchestrator_pass.py` imports this module in `Round.idle`, and `idle` of
 `script/orchestrator_idle.py` calls `unstarted`; it is not a command. It runs after the reviews are
-asked for and before the idle lanes start, over the board that `idle` read; there is no second read.
+asked for and before the idle lanes start, over the board that `idle` read; there is no second read
+of the board. An item of a wait of an Opus lane may be read here, once in a pass.
 
 WHEN. The key `unstarted` of `pass.json` is `{'at': <time>}`, the last attempt. Under
 `UNSTARTED_MINUTES` since it the step returns at once. The time is saved before the first call of
