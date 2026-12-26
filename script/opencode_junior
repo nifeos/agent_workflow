@@ -711,18 +711,19 @@ is sent as text, not read as a flag.
 
 A refusal of the provider that will not pass by itself in minutes puts a hold on the host that
 `flash_host` names (`script/provider_hold.py` says which refusals do). While it stands, `start`,
-`continue` and `junior-start` of a `vercel/` model, and `drain` whole, are refused with exit 2 and
-one line, `no start on <host>: <why> (since <time>); script/opencode_junior probe asks it again`,
-before a session is minted, a request queued, a hand-off used up or opencode run. A run on a gateway
-of the host neither makes nor meets a hold. While a `vercel/` run lasts, the launcher reads
-opencode's store (`$OPENCODE_DB`, else under `$XDG_DATA_HOME` or `~/.local/share`) every
-`WATCH_SECONDS`, and ends a run that waits at the five-hour limit of the Token Pass, with an `error
-provider.rate-limit` line and exit 1. A run that ends with code 0 and began after the hold ends it.
-`probe` asks the provider now: one run of `research-gatherer` with one sentence to answer, in an
-empty folder, at `FLASH`, which takes no slot and writes no ledger row and no session state. It
-prints `provider <host> answers` and exits 0, or `provider <host> held <word> since <time>`, or
-`provider <host> unknown`, and exits 1. `status` prints, after the `policy` line, `provider <host>
-held <word> since=<time> probed=<time or never> session=<session>`, or `provider <host> no hold`.
+`continue` and `junior-start` of a `vercel/` model, and `drain` while a role, or a queued start's
+own `--model`, is on a `vercel/` model, are refused with exit 2 and one line, `no start on <host>:
+<why> (since <time>); script/opencode_junior probe asks it again`, before a session is minted, a
+request queued, a hand-off used up or opencode run. A run on a gateway of the host neither makes nor
+meets a hold. While a `vercel/` run lasts, the launcher reads opencode's store (`$OPENCODE_DB`, else
+under `$XDG_DATA_HOME` or `~/.local/share`) every `WATCH_SECONDS`, and ends a run that waits at the
+five-hour limit of the Token Pass, with an `error provider.rate-limit` line and exit 1. A run that
+ends with code 0 and began after the hold ends it. `probe` asks the provider now: one run of
+`research-gatherer` with one sentence to answer, in an empty folder, at `FLASH`, which takes no slot
+and writes no ledger row and no session state. It prints `provider <host> answers` and exits 0, or
+`provider <host> held <word> since <time>`, or `provider <host> unknown`, and exits 1. `status`
+prints, after the `policy` line, `provider <host> held <word> since=<time> probed=<time or never>
+session=<session>`, or `provider <host> no hold`.
 
 `--selftest` runs the summary over a recorded stream and export in
 `script/fixtures/opencode_junior/`, the resumability test over a recorded start export, a session
@@ -824,7 +825,9 @@ the fleet is paused or the provider is held, and 1 on bad usage or any failure.
 
 Name: provisional, minted 2026-12-13 (UTC) in nifeos/agent_workflow#37.
 
-BUGS. The store that the launcher reads for a run that waits is opencode's own, and so is its
+BUGS. While a queued start with its own `--model vercel/…` waits, a hold on the host of `flash_host`
+stops the whole drain, even when every role has moved off `vercel/`.
+The store that the launcher reads for a run that waits is opencode's own, and so is its
 schema. A run that a person makes with opencode itself is not held. Outside a launched session,
 `stop` takes the caller's `--parent` as given. A run whose parent has ended can be stopped by no
 agent. `stop` does not take back a start that waits. On macOS a job that a command left in the
@@ -1960,6 +1963,13 @@ def held_record(orchestrator, host):
     """The hold that stands for `host`, or None."""
     hold = load_provider_hold()
     return hold.standing(hold.path(orchestrator.default_state_path()), host)
+
+
+def flash_host_of(routes, setting):
+    """`setting`, the value of `flash_host`, when a model of `routes` begins `vercel/`, else None.
+    None means that no role runs on a host of `flash_host`, so neither its hold nor a run on it
+    says anything of the provider in use."""
+    return setting if any(model.startswith('vercel/') for model in routes.values()) else None
 
 
 def refuse_held(orchestrator, host):
@@ -4080,7 +4090,12 @@ def run_drain(args):
             if remaining is not None and remaining < policy['reserve_usd']:
                 raise Failure(f'remaining credit {remaining:.2f} USD is under reserve '
                               f'{policy["reserve_usd"]:.2f} USD')
-            refuse_held(orchestrator, policy['flash_host'])
+            queued = [(entry.get('args') or {}).get('model')
+                      for entry in orchestrator.snapshot()['queue']]
+            models = {**ROUTES, **{f'entry {position}': model
+                                   for position, model in enumerate(queued) if model is not None}}
+            if flash_host_of(models, policy['flash_host']) is not None:
+                refuse_held(orchestrator, policy['flash_host'])
             result = orchestrator.drain(policy, orchestrator.default_state_path(), mint_session)
         except orchestrator.GateClosed as err:
             raise Refusal(str(err))
@@ -8944,6 +8959,65 @@ def selftest_provider(expect):
             write(os.path.relpath(record_file, tmp), '{"host": "token-pass", "wo')
             r, ran = run(*started())
             expect('provider a file cut short holds nothing', (r.returncode, ran), (0, True))
+
+            every = tuple(BUILTIN_ROUTES)
+            all_but_one = tuple(role for role in every if role != 'shepherd')
+            got = [flash_host_of(dict.fromkeys(every, 'gateway/test'), 'token-pass'),
+                   flash_host_of({**dict.fromkeys(every, 'gateway/test'), 'shepherd': 'vercel/x'},
+                                 'token-pass'),
+                   flash_host_of(resolve_models(env={})[0], 'token-pass')]
+            expect('flash_host_of names the setting only while a role is on vercel',
+                   got, [None, 'token-pass', 'token-pass'])
+
+            # -- `drain` under a hold: each with one queued start --
+            with open(state_file, 'rb') as f:
+                before_cases = f.read()
+
+            def drained_over(gateway, *model):
+                """`drain` of one queued start under a hold, with the roles of `gateway` on a
+                gateway of the host, or the shipped routes when it is None: the result, whether
+                opencode ran, the queue left and whether the state file is as it was."""
+                clear()
+                set_policy(slots=1)
+                state = orchestrator.load_state(state_file)
+                state['rows'] = [{'session': 'ses_full', 'owner': 'alice', 'lane': 'lane-a',
+                                  'pid': os.getpid(), 'started': utc_now(),
+                                  'heartbeat': utc_now()}]
+                state['queue'] = []
+                orchestrator.save_state(state_file, state)
+                run(*started(*model))
+                state = orchestrator.load_state(state_file)
+                state['rows'] = []
+                orchestrator.save_state(state_file, state)
+                set_policy()
+                held()
+                extra = {}
+                if gateway is not None:
+                    extra['REPO_OWNER_CONFIG'] = write('routes.toml', '[models.routes]\n' + ''.join(
+                        f'{role} = "gateway/test"\n' for role in gateway)
+                        + '[models.trailers."gateway/test"]\nname = "Test"\n'
+                        'address = "noreply@example.com"\nsnapshot = "none"\n')
+                with open(state_file, 'rb') as f:
+                    before = f.read()
+                r, ran = run('drain', **extra)
+                with open(state_file, 'rb') as f:
+                    same = f.read() == before
+                return r, ran, len(orchestrator.load_state(state_file)['queue']), same
+
+            r, ran, left, _same = drained_over(every)
+            expect('provider drain starts a queued start when every role moved',
+                   (r.returncode, ran, left), (0, True, 0))
+            for label, gateway, model in (
+                    ('one role is left', all_but_one, ()),
+                    ('a queued start names a Vercel model', every, ('--model', FLASH)),
+                    ('the routes are the shipped ones', None, ())):
+                r, ran, left, same = drained_over(gateway, *model)
+                expect(f'provider a hold refuses drain while {label}',
+                       (refused(r, ran), left, same), ((2, False, True), 1, True))
+            with open(state_file, 'wb') as f:
+                f.write(before_cases)
+            clear()
+            set_policy()
 
             # ---- the run that waits, in this process, so that the watch can be quick
             globals().update(WATCH_SECONDS=0.1, WAIT_SLICE=0.1)

@@ -448,6 +448,8 @@ each repository it drops, `skip <repository> <reason>`.
 
 BUGS. While one role is still on `vercel/`, a hold there stops the pass for every role, those on a
 gateway of the host included.
+A queued start with its own `--model vercel/…` stops
+`drain` under such a hold, and that ends the pass, even when every role has moved.
 A status that is wrongly `false` can hold new work again after a stretch of 30 minutes or more in
 which no pass asked.
 `launchable` counts issues with the label `security` too, which no seat starts. A record that
@@ -1025,13 +1027,6 @@ def run_host(state):
         return state['host']
     model = state.get('model')
     return 'token-pass' if isinstance(model, str) and model.startswith('vercel/') else None
-
-
-def flash_host_of(routes, setting):
-    """`setting`, the value of `flash_host`, when a model of `routes` begins `vercel/`, else None.
-    None means that no role runs on a host of `flash_host`, so neither its hold nor a run on it
-    says anything of the provider in use."""
-    return setting if any(model.startswith('vercel/') for model in routes.values()) else None
 
 
 def credit_word(junior, reserve, now, credit_state, record, setting):
@@ -2113,7 +2108,8 @@ class Round:
         if len(self.memory['starts']) >= limit:
             return self.end(records, 'daily-limit', free)
         hold = self.junior.load_provider_hold()
-        self.flash = flash_host_of(self.junior.resolve_models()[0], policy['flash_host'])
+        self.flash = self.junior.flash_host_of(self.junior.resolve_models()[0],
+                                               policy['flash_host'])
         self.word, self.why = credit_word(
             self.junior, policy['reserve_usd'], self.clock(), self.credit_state,
             hold.read(hold.path(self.module.default_state_path())), self.flash)
@@ -9548,7 +9544,9 @@ def selftest(junior, module):
                     path = os.path.join(home, 'routes.toml')
                     with open(path, 'w', encoding='utf-8') as f:
                         f.write('[models.routes]\n' + ''.join(
-                            f'{role} = "gateway/test"\n' for role in gateway))
+                            f'{role} = "gateway/test"\n' for role in gateway)
+                            + '[models.trailers."gateway/test"]\nname = "Test"\n'
+                            'address = "noreply@example.com"\nsnapshot = "none"\n')
                     os.environ['REPO_OWNER_CONFIG'] = path
                 try:
                     yield
@@ -9596,6 +9594,30 @@ def selftest(junior, module):
                     expect(label, ('credit refused' in parts,
                                    'refused by ses_h (month-used)' in parts), (True, True))
 
+            def real_drain(_argv):
+                """The launcher's own `drain`, in place of the stand-in."""
+                done = subprocess.run(
+                    [sys.executable, junior.__file__, 'drain'], stdin=subprocess.DEVNULL,
+                    env=dict(os.environ, FAKE_OPENCODE_SAY='done', FAKE_OPENCODE_EXPORT='1'),
+                    capture_output=True, text=True, timeout=120)
+                return done.returncode, done.stdout + done.stderr
+
+            with scratch() as home, routed(home, every):
+                put_hold()
+                ran('8', minutes=1, host=None, model='gateway/test')
+                state = ended()
+                tree = os.path.join(home, 'tree')
+                os.mkdir(tree)
+                brief = os.path.join(home, 'brief.md')
+                with open(brief, 'w', encoding='utf-8') as f:
+                    f.write('do the thing')
+                state_with(queue=[{'requested': ago(minutes=1), 'owner': 'p', 'lane': 'l',
+                                   'args': {'worktree': tree, 'brief': brief, 'parent': 'none',
+                                            'timeout': 30}}])
+                r = passed(returning(drain=real_drain), Pulls(state))
+                expect('provider the own drain of the launcher lets the pass reach its returns',
+                       (module.snapshot()['queue'], len(seniors(r))), ([], 1))
+
             refused = ('no start on token-pass: the Token Pass credits are used up (since '
                        '2026-12-01T12:00:00Z); script/opencode_junior probe asks it again')
             with scratch() as home, routed(home, every):
@@ -9607,13 +9629,6 @@ def selftest(junior, module):
                        (r.commands.made(), r.skips(), f'junior {b} o/r#3' in r.lines),
                        ([('junior-start', a), ('junior-start', b)], [f'skip {a} host-refused'],
                         True))
-
-            got = [flash_host_of(dict.fromkeys(every, 'gateway/test'), 'token-pass'),
-                   flash_host_of({**dict.fromkeys(every, 'gateway/test'),
-                                  'shepherd': 'vercel/x'}, 'token-pass'),
-                   flash_host_of(junior.resolve_models(env={})[0], 'token-pass')]
-            expect('flash_host_of names the setting only while a role is on vercel',
-                   got, [None, 'token-pass', 'token-pass'])
 
             # -- take --
 
