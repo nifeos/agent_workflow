@@ -261,7 +261,9 @@ def take_room(lock, slice_directory, memory, limit, wait, command):
           f"{size_text(limit)}. This call gives up after {wait} s without starting {name}.",
           file=sys.stderr, flush=True)
     gave_up = Refusal(75, f"heavy: {name} was not started: no room for {size_text(memory)} in "
-                          f"{wait} s. Start it in the background with a longer --wait, or later.")
+                          f"{wait} s. Start it again with a longer --wait: under Claude Code in "
+                          "the background, under opencode in the foreground with a longer tool "
+                          'timeout (README, "Heavy commands").')
     if wait == 0:
         raise gave_up
     started = time.monotonic()
@@ -471,6 +473,10 @@ def case_gives_up(live, check):
     said, name = live.said(late), shown(command)
     check("it names the command as not started",
           f"heavy: {name} was not started: no room for 64M in 1 s." in said)
+    check("it names both harnesses and the foreground call under opencode",
+          "Start it again with a longer --wait: under Claude Code in the background, under "
+          'opencode in the foreground with a longer tool timeout (README, "Heavy commands").'
+          in said)
     check("both messages cut a long command",
           name.endswith("...") and f"without starting {name}." in said and "x" * SHOWN not in said)
     check("its command did not run", not os.path.exists(live.file("late")))
