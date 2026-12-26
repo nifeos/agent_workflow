@@ -290,7 +290,7 @@ requested=<time> worktree=<path>`, and each taken one that has not finished as `
 
 A shepherd that this launcher started may start a standard lane's senior with
 `start --agent senior-engineer --parent <the shepherd's own agent> --detach --pull-request
-<owner>/<repo>#<N>` (or `lane`), and with no `--model`, `--session` or other flags: that is the
+<owner>/<repo>#<N>` (or `lane`), and with no `--model` or `--session`: that is the
 third exception to the refusal above. The start is always queued and never run inside the
 shepherd, so the senior outlives the sweep, and the brief is copied to `<session>.queued.md`
 beside the session's state because the shepherd removes its scratch folder when it ends. A second
@@ -8320,7 +8320,8 @@ def selftest_shepherd_seniors(expect):
                    FAKE_OPENCODE_EXPORT_DIRECTORY=tree, FAKE_OPENCODE_PID_FILE=mark('pid'))
         bindir = mark('bin'); os.mkdir(bindir)
         with open(os.path.join(bindir, 'gh'), 'w') as f:
-            f.write(f'#!/bin/sh\n[ "$1 $2" = "api graphql" ] && exit 1\nexec cat {q(mark("answer.json"))}\n')
+            f.write(f'#!/bin/sh\n[ "$1 $2" = "api graphql" ] && exit 1\n'
+                    f'exec cat {q(mark("answer.json"))}\n')
         os.chmod(os.path.join(bindir, 'gh'), 0o755)
         env['PATH'] = bindir + os.pathsep + env['PATH']
         with open(mark('answer.json'), 'w') as f:
@@ -8331,9 +8332,11 @@ def selftest_shepherd_seniors(expect):
                            'commit', '-q', '--allow-empty', '-m', 'x']):
                 subprocess.run(['git', *words], env=env, check=True, capture_output=True)
         tree_at(tree)
-        brief, other, senior_brief = mark('brief.md'), mark('other-brief.md'), mark('senior-brief.md')
+        brief, other = mark('brief.md'), mark('other-brief.md')
+        senior_brief = mark('senior-brief.md')
         senior_text = 'senior work'
-        for path, text in ((brief, 'carry it out'), (other, 'other work'), (senior_brief, senior_text)):
+        for path, text in ((brief, 'carry it out'), (other, 'other work'),
+                           (senior_brief, senior_text)):
             with open(path, 'w') as f:
                 f.write(text)
         ids, orchestrator = load_agent_id(), load_orchestrator()
@@ -8351,10 +8354,12 @@ def selftest_shepherd_seniors(expect):
             return read(n + '.code'), (read(n + '.err') or read(n + '.out')).split('\n')[0]
         def call(n, *words):
             at = q(mark(n))
-            return f'env -u FAKE_OPENCODE_RUN {q(script)} {" ".join(words)} > {at}.out 2> {at}.err; echo $? > {at}.code'
+            return (f'env -u FAKE_OPENCODE_RUN {q(script)} {" ".join(words)} > {at}.out '
+                    f'2> {at}.err; echo $? > {at}.code')
         def inside(role, n, lines, wait=True):
             path, done = mark(n + '.sh'), mark(n + '.done')
-            who = f"ME=$({q(agent_id)} show $FAKE_OPENCODE_SESSION | awk '$1==\"agent\"{{print $2; exit}}')"
+            who = (f"ME=$({q(agent_id)} show $FAKE_OPENCODE_SESSION | "
+                   f"awk '$1==\"agent\"{{print $2; exit}}')")
             with open(path, 'w') as f:
                 f.write('\n'.join([who, *lines, f'touch {q(done)}']) + '\n')
             r = run('start', tree, brief, '--agent', role, '--parent', 'none', '--detach',
@@ -8374,13 +8379,16 @@ def selftest_shepherd_seniors(expect):
             with open(path, 'w'):
                 pass
         def start_args(brief_path, parent='"$ME"', pull='o/r#7', detach=True, model=None):
-            words = ['start', q(tree), q(brief_path), '--agent', 'senior-engineer', '--parent', parent]
+            words = ['start', q(tree), q(brief_path), '--agent', 'senior-engineer',
+                     '--parent', parent]
             words += ['--detach'] if detach else []
             words += ['--pull-request', pull] if pull is not None else []
             return tuple(words + (['--model', model] if model else []))
 
-        queued_done, drained, second_done = mark('queued_done'), mark('drained'), mark('second_done')
-        shep_gate, prompt_file, senior_release = mark('shep_gate'), mark('senior-prompt'), mark('senior-release')
+        queued_done, drained = mark('queued_done'), mark('drained')
+        second_done = mark('second_done')
+        shep_gate, prompt_file = mark('shep_gate'), mark('senior-prompt')
+        senior_release = mark('senior-release')
         releases.extend([queued_done, drained, second_done, shep_gate, senior_release])
         shepherd_session = inside('shepherd', 'sweep', [
             f'echo "$ME" > {q(mark("shepherd-me"))}', call('queued7', *start_args(senior_brief)),
@@ -8388,60 +8396,83 @@ def selftest_shepherd_seniors(expect):
             call('queued2-status', 'status'), f'rm -f {q(senior_brief)}',
             f'touch {q(queued_done)}', f'while [ ! -f {q(drained)} ]; do sleep 0.05; done',
             call('running7b', *start_args(other)), call('running2-status', 'status'),
-            f'touch {q(second_done)}', f'while [ ! -f {q(shep_gate)} ]; do sleep 0.05; done'], wait=False)
+            f'touch {q(second_done)}',
+            f'while [ ! -f {q(shep_gate)} ]; do sleep 0.05; done'], wait=False)
         wait_file(queued_done)
-        shep_agent = read('shepherd-me') or 'unknown'; owner = owner_of(ids, shep_agent) if shep_agent != 'unknown' else 'unknown'
+        shep_agent = read('shepherd-me') or 'unknown'
+        owner = owner_of(ids, shep_agent) if shep_agent != 'unknown' else 'unknown'
         inside_status = read('inside-status.out').split('\n')
         expect('shepherd senior 1 a launched shepherd queues its start on a free slot',
                (result('queued7'), 'slots 1/4' in inside_status, 'queue 1' in inside_status),
-               (('0', "orchestrator: queued 1 (a shepherd's senior starts from the queue)"), True, True))
+               (('0', "orchestrator: queued 1 (a shepherd's senior starts from the queue)"),
+                True, True))
         senior_run = mark('senior_run.sh')
         with open(senior_run, 'w') as f:
-            f.write(f'#!/bin/sh\nprintf %s "$FAKE_OPENCODE_PROMPT" > {q(prompt_file)}\nwhile [ ! -f {q(senior_release)} ]; do sleep 0.05; done\n')
-        drained_start = run('drain', FAKE_OPENCODE_RUN=f'sh {q(senior_run)}', FAKE_OPENCODE_RUN_DONE=senior_release, FAKE_OPENCODE_SAY='done')
+            f.write(f'#!/bin/sh\nprintf %s "$FAKE_OPENCODE_PROMPT" > {q(prompt_file)}\n'
+                    f'while [ ! -f {q(senior_release)} ]; do sleep 0.05; done\n')
+        drained_start = run('drain', FAKE_OPENCODE_RUN=f'sh {q(senior_run)}',
+                            FAKE_OPENCODE_RUN_DONE=senior_release, FAKE_OPENCODE_SAY='done')
         senior_session = session_of_text(drained_start.stdout) or 'ses_missing'
         wait_file(prompt_file)
         outside_status = run('status').stdout.split('\n')
-        row = any(line.startswith(f'row {senior_session} ') and f' owner={owner} ' in line and ' agent=senior-engineer ' in line and ' target=o/r#7 ' in line and ' alive=yes' in line for line in outside_status)
+        row = any(line.startswith(f'row {senior_session} ') and f' owner={owner} ' in line
+                  and ' agent=senior-engineer ' in line and ' target=o/r#7 ' in line
+                  and ' alive=yes' in line for line in outside_status)
         expect('shepherd senior 2 drain starts the queued senior under the shepherd owner',
-               (drained_start.returncode, drained_start.stdout.split('\n')[0], 'slots 2/4' in outside_status, 'queue 0' in outside_status, row),
+               (drained_start.returncode, drained_start.stdout.split('\n')[0],
+                'slots 2/4' in outside_status, 'queue 0' in outside_status, row),
                (0, f'session {senior_session}', True, True, True))
         prompt = read('senior-prompt'); first = prompt.split('\n')[0]
         expect('shepherd senior 3 the copied brief reaches the senior and names the shepherd',
-               (os.path.exists(senior_brief), senior_text in prompt, first.startswith('Agent: ') and first.endswith(f' · Parent: {shep_agent}')),
+               (os.path.exists(senior_brief), senior_text in prompt,
+                first.startswith('Agent: ') and first.endswith(f' · Parent: {shep_agent}')),
                (False, True, True))
         touch(drained); wait_file(second_done)
-        queued2, running2 = read('queued2-status.out').split('\n'), read('running2-status.out').split('\n')
+        queued2 = read('queued2-status.out').split('\n')
+        running2 = read('running2-status.out').split('\n')
         refused = ('2', 'opencode_junior: senior refused: a senior already runs or waits on o/r#7')
         expect('shepherd senior 5 a second senior on the pull request is refused both times',
-               (result('queued7b'), 'queue 1' in queued2, result('running7b'), 'queue 0' in running2),
+               (result('queued7b'), 'queue 1' in queued2, result('running7b'),
+                'queue 0' in running2),
                (refused, True, refused, True))
         touch(shep_gate)
-        shepherd_wait = run('wait', shepherd_session, '--timeout', '60') if shepherd_session else None
+        shepherd_wait = (run('wait', shepherd_session, '--timeout', '60')
+                         if shepherd_session else None)
         running = run('wait', senior_session, '--timeout', '0')
         touch(senior_release)
         ended = run('wait', senior_session, '--timeout', '60')
         expect('shepherd senior 4 the senior outlives the shepherd and wait gives its end',
-               (shepherd_wait.returncode if shepherd_wait else None, running.returncode, running.stdout.strip(), ended.returncode, ended.stdout.split('\n')[0]),
-               (0, 2, f'senior-engineer {senior_session} running o/r#7', 0, f'senior-engineer {senior_session} ended o/r#7'))
-        no_detach = '--detach is refused inside a lane session: the detached launcher dies with this tool call; launch the child from the session that started this one'
+               (shepherd_wait.returncode if shepherd_wait else None, running.returncode,
+                running.stdout.strip(), ended.returncode, ended.stdout.split('\n')[0]),
+               (0, 2, f'senior-engineer {senior_session} running o/r#7', 0,
+                f'senior-engineer {senior_session} ended o/r#7'))
+        no_detach = ('--detach is refused inside a lane session: the detached launcher dies with '
+                     'this tool call; launch the child from the session that started this one')
         inside('shepherd', 'checks', [
-            f'echo "$ME" > {q(mark("checks-me"))}', call('bad-model', *start_args(brief, model=FLASH)),
+            f'echo "$ME" > {q(mark("checks-me"))}',
+            call('bad-model', *start_args(brief, model=FLASH)),
             call('bad-parent', *start_args(brief, parent=q(other_agent))),
             call('no-detach', *start_args(brief, detach=False)),
             call('no-pr', *start_args(brief, pull=None)), call('checks-status', 'status')])
         checks_me = read('checks-me') or 'unknown'
-        flags = 'a senior that a shepherd starts needs --detach and --pull-request, and no --session'
+        flags = ('a senior that a shepherd starts needs --detach and --pull-request, and no '
+                 '--session')
         expect('shepherd senior 6 a shepherd start needs the route and its own parent',
-               (result('bad-model'), result('bad-parent'), result('no-detach'), result('no-pr'), 'queue 0' in read('checks-status.out').split('\n')),
-               (('1', "opencode_junior: a senior that a shepherd starts runs on its role's route; drop --model"),
-                ('1', f"opencode_junior: a senior that a shepherd starts needs --parent {checks_me}, the shepherd's own agent"), ('1', 'opencode_junior: ' + flags), ('1', 'opencode_junior: ' + flags), True))
+               (result('bad-model'), result('bad-parent'), result('no-detach'), result('no-pr'),
+                'queue 0' in read('checks-status.out').split('\n')),
+               (('1', "opencode_junior: a senior that a shepherd starts runs on its role's "
+                      'route; drop --model'),
+                ('1', f"opencode_junior: a senior that a shepherd starts needs --parent "
+                      f"{checks_me}, the shepherd's own agent"),
+                ('1', 'opencode_junior: ' + flags), ('1', 'opencode_junior: ' + flags), True))
         sweep = start_args(brief)
         inside('senior-engineer', 'nested-senior', [call('nested-senior-start', *sweep)])
         inside('junior-engineer', 'nested-junior', [call('nested-junior-start', *sweep)])
         expect('shepherd senior 7 the same start inside a senior or junior is refused as before',
-               (result('nested-senior-start'), result('nested-junior-start'), 'queue 0' in run('status').stdout.split('\n')),
-               (('1', 'opencode_junior: ' + no_detach), ('1', 'opencode_junior: ' + no_detach), True))
+               (result('nested-senior-start'), result('nested-junior-start'),
+                'queue 0' in run('status').stdout.split('\n')),
+               (('1', 'opencode_junior: ' + no_detach),
+                ('1', 'opencode_junior: ' + no_detach), True))
         inside('shepherd', 'refusals', [
             call('cont-refused', 'continue', q(tree), 'ses_' + '0' * 26, 'message'),
             call('drain-refused', 'drain'),
@@ -8450,28 +8481,41 @@ def selftest_shepherd_seniors(expect):
         expect('shepherd senior 8 continue, drain and a junior start inside a shepherd refuse',
                (result('cont-refused'), result('drain-refused'), result('jr-refused'),
                 'queue 0' in read('refused-status.out').split('\n')),
-               (('1', 'opencode_junior: continue is refused inside a lane session: a session the launcher started cannot run another'),
-                ('1', 'opencode_junior: drain is refused inside a lane session: a session the launcher started cannot start another'),
+               (('1', 'opencode_junior: continue is refused inside a lane session: a session '
+                      'the launcher started cannot run another'),
+                ('1', 'opencode_junior: drain is refused inside a lane session: a session the '
+                      'launcher started cannot start another'),
                 ('1', 'opencode_junior: ' + no_detach), True))
         tree2 = mark('tree2'); tree_at(tree2)
-        lane8, first8, second8 = os.path.basename(os.path.realpath(tree2)), mint_session(), mint_session()
+        lane8 = os.path.basename(os.path.realpath(tree2))
+        first8, second8 = mint_session(), mint_session()
         started8_marker, release8 = mark('senior8-started'), mark('senior8-release')
         releases.extend([started8_marker, release8])
         def entry8(session):
-            return {'worktree': os.path.abspath(tree2), 'brief': os.path.abspath(brief), 'model': None, 'title': None, 'timeout': DEFAULT_TIMEOUT, 'session': session, 'detach': True, 'pull_request': 'o/r#8', 'parent': shep_agent, 'agent': 'senior-engineer', 'repository': None, 'rank': None, 'line': False, 'issue': None, 'swept_by': shepherd_session}
+            return {'worktree': os.path.abspath(tree2), 'brief': os.path.abspath(brief),
+                    'model': None, 'title': None, 'timeout': DEFAULT_TIMEOUT,
+                    'session': session, 'detach': True, 'pull_request': 'o/r#8',
+                    'parent': shep_agent, 'agent': 'senior-engineer', 'repository': None,
+                    'rank': None, 'line': False, 'issue': None, 'swept_by': shepherd_session}
         state_path = orchestrator.default_state_path()
         orchestrator.enqueue(state_path, entry8(first8), owner, lane8, SWEPT_REASON)
         orchestrator.enqueue(state_path, entry8(second8), owner, lane8, SWEPT_REASON)
         senior8_run = mark('senior8_run.sh')
         with open(senior8_run, 'w') as f:
-            f.write(f'#!/bin/sh\ntouch {q(started8_marker)}\nwhile [ ! -f {q(release8)} ]; do sleep 0.05; done\n')
-        drain8 = run('drain', FAKE_OPENCODE_RUN=f'sh {q(senior8_run)}', FAKE_OPENCODE_RUN_DONE=release8, FAKE_OPENCODE_SAY='done')
+            f.write(f'#!/bin/sh\ntouch {q(started8_marker)}\n'
+                    f'while [ ! -f {q(release8)} ]; do sleep 0.05; done\n')
+        drain8 = run('drain', FAKE_OPENCODE_RUN=f'sh {q(senior8_run)}',
+                     FAKE_OPENCODE_RUN_DONE=release8, FAKE_OPENCODE_SAY='done')
         started8 = session_of_text(drain8.stdout) or 'ses_missing'
         wait_file(started8_marker)
         status8 = run('status').stdout.split('\n')
         rows8 = [line for line in status8 if ' target=o/r#8 ' in line]
         expect('shepherd senior 9 drain drops the first entry and starts the second',
-               (drain8.returncode, drain8.stdout.split('\n')[0], f'opencode_junior: dropped the queued start of {lane8}: senior refused: a senior already runs or waits on o/r#8' in drain8.stderr, len(rows8), len([line for line in rows8 if line.startswith(f'row {started8} ')]), 'queue 0' in status8),
+               (drain8.returncode, drain8.stdout.split('\n')[0],
+                f'opencode_junior: dropped the queued start of {lane8}: senior refused: a '
+                f'senior already runs or waits on o/r#8' in drain8.stderr, len(rows8),
+                len([line for line in rows8 if line.startswith(f'row {started8} ')]),
+                'queue 0' in status8),
                (0, f'session {second8}', True, 1, 1, True))
         touch(release8); run('wait', second8, '--timeout', '60')
         paused_waiting, paused_go = mark('paused-waiting'), mark('paused-go')
@@ -8485,11 +8529,14 @@ def selftest_shepherd_seniors(expect):
             touch(paused_go)
             if paused_shepherd:
                 run('wait', paused_shepherd, '--timeout', '60')
-            paused_result, paused_status = result('paused-start'), read('paused-status.out').split('\n')
+            paused_result = result('paused-start')
+            paused_status = read('paused-status.out').split('\n')
         finally:
             orchestrator.set_gate(orchestrator.STARTED)
         expect('shepherd senior 10 a closed gate refuses the start and queues nothing',
-               (paused_result, 'queue 0' in paused_status), (('2', f'opencode_junior: the fleet is paused since {since}; a person runs script/orchestrator start'), True))
+               (paused_result, 'queue 0' in paused_status),
+               (('2', f'opencode_junior: the fleet is paused since {since}; a person runs '
+                      f'script/orchestrator start'), True))
     finally:
         for path in releases:
             with contextlib.suppress(OSError):

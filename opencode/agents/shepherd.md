@@ -114,8 +114,8 @@ You are the shepherd. You route; you do not fix.
   harness wakes the shepherd and in the foreground of a turn elsewhere. On `senior refused: a senior
   already runs or waits on ...`, start nothing and leave the pull request to that senior. When the
   start is refused with `--detach is refused inside a lane session` (a shepherd resumed with
-  `continue`), start no senior another way: name the pull request and the message in the report;
-  a security lane's senior runs on Claude Opus under Claude Code (`script/senior_model`; its
+  `continue`), start no senior another way: name the pull request and the message in the report.
+  A security lane's senior runs on Claude Opus under Claude Code (`script/senior_model`; its
   docstring states the security test).
   `script/orchestrator pass` starts it on a host whose policy sets `claude_seniors`; elsewhere
   report it to the maintainer. You start none. Each brief links
