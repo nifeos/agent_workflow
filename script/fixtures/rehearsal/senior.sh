@@ -59,11 +59,11 @@ if [ -n "${REHEARSAL_REVIEW:-}" ]; then
     printf 'final https://github.com/%s/pull/%s\n' "$REPO" "$PR" > "$OUT/final-brief"
 
     # from agents/senior-engineer.md: script/review_wait run <owner>/<repo>#<N> -- start
-    # <worktree> <brief-file> --agent pull-request-reviewer --parent <your uuid> --model
-    # claude-code/claude-opus-5.6 --line --timeout 3000
+    # <worktree> <brief-file> --agent pull-request-reviewer --parent <your uuid>
+    # --line --timeout 3000
     code=0
     "$ROOT/script/review_wait" run "$REPO#$PR" -- start "$ROOT" "$OUT/final-brief" \
-        --agent pull-request-reviewer --parent "$AGENT" --model claude-code/claude-opus-5.6 \
+        --agent pull-request-reviewer --parent "$AGENT" \
         --line --timeout 3000 > "$OUT/review-wait-$N" 2>&1 || code=$?
     # rehearsal: no slot is free, so the review is queued and the exit is 4
     [ "$code" -eq 4 ] || exit 1
