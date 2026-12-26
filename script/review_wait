@@ -28,9 +28,10 @@ Name: provisional, `kind`, `ALWAYS_SHORT`, `FINAL_HEADER`, `SHOULD_FIX`, `AS_IS`
 `BLOCKING`, `NOT_SECURITY`, `final_reviews`, `verdict`, `security_shown` and `review_kind`, minted
 2026-12-25 (UTC) by lane/692-second-review (#692).
 
-Name: provisional, `review_model`, `PLAN_BRIEF`, `earlier_review`, `REVIEW_SECONDS`, `ENDED_LINE`
-and `ENDED_NOTE` here, and `refuse_sonnet_review` and `SONNET_REVIEW_NOTE` in
-`script/opencode_junior`, minted 2026-12-26 (UTC) by lane/699-sonnet-first-plan-review (#699).
+Name: provisional, `review_model`, `PLAN_BRIEF`, `earlier_review`, `REVIEW_SECONDS`, `ENDED_LINE`,
+`ENDED_NOTE`, `option_value` and `seconds_left` here, and `refuse_sonnet_review`,
+`SONNET_REVIEW_NOTE` and `REVIEW_WAIT_PATH` in `script/opencode_junior`, minted 2026-12-26 (UTC) by
+lane/699-sonnet-first-plan-review (#699).
 
 # THE CONTRACT
 
