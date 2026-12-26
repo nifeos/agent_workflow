@@ -6439,6 +6439,11 @@ def selftest(junior, module):
             def entry_of(reference='o/r#1'):
                 return memory()['remainders'].get(reference)
 
+            def seated_at(reference='o/r#1'):
+                """`seated` of the entry, so that a case without one fails and does not stop the
+                run."""
+                return (entry_of(reference) or {}).get('seated', 'no entry')
+
             def remainder_brief(*lines, repository='o/r'):
                 return brief_of(repository) + REMAINDER_BRIEF.format(issues='\n'.join(lines))
 
@@ -6494,7 +6499,7 @@ def selftest(junior, module):
                     part(10, issue='o/r#2'), part(11, issue='o/r#2')]}))
                 expect('remainder: two remainders',
                        (seated_in(r), contents(brief_file('o/r')),
-                        [entry_of(f'o/r#{n}')['seated'] for n in (1, 2)]),
+                        [seated_at(f'o/r#{n}') for n in (1, 2)]),
                        (['o/r'],
                         remainder_brief('o/r#1 (nifeos/r#9)', 'o/r#2 (nifeos/r#10 nifeos/r#11)'),
                         [stamp(now)] * 2))
@@ -6589,7 +6594,7 @@ def selftest(junior, module):
                 with scratch():
                     commands = Commands({('start', detached): lambda _argv, said=answer: said})
                     at_time(parted(), commands=commands)
-                    got.append((label, entry_of()['seated']))
+                    got.append((label, seated_at()))
             expect('remainder: the start is queued', got[:1], [('queued', stamp(now))])
             expect('remainder: the start fails', got[1:], [('fails', None), ('times out', None)])
 
