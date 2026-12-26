@@ -41,11 +41,10 @@ label and the two fields stay on an issue closed that way, so it is still counte
 The issue for an escaped defect, in the repository that owns the code, is filed with the
 repository's escaped-defect issue form (`.github/ISSUE_TEMPLATE/escaped-defect.yml`); the body is
 that form's `### <label>` sections, in order. The form carries the `escaped-defect` label, the
-Severity dropdown, the Origin field and the Work form's fields. When the repository that owns the
-issue has no such form, read it from nifeos/agent_workflow's `.github/ISSUE_TEMPLATE/` and write
-its sections the same way. The label applies only on GitHub's new-issue page: from a command line,
-file with `gh issue create --label escaped-defect --body-file <file>`. When the repository has no
-such label, create it first with `agents/repo-owner/scripts/palette.py create <owner>/<repo> escaped-defect`.
+Severity dropdown, the Origin field and the Work form's fields. The label applies only on GitHub's
+new-issue page: from a command line, file with
+`gh issue create --label escaped-defect --body-file <file>`. When the repository has no such
+label, create it first with `agents/repo-owner/scripts/palette.py create <owner>/<repo> escaped-defect`.
 
 A line on the cleanup issue carries Severity and Origin at its end, in this line form, and the
 cleanup issue does not carry the label:

@@ -229,9 +229,7 @@ renders it, whose section up to the next heading holds text other than `_No resp
 `triage.py`'s docstring holds the field shapes, aliases and dependency forms. Filers file
 with the repository's issue form; the body is that form's `### <label>` sections, in order.
 The Work form is `.github/ISSUE_TEMPLATE/work.yml` and the escaped-defect form is
-`.github/ISSUE_TEMPLATE/escaped-defect.yml`. When the repository has no such form, filers
-read it from nifeos/agent_workflow's `.github/ISSUE_TEMPLATE/` and write its sections the same
-way.
+`.github/ISSUE_TEMPLATE/escaped-defect.yml`.
 
 While you triage, add a native dependency for each issue an issue names as a blocker:
 `gh issue edit <N> -R <owner>/<repo> --add-blocked-by https://github.com/<owner>/<repo>/issues/<M>`
