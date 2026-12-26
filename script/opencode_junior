@@ -14313,6 +14313,24 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                    ((1, 'opencode_junior: only a senior-engineer, a lane or a '
                         'pull-request-reviewer runs on Claude Sonnet through this launcher'), ''))
 
+            # in this process, since only here can the script that is asked be made to be missing
+            missing = os.path.join(tmp, 'no-review-wait')
+            asked_of = REVIEW_WAIT_PATH
+            forget('runs')
+            before = len(ids.read_rows(ids.default_ledger()))
+            globals()['REVIEW_WAIT_PATH'] = missing
+            try:
+                namespace = parse(review_words(90))[1]
+                said_why = str(raises_failure(lambda: run_start(namespace)))
+            finally:
+                globals()['REVIEW_WAIT_PATH'] = asked_of
+            expect('sonnet review 5: with no script/review_wait to ask, the start is refused',
+                   (said_why.startswith('a review on Claude Sonnet is refused: cannot load '
+                                        f'{missing}: '),
+                    said_why.endswith(f'; start it with --model {CLAUDE_OPUS}'), read('runs'),
+                    rows(), len(ids.read_rows(ids.default_ledger())) - before),
+                   (True, True, '', (0, 0), 0))
+
             # 2: no STOP
             put(2, pull(comments=[]))
             forget('runs')
