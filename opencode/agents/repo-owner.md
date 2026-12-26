@@ -662,20 +662,18 @@ edge stays in place after the blocker closes, and the state GitHub reports is th
 nobody has to delete a native edge. For a remaining `Blocked-by:` or `Blocked on:` line whose
 blocker is merged, or completed and closed by such an account, remove the line and post `Dependency
 cleared: <blocker> (merged <time>)` on the issue or pull request, or `(completed <time>)` for a
-completed issue. When removing the line leaves no Dependencies field, write `Dependencies: none` in its
-place. Leave
-a cleared `Blocked-by:` or `Blocked on:` line in a pull request body for its lane (#336). Leave a
-cleared `Blocked-by:` or `Blocked on:` line in an accepted issue whose author is outside `[trust]`
-too, since such a blocker no longer blocks, and post only the `Dependency cleared:`
-comment: do not edit its body. If GitHub refuses a cross-repository native add, write a
+completed issue. When removing the line leaves no Dependencies field, write `Dependencies: none` in
+its place. Leave a cleared `Blocked-by:` or `Blocked on:` line in a pull request body for its lane
+(#336). Leave a cleared `Blocked-by:` or `Blocked on:` line in an accepted issue whose author is
+outside `[trust]` too, since such a blocker no longer blocks, and post only the `Dependency
+cleared:` comment: do not edit its body. If GitHub refuses a cross-repository native add, write a
 `Blocked-by:` line instead; it clears under the same rule. Where a new `Blocked-by:` line would be
 written into an accepted issue whose author is outside `[trust]`, do not edit its body: run
 `holds.py hold <owner>/<repo> <N> --for <owner>/<repo>#<M>`, with one `--for` for each blocker. It
-puts `blocked` on and records the wait in a comment, `Held for: <blockers>`, which
-`holds.py release` and `holds.py landed` read later. Do not edit that comment. When `hold` refuses
-a blocker, because it is outside the trusted organizations, hold the issue with
-`triage.py hold <owner>/<repo> <N> --label blocked` and comment the blocker's link and why the line
-is not written.
+puts `blocked` on and records the wait in a comment, `Held for: <blockers>`, which `holds.py
+release` and `holds.py landed` read later. Do not edit that comment. When `hold` refuses a blocker,
+because it is outside the trusted organizations, hold the issue with `triage.py hold <owner>/<repo>
+<N> --label blocked` and comment the blocker's link and why the line is not written.
 
 `check` prints `closed by another account: <blocker> -> <blocked>` for any other completed issue.
 Look at the blocker. When its work is done, remove the native dependency (`gh issue edit <N> -R
