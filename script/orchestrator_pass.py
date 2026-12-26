@@ -3757,6 +3757,7 @@ def selftest(junior, module):
     and for the commands that run `review_wait next`, `junior-start`, `withdraw`, `drain` and
     `start`, and a fixed clock; no network and no opencode. The stand-ins for `next` and `drain`
     change the scratch state as those commands do. Returns `(cases, failures)`."""
+    import copy
     import importlib.machinery
     import importlib.util
     import itertools
@@ -4294,6 +4295,26 @@ def selftest(junior, module):
             entry.update(fields)
             return entry
 
+        # A pass asks the launcher for its routes, which parses the whole launcher, and hundreds of
+        # cases run a pass. One answer is kept per route file, by its path and its text.
+        resolve, resolved = junior.resolve_models, {}
+
+        def kept_models(env=None, **options):
+            if env is not None or options:
+                return resolve(env, **options)
+            path = os.environ.get('REPO_OWNER_CONFIG')
+            key = None
+            if path:
+                try:
+                    with open(path, 'rb') as f:
+                        key = path, f.read()
+                except OSError:
+                    return resolve()
+            if key not in resolved:
+                resolved[key] = resolve()
+            return copy.deepcopy(resolved[key])
+
+        junior.resolve_models = kept_models
         try:
             with scratch():
                 hand_off(a)
@@ -13168,6 +13189,7 @@ Recommendation: A, because the class of the issue stands and only this cause hol
             expect('issue proof: gh fails',
                    proved(ProofGh(fails=True))[0], 'raised')
         finally:
+            junior.resolve_models = resolve
             signal.signal(signal.SIGINT, interrupt)
             for name, value in saved.items():
                 if value is None:
