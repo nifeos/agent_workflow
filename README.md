@@ -1229,7 +1229,8 @@ starts that the launcher queued (`script/opencode_junior drain`, once for each),
 junior that ended and that nobody took in ten minutes, or whose taker started no senior within
 five, the Claude Sonnet senior of each lane that is
 due and, over a `claude_seniors` of 0, the Claude Opus senior of each security lane that is due, a
-senior for each lane whose senior ended with nothing to wait for (`script/orchestrator_idle.py`), the
+senior for each lane whose senior ended with nothing to wait for, or with a wait whose named items
+have all merged or closed as completed (`script/orchestrator_idle.py`), the
 hourly sweep when it is due, the watch runs that an ended sweep, shepherd or senior asks for, over a
 `claude_seniors` of 0 the first Claude Opus senior of one security issue that has no pull request,
 and then a repository owner in each repository that passes the seating tests of
@@ -1291,7 +1292,8 @@ a lane has a STOP or waits for a review of itself or, over a `claude_seniors` of
 is open, 2 REST requests for the member lists. Only while a senior ended here
 within a day, it reads the drafts once more for the
 idle lanes and the reviews, about 3 GraphQL points for each 50, with a sweep running too, and one
-GraphQL request for each review that it asks for. Over a
+GraphQL request for each review that it asks for. It also makes one REST request in a pass for each
+item that a lane, otherwise due, waits for. Over a
 `claude_seniors` of 0, each pass that has a slot free makes one search
 request more, and for each labelled issue that it looks at, the reads of the seating tests. It also
 costs one `git fetch`, and, where following `stable` is on, one more GraphQL request to read the
