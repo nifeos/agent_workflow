@@ -537,9 +537,11 @@ is `claude-code@<host>/<agent>`. Its tools are those of the role's definition wi
 `SendMessage`, since an agent started through them takes no slot, shows in no `status` and runs on a
 model nobody chose. It starts no reviewer: it posts the wait, releases the owner line and ends.
 Its junior starts through `mint` and `hand-off`, which `withdraw` can undo; `start`, `continue`,
-`drain` and `junior-start` are refused inside it. A Claude Code that ends before its first turn, as
-at the subscription's usage limit, ends the run `launcher error` with
-`Claude Code did not start the <role>`; nothing changed, so the same command is right later.
+`drain` and `junior-start` are refused inside it. A Claude Code run that ends before its first turn,
+as at the subscription's usage limit, ends the run `launcher error` with
+`Claude Code did not start the <role>`, which `wait` reads `refused` by the rule in `wait`, and
+`failed` when its log shows that it had begun to work; nothing changed, so the same command is
+right later.
 
 THE OPUS SENIOR (nifeos/agent_workflow#495). A security lane takes a Claude Opus senior, and `start
 --agent senior-engineer|lane --model claude-code/claude-opus-5.6 --detach --pull-request
@@ -577,7 +579,8 @@ The session is the Sonnet senior's: the same session id, ledger row, owner strin
 permissions, settings and note, which differs only in the model's name. A declined run has no
 second run: its message opens `Result: declined by claude-code/claude-opus-5.6`. A start that the
 subscription refuses ends `launcher error` with `Claude Code did not start the <role>` and its
-reason, frees the slot, the lock and the row, and leaves the lane as it was.
+reason, which `wait` reads `refused` by the rule in `wait`, and `failed` when its log shows that
+it had begun to work; it frees the slot, the lock and the row, and leaves the lane as it was.
 
 Every run holds that lock, detached or not: a foreground `start` or `continue` takes
 `<session>.lock` before opencode starts and lets it go when opencode ends, and refuses with
@@ -591,19 +594,31 @@ or `--timeout` seconds pass (default 86400; `0` reads once). It accepts a sessio
 the return brief and exits 0. The brief's first line is
 `junior <session> <outcome> <owner>/<repo>#<N>`. A junior's outcome is `done` when the first line
 of the junior's last message is `Outcome: done` and opencode exited 0, `stopped` when it is
-`Outcome: stopped`, and `failed` otherwise. Only a junior is read that way: a session of another
-role that names a pull request (a senior, a watch run) gives `<role> <session> <word>
+`Outcome: stopped`, `refused` when `refused_start` gives a message, and `failed` otherwise.
+`refused_start` holds the rule, and the other places that use it point here: it gives a message
+only for a state with status `ended`, a string summary and no true `worked`, whose exit is
+`launcher error` with a summary after that prefix beginning `Claude Code did not start the `, or a
+nonzero integer exit (not a bool) with `runs` 1 (or none) whose header, the lines before the first
+blank line and never the run's own message, has no `exit timeout` line, a line equal to
+`NO_TOKENS`, a line beginning `commands ` and ending ` total=0 failed=0`, and an `error provider.`
+line, of which the rest is the message. The rule is that strict because a Claude Code run that
+worked and then crashed without a result object has the same text as one that never started, and
+`tokens unknown`, a continued run, a timeout, a signal and a recovered run may have done work, so
+they stay `failed`. Only a junior's last message is read for `done` and `stopped`: a session of
+another role that names a pull request (a senior, a watch run) gives `<role> <session> <word>
 <owner>/<repo>#<N>`, where the role is the state file's `agent`. The word is `ended` when opencode
-exited 0, whatever its last message says and when it is empty, and `failed` otherwise: a timeout, a
-signal, an error or `launcher gone`. Its brief names the role where a junior's says `Junior`, and
+exited 0, whatever its last message says and when it is empty, `refused` by the rule above, and
+`failed` otherwise: a timeout, a signal, an error or `launcher gone`. Its brief names the role
+where a junior's says `Junior`, and
 its last line says that no stop waits for an answer, that the role's row of "Routing" in
 skills/queue/SKILL.md routes the end, and when the run started. A state with no `agent`, or with one
 that `ROLES` lacks, is a junior's. A seat's is
 `repo-owner <session> <outcome> <owner>/<repo>`, and its outcome is `succeeded` when opencode
-exited 0 and `failed` otherwise. A seat lane's is `lane <session> <outcome> <owner>/<repo>#<N>`,
-with the seat's outcomes, and so is that of a senior that no seat launched for an issue. A sweep's,
-for a state that names none of a pull request, an issue or a repository, is `sweep <session>
-<succeeded|failed>`, with the seat's outcomes; its brief has no target line, begins its session line
+exited 0, `refused` by the rule above, and `failed` otherwise. A seat lane's is `lane <session>
+<outcome> <owner>/<repo>#<N>`, with the seat's outcomes, and so is that of a senior that no seat
+launched for an issue. A sweep's, for a state that names none of a pull request, an issue or a
+repository, is `sweep <session> <succeeded|failed|refused>`, with the seat's outcomes; its brief
+has no target line, begins its session line
 `Sweep:`, heads the last message `The sweep's last message:` and ends by saying that no senior
 returns to it. A state that reads running while its lock is free counts as `failed`, with `exit
 launcher gone`. After the first line the brief gives the pull request's URL,
@@ -618,9 +633,10 @@ changes nothing.
 `--line` on `start`, `continue` (both foreground) and `wait` prints one result line instead of the
 whole return brief or summary: `role session word target exit=<code> · <text>`. The role is the
 state file's `agent` when it names a role of `ROLES`, else `junior-engineer`; the session is the
-session; word is `running` while it runs, `succeeded` or `failed` by the exit for a state naming an
-`issue` or a `repository`, the junior's `outcome` for a junior, and `ended` or `failed` for any
-other role; the target is `pull_request`, else `issue`, else `repository`, else `-`; the exit is
+session; word is `running` while it runs, `refused` when `refused_start` gives a message (the rule
+is in `wait`), else `succeeded` or `failed` by the exit for a state naming an `issue` or a
+`repository`, the junior's `outcome` for a junior, and `ended` or `failed` for any other role; the
+target is `pull_request`, else `issue`, else `repository`, else `-`; the exit is
 `none` when the state has none; and the text is the last message's first `Result: ` line, else its
 first line that is neither blank nor an `Outcome:` line, else the summary header's first `error `
 line, else its `launcher error: ` line without that prefix, since `exit=` already says it, else the
@@ -737,7 +753,11 @@ ends with code 0 and began after the hold ends it. `probe` asks the provider now
 and writes no ledger row and no session state. It prints `provider <host> answers` and exits 0, or
 `provider <host> held <word> since <time>`, or `provider <host> unknown`, and exits 1. `status`
 prints, after the `policy` line, `provider <host> held <word> since=<time> probed=<time or never>
-session=<session>`, or `provider <host> no hold`.
+session=<session>`, or `provider <host> no hold`, and right after the `provider` line, only when
+`recent_refusals` finds one or more marks in the last hour (`REFUSED_SECONDS`), `refused <n> in the
+last hour: <the oldest one's message>`, the message through `collapse` and then `ascii(...)[1:-1]`
+so that a provider's text can put no control character on a terminal. `status --line` does not
+change.
 
 `--selftest` runs the summary over a recorded stream and export in
 `script/fixtures/opencode_junior/`, the resumability test over a recorded start export, a session
@@ -750,7 +770,12 @@ model and a missing row), `descendants` on a hand-written process table, the com
 the ledger rows and the line that mint and start write and their refusals (with the agent ledger in
 a scratch directory), the trailer table (the snapshot read from a model id, a row that names one, a
 row that cannot, and a row that contradicts its id) and its notes, the parser's new forms, the
-outcome and the return brief, and three runs against `fake_opencode` (a timeout, a SIGTERM and an
+`refused_start` table and its refusals (status running, exit 0, `runs` 2, `total=1 failed=0`,
+`output=1`, `tokens unknown`, `exit timeout`, a signal, a recovered error, an unknown error, the
+error line only in the last message, `launcher error: x`, no summary and `worked`), `outcome
+refused`, `refused first words` for a junior, a senior, a seat, an issue lane and a sweep,
+`refused marks`, `status refused`, the outcome and the return brief, and three runs against
+`fake_opencode` (a timeout, a SIGTERM and an
 orphaned job) that must leave no grandchild alive (the SIGTERM run also holds its lock while it runs
 and lets it go when it ends), `run_child` in process with a signal raised at a chosen step (before
 the child can be ended, with the wait's lock taken, a second one during the ending, after the exit
@@ -759,7 +784,9 @@ the wait, a long wait, a wait's timeout, a child that cannot start, a failure af
 status row read from a directory that is gone, a foreground start and a foreground continue refused
 while another run holds the session's lock (one of opencode's own mixed-case ids among them), a
 foreground continue of a malformed id refused, and detached runs against `fake_opencode` (done,
-stopped, a SIGTERM, a dead launcher continued, the nested `--detach` refusals, a nested `start` and
+stopped, a refused start and its mark, a refused start and a refused continue with `--line`, a
+refused mark that cannot be written, a SIGTERM, a dead launcher continued, the nested `--detach`
+refusals, a nested `start` and
 `continue --detach` run with both variables unset by a session under a launcher and refused (on
 Linux also from an orphan), a seat that launches two seat lanes, both counted in `status` while both
 run and the second launched while the first runs, a third refused at `per_owner` and not queued,
@@ -791,7 +818,8 @@ exception), and prints `opencode_junior selftest: <n> cases pass`. No network an
 
 It also runs the Claude Sonnet senior over a stand-in `claude` and a stand-in `gh` that answers only
 the fields the query asks for: the start, each refusal of the proof, the lock, the start limit, a
-queued entry that `drain` drops, the usage limit, the exact command, the identity of the session,
+queued entry that `drain` drops, the usage limit and its refusal mark, a senior whose log shows
+that it had begun to work before it crashed, the exact command, the identity of the session,
 what it may run inside itself, `status`, the refusal of a start without `--detach`, without
 `--pull-request` or with `--issue`, and the refusal to continue its session. It runs the Claude Opus
 senior over the same stand-ins, with `claude_seniors` in the policy file: the start, the class in
@@ -855,7 +883,12 @@ launched session the check trusts the caller's environment: `AGENT_WORKFLOW_LEDG
 `OPENCODE_BIN` can defeat it. It catches a mistake and is not a boundary against a session that sets
 them. A stale pid that another launcher without a row now has is still signalled. The names `stop`,
 `STOP_MARK`, `run_stop`, `with_stop_mark` and `stopped_by` are provisional, minted 2026-12-24 (UTC)
-by lane/276-stop-session.
+by lane/276-stop-session. The names `refused`, `NOT_STARTED`, `NO_TOKENS`, `REFUSED_MARK`,
+`REFUSED_SECONDS`, `refused_start`, `exit_outcome`, `keep_refusal`, `recent_refusals`, `worked` and
+the stand-in's `FAKE_OPENCODE_EXPORT_UNUSED` are provisional, minted 2026-12-26 (UTC) by
+lane/374-refused-start. A refusal mark is never removed, like the session's other files. A first
+request refused by a passing `provider.transport` error reads `refused` too. A run whose export
+failed has `tokens unknown`, so it stays `failed`.
 An agent ID minted by a session without the host's variables, for a junior that a pass then starts,
 has the shipped model in the agent ledger. The session's state has the right one. A run reads the
 launcher's checked copy of the route file, not the host's file. The rule does not contain a session
@@ -1237,6 +1270,13 @@ HAND_OFF_TEXT = '.hand-off.md'
 HAND_OFF_STARTING = '.hand-off.starting'
 # The suffix of the mark that `stop` writes beside a session: `{"by", "at", "pid"}`.
 STOP_MARK = '.stop'
+# The suffix of the mark written beside a session whose start was refused:
+# `{"session", "agent", "at", "message"}`. Names: provisional, minted 2026-12-26 (UTC) by
+# lane/374-refused-start.
+REFUSED_MARK = '.refused'
+REFUSED_SECONDS = 3600
+NOT_STARTED = 'Claude Code did not start the '
+NO_TOKENS = 'tokens input=0 output=0 reasoning=0 cache_read=0 cache_write=0'
 # the keys of a hand-off record; a record that lacks one is not one `hand-off` wrote
 HAND_OFF_KEYS = frozenset(('session', 'owner', 'kind', 'worktree', 'pull_request', 'timeout', 'text',
                            'requested', 'by', 'role'))
@@ -1321,7 +1361,7 @@ BRACKET_ROW = re.compile(r'^\|\s*(specify|carry out|judge)\s*\|\s*`([a-z-]+)`[^|
 
 
 class Failure(Exception):
-    pass
+    worked = False
 
 
 class Refusal(Failure):
@@ -3169,10 +3209,13 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout):
     else:
         signum = None
     if obj is None and code != 0 and not timed_out and signum is None:
-        raise Failure(f'Claude Code did not start the {who}: '
-                      + collapse(last_line(err) or f'exit {code}'))
+        failure = Failure(f'{NOT_STARTED}{who}: '
+                          + collapse(last_line(err) or f'exit {code}'))
+        if any(event.get('type') in ('assistant', 'user') for event in read_events(log)):
+            failure.worked = True
+        raise failure
     if not declined and not claude_started(obj):
-        raise Failure(f'Claude Code did not start the {who}: '
+        raise Failure(f'{NOT_STARTED}{who}: '
                       + collapse(obj.get('result') or last_line(err) or f'exit {code}'))
     if signum is not None:
         exit_code = 128 + signum
@@ -3264,6 +3307,7 @@ def launch(path, state, work, writer):
         started = True
         text, exit_code, code = work()
         state.update(status='ended', ended=utc_now(), exit=code, summary=text)
+        keep_refusal(state)
         write_state(path, state)
         return exit_code
     except BaseException as err:
@@ -3271,8 +3315,13 @@ def launch(path, state, work, writer):
             traceback.print_exc()
             sys.stderr.flush()
         if started:
-            state.update(status='ended', ended=utc_now(), exit='launcher error',
+            ended = dict(status='ended', ended=utc_now(), exit='launcher error',
                          summary=f'launcher error: {err}')
+            if getattr(err, 'worked', False):
+                ended['worked'] = True
+            state.update(ended)
+            with contextlib.suppress(BaseException):
+                keep_refusal(state)
             with contextlib.suppress(BaseException):
                 write_state(path, state)
         return 1
@@ -4149,20 +4198,31 @@ def start_run(args, admitted, held):
         try:
             fd = take_lock(session_path(session, '.lock'))
             try:
-                if model in CLAUDE_CODE_MODELS:
-                    text, exit_code, code = run_claude(binary, args.worktree, session, model,
-                                                       role, prompt, args.timeout)
-                else:
-                    text, exit_code, code = run_junior(binary, args.worktree, run_args,
-                                                       args.timeout, role, override=override,
-                                                       host=flash)
+                try:
+                    if model in CLAUDE_CODE_MODELS:
+                        text, exit_code, code = run_claude(binary, args.worktree, session, model,
+                                                           role, prompt, args.timeout)
+                    else:
+                        text, exit_code, code = run_junior(binary, args.worktree, run_args,
+                                                           args.timeout, role, override=override,
+                                                           host=flash)
+                except Failure as err:
+                    state = {'session': session, 'status': 'ended', 'exit': 'launcher error',
+                             'summary': f'launcher error: {err}', 'agent': role,
+                             'pull_request': args.pull_request, 'issue': issue,
+                             'repository': repository}
+                    if getattr(err, 'worked', False):
+                        state['worked'] = True
+                    keep_refusal(state)
+                    raise
             finally:
                 os.close(fd)
+            state = {'session': session, 'status': 'ended', 'exit': code, 'summary': text,
+                     'agent': role, 'pull_request': args.pull_request,
+                     'issue': issue, 'repository': repository}
+            keep_refusal(state)
             if getattr(args, 'line', False):
-                sys.stdout.write(line_report({
-                    'session': session, 'status': 'ended', 'exit': code, 'summary': text,
-                    'agent': role, 'pull_request': args.pull_request,
-                    'issue': issue, 'repository': repository}))
+                sys.stdout.write(line_report(state))
             else:
                 sys.stdout.write(text)
             return exit_code
@@ -4647,6 +4707,10 @@ def run_status(args, count=None, now=None):
           f"minutes_per_rank={policy['minutes_per_rank']} flash_host={policy['flash_host']}")
     print(provider_line(orchestrator, policy['flash_host'])
           or f"provider {policy['flash_host']} no hold")
+    refusals = recent_refusals((now or utc_clock)())
+    if refusals:
+        message = ascii(collapse(refusals[0]['message']))[1:-1]
+        print(f'refused {len(refusals)} in the last hour: {message}')
     kept = read_unfinished(unfinished_path(orchestrator)) or {'count': 'unread', 'read': 'none'}
     print(f"unfinished {kept['count']}/{policy['unfinished_limit']} read={kept['read']} "
           f"exempt={json.dumps(policy['unfinished_exempt'])}")
@@ -4858,7 +4922,8 @@ def run_continue(args):
             sys.stdout.write(line_report({
                 'session': args.session, 'status': 'ended', 'exit': code, 'summary': text,
                 'agent': role, 'pull_request': stored.get('pull_request'),
-                'issue': stored.get('issue'), 'repository': stored.get('repository')}))
+                'issue': stored.get('issue'), 'repository': stored.get('repository'),
+                'runs': (stored.get('runs') or 1) + 1}))
         else:
             sys.stdout.write(text)
         return exit_code
@@ -4900,6 +4965,39 @@ def hand_offs(ending=HAND_OFF):
              if name.endswith(ending)]
     return sorted((record for record in found if record is not None),
                   key=lambda record: (str(record.get('requested')), str(record.get('session'))))
+
+
+def recent_refusals(now):
+    """The refusal marks whose `at` is 0 to under `REFUSED_SECONDS` seconds before the aware
+    `now`, the oldest first. A folder it cannot list gives []; a mark that is not an object, whose
+    `at` is not a time of `utc_now`'s form, or whose `message` is not a string is skipped.
+    Name: provisional, minted 2026-12-26 (UTC) by lane/374-refused-start."""
+    directory = os.path.dirname(session_path('x', REFUSED_MARK))
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return []
+    found = []
+    for name in names:
+        if not name.endswith(REFUSED_MARK):
+            continue
+        mark = read_state(os.path.join(directory, name))
+        if not isinstance(mark, dict):
+            continue
+        at = mark.get('at')
+        if not isinstance(at, str):
+            continue
+        try:
+            when = parse_utc(at)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(mark.get('message'), str):
+            continue
+        age = (now - when).total_seconds()
+        if 0 <= age < REFUSED_SECONDS:
+            found.append((when, mark))
+    found.sort(key=lambda pair: pair[0])
+    return [mark for _when, mark in found]
 
 
 def minted_under(ids, records, junior, session):
@@ -5365,6 +5463,10 @@ INSTRUCTIONS = {
               'stopped". Follow "Answer a stop" in agents/senior-engineer.md of '
               'nifeos/agent_workflow, from the exit and error lines above. Do not read the '
               'junior\'s log or session.',
+    'refused': 'You are a senior engineer: the provider refused the junior\'s first request, so '
+               'the junior did nothing. Follow "Answer a stop" in agents/senior-engineer.md of '
+               'nifeos/agent_workflow, from the exit and error lines above. Do not read the '
+               'junior\'s log or session.',
 }
 
 
@@ -5389,11 +5491,77 @@ def state_role(state):
     return role if role in ROLES else AGENT
 
 
+def refused_start(state):
+    """The refusal's message for a finished state whose start was refused, else None. The rule is
+    deliberately strict: a Claude Code run that worked and then crashed without a result object
+    has the same text as one that never started, and `tokens unknown`, a continued run, a timeout,
+    a signal and a recovered run may have done work, so they stay `failed`. A start is refused
+    only when status is `ended`, the summary is a string, no true `worked` is set, and either the
+    exit is `launcher error` with a summary after that prefix that begins `NOT_STARTED`, or the
+    exit is a nonzero int (not bool) with `runs` 1 (or none), a header with no `exit timeout` line,
+    a line equal to `NO_TOKENS`, a line beginning `commands ` and ending ` total=0 failed=0`, and
+    an `error provider.` line, whose rest is the message. Only the header is read, never the run's
+    own message. Name: provisional, minted 2026-12-26 (UTC) by lane/374-refused-start."""
+    if state.get('status') != 'ended' or not isinstance(state.get('summary'), str):
+        return None
+    if state.get('worked'):
+        return None
+    summary = state['summary']
+    exit_code = state.get('exit')
+    if exit_code == 'launcher error':
+        prefix = 'launcher error: '
+        if summary.startswith(prefix) and summary[len(prefix):].startswith(NOT_STARTED):
+            return summary[len(prefix):]
+        return None
+    if type(exit_code) is not int or exit_code == 0:
+        return None
+    runs = state.get('runs')
+    if runs is None:
+        runs = 1
+    if runs != 1 or isinstance(runs, bool):
+        return None
+    header = summary.split('\n\n', 1)[0].splitlines()
+    if 'exit timeout' in header or NO_TOKENS not in header:
+        return None
+    if not any(line.startswith('commands ') and line.endswith(' total=0 failed=0')
+               for line in header):
+        return None
+    for line in header:
+        if line.startswith('error provider.'):
+            return line[len('error '):]
+    return None
+
+
+def keep_refusal(state):
+    """Write the refusal mark beside the session when `refused_start` gives a message. A mark that
+    cannot be written never costs a run its result. Name: provisional, minted 2026-12-26 (UTC) by
+    lane/374-refused-start."""
+    message = refused_start(state)
+    if message is None:
+        return
+    with contextlib.suppress(OSError):
+        write_state(session_path(state['session'], REFUSED_MARK),
+                    {'session': state['session'], 'agent': state_role(state), 'at': utc_now(),
+                     'message': collapse(message)})
+
+
+def exit_outcome(state):
+    """The end word from the exit alone, with `refused` when `refused_start` gives a message.
+    Name: provisional, minted 2026-12-26 (UTC) by lane/374-refused-start."""
+    if state.get('status') == 'running':
+        return 'running'
+    if refused_start(state) is not None:
+        return 'refused'
+    return 'succeeded' if state.get('exit') == 0 else 'failed'
+
+
 def outcome(state):
     """The word for the end of a run that is neither a seat's, a seat lane's nor a sweep's. Only a
     junior's last message is read; every other role ends by its exit."""
     if state['status'] == 'running':
         return 'running'
+    if refused_start(state) is not None:
+        return 'refused'
     if state_role(state) != AGENT:
         return 'ended' if state['exit'] == 0 else 'failed'
     line = last_message(state).split('\n', 1)[0].strip()
@@ -5438,13 +5606,13 @@ def return_brief(state, head):
     junior = role == AGENT
     name = 'Junior' if junior else role
     if repository:
-        word = 'succeeded' if state['status'] != 'running' and state['exit'] == 0 else 'failed'
+        word = exit_outcome(state)
         first = f"repo-owner {state['session']} {word} {repository}"
         target = f'Repository: https://github.com/{repository}'
         instruction = SEAT_INSTRUCTION.format(repository=repository)
     elif state.get('issue'):
         owner, repo, number = re.fullmatch(PULL_REQUEST_FORM, state['issue']).groups()
-        word = 'succeeded' if state['status'] != 'running' and state['exit'] == 0 else 'failed'
+        word = exit_outcome(state)
         first = f"lane {state['session']} {word} {state['issue']}"
         target = f'Issue: https://github.com/{owner}/{repo}/issues/{number}'
         if state.get('seat_session'):
@@ -5453,7 +5621,7 @@ def return_brief(state, head):
         else:
             instruction = ISSUE_SENIOR_INSTRUCTION.format(issue=state['issue'])
     elif sweep:
-        word = 'succeeded' if state['status'] != 'running' and state['exit'] == 0 else 'failed'
+        word = exit_outcome(state)
         first = f"sweep {state['session']} {word}"
         target = None
         instruction = SWEEP_INSTRUCTION
@@ -5500,7 +5668,7 @@ def result_line(state):
     if state.get('status') == 'running':
         word = 'running'
     elif state.get('issue') or state.get('repository'):
-        word = 'succeeded' if exit_code == 0 else 'failed'
+        word = exit_outcome(state)
     else:
         word = outcome(state)
     target = (state.get('pull_request') or state.get('issue') or state.get('repository')
@@ -6559,6 +6727,48 @@ subprocess.run = run
                 expect('nest 6 a start through a tree of symbolic links to the checkout is '
                        'refused', (first(forge['c6']), first(forge['e6'])),
                        ('1', refused_start))
+
+                refused_error = 'provider.invalid-request no endpoint'
+                refused_env = dict(FAKE_OPENCODE_ERROR=refused_error,
+                                   FAKE_OPENCODE_EXPORT='1',
+                                   FAKE_OPENCODE_EXPORT_UNUSED='1')
+                r = run('start', tmp, brief, '--parent', 'none', '--detach',
+                        '--pull-request', 'o/r#9', **refused_env)
+                refused_session = session_of_text(r.stdout)
+                waited = run('wait', refused_session or 'ses_bad', '--timeout', '30')
+                mark = (read_state(session_path(refused_session, REFUSED_MARK))
+                        if refused_session else None)
+                expect('detach refused',
+                       (r.returncode, waited.returncode, waited.stdout.split('\n')[0],
+                        mark and mark.get('message')),
+                       (0, 0, f'junior {refused_session} refused o/r#9',
+                        'provider.invalid-request: no endpoint'))
+                line_run = run('start', tmp, brief, '--parent', 'none', '--line', **refused_env)
+                first_line = line_run.stdout.splitlines()[0] if line_run.stdout.splitlines() else ''
+                line_session = first_line.split()[1] if len(first_line.split()) > 1 else None
+                expect('start refused line',
+                       (line_run.returncode,
+                        re.sub(r'^(\S+) \S+ ', r'\1 <s> ', first_line, count=1)),
+                       (1, 'junior-engineer <s> refused - exit=1 · error '
+                           'provider.invalid-request: no endpoint'))
+                again = run('continue', tmp, line_session or 'ses_bad', message, '--line',
+                            **refused_env)
+                second_line = (again.stdout.splitlines()[0]
+                               if again.stdout.splitlines() else '')
+                expect('continue refused line',
+                       (again.returncode,
+                        second_line.split()[2] if len(second_line.split()) > 2 else None),
+                       (1, 'failed'))
+                V = 'ses_abcdef0123456789abcdef0123'
+                ids.mint(ledger, None, 'opencode', handle=V, model=FLASH, agent_type=AGENT)
+                normal = run('start', tmp, brief, '--session', V, '--line', **refused_env)
+                blocked_tmp = session_path(V, REFUSED_MARK) + '.tmp'
+                os.makedirs(blocked_tmp, exist_ok=True)
+                blocked = run('start', tmp, brief, '--session', V, '--line', **refused_env)
+                expect('refused mark unwritable',
+                       (blocked.returncode, blocked.stdout, blocked.stderr,
+                        os.path.isdir(blocked_tmp)),
+                       (normal.returncode, normal.stdout, normal.stderr, True))
             finally:
                 for session in (S, T, U):
                     state = read_state(session_path(session, '.json'))
@@ -13240,8 +13450,8 @@ def selftest_signals(expect):
 
 def selftest_claude(expect):
     """A Claude Code reviewer the launcher starts (#376): the exact command and its environment,
-    the result line and exit it reports, a refused start, its slot, its skipped credit reserve and
-    its refusals. Each case is one `expect`, whose label names it."""
+    the result line and exit it reports, a refused start and its mark, its slot, its skipped credit
+    reserve and its refusals. Each case is one `expect`, whose label names it."""
     names = ('XDG_CACHE_HOME', 'XDG_STATE_HOME', 'AGENT_WORKFLOW_ORCHESTRATOR',
              'AGENT_WORKFLOW_LEDGER', 'CLAUDE_BIN', 'FAKE_CLAUDE_ARGS', 'FAKE_CLAUDE_STDIN',
              'FAKE_CLAUDE_ENV', 'FAKE_CLAUDE_RUN', 'FAKE_CLAUDE_OUT', 'FAKE_CLAUDE_CODE')
@@ -13440,18 +13650,42 @@ def selftest_claude(expect):
                     second.endswith(' · declined by claude-code/claude-opus-5.5')),
                    (1, True, 1, True))
 
+            def refused_marks():
+                directory = os.path.dirname(session_path('x', REFUSED_MARK))
+                try:
+                    names = os.listdir(directory)
+                except OSError:
+                    return []
+                return sorted(name for name in names if name.endswith(REFUSED_MARK))
+
+            def new_mark(before):
+                found = [name for name in refused_marks() if name not in before]
+                if len(found) != 1:
+                    return None
+                directory = os.path.dirname(session_path('x', REFUSED_MARK))
+                return read_state(os.path.join(directory, found[0]))
+
             never = {'type': 'result', 'subtype': 'error', 'is_error': True,
                      'num_turns': 1, 'result': 'Not started.'}
+            before = refused_marks()
             r = launcher(*start, FAKE_CLAUDE_OUT=json.dumps(never))
+            mark = new_mark(before)
             expect('claude never started',
                    (r.returncode, 'pull-request-reviewer ' not in r.stdout,
-                    'opencode_junior: Claude Code did not start the reviewer:' in r.stderr),
-                   (1, True, True))
+                    'opencode_junior: Claude Code did not start the reviewer:' in r.stderr,
+                    mark is not None and mark.get('agent') == REVIEW_ROLE
+                    and mark.get('message') == 'Claude Code did not start the reviewer: Not '
+                                              'started.'),
+                   (1, True, True, True))
+            before = refused_marks()
             r = launcher(*start, FAKE_CLAUDE_CODE='1')
+            mark = new_mark(before)
             expect('claude never started without output',
                    (r.returncode, r.stdout.strip() == '',
-                    'Claude Code did not start the reviewer: exit 1' in r.stderr),
-                   (1, True, True))
+                    'Claude Code did not start the reviewer: exit 1' in r.stderr,
+                    mark is not None and mark.get('agent') == REVIEW_ROLE
+                    and mark.get('message') == 'Claude Code did not start the reviewer: exit 1'),
+                   (1, True, True, True))
             # An exit 0 with no result object is a run without a review, not a refused start.
             r = launcher(*start)
             expect('claude exit 0 without a result object',
@@ -14415,8 +14649,23 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                    (0, 'launcher error',
                     'launcher error: Claude Code did not start the senior-engineer: usage limit '
                     'reached', (True, (0, 0)), 0, 'run\nrun\n'))
+            waited = run('wait', limited or 'ses_bad', '--timeout', '30')
+            mark = read_state(session_path(limited, REFUSED_MARK)) if limited else None
+            expect('sonnet 11 the usage limit reads refused',
+                   (waited.returncode, waited.stdout.split('\n')[0],
+                    mark and mark.get('agent'), mark and mark.get('message')),
+                   (0, f'senior-engineer {limited} refused o/r#11', 'senior-engineer',
+                    'Claude Code did not start the senior-engineer: usage limit reached'))
             _r, cut = start('o/r#11', FAKE_CLAUDE_OUT='{"type": "system"}\n{"type": "assistant"}\n')
             expect('sonnet 11 a stream cut off with code 0 fails', ended(cut).get('exit'), 1)
+            _r, crashed = start('o/r#11', FAKE_CLAUDE_CODE='3',
+                                FAKE_CLAUDE_OUT='{"type": "assistant"}\n')
+            ended(crashed)
+            waited = run('wait', crashed or 'ses_bad', '--timeout', '30')
+            expect('claude worked then crashed',
+                   (waited.returncode, waited.stdout.split('\n')[0],
+                    bool(crashed) and os.path.exists(session_path(crashed, REFUSED_MARK))),
+                   (0, f'senior-engineer {crashed} failed o/r#11', False))
 
             # 14: from inside the senior
             put(14, pull())
@@ -16527,6 +16776,140 @@ def selftest_cases():
         expect(f'outcome {number}', outcome(state), want)
 
     S = 'ses_' + 'a' * 26
+    R = {'session': S, 'status': 'ended', 'exit': 1, 'runs': 1,
+         'summary': (f'session {S}\nexit 1\nlog /l.jsonl\n'
+                     'commands /l.commands total=0 failed=0\n'
+                     f'{NO_TOKENS}\ncost 0\nerror provider.quota: no credit\n\n')}
+    expect('refused start',
+           [refused_start({key: value for key, value in R.items() if key != 'runs'}),
+            refused_start(R)],
+           ['provider.quota: no credit'] * 2)
+    started_refusal = {'session': S, 'status': 'ended', 'exit': 'launcher error',
+                       'summary': 'launcher error: Claude Code did not start the reviewer: x'}
+    expect('refused start launcher error', refused_start(started_refusal),
+           'Claude Code did not start the reviewer: x')
+    header_without_error = (f'session {S}\nexit 1\nlog /l.jsonl\n'
+                            'commands /l.commands total=0 failed=0\n'
+                            f'{NO_TOKENS}\ncost 0\n\n')
+    reject_rows = [
+        ('status running', dict(R, status='running')),
+        ('exit 0', dict(R, exit=0)),
+        ('runs 2', dict(R, runs=2)),
+        ('total=1 failed=0', dict(R, summary=R['summary'].replace(
+            'total=0 failed=0', 'total=1 failed=0'))),
+        ('output=1', dict(R, summary=R['summary'].replace('output=0', 'output=1'))),
+        ('tokens unknown', dict(R, summary=R['summary'].replace(NO_TOKENS, 'tokens unknown'))),
+        ('exit timeout', dict(R, summary=R['summary'].replace('exit 1\n', 'exit timeout\n'))),
+        ('exit signal SIGTERM', dict(R, exit='signal SIGTERM')),
+        ('recovered provider.quota:', dict(R, summary=R['summary'].replace(
+            'error provider.quota:', 'recovered provider.quota:'))),
+        ('error UnknownError:', dict(R, summary=R['summary'].replace(
+            'error provider.quota:', 'error UnknownError:'))),
+        ('the error line only in the last message',
+         dict(R, summary=header_without_error + 'error provider.quota: no credit\n')),
+        ('launcher error: x', dict(R, exit='launcher error', summary='launcher error: x')),
+        ('summary None', dict(R, summary=None)),
+    ]
+    expect('refused start rejects',
+           [(label, refused_start(state)) for label, state in reject_rows],
+           [(label, None) for label, _state in reject_rows])
+    expect('refused start worked', refused_start(dict(started_refusal, worked=True)), None)
+    expect('outcome refused',
+           [outcome(dict(R, agent=role)) for role in (AGENT, 'senior-engineer', SWEEP_ROLE)],
+           ['refused'] * 3)
+
+    refusal_state = dict(
+        {'session': S, 'owner': 'opencode@h/' + S, 'worktree': '/w', 'branch': 'lane/x',
+         'model': FLASH, 'base': '1111111', 'runs': 1, 'status': 'ended', 'launcher_pid': 1,
+         'started': '2026-12-13T00:00:00Z', 'ended': '2026-12-13T01:00:00Z', 'exit': 1,
+         'summary': R['summary']}, pull_request='o/r#5')
+    refusal_cases = [
+        ('junior', dict(refusal_state, agent=AGENT),
+         f'junior {S} refused o/r#5',
+         f'junior-engineer {S} refused o/r#5 exit=1 · error provider.quota: no credit'),
+        ('senior', dict(refusal_state, agent='senior-engineer'),
+         f'senior-engineer {S} refused o/r#5',
+         f'senior-engineer {S} refused o/r#5 exit=1 · error provider.quota: no credit'),
+        ('seat', dict(refusal_state, agent=SEAT_ROLE, pull_request=None, repository='o/r'),
+         f'repo-owner {S} refused o/r',
+         f'repo-owner {S} refused o/r exit=1 · error provider.quota: no credit'),
+        ('issue lane', dict(refusal_state, agent='senior-engineer', pull_request=None,
+                            issue='o/r#4'),
+         f'lane {S} refused o/r#4',
+         f'senior-engineer {S} refused o/r#4 exit=1 · '
+         'error provider.quota: no credit'),
+        ('sweep', dict(refusal_state, agent=SWEEP_ROLE, pull_request=None, issue=None,
+                       repository=None),
+         f'sweep {S} refused',
+         f'shepherd {S} refused - exit=1 · error provider.quota: no credit'),
+    ]
+    briefs, lines, junior_last = [], [], None
+    for index, (_label, one, _want_brief, _want_line) in enumerate(refusal_cases):
+        rendered = return_brief(one, '2222222').rstrip('\n').split('\n')
+        briefs.append(rendered[0])
+        lines.append(result_line(one))
+        if index == 0:
+            junior_last = rendered[-1]
+    expect('refused first words',
+           (briefs, lines, junior_last),
+           ([one[2] for one in refusal_cases], [one[3] for one in refusal_cases],
+            INSTRUCTIONS['refused']))
+
+    saved_cache = os.environ.get('XDG_CACHE_HOME')
+    os.environ['XDG_CACHE_HOME'] = os.path.join(tmp, 'refused-marks-cache')
+    try:
+        now = utc_clock().replace(microsecond=0)
+        sessions = os.path.dirname(session_path('x', REFUSED_MARK))
+        os.makedirs(sessions, exist_ok=True)
+
+        def put_mark(name, at, message='m'):
+            write_state(os.path.join(sessions, name + REFUSED_MARK),
+                        {'session': name, 'agent': AGENT, 'at': at, 'message': message})
+
+        put_mark('mark-1s', utc_stamp(now - datetime.timedelta(seconds=1)), 'one')
+        put_mark('mark-3599s', utc_stamp(now - datetime.timedelta(seconds=3599)), 'two')
+        put_mark('mark-3600s', utc_stamp(now - datetime.timedelta(seconds=3600)), 'three')
+        put_mark('mark-future', utc_stamp(now + datetime.timedelta(seconds=60)), 'four')
+        put_mark('mark-damaged', 'yesterday', 'five')
+        expect('refused marks',
+               [mark.get('message') for mark in recent_refusals(now)],
+               ['two', 'one'])
+    finally:
+        if saved_cache is None:
+            os.environ.pop('XDG_CACHE_HOME', None)
+        else:
+            os.environ['XDG_CACHE_HOME'] = saved_cache
+    os.environ['XDG_CACHE_HOME'] = os.path.join(tmp, 'refused-status-cache')
+    try:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            run_status(None)
+        no_refused = [line for line in out.getvalue().splitlines()
+                      if line.startswith('refused')]
+        now = utc_clock().replace(microsecond=0)
+        sessions = os.path.dirname(session_path('x', REFUSED_MARK))
+        os.makedirs(sessions, exist_ok=True)
+        for name, ago, message in (
+                ('status-older', 100, '\x1b[31mthe oldest\x1b[0m'),
+                ('status-newer', 10, 'the newer')):
+            write_state(os.path.join(sessions, name + REFUSED_MARK),
+                        {'session': name, 'agent': AGENT,
+                         'at': utc_stamp(now - datetime.timedelta(seconds=ago)),
+                         'message': message})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            run_status(None, now=lambda: now)
+        refused_lines = [line for line in out.getvalue().splitlines()
+                         if line.startswith('refused')]
+        expect('status refused',
+               (no_refused, refused_lines),
+               ([], ['refused 2 in the last hour: \\x1b[31mthe oldest\\x1b[0m']))
+    finally:
+        if saved_cache is None:
+            os.environ.pop('XDG_CACHE_HOME', None)
+        else:
+            os.environ['XDG_CACHE_HOME'] = saved_cache
+
     state = {'session': S, 'owner': 'opencode@h/' + S, 'worktree': '/w', 'branch': 'lane/x',
              'pull_request': 'o/r#5', 'model': FLASH, 'base': '1111111', 'runs': 1,
              'status': 'ended', 'launcher_pid': 1, 'started': '2026-12-13T00:00:00Z',

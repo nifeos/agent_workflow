@@ -28,7 +28,7 @@ review starts only after it; `dead-owner`, in which a seat is killed while its l
 refuses another owner while it is live, the lane, which a killed launcher cannot stop
 (`script/opencode_junior`, BUGS), still merges, and the next seat takes the lease over once it is
 stale and finishes the work; `provider-refuses`, in which a seat whose provider refuses its first
-call because the month is used up ends as failed and leaves a hold on the host
+call because the month is used up ends as refused and leaves a hold on the host
 (nifeos/agent_workflow#429), a pass would report it and starts nothing, a second start is refused
 with everything left as it was, an hour later a pass would ask the provider, and a probe that is
 answered ends the hold; `local-fault`, in which three seats end with an error that is not the
@@ -1465,7 +1465,8 @@ def provider_refuses(scenario, tmp, out, env):
                     (['would sweep'], 'pass: started 1', True))
 
     month = ('Your Vercel Token Pass credits are used up until your next billing cycle.')
-    refusal = {'FAKE_OPENCODE_ERROR': f'provider.auth {month}'}
+    refusal = {'FAKE_OPENCODE_ERROR': f'provider.auth {month}',
+               'FAKE_OPENCODE_EXPORT': '1', 'FAKE_OPENCODE_EXPORT_UNUSED': '1'}
     seat = 'example-1'
     session = start_seat(scenario, tmp, out, env, seat, repo, extra=refusal)
     if session is None:
@@ -1475,8 +1476,8 @@ def provider_refuses(scenario, tmp, out, env):
     scenario.write(os.path.join(out, seat), 'seat-wait', waited.stdout + waited.stderr)
     if waited.returncode == 2:
         scenario.give_up(f'the seat {seat} to end')
-    scenario.expect('step 2: the seat fails', (waited.returncode, first_line(waited.stdout)),
-                    (0, f'repo-owner {session} failed {repo}'))
+    scenario.expect('step 2: the seat is refused', (waited.returncode, first_line(waited.stdout)),
+                    (0, f'repo-owner {session} refused {repo}'))
     scenario.expect('step 2: the summary holds the error of the provider',
                     f'error provider.auth: {month}' in waited.stdout.splitlines(), True)
     wait_released(scenario, out, env, [repo])
