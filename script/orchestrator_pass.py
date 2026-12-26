@@ -7,7 +7,8 @@ pass calls no model and waits for no run. It starts, in this order, the plan and
 wait, the junior hand-offs that wait (oldest first), the starts that the launcher queued, the
 seniors for the juniors that ended and that nobody took, the Claude Sonnet and Opus seniors that are
 due, the seniors for the lanes whose senior ended with nothing to wait for, the sweep that is due,
-the watch runs that ended runs ask for, the first Claude Opus senior of a security issue that has no
+the watch runs that ended runs ask for, then, once it has asked whether new work waits ("NEW
+WORK"), the first Claude Opus senior of a security issue that has no
 pull request, and then a repository owner in each repository that passes the seating tests of
 `skills/queue/SKILL.md` ("Seating owners"), within the limits below. A person runs it, or the timer that `script/orchestrator timer on` installs;
 nothing here starts, enables or installs a unit.
@@ -39,7 +40,11 @@ issue last could not be written, or null). `seats`, `checked` and `untriaged` dr
 is not in a list that has names; the names under `holds` stay. `idle`, there only while one is under
 24 hours old, holds per pull request, in lower case, the times of the starts of the idle lanes.
 `review_asks`, there only while the board holds one of them, holds per pull request, in lower case,
-the time of the wait line whose review a pass asked for. It
+the time of the wait line whose review a pass asked for.
+`new_work_held_since` and `new_work_held_at`, there from a read of the gateway's status that said
+new work waits until one that says it starts, hold the time of the first read of those in a row and
+of the newest ("NEW WORK"); a pass that would ask and has no `new_work_status` removes both, so that
+a key added again starts the hours afresh. It
 is written through a temporary file and `os.replace`.
 `pass.log` has one line for each pass. A `pass.json` that cannot be parsed refuses the pass, because
 the count of starts is unknown. A pass that holds the lock and fails writes `<time> pass: failed
@@ -339,6 +344,24 @@ prints `skip <repository> <word>`, and the line of the pass has, after the tally
 word with its repositories, such as `cap 2 (o/a o/b)`. At the cap the line has also `unfinished
 <count>/<limit>`, or `unfinished unread/<limit> (<message>)`.
 
+NEW WORK. With a `new_work_status` in `[pass]`, a pass asks the gateway once, after the watch runs
+and before the Opus seniors of security issues, whether new work waits, and only when a new lane
+could still start as far as the slots, the daily limit and the credit word go (`Round.room`). The
+work under way comes before that and is not held: reviews, hand-offs, queued starts, returns, Claude
+Sonnet seniors and Opus seniors of lanes, idle lanes, the sweep and the watch runs. It is one GET
+with no key and at most `STATUS_BYTES`, which follows no redirect; `STATUS_SECONDS` is the limit of
+each wait on the socket, not of the whole read. An object whose `start_new_work` is `true` lets
+everything start. `false` holds new work: no Opus senior of a security issue starts, and owners are
+seated only in the repositories with a due `main-red` issue, since a red main stops the work that is
+under way. The line of the pass then ends with `cheap-routes-busy`, unless the seats ended it with
+another word, and a dry run prints `would hold back <what>` for each start that is held. The hold
+ends after `NEW_WORK_HOURS` of `false` in a row, by the clock of the pass and not by the status,
+with the note `cheap-routes-busy-too-long`. The two hours start again at a `false` that comes
+`NEW_WORK_GAP_MINUTES` or more after the newest one before it, since a pass on a full host does not
+ask and the status may have been `true` in between. Any other answer, or none, holds nothing and
+leaves both times as they were, with the note `new-work-status-unread (<cause>)`: `no answer`, `http
+<code>`, `too long` or `not a status`. No line names the address.
+
 THE HOLD. When the last two owner seats of a repository that say something of it both failed on this
 host, passes seat it no more and open one issue there, titled `HOLD_TITLE`, or comment on the open
 one of that title that the login wrote; `seat_failed` says which ends count. Only ends later than
@@ -573,7 +596,13 @@ nifeos/agent_workflow#495; `Round.main_red`, `Round.red`, `MAIN_RED_LABEL`, `MAI
 nifeos/agent_workflow#634; `FIRST_ISSUES_BRIEF`, `Round.first_issues`, `Round.read_directions`,
 `Round.listed` and the part `directions-ignored`, provisional, minted 2026-12-25 (UTC) in
 nifeos/agent_workflow#502; `Round.idle`, provisional, minted 2026-12-25 (UTC) in
-nifeos/agent_workflow#544, whose other names `script/orchestrator_idle.py` lists.
+nifeos/agent_workflow#544, whose other names `script/orchestrator_idle.py` lists;
+`Round.new_work_held`, `Round.forget_new_work`, `Round.new_work_waits`, `read_status`,
+`status_opener`, `NoRedirect`,
+`NEW_WORK_HOURS`, `NEW_WORK_GAP_MINUTES`, `STATUS_SECONDS`, `STATUS_BYTES`, the keys
+`new_work_held_since` and `new_work_held_at` and the words
+`cheap-routes-busy`, `cheap-routes-busy-too-long`, `new-work-status-unread` and `would hold back`,
+provisional, minted 2026-12-26 (UTC) by lane/696-hold-new-work.
 """
 
 import contextlib
@@ -590,6 +619,8 @@ import sys
 import tempfile
 import time
 import types
+import urllib.error
+import urllib.request
 
 # how long a hand-off that failed waits before it is tried again: a cause that lasts is not retried
 # at every pass
@@ -650,6 +681,13 @@ SEAT_SHARE_PERCENT = 80
 REST_MINUTES = 30
 # how long after the previous sweep began the next one is due (skills/queue, "The hourly sweep")
 SWEEP_MINUTES = 60
+# How long the gateway's status may hold back new work, how long each wait on the socket of one
+# read of it may take and how much of its answer is read.
+NEW_WORK_HOURS = 2
+# how long after the newest `false` of the status the next one starts the hours again
+NEW_WORK_GAP_MINUTES = 30
+STATUS_SECONDS = 5
+STATUS_BYTES = 65536
 # how long after a shepherd or a senior ended a pass still starts the watch runs it asked for
 WATCH_MINUTES = 120
 # how many pull requests of one such run get a watch run
@@ -1107,6 +1145,43 @@ def classify(message, record):
     return 'failed'
 
 
+# ---- new work ----------------------------------------------------------------------------------
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Follow no redirect, so that a read of the status is one GET."""
+
+    def redirect_request(self, *_args):
+        return None
+
+
+def status_opener():
+    """What opens the gateway's status."""
+    return urllib.request.build_opener(NoRedirect).open
+
+
+def read_status(opener, address):
+    """`(start_new_work, None)` as the status at `address` has it, or `(None, cause)`. No cause
+    names the address."""
+    try:
+        with opener(urllib.request.Request(address), timeout=STATUS_SECONDS) as response:
+            if response.status != 200:
+                return None, f'http {response.status}'
+            body = response.read(STATUS_BYTES + 1)
+    except urllib.error.HTTPError as err:
+        return None, f'http {err.code}'
+    except Exception:
+        return None, 'no answer'
+    if len(body) > STATUS_BYTES:
+        return None, 'too long'
+    try:
+        start = json.loads(body)['start_new_work']
+    except (ValueError, KeyError, TypeError, RecursionError):
+        start = None
+    if not isinstance(start, bool):
+        return None, 'not a status'
+    return start, None
+
+
 # ---- the seating tests -------------------------------------------------------------------------
 
 class ReadTimeout(BaseException):
@@ -1198,8 +1273,11 @@ def session_states(junior):
 
 def well_formed(memory):
     """Whether the seats' three keys of `pass.json`, the capped seats', the sweep's, the watch
-    runs', the returns', the Sonnet seniors', the holds', `untriaged`, `opus_issues`, `idle` and
-    `review_asks` have their shapes."""
+    runs', the returns', the Sonnet seniors', the holds', `untriaged`, `opus_issues`, `idle`,
+    `review_asks`, `new_work_held_since` and `new_work_held_at` have their shapes."""
+    for key in ('new_work_held_since', 'new_work_held_at'):
+        if key in memory and not parse_time(memory[key]):
+            return False
     if 'holds' in memory:
         holds = memory['holds']
         if not (isinstance(holds, dict) and parse_time(holds.get('since'))
@@ -1751,11 +1829,14 @@ class Round:
     """One pass: its memory in `pass.json`, and the tally that its log line states."""
 
     def __init__(self, junior, module, checkout, dry, clock, gh_read, command, spawn_command,
-                 credit_state, load_scripts):
+                 credit_state, load_scripts, opener=None):
         self.junior, self.module, self.checkout, self.dry = junior, module, checkout, dry
         self.clock, self.gh_read, self.command = clock, gh_read, command
         self.credit_state, self.load_scripts = credit_state, load_scripts
         self.spawn_command = spawn_command
+        self.opener = opener
+        # whether the gateway's status holds back new work in this pass
+        self.new_work_waits = False
         self.policy = None
         # what a dry run said it would start from the reviews and the queue, and the seats among it
         self.foretold = 0
@@ -2072,11 +2153,46 @@ class Round:
             free, allowed, stopped = self.watches(free, limit, allowed)
             if stopped:
                 return self.finish()
+        # only when a new lane could still start, so that no other pass asks
+        self.new_work_waits = self.room(free, limit, allowed) and self.new_work_held()
         # a new lane goes before new seats, since one seat starts several lanes
-        free, allowed, stopped = self.opus_issues(free, limit, allowed)
-        if stopped:
-            return self.finish()
-        return self.finish(self.seats(free, limit, allowed))
+        if self.dry or not self.new_work_waits:
+            free, allowed, stopped = self.opus_issues(free, limit, allowed)
+            if stopped:
+                return self.finish()
+        word = self.seats(free, limit, allowed)
+        return self.finish(word or ('cheap-routes-busy' if self.new_work_waits else None))
+
+    def forget_new_work(self):
+        """Drop the times of the status's `false`."""
+        for key in ('new_work_held_since', 'new_work_held_at'):
+            self.memory.pop(key, None)
+
+    def new_work_held(self):
+        """Whether new work waits: the gateway's status says that only a dearer route is open
+        ("NEW WORK" above)."""
+        address = self.policy['new_work_status']
+        if address is None:
+            self.forget_new_work()
+            return False
+        start, cause = read_status(self.opener, address)
+        if cause is not None:
+            self.notes.append(f'new-work-status-unread ({cause})')
+            return False
+        if start:
+            self.forget_new_work()
+            return False
+        now = stamp(self.clock())
+        newest = self.memory.get('new_work_held_at')
+        if (newest is None or self.clock() - parse_time(newest)
+                >= datetime.timedelta(minutes=NEW_WORK_GAP_MINUTES)):
+            self.memory['new_work_held_since'] = now
+        since = self.memory.setdefault('new_work_held_since', now)
+        self.memory['new_work_held_at'] = now
+        if self.clock() - parse_time(since) < datetime.timedelta(hours=NEW_WORK_HOURS):
+            return True
+        self.notes.append('cheap-routes-busy-too-long')
+        return False
 
     def provider(self, policy):
         """Report a hold on the Flash host once, ask the provider again when the hold, or the last
@@ -3095,6 +3211,9 @@ class Round:
         # issues and landed holds. Each entry says whether the cap has cut short the check of its
         # repository.
         entries = [(name, False) for name in self.candidates(scripts, names, probed, leased)]
+        # a dry run checks them all, to say which starts it holds back
+        if self.new_work_waits and not self.dry:
+            entries = [entry for entry in entries if entry[0] in self.red]
         for second in (False, True):
             check = self.upkeep if second else self.work
             later = []
@@ -3143,6 +3262,9 @@ class Round:
                     continue
                 if most is not None and owners >= most:
                     self.leave_out(repository, 'seats-max')
+                    continue
+                if self.new_work_waits and repository not in self.red:
+                    print(f'would hold back {repository} ({reference})')
                     continue
                 if repository in self.red:
                     self.notes.append(f'main-red {reference}')
@@ -3633,12 +3755,12 @@ class Round:
 
 
 def run_pass(junior, module, checkout, dry=False, clock=utc_clock, gh_read=None, command=None,
-             credit_state=None, scripts=None, spawn_command=spawn_command):
+             credit_state=None, scripts=None, spawn_command=spawn_command, opener=None):
     """Carry out one pass over the checkout `checkout`; its exit code."""
     round_ = Round(junior, module, checkout, dry, clock, gh_read or junior.gh_read,
                    command or run_command, spawn_command,
                    credit_state or module.credit_state,
-                   scripts or (lambda: seat_scripts(junior)))
+                   scripts or (lambda: seat_scripts(junior)), opener or status_opener())
     errors = (junior.Failure, module.Error, OSError)
     lock = None
     try:
@@ -3792,7 +3914,7 @@ def selftest(junior, module):
 
     def policy_text(slots=4, limit=None, order='oldest-waiting-first', per_owner=1,
                     seat_first=None, seat_skip=None, seats_max=None, unfinished_limit=None,
-                    unfinished_exempt=None, claude_seniors=None):
+                    unfinished_exempt=None, claude_seniors=None, new_work_status=None):
         def lines(**values):
             return ''.join(f'{key} = {json.dumps(value)}\n' for key, value in values.items()
                            if value is not None)
@@ -3803,7 +3925,7 @@ def selftest(junior, module):
                         claude_seniors=claude_seniors)
                 + f'\n[remediate]\nprune_command = ""\n\n[queue]\norder = "{order}"\n')
         passes = lines(starts_per_day=limit, seat_first=seat_first, seat_skip=seat_skip,
-                       seats_max=seats_max)
+                       seats_max=seats_max, new_work_status=new_work_status)
         return text + f'\n[pass]\n{passes}' if passes else text
 
     def set_policy(**options):
@@ -4266,7 +4388,7 @@ def selftest(junior, module):
         script = os.path.join(detached, 'script', 'opencode_junior')
 
         def once(commands=None, gh=None, dry=False, at=now, checkout=detached, credit=None,
-                 scripts=None):
+                 scripts=None, opener=None):
             commands = Commands() if commands is None else commands
             gh = Allowance() if gh is None else gh
             scripts = scripts or gh.world.scripts
@@ -4278,7 +4400,7 @@ def selftest(junior, module):
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 code = run_pass(junior, module, checkout, dry=dry, clock=lambda: at, gh_read=gh,
                                 command=commands, spawn_command=commands.spawn,
-                                credit_state=credit or no_credit, scripts=scripts)
+                                credit_state=credit or no_credit, scripts=scripts, opener=opener)
             return Result(code, out.getvalue(), err.getvalue(), commands, gh)
 
         def argv(verb, session):
@@ -5411,6 +5533,27 @@ def selftest(junior, module):
                     got.append(policy_of(f'[pass]\nseats_max = {value}\n'))
                     want.append('seats_max must be an integer at least 0')
                 expect('policy seat keys', got, want)
+
+            def status_of(text):
+                """`new_work_status` of a policy that ends in `text`, or why it is refused."""
+                with open(os.environ['AGENT_WORKFLOW_ORCHESTRATOR'], 'w', encoding='utf-8') as f:
+                    f.write(text)
+                try:
+                    return module.load_policy(announce=False)['new_work_status']
+                except module.Error as err:
+                    return str(err).split(': ', 1)[1]
+
+            with scratch():
+                expect('policy new work status',
+                       [status_of('')]
+                       + [status_of(f'[pass]\nnew_work_status = "{address}"\n')
+                          for address in ('http://h/s', 'https://h.invalid:81/s')],
+                       [None, 'http://h/s', 'https://h.invalid:81/s'])
+                refusal = 'new_work_status must be an http:// or https:// address with a host'
+                expect('policy new work status refused',
+                       [status_of(f'[pass]\nnew_work_status = {value}\n') for value in (
+                           '7', '""', '"ftp://x/"', '"https://"', '"http://:80/"', '"http://["')],
+                       [refusal] * 6)
 
             def seated_in(result):
                 """The repositories that an owner was started for, among the other starts."""
@@ -12661,6 +12804,235 @@ Recommendation: A, because the class of the issue stands and only this cause hol
                 with running('t', agent='senior-engineer', model=junior.CLAUDE_OPUS):
                     got.append(round_fields(issue_board())[2])
             expect('claude_live', got, [0, 1])
+
+            # -- new work while only a dearer route is open (#696) --
+
+            address = 'http://secret-host.invalid:81/s'
+            waits, goes = {'start_new_work': False}, {'start_new_work': True}
+
+            class Answered:
+                """An answer of the status, as `urlopen` gives it."""
+
+                def __init__(self, code, body, sizes):
+                    self.status, self.body, self.sizes = code, body, sizes
+
+                def read(self, size):
+                    self.sizes.append(size)
+                    return self.body[:size]
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *_args):
+                    return False
+
+            class Status:
+                """The stand-in for the opener: `answer` is the object or the bytes of a 200, a
+                `(code, bytes)` of another answer, or what the call raises."""
+
+                def __init__(self, answer=waits):
+                    self.answer, self.calls, self.sizes = answer, [], []
+
+                def __call__(self, request, timeout):
+                    self.calls.append((request.full_url, request.get_method(),
+                                       request.header_items(), timeout))
+                    if isinstance(self.answer, BaseException):
+                        raise self.answer
+                    code, body = 200, self.answer
+                    if isinstance(body, tuple):
+                        code, body = body
+                    if isinstance(body, dict):
+                        body = json.dumps(body).encode()
+                    return Answered(code, body, self.sizes)
+
+            def http_error(code):
+                return urllib.error.HTTPError(address, code, f'no {address}', {}, None)
+
+            def due(red=False, **policy):
+                """A board with an Opus issue and, in `o/r`, a seat that are due."""
+                set_policy(slots=16, per_owner=3, claude_seniors=1, new_work_status=address,
+                           **policy)
+                world = security_world(1).add('o/r')
+                if red:
+                    world.add('o/q', ready=[], red={5: {}})
+                return issue_board(1, world=world)
+
+            def started_new(result):
+                """The Opus issues and the repositories that a senior or an owner started for."""
+                return ([call[-1] for call in issue_starts_in(result)], seated_in(result))
+
+            both = (['nifeos/s#1'], ['o/r'])
+            neither = ([], [])
+
+            def held_word(result):
+                return (result.parts[-1] == 'cheap-routes-busy',
+                        'cheap-routes-busy-too-long' in result.parts)
+
+            def since():
+                return memory().get('new_work_held_since')
+
+            def newest():
+                return memory().get('new_work_held_at')
+
+            with lanes(claude_seniors=1):
+                status = Status(goes)
+                r = issue_pass(due(), opener=status)
+                expect('new work goes at true',
+                       (started_new(r), status.calls, status.sizes, held_word(r), since()),
+                       (both, [(address, 'GET', [], 5)], [65537], (False, False), None))
+
+            with lanes(claude_seniors=1):
+                status = Status()
+                r = issue_pass(due(), opener=status)
+                expect('new work waits at false',
+                       (started_new(r), len(status.calls), held_word(r), since()),
+                       (neither, 1, (True, False), stamp(now)))
+
+            with lanes(claude_seniors=1):
+                state = ended()
+                gh = due()
+                gh.open(state)
+                state_with(reviews=[waiting_review(1)])
+                commands = returning()
+                r = issue_pass(gh, commands=commands, opener=Status())
+                expect('new work waits, work under way does not',
+                       (started_new(r), len(seniors(r)),
+                        [part for part in r.parts if part.startswith(('review ', 'return '))],
+                        held_word(r)),
+                       (neither, 1, ['review o/r#1', f'return {seat_session} {pr}'],
+                        (True, False)))
+
+            with lanes(claude_seniors=1):
+                r = issue_pass(due(red=True), opener=Status())
+                expect('new work waits, a red main does not',
+                       (started_new(r), 'main-red o/q#5' in r.parts, held_word(r)),
+                       (([], ['o/q']), True, (True, False)))
+
+            got = []
+            for minutes in (119, 120):
+                with lanes(claude_seniors=1):
+                    gh = due()
+                    for between in (0, 29, 58, 87, 116):
+                        issue_pass(gh, between, opener=Status())
+                    r = issue_pass(gh, minutes, opener=Status())
+                    got.append((started_new(r), held_word(r), since()))
+            expect('new work waits for two hours at most', got,
+                   [(neither, (True, False), stamp(now)), (both, (False, True), stamp(now))])
+
+            with lanes(claude_seniors=1):
+                gh = due()
+                issue_pass(gh, opener=Status())
+                issue_pass(gh, 10, opener=Status(goes))
+                removed = (since(), newest())
+                r = issue_pass(gh, 20, opener=Status())
+                expect('new work: true starts the hours again',
+                       (removed, since(), held_word(r)),
+                       ((None, None), stamp(later(20)), (True, False)))
+
+            with lanes(claude_seniors=1):
+                gh = due()
+                issue_pass(gh, opener=Status())
+                state_with(rows=16)
+                status = Status(goes)
+                issue_pass(gh, 60, opener=status)
+                state_with()
+                r = issue_pass(gh, 180, opener=Status())
+                expect('new work: an old false starts no hours',
+                       (status.calls, started_new(r), held_word(r), since()),
+                       ([], neither, (True, False), stamp(later(180))))
+
+            got = []
+            for minutes in (29, 30):
+                with lanes(claude_seniors=1):
+                    gh = due()
+                    issue_pass(gh, opener=Status())
+                    issue_pass(gh, minutes, opener=Status())
+                    got.append((since(), newest()))
+            expect('new work: a gap of 30 minutes starts the hours again', got,
+                   [(stamp(now), stamp(later(29))), (stamp(later(30)), stamp(later(30)))])
+
+            first_false = ago(minutes=30)
+            unread = (
+                (OSError(f'no route to {address}'), 'no answer'),
+                (TimeoutError(), 'no answer'),
+                (http_error(503), 'http 503'),
+                (http_error(302), 'http 302'),
+                ((204, b''), 'http 204'),
+                (b' ' * 65537, 'too long'),
+                (b'nope', 'not a status'),
+                (b'[' * 60000, 'not a status'),
+                (b'[]', 'not a status'),
+                (b'{}', 'not a status'),
+                (b'{"start_new_work": "false"}', 'not a status'),
+                (b'{"start_new_work": null}', 'not a status'),
+                (b'{"start_new_work": 0}', 'not a status'),
+            )
+            got, want = [], []
+            for answer, cause in unread:
+                with lanes(claude_seniors=1):
+                    remember(new_work_held_since=first_false, new_work_held_at=first_false)
+                    r = issue_pass(due(), opener=Status(answer))
+                    named = address in r.out + r.err + read('pass.log')
+                    got.append((started_new(r), f'new-work-status-unread ({cause})' in r.parts,
+                                held_word(r), since(), newest(), named,
+                                'secret-host' in r.out + r.err))
+                    want.append((both, True, (False, False), first_false, first_false, False,
+                                 False))
+            expect('new work: an unreadable status holds nothing', got, want)
+
+            with lanes(claude_seniors=1):
+                body = json.dumps(waits).encode()
+                r = issue_pass(due(), opener=Status(body + b' ' * (65536 - len(body))))
+                expect('new work: a status of 65536 bytes is read', held_word(r), (True, False))
+
+            with lanes(claude_seniors=1):
+                status = Status()
+                gh = due()
+                set_policy(slots=16, per_owner=3, claude_seniors=1)
+                r = issue_pass(gh, opener=status)
+                expect('new work: no address, no request',
+                       (started_new(r), status.calls), (both, []))
+
+            with lanes(claude_seniors=1):
+                remember(new_work_held_since=ago(hours=3), new_work_held_at=ago(minutes=1))
+                gh = due()
+                set_policy(slots=16, per_owner=3, claude_seniors=1)
+                issue_pass(gh, opener=Status())
+                expect('new work: no address forgets both times', (since(), newest()), (None, None))
+
+            with lanes(claude_seniors=1):
+                status = Status()
+                gh = due()
+                state_with(rows=15)
+                r = issue_pass(gh, opener=status)
+                expect('new work waits with one free slot',
+                       (started_new(r), len(status.calls), r.parts[-1]),
+                       (neither, 1, 'seat-slots'))
+
+            with lanes(claude_seniors=1):
+                status = Status()
+                gh = due()
+                state_with(rows=16)
+                r = issue_pass(gh, opener=status)
+                expect('new work: no free slot, no request',
+                       (r.parts[-1], status.calls), ('slots-full', []))
+
+            with lanes(claude_seniors=1):
+                remember()
+                before = read('pass.json')
+                status = Status()
+                r = issue_pass(due(), opener=status, dry=True)
+                expect('new work dry run',
+                       ([line for line in r.lines if line.startswith('would ')
+                         and 'sweep' not in line],
+                        [part for part in r.parts if part.startswith('would ')],
+                        held_word(r), len(status.calls), read('pass.json') == before,
+                        r.commands.calls),
+                       (['would hold back opus nifeos/s#1', 'would hold back o/r (o/r#1)'], [],
+                        (True, False), 1, True, []))
+
+            expect('new work: the status follows no redirect',
+                   NoRedirect().redirect_request(None, None, 302, '', {}, address), None)
 
             # -- the kept slots --
 

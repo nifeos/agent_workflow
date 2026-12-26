@@ -1320,6 +1320,16 @@ one goes back behind them. `script/orchestrator pass --dry-run` shows what they 
 count of `script/opencode_junior status --line` leaves the repositories of `seat_skip` out. The three
 names are provisional.
 
+`[pass]` may also hold `new_work_status`, the `http://` or `https://` address of the gateway's
+status; absent is no address. A pass in which a new lane could still start asks it once. While it
+answers `start_new_work` false, the pass starts no Claude Opus senior of a security issue and seats
+owners only for a red `main`, and its line ends with `cheap-routes-busy` unless the seats ended it
+with another word; work that is under way still starts, and a start that already waits in the queue
+goes on. After two hours of false in a row the pass starts new work again, and a status that cannot
+be read holds nothing. The key belongs in the file only once every checkout that this host runs from
+has this change, because an older one refuses an unknown key and then starts nothing. The name is
+provisional.
+
 A pass also reads one line of `directions.md` beside the policy file, `Issues first:
 <owner>/<repo>#<N> ...`, and seats those repositories, after `seat_first`, with those issues first. A
 file or line that it cannot use is ignored whole, and the line of the pass has
