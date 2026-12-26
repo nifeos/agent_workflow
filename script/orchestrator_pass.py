@@ -105,7 +105,10 @@ nobody asked for ("THE REVIEWS" there), and the line of the pass then counts `re
 
 THE HAND-OFFS. Run `script/opencode_junior junior-start` for each record while a slot is free and
 the limits allow one more. `junior-start` makes every check itself; `TABLE` below says what each of
-its refusals does to the pass. A refusal of the host or of a person (`STOPS`) ends the pass.
+its refusals does to the pass. A refusal of the host or of a person (`STOPS`) ends the pass. While
+no role of the launcher runs on a `vercel/` model ("THE CREDIT"), a refusal that begins
+`no start on ` is one of a session that began on Vercel: it stops only that hand-off, which waits
+and is asked again by each pass.
 
 THE QUEUED STARTS. Unless the hand-offs stopped for a reason in `STOPS` other than `behind-queue`,
 which means that a queued start has the earlier deadline, run `script/opencode_junior drain` once
@@ -445,6 +448,8 @@ each repository it drops, `skip <repository> <reason>`.
 
 BUGS. While one role is still on `vercel/`, a hold there stops the pass for every role, those on a
 gateway of the host included.
+A status that is wrongly `false` can hold new work again after a stretch of 30 minutes or more in
+which no pass asked.
 `launchable` counts issues with the label `security` too, which no seat starts. A record that
 is `hand-off-starting` is counted and never touched; a person looks at it. An
 edit that somebody else makes to the body of a pull request between the read and the write of a
@@ -1850,6 +1855,8 @@ class Round:
         self.slots = 0
         self.word = '-'
         self.why = ''
+        # `flash_host_of` of this pass: None while no role runs on a host of `flash_host`
+        self.flash = None
         self.started = []
         self.notes = []
         self.tally = {}
@@ -2106,10 +2113,10 @@ class Round:
         if len(self.memory['starts']) >= limit:
             return self.end(records, 'daily-limit', free)
         hold = self.junior.load_provider_hold()
+        self.flash = flash_host_of(self.junior.resolve_models()[0], policy['flash_host'])
         self.word, self.why = credit_word(
             self.junior, policy['reserve_usd'], self.clock(), self.credit_state,
-            hold.read(hold.path(self.module.default_state_path())),
-            flash_host_of(self.junior.resolve_models()[0], policy['flash_host']))
+            hold.read(hold.path(self.module.default_state_path())), self.flash)
         allowed = ALLOWED.get(self.word, 0)
         if allowed == 0 and not reviews:
             return self.end(records, f'credit-{self.word}', free)
@@ -2371,6 +2378,8 @@ class Round:
                 self.started.append(said)
                 continue
             self.skip(record, reason, detail)
+            if self.flash is None and detail.startswith('no start on '):
+                continue
             if reason in STOPS:
                 stop = (reason, detail)
         return free, allowed, stop
@@ -9586,6 +9595,18 @@ def selftest(junior, module):
                     parts = passed().parts
                     expect(label, ('credit refused' in parts,
                                    'refused by ses_h (month-used)' in parts), (True, True))
+
+            refused = ('no start on token-pass: the Token Pass credits are used up (since '
+                       '2026-12-01T12:00:00Z); script/opencode_junior probe asks it again')
+            with scratch() as home, routed(home, every):
+                put_hold()
+                hand_off(a, 20)
+                hand_off(b)
+                r = passed(Commands({('junior-start', a): refuse(refused)}))
+                expect('provider a continued Vercel session stops only its own hand-off',
+                       (r.commands.made(), r.skips(), f'junior {b} o/r#3' in r.lines),
+                       ([('junior-start', a), ('junior-start', b)], [f'skip {a} host-refused'],
+                        True))
 
             got = [flash_host_of(dict.fromkeys(every, 'gateway/test'), 'token-pass'),
                    flash_host_of({**dict.fromkeys(every, 'gateway/test'),

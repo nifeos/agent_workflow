@@ -527,7 +527,9 @@ with `--model` runs on the model it names.
   the shipped model in the agent ledger. The session's state has the right one.
 - While one role is still on Vercel, a hold there stops the pass for every role, those on the
   gateway included, until Vercel answers a probe or `flash_host` changes. Once every role has moved,
-  a hold on Vercel stops nothing. A `start` by hand of a role on the gateway is never held.
+  a hold on Vercel stops only what still runs there: the `continue` of a session that began on
+  Vercel, and a queued start with its own `--model vercel/…`, which stops the queue and ends each
+  pass until the hold ends. A `start` by hand of a role on the gateway is never held.
 
 ## The rule hook
 
