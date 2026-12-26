@@ -478,12 +478,14 @@ refuses a route file that names the orchestrator and then starts nothing.
 **What happens to sessions in either undo.**
 
 - One that is running goes on with the model it began with until it ends, and no edit of the files
-  moves it. It also keeps the route file it began with, and so does each run that it starts. So a
-  moved role that it launches as a subagent still runs on the gateway after the undo, whatever model
-  the session itself runs on, and no state shows it. The gateway is out of use only when every
-  opencode session that began with the files, and every run that such a session started, has ended,
-  the orchestrator's session that was started with the files included. A pass that is running when
-  the drop-in goes keeps the variables until it ends.
+  moves it. One that the launcher started also keeps the route file it began with, and so does each
+  run that it starts. So a moved role that it launches as a subagent still runs on the gateway after
+  the undo, whatever model the session itself runs on, and no state shows it. The orchestrator's
+  session names the host's files themselves, so each run that it starts reads them as they are at
+  that moment. Its own model stays until it is started again. The gateway is out of use only when
+  every opencode session that began with the files, and every run that such a session started, has
+  ended, the orchestrator's session that was started with the files included. A pass that is running
+  when the drop-in goes keeps the variables until it ends.
 - When the gateway is down, end the sessions that run on it. For a junior engineer:
   `script/opencode_junior stop <session> --parent <uuid>`, with the uuid of the agent that started
   it, which `script/agent_id show <session>` prints. `stop` refuses a repository owner or a
