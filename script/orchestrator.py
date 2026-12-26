@@ -10,8 +10,8 @@ variable is unset, the policy is `$XDG_CONFIG_HOME/agent_workflow/orchestrator.t
 section or key, or a value of the wrong type or range, is refused. The keys are `slots`,
 `per_owner`, `disk_floor_gb`, `reserve_usd`, `unfinished_limit`, `unfinished_exempt`,
 `claude_seniors`, `flash_host`, `prune_command`, `order`, `minutes_per_rank`, `starts_per_day`,
-`seat_first`, `seat_skip`, `seats_max` and `new_work_status`; `load_policy` adds `source`, the
-path it read or `built-in-defaults`.
+`seat_first`, `seat_skip`, `seats_max`, `new_work_status` and `session_tokens`; `load_policy` adds
+`source`, the path it read or `built-in-defaults`.
 
 `[host]` `unfinished_limit` and `unfinished_exempt` are read by the launcher's cap on unfinished
 pull requests (`script/unfinished_cap.py`). `unfinished_limit` is an integer at least 0 and is 24
@@ -73,9 +73,19 @@ script/orchestrator_pass.py). A launcher and a pass from a checkout older than t
 policy file that holds it (`unknown key`), so a person adds it only once every checkout that the
 host runs from has this code, and takes it out before one goes back behind it.
 
+`[budget]` `session_tokens` is the most tokens that one opencode session and every session below
+it may use before the launcher ends the run and refuses to continue it, over all its runs, with
+the sum of input, output, reasoning, cache read and cache write tokens. It is an integer at least 1
+and is 150000000 when absent, from `BUDGET_DEFAULTS`. On one host's store 8 of 3778 launched
+sessions from 2026-12-13 to 2026-12-26 passed it with the sessions below them counted (0.2 percent,
+and 1 counted alone). A launcher from a checkout older than the one that added `[budget]` refuses a
+whole policy file that holds it (`unknown section`), so a person adds it only once every checkout
+on the host that starts runs has this code, and takes it out before one goes back behind it.
+
 Name: provisional, `starts_per_day`, minted 2026-12-22 (UTC) by lane/388-orchestrator-pass;
 `seat_first`, `seat_skip` and `seats_max`, minted 2026-12-23 (UTC) by lane/388-pass-seat-policy;
-`new_work_status`, minted 2026-12-26 (UTC) by lane/696-hold-new-work.
+`new_work_status`, minted 2026-12-26 (UTC) by lane/696-hold-new-work; `[budget]` and
+`session_tokens`, minted 2026-12-26 (UTC) by lane/375-spend-limits.
 
 THE STATE. `default_state_path()` is `$XDG_STATE_HOME/agent_workflow/orchestrator.json`, else
 `~/.local/state/agent_workflow/orchestrator.json`. Every read-modify-write holds an exclusive
@@ -243,6 +253,9 @@ PASS_DEFAULTS = {'starts_per_day': 200, 'seat_first': [], 'seat_skip': [], 'seat
 # The launcher's bounds, apart from DEFAULTS for the same reason.
 CAP_DEFAULTS = {'unfinished_limit': 24, 'unfinished_exempt': [], 'claude_seniors': 0,
                 'flash_host': 'token-pass'}
+# The launcher's token ceiling, apart from DEFAULTS for the same reason.
+# Name: provisional, minted 2026-12-26 (UTC) by lane/375-spend-limits.
+BUDGET_DEFAULTS = {'session_tokens': 150000000}
 UNFINISHED_ENTRY = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(#[1-9][0-9]*)?')
 SECTIONS = {
     'host': ('slots', 'per_owner', 'disk_floor_gb', 'reserve_usd', 'unfinished_limit',
@@ -250,6 +263,7 @@ SECTIONS = {
     'remediate': ('prune_command',),
     'queue': ('order', 'minutes_per_rank'),
     'pass': ('starts_per_day', 'seat_first', 'seat_skip', 'seats_max', 'new_work_status'),
+    'budget': ('session_tokens',),
 }
 ORDER = 'oldest-waiting-first'
 DEADLINE_ORDER = 'earliest-deadline-first'
@@ -353,6 +367,9 @@ def _check_value(path, key, value):
     elif key == 'starts_per_day':
         if not _is_int(value) or value < 0:
             raise Error(f'{path}: starts_per_day must be an integer at least 0')
+    elif key == 'session_tokens':
+        if not _is_int(value) or value < 1:
+            raise Error(f'{path}: session_tokens must be an integer at least 1')
     elif key in ('seat_first', 'seat_skip'):
         if not isinstance(value, list) or not all(
                 isinstance(entry, str) and '#' not in entry and UNFINISHED_ENTRY.fullmatch(entry)
@@ -397,15 +414,15 @@ def _overlay(path, document, values):
 
 def load_policy(env=None, announce=True):
     """The flat policy: every key and `source`. A missing default file falls back to
-    DEFAULTS, PASS_DEFAULTS and CAP_DEFAULTS and says so on stderr; an explicit file that is missing
-    or bad is an Error."""
+    DEFAULTS, PASS_DEFAULTS, CAP_DEFAULTS and BUDGET_DEFAULTS and says so on stderr; an explicit
+    file that is missing or bad is an Error."""
     env = os.environ if env is None else env
     explicit = env.get(POLICY_ENV)
     path = policy_path(env)
     if not os.path.exists(path):
         if explicit:
             raise Error(f'{path}: no such policy file')
-        values = {**DEFAULTS, **PASS_DEFAULTS, **CAP_DEFAULTS}
+        values = {**DEFAULTS, **PASS_DEFAULTS, **CAP_DEFAULTS, **BUDGET_DEFAULTS}
         values['source'] = 'built-in-defaults'
         if announce:
             print(_defaults_line(DEFAULTS), file=sys.stderr)
@@ -417,7 +434,7 @@ def load_policy(env=None, announce=True):
         raise Error(f'{path}: cannot read: {err.strerror}')
     except (tomllib.TOMLDecodeError, ValueError) as err:
         raise Error(f'{path}: cannot parse: {err}')
-    values = {**DEFAULTS, **PASS_DEFAULTS, **CAP_DEFAULTS}
+    values = {**DEFAULTS, **PASS_DEFAULTS, **CAP_DEFAULTS, **BUDGET_DEFAULTS}
     _overlay(path, document, values)
     values['source'] = path
     return values
