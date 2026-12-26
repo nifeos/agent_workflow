@@ -10,8 +10,8 @@ variable is unset, the policy is `$XDG_CONFIG_HOME/agent_workflow/orchestrator.t
 section or key, or a value of the wrong type or range, is refused. The keys are `slots`,
 `per_owner`, `disk_floor_gb`, `reserve_usd`, `unfinished_limit`, `unfinished_exempt`,
 `claude_seniors`, `flash_host`, `prune_command`, `order`, `minutes_per_rank`, `starts_per_day`,
-`seat_first`, `seat_skip` and `seats_max`; `load_policy` adds `source`, the path it read or
-`built-in-defaults`.
+`seat_first`, `seat_skip`, `seats_max` and `new_work_status`; `load_policy` adds `source`, the
+path it read or `built-in-defaults`.
 
 `[host]` `unfinished_limit` and `unfinished_exempt` are read by the launcher's cap on unfinished
 pull requests (`script/unfinished_cap.py`). `unfinished_limit` is an integer at least 0 and is 24
@@ -65,8 +65,17 @@ a checkout older than the one that added these keys refuse a policy file that ho
 key`), so a person adds them only once every checkout on the host that starts runs has this code,
 and takes them out again before one goes back behind it.
 
+`[pass]` `new_work_status` is read by `script/orchestrator pass` alone. It is the address of the
+gateway's status, a string that starts with `http://` or `https://` and has a host, and is no
+address when absent, from `PASS_DEFAULTS`: a pass then asks nothing. With one, a pass can hold back
+new work while the gateway says that only a dearer route is open ("NEW WORK" in
+script/orchestrator_pass.py). A launcher and a pass from a checkout older than the key refuse a
+policy file that holds it (`unknown key`), so a person adds it only once every checkout that the
+host runs from has this code, and takes it out before one goes back behind it.
+
 Name: provisional, `starts_per_day`, minted 2026-12-22 (UTC) by lane/388-orchestrator-pass;
-`seat_first`, `seat_skip` and `seats_max`, minted 2026-12-23 (UTC) by lane/388-pass-seat-policy.
+`seat_first`, `seat_skip` and `seats_max`, minted 2026-12-23 (UTC) by lane/388-pass-seat-policy;
+`new_work_status`, minted 2026-12-26 (UTC) by lane/696-hold-new-work.
 
 THE STATE. `default_state_path()` is `$XDG_STATE_HOME/agent_workflow/orchestrator.json`, else
 `~/.local/state/agent_workflow/orchestrator.json`. Every read-modify-write holds an exclusive
@@ -210,6 +219,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 import urllib.request
 
 import tomllib
@@ -228,7 +238,8 @@ DEFAULTS = {
 }
 # The keys only `script/orchestrator pass` reads, apart from DEFAULTS, which the launcher's
 # self-test compares.
-PASS_DEFAULTS = {'starts_per_day': 200, 'seat_first': [], 'seat_skip': [], 'seats_max': None}
+PASS_DEFAULTS = {'starts_per_day': 200, 'seat_first': [], 'seat_skip': [], 'seats_max': None,
+                 'new_work_status': None}
 # The launcher's bounds, apart from DEFAULTS for the same reason.
 CAP_DEFAULTS = {'unfinished_limit': 24, 'unfinished_exempt': [], 'claude_seniors': 0,
                 'flash_host': 'token-pass'}
@@ -238,7 +249,7 @@ SECTIONS = {
              'unfinished_exempt', 'claude_seniors', 'flash_host'),
     'remediate': ('prune_command',),
     'queue': ('order', 'minutes_per_rank'),
-    'pass': ('starts_per_day', 'seat_first', 'seat_skip', 'seats_max'),
+    'pass': ('starts_per_day', 'seat_first', 'seat_skip', 'seats_max', 'new_work_status'),
 }
 ORDER = 'oldest-waiting-first'
 DEADLINE_ORDER = 'earliest-deadline-first'
@@ -302,6 +313,16 @@ def _is_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+def _is_address(value):
+    """Whether `value` is a string that starts with `http://` or `https://` and has a host."""
+    if not isinstance(value, str) or not value.startswith(('http://', 'https://')):
+        return False
+    try:
+        return bool(urllib.parse.urlsplit(value).hostname)
+    except ValueError:
+        return False
+
+
 def _defaults_line(values):
     return ('orchestrator: using built-in defaults (slots={slots} per_owner={per_owner} '
             'disk_floor_gb={disk_floor_gb} reserve_usd={reserve_usd} prune_command={prune} '
@@ -340,6 +361,10 @@ def _check_value(path, key, value):
     elif key == 'seats_max':
         if not _is_int(value) or value < 0:
             raise Error(f'{path}: seats_max must be an integer at least 0')
+    elif key == 'new_work_status':
+        if not _is_address(value):
+            raise Error(f'{path}: new_work_status must be an http:// or https:// address with a '
+                        'host')
     elif key == 'claude_seniors':
         if not _is_int(value) or value < 0:
             raise Error(f'{path}: claude_seniors must be an integer at least 0')

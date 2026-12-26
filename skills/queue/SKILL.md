@@ -1189,6 +1189,8 @@ section of the host's policy, and at the cap on unfinished pull requests it seat
 ready or an untriaged issue only when the launcher would start its lane
 (`script/orchestrator_pass.py`, "THE SEATS"). The orchestrator's session keeps to the same values
 when it seats.
+While the gateway's status that `[pass] new_work_status` names says to start no new work, a pass
+seats only for a red `main` and starts no first senior of a security issue ("NEW WORK" there).
 
 The executive says which work goes first in the directions file, `directions.md` beside the host's
 policy file (`agents/executive.md`, "Dials"). The orchestrator's session looks at it at the start of
