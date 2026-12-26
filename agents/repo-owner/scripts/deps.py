@@ -74,6 +74,13 @@ lanes declare their part that way. A list names only its first issue (`Part of #
 not #7). A numbered part (`part 2 of #7`) and a URL (`Part of https://github.com/o/r/issues/7`) name
 none.
 
+`read_refusals` gives the same lines as `(line, merged_at)` pairs, `merged_at` being the `mergedAt`
+of a merged lane pull request and None otherwise; `merged_parts` lists those pull requests when they
+are all that refuses the issue and each is in a repository of a trusted organization, else nothing.
+The umbrella rule: the issue that carries what is left is recorded as a blocker of the old one, so
+an open blocker, not prose, drops the old issue. Name: `read_refusals` and `merged_parts` are
+provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#724.
+
 Every command but `refusals` reads at most 1000 open issues and 1000 open pull requests of the
 repository.
 
@@ -126,7 +133,8 @@ query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$n
     closedByPullRequestsReferences(first:20,includeClosedPrs:true){nodes{state}}
     timelineItems(last:100,itemTypes:[CROSS_REFERENCED_EVENT]){nodes{
       ... on CrossReferencedEvent{source{
-        ... on PullRequest{number state body headRefName repository{nameWithOwner}}}}}}}}}
+        ... on PullRequest{number state body headRefName mergedAt
+          repository{nameWithOwner}}}}}}}}}
 '''
 
 Failure = config.Failure
@@ -586,8 +594,9 @@ def refused_by(pull, repo, number):
     return None
 
 
-def refusals(repo, number, run=None):
-    """What refuses issue `number` of `repo` a new lane, one string each."""
+def read_refusals(repo, number, run=None):
+    """What refuses issue `number` of `repo` a new lane, as `(line, merged_at)` pairs; `merged_at`
+    is the `mergedAt` of a merged lane pull request, else None."""
     owner, _, name = repo.partition('/')
     out = (run or gh)('api', 'graphql', '-f', f'owner={owner}', '-f', f'name={name}',
                       '-F', f'number={number}', '-f', f'query={REFUSALS_QUERY}')
@@ -601,16 +610,38 @@ def refusals(repo, number, run=None):
     if not all(isinstance(nodes, list) for nodes in lists):
         raise Failure(malformed)
     blockers, closers, events = lists
-    found = ['blockedBy' for node in blockers if node['state'] == 'OPEN']
-    found += ['closedBy' for node in closers if node['state'] in ('OPEN', 'MERGED')]
+    if not all(isinstance(node, dict) and isinstance(node.get('state'), str)
+               for node in (*blockers, *closers)):
+        raise Failure(malformed)
+    found = [('blockedBy', None) for node in blockers if node['state'] == 'OPEN']
+    found += [('closedBy', None) for node in closers if node['state'] in ('OPEN', 'MERGED')]
     lanes = []
     for event in events:
         pull = (event or {}).get('source')
         if pull:
             line = refused_by(pull, repo, number)
-            if line and line not in lanes:
-                lanes.append(line)
+            if line and line not in [seen for seen, _ in lanes]:
+                merged_at = pull.get('mergedAt')
+                if pull.get('state') != 'MERGED' or not isinstance(merged_at, str):
+                    merged_at = None
+                lanes.append((line, merged_at))
     return found + lanes
+
+
+def refusals(repo, number, run=None):
+    """What refuses issue `number` of `repo` a new lane, one string each."""
+    return [line for line, _ in read_refusals(repo, number, run)]
+
+
+def merged_parts(found, organizations):
+    """The merged lane pull requests of `read_refusals`' pairs, as `<owner>/<repo>#<M>`, when
+    nothing else refuses the issue and each owner is in `organizations`; else []."""
+    trusted = {name.lower() for name in organizations}
+    refs = [line.split()[0] for line, _ in found]
+    for ref, (_, merged_at) in zip(refs, found):
+        if merged_at is None or ref.split('/')[0].lower() not in trusted:
+            return []
+    return refs
 
 
 def main(argv):
@@ -1561,6 +1592,43 @@ def selftest_body():
     cases.append(('refusals: a failed read',
                   [run_refusals(None), run_refusals(missing),
                    run_refusals(answer(), failing=True)], [(1, [])] * 3))
+    for field in ('blockedBy', 'closedByPullRequestsReferences'):
+        got = []
+        for node in (None, 'OPEN', {}, {'state': None}):
+            broken = answer()
+            broken[field]['nodes'] = [node]
+            got.append(run_refusals(broken))
+        cases.append((f'refusals: a malformed node of {field}', got, [(1, [])] * 4))
+    when = '2026-12-20T00:00:00Z'
+
+    def merged(number=38, repo='o/r', stamp=when):
+        event = cross('Part of o/r#37', branch='lane/40-y', state='MERGED', repo=repo,
+                      number=number)
+        if stamp is not None:
+            event['source']['mergedAt'] = stamp
+        return event
+
+    def read(*events, **lists):
+        reply = json.dumps({'data': {'repository': {'issue': answer(events, **lists)}}})
+        return read_refusals('o/r', 37, run=lambda *args: reply)
+
+    def parts(*events, **lists):
+        return merged_parts(read(*events, **lists), ('O', 'nifeos'))
+
+    cases.append(('read_refusals gives the time',
+                  read(merged(), cross('Part of #37', number=39), blockers=('OPEN',)),
+                  [('blockedBy', None), ('o/r#38 MERGED', when), ('o/r#39 OPEN', None)]))
+    cases.append(('merged_parts: nothing', parts(), []))
+    cases.append(('merged_parts: one merged', parts(merged()), ['o/r#38']))
+    cases.append(('merged_parts: two merged', parts(merged(), merged(39)), ['o/r#38', 'o/r#39']))
+    cases.append(('merged_parts: beside an open part',
+                  parts(merged(), cross('Part of #37', number=39)), []))
+    cases.append(('merged_parts: beside blockedBy', parts(merged(), blockers=('OPEN',)), []))
+    cases.append(('merged_parts: beside closedBy', parts(merged(), closers=('MERGED',)), []))
+    cases.append(('merged_parts: stranger/x', parts(merged(repo='stranger/x')), []))
+    cases.append(('merged_parts: stranger/x beside a trusted one',
+                  parts(merged(), merged(5, repo='stranger/x')), []))
+    cases.append(('merged_parts: no mergedAt', parts(merged(stamp=None)), []))
     cases.append(('refusals: bad usage',
                   [run_refusals(answer(), argv=argv)[0] for argv in (
                       ('refusals', 'o/r'), ('refusals', 'o/r#37', '--json'),

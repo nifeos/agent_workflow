@@ -1151,6 +1151,9 @@ def reviewer_refused(scenario, tmp, out, env):
     scenario.expect('step 3: the first line of review-wait-2',
                     first_line(read_text(os.path.join(folder, 'review-wait-2'))),
                     f'event {pull} review-queued 1 (slots full 2/2)')
+    scenario.expect('step 3: the reviewer runs on Claude Opus',
+                    first_line(read_text(os.path.join(folder, 'review-wait-error-2'))),
+                    'review_wait: claude-code/claude-opus-5.6: the brief is not one plan line')
     comments = numbered(3).get('comments') or [{}]
     scenario.expect('step 3: the last comment on the pull request',
                     comments[-1].get('body', '').strip(), f'WAITING final-review on {pull}')

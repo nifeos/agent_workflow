@@ -28,7 +28,7 @@ THE RULE. A pull request is due when every line below holds.
 8. No wait and no hold that still stands: the line that `stale.waiting_state` gives for the events
    newer than the last senior's start, with no body, and each line of the body that is a hold by
    `BLOCKER` (unless it names `none` or `nothing`), name items and nothing else, at most
-   `WAIT_ITEMS` together, and each item has merged or closed as completed ("WHAT ENDS A WAIT"); and
+   `WAIT_ITEMS` together, and each item has ended, as "WHAT ENDS A WAIT" says; and
    no other line of the body is a hold by `HOLD_LINE` of `script/stale_lanes`.
 9. The last senior ended `RETURN_MINUTES` ago or longer (`end_ages`), and the body's last edit and
    the newest comment or review are `RETURN_MINUTES` old, so that somebody who is taking the lane
@@ -40,15 +40,10 @@ THE RULE. A pull request is due when every line below holds.
     the asks, names it in any case of letters ("THE REVIEWS"). This is silent, and it is asked
     before line 10.
 
-WHAT ENDS A WAIT. `named_items` reads the text of a `WAITING` line, and of a body line after the
-colon of `BLOCKER`. An item is a link to a pull request or an issue of GitHub, `<owner>/<repo>#<N>`
-or `#<N>`. A run ID beside an item is left out. The text holds the lane whatever GitHub says when it
-has a word outside `WAIT_WORDS`, no item, more than `WAIT_ITEMS`, the lane itself or an item of
-another organization. `wait_end` asks GitHub for each item, once in a pass and one REST request
-each, and only for a lane that is otherwise due and has room for a start. A pull request is over
-when it merged, and an issue when it closed as completed. A pull request closed without a merge and
-an issue closed as not planned keep the hold, since what follows is a judgment. A read that fails
-leaves that lane, and no other, to a later pass: the pass counts `idle-wait-unread <pull request>`.
+WHAT ENDS A WAIT. `script/sonnet_fallback.py`, "WHAT ENDS A WAIT", says what a wait names and when
+it has ended. This step asks GitHub for each item, once in a pass and one REST request each, and
+only for a lane that is otherwise due and has room for a start. A read that fails leaves that lane,
+and no other, to a later pass: the pass counts `idle-wait-unread <pull request>`.
 
 The step reads nothing with no room for a start, after a `github-failed` of the same pass, or with
 no senior that ended here within `RETURN_HOURS`. A `subagent` call leaves no session state, so a
@@ -77,7 +72,8 @@ THE REVIEWS. A review is asked for when every line below holds.
 1. The node is an open draft, not from a fork, by an author that `stale.wait_author_trusted`
    accepts.
 2. It has none of the labels `needs-architect`, `needs-bench`, `held-by-lane` and
-   `held-for-red-trunk`. `security` does not hold it: the reviewer is Claude Opus on every lane.
+   `held-for-red-trunk`. `security` does not hold it: `review_wait` gives such a lane a reviewer
+   on Claude Opus.
 3. The owner line is `none`.
 4. `stale.waiting_state(stale.timed_events(node), '')` gives a line that is not answered. The line
    is `plan-review on <target>` or `final-review on <target>`, and the first word of the target,
@@ -127,28 +123,25 @@ last is read, and of a wait that wraps only its first line. A review that a seni
 line only in the body is left to the sweep. So is one on a host where no senior is known to have
 ended within `RETURN_HOURS`, and one whose worktree is on another host. A pass that has no credit or
 no room for a start asks for none. Two hosts with a worktree of the branch can each queue the
-review. A wait for a ruling, a tag, a soak or a date is not read. An Opus lane
-(`script/orchestrator_sonnets.py`) still waits on a line whose items have merged. When no senior
-ended here within `RETURN_HOURS` the step reads no board, so a wait that ends then is left to the
-sweep.
+review. A wait for a ruling, a tag, a soak or a date is not read. When no senior ended here within
+`RETURN_HOURS` the step reads no board, so a wait that ends then is left to the sweep.
 
 Name: provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#544: this module,
-`IDLE_RETURNS`, `BLOCKER`, `names`, `last_senior`, `idle_lane`, `brief`, `idle`,
+`IDLE_RETURNS`, `names`, `last_senior`, `idle_lane`, `brief`, `idle`,
 `pass-briefs/idle--<owner>--<repo>--<N>.md`, the key `idle` of `pass.json`, the brief's word
 `idle-lane` and the words `idle`, `idle-held`, `idle-failed`, `idle-queued` and `idle-timeout`.
 `REVIEW_HOLDS`, `REVIEW_WAIT`, `review_due`, `review_from`, `ask_review`, the key `review_asks` and
 the words `review-asked`, `review-ask-held`, `review-ask-parked` and `review-ask-failed`:
 provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#544. `SUBAGENT_MINUTES`,
 `fresh_subagent`, the word `idle-skipped` and its reasons `no-room`, `no-ended-senior`, `subagent`
-and `none-due`: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544. `WAIT_ITEMS`,
-`WAIT_WORDS`, `named_items`, `body_items`, `wait_end` and the word `idle-wait-unread`: provisional,
-minted 2026-12-26 (UTC) in nifeos/agent_workflow#544. `ended_subagents`: provisional, minted
-2026-12-26 (UTC) in nifeos/agent_workflow#544. `newest_run`, `last_touch` and the reasons that
-`idle_lane` returns: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544.
+and `none-due`: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544. The word
+`idle-wait-unread`: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544.
+`ended_subagents`: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544. `newest_run`,
+`last_touch` and the reasons that `idle_lane` returns: provisional, minted 2026-12-26 (UTC) in
+nifeos/agent_workflow#544.
 """
 
 import datetime
-import json
 import os
 import re
 import sys
@@ -158,14 +151,6 @@ IDLE_RETURNS = 2
 # how young a `subagent` senior with no session state holds the idle lanes; of 95 seniors that
 # shepherds started and that wrote an owner line, the slowest took 7.7 minutes
 SUBAGENT_MINUTES = 10
-# a body line that names a blocker, and what it names
-BLOCKER = re.compile(r'[\s>*_-]*blocked[- ](?:on|by)[\s*_]*:(.*)', re.IGNORECASE)
-# the most items that one lane may wait for
-WAIT_ITEMS = 10
-# the words that a wait may hold beside its items and still name nothing else
-WAIT_WORDS = frozenset(
-    'on the a its merge merges merged merging to into main of and until land lands landing landed '
-    'close closes closed closing pull request pr issue'.split())
 HELD_LABELS = ('needs-architect', 'needs-bench', 'held-by-lane', 'held-for-red-trunk', 'security')
 # the labels that hold the review a lane waits for
 REVIEW_HOLDS = ('needs-architect', 'needs-bench', 'held-by-lane', 'held-for-red-trunk')
@@ -249,64 +234,6 @@ def ended_subagents(junior, passing, records, states):
     return found
 
 
-def named_items(text, repository, key, stale):
-    """The items that `text` waits for, as a sorted tuple of `<owner>/<repo>#<N>` in lower case, or
-    None when `text` holds the lane whatever GitHub says. A bare `#<N>` is of `repository`, and
-    `key` is the lane itself ("WHAT ENDS A WAIT")."""
-    found = set()
-
-    def take(match):
-        found.add(f'{match[1] or repository}#{match[2]}'.lower())
-        return ' '
-
-    for form in (r'https://github\.com/([\w.-]+/[\w.-]+)/(?:pull|issues)/([0-9]+)',
-                 r'([\w.-]+/[\w.-]+)#([0-9]+)', r'()#([0-9]+)'):
-        text = re.sub(form, take, text)
-    text = re.sub(r'(?:[\w.-]+/[\w.-]+:)?\b[0-9]{6,}\b', ' ', text)
-    if (not found or len(found) > WAIT_ITEMS or key in found
-            or any(item.split('/')[0] not in stale.ORGS for item in found)
-            or any(word and word.lower() not in WAIT_WORDS for word in re.split(r'\W+', text))):
-        return None
-    return tuple(sorted(found))
-
-
-def body_items(body, repository, key, stale):
-    """The items of every `BLOCKER` line of `body` together, `()` when there is none, or None when
-    a line of `body` holds the lane whatever GitHub says (line 8)."""
-    items = set()
-    for line in body.split('\n'):
-        found = BLOCKER.match(line)
-        if found is not None:
-            if found[1].strip(' \t\r*_`.').lower() not in ('none', 'nothing'):
-                named = named_items(found[1], repository, key, stale)
-                if named is None:
-                    return None
-                items.update(named)
-        elif stale.HOLD_LINE.match(line):
-            return None
-    return tuple(sorted(items))
-
-
-def wait_end(round_, items, answers):
-    """The newest time at which one of `items` merged or closed, or None when one still holds.
-    `answers` holds, for each item that was read in this pass, that time or None."""
-    newest = None
-    for item in items:
-        if item not in answers:
-            repository, number = item.split('#')
-            answer = json.loads(round_.gh_read('api', f'repos/{repository}/issues/{number}'))
-            if 'pull_request' in answer:
-                at = answer['pull_request']['merged_at']
-            else:
-                at = answer['closed_at'] if answer['state_reason'] == 'completed' else None
-            answers[item] = (datetime.datetime.fromisoformat(at.replace('Z', '+00:00'))
-                             if answer['state'] == 'closed' and at is not None else None)
-        if answers[item] is None:
-            return None
-        newest = answers[item] if newest is None else max(newest, answers[item])
-    return newest
-
-
 def last_touch(node):
     """The newest of the body's last edit, else the creation, and the comments and reviews of
     `node`, as the string that GitHub gives."""
@@ -375,7 +302,7 @@ def idle_lane(node, passing, sonnets, step, age_of, state):
     ended = passing.parse_time(last['ended'])
     if age_of(ended) < wait:
         return None
-    held = body_items(body, repository, key, stale)
+    held = fallback.body_items(body, repository, key, stale)
     if held is None:
         return 'a line of its body holds it'
     if not stale.wait_author_trusted(node['author']):
@@ -391,7 +318,7 @@ def idle_lane(node, passing, sonnets, step, age_of, state):
     started = str(last.get('started') or '')
     newer = [event for event in stale.timed_events(node) if (event[0] or '') > started]
     line, answered = stale.waiting_state(newer, '')
-    waited = () if line is None else named_items(line, repository, key, stale)
+    waited = () if line is None else fallback.named_items(line, repository, key, stale)
     if waited is None:
         if answered:
             return 'its review landed and no senior followed'
@@ -399,7 +326,7 @@ def idle_lane(node, passing, sonnets, step, age_of, state):
             return 'it waits for a review'
         return 'its `WAITING` line names more than items that can end'
     items = tuple(sorted({*held, *waited}))
-    if len(items) > WAIT_ITEMS:
+    if len(items) > fallback.WAIT_ITEMS:
         return 'it waits for too many items'
     # with items, the upper bound of line 9 waits for the time at which they ended
     if not items and age_of(ended) > datetime.timedelta(hours=passing.RETURN_HOURS):
@@ -650,8 +577,6 @@ def idle(round_, passing, sonnets, report, free, limit, allowed):
     day_ago = round_.clock() - datetime.timedelta(hours=24)
     # whether the pass's line already shows what came of the idle lanes: a start or a note
     said = False
-    # what `wait_end` has read in this pass
-    answers = {}
     for node, last, worktree, items in due:
         pull_request = sonnets.pull_request_of(node)
         key = pull_request.lower()
@@ -662,7 +587,7 @@ def idle(round_, passing, sonnets, report, free, limit, allowed):
             if not round_.room(free, limit, allowed):
                 continue
             try:
-                over = round_.read(wait_end, round_, items, answers)
+                over = fallback.wait_end(items, round_.item_end, stale.wait_author_trusted)
             except passing.ReadFailed:
                 round_.count('idle-wait-unread', pull_request)
                 continue

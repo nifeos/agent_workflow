@@ -29,13 +29,18 @@ The configured transition ready label (default `agent-ready`) is accepted during
 and is removed when `label` runs. The claim itself belongs to the repository claim command from the
 configuration (`claim.command`); this script reads and labels, and does not claim.
 
-`ready` does not check whether an open pull request already closes the issue, because that costs one
-call per issue. The configured claim command refuses such an issue, so a stale ready line is a
-report to check.
+`ready` reads test 4 (`deps.py refusals`) for each accepted issue, one call each, and marks only the
+issue that merged lane pull requests alone refuse (`deps.merged_parts`); the owner's definition says
+what to do with it. An open pull request that closes or holds an issue does not take it off the
+list: the configured claim command refuses such an issue, so a stale ready line is a report to
+check. A cleanup issue (`CLEANUP_TITLE`) is neither read nor marked, since its parts merge while it
+stays open. A read that fails leaves the line unmarked and prints `triage: #<N>: test 4 not read` on
+standard error; the exit code stays 0.
 
 `ready` prints the accepted issues highest Priority first (urgent, high, medium, low, then none,
 and by number within one), each as `#<number> <title> [<level>]` or `#<number> <title> [no
-priority]`, then each untrusted one by number, with neither level nor title.
+priority]`, then each untrusted one by number, with neither level nor title. A marked line goes on
+` merged part: <refs, one space between>`, each ref `<owner>/<repo>#<M>`.
 
 `list` and `ready` print an issue's title only when its author is trusted or `trust.py` accepts it.
 An issue that is not accepted is printed as `#<number> untrusted intake`, with no title, body or
@@ -223,7 +228,8 @@ set_type are provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#586, 
 command migrate with `--write <count>`, minted 2026-12-24 (UTC) in nifeos/agent_workflow#594. The
 command raise with `--priority <word>`, and raise_to, are provisional, minted 2026-12-24 (UTC) in
 nifeos/agent_workflow#602. own_words is provisional, minted 2026-12-25 (UTC) by
-lane/242-edited-readers.
+lane/242-edited-readers. CLEANUP_TITLE and the mark `merged part:` are provisional, minted
+2026-12-26 (UTC) in nifeos/agent_workflow#724.
 """
 
 import argparse
@@ -263,6 +269,7 @@ AGENT_ID_LINE = re.compile(
     re.MULTILINE)
 ROLE_APPS = frozenset({'nife-smelter[bot]', 'partsfoundry-smelter[bot]'})
 NO_RESPONSE = '_No response_'
+CLEANUP_TITLE = 'Cleanup: small findings'
 PRIORITIES = ('low', 'medium', 'high')
 # The levels in force, lowest first. The body's line cannot say `urgent`; the field can, and a
 # Severity of `high` gives it.
@@ -1186,6 +1193,7 @@ def main(argv):
                 print(f"#{issue['number']} {issue['title']}{holds}")
             return 0
         if args.command == 'ready':
+            import deps  # here, since deps imports this module
             trusted = trust.load_trust(settings, run=gh)
             accepted, refused = [], []
             for issue in ready(issues(args.repo), labels):
@@ -1193,7 +1201,16 @@ def main(argv):
                 kept.append(issue)
             for issue in sorted(accepted, key=by_priority):
                 level = priority_for(issue) or 'no priority'
-                print(f"#{issue['number']} {issue['title']} [{level}]")
+                mark = ''
+                if issue['title'] != CLEANUP_TITLE:
+                    try:
+                        found = deps.read_refusals(args.repo, issue['number'], run=gh)
+                        parts = deps.merged_parts(found, settings['trust']['organizations'])
+                        if parts:
+                            mark = f" merged part: {' '.join(parts)}"
+                    except Failure:
+                        print(f"triage: #{issue['number']}: test 4 not read", file=sys.stderr)
+                print(f"#{issue['number']} {issue['title']} [{level}]{mark}")
             for issue in sorted(refused, key=lambda item: item['number']):
                 print(f"#{issue['number']} untrusted intake")
             return 0
@@ -2028,6 +2045,58 @@ def selftest():
                 ['#5 issue 5 [urgent]', '#4 issue 4 [high]', '#6 issue 6 [high]',
                  '#3 issue 3 [medium]', '#2 issue 2 [low]', '#1 issue 1 [no priority]',
                  '#8 untrusted intake', '#9 untrusted intake']))
+
+            import deps
+
+            def part(number, state='MERGED', repo='nifeos/x'):
+                return {'source': {
+                    'number': 38, 'state': state, 'headRefName': 'lane/40-y',
+                    'body': f'**Lane:** `lane/40-y`\n\nPart of o/r#{number}',
+                    'mergedAt': '2026-12-20T00:00:00Z' if state == 'MERGED' else None,
+                    'repository': {'nameWithOwner': repo}}}
+
+            def part_run(events, fixture, blocked=()):
+                listing, _ = fake_inbox(fixture)
+                read = []
+
+                def fake(*args, input_text=None):
+                    if 'query=' + deps.REFUSALS_QUERY not in args:
+                        return listing(*args, input_text=input_text)
+                    number = int(next(a for a in args if a.startswith('number='))[7:])
+                    read.append(number)
+                    if number not in events:
+                        raise Failure('gh exited 1')
+                    return json.dumps({'data': {'repository': {'issue': {
+                        'blockedBy': {'nodes': [{'state': 'OPEN'}] if number in blocked else []},
+                        'closedByPullRequestsReferences': {'nodes': []},
+                        'timelineItems': {'nodes': [events[number]]}}}}})
+
+                rc, out, err = run_main(['ready', 'o/r'], fake)
+                return (rc, out.splitlines(), err.splitlines()), sorted(read)
+
+            got, _ = part_run({1: part(1)}, [ready_issue(1)])
+            cases.append(('ready marks a merged part', got,
+                          (0, ['#1 issue 1 [no priority] merged part: nifeos/x#38'], [])))
+            got, _ = part_run({2: part(2, 'OPEN')}, [ready_issue(2)])
+            cases.append(('ready does not mark an open part', got,
+                          (0, ['#2 issue 2 [no priority]'], [])))
+            got, _ = part_run({3: part(3)}, [ready_issue(3)], blocked=(3,))
+            cases.append(('ready does not mark a blocked issue', got,
+                          (0, ['#3 issue 3 [no priority]'], [])))
+            got, _ = part_run({4: part(4, repo='stranger/x')}, [ready_issue(4)])
+            cases.append(('ready does not mark a part of stranger/x', got,
+                          (0, ['#4 issue 4 [no priority]'], [])))
+            cleanup = ready_issue(5, title='Cleanup: small findings')
+            cases.append(('ready neither reads nor marks the cleanup issue',
+                          part_run({5: part(5)}, [cleanup]),
+                          ((0, ['#5 Cleanup: small findings [no priority]'], []), [])))
+            got, _ = part_run({1: part(1)}, [ready_issue(6), ready_issue(1)])
+            cases.append(('ready leaves the line of a failed read', got,
+                          (0, ['#1 issue 1 [no priority] merged part: nifeos/x#38',
+                               '#6 issue 6 [no priority]'], ['triage: #6: test 4 not read'])))
+            cases.append(('ready makes no read for an untrusted issue',
+                          part_run({}, [ready_issue(7, author={'login': 'stranger'})]),
+                          ((0, ['#7 untrusted intake'], []), [])))
 
             def fake_paged(*args, input_text=None):
                 return json.dumps(issue_pages(

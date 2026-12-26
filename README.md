@@ -1115,18 +1115,21 @@ Some work stays on Claude:
 - The Claude Sonnet senior of a lane whose plan was sent back twice. It runs under Claude Code,
   and `script/opencode_junior` starts it from `STOP sonnet-fallback` when the pull request proves it
   due (`skills/queue/SKILL.md`, "The Sonnet senior"); a security lane is always refused.
-- The Claude Opus plan and final reviews of a Flash lane, and the senior and reviews of a
-  security lane. They run under Claude Code on the subscription, never through a gateway. The
-  launcher starts a reviewer with `--model claude-code/claude-opus-5.6` and refuses every other
-  role on Claude Opus save the senior of a security lane, or of a security issue that has no pull
-  request, within the host's `claude_seniors`, 0 when absent. At 0 the maintainer starts that
-  senior; over 0 a pass does, from the pull request of the lane or, where it has none, from the issue
-  (`skills/queue/SKILL.md`, "The Opus senior"). A review that Opus 5.6
-  declines runs once more on Opus 5.5 (`script/review_wait`). A launched senior starts its own
-  reviewer in the foreground (`start --agent pull-request-reviewer --parent <its agent>`), counted
-  in `status`; a refused one waits in the host's review list (`script/review_wait`), and the rule
-  hook refuses a bare `claude -p` or `opencode run` (`bare-session`). The other design work of a
-  standard lane runs on DeepSeek V4.1 Flash 1214 under opencode.
+- The Claude plan and final reviews of a Flash lane, and the senior and reviews of a security
+  lane. They run under Claude Code on the subscription, never through a gateway. A plan review runs
+  on Claude Sonnet 5.6 unless the lane is security work, and every other review on Claude Opus 5.6;
+  `script/review_wait` picks the model. The launcher runs a reviewer on Claude Opus and refuses
+  every other role on it save the senior of a security lane, or of a security issue that has no
+  pull request, within the host's `claude_seniors`, 0 when absent. At 0 the maintainer starts that
+  senior; over 0 a pass does, from the pull request of the lane or, where it has none, from the
+  issue (`skills/queue/SKILL.md`, "The Opus senior"). The launcher also accepts Claude Sonnet 5.6
+  for a plan review of a lane that is not security work, and refuses it for every other review. A
+  review that Opus 5.6 declines runs once more on Opus 5.5 (`script/review_wait`). A launched senior
+  starts its own reviewer in the foreground (`start --agent pull-request-reviewer --parent <its
+  agent>`), counted in `status`; a refused one waits in the host's review list
+  (`script/review_wait`), and the rule hook refuses a bare `claude -p` or `opencode run`
+  (`bare-session`). The other design work of a standard lane runs on DeepSeek V4.1 Flash 1214 under
+  opencode.
 
 The partsfoundry organization steward is `organization-steward`, launched as a primary role from
 the private `partsfoundry/org-policy` checkout. It reads that repository's policy, runs the
@@ -1248,10 +1251,11 @@ so they start whatever the credit word of the fleet's provider is. Under `order 
 "earliest-deadline-first"` a hand-off behind an earlier queued deadline waits for a later pass. For
 an ended junior, a pass returns a senior only where a Flash senior specified the lane, and it releases the junior's
 owner first (`script/orchestrator_pass.py`, "THE RETURNS"). It starts the Sonnet senior of a lane
-with `STOP sonnet-fallback` on the STOP, after an answered review and after its junior's end
-(`script/orchestrator_sonnets.py`, "THE SONNET SENIORS"), and, over a `claude_seniors` of 0, the
-Opus senior of a security lane after an answered review and after its junior's end ("THE OPUS
-SENIORS" there). It starts the first Opus senior of a security issue from the issue, once a trusted
+with `STOP sonnet-fallback` on the STOP, after an answered review, after its junior's end and after
+the end of a named wait (`script/orchestrator_sonnets.py`, "THE SONNET SENIORS"), and, over a
+`claude_seniors` of 0, the Opus senior of a security lane after an answered review, after its
+junior's end and after the end of a named wait ("THE OPUS SENIORS" there).
+It starts the first Opus senior of a security issue from the issue, once a trusted
 account has labelled it `security` (`script/orchestrator_opus_issues.py`). Where only a person or
 another agent can clear what stops the start of a Claude senior, Sonnet or Opus, it asks on the pull
 request, or on the issue where there is none. It returns a senior for an ended junior while a sweep
@@ -1302,8 +1306,9 @@ a lane has a STOP or waits for a review of itself or, over a `claude_seniors` of
 is open, 2 REST requests for the member lists. Only while a senior ended here
 within a day, it reads the drafts once more for the
 idle lanes and the reviews, about 3 GraphQL points for each 50, with a sweep running too, and one
-GraphQL request for each review that it asks for. It also makes one REST request in a pass for each
-item that a lane, otherwise due, waits for. Over a
+GraphQL request for each review that it asks for. It also makes one REST request for each item that
+a lane waits for, once in a pass: for an idle lane that is otherwise due, and for a lane of a Claude
+senior whose wait names items. Over a
 `claude_seniors` of 0, each pass that has a slot free makes one search
 request more, and for each labelled issue that it looks at, the reads of the seating tests. It also
 costs one `git fetch`, and, where following `stable` is on, one more GraphQL request to read the
@@ -1317,6 +1322,9 @@ repository rests 30 minutes after a pass tried to seat it or its seat ended, and
 seat that failed or started no lane, because the seating tests do not see the whole launchable test.
 An open issue with the label `main-red` by a trusted author, which says that main is red there, lifts
 both rests and puts its repository first, for up to two seats that end.
+A ready issue that only merged lane pull requests hold, each saying `Part of` it, gives its
+repository a seat to close it or file the work that is left, and again only after something newer
+or 7 days.
 A seat that exited 0, started no lane and ran while the cap on unfinished pull requests was full is
 the exception: its repository rests 10 minutes after the attempt, and after that only while the
 count is at the limit. The cap does this once for a repository: while a second such seat is still
