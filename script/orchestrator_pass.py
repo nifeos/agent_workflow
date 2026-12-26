@@ -301,9 +301,10 @@ startable issue come after all of these: one never tried first, then by the newe
 and the seat, the longest ago first. A seat that the second round below started writes `triage` in
 its entry of `seats`: the repository's place before it, which is the `triage` of the entry that it
 replaces, else the newest of the earlier attempt and seat, else the time of this attempt. While the
-newest entry has it, an issue there counts as startable from that time when that is earlier; its
-rank still comes from its own days. Such a seat does not rest its repository when it was the newest
-to end, exited 0, and an issue there has been startable only since after the pass started it. For
+newest entry has it, an issue there that was startable by the end of the newest ended seat counts as
+startable from that time when that is earlier; its rank still comes from its own days. Such a seat
+does not rest its repository when it was the newest to end, exited 0, and an issue there has been
+startable only since after the pass started it. For
 each seat of a repository with a startable issue, the line of the pass has
 `waited <repository>#<number> <minutes>m` for the oldest one. A repository qualifies for a ready
 issue that passes tests 1 to 4 of the launchable test, for an ask that waits on the owner or, when
@@ -3654,7 +3655,7 @@ class Round:
             last = max(times, default=None)
             place = parse_time(entry.get('triage'))
             self.places[repository] = place or last
-            best = self.best_startable(startable, self.clock(), place)
+            best = self.best_startable(startable, self.clock(), place, seat and seat[0])
             order.append((repository not in self.red, position, directed, best is None,
                           best or (last is not None, last), repository))
         return [entry[-1] for entry in sorted(order)]
@@ -3702,11 +3703,12 @@ class Round:
             return reference
         return None
 
-    def best_startable(self, startable, now, place):
+    def best_startable(self, startable, now, place, ended):
         """The sort key of a repository by its best issue of `startable`, as the probe gives it, or
         None when that is empty: `(-rank, since)`, so that the smallest comes first. The docstring
-        above says what the rank is. `since` is `place`, that of a triage-only seat or None, when
-        that is earlier."""
+        above says what the rank is. The `since` of an issue is `place`, that of a triage-only seat
+        or None, when that is earlier and the issue was startable by `ended`, the end of the newest
+        ended seat or None."""
         if not startable:
             return None
         levels = self.scripts().triage.LEVELS
@@ -3716,9 +3718,10 @@ class Round:
             rank = -1 if level is None else levels.index(level)
             if rank < high:
                 rank = min(high, rank + max((now - since).days, 0))
+            if place is not None and ended is not None and since <= ended:
+                since = min(since, place)
             keys.append((-rank, since))
-        rank, since = min(keys)
-        return rank, since if place is None else min(since, place)
+        return min(keys)
 
     def triaged_since(self, entry, seat, startable):
         """Whether a triage-only seat made work startable, which lifts its rest. `entry` is that
@@ -6935,7 +6938,7 @@ def selftest(junior, module):
                             seat_ran(session, name, -(minute + 2), started=-(minute + 1))
                     kept = [memory()['seats'][name].get('triage') for name in ('o/a', 'o/b')]
                     last = 40 * rounds - 40
-                    for name, at in (('o/a', last + 3), ('o/b', last + 1)):
+                    for name, at in (('o/a', last + 2), ('o/b', last + 1)):
                         world.repos[name].update(ready=[9], untriaged={}, fields={9: {
                             'priority': 'Medium',
                             'events': [('LabeledEvent', stamp(later(at)), 'triaged')]}})
@@ -6950,6 +6953,19 @@ def selftest(junior, module):
                    (places, ['o/a', 'o/b'], [['at'], ['at']], ['o/b', 'o/a']))
             expect('pass a second triage seat keeps the first place', triage_seats(2)[:2],
                    (places, ['o/a', 'o/b']))
+
+            with scratch():
+                days = 24 * 60
+                remember(seats={'o/a': {'at': ago(days=3, minutes=20), 'triage': ago(days=20)}})
+                seat_ran('1', 'o/a', 3 * days, lane=False, started=3 * days + 19)
+                expect('pass a kept place moves only what its seat saw',
+                       seated_in(seat_pass(waits(b=(20, medium), a=(1, medium)))), ['o/b', 'o/a'])
+
+            with scratch():
+                remember(seats={'o/a': {'at': ago(hours=2), 'triage': ago(days=2)}})
+                seat_ran('1', 'o/a', 30, lane=False, started=119)
+                expect('pass a kept place does not raise the rank',
+                       seated_in(seat_pass(waits(a=(1, medium), b=(2, high)))), ['o/b', 'o/a'])
 
             def after_triage(entry=None, ended=5, code=0, since=10):
                 """A pass over `o/r` after a seat that the pass started 20 minutes ago."""
