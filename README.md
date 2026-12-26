@@ -1261,10 +1261,11 @@ starts it. While the provider refuses calls a pass starts no run on it, reports 
 again once an hour ("When the provider refuses"). Once an hour a pass keeps one comment on the
 ledger issue of nifeos/agent_workflow that lists each open draft that nothing works on and that no
 pass starts, with the reason (`script/orchestrator_unstarted.py`), and after an ended sweep its line
-has `maintainer <n> (<session>)`, the count of that sweep's `MAINTAINER` lines. A pass calls no model and waits for no run. A
-person runs it, or the timer below, once a person has turned that on. Like `pause` and `start`, it
-is refused inside a session the launcher started. `script/orchestrator pass --dry-run` prints what a
-pass would do, starts nothing and is allowed there. `script/orchestrator status` also prints the
+has `maintainer <n> (<session>)`, the count of that sweep's `MAINTAINER` lines. A pass calls no
+model and waits for no run. A person runs it, or the timer below, once a person has turned that on.
+Like `pause` and `start`, it is refused inside a session the launcher started. `script/orchestrator
+pass --dry-run` prints what a pass would do, starts nothing and is allowed there.
+`script/orchestrator status` also prints the
 last pass, and `checkout not moved since <time> (<why>)` when passes have noted `not-moved` for more
 than 30 minutes. That line does not say that the checkout is behind main. When the last pass ended
 `on-branch` it prints `checkout on a branch since <time>: no pass starts anything`.

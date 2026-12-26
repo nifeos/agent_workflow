@@ -518,9 +518,10 @@ start beside that senior. A `pass.json` that cannot be parsed
 refuses `take` too, so no agent routes an ended junior until it is repaired. The log of a `drain`
 that outlived its pass stays until someone removes
 it. A sweep that a pass starts, or that was queued, is detached, so `script/opencode_junior wait
-<session>` reads its report. A pass counts the `MAINTAINER` lines of that report once and republishes
-none, since a model wrote them; `wait` prints them. A sweep that fails drops the lines of the runs that ended before it began, and the next
-sweep finds their pull requests. A line that a run writes in a comment only is not seen. Under
+<session>` reads its report. A pass counts the `MAINTAINER` lines of that report once and
+republishes none, since a model wrote them; `wait` prints them. A sweep that fails drops the lines
+of the runs that ended before it began, and the next sweep finds their pull requests. A line that a
+run writes in a comment only is not seen. Under
 `earliest-deadline-first` the deadline decides between hand-offs and queued starts, so a hand-off
 behind an earlier deadline waits for a later pass. A repository whose reads keep failing ends one
 pass in each `REST_MINUTES`. A dry run names each waiting review
@@ -1411,8 +1412,8 @@ def session_states(junior):
 def well_formed(memory):
     """Whether the seats' three keys of `pass.json`, the capped seats', the sweep's, the watch
     runs', the returns', the Sonnet seniors', the holds', `untriaged`, `opus_issues`, `idle`,
-    `review_asks`, `unstarted`, `sweep_counted`, `new_work_held_since` and `new_work_held_at` have their
-    shapes."""
+    `review_asks`, `unstarted`, `sweep_counted`, `new_work_held_since` and `new_work_held_at` have
+    their shapes."""
     if 'sweep_counted' in memory and not isinstance(memory['sweep_counted'], str):
         return False
     if 'unstarted' in memory and not (isinstance(memory['unstarted'], dict)
