@@ -29,7 +29,7 @@ Name: provisional, `kind`, `ALWAYS_SHORT`, `FINAL_HEADER`, `SHOULD_FIX`, `AS_IS`
 2026-12-25 (UTC) by lane/692-second-review (#692).
 
 Name: provisional, `review_model`, `PLAN_BRIEF`, `earlier_review`, `REVIEW_SECONDS`, `ENDED_LINE`,
-`ENDED_NOTE`, `option_value` and `seconds_left` here, and `refuse_sonnet_review`,
+`ENDED_NOTE`, `option_value`, `seconds_left` and `GH_SECONDS` here, and `refuse_sonnet_review`,
 `SONNET_REVIEW_NOTE` and `REVIEW_WAIT_PATH` in `script/opencode_junior`, minted 2026-12-26 (UTC) by
 lane/699-sonnet-first-plan-review (#699).
 
@@ -132,9 +132,10 @@ pull-request-reviewer --parent <parent> --model <model> --line --timeout <timeou
 arguments are not of that form is not kept: it exits 3 when refused. An entry a process of the same
 user wrote is checked field by field before use.
 
-Once a Sonnet run has ended without a review, the entry's model is `CLAUDE_OPUS` and the entry
-stays, whatever stops the next run: no slot, a pause, another refusal, an exception or too little
-time. `run` and `carry` keep its place and its failures.
+The entry's model becomes `CLAUDE_OPUS` as soon as the result line shows that a Sonnet run has
+ended, before the pull request is read; a review that landed drops the entry as any does. It stays,
+on Opus, whatever stops the next run: a failed read of the pull request, no slot, a pause, another
+refusal, an exception or too little time. `run` and `carry` keep its place and its failures.
 
 `add` puts one review on the queue and starts nothing, so it works while the fleet is paused.
 `next` starts it, as it does one that found no slot. It takes no launcher arguments: the brief is
@@ -233,6 +234,8 @@ RESULT = re.compile(r'^pull-request-reviewer ses_[0-9A-Za-z]{26} ')
 DECLINED = re.compile(r' · declined by (claude-code/[^;]+); fallback (claude-code/[^;]+)$')
 # The least time a second run is worth starting with, in seconds.
 LEAST_SECONDS = 60
+# The time, in seconds, that `gh` has for one read of a pull request.
+GH_SECONDS = 60
 # The least time, in seconds, left of the timeout for the run after a Sonnet run to start here.
 REVIEW_SECONDS = 900
 # The one brief that may start a review on Claude Sonnet.
@@ -331,8 +334,11 @@ def run_launcher(args):
 def read_pages(pr, path):
     """Every item of the REST list at `path`, its pages joined; a `Failure` when gh fails or the
     answer is not pages."""
-    run = subprocess.run(['gh', 'api', '--paginate', '--slurp', path],
-                         capture_output=True, text=True)
+    try:
+        run = subprocess.run(['gh', 'api', '--paginate', '--slurp', path],
+                             capture_output=True, text=True, timeout=GH_SECONDS)
+    except subprocess.TimeoutExpired:
+        raise Failure(f'review_wait: gh could not read {pr}: no answer in {GH_SECONDS} s')
     if run.returncode != 0:
         raise Failure(f'review_wait: gh could not read {pr}: {run.stderr.strip()}')
     pages = json.loads(run.stdout)
@@ -350,8 +356,11 @@ def fetch_pull_request(pr):
 
 def fetch_state(pr):
     owner, repo, number = PULL_REQUEST.fullmatch(pr).groups()
-    run = subprocess.run(['gh', 'pr', 'view', number, '-R', f'{owner}/{repo}', '--json',
-                          'state'], capture_output=True, text=True)
+    try:
+        run = subprocess.run(['gh', 'pr', 'view', number, '-R', f'{owner}/{repo}', '--json',
+                              'state'], capture_output=True, text=True, timeout=GH_SECONDS)
+    except subprocess.TimeoutExpired:
+        raise Failure(f'review_wait: gh could not read {pr}: no answer in {GH_SECONDS} s')
     if run.returncode != 0:
         raise Failure(f'review_wait: gh could not read {pr}: {run.stderr.strip()}')
     return json.loads(run.stdout)['state']
@@ -706,7 +715,7 @@ def run_reviewer(pr, launcher_args, entry=None):
     ran on a fallback and does not say so. `later` is the Sonnet model when its run left no review,
     too little time is left for the next and there is an entry to queue, and None otherwise; the
     rest is then what `review-missing` gives. `entry` is this run's queue entry or None; its model
-    becomes `CLAUDE_OPUS` once a Sonnet run has ended without a review.
+    becomes `CLAUDE_OPUS` as soon as the result line shows that a Sonnet run has ended.
     """
     launcher = load_launcher()
     since = utc_now()
@@ -724,15 +733,16 @@ def run_reviewer(pr, launcher_args, entry=None):
         if not lines or not RESULT.match(lines[0]):
             message = one_line(lines[0] if lines else 'no output')
             return 3, f'event {pr} review-refused {message}', lines, None, None
+        model = option_value(args, '--model')
+        # Before the read, which can raise: the entry then waits on Opus, not on Sonnet again.
+        if model == launcher.CLAUDE_SONNET and entry is not None:
+            entry['model'] = launcher.CLAUDE_OPUS
         data = fetch_pull_request(pr)
         url = newest_review(data, since)
         if url is not None:
             break
-        model = option_value(args, '--model')
         elapsed = time.monotonic() - began
         if model == launcher.CLAUDE_SONNET:
-            if entry is not None:
-                entry['model'] = launcher.CLAUDE_OPUS
             left = seconds_left(launcher_args, elapsed)
             if left is not None and left < REVIEW_SECONDS:
                 later = model if entry is not None else None
@@ -755,8 +765,7 @@ def run_reviewer(pr, launcher_args, entry=None):
 def settle_refusal(pr, line, lines, entry, held, moved):
     """`(code, line)` for a refused start, after the queue has been told. `held` is what
     `hold_review` said, `carried` for `carry`, or None when this run has no entry. `moved` is true
-    when a Sonnet run ended without a review before the refusal: `entry` then stays, on its new
-    model."""
+    when a Sonnet run ended before the refusal: `entry` then stays, on its new model."""
     if held is None:
         return 3, line
     orchestrator = load_orchestrator()
@@ -1984,6 +1993,22 @@ def selftest_sonnet(check, queue):
     check('the read after the Opus run raises, carry', (code, waiting()),
           (1, [(opus, None, True, 2, True)]))
 
+    for label, prior in (('new', False), ('waiting', True)):
+        fresh()
+        if prior:
+            save(reviews=[entry(model=sonnet, failures=1)])
+        replies.append(done)
+        states_of_review.append(unread)
+        code, _out, _err = run(arguments(model=sonnet))
+        check(f'the read after the Sonnet run raises, run, {label}', (code, models(), waiting()),
+              (1, [sonnet], [(opus, None, True, 1 if prior else 0, prior)]))
+    queue_one(model=sonnet, failures=1)
+    replies.append(done)
+    states_of_review.extend([{}, unread])
+    code, _out, _err = call('carry', pr)
+    check('the read after the Sonnet run raises, carry', (code, models(), waiting()),
+          (1, [sonnet], [(opus, None, True, 2, True)]))
+
 
 def selftest_model(check, posted, member, stranger):
     """The cases of `review_model`, with the reads faked as for `kind`."""
@@ -2571,6 +2596,21 @@ def selftest_cases(home):
                                    ('a reviews read that is not pages', [good, odd])):
                 got, _seen = attempt(replies)
                 check(f'fetch_pull_request: {label} is a Failure', isinstance(got, Failure), True)
+            for label, read in (('fetch_pull_request', real[1]), ('fetch_state', fetch_state)):
+                limits = []
+
+                def slow_run(cmd, **kwargs):
+                    limits.append(kwargs.get('timeout'))
+                    raise subprocess.TimeoutExpired(cmd, kwargs.get('timeout') or 0)
+
+                subprocess.run = slow_run
+                try:
+                    read(pr)
+                    got = 'read'
+                except Exception as error:  # noqa: BLE001
+                    got = f'{type(error).__name__}: {error}'
+                check(f'{label}: gh does not end in time', (got, limits),
+                      (f'Failure: review_wait: gh could not read {pr}: no answer in 60 s', [60]))
         finally:
             subprocess.run = real_run
 
