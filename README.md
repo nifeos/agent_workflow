@@ -1119,7 +1119,9 @@ Some work stays on Claude:
   role on Claude Opus save the senior of a security lane, or of a security issue that has no pull
   request, within the host's `claude_seniors`, 0 when absent. At 0 the maintainer starts that
   senior; over 0 a pass does, from the pull request of the lane or, where it has none, from the issue
-  (`skills/queue/SKILL.md`, "The Opus senior"). A review that Opus 5.6
+  (`skills/queue/SKILL.md`, "The Opus senior"). The launcher also
+  accepts Claude Sonnet 5.6 for the first plan review of a lane that is not security work, and
+  refuses it for every other review. A review that Opus 5.6
   declines runs once more on Opus 5.5 (`script/review_wait`). A launched senior starts its own
   reviewer in the foreground (`start --agent pull-request-reviewer --parent <its agent>`), counted
   in `status`; a refused one waits in the host's review list (`script/review_wait`), and the rule
