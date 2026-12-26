@@ -15,6 +15,7 @@
       }
     },
     "vercel": {
+      "body": { "providerOptions": { "gateway": { "only": ["token-pass"] } } },
       "models": {
         "deepseek/deepseek-v4.1-flash-1017": {
           "body": { "providerOptions": { "gateway": { "only": ["token-pass"] } } }

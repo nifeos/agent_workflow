@@ -42,9 +42,11 @@ keeps the queue and starts nothing from it, and last, when a run was cut short,
 `interrupted <n>; script/orchestrator status lists them`; it resumes none of them. `status` prints
 the gate as `started`, `started since <since>`, `paused since <since>` or `stopped since <time>`;
 then what `script/opencode_junior status --line` prints, its
-stderr with it, through `run_status`; then when the next sweep of a pass is due, as `next sweep due
-<time>` or `next sweep due now`, or why that cannot be said, as `next sweep: <word>` with the word
-`sweep-runs`, `sweep-queued` or `sweep-unread`, or `next sweep: unread` for an agent ledger that
+stderr with it, through `run_status`; then, while a hold on the provider stands for the host that
+`flash_host` names, the `provider` line of `script/opencode_junior status`; then when the next sweep
+of a pass is due, as `next sweep due <time>` or `next sweep due now`, or why that cannot be said, as
+`next sweep: <word>` with the word `sweep-runs`, `sweep-queued` or `sweep-unread`, or `next sweep:
+unread` for an agent ledger that
 cannot be read; then `run <session> <minutes>m owner=<owner> lane=<lane>` for
 each run going, the minutes whole and never below zero, `-` in place of them when the age cannot be
 read. A run with no row takes its owner and its start time from its session's state file, and its
@@ -65,38 +67,54 @@ failed: it can say `next sweep due now` while a pass says `sweep-rests`. Right a
 it prints `checkout not moved since <time> (<why>)` when the newest lines of `pass.log` have said
 `not-moved` for more than `NOT_MOVED_MINUTES` of `script/orchestrator_pass.py`; the line does not
 say that the checkout is behind main, since `script/stable_worktree move` looks for a run in the
-checkout before it compares commits.
+checkout before it compares commits. When the last pass ended `on-branch`, it prints there `checkout
+on a branch since <time>: no pass starts anything`, with the time of the first of the newest passes
+that all ended so.
 
 `pass` does one round and exits. It first moves its checkout with `script/stable_worktree move`, and
 ends there when it moved it. Then it starts the waiting reviews, the juniors whose hand-offs wait on
 this host, oldest first, the starts that the launcher queued, a senior for each junior that ended
 and that nobody took, and the Claude Sonnet senior of each lane that is due, and, over a
 `claude_seniors` of 0 in the policy's `[host]`, the Claude Opus senior of each security lane that is
-due (`script/orchestrator_sonnets.py`), within the limits of `script/orchestrator_pass.py`, which
+due (`script/orchestrator_sonnets.py`), then a senior for each lane whose senior ended with nothing
+to wait for, or with a wait whose named items have all merged or closed as completed
+(`script/orchestrator_idle.py`), and, over a bound of 0, the first Opus senior of a security
+issue that has no pull request (`script/orchestrator_opus_issues.py`), which `[pass]` `seat_skip`
+keeps out of the repositories it lists, within the limits of `script/orchestrator_pass.py`, which
 says each step, its limits and its files. It then starts a repository owner in each repository that
 passes the seating tests of `skills/queue/SKILL.md`, within the policy's `[pass]` `seat_first`,
 `seat_skip` and `seats_max` and the cap on unfinished pull requests ("THE SEATS" in
-`script/orchestrator_pass.py`). It calls no model and waits for no run. It prints `review <pull
+`script/orchestrator_pass.py`). While the gateway's status at `[pass]` `new_work_status` holds new
+work, it starts no first Opus senior of a security issue, and owners only for a red `main`
+("NEW WORK" there). It calls no model and waits for no run. It prints `review <pull
 request>` for each review it starts, one line for each record, `junior <session> <pull request>` or
 `skip <session> <reason>`, `queued <session> <lane>` or `queued foreground <lane>` for each queued
 start, `return <session> <pull request>` for each senior it returns to a lane, `sonnet <session>
-<pull request>` for each Sonnet senior, `opus <session> <pull request>` for each Opus senior, `asked
-<pull request> <cause>` for each ask it posts about a Claude senior, `sweep <session>` for the sweep
+<pull request>` for each Sonnet senior, `idle <session> <pull request>` for each senior of an idle
+lane, `review-asked <pull request> <kind>` for each review it queues for a waiting lane, `opus
+<session> <pull request>` for each Opus senior of a
+lane and `opus <session> <issue>` for one of an issue, `asked <pull request or issue> <cause>` for
+each ask it posts about a Claude senior, `sweep <session>` for the sweep
 that was due, `watch <session> <pull request>` for each watch run it starts, `hold
 <repository>#<number>` for each repository it puts on hold, one line `seat <session> <repository>`
 for each owner it starts, and then the line it adds to `pass.log`. `pass --dry-run`
 prints what a pass would do, as `would start review <pull request>`, `would start junior <session>
 <pull request>`, `would start queued <owner> <lane>`, `would return <pull request>` or `skip return
 <pull request> <why>`, `would start sonnet <pull request>`, `would release <pull request>`, `skip
-sonnet <pull request> <reason>`, `would start opus <pull request>`, `skip opus <pull request>
-<reason>`, `would ask <pull request> <cause>`, `would sweep` or `skip sweep <word>`, `would watch
+sonnet <pull request> <reason>`, `would return idle <pull request>`, `would ask review
+<pull request> <kind>`, `would start opus <pull
+request>`, `skip opus <pull request>
+<reason>`, `would start opus <issue>`, `skip opus <issue> <reason>`, `would ask <pull request or
+issue> <cause>`, `would sweep` or `skip sweep <word>`, `would watch
 <pull request>`, `would hold <repository> (<session> <session>)`, `would seat <repository>
-(<reference>)`, `skip <repository> <reason>` and a last line that begins `dry-run`; it starts
-nothing and writes no file of the pass.
-The policy's `[pass]` `starts_per_day` (200 when absent) limits the starts that passes make.
+(<reference>)`, `would hold back <what>`, `skip <repository> <reason>` and a last line that begins
+`dry-run`; it starts nothing and writes no file of the pass.
+The policy's `[pass]` `starts_per_day` (200 when absent) limits the starts that passes make, and
+passes seat no owner once 80 percent of them are used.
 
 `take <session>` claims the lane of the ended junior `<session>` for an agent that is about to route
-it, so that no pass starts a senior on it too. It waits up to a minute for a pass that runs, reads
+it, so that no pass starts a senior on it too for five minutes, nor later when a senior that
+names the pull request started in that time. It waits up to a minute for a pass that runs, reads
 local files only, and prints one line: `taken <session> <pull request>` (exit 0), `left <session>
 <pull request> (<why>)` (exit 3) when a pass, another taker or a run has the lane, or `untracked
 <session>` (exit 4) when this host has no end that a pass could take. A session of the wrong form or
@@ -168,6 +186,7 @@ its names; and by lane/387-status-reasons: `script/orchestrator_resume.py` with 
 
 import contextlib
 import datetime
+import errno
 import fcntl
 import importlib.machinery
 import importlib.util
@@ -175,9 +194,12 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
+import subprocess
 import sys
 import tempfile
+import threading
 
 if __name__ == '__main__' and not sys.flags.isolated:
     # Re-run under -I, so PYTHONPATH, PYTHONHOME, a sitecustomize module and the user's site
@@ -389,6 +411,9 @@ def command_status(junior, module, count=None, timer=None):
     stuck = load_pass().not_moved_since(junior, module)
     if stuck is not None:
         print(f'checkout not moved since {stuck[0]} ({stuck[1]})')
+    branched = load_pass().on_branch_since(module)
+    if branched is not None:
+        print(f'checkout on a branch since {branched}: no pass starts anything')
     times = load_timer()
     try:
         # this process's environment: the `env` of `run` serves the session guard alone
@@ -398,6 +423,9 @@ def command_status(junior, module, count=None, timer=None):
         word = 'unread'
     print(f'timer {word}')
     junior.run_status(junior.parse(['status', '--line'])[1], count=count)
+    held = junior.provider_line(module, module.load_policy(announce=False)['flash_host'])
+    if held is not None:
+        print(held)
     passes = load_pass()
     now = datetime.datetime.now(datetime.timezone.utc)
     try:
@@ -845,6 +873,30 @@ def selftest_cases():
             expect('checkout not moved', (told[0], told[1].split('\n')[1:3]),
                    (0, [f'last pass {lines[1]}',
                         'checkout not moved since 2026-12-01T11:00:00Z (ses_x runs in it)']))
+            lines = [f'2026-12-01T12:{at}:00Z pass: started 0 \u00b7 on-branch' for at in (45, 50)]
+            with open(os.path.join(folder, 'pass.log'), 'a', encoding='utf-8') as f:
+                f.write('\n'.join(lines) + '\n')
+            told = say('status', count=lambda: 0, **person)
+            expect('checkout on a branch', (told[0], told[1].split('\n')[1:4]),
+                   (0, [f'last pass {lines[1]}', 'checkout on a branch since 2026-12-01T12:45:00Z: '
+                        'no pass starts anything', 'timer off']))
+
+        with scratch():
+            hold = _junior.load_provider_hold()
+            record = hold.path(module.default_state_path())
+            noted = datetime.datetime.now(datetime.timezone.utc)
+
+            def provider_lines():
+                told = say('status', count=lambda: 0, **person)
+                return [line for line in told[1].split('\n') if line.startswith('provider ')]
+
+            hold.note(record, 'token-pass', 'token-pass', 'month-used', 'ses_h', noted)
+            during = provider_lines()
+            hold.end(record, 'answer', 'token-pass', noted)
+            expect('status names a hold on the provider while it stands',
+                   (during, provider_lines()),
+                   ([f'provider token-pass held month-used since={hold.stamp(noted)} '
+                     'probed=never session=ses_h'], []))
 
         with scratch():
             ids = _junior.load_agent_id()
@@ -1125,6 +1177,7 @@ def selftest_cases():
                    (before, code, seen, reached),
                    ([], 0, [ROOT, (ROOT, True, True, 'on-branch', True)], [True, True]))
 
+        prune_selftest(expect, module, scratch, empty, row)
         load_stop().selftest(expect, _junior, module, going, run_line, say, scratch, person)
         load_resume().selftest(expect, _junior, module, load_pass(), load_stop(), say, scratch,
                                person)
@@ -1145,6 +1198,195 @@ def selftest_cases():
         return 1
     print(f'orchestrator selftest: {cases} cases pass')
     return 0
+
+
+def prune_selftest(expect, module, scratch, empty, row):
+    """The prune command and its dry run run without the state's lock, and one at a time."""
+    policy = {'slots': 4, 'per_owner': 4, 'disk_floor_gb': 20, 'prune_command': 'prune --remove',
+              'order': module.ORDER, 'minutes_per_rank': 60}
+
+    def free():
+        """Whether nobody holds the state's lock, asked without waiting for it."""
+        with open(module.default_state_path() + '.lock', 'w', encoding='utf-8') as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return False
+        return True
+
+    def shell(calls, change=None):
+        """A command runner that records `(command, whether the lock is free)` in `calls`, and
+        calls `change()` when the prune command finds the lock free."""
+        def run_command(command):
+            calls.append((command, free()))
+            if change is not None and calls[-1] == ('prune --remove', True):
+                change()
+            return subprocess.CompletedProcess(command, 0, stdout='held worktree /w\n')
+        return run_command
+
+    def admit(session, disk, run_shell, out, **changed):
+        """`admit` for one session, where `disk` holds the free space each measure gives: its
+        decision, or the class and the text of its refusal."""
+        try:
+            return module.admit(dict(policy, **changed), module.default_state_path(),
+                                {'session': session}, session, 'o', 'l', os.getpid(),
+                                measure=lambda _path: disk.pop(0), run_shell=run_shell, out=out)
+        except module.Error as err:
+            return type(err).__name__, str(err)
+
+    def sessions():
+        return [entry['session'] for entry in module.snapshot()['rows']]
+
+    with scratch() as home:
+        said = os.path.join(home, 'said')
+        # the alarm ends a command that waits for the lock, so a failure is no hang
+        code = ('import importlib.util, signal, sys\n'
+                'signal.alarm(20)\n'
+                'spec = importlib.util.spec_from_file_location("orchestrator", sys.argv[1])\n'
+                'module = importlib.util.module_from_spec(spec)\n'
+                'spec.loader.exec_module(module)\n'
+                'rows = module.snapshot()["rows"]\n'
+                'open(sys.argv[2], "w").write(f"{len(rows)} rows")\n')
+        command = shlex.join([sys.executable, '-I', '-c', code, module.__file__, said])
+        out = io.StringIO()
+        got = admit('a', [5.0, 50.0], module.run_shell, out, prune_command=command)
+        heard = None
+        with contextlib.suppress(FileNotFoundError):
+            with open(said, encoding='utf-8') as f:
+                heard = f.read()
+        expect('a prune command that reads the state ends, and the start is admitted',
+               (got, heard, out.getvalue(), sessions()),
+               ({'admitted': True}, '0 rows',
+                'orchestrator: pruned disk: freed 45.0 GB (free 50.0 GB, floor 20 GB)\n', ['a']))
+
+    with scratch():
+        calls, out = [], io.StringIO()
+        module.save_state(module.default_state_path(), empty(rows=[row('gone', 0, 'o', 'l')]))
+        got = admit('a', [5.0, 6.0], shell(calls), out)
+        state = module.snapshot()
+        expect('the dry run runs without the lock too, and a stale row stays reclaimed',
+               (got, calls, out.getvalue(), state['rows'], state['queue'],
+                state['last_prune']['freed_gb']),
+               (('Error', 'disk still below floor'),
+                [('prune --remove', True), ('prune ', True)],
+                'orchestrator: reclaimed stale row gone (pid 0 gone)\nheld worktree /w\n'
+                'orchestrator: disk free 6.0 GB still below floor 20 GB\n', [], [], 1.0))
+
+    def fill():
+        with module.locked(module.default_state_path()):
+            state = module.load_state(module.default_state_path())
+            state['rows'].append(row('b', os.getpid(), 'p', 'l'))
+            module.save_state(module.default_state_path(), state)
+
+    for label, change, want in (
+            ('a slot taken', fill,
+             ({'admitted': False, 'position': 1, 'reason': 'slots full 1/1'}, ['b'])),
+            ('a pause', lambda: module.set_gate(module.PAUSED), ('GateClosed', []))):
+        with scratch():
+            calls = []
+            got = admit('a', [5.0, 50.0], shell(calls, change), io.StringIO(), slots=1)
+            expect(f'{label} during the prune counts',
+                   (got if isinstance(got, dict) else got[0], sessions()), want)
+
+    with scratch():
+        path = module.default_state_path()
+        first, second = ({'requested': '2026-12-01T00:00:00Z', 'owner': 'o', 'lane': lane,
+                          'args': {'session': lane}} for lane in ('first', 'second'))
+        module.save_state(path, empty(queue=[first, second]))
+
+        def take_first():
+            with module.locked(path):
+                state = module.load_state(path)
+                state['queue'].pop(0)
+                module.save_state(path, state)
+
+        calls, disk = [], [5.0, 50.0]
+        got = module.drain(policy, path, lambda: 'new', measure=lambda _path: disk.pop(0),
+                           run_shell=shell(calls, take_first), out=io.StringIO())
+        expect('drain starts what the queue holds after the prune',
+               (got, calls, sessions(), module.snapshot()['queue']),
+               ({'started': True, 'request': second, 'session': 'second'},
+                [('prune --remove', True)], ['second'], []))
+
+    def drain(_session, disk, run_shell, out):
+        result = module.drain(policy, module.default_state_path(), lambda: 'new',
+                              measure=lambda _path: disk.pop(0), run_shell=run_shell, out=out)
+        return {'started': result['started']}
+
+    real_save = module.save_state
+    for label, start, after, want, rows, commands in (
+            ('admit prunes a full disk', admit, 50.0, {'admitted': True}, ['a'],
+             ['prune --remove']),
+            ('drain prunes a full disk', drain, 50.0, {'started': True}, ['a'],
+             ['prune --remove']),
+            ('a disk that stays full is refused', admit, 0.0,
+             ('Error', 'disk still below floor'), [], ['prune --remove', 'prune '])):
+        with scratch():
+            module.save_state(module.default_state_path(), empty(
+                queue=[{'requested': '2026-12-01T00:00:00Z', 'owner': 'o', 'lane': 'l',
+                        'args': {'session': 'a'}}]))
+            calls, disk = [], [0.0, after]
+
+            def full(path, state):
+                if not calls or not after:
+                    raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+                real_save(path, state)
+
+            module.save_state = full
+            try:
+                got = start('a', disk, shell(calls), io.StringIO())
+            except OSError as err:
+                got = err.strerror
+            finally:
+                module.save_state = real_save
+            expect(label,
+                   (got, [command for command, _free in calls], sessions()),
+                   (want, commands, rows))
+
+    limit = module.PRUNE_WAIT_SECONDS
+    try:
+        with scratch():
+            module.PRUNE_WAIT_SECONDS = 0
+            calls, others, seen, out = [], [], [], io.StringIO()
+
+            def admit_other():
+                seen.append(admit('b', [5.0, 5.0], shell(others), out))
+
+            got = admit('a', [5.0, 50.0], shell(calls, admit_other), io.StringIO())
+            expect('a second caller is refused when the wait for the prune ends',
+                   (got, seen, others, out.getvalue(), sessions()),
+                   ({'admitted': True}, [('Error', 'disk below floor')], [],
+                    'orchestrator: disk below floor, and another start still prunes it after 0 '
+                    'seconds\n', ['a']))
+
+        for label, after, want, rows in (
+                ('is admitted', 50.0, {'admitted': True}, ['a', 'b']),
+                ('is refused', 6.0, ('Error', 'disk still below floor'), [])):
+            with scratch():
+                module.PRUNE_WAIT_SECONDS = 60
+                calls, others, seen, low = [], [], [], threading.Event()
+
+                class Disk(list):
+                    def pop(self, index=-1):
+                        low.set()
+                        return super().pop(index)
+
+                other = threading.Thread(daemon=True, target=lambda: seen.append(
+                    admit('b', Disk([5.0, after]), shell(others), io.StringIO())))
+
+                def start_other():
+                    other.start()
+                    low.wait(20)
+                    # the other caller holds the state's lock until it has saved
+                    module.snapshot()
+
+                admit('a', [5.0, after], shell(calls, start_other), io.StringIO())
+                if other.ident is not None:
+                    other.join(60)
+                expect(f'a second caller waits for the prune, runs none and {label}',
+                       (seen, others, sorted(sessions())), ([want], [], rows))
+    finally:
+        module.PRUNE_WAIT_SECONDS = limit
 
 
 if __name__ == '__main__':

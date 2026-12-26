@@ -18,7 +18,11 @@ Trust. `trust.py` decides on each item before its text is fetched and again afte
 item prints through `visible_text.item`, and each of its comments by a trusted author through
 `visible_text.body`; text with no rendering prints `not rendered`, never its source. An untrusted
 comment's text is never asked for. A comment read whose `updated_at` is before the one its item's
-timeline listed is an old copy, and is refused: printed, it would be recorded as the edit.
+timeline listed is an old copy, and is refused: printed, it would be recorded as the edit. A comment
+that another account, not a member's, edited last prints `edited by another account, not printed`
+under its author, and counts as printed (`altered` in `trust.py`). A comment with the output of a
+reproduction is left out by `trust.outside_report`: one line, with the link of its run, stands for
+it.
 
 Each line of an item's or a comment's text starts with `| `, and no line of this reader's own does,
 so text cannot pass for a header, a note or the last line.
@@ -307,8 +311,8 @@ def _block(header, render, document):
     return f'{header}\n{quoted}\n\n{visible.note()}'
 
 
-def _comment_block(repository, number, comment, run):
-    """Fetch one comment that `_activity` listed, and print it under its author."""
+def _comment_document(repository, number, comment, run):
+    """Fetch one comment that `_activity` listed."""
     identifier, author = comment['id'], comment['author']
     out = run('api', '-H', f'Accept: {reader.FULL}',
               f'repos/{repository}/issues/comments/{identifier}')
@@ -326,7 +330,29 @@ def _comment_block(repository, number, comment, run):
         and (document.get('body_html') is None or isinstance(document['body_html'], str)))
     if not ok:
         raise Failure(refusal)
-    return _block(f'#{number} comment {identifier} by {author}', visible_text.body, document)
+    return document
+
+
+def _comment_blocks(repository, number, comments, loaded, run):
+    """Print each comment under its author, and only a mark for one that another account, not a
+    member's, edited last, or for one with the output of a reproduction."""
+    documents = [_comment_document(repository, number, one, run) for one in comments]
+    # Asked after the text is read, so an edit in between is seen.
+    dropped = trust.altered(documents, lambda user: trust.human_member(user, loaded), run=run)
+    blocks = []
+    for document in documents:
+        header = f'#{number} comment {document["id"]} by {document["user"]["login"]}'
+        if any(document is one for one in dropped):
+            blocks.append(f'{header}: edited by another account, not printed')
+        elif trust.outside_report(document['user']['login'], document['body'], loaded.bots):
+            link = re.search(
+                rf'https://github\.com/(?i:{re.escape(repository)})/actions/runs/[0-9]+',
+                document['body'])
+            blocks.append(f'{header}: the output of a reproduction, not printed'
+                          + (f': {link[0]}' if link else ''))
+        else:
+            blocks.append(_block(header, visible_text.body, document))
+    return blocks
 
 
 def _verdict(repository, found, loaded, budget, run):
@@ -367,8 +393,8 @@ def _item(repository, found, record, first, loaded, budget, run):
     if old:
         blocks.append(f'#{number} trusted comments older than the first read, not printed: '
                       f'{len(old)}')
-    blocks.extend(_comment_block(repository, number, one, run)
-                  for one in new if one['event'] == 'commented')
+    blocks.extend(_comment_blocks(
+        repository, number, [one for one in new if one['event'] == 'commented'], loaded, run))
     handled.update(one['key'] for one in new)
     return blocks, {'text': digest, 'handled': sorted(handled)}, True, False
 
@@ -436,9 +462,9 @@ def item(repository, number, settings, run):
     if not decided.accepted:
         return marker
     blocks = [_block(f'#{number} {decided.reason}', visible_text.item, document)]
-    blocks.extend(_comment_block(repository, number, one, run)
-                  for one in _activity(repository, number, loaded, run)
-                  if one['event'] == 'commented')
+    blocks.extend(_comment_blocks(
+        repository, number, [one for one in _activity(repository, number, loaded, run)
+                             if one['event'] == 'commented'], loaded, run))
     return '\n\n'.join(blocks) + '\n'
 
 
@@ -579,6 +605,7 @@ class _Fake:
         self.comment_errors = {}
         self.comment_authors = {}
         self.comment_changes = {}
+        self.editors = {}
         self.edits = {}
         self.reviews = {}
         self.heads = {}
@@ -692,6 +719,13 @@ class _Fake:
         return ''.join(json.dumps(event) + '\n' for event in found)
 
     def _graphql(self, args):
+        if 'query=' + trust.EDITORS_QUERY in args:
+            person = {'__typename': 'User', 'login': 'member'}
+            return json.dumps([
+                {'id': one, 'author': person, 'editor': self.editors.get(one),
+                 'body': json.loads(self._full(f'repos/o/r/issues/comments/{one}')).get('body', ''),
+                 'lastEditedAt': LATER if one in self.editors else None}
+                for one in (word[len('ids[]='):] for word in args if word.startswith('ids[]='))])
         number = next(int(arg[len('number='):]) for arg in args if arg.startswith('number='))
         queries = [arg for arg in args if arg.startswith('query=')]
         planned = self.edits.get(number, [None])
@@ -728,6 +762,7 @@ class _Fake:
         document = {key: comment[key]
                     for key in ('id', 'user', 'body', 'body_html', 'updated_at')
                     if comment[key] is not None}
+        document['node_id'] = f'{identifier}'
         document.update(self.comment_changes.get(identifier, {}))
         if identifier in self.comment_authors:
             document['user'] = {'login': self.comment_authors[identifier]}
@@ -825,6 +860,18 @@ def case_comments(home):
     asked = [path.rsplit('/', 1)[1] for path in fake.fetched()]
     return ((result, home.entry()['items'], asked),
             ((0, out, ''), {'7': record}, ['7', '71', '73']))
+
+
+def case_edited_by_another(home):
+    fake = _Fake([_issue(7)], {7: [_comment(71, body='SECRET', at=RECENT),
+                                   _comment(72, body='one', at=RECENT)]})
+    fake.editors = {'71': {'__typename': 'Bot', 'login': 'nifeos-agents'},
+                    '72': {'__typename': 'User', 'login': 'calef'}}
+    said = ('#7 comment 71 by member: edited by another account, not printed\n\n'
+            + _said(7, 72, 'one'))
+    out = _printed('#7 trusted author', 'T7', 'B7') + said
+    return ((home.run(fake), home.run(fake, ('item', 'o/r#7'))),
+            ((0, out + _end(1), ''), (0, out.removesuffix('\n'), '')))
 
 
 def case_accepted(home):
@@ -1103,6 +1150,27 @@ def case_old_copy(home):
     return found, [refused, refused, None] * 2 + [(0, out, '')]
 
 
+def case_report(home):
+    url = 'https://github.com/o/r/actions/runs/12'
+    bot, report = 'github-actions[bot]', trust.HOSTILE_REPORT
+    fake = _Fake([_issue(7)], {7: [
+        _comment(70, bot, report, RECENT),
+        _comment(71, bot, report.replace('/o/r/', '/other/repo/'), RECENT),
+        _comment(72, bot, at=RECENT), _comment(73, body=trust.REPORT_OPENS, at=RECENT)]})
+    note = 'the output of a reproduction, not printed'
+    out = (_printed('#7 trusted author', 'T7', 'B7')
+           + f'#7 comment 70 by {bot}: {note}: {url}\n\n'
+           + f'#7 comment 71 by {bot}: {note}\n\n'
+           + _said(7, 72, author=bot) + _said(7, 73, trust.REPORT_OPENS) + _end(1))
+    first, second = home.run(fake), home.run(fake)
+    typed = _comment_blocks(
+        'O/R', 7, [{'id': 70, 'author': bot, 'at': NEW}],
+        trust.load_trust(home.settings, run=fake),
+        lambda *args: fake(*(arg.replace('repos/O/R/', 'repos/o/r/') for arg in args)))
+    return ((first, second, typed),
+            ((0, out, ''), (0, _end(0), ''), [f'#7 comment 70 by {bot}: {note}: {url}']))
+
+
 def case_item(home):
     fake = _Fake([_issue(7)], {7: [
         _comment(100, body='old', at=OLD), _comment(101, 'stranger', 'SECRET', RECENT),
@@ -1230,6 +1298,7 @@ CASES = [
      case_older_comments),
     ('an untrusted item prints only its marker and its text is never fetched', case_untrusted),
     ('trusted comments are printed and an untrusted one is never fetched', case_comments),
+    ('a comment that another account edited is not printed', case_edited_by_another),
     ('an accepted outside issue is printed', case_accepted),
     ('an issue edited while its body is read is withheld, and its record is kept',
      case_edited_while_read),
@@ -1260,6 +1329,7 @@ CASES = [
     ('a fetched comment by another author is refused', case_other_author),
     ('a comment read older than its listed edit is refused, and the next read prints the edit',
      case_old_copy),
+    ('the output of a reproduction is not printed, and its run is linked', case_report),
     ('item prints the item and its trusted comments and leaves state unchanged', case_item),
     ('item prints untrusted intake for an item that is not accepted', case_item_untrusted),
     ('item withholds an issue edited during the body read', case_item_edited),

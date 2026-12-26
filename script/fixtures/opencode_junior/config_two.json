@@ -2,25 +2,26 @@
   "$schema": "https://opencode.ai/config.json",
   "providers": {
     "vercel": {
+      "body": {"providerOptions": {"gateway": {"only": ["token-pass"]}}},
       "models": {
-        "deepseek/deepseek-v4.1-flash-1017": {
+        "deepseek/deepseek-v4.1-flash-1214": {
           "body": {
             "providerOptions": {
               "gateway": {
                 "only": [
-                  "alibaba",
+                  "token-pass",
                   "other"
                 ]
               }
             }
           }
         },
-        "deepseek/deepseek-v4.1-flash-1214": {
+        "deepseek/deepseek-v4.1-flash-1017": {
           "body": {
             "providerOptions": {
               "gateway": {
                 "only": [
-                  "fireworks"
+                  "token-pass"
                 ]
               }
             }

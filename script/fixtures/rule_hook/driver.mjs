@@ -3,6 +3,8 @@
 //
 //     driver.mjs <plugin path> <directory> <JSON list of [tool, input] pairs>
 //
+// A pair may have a third field, the agent that makes the call; without it the agent is `lane`.
+//
 // For each pair it runs the plugin's `execute.before` and prints one JSON object: `tool`, `ok`, the
 // input afterwards, and the message when the call was refused.
 //
@@ -29,8 +31,8 @@ const ctx = {
 };
 await plugin.setup(ctx);
 
-for (const [index, [tool, input]] of JSON.parse(pairs).entries()) {
-  const event = { tool, input, sessionID: "ses_test", id: `call_${index}`, agent: "lane" };
+for (const [index, [tool, input, agent = "lane"]] of JSON.parse(pairs).entries()) {
+  const event = { tool, input, sessionID: "ses_test", id: `call_${index}`, agent };
   try {
     await hooks["execute.before"](event);
     console.log(JSON.stringify({ tool, ok: true, input: event.input }));

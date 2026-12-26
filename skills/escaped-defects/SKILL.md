@@ -41,10 +41,10 @@ label and the two fields stay on an issue closed that way, so it is still counte
 The issue for an escaped defect, in the repository that owns the code, is filed with the
 repository's escaped-defect issue form (`.github/ISSUE_TEMPLATE/escaped-defect.yml`); the body is
 that form's `### <label>` sections, in order. The form carries the `escaped-defect` label, the
-Severity dropdown, the Origin field and the Work form's fields. The label applies only on
-GitHub's new-issue page: from a command line, file with
+Severity dropdown, the Origin field and the Work form's fields. The label applies only on GitHub's
+new-issue page: from a command line, file with
 `gh issue create --label escaped-defect --body-file <file>`. When the repository has no such
-label, create it first with `gh label create escaped-defect`.
+label, create it first with `agents/repo-owner/scripts/palette.py create <owner>/<repo> escaped-defect`.
 
 A line on the cleanup issue carries Severity and Origin at its end, in this line form, and the
 cleanup issue does not carry the label:
@@ -69,7 +69,8 @@ Read each result, and count a defect once, only when it has the two lines in the
 above and no labelled issue of its own. A line moved to the next cleanup issue is still one defect.
 
 Severity sets the floor for Priority: an escaped defect with no Priority takes its Priority from
-its Severity, and a stated Priority may be higher but not lower.
+its Severity, and a stated Priority may be higher but not lower. A Severity of `high` gives
+`Urgent`, also when the body states `high`; a field already set to `High` is kept.
 
 ## Severity
 

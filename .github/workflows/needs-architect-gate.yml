@@ -1,9 +1,10 @@
 name: needs-architect gate
 
-# Replaces needs-architect with blocked on an item whose newest `Ask:` does not say why the decision
-# fails the two-way test (skills/writing/SKILL.md, "Asking for a ruling"). pull_request_target runs
-# this file and the script from the default branch, never from the pull request, and no title, body
-# or comment reaches a shell.
+# Replaces needs-architect with blocked on an item whose newest `Ask:` lacks its `Fails the two-way
+# test:` line or its `Standing rulings:` line (skills/writing/SKILL.md, "Asking for a ruling"), or
+# that has a comment that another account edited (README.md, "The needs-architect gate").
+# pull_request_target runs this file and the script from the default branch, never from the pull
+# request, and no title, body or comment reaches a shell.
 on:
   issues:
     types: [labeled]

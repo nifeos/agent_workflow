@@ -51,6 +51,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config  # noqa: E402
+import palette  # noqa: E402
 
 TEMPLATE = Path(__file__).resolve().parent.parent / 'templates' / 'outbound.md'
 FULL = re.compile(r'(?:https?://github\.com/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)'
@@ -164,16 +165,12 @@ def outbox(args, settings, env=None):
 
 
 def ensure_labels(repo, settings):
-    for name, description in (
-            (settings['pending_label'],
+    for name, shipped, description in (
+            (settings['pending_label'], 'outbound-pending',
              'An outbound message waiting for the configured approver.'),
-            (settings['sent_label'],
+            (settings['sent_label'], 'outbound-sent',
              'An outbound message the configured approver approved and the owner posted.')):
-        try:
-            gh('label', 'create', name, '-R', repo, '--color', 'fbca04',
-               '--description', description)
-        except Failure:
-            pass
+        palette.ensure(gh, repo, name, palette.color(shipped), description)
 
 
 def draft(args, settings):
@@ -453,6 +450,7 @@ def selftest():
 
         rc_same, _, err_same, calls_same = run_draft('calef', 'calef')
         rc_other, _, err_other, _ = run_draft('calef', 'other')
+        label_calls = [call for call in calls_same if call[:2] == ('label', 'create')]
         cases += [
             ('draft warns when approver equals acting login',
              (rc_same,
@@ -462,6 +460,10 @@ def selftest():
              (rc_other, 'warning' in err_other), (0, False)),
             ('draft checks the acting login',
              ('api', 'user', '--jq', '.login') in calls_same, True),
+            ('draft creates its labels with the palette colors',
+             [(call[2], call[call.index('--color') + 1]) for call in label_calls],
+             [(settings['pending_label'], palette.color('outbound-pending')),
+              (settings['sent_label'], palette.color('outbound-sent'))]),
         ]
         post_text = '# A title\n\nBody line.'
         new_text = '# A title\n\nAnother line.'

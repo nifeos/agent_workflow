@@ -31,8 +31,8 @@ WORKFLOWS_REPO = "crate-workflows"
 WORKFLOWS_URL = "https://github.com/partsfoundry/crate-workflows.git"
 MARKER = "<!-- pin-drift: crate-workflows pins -->"
 LABEL = "pin-drift"
-LABEL_COLOR = "d4c5f9"
 LABEL_DESCRIPTION = "A partsfoundry crate repository pins an older or unreadable crate-workflows tag."
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TITLE = "Crate repositories behind the newest crate-workflows tag"
 
 USES_CW = re.compile(r"^\s*uses:\s*partsfoundry/crate-workflows/")
@@ -352,13 +352,27 @@ def find_issue(repository):
     return min(mine, key=lambda item: item["number"]) if mine else None
 
 
+def label_color():
+    """The color of LABEL in the copy of the shared palette, or an ApiError when it cannot."""
+    path = os.path.join(ROOT, "agents", "repo-owner", "label_palette.json")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            palette = json.load(handle)
+        found = palette[LABEL]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise ApiError(f"cannot read the label color from {path}: {error}")
+    if not isinstance(found, str) or not re.fullmatch(r"[0-9a-f]{6}", found):
+        raise ApiError(f"{path}: {LABEL} is not a six-digit hexadecimal color")
+    return found
+
+
 def ensure_label(repository):
     try:
         gh_api("GET", f"repos/{repository}/labels/{LABEL}")
     except ApiError:
         try:
             gh_api("POST", f"repos/{repository}/labels",
-                   {"name": LABEL, "color": LABEL_COLOR, "description": LABEL_DESCRIPTION})
+                   {"name": LABEL, "color": label_color(), "description": LABEL_DESCRIPTION})
         except ApiError as error:
             print(f"==> label {LABEL} not created ({error}); the issue names it anyway")
 
@@ -474,6 +488,24 @@ def selftest():
     table = table_text([rows[0]])
     expect("table has the repository row", "| bad_repo |" in table, True)
     expect("table has the unreadable verdict", "unreadable" in table, True)
+
+    api_calls = []
+
+    def fake_api(method, path, body=None, raw=False):
+        api_calls.append((method, path, body))
+        if method == "GET":
+            raise ApiError("GET " + path + ": HTTP 404")
+        return {"name": LABEL}
+
+    saved_api = gh_api
+    globals()["gh_api"] = fake_api
+    try:
+        ensure_label("o/r")
+    finally:
+        globals()["gh_api"] = saved_api
+    expect("ensure_label creates with the palette color", api_calls[-1],
+           ("POST", "repos/o/r/labels",
+            {"name": LABEL, "color": label_color(), "description": LABEL_DESCRIPTION}))
 
     if not ok:
         print("pin_drift selftest: FAILED", file=sys.stderr)

@@ -3,6 +3,7 @@
 
     ruling.py pending <owner>/<repo>
     ruling.py apply <owner>/<repo>#<N> [--dry-run]
+    ruling.py release <owner>/<repo>#<N> [--dry-run]
     ruling.py asks <owner>/<repo>
     ruling.py gate <owner>/<repo>#<N>
     ruling.py --selftest
@@ -25,24 +26,60 @@ removes `needs-architect` and adds `architect-ruled`, and prints the ruling to r
 `--dry-run` it prints that it would remove `needs-architect`, add `architect-ruled` and record the
 ruling, and changes nothing.
 
+`release` removes a labeler's `needs-architect` from one pull request under rulings that the
+architect gave elsewhere. It reads all of its proof at the moment of the release: the newest final
+review at the current head says to merge and lists each change that needs the architect with the
+comment that rules it, and no other; each comment is a ruling by the decision maker, not
+provisional, not in an `Ask:`, not edited last by another account, and linked in the body of the
+pull request; `github-actions[bot]` put the label on; no ask waits; and each ask that claims a
+category of the two-way test has a later ruling that is not provisional. It then posts a comment
+that names the review and the rulings and removes the label. When the head moves meanwhile, it puts
+the label back. It never adds `architect-ruled`, which makes the labelers stand down for every
+later commit: without it the labeler judges the next push again, so the release ends with the head
+it was given at. It refuses nifeos/nife, whose merge drain puts the label back (nifeos/nife#5372),
+and a new correction of error in nifeos/record. With `--dry-run` it prints that it would remove the
+label, and changes nothing. A refusal is on standard error, and the label stays on.
+
 `asks` prints `<owner>/<repo>#<N> <verdict> <URL>` for each open item whose newest trusted `Ask:`
 has no trusted ruling after it, and changes nothing. It reads the open items carrying
-`needs-architect`, those carrying `blocked`, and every open pull request, because the stale pull
-requests workflow removes `blocked` from a pull request that still has an ask. The verdict is
-`owner` for a two-way ask the owner rules provisionally, `review` for an ask that claims a
-category and waits for the owner's check, `architect` for one that fails the two-way test, and
-`owner no-ask` for an item that carries `needs-architect` with no ask.
+`needs-architect`, those carrying `blocked`, and every open pull request, because a stale pull
+requests workflow that labels with `blocked` also removes it from a pull request that still has an
+ask. The verdict is `owner` for an ask the owner rules provisionally or has to check before it goes
+on, `review` for an ask that claims a category, has both lines (`Fails the two-way test:` and
+`Standing rulings:`) and waits for the owner's check, `architect` for one that fails the two-way
+test, and `owner no-ask` for an item that carries `needs-architect` with no ask. An item that
+carries `needs-architect` is `architect` without a `Standing rulings:` line too, so an ask from
+before that line stays in the queue. `asks` does not look for an earlier ruling on the item. A
+withdrawn ask is not read, so the next older one is: an ask is withdrawn by a comment, from an
+author who counts as an ask's author would, that starts `Ask withdrawn: <the ask's URL>`, followed
+by white space or nothing. That form is provisional, minted 2026-12-24 (UTC) by
+lane/304-dependency-review-results.
 
-`gate` runs when the `needs-architect` label is added. It keeps the label when the newest ask by
-an author who can write to the repository carries a valid `Fails the two-way test:` line; when
-there is no ask, the item's own body counts only for an author who can write. Otherwise it adds
-`blocked`, removes `needs-architect`, and says why in a comment, in that order, so the item is
-never without a hold. When the item carries `architect-ruled`, a new `needs-architect` label removes
-it in the same call, in both the kept branch and the branch that replaces the label with `blocked`,
-so an older ruling cannot release the new hold. It changes nothing when the label is absent. Write
-permission is what it reads, not organization membership: the workflow's token sees only public
-organization members, so an organization read would refuse every private member's ask, and an
-outsider never holds write permission.
+`gate` runs when the `needs-architect` label is added. It keeps the label when the newest ask by an
+author who can write to the repository carries a valid `Fails the two-way test:` line and a valid
+`Standing rulings:` line; when there is no ask, the item's own body counts only for an author who
+can write, and needs both lines. A line that says `none found in` is not valid on an item that has
+an earlier ruling by such an author: a comment older than the ask, or any comment when there is no
+ask. Otherwise it adds `blocked`, removes `needs-architect`, and says in a comment what the item
+lacks, in that order, so the item is never without a hold. When the item carries `architect-ruled`,
+a new `needs-architect` label removes it in the same call, in both the kept branch and the branch
+that replaces the label with `blocked`, so an older ruling cannot release the new hold. It changes
+nothing when the label is absent. Write permission is what it reads, not organization membership:
+the workflow's token sees only public organization members, so an organization read would refuse
+every private member's ask, and an outsider never holds write permission. A withdrawn ask is not
+read: here the comment `Ask withdrawn: <the ask's URL>`, the provisional form `asks` describes,
+counts when its author can write. A comment with the output of a reproduction is left out by
+`trust.outside_report`, here and by the other commands.
+
+A comment that another account edited last does not speak for its author, unless that account is a
+member of a trusted organization (`altered` in `trust.py`). An item where that happened to a trusted
+author's comment is not decided here, since an older ask or ruling must not speak in its place:
+`pending` leaves it out, `apply` prints `<owner>/<repo>#<N> unchanged: another account edited a
+comment`, and `asks` prints it as `owner` with the comment's URL. The owner reads what was edited; a
+member then deletes the comment, or vouches for its text by an edit that changes it. `gate` replaces
+the label with `blocked` on such an item, so the owner reads it; there the authors and the editors
+that count are instead those who can write to the repository, member or not, and an editor is a
+person.
 
 `pending` and `apply` read the item and its comments under the trust gate in `trust.py`: a
 `Ruling:` line from an untrusted author is ignored and changes nothing, and no untrusted text is
@@ -52,7 +89,8 @@ A trusted `Ruling:` line that carries a provisional mark, `(provisional)` or `<l
 provisional (<date>)`, is the repository owner's provisional ruling on a two-way door, so `pending`
 and `apply` do not read it and it adds no `architect-ruled`.
 
-Exit 0 on success, 1 when GitHub or the configuration fails, 2 on bad usage.
+Exit 0 on success, 1 when GitHub or the configuration fails or a release is refused, 2 on bad
+usage.
 
 BUGS. `pending` and `asks` read the first 100 open items for each label; past that limit, rulings
 and asks are missed. Under its own App token the owner cannot comment on a pull request (#336), so
@@ -63,13 +101,32 @@ it and `gate` refuses it, until the same issue. `pending` and `apply` do not rea
 as a heading, so an item that keeps `needs-architect` after one is listed by neither `pending` nor
 `asks`. The gate and `asks` test different author sets, for the reason above. A label added by a
 workflow's own `GITHUB_TOKEN` starts no workflow, so the gate does not see it, and `asks` does. The
-gate checks that a reason is stated, not that it is true: the owner's audit does that. A ruling by
+gate checks that a reason is stated, not that it is true, for both lines, and it does not check
+that a ruling is named: the owner's audit does that. A ruling by
 the architect whose `Ruling:` line carries a provisional mark (`(provisional)` or `<letter>,
 provisional (<date>)`) is read as the owner's, so the item keeps `needs-architect` until a
 `Ruling:` line without the mark is posted.
+
+`release` reads what its proof says, not who wrote it. Every agent shares one GitHub login with the
+architect, so it cannot tell his ruling from one that an agent wrote, nor a reviewer's review from
+one that the lane wrote. It does not judge that a ruling names the change, that the list is
+complete, or that a later ruling did not narrow the one linked: the final review does. A ruling
+with no provisional mark that answers another ask on the pull request counts for each earlier ask
+too. It reads no ruling that is written as a heading or in a file. When the head moves during a
+release, the label that it puts back is a person's, so a later release refuses it and the change is
+asked.
+
+Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#613: `STANDING`, `standing`,
+`lacks`, `earlier_ruling` and the form `Standing rulings:`. Provisional, minted 2026-12-25 (UTC) by
+lane/242-edited-comments (#242): `own_comments` and `LACKS_OWN_WORDS`. Provisional, minted
+2026-12-25 (UTC) by lane/683-ruled-hold-release: `release`, `LANE_HOLD`, `LABELERS`, `DRAINED`,
+`RECORD`, `CORRECTION`, `COMMENT_URL`, `COVERED`, `UNCOVERED`, `LOOSE`, `MERGES`, `pull_request`,
+`labeler_hold`, `clean_review`, `named_ruling`, `release_cases`, and the line forms
+`Covered by a ruling:` and `Not covered by a ruling:`.
 """
 
 import contextlib
+import copy
 import io
 import json
 import os
@@ -91,10 +148,31 @@ PROVISIONAL = re.compile(
 FAILS = re.compile(
     r'^Fails the two-way test:[ \t]*(one-way door|security and trust|money|outward step'
     r'|public name|standing approval)[;:.,][ \t]+\S', re.M | re.I)
-REFUSED = ('`needs-architect` was replaced with `blocked`: the newest `Ask:` on this item has no '
-           'valid `Fails the two-way test: <category>; <why>` line, so the decision is the '
-           "repository owner's to rule provisionally (`skills/writing/SKILL.md` in "
-           'nifeos/agent_workflow, "Asking for a ruling").')
+STANDING = re.compile(
+    r'^Standing rulings:[ \t]*(?:(none found in)[ \t]+[^\s<]'
+    r'|(?!none\b)[^\s<;][^\n;]*;[ \t]+[^\s<])',
+    re.M | re.I)
+LACKS_FAILS = 'a valid `Fails the two-way test: <category>; <why>` line'
+LACKS_STANDING = 'a valid `Standing rulings:` line'
+LACKS_OWN_WORDS = "its authors' own words, since another account edited a comment"
+LACKS_CHANGE = ('a `Standing rulings:` line that says why the earlier ruling on this item no '
+                'longer decides')
+REFUSED = ('`needs-architect` was replaced with `blocked`: this item lacks {lacking}, so {step} '
+           '(`skills/writing/SKILL.md` in nifeos/agent_workflow, "Asking for a ruling").')
+CHECK_FIRST = "it is the repository owner's to check first"
+RULE_FIRST = "the decision is the repository owner's to rule provisionally"
+LANE_HOLD = 'held-by-lane'
+LABELERS = ('github-actions[bot]',)
+DRAINED = 'nifeos/nife'
+RECORD = 'nifeos/record'
+CORRECTION = re.compile(r'notes/(?:coes|corrections)/[0-9]{4}-[0-9]{2}-[0-9]{2}[^/]*\.md')
+COMMENT_URL = (r'https://github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)/(?:issues|pull)/[1-9][0-9]*'
+               r'#issuecomment-([1-9][0-9]*)')
+COVERED = re.compile(r'Covered by a ruling:[ \t]+(\S.*?)[ \t]*;[ \t]+(' + COMMENT_URL + r')[ \t]*')
+UNCOVERED = 'Not covered by a ruling:'
+LOOSE = re.compile(r'(?:[\s>*_`+#|-]|[0-9]+[.)]|\[[ xX]\])*(?:not[\s*_`]+)?'
+                   r'covered[\s*_`]+by a ruling\b', re.I)
+MERGES = ('merge as is', 'merge after the should-fix items')
 REPOSITORY = re.compile(r'[A-Za-z0-9-]+/[A-Za-z0-9._-]+')
 TARGET = re.compile(REPOSITORY.pattern + r'#[1-9][0-9]*')
 USAGE = __doc__.split('\n\n')[1]
@@ -122,6 +200,24 @@ def pages(path):
             raise config.Failure(f'{path}: a page is not a list')
         items.extend(page)
     return items
+
+
+def without_reports(comments, bots):
+    """The comments, less those that carry the output of a reproduction."""
+    return [comment for comment in comments
+            if not (isinstance(comment, dict) and isinstance(comment.get('user'), dict)
+                    and trust.outside_report(comment['user'].get('login'), comment.get('body'),
+                                             bots))]
+
+
+def own_comments(repo, number, trusted):
+    """The comments of one item, without the output of a reproduction, and the first comment by a
+    trusted author that an account other than its author and the members edited last, or None."""
+    comments = pages(f'repos/{repo}/issues/{number}/comments?per_page=100')
+    kept = [comment for comment in comments
+            if isinstance(comment, dict) and trusted_ask(comment.get('user'), trusted)]
+    edited = trust.altered(kept, lambda user: trust.human_member(user, trusted), run=gh)
+    return without_reports(comments, trusted.bots), edited[0] if edited else None
 
 
 def find_ruling(comments, trusted, since):
@@ -234,7 +330,9 @@ def pending(repo, settings):
     numbers = {found['number'] for found in labelled(repo, LABEL)}
     for number in sorted(numbers):
         events = pages(f'repos/{repo}/issues/{number}/events?per_page=100')
-        comments = pages(f'repos/{repo}/issues/{number}/comments?per_page=100')
+        comments, edited = own_comments(repo, number, trusted)
+        if edited is not None:
+            continue
         found = find_ruling(comments, trusted, latest_label_since(events))
         if found is not None:
             print(f'{repo}#{number} {found[1]}')
@@ -249,10 +347,57 @@ def fails_category(text):
     return found.group(1).lower() if found else None
 
 
-def newest_ask(comments, counts):
-    """The newest `Ask:` comment whose user satisfies `counts`, or None.
+def standing(text):
+    """What the first valid `Standing rulings:` line says: `'none'` when none was found and it says
+    where, `'named'` when it names something and gives a reason after a semicolon, else None."""
+    if not isinstance(text, str):
+        return None
+    found = STANDING.search(text)
+    if not found:
+        return None
+    return 'none' if found.group(1) else 'named'
 
-    `counts` is called on no comment after the one returned."""
+
+def lacks(text, ruled_before):
+    """The lines that an ask lacks, empty when it is whole. `ruled_before` says whether the item
+    has an earlier ruling, which `none found in` does not answer."""
+    missing = []
+    if fails_category(text) is None:
+        missing.append(LACKS_FAILS)
+    line = standing(text)
+    if line is None:
+        missing.append(LACKS_STANDING)
+    elif line == 'none' and ruled_before:
+        missing.append(LACKS_CHANGE)
+    return missing
+
+
+def earlier_ruling(comments, counts, before):
+    """True when a comment older than `before`, by a user that satisfies `counts`, carries a
+    ruling and does not start with `Ask:`. When `before` is None, every comment is older."""
+    for comment in comments:
+        if not isinstance(comment, dict):
+            continue
+        body = comment.get('body')
+        if not isinstance(body, str) or body.startswith('Ask:') or not ASK_RULED.search(body):
+            continue
+        created = comment.get('created_at')
+        if before is not None and not (isinstance(created, str) and created < before):
+            continue
+        if counts(comment.get('user')):
+            return True
+    return False
+
+
+def newest_ask(comments, counts):
+    """The newest `Ask:` comment whose user satisfies `counts` and that is not withdrawn, or None.
+
+    `counts` is called on no ask older than the one returned. An ask is withdrawn when a comment
+    whose user satisfies `counts` starts `Ask withdrawn: <the ask's html_url>`, followed by white
+    space or the end of the body (a provisional form, minted 2026-12-24 (UTC) by
+    lane/304-dependency-review-results); `counts` is called on the author of such a comment only
+    when it names an ask whose own author has passed. An ask with no `html_url` text is not
+    withdrawn."""
     asked = [comment for comment in comments
              if isinstance(comment, dict)
              and isinstance(comment.get('created_at'), str)
@@ -260,9 +405,22 @@ def newest_ask(comments, counts):
              and comment['body'].startswith('Ask:')]
     asked.sort(key=lambda comment: comment['created_at'], reverse=True)
     for comment in asked:
-        if counts(comment.get('user')):
+        if counts(comment.get('user')) and not withdrawn(comment, comments, counts):
             return comment
     return None
+
+
+def withdrawn(ask, comments, counts):
+    """True when a comment whose user satisfies `counts` withdraws this ask."""
+    url = ask.get('html_url')
+    if not isinstance(url, str) or not url:
+        return False
+    names = re.compile(re.escape(f'Ask withdrawn: {url}') + r'(?=\s|\Z)')
+    return any(isinstance(comment, dict)
+               and isinstance(comment.get('body'), str)
+               and names.match(comment['body'])
+               and counts(comment.get('user'))
+               for comment in comments)
 
 
 def trusted_ask(user, trusted):
@@ -304,7 +462,10 @@ def asks(repo, settings):
         found = items[number]
         reference = f'{repo}#{number}'
         labels = item_names(found, reference)
-        comments = pages(f'repos/{repo}/issues/{number}/comments?per_page=100')
+        comments, edited = own_comments(repo, number, trusted)
+        if edited is not None:
+            print(f'{reference} owner {item_url(edited, reference)}')
+            continue
         ask = newest_ask(comments, lambda user: trusted_ask(user, trusted))
         if ask is None:
             if LABEL not in labels:
@@ -325,6 +486,8 @@ def asks(repo, settings):
             print(f'{reference} owner {url}')
         elif LABEL in labels:
             print(f'{reference} architect {url}')
+        elif standing(ask.get('body')) is None:
+            print(f'{reference} owner {url}')
         else:
             print(f'{reference} review {url}')
     return 0
@@ -362,18 +525,37 @@ def gate(target, settings):
         print(f'{reference} unchanged: no needs-architect')
         return 0
     bots = frozenset(login.lower() for login in settings['trust']['bots'])
+    known = {}
+
+    def counts(user):
+        login = user.get('login') if isinstance(user, dict) else None
+        if login not in known:
+            known[login] = writes(repo, user, bots)
+        return known[login]
+
+    # Only a comment whose author counts is looked up: a comment by anyone else changes nothing,
+    # also when its text changes during this run, and no later run would judge the item again.
     comments = pages(f'repos/{repo}/issues/{number}/comments?per_page=100')
-    ask = newest_ask(comments, lambda user: writes(repo, user, bots))
+    edited = trust.altered([comment for comment in comments
+                            if isinstance(comment, dict) and counts(comment.get('user'))],
+                           lambda user: user.get('type') == 'User' and counts(user), run=gh)
+    comments = without_reports(comments, bots)
+    ask = newest_ask(comments, counts)
     if ask is None:
-        text = found.get('body') if writes(repo, found.get('user'), bots) else None
+        text = found.get('body') if counts(found.get('user')) else None
+        before = None
     else:
         text = ask.get('body')
-    category = fails_category(text)
-    if category is not None:
+        before = ask.get('created_at')
+    if edited:
+        missing = [LACKS_OWN_WORDS]
+    else:
+        missing = lacks(text, earlier_ruling(comments, counts, before))
+    if not missing:
         if RULED in labels:
             gh('api', '-X', 'DELETE', f'repos/{repo}/issues/{number}/labels/{RULED}')
             print(f'{reference} removed architect-ruled')
-        print(f'{reference} kept needs-architect: {category}')
+        print(f'{reference} kept needs-architect: {fails_category(text)}')
         return 0
     gh('api', '--method', 'POST', f'repos/{repo}/issues/{number}/labels',
        '-f', f'labels[]={HOLD}')
@@ -382,7 +564,9 @@ def gate(target, settings):
         gh('api', '-X', 'DELETE', f'repos/{repo}/issues/{number}/labels/{RULED}')
         print(f'{reference} removed architect-ruled')
     gh('api', '--method', 'POST', f'repos/{repo}/issues/{number}/comments',
-       '-f', f'body={REFUSED}')
+       '-f', 'body=' + REFUSED.format(
+           lacking=' and '.join(missing),
+           step=RULE_FIRST if LACKS_FAILS in missing else CHECK_FIRST))
     print(f'{reference} replaced needs-architect with blocked')
     return 0
 
@@ -398,7 +582,10 @@ def apply(target, settings, dry_run):
         print(f'{reference} unchanged: no needs-architect')
         return 0
     events = pages(f'repos/{repo}/issues/{number}/events?per_page=100')
-    comments = pages(f'repos/{repo}/issues/{number}/comments?per_page=100')
+    comments, edited = own_comments(repo, number, trusted)
+    if edited is not None:
+        print(f'{reference} unchanged: another account edited a comment')
+        return 0
     found = find_ruling(comments, trusted, latest_label_since(events))
     if found is None:
         print(f'{reference} unchanged: no trusted ruling')
@@ -414,6 +601,244 @@ def apply(target, settings, dry_run):
     print(f'{reference} removed needs-architect')
     print(f'{reference} added architect-ruled')
     print(f'{reference} record ruling: {found[1]}')
+    return 0
+
+
+def pull_request(repo, number):
+    """The pull request object, with the fields that `release` reads checked."""
+    reference = f'{repo}#{number}'
+    out = gh('api', f'repos/{repo}/pulls/{number}')
+    try:
+        found = json.loads(out or '{}')
+    except ValueError:
+        raise config.Failure(f'{reference}: the pull request is malformed')
+    head = found.get('head') if isinstance(found, dict) else None
+    sha = head.get('sha') if isinstance(head, dict) else None
+    if not (isinstance(sha, str) and re.fullmatch(r'[0-9a-fA-F]{40}', sha)
+            and isinstance(found.get('state'), str)
+            and isinstance(found.get('labels'), list)
+            and type(found.get('changed_files')) is int
+            and 'body' in found and isinstance(found['body'], (str, type(None)))):
+        raise config.Failure(f'{reference}: the pull request is malformed')
+    return found
+
+
+def labeler_hold(repo, number, pull, trusted):
+    """The time at which a labeler put `needs-architect` on, when its hold is one that a ruling
+    given elsewhere may release; otherwise a Failure."""
+    reference = f'{repo}#{number}'
+
+    def refuse(why):
+        raise config.Failure(f'{reference}: {why}')
+
+    if pull['state'] != 'open':
+        refuse('the pull request is not open')
+    if not trusted_ask(pull.get('user'), trust.wait_trust(trusted)):
+        refuse('its author is not a lane')
+    labels = item_names(pull, reference)
+    if LABEL not in labels:
+        refuse('it does not carry needs-architect')
+    if LANE_HOLD in labels:
+        refuse('it carries held-by-lane')
+    newest = None
+    for event in pages(f'repos/{repo}/issues/{number}/events?per_page=100'):
+        if not isinstance(event, dict) or event.get('event') != 'labeled':
+            continue
+        label = event.get('label')
+        if not isinstance(label, dict) or label.get('name') != LABEL:
+            continue
+        if not isinstance(event.get('created_at'), str):
+            refuse('no event says who put needs-architect on')
+        if newest is None or event['created_at'] >= newest['created_at']:
+            newest = event
+    actor = newest.get('actor') if newest is not None else None
+    login = actor.get('login') if isinstance(actor, dict) else None
+    if not isinstance(login, str) or not login:
+        refuse('no event says who put needs-architect on')
+    if login not in LABELERS:
+        refuse(f'{login} put needs-architect on, not a labeler')
+    if repo.lower() == RECORD:
+        files = pages(f'repos/{repo}/pulls/{number}/files?per_page=100')
+        if len(files) != pull['changed_files']:
+            refuse(f'read {len(files)} changed files, GitHub counts {pull["changed_files"]}')
+        for changed in files:
+            filename = changed.get('filename') if isinstance(changed, dict) else None
+            status = changed.get('status') if isinstance(changed, dict) else None
+            if not isinstance(filename, str) or not isinstance(status, str):
+                refuse('a changed file is malformed')
+            if status not in ('modified', 'removed') and CORRECTION.fullmatch(filename):
+                refuse(f'{filename} adds a correction of error, which only a ruling on this '
+                       'pull request releases')
+    return newest['created_at']
+
+
+def clean_review(repo, number, head, held_since, settings, trusted):
+    """`(review, covered)` for the newest final review, when it says to merge at `head` and lists
+    each change with its ruling; `covered` is a list of `(change, url)`. Otherwise a Failure."""
+    reference = f'{repo}#{number}'
+
+    def refuse(why):
+        raise config.Failure(f'{reference}: {why}')
+
+    reviews = pages(f'repos/{repo}/pulls/{number}/reviews?per_page=100')
+    reviewers = trust.load_review_trust(settings, run=gh)
+    final = None
+    newest = ''
+    for review in reviews:
+        if not isinstance(review, dict):
+            continue
+        body = review.get('body')
+        if not (isinstance(body, str) and trusted_ask(review.get('user'), reviewers)):
+            continue
+        if not any(line.startswith('# Review of ') for line in body.splitlines()[:3]):
+            continue
+        submitted = review.get('submitted_at')
+        submitted = submitted if isinstance(submitted, str) else ''
+        if final is None or submitted >= newest:
+            final, newest = review, submitted
+    if final is None:
+        refuse('no final review')
+    url = final.get('html_url')
+    if final.get('state') not in ('COMMENTED', 'APPROVED'):
+        refuse(f'the final review {url} does not stand')
+    if final.get('commit_id') != head:
+        refuse(f'the final review {url} did not read the head {head}')
+    if not newest > held_since:
+        refuse(f'the final review {url} is not newer than the label')
+    if trust.altered([final], lambda user: trust.human_member(user, trusted), run=gh):
+        refuse(f'another account edited the final review {url}')
+    lines = final['body'].splitlines()
+    verdicts = [line[len('**Verdict:**'):].strip() for line in lines
+                if line.startswith('**Verdict:**')]
+    if len(verdicts) != 1 or verdicts[0] not in MERGES:
+        refuse(f'the final review {url} does not say to merge')
+    one_ruling = f'the final review {url} has a line that does not name one ruling: '
+    for line in lines:
+        if LOOSE.match(line) and not line.startswith(('Covered by a ruling:', UNCOVERED)):
+            refuse(one_ruling + line)
+    covered = []
+    for line in lines:
+        if not line.startswith('Covered by a ruling:'):
+            continue
+        match = COVERED.fullmatch(line)
+        if match is None or '#issuecomment-' in match.group(1):
+            refuse(one_ruling + line)
+        covered.append((match.group(1), match.group(2)))
+    uncovered = [line[len(UNCOVERED):].strip() for line in lines if line.startswith(UNCOVERED)]
+    if uncovered != ['none']:
+        refuse(f'the final review {url} does not say that every change is covered')
+    if not covered:
+        refuse(f'the final review {url} names no covered change')
+    return final, covered
+
+
+def named_ruling(url, pull, reference, settings, trusted):
+    """A Failure unless the pull request links the comment at `url` and it is the decision
+    maker's ruling, as he left it."""
+
+    def refuse(why):
+        raise config.Failure(f'{reference}: {why}')
+
+    if not re.search(re.escape(url) + r'(?![0-9])', pull['body'] or ''):
+        refuse(f'its body does not link {url}')
+    owner, name, comment_id = re.fullmatch(COMMENT_URL, url).groups()
+    if owner.lower() not in [org.lower() for org in settings['trust']['organizations']]:
+        refuse(f'{url} is outside the trusted organizations')
+    out = gh('api', f'repos/{owner}/{name}/issues/comments/{comment_id}')
+    try:
+        comment = json.loads(out or '{}')
+    except ValueError:
+        comment = None
+    if not isinstance(comment, dict) or comment.get('html_url') != url:
+        refuse(f"{url} is not the comment's own address")
+    decision_maker = settings['governance']['decision_maker'].lower()
+
+    def decides(user):
+        return (isinstance(user, dict) and trust.human_member(user, trusted)
+                and user['login'].lower() == decision_maker)
+
+    if not decides(comment.get('user')):
+        refuse(f'{url} is not by the decision maker')
+    if trust.altered([comment], decides, run=gh):
+        refuse(f'another account edited {url}')
+    if find_ruling([comment], trusted, None) is None:
+        refuse(f'{url} holds no ruling that is not provisional')
+
+
+def release(target, settings, dry_run):
+    """Remove a labeler's `needs-architect` when a final review at the head names a ruling of the
+    architect for each change. `architect-ruled` is never added."""
+    repo, _, number_text = target.partition('#')
+    number = int(number_text)
+    reference = f'{repo}#{number}'
+    organizations = [org.lower() for org in settings['trust']['organizations']]
+    if repo.partition('/')[0].lower() not in organizations:
+        raise config.Failure(f'{reference}: not a repository of the trusted organizations')
+    if repo.lower() == DRAINED:
+        raise config.Failure(f'{reference}: the merge drain of nifeos/nife puts the label back, '
+                             'so a release does not last there (nifeos/nife#5372)')
+    trusted = trust.load_trust(settings, run=gh)
+    pull = pull_request(repo, number)
+    held_since = labeler_hold(repo, number, pull, trusted)
+    comments, edited = own_comments(repo, number, trusted)
+    if edited is not None:
+        raise config.Failure(f'{reference}: another account edited a comment')
+    ask = newest_ask(comments, lambda user: trusted_ask(user, trusted))
+    if ask is not None and not ask_ruled(comments, trusted, ask.get('created_at')):
+        raise config.Failure(f'{reference}: the ask {ask.get("html_url")} waits for its ruling')
+    for comment in comments:
+        if not (isinstance(comment, dict) and isinstance(comment.get('body'), str)
+                and comment['body'].startswith('Ask:')
+                and trusted_ask(comment.get('user'), trusted)
+                and not withdrawn(comment, comments, lambda user: trusted_ask(user, trusted))
+                and fails_category(comment['body']) is not None):
+            continue
+        created = comment.get('created_at')
+        if not isinstance(created, str) or find_ruling(comments, trusted, created) is None:
+            raise config.Failure(f'{reference}: the ask {comment.get("html_url")} waits for a '
+                                 'ruling of the architect')
+    head = pull['head']['sha']
+    review, covered = clean_review(repo, number, head, held_since, settings, trusted)
+    urls = list(dict.fromkeys(url for _, url in covered))
+    for url in urls:
+        named_ruling(url, pull, reference, settings, trusted)
+    if ask_ruled(comments, trusted, review['submitted_at']):
+        raise config.Failure(f'{reference}: the final review {review.get("html_url")} is older '
+                             'than a ruling on this pull request')
+    if dry_run:
+        print(f'{reference} would release needs-architect at {head}: {", ".join(urls)}')
+        return 0
+    text = '\n'.join([
+        f'Hold released under a ruling: `needs-architect` comes off at {head}.',
+        '',
+        f'The final review {review.get("html_url")} read this head. It lists each change that '
+        'needs the architect with the ruling of his that names it, and finds no other:',
+        '',
+        *(f'- {change}; {url}' for change, url in covered),
+        '',
+        'The next commit ends this release: `architect-ruled` is not added, so the labeler '
+        'judges that commit again.',
+    ])
+    gh('api', '--method', 'POST', f'repos/{repo}/issues/{number}/comments', '-f', f'body={text}')
+    try:
+        gh('api', '-X', 'DELETE', f'repos/{repo}/issues/{number}/labels/{LABEL}')
+    except config.Failure:
+        raise config.Failure(f'{reference}: needs-architect was not removed, though the comment '
+                             'says so')
+    try:
+        moved = pull_request(repo, number)['head']['sha'] != head
+    except config.Failure:
+        moved = True
+    if moved:
+        try:
+            gh('api', '--method', 'POST', f'repos/{repo}/issues/{number}/labels',
+               '-f', f'labels[]={LABEL}')
+        except config.Failure:
+            raise config.Failure(f'{reference}: the head moved during the release and '
+                                 'needs-architect is OFF: put it back on')
+        raise config.Failure(f'{reference}: the head moved during the release, so '
+                             'needs-architect is back on')
+    print(f'{reference} released needs-architect at {head}')
     return 0
 
 
@@ -437,6 +862,12 @@ def main(argv):
         except config.Failure as err:
             print(f'ruling.py: {err}', file=sys.stderr)
             return 1
+    if len(words) == 2 and words[0] == 'release' and TARGET.fullmatch(words[1]):
+        try:
+            return release(words[1], config.load(), dry_run)
+        except config.Failure as err:
+            print(f'ruling.py: {err}', file=sys.stderr)
+            return 1
     if len(words) == 2 and words[0] == 'asks' and REPOSITORY.fullmatch(words[1]):
         try:
             return asks(words[1], config.load())
@@ -453,6 +884,374 @@ def main(argv):
     return 2
 
 
+def release_cases():
+    """The self-test cases of `release`, as `(name, got, want)`, with a fake GitHub of their own."""
+    target = 'partsfoundry/crate#7'
+    head = 'a' * 40
+    older = 'c' * 40
+    removed_url = 'https://github.com/nifeos/agent_workflow/issues/555#issuecomment-801'
+    edit_url = 'https://github.com/nifeos/record/issues/898#issuecomment-802'
+    other_url = 'https://github.com/other/repo/issues/1#issuecomment-803'
+    elsewhere_url = 'https://github.com/nifeos/agent_workflow/issues/554#issuecomment-801'
+    pull_url = 'https://github.com/nifeos/agent_workflow/pull/555#issuecomment-801'
+    ask_url = 'https://github.com/partsfoundry/crate/pull/7#issuecomment-901'
+    review_url = 'https://github.com/partsfoundry/crate/pull/7#pullrequestreview-700'
+    none = 'Not covered by a ruling: none'
+    first = f'Covered by a ruling: a removed method; {removed_url}'
+    second = f'Covered by a ruling: an edit of decision 5; {edit_url}'
+    app = {'__typename': 'Bot', 'login': 'nifeos-agents'}
+    member_editor = {'__typename': 'User', 'login': 'member'}
+
+    def user(login, kind='User'):
+        return {'login': login, 'type': kind}
+
+    def comment(comment_id, url, body, at='2027-01-02T00:00:00Z', login='calef'):
+        return {'id': comment_id, 'node_id': f'C{comment_id}', 'html_url': url, 'body': body,
+                'created_at': at, 'user': user(login), 'editor': None}
+
+    def review_body(*lines, verdict='merge as is'):
+        return '\n'.join([f'# Review of {target}', '', f'**Verdict:** {verdict}', '',
+                          '## Changes that a ruling covers', '', *lines, ''])
+
+    def review(review_id=700, body=None, commit=head, at='2027-01-03T00:00:00Z'):
+        return {'node_id': f'R{review_id}', 'html_url': review_url,
+                'body': review_body(first, second, none) if body is None else body,
+                'commit_id': commit, 'submitted_at': at, 'state': 'COMMENTED',
+                'user': user('member'), 'editor': None}
+
+    def labeled(actor='github-actions[bot]', at='2027-01-01T00:00:00Z'):
+        return {'event': 'labeled', 'created_at': at, 'label': {'name': LABEL},
+                'actor': {'login': actor}}
+
+    valid = {
+        'target': target,
+        'pull': {'state': 'open', 'head': {'sha': head}, 'changed_files': 1,
+                 'labels': [{'name': LABEL}], 'user': user('member'),
+                 'body': f'Ruled: {removed_url} and {edit_url}\n'},
+        'events': [labeled()],
+        'comments': [],
+        'reviews': [review()],
+        'rulings': {
+            'nifeos/agent_workflow/801': comment(801, removed_url, 'Ruling: Remove it.'),
+            'nifeos/record/802': comment(802, edit_url, 'Ruling: Edit it.'),
+            'other/repo/803': comment(803, other_url, 'Ruling: Yes.'),
+        },
+        'files': [{'filename': 'design/decisions/1.md', 'status': 'modified'}],
+        'fail': (),
+        'later_head': head,
+        'dry': False,
+    }
+
+    def run(world):
+        repo, _, number = world['target'].partition('#')
+        calls, made = [], []
+        pull_reads = []
+
+        def fail(what):
+            if what in world['fail']:
+                raise config.Failure(f'no {what}')
+
+        def nodes(ids):
+            found = [*world['comments'], *world['reviews'], *world['rulings'].values()]
+            return json.dumps([
+                {'id': one['node_id'], 'body': one['body'],
+                 'lastEditedAt': one['editor'] and '2027-03-01T00:00:00Z',
+                 'author': {'__typename': 'User', 'login': one['user']['login']},
+                 'editor': one['editor']}
+                for one in found if one['node_id'] in ids])
+
+        def fake(*args):
+            calls.append(args)
+            base = f'repos/{repo}'
+            if args[:2] == ('api', 'graphql'):
+                fail('edit record')
+                return nodes({word[len('ids[]='):] for word in args if word.startswith('ids[]=')})
+            if args[:2] == ('api', '--paginate') and args[2].startswith('orgs/'):
+                return 'calef\nmember\n'
+            if args[:3] == ('api', '--paginate', '--slurp'):
+                kinds = {f'{base}/issues/{number}/events?per_page=100': 'events',
+                         f'{base}/issues/{number}/comments?per_page=100': 'comments',
+                         f'{base}/pulls/{number}/reviews?per_page=100': 'reviews',
+                         f'{base}/pulls/{number}/files?per_page=100': 'files'}
+                if args[3] in kinds:
+                    fail(kinds[args[3]])
+                    return json.dumps([world[kinds[args[3]]]])
+            if args == ('api', f'{base}/pulls/{number}'):
+                pull_reads.append(args)
+                fail('pull request')
+                pull = copy.deepcopy(world['pull'])
+                if len(pull_reads) > 1:
+                    fail('second read')
+                    pull['head']['sha'] = world['later_head']
+                return json.dumps(pull)
+            found = re.fullmatch(r'repos/(.+)/issues/comments/([0-9]+)', args[1])
+            if len(args) == 2 and found is not None:
+                key = f'{found.group(1)}/{found.group(2)}'
+                if key in world['rulings']:
+                    fail('ruling comment')
+                    return json.dumps(world['rulings'][key])
+            if args[:4] == ('api', '--method', 'POST', f'{base}/issues/{number}/comments'):
+                made.append(args)
+                return ''
+            if args[:4] == ('api', '--method', 'POST', f'{base}/issues/{number}/labels'):
+                made.append(args)
+                fail('POST of the label')
+                return ''
+            if args[:3] == ('api', '-X', 'DELETE') and args[3].startswith(
+                    f'{base}/issues/{number}/labels/'):
+                made.append(args)
+                fail('DELETE')
+                return ''
+            raise config.Failure(f'unexpected call {args}')
+
+        saved_gh = gh
+        saved_env = os.environ.pop(config.ENV, None)
+        globals()['gh'] = fake
+        out, err = io.StringIO(), io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = main(['release', world['target'],
+                             *(['--dry-run'] if world['dry'] else [])])
+        finally:
+            globals()['gh'] = saved_gh
+            if saved_env is not None:
+                os.environ[config.ENV] = saved_env
+        return (code, out.getvalue(), err.getvalue(), made), calls
+
+    def released_text(pairs=None):
+        pairs = pairs or [first, second]
+        return '\n'.join([
+            f'Hold released under a ruling: `needs-architect` comes off at {head}.',
+            '',
+            f'The final review {review_url} read this head. It lists each change that needs the '
+            'architect with the ruling of his that names it, and finds no other:',
+            '',
+            *(f'- {line[len("Covered by a ruling: "):]}' for line in pairs),
+            '',
+            'The next commit ends this release: `architect-ruled` is not added, so the labeler '
+            'judges that commit again.',
+        ])
+
+    def posted(repo='partsfoundry/crate', pairs=None):
+        return ('api', '--method', 'POST', f'repos/{repo}/issues/7/comments',
+                '-f', f'body={released_text(pairs)}')
+
+    def deleted(repo='partsfoundry/crate'):
+        return ('api', '-X', 'DELETE', f'repos/{repo}/issues/7/labels/{LABEL}')
+
+    restored = ('api', '--method', 'POST', 'repos/partsfoundry/crate/issues/7/labels',
+                '-f', f'labels[]={LABEL}')
+
+    def done(reference=target, repo='partsfoundry/crate', pairs=None):
+        return (0, f'{reference} released needs-architect at {head}\n', '',
+                [posted(repo, pairs), deleted(repo)])
+
+    def refused(message, made=(), reference=target):
+        return (1, '', f'ruling.py: {reference}: {message}\n', list(made))
+
+    def change(edit):
+        world = copy.deepcopy(valid)
+        edit(world)
+        return world
+
+    cases = []
+
+    def case(name, edit, want):
+        cases.append((f'release: {name}', run(change(edit))[0], want))
+
+    def body_of(*lines, **verdict):
+        def edit(world):
+            world['reviews'][0]['body'] = review_body(*lines, **verdict)
+        return edit
+
+    def put(*path_and_value):
+        *path, key, value = path_and_value
+
+        def edit(world):
+            for step in path:
+                world = world[step]
+            world[key] = value
+        return edit
+
+    def both(*edits):
+        def edit(world):
+            for one in edits:
+                one(world)
+        return edit
+
+    case('released', lambda world: None, done())
+
+    shared = f'Covered by a ruling: a removed trait; {removed_url}'
+    got, calls = run(change(body_of(first, shared, none)))
+    reads_of_it = [call for call in calls if call[-1].endswith('/issues/comments/801')]
+    cases.append(('release: released with one ruling for two changes', (got, len(reads_of_it)),
+                  (done(pairs=[first, shared]), 1)))
+
+    case('dry run', put('dry', True),
+         (0, f'{target} would release needs-architect at {head}: {removed_url}, {edit_url}\n',
+          '', []))
+
+    at = f'the final review {review_url} '
+    unnamed = refused(at + 'does not say that every change is covered')
+    case('an unnamed break',
+         body_of(first, second, 'Not covered by a ruling: the removed method x'), unnamed)
+    case('both answers', body_of(first, second, none, 'Not covered by a ruling: x'), unnamed)
+    case('no Not covered line', body_of(first, second), unnamed)
+    case('no covered line', body_of(none), refused(at + 'names no covered change'))
+
+    def loose(name, line):
+        case(name, body_of(first, second, none, line),
+             refused(at + f'has a line that does not name one ruling: {line}'))
+
+    loose('a covered line with no link', 'Covered by a ruling: x; see above')
+    loose('a covered line with two rulings',
+          f'Covered by a ruling: x; {removed_url}; {edit_url}')
+    loose('a covered line in a list', '- Covered by a ruling: y; see above')
+    loose('a covered line in bold', '**Covered by a ruling:** y; see above')
+    loose('an uncovered line in a list', '- Not covered by a ruling: y')
+    loose('an uncovered line as a heading', '### Not covered by a ruling: y')
+    loose('an uncovered line in a table', '| Not covered by a ruling: y |')
+    loose('an uncovered line partly bold', '**Not** covered by a ruling: y')
+
+    stale = refused(at + f'did not read the head {head}')
+    case('an older head', put('reviews', 0, 'commit_id', older), stale)
+    case('a newer review at an older head',
+         lambda world: world['reviews'].append(
+             review(701, commit=older, at='2027-01-04T00:00:00Z')), stale)
+    case('older than the label', put('events', [labeled(at='2027-01-04T00:00:00Z')]),
+         refused(at + 'is not newer than the label'))
+    case('a review by a stranger', put('reviews', 0, 'user', user('stranger')),
+         refused('no final review'))
+    case('a dismissed review', put('reviews', 0, 'state', 'DISMISSED'),
+         refused(at + 'does not stand'))
+    case('a review that another account edited', put('reviews', 0, 'editor', app),
+         refused(f'another account edited the final review {review_url}'))
+    no_merge = refused(at + 'does not say to merge')
+    case('verdict needs the architect',
+         body_of(first, second, none, verdict='needs the architect'), no_merge)
+    case('a verdict with a condition',
+         body_of(first, second, none, verdict='merge as is, once the hold is ruled'), no_merge)
+
+    unlinked = refused(f'its body does not link {edit_url}')
+    case('not linked', put('pull', 'body', f'Ruled: {removed_url}\n'), unlinked)
+    case('linked as the start of a longer number',
+         put('pull', 'body', f'Ruled: {removed_url} and {edit_url}9\n'), unlinked)
+
+    def ruling(field, value):
+        return put('rulings', 'nifeos/agent_workflow/801', field, value)
+
+    no_ruling = refused(f'{removed_url} holds no ruling that is not provisional')
+    case('a provisional ruling', ruling('body', 'Ruling: B (provisional)'), no_ruling)
+    case('a ruling quoted in an ask', ruling('body', 'Ask: which?\n\nRuling: B'), no_ruling)
+    case('a ruling by another member', ruling('user', user('member')),
+         refused(f'{removed_url} is not by the decision maker'))
+    case('a ruling edited by another member', ruling('editor', member_editor),
+         refused(f'another account edited {removed_url}'))
+
+    def linked(url):
+        return both(body_of(f'Covered by a ruling: x; {url}', none),
+                    put('pull', 'body', f'Ruled: {url}\n'))
+
+    case('a ruling outside the organizations', linked(other_url),
+         refused(f'{other_url} is outside the trusted organizations'))
+    case('a comment of another item', linked(elsewhere_url),
+         refused(f"{elsewhere_url} is not the comment's own address"))
+    case('a pull link to a comment on an issue', linked(pull_url),
+         refused(f"{pull_url} is not the comment's own address"))
+
+    case('a label that a person put on', put('events', [labeled(actor='calef')]),
+         refused('calef put needs-architect on, not a labeler'))
+    case('held-by-lane', put('pull', 'labels', [{'name': LABEL}, {'name': LANE_HOLD}]),
+         refused('it carries held-by-lane'))
+    case('no label', put('pull', 'labels', []), refused('it does not carry needs-architect'))
+    case('closed', put('pull', 'state', 'closed'), refused('the pull request is not open'))
+    outside = refused('its author is not a lane')
+    case('an outside author', put('pull', 'user', user('stranger')), outside)
+    case('Dependabot', put('pull', 'user', user('dependabot[bot]', 'Bot')), outside)
+
+    def said(comment_id, body, at, url=None):
+        return comment(comment_id, url or f'{ask_url}{comment_id}', body, at=at)
+
+    asked = said(901, 'Ask: which?', '2027-01-02T00:00:00Z', url=ask_url)
+    case('a waiting ask', put('comments', [asked]),
+         refused(f'the ask {ask_url} waits for its ruling'))
+    case('a ruled ask',
+         put('comments', [asked, said(902, 'Ruling: yes', '2027-01-02T01:00:00Z')]), done())
+    after = refused(at + 'is older than a ruling on this pull request')
+    for form, body in (('a line', 'Ruling: no'), ('a heading', '## Ruling\n\nNo.')):
+        case(f'a ruling after the final review, as {form}',
+             put('comments', [asked, said(902, body, '2027-01-04T00:00:00Z')]), after)
+    case('a withdrawn ask',
+         put('comments', [asked, said(902, f'Ask withdrawn: {ask_url}', '2027-01-02T01:00:00Z')]),
+         done())
+
+    claimed = said(901, 'Ask: which?\n\nFails the two-way test: public name; it names.',
+                   '2027-01-02T00:00:00Z', url=ask_url)
+    unruled = refused(f'the ask {ask_url} waits for a ruling of the architect')
+    case('an ask of the architect under an answer to a later ask',
+         put('comments', [claimed, said(902, 'Ask: and this?', '2027-01-02T01:00:00Z'),
+                          said(903, 'Ruling: B (provisional)', '2027-01-02T02:00:00Z')]), unruled)
+    case('an ask of the architect with a provisional ruling',
+         put('comments', [claimed, said(902, 'Ruling: A (provisional)', '2027-01-02T01:00:00Z')]),
+         unruled)
+    case('an ask of the architect that he ruled',
+         put('comments', [claimed, said(902, 'Ruling: A', '2027-01-02T01:00:00Z')]), done())
+    case('a withdrawn ask of the architect',
+         put('comments', [claimed,
+                          said(902, f'Ask withdrawn: {ask_url}', '2027-01-02T01:00:00Z')]),
+         done())
+    case('a label that a person put on again',
+         put('events', [labeled(), labeled(actor='calef', at='2027-01-02T00:00:00Z')]),
+         refused('calef put needs-architect on, not a labeler'))
+    case('two verdicts',
+         body_of(first, second, none, '**Verdict:** needs the architect'), no_merge)
+    edited_comment = said(902, 'Hello.', '2027-01-02T00:00:00Z')
+    edited_comment['editor'] = app
+    case('a comment that another account edited', put('comments', [edited_comment]),
+         refused('another account edited a comment'))
+    loose('an uncovered line bold up to covered', '**Not covered** by a ruling: y')
+    loose('an uncovered line in a task list', '- [ ] Not covered by a ruling: y')
+
+    for name, other, message in (
+            ('nifeos/nife', 'nifeos/nife#7',
+             'the merge drain of nifeos/nife puts the label back, so a release does not last '
+             'there (nifeos/nife#5372)'),
+            ('a repository outside the organizations', 'other/crate#7',
+             'not a repository of the trusted organizations')):
+        got, calls = run(change(put('target', other)))
+        cases.append((f'release: {name}', (got, calls),
+                      (refused(message, reference=other), [])))
+
+    record = put('target', 'nifeos/record#7')
+    case('nifeos/record, decision edit', record, done('nifeos/record#7', 'nifeos/record'))
+    correction = put('files', [{'filename': 'notes/coes/2027-01-01-x.md', 'status': 'added'}])
+    for name, other in (('a new correction of error', 'nifeos/record#7'),
+                        ('a new correction of error on nifeos/Record', 'nifeos/Record#7')):
+        case(f'nifeos/record, {name}', both(put('target', other), correction),
+             refused('notes/coes/2027-01-01-x.md adds a correction of error, which only a ruling '
+                     'on this pull request releases', reference=other))
+    case('nifeos/record, files cut short', both(record, put('pull', 'changed_files', 2)),
+         refused('read 1 changed files, GitHub counts 2', reference='nifeos/record#7'))
+
+    for what in ('pull request', 'events', 'comments', 'reviews', 'ruling comment',
+                 'edit record'):
+        case(f'a failed read of the {what}', put('fail', (what,)),
+             (1, '', f'ruling.py: no {what}\n', []))
+
+    moved = refused('the head moved during the release, so needs-architect is back on',
+                    [posted(), deleted(), restored])
+    case('the head moves', put('later_head', older), moved)
+    case('the second read fails', put('fail', ('second read',)), moved)
+    case('the DELETE fails', put('fail', ('DELETE',)),
+         refused('needs-architect was not removed, though the comment says so',
+                 [posted(), deleted()]))
+    case('the head moves and the POST fails',
+         both(put('later_head', older), put('fail', ('POST of the label',))),
+         refused('the head moved during the release and needs-architect is OFF: put it back on',
+                 [posted(), deleted(), restored]))
+    return cases
+
+
 def selftest():
     member = {'login': 'member', 'type': 'User'}
     stranger = {'login': 'stranger', 'type': 'User'}
@@ -466,8 +1265,9 @@ def selftest():
             found['label'] = {'name': label}
         return found
 
-    def comment(comment_id, at, body, user=member, url=None):
+    def comment(comment_id, at, body, user=member, url=None, editor=None, later=None):
         return {'id': comment_id, 'created_at': at, 'body': body, 'user': user,
+                'node_id': f'{comment_id} {body}', 'editor': editor, 'later': later or body,
                 'html_url': url or f'https://github.com/o/r/issues/0#issuecomment-{comment_id}'}
 
     found_items = {}
@@ -508,8 +1308,19 @@ def selftest():
                 'body': found['body'], 'user': found['user'],
                 'html_url': found['html_url']}
 
+    def edits(ids):
+        found = [one for item in found_items.values() for page in item['comments'] for one in page
+                 if isinstance(one, dict) and one.get('node_id') in ids]
+        return json.dumps([
+            {'id': one['node_id'], 'body': one['later'] or '',
+             'lastEditedAt': one['editor'] and '2027-03-01T00:00:00Z',
+             'author': {'__typename': 'User', 'login': 'member'}, 'editor': one['editor']}
+            for one in found])
+
     def fake(*args):
         calls.append(args)
+        if args[:2] == ('api', 'graphql'):
+            return edits({word[len('ids[]='):] for word in args if word.startswith('ids[]=')})
         if args[:3] == ('api', '--paginate', '--slurp'):
             path = args[3]
             page = re.fullmatch(
@@ -584,6 +1395,39 @@ def selftest():
                            'Ruling: A, provisional (2027-01-05 UTC). Keep it.')]])
     listing('o/r', LABEL, [31, 10, 7, 9, 11, 12, 13, 14])
 
+    second = '\n\nStanding rulings: #1; it is silent.'
+    app = {'__typename': 'Bot', 'login': 'nifeos-agents'}
+    person = {'__typename': 'User', 'login': 'member'}
+    whole = 'Ask: which?\n\nFails the two-way test: money; it costs.' + second
+    held = [[event('labeled', '2027-01-01T00:00:00Z', LABEL)]]
+    add('o/edited', 1, [LABEL], events=held, comments=[[
+        comment(901, '2027-01-02T00:00:00Z', 'Ruling: Use option A.'),
+        comment(902, '2027-01-03T00:00:00Z', 'Use option C.', editor=app,
+                url='u902')]])
+    add('o/edited', 2, [LABEL], events=held, comments=[[
+        comment(903, '2027-01-02T00:00:00Z', whole, editor=app, url='u903')]])
+    add('o/edited', 3, [LABEL], events=held, comments=[[
+        comment(904, '2027-01-03T00:00:00Z', 'Ruling: Use option D.', editor=person)]])
+    # Asks that `gate` judges: the older one is whole and the newer one lost its opening words, an
+    # outsider's comment, one that another writer edited, one that a bot edited, and an outsider's
+    # comment whose text changes between the two reads.
+    outsider = {'login': 'outsider', 'type': 'User'}
+    asked = '2027-01-02T00:00:00Z'
+    add('o/edited', 4, [LABEL], events=held, comments=[[
+        comment(905, asked, whole), comment(906, '2027-01-03T00:00:00Z', 'Hello.', editor=app)]])
+    add('o/edited', 5, [LABEL], comments=[[
+        comment(907, asked, whole), comment(908, asked, 'Hello.', user=outsider, editor=app)]])
+    add('o/edited', 6, [LABEL], comments=[[
+        comment(909, asked, whole, editor={'__typename': 'User', 'login': 'writer'})]])
+    add('o/edited', 7, [LABEL], comments=[[
+        comment(910, asked, whole, editor={'__typename': 'Bot', 'login': 'github-actions'})]])
+    add('o/edited', 8, [LABEL], comments=[[
+        comment(911, asked, whole),
+        comment(912, asked, 'Hello.', user=outsider, later='Hello again.')]])
+    can('o/edited', 'outsider', 'read')
+    can('o/edited', 'writer', 'write')
+    listing('o/edited', LABEL, [1, 2, 3, 5])
+    can('o/edited', 'member', 'admin')
     u41 = 'https://github.com/o/asks/issues/41#issuecomment-410'
     u42 = 'https://github.com/o/asks/issues/42#issuecomment-420'
     u43 = 'https://github.com/o/asks/issues/43#issuecomment-430'
@@ -597,8 +1441,8 @@ def selftest():
                 'Ask: which option?\n\nFails the two-way test: money; it costs.', url=u42)]])
     add('o/asks', 43, [HOLD], comments=[[
         comment(430, '2027-02-01T05:00:00Z',
-                'Ask: which option?\n\nFails the two-way test: security and trust; it does.',
-                url=u43)]])
+                'Ask: which option?\n\nFails the two-way test: security and trust; it does.'
+                + second, url=u43)]])
     add('o/asks', 44, [LABEL], user=member,
         body='Fails the two-way test: public name; it names.')
     add('o/asks', 45, [LABEL], user=member, body='An ask without the line.')
@@ -612,7 +1456,8 @@ def selftest():
     add('o/mixed', 50, [LABEL], comments=[[
         comment(501, '2027-02-01T06:02:00Z', 'Ask: which option?\n\nNo line.', stranger),
         comment(500, '2027-02-01T06:01:00Z',
-                'Ask: which option?\n\nFails the two-way test: money; it costs.', url=u50)]])
+                'Ask: which option?\n\nFails the two-way test: money; it costs.' + second,
+                url=u50)]])
     listing('o/mixed', LABEL, [50])
     can('o/mixed', 'member', 'admin')
     can('o/mixed', 'stranger', 'read')
@@ -647,21 +1492,47 @@ def selftest():
     listing('o/pulls', HOLD, [62])
     pulls('o/pulls', [61, 62])
 
+    failing_line = 'Ask: which option?\n\nFails the two-way test: money; it costs.' + second
+    plain_line = 'Ask: which option?\n\nNo line.'
+
+    def withdrawal(comment_id, url, user=member, tail=' is about aaa; u judges bbb'):
+        return comment(comment_id, '2027-02-02T00:00:00Z', f'Ask withdrawn: {url}{tail}', user)
+
+    def url_of(number, comment_id):
+        return f'https://github.com/o/withdrawn/issues/{number}#issuecomment-{comment_id}'
+
+    def withdrawn_item(number, asked, *after):
+        add('o/withdrawn', number, [HOLD], comments=[[
+            comment(comment_id, at, body, url=url_of(number, comment_id))
+            for comment_id, at, body in asked] + list(after)])
+
+    at = '2027-02-01T05:00:00Z'
+    withdrawn_item(90, [(900, at, failing_line)], withdrawal(901, url_of(90, 900)))
+    withdrawn_item(91, [(910, at, plain_line)], withdrawal(911, url_of(91, 910), tail=''))
+    withdrawn_item(92, [(920, at, plain_line)], withdrawal(921, url_of(92, 920), stranger))
+    withdrawn_item(93, [(930, at, plain_line)], withdrawal(931, url_of(90, 900)))
+    withdrawn_item(94, [(41, at, plain_line)], withdrawal(941, url_of(94, 410)))
+    withdrawn_item(95, [(950, at, plain_line), (951, '2027-02-01T06:00:00Z', failing_line)],
+                   withdrawal(952, url_of(95, 951), tail='\nmore'))
+    listing('o/withdrawn', HOLD, [90, 91, 92, 93, 94, 95])
+    add('o/gatewithdrawn', 96, [LABEL], user=member, body='No line here.', comments=[[
+        comment(960, at, failing_line),
+        withdrawal(961, 'https://github.com/o/r/issues/0#issuecomment-960')]])
+    can('o/gatewithdrawn', 'member', 'admin')
+
     add('o/gatekeep', 70, [LABEL], comments=[[
-        comment(700, '2027-02-01T09:00:00Z',
-                'Ask: which option?\n\nFails the two-way test: money; it costs.')]])
+        comment(700, '2027-02-01T09:00:00Z', failing_line)]])
     add('o/gategone', 71, [LABEL], comments=[[
         comment(710, '2027-02-01T09:00:00Z', 'Ask: which option?\n\nNo line.')]])
     add('o/gatenoask', 72, [LABEL], user=member, body='No line here.')
     add('o/gatescript', 73, [LABEL], user=member,
-        body='Fails the two-way test: security and trust; it matters.')
+        body='Fails the two-way test: security and trust; it matters.' + second)
     add('o/gateoutside', 74, [LABEL],
         body='Fails the two-way test: security and trust; it matters.')
     add('o/gatelabel', 75, [RULED], user=member, comments=[[
         comment(750, '2027-02-01T09:00:00Z', 'Ask: which option?')]])
     add('o/gatebot', 76, [LABEL], user=bot, comments=[[
-        comment(760, '2027-02-01T09:00:00Z',
-                'Ask: which option?\n\nFails the two-way test: money; it costs.', bot)]])
+        comment(760, '2027-02-01T09:00:00Z', failing_line, bot)]])
     add('o/gatebot', 77, [LABEL], user=unlisted_bot, comments=[[
         comment(770, '2027-02-01T09:00:00Z',
                 'Ask: which option?\n\nFails the two-way test: money; it costs.',
@@ -669,10 +1540,63 @@ def selftest():
     add('o/gatefail', 78, [LABEL], user=broken, comments=[[
         comment(780, '2027-02-01T09:00:00Z', 'Ask: which option?\n\nNo line.', broken)]])
     add('o/gatesecond', 80, [LABEL, RULED], comments=[[
-        comment(800, '2027-02-01T09:00:00Z',
-                'Ask: which option?\n\nFails the two-way test: money; it costs.')]])
+        comment(800, '2027-02-01T09:00:00Z', failing_line)]])
     add('o/gatesecond', 81, [LABEL, RULED], comments=[[
         comment(810, '2027-02-01T09:00:00Z', 'Ask: which option?\n\nNo line.')]])
+    two_way = 'Fails the two-way test: money; it costs.'
+    named = 'Standing rulings: #1; it is silent.'
+    none_found = 'Standing rulings: none found in design/decisions/'
+    ruled_early = comment(1, '2027-02-01T08:00:00Z', 'Ruling: B.')
+    # number: the ask's lines, the comments beside the ask
+    lines_items = {
+        300: ([two_way], ()),
+        301: ([two_way, named], ()),
+        302: ([named], ()),
+        303: ([], ()),
+        310: ([two_way, none_found], (ruled_early,)),
+        311: ([two_way, named], (ruled_early,)),
+        312: ([two_way, none_found],
+              (comment(1, '2027-02-01T08:00:00Z', 'Ruling: B.', stranger),)),
+        313: ([two_way, none_found],
+              (comment(1, '2027-02-01T08:00:00Z', 'Ask: which?\n\nRuling: B.'),)),
+        314: ([two_way, none_found],
+              (comment(1, '2027-02-01T10:00:00Z', 'Ruling: B.'),)),
+        315: ([two_way, none_found],
+              (comment(1, '2027-02-01T08:00:00Z', 'No answer yet.'),)),
+    }
+    for number, (lines, beside) in lines_items.items():
+        body = '\n\n'.join(['Ask: which option?', *lines])
+        add('o/lines', number, [LABEL], comments=[[
+            comment(number, '2027-02-01T09:00:00Z', body), *beside]])
+    for number, lines, beside in ((320, [two_way, named], ()), (321, [two_way], ()),
+                                  (322, [named], ()),
+                                  (323, [two_way, none_found], (ruled_early,))):
+        add('o/lines', number, [LABEL], user=member, body='\n\n'.join(lines),
+            comments=[list(beside)])
+    can('o/lines', 'member', 'admin')
+    can('o/lines', 'stranger', 'read')
+
+    for number, labels, lines in ((330, [HOLD], [two_way]), (331, [HOLD], [two_way, named]),
+                                  (332, [LABEL], [two_way])):
+        add('o/verdicts', number, labels, comments=[[
+            comment(number, '2027-02-01T09:00:00Z',
+                    '\n\n'.join(['Ask: which option?', *lines]),
+                    url=f'https://github.com/o/verdicts/issues/{number}')]])
+    listing('o/verdicts', HOLD, [330, 331])
+    listing('o/verdicts', LABEL, [332])
+
+    report = trust.HOSTILE_REPORT
+    add('o/report', 1, comments=[[comment(970, asked, report, bot),
+                                  comment(971, asked, 'Stale.', bot)]])
+    for number, earlier in ((340, report), (341, report.replace(trust.REPORT_OPENS, ''))):
+        add('o/lines', number, [LABEL], comments=[[
+            comment(number * 10, '2027-02-01T08:00:00Z', earlier, bot),
+            comment(number, '2027-02-01T09:00:00Z',
+                    '\n\n'.join(['Ask: which?', two_way, none_found]))]])
+    for number, beside in ((1, []), (2, [comment(972, '2027-02-02T00:00:00Z', report, bot)])):
+        add('o/reportasks', number, [LABEL], comments=[[comment(973, asked, whole), *beside]])
+    listing('o/reportasks', LABEL, [1, 2])
+
     listing('o/gatekeep', LABEL, [70])
     listing('o/gategone', LABEL, [71])
     listing('o/gatenoask', LABEL, [72])
@@ -724,13 +1648,21 @@ def selftest():
             return [call for call in made_calls
                     if 'events' in ' '.join(call) or 'comments' in ' '.join(call)]
 
-        def replaced_writes(repo, number):
+        both_lines = ('a valid `Fails the two-way test: <category>; <why>` line and a valid '
+                      '`Standing rulings:` line')
+        provisionally = "the decision is the repository owner's to rule provisionally"
+        check_first = "it is the repository owner's to check first"
+
+        def replaced_writes(repo, number, lacking=both_lines, step=provisionally):
+            body = ('`needs-architect` was replaced with `blocked`: this item lacks '
+                    f'{lacking}, so {step} (`skills/writing/SKILL.md` in nifeos/agent_workflow, '
+                    '"Asking for a ruling").')
             return (
                 ('api', '--method', 'POST', f'repos/{repo}/issues/{number}/labels',
                  '-f', f'labels[]={HOLD}'),
                 ('api', '-X', 'DELETE', f'repos/{repo}/issues/{number}/labels/{LABEL}'),
                 ('api', '--method', 'POST', f'repos/{repo}/issues/{number}/comments',
-                 '-f', f'body={REFUSED}'),
+                 '-f', f'body={body}'),
             )
 
         def upper_first(text):
@@ -864,6 +1796,23 @@ def selftest():
              'o/asks#45 owner no-ask\n'
              'o/asks#46 owner no-ask\n', ())))
 
+        edited = [run_main(argv)[:3] for argv in (
+            ['pending', 'o/edited'], ['apply', 'o/edited#1'], ['asks', 'o/edited'],
+            *(['gate', f'o/edited#{number}'] for number in (2, 4, 5, 6, 7, 8)))]
+        cases.append((
+            'an item with a comment that an app edited is the owner\'s, whatever else it says',
+            edited,
+            [(0, 'o/edited#3 Use option D.\n', ''),
+             (0, 'o/edited#1 unchanged: another account edited a comment\n', ''),
+             (0, 'o/edited#1 owner u902\no/edited#2 owner u903\no/edited#3 owner no-ask\n'
+                 'o/edited#5 architect https://github.com/o/r/issues/0#issuecomment-907\n', ''),
+             *((0, f'o/edited#{number} {said}\n', '') for number, said in (
+                 (2, 'replaced needs-architect with blocked'),
+                 (4, 'replaced needs-architect with blocked'),
+                 (5, 'kept needs-architect: money'), (6, 'kept needs-architect: money'),
+                 (7, 'replaced needs-architect with blocked'),
+                 (8, 'kept needs-architect: money')))]))
+
         asked, gate_kept = run_main(['asks', 'o/mixed']), run_main(['gate', 'o/mixed#50'])
         cases.append((
             'an untrusted ask is not read',
@@ -929,8 +1878,11 @@ def selftest():
                '-f', 'labels[]=blocked'),
               ('api', '-X', 'DELETE', 'repos/o/gatesecond/issues/81/labels/needs-architect'),
               ('api', '-X', 'DELETE', 'repos/o/gatesecond/issues/81/labels/architect-ruled'),
-              ('api', '--method', 'POST', 'repos/o/gatesecond/issues/81/comments',
-               '-f', f'body={REFUSED}')))))
+              replaced_writes('o/gatesecond', 81)[2]))))
+        permission_reads = [call for call in made_calls if 'collaborators' in ' '.join(call)]
+        cases.append((
+            'gate reads the permission of each login once',
+            len(permission_reads), len(set(permission_reads))))
 
         kept_bot = run_main(['gate', 'o/gatebot#76'])
         gone_bot = run_main(['gate', 'o/gatebot#77'])
@@ -963,6 +1915,136 @@ def selftest():
             (0, f'o/pulls#61 owner {u610}\n'
                 f'o/pulls#62 owner {u620}\n', ())))
 
+        rc, out, err, made_calls, made_writes = run_main(['asks', 'o/withdrawn'])
+        listed = dict(line.split(' ', 1) for line in out.splitlines())
+        for name, number, want in (
+                ('a withdrawn ask with the verdict review is not listed', 90, None),
+                ('a withdrawn ask with the verdict owner is not listed', 91, None),
+                ('a withdrawal by an untrusted author withdraws nothing', 92,
+                 f'owner {url_of(92, 920)}'),
+                ("a withdrawal of another ask's URL withdraws nothing", 93,
+                 f'owner {url_of(93, 930)}'),
+                ('a withdrawal of a longer URL withdraws nothing', 94,
+                 f'owner {url_of(94, 41)}'),
+                ('a withdrawn newest ask lists the older one', 95, f'owner {url_of(95, 950)}')):
+            cases.append((name, (rc, listed.get(f'o/withdrawn#{number}'), made_writes),
+                          (0, want, ())))
+
+        rc, out, err, made_calls, made_writes = run_main(['gate', 'o/gatewithdrawn#96'])
+        cases.append((
+            'gate replaces the label when the only ask is withdrawn',
+            (rc, out, made_writes),
+            (0, 'o/gatewithdrawn#96 replaced needs-architect with blocked\n',
+             replaced_writes('o/gatewithdrawn', 96))))
+
+        for name, text, want_line in (
+                ('links and a reason', 'Standing rulings: #1, #2; neither names it.', 'named'),
+                ('none found and where', 'Standing rulings: none found in design/decisions/',
+                 'none'),
+                ('none found with a capital', 'Standing rulings: None found in AGENTS.md',
+                 'none'),
+                ('a line after other lines', 'Ask: x?\n\nStanding rulings: #1; silent.',
+                 'named'),
+                ('the placeholders of a named line',
+                 'Standing rulings: <links>; <why they do not decide it>', None),
+                ('the placeholder of the none line',
+                 'Standing rulings: none found in <where you looked>', None),
+                ('a placeholder for the reason', 'Standing rulings: #1; <why>', None),
+                ('a placeholder for the links', 'Standing rulings: <links>; it is silent.', None),
+                ('empty', 'Standing rulings:', None),
+                ('none', 'Standing rulings: none', None),
+                ('none with a reason', 'Standing rulings: none; nothing applies', None),
+                ('a reason without links', 'Standing rulings: ; it is silent.', None),
+                ('empty links before two semicolons',
+                 'Standing rulings: ; it is silent; truly.', None),
+                ('links without a reason', 'Standing rulings: #1, #2', None),
+                ('a semicolon on a later line', 'Standing rulings: #1\nx; y', None),
+                ('a placeholder before another semicolon',
+                 'Standing rulings: #1; <why; really>', None),
+                ('a line inside a sentence', 'See Standing rulings: #1; silent.', None),
+                ('a text that is not a string', None, None)):
+            cases.append((f'standing: {name}', standing(text), want_line))
+
+        def gated(number):
+            found = run_main(['gate', f'o/lines#{number}'])
+            return (found[0], found[1], found[4])
+
+        def kept(number):
+            return (0, f'o/lines#{number} kept needs-architect: money\n', ())
+
+        def refused(number, lacking, step):
+            return (0, f'o/lines#{number} replaced needs-architect with blocked\n',
+                    replaced_writes('o/lines', number, lacking, step))
+
+        only_standing = 'a valid `Standing rulings:` line'
+        only_two_way = 'a valid `Fails the two-way test: <category>; <why>` line'
+        changed = ('a `Standing rulings:` line that says why the earlier ruling on this item no '
+                   'longer decides')
+        for name, number, want_gate in (
+                ('gate refuses an ask with no standing line', 300,
+                 refused(300, only_standing, check_first)),
+                ('gate keeps an ask with both lines', 301, kept(301)),
+                ('gate names the two-way line alone', 302,
+                 refused(302, only_two_way, provisionally)),
+                ('gate names both lines', 303, refused(303, both_lines, provisionally)),
+                ('none found on a ruled item is refused', 310,
+                 refused(310, changed, check_first)),
+                ('a named ruling on a ruled item is kept', 311, kept(311)),
+                ('a ruling by a stranger is no earlier ruling', 312, kept(312)),
+                ('a ruling quoted in an older ask is no earlier ruling', 313, kept(313)),
+                ('a ruling newer than the ask is no earlier ruling', 314, kept(314)),
+                ('a comment with no ruling is no earlier ruling', 315, kept(315)),
+                ('a body with both lines is kept', 320, kept(320)),
+                ('a body without the standing line is replaced', 321,
+                 refused(321, only_standing, check_first)),
+                ('a body without the two-way line is replaced', 322,
+                 refused(322, only_two_way, provisionally)),
+                ('a ruled item without an ask needs a named ruling', 323,
+                 refused(323, changed, check_first))):
+            cases.append((name, gated(number), want_gate))
+
+        kept_own = own_comments('o/report', 1, trust.load_trust(config.load(env={}), run=fake))[0]
+        cases.append(('own comments are without a report',
+                      [found['body'] for found in kept_own], ['Stale.']))
+        cases.append(('gate finds no earlier ruling in a report', gated(340), kept(340)))
+        cases.append(('gate finds one when the marker is off', gated(341),
+                      refused(341, changed, check_first)))
+        found = run_main(['asks', 'o/reportasks'])
+        cases.append((
+            'asks prints the same beside a report',
+            (found[0], found[1]),
+            (0, ''.join(f'o/reportasks#{number} architect '
+                        'https://github.com/o/r/issues/0#issuecomment-973\n'
+                        for number in (1, 2)))))
+
+        found = run_main(['asks', 'o/verdicts'])
+        cases.append((
+            'asks reads the standing line without the label alone',
+            (found[0], found[1], found[4]),
+            (0, ''.join(f'o/verdicts#{number} {verdict} '
+                        f'https://github.com/o/verdicts/issues/{number}\n'
+                        for number, verdict in ((330, 'owner'), (331, 'review'),
+                                                (332, 'architect'))), ())))
+
+        skill = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..',
+                             'skills', 'writing', 'SKILL.md')
+        with open(skill, encoding='utf-8') as handle:
+            forms = re.findall(r'^```markdown\n(Ask: .*?)^```$', handle.read(), re.M | re.S)
+        full = next((form for form in forms if not form.startswith('Ask: Confirm:')), '')
+        confirm = next((form for form in forms if form.startswith('Ask: Confirm:')), '')
+        prefixes = [re.search(r'`([^`:]+:)', missing).group(1) for missing in lacks('', False)]
+        cases += [
+            ('the form of the skill is invalid with its placeholders',
+             lacks(full, False), [LACKS_FAILS, LACKS_STANDING]),
+            ('the form of the skill has the lines that the script names',
+             [line[:line.index(':') + 1] for line in full.splitlines()
+              if line.startswith(tuple(prefixes))], prefixes),
+            ('the confirmation form lacks the standing line with its placeholders',
+             lacks(confirm, False), [LACKS_STANDING]),
+            ('the confirmation form filled in is whole',
+             lacks(re.sub(r'<[^>\n]*>', 'x', confirm), True), []),
+        ]
+
         bad_asks = run_main(['asks'])
         bad_gate = run_main(['gate', 'o/r'])
         bad_asks_dry = run_main(['asks', 'o/r', '--dry-run'])
@@ -975,6 +2057,7 @@ def selftest():
             ('asks refuses --dry-run', (bad_asks_dry[0], bad_asks_dry[3]), (2, ())),
             ('gate refuses --dry-run', (bad_gate_dry[0], bad_gate_dry[3]), (2, ())),
         ]
+        cases += release_cases()
     finally:
         globals()['gh'] = saved_gh
         if saved_env is not None:

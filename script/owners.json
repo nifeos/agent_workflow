@@ -33,7 +33,12 @@
   "ruling": {
     "script": "agents/repo-owner/scripts/ruling.py",
     "owner": "repo-owner",
-    "description": "Find trusted Ruling: lines on items labelled needs-architect, swap that label for architect-ruled, and print the ruling to record; list the asks that wait on the owner, and refuse the label without its two-way line."
+    "description": "Find trusted Ruling: lines on items labelled needs-architect, swap that label for architect-ruled, and print the ruling to record; release a labeler's hold on a pull request whose final review finds each change named by a ruling; list the asks that wait on the owner, and refuse the label without its two lines."
+  },
+  "holds": {
+    "script": "agents/repo-owner/scripts/holds.py",
+    "owner": "repo-owner",
+    "description": "Record what a hold waits for, list the held issues whose blockers have all landed, and release a hold that its record explains."
   },
   "read": {
     "script": "agents/repo-owner/scripts/read.py",
@@ -55,15 +60,30 @@
     "owner": "repo-owner",
     "description": "Load and check the repo-owner configuration; --selftest checks the loader."
   },
+  "palette": {
+    "script": "agents/repo-owner/scripts/palette.py",
+    "owner": "repo-owner",
+    "description": "Create labels and check the copy of the shared label palette."
+  },
+  "label_repair": {
+    "script": "agents/repo-owner/scripts/label_repair.py",
+    "owner": "repo-owner",
+    "description": "Repair the labels of the owner's repository with the shared labels-only repair."
+  },
   "intake_sessions": {
     "script": "agents/intake/scripts/intake_sessions.py",
-    "owner": "repo-owner",
+    "owner": "intake",
     "description": "Record each intake session and refuse to start one over the daily caps."
   },
   "intake_read": {
     "script": "agents/intake/scripts/intake_read.py",
-    "owner": "repo-owner",
-    "description": "Print the current intake session's item and newest comments as a person sees them."
+    "owner": "intake",
+    "description": "Print the current intake session's item and newest comments as a person sees them, or the titles of the open issues that members wrote."
+  },
+  "intake_write": {
+    "script": "agents/intake/scripts/intake_write.py",
+    "owner": "intake",
+    "description": "Post one intake answer as plain text on the current session's item, with the labels the code derives."
   },
   "agent_id": {
     "script": "script/agent_id",
@@ -83,7 +103,7 @@
   "dependency_verdict": {
     "script": "script/dependency_verdict",
     "owner": "pull-request-reviewer",
-    "description": "Print and read the verdict line of a dependency review."
+    "description": "Print and read the verdict of a dependency review, read the arm workflow's judgment, and test a Dependabot stall and our own crates."
   },
   "gh_reads": {
     "script": "script/gh_reads",
@@ -99,6 +119,11 @@
     "script": "script/lane_measures",
     "owner": "senior-engineer",
     "description": "Record a lane's measures line and summarize lane performance."
+  },
+  "rework_report": {
+    "script": "script/rework_report",
+    "owner": "senior-engineer",
+    "description": "Report put-back lines, rework, the files rewritten most, finished milestones and the factory's share of merged pull requests for one week."
   },
   "lane_tokens": {
     "script": "script/lane_tokens",
@@ -155,10 +180,20 @@
     "owner": "repo-owner",
     "description": "Report every crate whose crate-workflows pin is behind the newest tag."
   },
+  "pull_request_body": {
+    "script": "script/pull_request_body",
+    "owner": "senior-engineer",
+    "description": "Read and write a pull request's body, and refuse a write that would undo a change made since the read."
+  },
   "rehearsal": {
     "script": "script/rehearsal",
     "owner": "senior-engineer",
     "description": "Run the fleet's own scripts together with no model and no network, and report what broke."
+  },
+  "reproduction": {
+    "script": "script/reproduction",
+    "owner": "repo-owner",
+    "description": "Run the shell block of an outside issue in a container without network."
   },
   "pr_wait": {
     "script": "script/pr_wait",
@@ -175,6 +210,11 @@
     "owner": "repo-owner",
     "description": "Carry a sandboxed session's connections to GitHub, and refuse every other."
   },
+  "sandbox_token": {
+    "script": "script/sandbox_token.py",
+    "owner": "repo-owner",
+    "description": "Serve a sandboxed session its role's GitHub token for one repository."
+  },
   "senior_model": {
     "script": "script/senior_model",
     "owner": "repo-owner",
@@ -183,7 +223,7 @@
   "review_wait": {
     "script": "script/review_wait",
     "owner": "shepherd",
-    "description": "Run a plan or final reviewer, or queue one, wait for its exit and report whether a review landed."
+    "description": "Run a plan or final reviewer, or queue one, wait for its exit and report whether a review landed, or say whether the next final review is short or full."
   },
   "stale_lanes": {
     "script": "script/stale_lanes",
@@ -199,6 +239,11 @@
     "script": "script/stable_worktree",
     "owner": "senior-engineer",
     "description": "Keep a worktree of the commit the fleet runs, and move the orchestrator's checkout to it."
+  },
+  "standard_senior": {
+    "script": "script/standard_senior.py",
+    "owner": "repo-owner",
+    "description": "Say whether an ordinary issue may get a Claude Opus senior and whether this host has room for one."
   },
   "starting_context": {
     "script": "script/starting_context",
@@ -234,5 +279,15 @@
     "script": "script/canary",
     "owner": "senior-engineer",
     "description": "Run the fleet once on one seeded repository, inside limits, and report what it used."
+  },
+  "heavy": {
+    "script": "script/heavy",
+    "owner": "senior-engineer",
+    "description": "Start a heavy command inside the host's one memory limit, or wait for room."
+  },
+  "scratch_sweep": {
+    "script": "script/scratch_sweep",
+    "owner": "senior-engineer",
+    "description": "Remove the folders of ended reviews from the scratch root, dry run by default."
   }
 }

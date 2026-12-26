@@ -7,10 +7,11 @@ THE POLICY. `POLICY_ENV` (`AGENT_WORKFLOW_ORCHESTRATOR`) names an explicit TOML 
 variable is unset, the policy is `$XDG_CONFIG_HOME/agent_workflow/orchestrator.toml`, with
 `~/.config` when `XDG_CONFIG_HOME` is unset or empty. A policy that is absent falls back to
 `DEFAULTS` and says so once on stderr. A found file overlays `DEFAULTS` key by key; an unknown
-section or key, or a value of the wrong type or range, is refused. The fourteen keys are `slots`,
+section or key, or a value of the wrong type or range, is refused. The keys are `slots`,
 `per_owner`, `disk_floor_gb`, `reserve_usd`, `unfinished_limit`, `unfinished_exempt`,
-`claude_seniors`, `prune_command`, `order`, `minutes_per_rank`, `starts_per_day`, `seat_first`,
-`seat_skip` and `seats_max`; `load_policy` adds `source`, the path it read or `built-in-defaults`.
+`claude_seniors`, `flash_host`, `prune_command`, `order`, `minutes_per_rank`, `starts_per_day`,
+`seat_first`, `seat_skip`, `seats_max` and `new_work_status`; `load_policy` adds `source`, the
+path it read or `built-in-defaults`.
 
 `[host]` `unfinished_limit` and `unfinished_exempt` are read by the launcher's cap on unfinished
 pull requests (`script/unfinished_cap.py`). `unfinished_limit` is an integer at least 0 and is 24
@@ -23,35 +24,58 @@ minted by lane/unfinished-cap.
 
 `[host]` `claude_seniors` is the number of Claude Code seniors, Opus and Sonnet together, that the
 host runs at once. It is an integer at least 0 and is 0 when absent, from `CAP_DEFAULTS`: 0 starts
-no Opus senior. Over 0 the launcher also refuses an opencode senior on a lane or an issue shown to
-be security work, and reads the pull request or the issue for that. The bound refuses no Sonnet
-start. A checkout older than the key refuses a whole policy file that holds it (`unknown key`), so a
-person adds it only once every checkout on the host that starts runs has this code, and takes it out
-before one goes back behind it. The name `claude_seniors` is provisional, minted 2026-12-23 (UTC) in
-nifeos/agent_workflow#495.
+no Opus senior. Over 0 a pass also starts the first Opus senior of a security issue that has no pull
+request (`script/orchestrator_opus_issues.py`). The launcher then also refuses an opencode senior on
+a lane or an issue shown to be security work, and reads the pull request or the issue for that. The
+bound refuses no Sonnet start. A checkout older than the key refuses a whole policy file that holds
+it (`unknown key`), so a person adds it only once every checkout on the host that starts runs has
+this code, and takes it out before one goes back behind it. The name `claude_seniors` is
+provisional, minted 2026-12-23 (UTC) in nifeos/agent_workflow#495.
+
+`[host]` `flash_host` names what on the Vercel AI Gateway serves both Flash models: a key of
+`FLASH_HOSTS`, which gives the hosts it allows. It is `token-pass` when absent, from
+`CAP_DEFAULTS`: the Token Pass alone. Each other value spends prepaid AI Gateway Credits. Any
+value outside `FLASH_HOSTS` makes the whole policy file bad. A checkout older than the key refuses
+a whole policy file that holds it (`unknown key`), so a person adds it only once every checkout on
+the host that starts runs has this code, and takes it out before one goes back behind it. The name
+`flash_host`, its values and `FLASH_HOSTS` are provisional, minted by lane/429-provider-setting.
 
 `[pass]` `starts_per_day` is read by `script/orchestrator pass` alone, is an integer at least 0
 (0 means that a pass starts nothing) and is 200 when absent, from `PASS_DEFAULTS`. It counts the
 starts that passes make in the last 24 hours. It does not count what a started run starts in turn,
-nor a start that a person makes, so it stops a loop that runs away and is not a budget. It is 200
+nor a start that a person makes, so it stops a loop that runs away and is not a budget. Passes seat
+no owner once 80 percent of it is used ("THE SEATS" in script/orchestrator_pass.py). It is 200
 because the 24 hours before it was chosen had 99 senior runs and 65 owner seats on one host, about
 165 starts that passes would make. A launcher from a checkout older than the one that added
 `[pass]` refuses a policy file that holds it (`unknown section`), so a person adds the section only
 after the checkout that the fleet runs from has this key. The names `starts_per_day` and `[pass]`
 are provisional.
 
-`[pass]` `seat_first`, `seat_skip` and `seats_max` are read by `script/orchestrator pass` alone,
-for the repository owners it seats, from `PASS_DEFAULTS`. `seat_first` and `seat_skip` are lists of
+`[pass]` `seat_first`, `seat_skip` and `seats_max` are read by `script/orchestrator pass`, for the
+repository owners it seats, from `PASS_DEFAULTS`. `seat_first` and `seat_skip` are lists of
 `<owner>/<repo>` strings, compared without case, and are `[]` when absent: a pass seats the
-repositories of `seat_first` before the others, in that order, and seats none of `seat_skip`, which
-wins over `seat_first`. `seats_max` is an integer at least 0 (0 seats nobody) and is no limit when
-absent: a pass starts no seat while that many run or are queued on the host, whoever started them.
-A launcher and a pass from a checkout older than the one that added these keys refuse a policy file
-that holds one (`unknown key`), so a person adds them only once every checkout on the host that
-starts runs has this code, and takes them out again before one goes back behind it.
+repositories of `seat_first` before the others, in that order, save a repository with a due
+`main-red` issue, which comes before them, and seats none of `seat_skip`, which wins over
+`seat_first`. `seat_skip` also keeps a pass from starting a lane from an issue there.
+`script/opencode_junior status --line` leaves the repositories of `seat_skip` out of its launchable
+count.
+`seats_max` is an integer at least 0 (0 seats nobody) and is no limit when absent: a pass starts no
+seat while that many run or are queued on the host, whoever started them. A launcher and a pass from
+a checkout older than the one that added these keys refuse a policy file that holds one (`unknown
+key`), so a person adds them only once every checkout on the host that starts runs has this code,
+and takes them out again before one goes back behind it.
+
+`[pass]` `new_work_status` is read by `script/orchestrator pass` alone. It is the address of the
+gateway's status, a string that starts with `http://` or `https://` and has a host, and is no
+address when absent, from `PASS_DEFAULTS`: a pass then asks nothing. With one, a pass can hold back
+new work while the gateway says that only a dearer route is open ("NEW WORK" in
+script/orchestrator_pass.py). A launcher and a pass from a checkout older than the key refuse a
+policy file that holds it (`unknown key`), so a person adds it only once every checkout that the
+host runs from has this code, and takes it out before one goes back behind it.
 
 Name: provisional, `starts_per_day`, minted 2026-12-22 (UTC) by lane/388-orchestrator-pass;
-`seat_first`, `seat_skip` and `seats_max`, minted 2026-12-23 (UTC) by lane/388-pass-seat-policy.
+`seat_first`, `seat_skip` and `seats_max`, minted 2026-12-23 (UTC) by lane/388-pass-seat-policy;
+`new_work_status`, minted 2026-12-26 (UTC) by lane/696-hold-new-work.
 
 THE STATE. `default_state_path()` is `$XDG_STATE_HOME/agent_workflow/orchestrator.json`, else
 `~/.local/state/agent_workflow/orchestrator.json`. Every read-modify-write holds an exclusive
@@ -149,6 +173,27 @@ never adding `--force`, and its stdout (the held list) is printed before `Error`
 command, the free-space line is printed before `Error`. A refused disk inserts no row and queues
 nothing; `last_prune` records `at`, `before_gb`, `after_gb` and `freed_gb`.
 
+The state's lock is not held while the prune command or its dry run runs, so the command may read
+the state (`snapshot`, `script/opencode_junior status`), and starts, releases and reviews go on
+meanwhile. The state can change in that time, so `admit` and `drain` then read it again and make
+every test again but the disk's: the start can still be queued, or refused by a closed gate. On a
+full disk the state cannot be written, and the command runs all the same.
+
+One caller prunes at a time, under an exclusive `fcntl.flock` on `orchestrator.json.prune.lock`
+beside the state. Another caller that finds the disk low waits for it `PRUNE_WAIT_SECONDS` at most,
+and is then refused as for a disk below its floor. When `last_prune` changed while it waited, it
+does not run the command: it measures the disk, and goes on or is refused by that. A caller that is
+killed frees the lock at once, though the command it started may still run. A prune command that
+itself starts a run is that other caller, so its start is refused after the wait.
+
+A list of the live runs that a prune command reads can be old before it ends: a start that finds the
+disk above its floor is admitted meanwhile, and a start that waits for the prune, the one that runs
+the command included, has no row yet. So the command reads the state again just before it deletes
+each directory. A start admitted after that read can still lose its directory.
+
+Name: provisional, `PRUNE_WAIT_SECONDS` and `orchestrator.json.prune.lock`, minted 2026-12-25 (UTC)
+by lane/650-prune-without-the-lock.
+
 THE CREDIT. `credit_state` reads OpenRouter's `GET /api/v1/credits` and `GET /api/v1/key` when
 `OPENROUTER_API_KEY` is set, takes the smallest numeric answer, and never prints the key. With no
 key it returns `(None, measured_cost())` silently. `measured_cost` sums the `cost <value>` lines of
@@ -173,6 +218,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.parse
 import urllib.request
 
 import tomllib
@@ -191,20 +238,28 @@ DEFAULTS = {
 }
 # The keys only `script/orchestrator pass` reads, apart from DEFAULTS, which the launcher's
 # self-test compares.
-PASS_DEFAULTS = {'starts_per_day': 200, 'seat_first': [], 'seat_skip': [], 'seats_max': None}
+PASS_DEFAULTS = {'starts_per_day': 200, 'seat_first': [], 'seat_skip': [], 'seats_max': None,
+                 'new_work_status': None}
 # The launcher's bounds, apart from DEFAULTS for the same reason.
-CAP_DEFAULTS = {'unfinished_limit': 24, 'unfinished_exempt': [], 'claude_seniors': 0}
+CAP_DEFAULTS = {'unfinished_limit': 24, 'unfinished_exempt': [], 'claude_seniors': 0,
+                'flash_host': 'token-pass'}
 UNFINISHED_ENTRY = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(#[1-9][0-9]*)?')
 SECTIONS = {
     'host': ('slots', 'per_owner', 'disk_floor_gb', 'reserve_usd', 'unfinished_limit',
-             'unfinished_exempt', 'claude_seniors'),
+             'unfinished_exempt', 'claude_seniors', 'flash_host'),
     'remediate': ('prune_command',),
     'queue': ('order', 'minutes_per_rank'),
-    'pass': ('starts_per_day', 'seat_first', 'seat_skip', 'seats_max'),
+    'pass': ('starts_per_day', 'seat_first', 'seat_skip', 'seats_max', 'new_work_status'),
 }
 ORDER = 'oldest-waiting-first'
 DEADLINE_ORDER = 'earliest-deadline-first'
 ORDERS = (ORDER, DEADLINE_ORDER)
+# Each value of `flash_host`, and the hosts on the Vercel gateway it allows, in the order they are
+# tried. `token-pass` is paid by the Token Pass, any other host by prepaid credit. The first entry is
+# the default. A host is added only after a check that it serves both pinned snapshots.
+FLASH_HOSTS = {'token-pass': ('token-pass',),
+               'token-pass-then-deepinfra': ('token-pass', 'deepinfra'),
+               'deepinfra': ('deepinfra',)}
 EPOCH = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
 LATEST = datetime.datetime.max.replace(tzinfo=datetime.timezone.utc)
 STARTED = 'started'
@@ -221,6 +276,9 @@ REVIEW_TRIES = 3
 REVIEW_REST_MINUTES = 150
 # how long the slots that a pass keeps for the work that waits stay kept: two passes of the timer
 KEPT_MINUTES = 10
+# How long a caller waits for another one's prune: under the 120 seconds after which an agent's
+# shell call ends by default, as `script/heavy` waits.
+PRUNE_WAIT_SECONDS = 90
 
 
 class Error(Exception):
@@ -253,6 +311,16 @@ def _is_int(value):
 
 def _is_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _is_address(value):
+    """Whether `value` is a string that starts with `http://` or `https://` and has a host."""
+    if not isinstance(value, str) or not value.startswith(('http://', 'https://')):
+        return False
+    try:
+        return bool(urllib.parse.urlsplit(value).hostname)
+    except ValueError:
+        return False
 
 
 def _defaults_line(values):
@@ -293,9 +361,17 @@ def _check_value(path, key, value):
     elif key == 'seats_max':
         if not _is_int(value) or value < 0:
             raise Error(f'{path}: seats_max must be an integer at least 0')
+    elif key == 'new_work_status':
+        if not _is_address(value):
+            raise Error(f'{path}: new_work_status must be an http:// or https:// address with a '
+                        'host')
     elif key == 'claude_seniors':
         if not _is_int(value) or value < 0:
             raise Error(f'{path}: claude_seniors must be an integer at least 0')
+    elif key == 'flash_host':
+        if not isinstance(value, str) or value not in FLASH_HOSTS:
+            raise Error(f'{path}: flash_host must be one of '
+                        + ', '.join(repr(host) for host in FLASH_HOSTS))
     elif key == 'unfinished_limit':
         if not _is_int(value) or value < 0:
             raise Error(f'{path}: unfinished_limit must be an integer at least 0')
@@ -320,7 +396,7 @@ def _overlay(path, document, values):
 
 
 def load_policy(env=None, announce=True):
-    """The flat policy: the fourteen keys and `source`. A missing default file falls back to
+    """The flat policy: every key and `source`. A missing default file falls back to
     DEFAULTS, PASS_DEFAULTS and CAP_DEFAULTS and says so on stderr; an explicit file that is missing
     or bad is an Error."""
     env = os.environ if env is None else env
@@ -539,33 +615,96 @@ def run_shell(command):
     return subprocess.run(['sh', '-c', command], capture_output=True, text=True)
 
 
-def _check_disk(policy, path, state, measure, run_shell, out):
-    """Admit on free space, prune once when below the floor, and refuse if still below."""
-    directory = _directory(path)
-    os.makedirs(directory, mode=0o700, exist_ok=True)
+class _DiskLow(Exception):
+    """The disk is below its floor and there is a prune command to run without the state's lock.
+
+    `before` is the free space measured, and `last_prune` what the state held at that time.
+    """
+
+    def __init__(self, before, last_prune):
+        super().__init__(before, last_prune)
+        self.before = before
+        self.last_prune = last_prune
+
+
+def _check_disk(policy, path, state, measure, out):
+    """Return on free space. Below the floor, raise `_DiskLow`, or `Error` with no command."""
     floor = policy['disk_floor_gb']
-    before = float(measure(directory))
+    before = float(measure(_directory(path)))
     if before >= floor:
         return
+    if policy['prune_command']:
+        raise _DiskLow(before, state['last_prune'])
+    print(f'orchestrator: disk free {before:.1f} GB below floor {floor:g} GB; '
+          f'no prune command configured', file=out)
+    raise Error('disk below floor')
+
+
+@contextlib.contextmanager
+def _prune_locked(path, out):
+    """Hold the prune lock, waiting `PRUNE_WAIT_SECONDS` at most for a caller that holds it."""
+    fd = os.open(os.path.join(_directory(path), os.path.basename(path) + '.prune.lock'),
+                 os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        end = time.monotonic() + PRUNE_WAIT_SECONDS
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= end:
+                    print(f'orchestrator: disk below floor, and another start still prunes it '
+                          f'after {PRUNE_WAIT_SECONDS} seconds', file=out)
+                    raise Error('disk below floor') from None
+            time.sleep(0.2)
+        yield
+    finally:
+        os.close(fd)
+
+
+def _prune_disk(policy, path, low, measure, run_shell, out):
+    """Prune once, or take the result of the caller that did meanwhile; refuse if still below.
+
+    The state's lock is held only to read and to write `last_prune`, never while a command runs.
+    """
     command = policy['prune_command']
-    if not command:
-        print(f'orchestrator: disk free {before:.1f} GB below floor {floor:g} GB; '
-              f'no prune command configured', file=out)
-        raise Error('disk below floor')
-    run_shell(command)
-    after = float(measure(directory))
-    state['last_prune'] = {'at': utc_now(), 'before_gb': before, 'after_gb': after,
-                           'freed_gb': after - before}
+    floor = policy['disk_floor_gb']
+    with _prune_locked(path, out):
+        ours = snapshot(path)['last_prune'] == low.last_prune
+        if ours:
+            run_shell(command)
+        after = float(measure(_directory(path)))
+        freed = after - low.before
+        if ours:
+            with locked(path):
+                state = load_state(path)
+                state['last_prune'] = {'at': utc_now(), 'before_gb': low.before,
+                                       'after_gb': after, 'freed_gb': freed}
+                # a disk that is still full must not hide the held list and the refusal
+                with contextlib.suppress(OSError):
+                    save_state(path, state)
     if after >= floor:
-        print(f'orchestrator: pruned disk: freed {after - before:.1f} GB '
-              f'(free {after:.1f} GB, floor {floor:g} GB)', file=out)
+        done = f'pruned disk: freed {freed:.1f} GB' if ours else 'another start pruned the disk'
+        print(f'orchestrator: {done} (free {after:.1f} GB, floor {floor:g} GB)', file=out)
         return
-    dry_run = re.sub(r'(?<!\S)--remove(?!\S)', '', command)
-    result = run_shell(dry_run)
-    out.write(result.stdout)
-    out.flush()
+    if ours:
+        result = run_shell(re.sub(r'(?<!\S)--remove(?!\S)', '', command))
+        out.write(result.stdout)
+        out.flush()
     print(f'orchestrator: disk free {after:.1f} GB still below floor {floor:g} GB', file=out)
     raise Error('disk still below floor')
+
+
+def _with_disk(policy, path, attempt, measure, run_shell, out):
+    """Give `attempt(check_disk)`, which holds the state's lock while it runs. When it finds the
+    disk low, prune without that lock, then make the whole attempt again on the state as it is by
+    then, with no second test of the disk."""
+    try:
+        return attempt(lambda state: _check_disk(policy, path, state, measure, out))
+    except _DiskLow as err:
+        low = err
+    _prune_disk(policy, path, low, measure, run_shell, out)
+    return attempt(lambda state: None)
 
 
 # ---- admission, release and drain --------------------------------------------------------------
@@ -683,6 +822,14 @@ def admit(policy, path, request, session, owner, lane, pid, measure=disk_free_gb
     under earliest-deadline-first, no queued request with a deadline at or before the new
     request's could take the slot; else queue it and name its position.
     """
+    return _with_disk(policy, path,
+                      lambda check_disk: _admit(policy, path, request, session, owner, lane, pid,
+                                                out, queue, check_disk),
+                      measure, run_shell, out)
+
+
+def _admit(policy, path, request, session, owner, lane, pid, out, queue, check_disk):
+    """One attempt of `admit` under the state's lock; `check_disk(state)` raises on a low disk."""
     with locked(path):
         state = load_state(path)
         refuse_closed(state)
@@ -712,7 +859,12 @@ def admit(policy, path, request, session, owner, lane, pid, measure=disk_free_gb
                 reason = f'queued behind deadline {earliest}'
                 return _refuse(state, path, queue, owner, lane, request, reason)
         try:
-            _check_disk(policy, path, state, measure, run_shell, out)
+            check_disk(state)
+        except _DiskLow:
+            # a full disk must not keep the prune from running
+            with contextlib.suppress(OSError):
+                save_state(path, state)
+            raise
         except Error:
             save_state(path, state)
             raise
@@ -753,6 +905,13 @@ def release(session, path=None):
 def drain(policy, path, make_session, measure=disk_free_gb, run_shell=run_shell,
           out=sys.stderr):
     """Start the queued request `next_index` names when the slot table and the owner cap allow."""
+    return _with_disk(policy, path,
+                      lambda check_disk: _drain(policy, path, make_session, out, check_disk),
+                      measure, run_shell, out)
+
+
+def _drain(policy, path, make_session, out, check_disk):
+    """One attempt of `drain` under the state's lock; `check_disk(state)` raises on a low disk."""
     with locked(path):
         state = load_state(path)
         refuse_closed(state)
@@ -776,7 +935,12 @@ def drain(policy, path, make_session, measure=disk_free_gb, run_shell=run_shell,
                     'reason': f'per_owner cap {count}/{per_owner} for {entry["owner"]}',
                     'position': index + 1}
         try:
-            _check_disk(policy, path, state, measure, run_shell, out)
+            check_disk(state)
+        except _DiskLow:
+            # a full disk must not keep the prune from running
+            with contextlib.suppress(OSError):
+                save_state(path, state)
+            raise
         except Error:
             save_state(path, state)
             raise

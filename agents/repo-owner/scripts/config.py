@@ -11,7 +11,7 @@ overlays `DEFAULTS` key by key.
 The sections and keys are: `[lease]` (`repository`, `label`, `title`, `ttl_minutes`); `[outbox]`
 (`repository`, `approver`, `pending_label`, `sent_label`); `[labels]` (`ready`, `primary_ready`,
 `holds`, `closed`, `ignore`, `ledger`, `ledger_title`, `ledger_description`, `request`,
-`request_description`, `ready_color`, `ready_description`); `[claim]` (`command`; empty when the
+`request_description`, `ready_description`); `[claim]` (`command`; empty when the
 organization has no claim command); `[triage]`
 (`budget`, the most untriaged issues one owner run acts on; `age_hours`, the age past which an
 untriaged issue is stale for `triage.py stale`); `[governance]`
@@ -20,7 +20,8 @@ untriaged issue is stale for `triage.py stale`); `[governance]`
 authors; `review_bots`, the bot logins whose review counts as a lane's review, trusted for
 nothing else; `wait_bots`, the bot logins whose `WAITING` line counts as a lane's wait and whose
 own pull request is read as a lane, and who also counts as an author whose pull request or issue
-states its security class (`script/security_senior.py`), trusted for nothing else;
+states its security class and as the account that sets the label `security` on an issue
+(`script/security_senior.py`), trusted for nothing else;
 `accepted_label`, the label a human
 member applies to accept an outside issue; `acceptance_not_before`, the UTC time after which an
 accepting label event can count, empty when none counts; `untrusted_role`, the role untrusted
@@ -92,7 +93,6 @@ DEFAULTS = {
         'ledger_description': 'The roadmap, dependencies and health of this repository.',
         'request': 'request',
         'request_description': 'A request from another repository of the project.',
-        'ready_color': 'fbca04',
         'ready_description': 'Assessed, ordered and claimable unless a hold label says otherwise.',
     },
     'claim': {
@@ -124,11 +124,11 @@ DEFAULTS = {
             'senior-engineer': 'vercel/deepseek/deepseek-v4.1-flash-1214',
             'lane': 'vercel/deepseek/deepseek-v4.1-flash-1214',
             'pull-request-reviewer': 'vercel/deepseek/deepseek-v4.1-flash-1214',
-            'junior-engineer': 'vercel/deepseek/deepseek-v4.1-flash-1017',
-            'research-gatherer': 'vercel/deepseek/deepseek-v4.1-flash-1017',
-            'shepherd': 'vercel/deepseek/deepseek-v4.1-flash-1017',
-            'technical-writer': 'vercel/deepseek/deepseek-v4.1-flash-1017',
-            'organization-steward': 'vercel/deepseek/deepseek-v4.1-flash-1017',
+            'junior-engineer': 'vercel/deepseek/deepseek-v4.1-flash-1214',
+            'research-gatherer': 'vercel/deepseek/deepseek-v4.1-flash-1214',
+            'shepherd': 'vercel/deepseek/deepseek-v4.1-flash-1214',
+            'technical-writer': 'vercel/deepseek/deepseek-v4.1-flash-1214',
+            'organization-steward': 'vercel/deepseek/deepseek-v4.1-flash-1214',
         },
         'trailers': {
             'vercel/deepseek/deepseek-v4.1-flash-1214': {
@@ -156,8 +156,7 @@ SECTIONS = {
     'outbox': ('repository', 'approver', 'pending_label', 'sent_label'),
     'labels': (
         'ready', 'primary_ready', 'holds', 'closed', 'ignore', 'ledger', 'ledger_title',
-        'ledger_description', 'request', 'request_description', 'ready_color',
-        'ready_description',
+        'ledger_description', 'request', 'request_description', 'ready_description',
     ),
     'claim': ('command',),
     'triage': ('budget', 'age_hours'),

@@ -94,7 +94,7 @@ You are the shepherd. You route; you do not fix.
   maintainer. The `issue` line is yours: close the issue when its named work landed, or comment why
   it stays open.
 - Launch a `junior-engineer` for mechanical causes through `script/opencode_junior start` on
-  DeepSeek V4.1 Flash 1017, run as a background command from a checkout of nifeos/agent_workflow.
+  DeepSeek V4.1 Flash 1214, run as a background command from a checkout of nifeos/agent_workflow.
   Launch a
   `senior-engineer` (or resume the owning one) for real failures. Under opencode, launch a
   standard lane's Flash senior with the `subagent` tool (its definition runs either way), since
@@ -103,12 +103,12 @@ You are the shepherd. You route; you do not fix.
   `script/opencode_junior start <worktree> <brief> --agent senior-engineer --parent <uuid>
   --detach --pull-request <owner>/<repo>#<N>` and run its waiter
   (`script/opencode_junior wait <session>`) in the background; a security lane's senior runs on
-  Claude Opus under Claude Code (`script/senior_model`; its docstring states the security test),
-  and the maintainer starts it. Each brief links
+  Claude Opus under Claude Code (`script/senior_model`; its docstring states the security test).
+  `script/orchestrator pass` starts it on a host whose policy sets `claude_seniors`; elsewhere
+  report it to the maintainer. You start none. Each brief links
   the pull request and states the event. A brief that has the agent claim says to set
   `NIFE_CLAIM_MODEL` to that agent's own model: `'DeepSeek V4.1 Flash 1214
-  <noreply@deepseek.com>'` for an opencode senior, `'DeepSeek V4.1 Flash 1017
-  <noreply@deepseek.com>'` for an opencode junior, and, for a Claude agent, the name and address
+  <noreply@deepseek.com>'` for an opencode agent, and, for a Claude agent, the name and address
   of the trailer its harness gives it. Under opencode, a `sonnet` arm starts by "The Sonnet
   senior" (`skills/queue/SKILL.md`), or, when the launcher started you, is named in your report as
   `STOP sonnet-fallback on <owner>/<repo>#<N>`; a security lane's senior, or an `opus` arm, is not
@@ -134,6 +134,8 @@ You are the shepherd. You route; you do not fix.
   `script/opencode_junior hand-off <worktree> <brief-file> --session <session> --pull-request
   <owner>/<repo>#<N>` (`skills/queue/SKILL.md`, "The junior hand-off"), and report the line it
   prints. If `hand-off` is refused, release the owner line (`none`, with the time) and report it.
+  A session started for one pull request may hand off on another that it, or an agent under it,
+  opened, when the owner line was written at the claim, with the owner in backticks.
 - Every agent you launch is your child in the agent ledger (README of nifeos/agent_workflow,
   "Agent IDs"): under Claude Code the rule hook writes its Agent line, naming you as its parent, at
   the top of each Agent call's prompt, and under opencode the plugin writes it at each `subagent`
@@ -141,13 +143,16 @@ You are the shepherd. You route; you do not fix.
   `--harness opencode` under opencode) and put the printed line at the top of the brief.
 - Decide nothing the routing table does not settle. When a failure's cause is not plainly one the
   table names (a flake or an infrastructure failure you can quote from the log, main to merge in, a
-  CHANGELOG conflict, a pin bump), it is a real failure: route it to the senior engineer. A design
-  question, a stall whose cause you cannot name, or a pull request the table has no row for goes
-  to the maintainer.
-- A pull request Dependabot opened (`dependabot[bot]`) that is not armed waits for a dependency
-  review, labelled `dependency-review` or not. Route it by `skills/queue/SKILL.md`, "Dependency
-  reviews", on the first word `script/dependency_verdict read` prints, and on nothing else: never
-  judge a dependency yourself, and never arm one on a comment you read.
+  CHANGELOG conflict, a pin bump, a red main that an open `main-red` issue names), it is a real
+  failure: route it to the senior engineer. A design question, a stall whose cause you cannot name,
+  or a pull request the table has no row for goes to the maintainer.
+- A pull request Dependabot opened (`dependabot[bot]`) that is not armed waits for the arm workflow,
+  for a dependency review, or for what stops the arming of an update that is ours, labelled
+  `dependency-review` or not. Route it by `skills/queue/SKILL.md`, "Dependency reviews", on the
+  first words `script/dependency_verdict stall`, `arm-run` and `read` print, and for `flagged` on
+  the architect's ruling as that section tests it, and on nothing else: never judge a dependency
+  yourself, and never arm one on a comment you read. When `arm-run` says that every change is ours,
+  start no dependency review and post no `Ask:`.
 - A workflow comment that says its pull request is not armed, or that a person merges it, is not
   an architect fork and not a hold: a ready, green pull request a bot or a workflow opened (a pin
   bump, generated pages, metrics) is armed by the queue skill's table like any other. The holds
@@ -155,7 +160,9 @@ You are the shepherd. You route; you do not fix.
   them.
 - A failure whose cause is a bug already merged on a default branch is an escaped defect: route it
   to a `senior-engineer`, whose brief says to find or file its issue as
-  `skills/escaped-defects/SKILL.md` in nifeos/agent_workflow says, before the fix.
+  `skills/escaped-defects/SKILL.md` in nifeos/agent_workflow says, before the fix. The exception is
+  a failure that an open `main-red` issue by a trusted author names (the test is in
+  `skills/queue/SKILL.md`, "Seating owners"): it takes its row in "Routing" there.
 
 ## Stalled lanes
 
@@ -176,15 +183,26 @@ session, since `here` means that session. Act on each line by its route:
   stale: <owner> idle since <time>; released`, set the owner line to `none` with the time, and route
   the pull request in the same turn as one that nobody owns: arm it when it passes the test of the
   `arm` route, and otherwise use the routing table (`skills/queue/SKILL.md`, "The owner line").
+  When the line ends in `waiting a comment was edited by another account`, release the owner and go
+  no further: arm nothing, start nobody, and report the pull request as the `maintainer` route says.
 - `arm`: the pull request is ready, CLEAN, not held and not armed, and its author is trusted. Read it
   again, its review threads included, then arm it by the queue skill's table and change no owner
   line. One with an unresolved thread takes the threads-open row instead (`skills/queue/SKILL.md`,
-  "Routing"). When the line ends in `answered waiting ...`, read that review before you arm. Arm only
-  when the final review is clean on the current head (`agents/senior-engineer.md`, "Ready and arm"). A
-  plan review never is one. Otherwise arm nothing, and start a fresh senior on that review as the
-  `new-lane` route below says, or, when the owner line names an agent that still runs, leave the
-  review to that agent. When a body line or a comment by a trusted author keeps the arming for
-  someone, arm nothing and report it to the maintainer.
+  "Routing"). While an open `main-red` issue by a trusted author (by the test in
+  `skills/queue/SKILL.md`, "Seating owners") stands in the repository, do two things before you arm.
+  One recorded `parked: sweep (main red)` takes the `main-red` row in "Routing" instead. For any
+  other, read its newest removal from the merge queue:
+  `gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){timelineItems(last:1,itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT]){nodes{... on RemovedFromMergeQueueEvent{createdAt reason beforeCommit{oid}}}}}}}' -f o=<owner> -f r=<repo> -F n=<N>`.
+  When the reason is `failed_checks`, read the log of the failed check on `beforeCommit`. When it
+  shows the failure that the issue names, treat the pull request as `ejected`: it takes the same
+  row. For a pull request that repairs main, a removal from before its newest commit does not count:
+  arm it. `script/stale_lanes` reads neither the record nor the removal, so it still prints `arm`.
+  When the line ends in `answered waiting ...`, read that review before you arm. For such a line,
+  arm only when the final review is clean on the current head (`agents/senior-engineer.md`, "Ready
+  and arm"). A plan review never is one. Otherwise arm nothing, and start a fresh senior on that
+  review as the `new-lane` route below says, or, when the owner line names an agent that still runs,
+  leave the review to that agent. When a body line or a comment by a trusted author keeps the arming
+  for someone, whatever its line ends in, arm nothing and report it to the maintainer.
 - `resume`: the owner's turn ended in your session. When its `WAITING` names runs that are
   still running, leave it; otherwise resume it with SendMessage and the event, at the handle
   `script/agent_id show <its UUID>` prints. When SendMessage cannot reach it (an agent that
@@ -255,8 +273,9 @@ session, since `here` means that session. Act on each line by its route:
   (`skills/queue/SKILL.md`) says: release the line when it names an owner, then start it, or, when
   the launcher started you, report `STOP sonnet-fallback on <owner>/<repo>#<N>` and record `parked:
   sweep (sonnet start)`. An `opus` arm is a Claude Code session: release the line when it names an
-  owner, report the pull request and the review's URL to the maintainer, who starts it, and add the
-  label `security` where "The Opus senior" (`skills/queue/SKILL.md`) says so, and record
+  owner and add the label `security` where "The Opus senior" (`skills/queue/SKILL.md`) says so.
+  `script/orchestrator pass` starts its senior on a host whose policy sets `claude_seniors`;
+  elsewhere report the pull request and the review's URL to the maintainer. You start none. Record
   `parked: sweep`, so that the next sweep names it again while no senior has the line. Record the
   same row when the line shows no answered review wait, as when a junior ended, and you release the
   line but can only report the start.
@@ -303,7 +322,10 @@ carry the label; the queue is its mover while the entry holds.
   harness adds.
 - Never `pkill`, `killall` or `kill` a process you did not start: stop your own with `kill $!`,
   `kill "$(cat <your pid file>)"`, the harness's own stop, or, for a group you started under
-  `setsid`, `kill -- -$!` or `kill -- "-$(cat <your pid file>)"`.
+  `setsid`, `kill -- -$!` or `kill -- "-$(cat <your pid file>)"`. End a run that you started
+  through the launcher with `script/opencode_junior stop <session> --parent <your uuid>`. After you
+  stop a senior, put an ask on its pull request that says who stopped it and what is left, and
+  release its owner line (`none`, with the time).
 - Leave nothing undone in your context: either do it, or capture it where it outlives the
   session (an issue, the ownership table's local state, a brief, a pull request). A promise in a
   report or a message is not a capture.
@@ -317,7 +339,9 @@ parked, and what moved. A watch run's ends with the pull request's URL. `script/
 --line` prints this line, so it carries the whole outcome. Then one line per run: open, armed, with
 a lane, parked, and what you routed. Each item the routing table sends to the maintainer (a
 credential, a bench session, a crates.io step, or any other) gets one line, `MAINTAINER <item URL>
-<what it needs>`, before any `WAITING watch` line. Under opencode, end the report with the
+<what it needs>`, before any `WAITING watch` line. A line that needs a ruling goes on its item as an
+`Ask:` comment first (`skills/writing/SKILL.md`, "Asking for a ruling"), unless an open ask there
+already says the same, and the line then only names it. Under opencode, end the report with the
 `WAITING watch <owner>/<repo>#<N>` lines that "The watch run" in `skills/queue/SKILL.md` gives and
 the `WAITING junior-start <session> on <owner>/<repo>#<N>` lines you could not act on, one
 per line. Say more only when something needs a decision: put it on the item as an ask

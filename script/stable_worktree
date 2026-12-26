@@ -40,9 +40,11 @@ network. All three raise `Error` alone.
 `off` removes the state; worktrees stay until `move` cleans them. `move` is the orchestrator's: it
 fetches, refreshes, removes each worktree that is not current, not held, not taken for 24 hours and
 not where a live run works (none while the orchestrator's state cannot be read), and checks its own
-checkout out at the recorded commit, or at `origin/main` while off. It prints
-`not moved: <why>` and exits 1 when that checkout is one of the worktrees, is on a branch, has
-changes or has a live run in it. `status` prints the commit and each worktree. `on`, `off`,
+checkout out at the recorded commit, or at `origin/main` while off. A checkout on `main` is moved
+like a detached one when `origin/main` has every commit of it, and the local `main` stays at its
+commit. `move` prints `not moved: <why>` and exits 1 when that checkout is one of the worktrees, is
+on another branch, is on a `main` with a commit that `origin/main` lacks or with a changed tracked
+file, has changes or has a live run in it. `status` prints the commit and each worktree. `on`, `off`,
 `move` and `make` are refused inside a session the launcher started. Exit 0 done, 1 an error or
 not moved, 2 bad usage or a refusal. `--selftest` runs over a scratch repository with a stand-in
 for `gh`.
@@ -59,7 +61,10 @@ reads an older step 0. The worktrees belong to the clone whose launcher made the
 clone breaks them. A `continue`, detached or not, writes no row, so `move` cannot see one that runs
 in the checkout. While on, no start leaves a session in the checkout; only one started before is
 there. When a launcher is killed and its session lives on, nothing holds the worktree, and `move`
-can remove it 24 hours after it was last taken. Two refreshes at once can record the older answer,
+can remove it 24 hours after it was last taken. No lock keeps another session out of the checkout
+while `move` judges and moves it: git's own `index.lock` alone makes one of two git commands at the
+same moment fail. No committed or changed file is lost, but a session that works on `main` there
+can find its checkout detached. Two refreshes at once can record the older answer,
 until the next start. A process that is not a launcher takes no lock, so a shell left open in a
 worktree does not keep it. A session can change the state file, as it can the orchestrator's. A
 worktree that git cannot repair, such as one with a leftover `index.lock` and a missing file, makes
@@ -69,7 +74,8 @@ review, a sweep, a watch run or a seat meanwhile.
 Name: provisional, minted 2026-12-22 (UTC) by lane/446-stable-worktree, with its commands on, off,
 move and status; `make` and `MAKE_GUARD`, provisional, minted 2026-12-23 (UTC) by
 lane/388-pass-worktree. `canary.json` and the field `canary` are provisional, minted 2026-12-23
-(UTC) by lane/446-canary-evidence.
+(UTC) by lane/446-canary-evidence. `branch_of`, provisional, minted 2026-12-25 (UTC) by
+lane/691-detach-clean-main.
 """
 
 import contextlib
@@ -560,15 +566,23 @@ def command_off(env):
     return 0
 
 
+def branch_of(root):
+    """The branch that the checkout at `root` is on, or None when its HEAD is detached."""
+    found = load('stable').git(root, 'symbolic-ref', '--quiet', '--short', 'HEAD')
+    return found.stdout.strip() if found.returncode == 0 else None
+
+
 def staying(root, folder, env):
     """Why the checkout at `root` must not move, or None."""
     if is_worktree(folder, root):
         return 'it is one of the worktrees'
-    branch = load('stable').git(root, 'symbolic-ref', '--quiet', '--short', 'HEAD')
-    if branch.returncode == 0:
-        return f'it is on branch {branch.stdout.strip()}'
+    branch = branch_of(root)
+    if branch not in (None, 'main'):
+        return f'it is on branch {branch}'
+    if branch and git(root, root, 'rev-list', '--max-count=1', f'{MAIN}..HEAD'):
+        return 'it is on branch main, with a commit that origin/main lacks'
     if git(root, root, 'status', '--porcelain', '--untracked-files=no'):
-        return 'it has changes'
+        return 'it is on branch main, with changes' if branch else 'it has changes'
     try:
         for session, directory in live_runs(env):
             if directory == root:
@@ -596,11 +610,9 @@ def command_move(env):
         print(f'not moved: {why}')
         return 1
     head = git(root, root, 'rev-parse', 'HEAD').strip()
-    if head == target:
-        print(f'already at {target}')
-    else:
+    if head != target or branch_of(root) is not None:
         git(root, root, 'checkout', '--quiet', '--detach', target)
-        print(f'moved {head} to {target}')
+    print(f'already at {target}' if head == target else f'moved {head} to {target}')
     print(line(root, env))
     return 0
 
@@ -655,6 +667,9 @@ def main(argv):
 
 # ---- the self-test -----------------------------------------------------------------------------
 
+# What a case waits for ends the wait when it happens; this only ends a broken case.
+WAIT_SECONDS = 300
+
 # A table with no launcher in it, and the same table under a launcher; pid 50 is the caller, and
 # only the rows are read, so no real process is needed.
 ALONE = {50: (1, ['sh', 'selftest']), 1: (0, ['/sbin/init'])}
@@ -662,6 +677,8 @@ LAUNCHED = {50: (1, ['sh', 'selftest']),
             1: (0, ['python3', 'script/opencode_junior', 'start', '/w', '/b'])}
 
 # A second process: it enters, starts a child of its own, then `exec`s and waits for its stdin.
+# The child waits for a file, or for that file's folder to go: the scratch folder is removed
+# right after the file is written, and a child that missed it would hold our stderr open.
 ENTERS = """
 import importlib.machinery, importlib.util, os, subprocess, sys
 sys.dont_write_bytecode = True
@@ -675,8 +692,9 @@ def refuse(*args):
 module.load('stable').run_gh = refuse
 module.enter(sys.argv[2], True)
 waits = ('import os, sys, time\\n'
-         'end = time.time() + 30\\n'
-         'while not os.path.exists(sys.argv[1]) and time.time() < end:\\n'
+         'end = time.time() + 600\\n'
+         'while (not os.path.exists(sys.argv[1]) and os.path.isdir(os.path.dirname(sys.argv[1]))\\n'
+         '       and time.time() < end):\\n'
          '    time.sleep(0.02)\\n')
 child = subprocess.Popen([sys.executable, '-I', '-c', waits, sys.argv[3]],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
@@ -710,6 +728,18 @@ def put(path, data):
 def get(path):
     with open(path, 'rb') as f:
         return f.read()
+
+
+def taken(path):
+    """Whether another handle holds the lock file `path`."""
+    handle = os.open(path, os.O_RDWR)
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(handle)
+    return False
 
 
 class World:
@@ -762,7 +792,8 @@ class World:
         if self.waiting is not None:
             asked, answer = self.waiting
             asked.set()
-            answer.wait(60)
+            # the case always sets it; a limit would let a blocked start go on
+            answer.wait()
         if self.fault == 'exit':
             return 1, '', 'gh: Bad Gateway (HTTP 502)\n'
         if self.fault == 'errors':
@@ -835,14 +866,7 @@ class World:
         return None
 
     def held(self, letter):
-        handle = os.open(lock_path(self.folder, self.commits[letter]), os.O_RDWR)
-        try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return True
-        finally:
-            os.close(handle)
-        return False
+        return taken(lock_path(self.folder, self.commits[letter]))
 
     def age(self, letter, hours):
         then = time.time() - hours * 3600
@@ -1131,11 +1155,48 @@ def case_move(w):
     put(os.path.join(w.clone, 'script', 'opencode_junior'), b'changed\n')
     stays('changes', 'it has changes')
     w.git(w.clone, 'checkout', '--quiet', '--force', 'HEAD')
+
+    def branch():
+        return load('stable').git(w.clone, 'symbolic-ref', '--quiet', 'HEAD').stdout.strip()
+
+    def on_main(letter):
+        w.git(w.clone, 'checkout', '--quiet', '-B', 'main', w.commits[letter])
+
+    untracked = os.path.join(w.clone, 'untracked')
+    put(untracked, b'kept\n')
+    for letter, said in (('A', 'moved'), ('B', 'already at'), ('D', 'moved')):
+        on_main(letter)
+        out, _err = moves(f'a clean main at {letter}', 0, 'B')
+        expect(f'a clean main at {letter} is detached',
+               (out.startswith(said + ' '), branch(), w.git(w.clone, 'rev-parse', 'main'),
+                get(untracked)), (True, '', w.commits[letter], b'kept\n'))
+    os.unlink(untracked)
+    on_main('A')
+    put(os.path.join(w.clone, 'script', 'opencode_junior'), b'changed\n')
+    stays('main with a changed file', 'it is on branch main, with changes')
+    w.git(w.clone, 'add', '--all')
+    stays('main with a staged file', 'it is on branch main, with changes')
+    w.git(w.clone, 'commit', '--quiet', '-m', 'own')
+    w.commits['own'] = w.head(w.clone)
+    stays('main with its own commit',
+          'it is on branch main, with a commit that origin/main lacks', head='own')
+    expect('main stays checked out', branch(), 'refs/heads/main')
+    on_main('A')
+    w.git(w.clone, 'update-ref', '-d', MAIN)
+    try:
+        expect('main that cannot be compared', staying(w.clone, w.folder, w.env), 'an error')
+    except Error as err:
+        expect('main that cannot be compared', 'git rev-list' in str(err), True)
+    w.git(w.clone, 'fetch', '--quiet', 'origin')
+    w.detach('A')
     orchestrator = load('orchestrator')
     path = orchestrator.default_state_path(w.env)
     row = {'session': 'ses_live', 'pid': os.getpid(), 'dir': w.clone}
     orchestrator.save_state(path, {'rows': [row], 'queue': [], 'last_prune': None})
     stays('a live row', 'ses_live runs in it')
+    on_main('A')
+    stays('a live row on main', 'ses_live runs in it')
+    w.detach('A')
     put(path, b'{')
     stays('a damaged orchestrator state', f'{path}: not JSON')
     orchestrator.save_state(path, {'rows': [dict(row, pid=0)], 'queue': [], 'last_prune': None})
@@ -1259,24 +1320,26 @@ def case_slow_read(w):
     w.on()
     asked, answer = threading.Event(), threading.Event()
     w.waiting = (asked, answer)
-    found = {}
+    found, started = {}, []
 
     def start(name, nested):
         thread = threading.Thread(
             target=lambda: found.update({name: enter(w.clone, nested, w.env)}), daemon=True)
         thread.start()
+        started.append(thread)
         return thread
 
-    top = start('top', False)
     try:
-        expect('the read began', asked.wait(10), True)
+        start('top', False)
+        expect('the read began', asked.wait(WAIT_SECONDS), True)
+        expect('the read holds no lock', taken(os.path.join(w.folder, 'lock')), False)
         nested = start('nested', True)
-        nested.join(10)
+        nested.join(WAIT_SECONDS)
         blocked = nested.is_alive()
     finally:
         answer.set()
-    top.join(30)
-    nested.join(30)
+        for thread in started:
+            thread.join(WAIT_SECONDS)
     expect('a nested start waits for no read', blocked, False)
     expect('both', found, {'top': w.tree('B'), 'nested': w.tree('B')})
 
@@ -1320,16 +1383,34 @@ def case_keep(w):
     expect('after off', (kept(old), w.held('B')), (None, True))
     release()
     handle = os.open(os.path.join(w.folder, 'lock'), os.O_RDWR)
-    raised = []
-    thread = threading.Thread(target=lambda: raised.append(kept(old)), daemon=True)
+    raised, asked, reached = [], [], threading.Event()
+
+    def session():
+        try:
+            raised.append(kept(old))
+        finally:
+            reached.set()
+
+    thread = threading.Thread(target=session, daemon=True)
+    flock = fcntl.flock
+
+    def noting(fd, operation):
+        if (threading.current_thread() is thread and operation == fcntl.LOCK_EX
+                and os.path.samestat(os.fstat(fd), os.fstat(handle))):
+            asked.append(True)
+            reached.set()
+        return flock(fd, operation)
+
     try:
-        fcntl.flock(handle, fcntl.LOCK_EX)
+        flock(handle, fcntl.LOCK_EX)
+        fcntl.flock = noting
         thread.start()
-        thread.join(1)
-        expect('it waits for the lock', thread.is_alive(), True)
+        expect('it asks or ends', reached.wait(WAIT_SECONDS), True)
+        expect('it waits for the lock', (bool(asked), raised), (True, []))
     finally:
+        fcntl.flock = flock
         os.close(handle)
-    thread.join(30)
+    thread.join(WAIT_SECONDS)
     expect('then it holds', (thread.is_alive(), raised, w.held('B')), (False, [None], True))
 
 
@@ -1351,7 +1432,7 @@ def case_make_off(w):
     made(w, 'make off again', 'D')
     expect('nothing new', worktrees(w.folder), [w.commits['D']])
     expect('a changed file is put back', get(notes), b'one\ntwo\n')
-    expect('the lock time is new', time.time() - os.stat(lock).st_mtime < 60, True)
+    expect('the lock time is new', time.time() - os.stat(lock).st_mtime < KEEP_SECONDS, True)
     os.unlink(lock)
     made(w, 'make with no lock file', 'D')
     expect('the lock file is made', os.path.exists(lock), True)
@@ -1478,7 +1559,8 @@ def selftest():
     """Every case over its own scratch repository and state folder, with no network."""
     saved = dict(os.environ)
     stable = load('stable')
-    real_gh = stable.run_gh
+    real_gh, real_timeout = stable.run_gh, stable.GIT_TIMEOUT
+    stable.GIT_TIMEOUT = WAIT_SECONDS
     for name in (*stable.GIT_REDIRECTS, 'OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
                  'OPENCODE_BIN'):
         os.environ.pop(name, None)
@@ -1503,7 +1585,7 @@ def selftest():
                 finally:
                     release()
     finally:
-        stable.run_gh = real_gh
+        stable.run_gh, stable.GIT_TIMEOUT = real_gh, real_timeout
         os.environ.clear()
         os.environ.update(saved)
     if failures:

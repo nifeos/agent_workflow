@@ -29,6 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config  # noqa: E402
+import palette  # noqa: E402
 import triage  # noqa: E402
 
 TEMPLATE = Path(__file__).resolve().parent.parent / 'templates' / 'request.md'
@@ -74,11 +75,7 @@ def title(fields):
 
 
 def ensure_label(repo, label, description):
-    try:
-        gh('label', 'create', label, '-R', repo, '--color', 'fbca04',
-           '--description', description)
-    except Failure:
-        pass
+    palette.ensure(gh, repo, label, palette.color('request'), description)
 
 
 def main(argv):
@@ -147,6 +144,23 @@ def selftest():
         ('default request description', labels['request_description'],
          'A request from another repository of the project.'),
     ]
+
+    recorded = []
+
+    def fake_label_gh(*args, input_text=None):
+        recorded.append(args)
+        return ''
+
+    saved = gh
+    globals()['gh'] = fake_label_gh
+    try:
+        ensure_label('o/r', labels['request'], labels['request_description'])
+    finally:
+        globals()['gh'] = saved
+    cases.append(
+        ('request label carries the palette color',
+         (bool(recorded) and recorded[0][recorded[0].index('--color') + 1]
+          == palette.color('request')), True))
 
     def error_of(thunk):
         try:

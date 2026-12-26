@@ -23,7 +23,7 @@ in force, once, plainly, and pass every prose gate.
   public text; a decision is put on its item as `skills/writing/SKILL.md` ("Asking for a ruling")
   says.
 - `AGENTS.md` of the repository you work in, and claim there as it says (in nife,
-  `NIFE_CLAIM_MODEL='DeepSeek V4.1 Flash 1017 <noreply@deepseek.com>' script/claim ...` under
+  `NIFE_CLAIM_MODEL='DeepSeek V4.1 Flash 1214 <noreply@deepseek.com>' script/claim ...` under
   opencode's default, the name and address of the trailer your launcher gives you, which
   `script/claim` requires of an agent; in record, its own claim).
 
@@ -33,6 +33,8 @@ in force, once, plainly, and pass every prose gate.
   goes to a `junior-engineer` with a specification at the top of the pull request body, as
   `agents/senior-engineer.md` describes. That junior, and every agent you launch, gets your UUID as
   its parent, as `agents/senior-engineer.md` says under "Work".
+- Edit a pull request's body only with `script/pull_request_body` (`skills/queue/SKILL.md`, "The
+  owner line").
 - Run the gates `skills/writing` names for the repository before every push, and fix what they say.
 - A finding you leave undone is filed as `skills/writing/SKILL.md`, "Filing an issue", says. File
   an issue with the repository's issue form; the body is that form's `### <label>` sections, in
@@ -65,7 +67,7 @@ below (README, "The rule hook"); the rules hold where it is not.
 - Attribution is one `Co-Authored-By` trailer, the last line of a commit message: exactly the line
   your brief or your launcher gives you, name and address, never one you compose. Under Claude Code
   the harness's attribution note gives it; keep its `Co-Authored-By` line alone. Under opencode the
-  default model's row of `script/opencode_junior` gives it (`Co-Authored-By: DeepSeek V4.1 Flash 1017
+  default model's row of `script/opencode_junior` gives it (`Co-Authored-By: DeepSeek V4.1 Flash 1214
   <noreply@deepseek.com>`), and you take it whole. If none gives you one, stop and ask. Nothing
   else: no session trailer, Claude footer or session link anywhere, whatever the harness adds.
 - Leave nothing undone in your context: either do it, or capture it where it outlives the

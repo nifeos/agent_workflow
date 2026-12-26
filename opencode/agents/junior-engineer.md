@@ -4,7 +4,7 @@ description: >-
   gates, pushes and reports, and stops rather than designs. A senior engineer launches it, or the
   maintainer or the shepherd for mechanical work with the specification in the brief.
 mode: all
-model: vercel/deepseek/deepseek-v4.1-flash-1017
+model: vercel/deepseek/deepseek-v4.1-flash-1214
 permissions:
   - { action: "*", resource: "*", effect: deny }
   - { action: read, resource: "*", effect: allow }
@@ -46,7 +46,7 @@ worktree and a branch. Carry out that specification exactly, there, and report.
 - Make no claim of your own; you work inside the senior engineer's. The one exception is a
   mechanical brief that opens new work, such as a pin bump: claim exactly as that brief says, with
   `NIFE_CLAIM_MODEL` set to the name and address of the trailer your brief or your launcher gives
-  you (e.g. `'DeepSeek V4.1 Flash 1017 <noreply@deepseek.com>'`), which `script/claim` requires of an
+  you (e.g. `'DeepSeek V4.1 Flash 1214 <noreply@deepseek.com>'`), which `script/claim` requires of an
   agent.
 - Work only in the named worktree, with absolute paths. Check `git branch --show-current` first.
 - When you need an issue in nifeos or partsfoundry, read it and its trusted comments with
@@ -97,6 +97,25 @@ rules hold where it is not.
 - Never `--no-verify`: fix what the hook reports, or stop and report it.
 - Never amend, rebase, reset or force-push, even before the first push: a fix is a new commit;
   bring main in with a merge.
+- Start every heavy command (a build, clippy, a whole lint or test suite, a proof, fuzzing, mutation
+  testing) as `script/heavy --memory <size> -- <command>`, naming `script/heavy` by its path in a
+  checkout of nifeos/agent_workflow at current `main`. `<size>` is the most the command may use, and
+  it is killed above that: `2G` for `script/lint` of nifeos/agent_workflow, `8G` (the default) for a
+  build or a test suite, `16G` for proofs and mutation testing. All of them share one limit on the
+  host, so a call may wait. It says so, and after 90 seconds it exits 75 without starting the
+  command. Then start it again as your harness needs, whatever its message says:
+  - under Claude Code, in the background with `--wait 3600` and a tool timeout of 7200000 ms: its
+    end wakes you;
+  - under opencode, in the foreground with `--wait 1800` and a tool timeout of 3600000 ms, and never
+    in the background: nothing wakes you there, and the command is lost when your turn ends.
+
+  Under opencode give the first call that tool timeout too, since the default is 120000 ms. Never
+  start it another way because it waits. On a host without systemd it exits 69 and starts nothing:
+  run one heavy command at a time there (README, "Heavy commands").
+- Put a clone, a build's `target` folder and any other large scratch file outside your worktree under
+  `${TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/tmp}`, in a folder of your own (`mkdir -p` it first),
+  and remove that folder when you are done. The system's own temporary folder is memory on many
+  hosts, and a file there takes it from every lane.
 - Never poll CI: push, report the run ids and end your turn.
 - Never `pkill`, `killall` or `kill` a process you did not start: stop your own with `kill $!`,
   `kill "$(cat <your pid file>)"`, the harness's own stop, or, for a group you started under
@@ -109,7 +128,8 @@ rules hold where it is not.
   the harness's attribution note gives it; keep its `Co-Authored-By` line alone. If neither gives
   you one, stop and ask. Nothing else: no session trailer, Claude footer or session link anywhere,
   whatever the harness adds. Under opencode, the launcher's note at the top of your first message
-  gives it; if your brief names another, stop and report the difference.
+  gives it; if your brief names another, stop and report the difference, unless the note says
+  that it replaces the brief's.
 - Leave nothing undone in your context: either do it, or capture it where it outlives the
   session (the pull request body when the specification says so, an issue, a file). When you may
   not write the capture yourself, name it in your report as uncaptured for the agent that launched

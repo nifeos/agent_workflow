@@ -64,6 +64,7 @@ import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import config  # noqa: E402
+import palette  # noqa: E402
 
 HEADER = '| repository | owner | since (UTC) | heartbeat (UTC) |'
 RULE = '|---|---|---|---|'
@@ -277,11 +278,8 @@ def find_issue(lease, create=False):
         return issues[0]['number'], issues[0]['body'] or ''
     if not create:
         return None, ''
-    try:
-        gh('label', 'create', label, '-R', repo, '--color', 'fbca04',
-           '--description', 'One row per repository and its single-threaded owner.')
-    except Failure:
-        pass
+    palette.ensure(gh, repo, label, palette.color('repo-owners'),
+                   'One row per repository and its single-threaded owner.')
     url = gh('issue', 'create', '-R', repo, '--title', title, '--label', label,
              '--body', initial_body()).strip()
     number = url.rstrip('/').rsplit('/', 1)[-1]
@@ -297,6 +295,7 @@ def find_issue(lease, create=False):
 def take_lock(lease):
     """Wait for the lock on the table; `(node_id, taken_at)` of the label that is it."""
     repo, name = lease['repository'], lease['label'] + '-lock'
+    lock_color = palette.color('repo-owners-lock')
     began = monotonic()
     seen_id, seen_at = None, began
     refused, shown, was_free = None, False, False
@@ -314,7 +313,8 @@ def take_lock(lease):
     while True:
         taken_at = monotonic()
         try:
-            out = gh('api', f'repos/{repo}/labels', '-f', f'name={name}', '-f', 'color=ededed',
+            out = gh('api', f'repos/{repo}/labels', '-f', f'name={name}', '-f',
+                     f'color={lock_color}',
                      '-f', 'description=Held while lease.py writes the lease table.')
             return json.loads(out)['node_id'], taken_at
         except Failure as err:
@@ -910,6 +910,17 @@ def selftest():
             lease_cases.append(('acquire creates the lease issue',
                                 (acquire_rc, 'acquire o/r: free' in out.getvalue(),
                                  len(created)), (0, True, 1)))
+            acquired_calls = list(hub.calls)
+            label_creates = [call for call in acquired_calls
+                             if call[:2] == ('label', 'create')]
+            lock_creates = [call for call in acquired_calls
+                            if call[0] == 'api' and call[1].endswith('/labels')]
+            lease_cases.append((
+                'labels are created with the palette colors',
+                (sorted({call[call.index('--color') + 1] for call in label_creates}),
+                 sorted({word.partition('=')[2] for call in lock_creates for word in call
+                         if word.startswith('color=')})),
+                ([palette.color('repo-owners')], [palette.color('repo-owners-lock')])))
             out, err = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 status_rc = main(['status', 'o/r'])

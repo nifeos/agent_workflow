@@ -30,6 +30,7 @@ Updated: <YYYY-MM-DDTHH:MMZ> by `<owner string>`
 ## Health
 
 - settings drift: <none or issue>
+- labels: <last reading>; last repair of each label: <none, or its entry and date>
 - weekly: <green or issue>
 - ready queue: <depth>
 - untriaged: <n>

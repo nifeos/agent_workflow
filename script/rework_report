@@ -1,0 +1,551 @@
+#!/usr/bin/env python3
+"""Say what one week of merged changes put back and rewrote.
+
+    script/rework_report [--until WHEN] <checkout>...
+    script/rework_report --selftest
+
+WHEN is `YYYY-MM-DD` (midnight UTC) or `YYYY-MM-DDTHH:MMZ`, by default now; the window is the 7
+days that end there. Each checkout is a git checkout or worktree with an `origin` remote. The
+branch read is the one `refs/remotes/origin/HEAD` names, else `refs/remotes/origin/main`, at its
+last commit not after WHEN. The script fetches nothing and writes nothing. It prints Markdown.
+
+One change is one first-parent commit of that branch: a merged pull request, whatever its branch
+did on the way. A line is its text with each run of white space made one space and the ends
+stripped, and only lines longer than 25 characters count. A line removed and added by the same
+change, in one file or between two, moved, and counts as neither.
+
+- lines added: the net added lines of the changes in the window.
+- rework: a line removed by a change in the window less than 7 days after the change that added it.
+- put back: a line added by a change in the window less than 14 days after a change took it out.
+- generated data is left out and its added lines summed apart: a path ending in `.csv`, `.tsv`,
+  `.lock`, `.snap` or `.svg`, or a file whose first 25 lines at the end commit say it is generated.
+- milestones finished: files under `design/roadmap/` whose `status:` in the first 15 lines is
+  `BUILT`, `DONE` or `COMPLETE` now and was not at the last commit before the window.
+- merged pull requests: those of the factory's own repositories against all others in nifeos and
+  partsfoundry.
+
+The one call to GitHub is one `gh api graphql` query with two search counts, which costs 1 point
+of the GraphQL allowance, whatever the number of checkouts.
+
+Exit 0 with the report. Exit 2 on a wrong call. Exit 1 with one line on stderr when a path is not
+a checkout, lacks the branch, has no commit before the end of the window or is a shallow clone,
+and nothing is printed then. When only the GitHub query fails, the report is printed with its
+section saying `not read`, the error goes to stderr and the exit is 1.
+
+BUGS. A rule put back in other words, or on a line of 25 characters or fewer, is not seen, which
+is why a pull request carries a `Changes:` line (`skills/writing/SKILL.md`). A paragraph wrapped
+again counts as new lines. Equal lines in one file are not told apart, so a copy that comes back
+while another stayed counts as put back. A line older than the history read has no age and never
+counts as rework. The script does not fetch, so a stale checkout gives a stale report, and the
+`read to` column shows it. A finished milestone's file that is renamed counts as finished again.
+
+Name: provisional, minted 2026-12-25 (UTC) by lane/589-rework-report (#589).
+"""
+
+import bisect
+import collections
+import datetime
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+DAY = 86400
+WINDOW, REWORK, PUT_BACK, SHORTEST = 7 * DAY, 7 * DAY, 14 * DAY, 26
+DATA = ('.csv', '.tsv', '.lock', '.snap', '.svg')
+MARKED = r'^[^[:alnum:]]{0,6}(This (file|page) is )?generated (by|from) '
+FINISHED = r'^status: *(BUILT|DONE|COMPLETE)\b'
+FACTORY = ('nifeos/agent_workflow', 'partsfoundry/crate-workflows',
+           'partsfoundry/crate-workflows-test')
+USAGE = 'usage: script/rework_report [--until WHEN] <checkout>... | --selftest'
+# Settings of whoever runs this that would change what git prints.
+GIT = ('git', '-c', 'core.quotePath=false', '-c', 'color.grep=false', '-c',
+       'log.showSignature=false', '-c', 'diff.interHunkContext=0')
+HUNK = re.compile(rb'@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@')
+
+# `order` is the change's place in the history, so the newest of two changes sorts last.
+Change = collections.namedtuple('Change', 'order time sha subject')
+
+
+class Failure(Exception):
+    """A checkout that cannot be read."""
+
+
+def git(path, *args, none=None):
+    """The stdout of git in `path`; `none` is an exit status that means an empty answer."""
+    out = subprocess.run([*GIT, '-C', path, *args], capture_output=True)
+    if out.returncode == none:
+        return ''
+    if out.returncode != 0:
+        said = out.stderr.decode(errors='replace').strip().split('\n')[0]
+        raise Failure(f'{path}: {said or "git failed"}')
+    return out.stdout.decode(errors='replace')
+
+
+def stamp(seconds):
+    return datetime.datetime.fromtimestamp(seconds, datetime.timezone.utc).strftime(
+        '%Y-%m-%dT%H:%MZ')
+
+
+def parse_when(text):
+    for form in ('%Y-%m-%d', '%Y-%m-%dT%H:%MZ'):
+        try:
+            moment = datetime.datetime.strptime(text, form)
+        except ValueError:
+            continue
+        return int(moment.replace(tzinfo=datetime.timezone.utc).timestamp())
+    return None
+
+
+def open_checkout(path, until):
+    """`(top, name, end commit)` of the checkout at `path`."""
+    top = git(path, 'rev-parse', '--show-toplevel').strip()
+    if git(top, 'rev-parse', '--is-shallow-repository').strip() != 'false':
+        raise Failure(f'{path}: a shallow clone, whose history would give wrong counts')
+    url = git(top, 'remote', 'get-url', 'origin').strip()
+    name = '/'.join(re.split(r'[/:]', url.rstrip('/').removesuffix('.git'))[-2:])
+    branch = (git(top, 'symbolic-ref', '-q', 'refs/remotes/origin/HEAD', none=1).strip()
+              or 'refs/remotes/origin/main')
+    end = git(top, 'rev-list', '-1', '--first-parent', f'--before={until}', branch, '--').strip()
+    if not end:
+        raise Failure(f'{path}: no commit on {branch} before {stamp(until)}')
+    return top, name, end
+
+
+def history(top, end, since):
+    """Each change with its files: `(Change, {path: (removed, added)}, [(old, new)])`."""
+    command = [*GIT, '-C', top, 'log', '--first-parent',
+               '--diff-merges=first-parent', '--reverse', '-p', '-U0', '-M', '--no-color',
+               '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/',
+               f'--since={since}', '--format=%x00%H%x00%ct%x00%s', end, '--']
+    change, files, renames, order = None, {}, [], 0
+    removed = added = 0  # lines the current hunk still has to give
+    old = path = None
+    with subprocess.Popen(command, stdout=subprocess.PIPE) as log:
+        for raw in log.stdout:
+            line = raw.decode(errors='replace').rstrip('\n')
+            if removed or added:
+                sign, text = line[:1], ' '.join(line[1:].split())
+                if sign == '-':
+                    removed -= 1
+                elif sign == '+':
+                    added -= 1
+                if sign in ('-', '+') and len(text) >= SHORTEST:
+                    files.setdefault(path, ([], []))[sign == '+'].append(text)
+            elif line.startswith('\0'):
+                if change:
+                    yield change, files, renames
+                _, sha, time, subject = line.split('\0', 3)
+                order += 1
+                change, files, renames = Change(order, int(time), sha, subject), {}, []
+            elif line.startswith('rename from '):
+                old = line[len('rename from '):]
+            elif line.startswith('rename to '):
+                renames.append((old, line[len('rename to '):]))
+            elif line.startswith('--- '):
+                old = line[4:].rstrip('\t').removeprefix('a/')
+            elif line.startswith('+++ '):
+                new = line[4:].rstrip('\t').removeprefix('b/')
+                path = old if new == '/dev/null' else new
+            else:
+                hunk = HUNK.match(raw)
+                if hunk:
+                    removed, added = (int(n) if n else 1 for n in hunk.groups())
+    if log.returncode != 0:
+        raise Failure(f'{top}: git log failed')
+    if change:
+        yield change, files, renames
+
+
+def net(files):
+    """What is left after equal lines cancel: `(removed, added, moved)`."""
+    gone, came = [], []
+    for path, (removed, added) in files.items():
+        same = collections.Counter(removed) & collections.Counter(added)
+        for side, out in ((removed, gone), (added, came)):
+            left = collections.Counter(same)
+            for text in side:
+                if left[text]:
+                    left[text] -= 1
+                else:
+                    out.append((path, text))
+    sources = collections.defaultdict(list)
+    for path, text in gone:
+        sources[text].append(path)
+    moved, arrived = [], []
+    for path, text in came:
+        if sources[text]:
+            moved.append((sources[text].pop(0), path, text))
+        else:
+            arrived.append((path, text))
+    left = collections.Counter((path, text) for text, paths in sources.items() for path in paths)
+    removed = []
+    for key in gone:
+        if left[key]:
+            left[key] -= 1
+            removed.append(key)
+    return removed, arrived, moved
+
+
+def take(record, path, text):
+    """The newest change taken off a record, or None."""
+    entries = record.get(path, {}).get(text)
+    return entries.pop() if entries else None
+
+
+def put(record, path, text, change):
+    bisect.insort(record.setdefault(path, {}).setdefault(text, []), change)
+
+
+def marked_generated(top, end):
+    out = git(top, 'grep', '-z', '-n', '-i', '-I', '-E', MARKED, end, '--', none=1)
+    found = (row.split('\0') for row in out.split('\n') if row)
+    return {name.split(':', 1)[1] for name, number, *_ in found if int(number) <= 25}
+
+
+def count(top, name, end, start, put_backs, reworked):
+    """The table row's numbers and the generated lines added, for one repository."""
+    marked = marked_generated(top, end)
+    added, removed = {}, {}  # path -> line -> the changes that added it, or took it out
+    totals = collections.Counter()
+    for change, files, renames in history(top, end, start - PUT_BACK):
+        inside = change.time >= start
+        for record in (added, removed):
+            held = [(new, record.pop(old, {})) for old, new in renames]
+            for new, lines in held:
+                for text, entries in lines.items():
+                    for entry in entries:
+                        put(record, new, text, entry)
+        data = {p: v for p, v in files.items() if p.endswith(DATA) or p in marked}
+        if inside:
+            totals['changes'] += 1
+            totals['generated'] += len(net(data)[1])
+        gone, came, moved = net({p: v for p, v in files.items() if p not in data})
+        carried = [(new, text, take(added, old, text)) for old, new, text in moved]
+        for path, text, entry in carried:
+            if entry:
+                put(added, path, text, entry)
+        for path, text in gone:
+            entry = take(added, path, text)
+            if inside and entry and change.time - entry.time < REWORK:
+                totals['rework'] += 1
+                reworked[name, path] += 1
+            put(removed, path, text, change)
+        for path, text in came:
+            entry = take(removed, path, text)
+            if inside:
+                totals['added'] += 1
+                if entry and change.time - entry.time < PUT_BACK:
+                    totals['back'] += 1
+                    put_backs.setdefault((name, path, change, entry), []).append(text)
+            put(added, path, text, change)
+    return totals
+
+
+def milestones(top, end, start):
+    """The roadmap files finished between the last commit before the window and `end`."""
+    if not git(top, 'ls-tree', end, '--', 'design/roadmap/'):
+        return []
+
+    def finished(commit):
+        if not commit:
+            return set()
+        out = git(top, 'grep', '-z', '-n', '-E', FINISHED, commit, '--', 'design/roadmap', none=1)
+        found = (row.split('\0') for row in out.split('\n') if row)
+        return {path.split(':', 1)[1] for path, number, *_ in found if int(number) <= 15}
+
+    before = git(top, 'rev-list', '-1', '--first-parent', f'--before={start - 1}', end, '--')
+    return sorted(finished(end) - finished(before.strip()))
+
+
+def merged(start, until):
+    """`(factory, others)` merged pull requests, from one GraphQL query."""
+    span = f'is:pr is:merged merged:{stamp(start)}..{stamp(until)}'
+    query = ('query($all: String!, $factory: String!) {'
+             ' all: search(type: ISSUE, query: $all) { issueCount }'
+             ' factory: search(type: ISSUE, query: $factory) { issueCount } }')
+    repos = ' '.join(f'repo:{repo}' for repo in FACTORY)
+    command = ['gh', 'api', 'graphql', '-f', f'query={query}',
+               '-f', f'all=org:nifeos org:partsfoundry {span}', '-f', f'factory={repos} {span}']
+    try:
+        out = subprocess.run(command, capture_output=True, text=True)
+        if out.returncode != 0:
+            raise Failure(' '.join(out.stderr.split()) or f'gh: exit {out.returncode}')
+        data = json.loads(out.stdout)['data']
+        every, factory = data['all']['issueCount'], data['factory']['issueCount']
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise Failure(str(error))
+    return factory, every - factory
+
+
+def share(part, whole):
+    return f'{100 * part / whole if whole else 0:.1f}%'
+
+
+def report(paths, until):
+    start = until - WINDOW
+    rows, finished, generated = [], [], 0
+    put_backs, reworked = {}, collections.Counter()
+    for path in paths:
+        top, name, end = open_checkout(path, until)
+        totals = count(top, name, end, start, put_backs, reworked)
+        read_to = stamp(int(git(top, 'log', '-1', '--format=%ct', end, '--')))
+        lines = totals['added']
+        rows.append(f'| {name} | {end[:9]} ({read_to}) | {totals["changes"]:,} | {lines:,} | '
+                    f'{totals["rework"]:,} ({share(totals["rework"], lines)}) | '
+                    f'{totals["back"]:,} ({share(totals["back"], lines)}) |')
+        generated += totals['generated']
+        finished += [f'- {name} `{block}`' for block in milestones(top, end, start)]
+    most = sorted(reworked.items(), key=lambda item: (-item[1], item[0]))[:10]
+    table = ['| file | rework lines |', '|---|---:|']
+    table += [f'| {name} `{path}` | {lines:,} |' for (name, path), lines in most]
+    items = []
+    for (name, path, by, out), texts in sorted(put_backs.items(), key=lambda i: -len(i[1])):
+        noun = 'line' if len(texts) == 1 else 'lines'
+        items.append(f'- {name} `{path}`, {len(texts):,} {noun}: put back by {by.sha[:7]} '
+                     f'"{by.subject}"; taken out by {out.sha[:7]} "{out.subject}". '
+                     f'First: "{texts[0][:100]}"')
+    code = 0
+    try:
+        factory, others = merged(start, until)
+        pulls = (f'Factory repositories {factory:,} ({share(factory, factory + others)}), '
+                 f'all others {others:,}.')
+    except Failure as error:
+        print(f'rework_report: the GitHub query failed: {error}', file=sys.stderr)
+        pulls, code = 'not read', 1
+    print('\n'.join([
+        f'# Rework report: {stamp(start)} to {stamp(until)}', '',
+        '| repository | read to | changes | lines added | rework | put back |',
+        '|---|---|---:|---:|---:|---:|', *rows, '',
+        f'Lines longer than 25 characters. Generated data left out: {generated:,} lines added.',
+        '', '## Files rewritten most', '', *(table if most else ['None.']),
+        '', '## Put back', '', *(items or ['None.']),
+        '', '## Milestones finished', '', *(finished or ['None.']),
+        '', '## Merged pull requests', '', pulls]))
+    return code
+
+
+def selftest():
+    failures, cases = [], [0]
+    until = parse_when('2026-06-30')
+
+    def check(label, got, want):
+        cases[0] += 1
+        if got != want:
+            failures.append(f'rework_report selftest: {label}: got {got!r}, want {want!r}')
+
+    with tempfile.TemporaryDirectory() as scratch:
+        calls = os.path.join(scratch, 'calls')
+        gh = os.path.join(scratch, 'gh')
+        with open(gh, 'w') as handle:
+            handle.write('#!/bin/sh\necho call >> "$CALLS"\n'
+                         'test -z "$FAIL" || { echo boom >&2; exit 1; }\n'
+                         'echo \'{"data":{"all":{"issueCount":935},'
+                         '"factory":{"issueCount":328}}}\'\n')
+        os.chmod(gh, 0o755)
+        env = dict(os.environ, GIT_CONFIG_GLOBAL='/dev/null', GIT_CONFIG_NOSYSTEM='1',
+                   GIT_AUTHOR_NAME='a', GIT_AUTHOR_EMAIL='a@example.com',
+                   GIT_COMMITTER_NAME='a', GIT_COMMITTER_EMAIL='a@example.com',
+                   PATH=scratch + os.pathsep + os.environ['PATH'], CALLS=calls, FAIL='')
+
+        def run_git(repo, *args, day=0):
+            date = f'{until - day * DAY} +0000'
+            return subprocess.run(['git', '-C', repo, *args], check=True, capture_output=True,
+                                  text=True, env=dict(env, GIT_AUTHOR_DATE=date,
+                                                      GIT_COMMITTER_DATE=date)).stdout.strip()
+
+        def commit(repo, day, subject, files):
+            for path, lines in files.items():
+                full = os.path.join(repo, path)
+                os.makedirs(os.path.dirname(full), exist_ok=True)
+                with open(full, 'w') as handle:
+                    handle.write(''.join(line + '\n' for line in lines))
+            run_git(repo, 'add', '-A')
+            run_git(repo, 'commit', '-q', '--allow-empty', '-m', subject, day=day)
+            run_git(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+            return run_git(repo, 'rev-parse', 'HEAD')[:7]
+
+        def make(name, *history_):
+            repo = os.path.join(scratch, name)
+            os.mkdir(repo)
+            run_git(repo, 'init', '-q', '-b', 'main')
+            run_git(repo, 'remote', 'add', 'origin', f'https://github.com/example/{name}.git')
+            for day, files in history_:
+                commit(repo, day, f'day {day}', files)
+            return repo
+
+        def script(*args, fail='', config='/dev/null'):
+            return subprocess.run([sys.executable, os.path.abspath(__file__), *args],
+                                  capture_output=True, text=True,
+                                  env=dict(env, FAIL=fail, GIT_CONFIG_GLOBAL=config))
+
+        def read(*repos):
+            return script('--until', '2026-06-30', *repos).stdout
+
+        def row(text, name):
+            """`[changes, lines added, rework, put back]` without the shares."""
+            for line in text.split('\n'):
+                if line.startswith(f'| example/{name} |'):
+                    return [int(cell.split()[0]) for cell in line.split('|')[3:7]]
+            return None
+
+        def section(text, title):
+            after = text.partition(f'## {title}\n\n')[2]
+            return after.partition('\n\n')[0].strip().split('\n')
+
+        a, b, c = (f'the rule says that a lane does thing {x}' for x in ('one', 'two', 'three'))
+        keep = [f'an unchanged line of filler, the {x} of them' for x in ('a', 'b', 'c', 'd')]
+
+        one = make('one', (12, {'r.md': [a]}), (5, {'r.md': [b]}), (1, {'r.md': [a]}))
+        out = read(one)
+        shas = run_git(one, 'log', '--format=%h', '--abbrev=7').split('\n')
+        check('1 counts', row(out, 'one'), [2, 2, 1, 1])
+        check('1 names both changes', section(out, 'Put back'),
+              [f'- example/one `r.md`, 1 line: put back by {shas[0]} "day 1"; taken out by '
+               f'{shas[1]} "day 5". First: "{a}"'])
+
+        two = make('two', (20, {'r.md': [a]}), (18, {'r.md': [b]}), (1, {'r.md': [a]}))
+        check('2 an old change is not put back', row(read(two), 'two'), [1, 1, 0, 0])
+
+        x, y, z = keep[:3]
+        three = make('three', (10, {'a.md': [x, y, z], 'b.md': [a]}),
+                     (3, {'a.md': [y, z, x]}),
+                     (2, {'a.md': [z, x], 'b.md': [a, y]}),
+                     (1, {'a.md': ['    ' + z.replace(' ', '  '), x]}))
+        check('3 moved and indented lines', row(read(three), 'three'), [3, 0, 0, 0])
+
+        four = make('four', (10, {'a.md': [x], 'b.md': [y]}), (5, {'a.md': [x, a]}),
+                    (3, {'a.md': [x], 'b.md': [y, a]}), (1, {'b.md': [y]}))
+        out = read(four)
+        check('4 a moved line keeps its age', row(out, 'four'), [3, 1, 1, 0])
+        check('4 counts for the second file', section(out, 'Files rewritten most')[2:],
+              ['| example/four `b.md` | 1 |'])
+
+        five = make('five', (12, {'old.md': keep + [a]}), (5, {'old.md': keep + [b]}))
+        run_git(five, 'mv', 'old.md', 'new.md')
+        commit(five, 3, 'rename', {})
+        commit(five, 1, 'back', {'new.md': keep + [a]})
+        check('5 put back across a rename', row(read(five), 'five')[3], 1)
+
+        for size, want in ((25, [2, 0, 0, 0]), (26, [2, 2, 1, 1])):
+            repo = make(f'six{size}', (12, {'r.md': ['x' * size]}), (5, {'r.md': ['y' * size]}),
+                        (1, {'r.md': ['x' * size]}))
+            check(f'6 lines of {size}', row(read(repo), f'six{size}'), want)
+
+        head = '<!-- Generated by script/make_table -->'
+        seven = make('seven', *((day, {'t.csv': [text], 'g.md': [head, text]})
+                                for day, text in ((12, a), (5, b), (1, a))))
+        out = read(seven)
+        check('7 generated data is left out', row(out, 'seven'), [2, 0, 0, 0])
+        check('7 and summed apart', 'left out: 4 lines added.' in out, True)
+
+        eight = make('eight', (12, {'r.md': [a]}), (5, {'r.md': [b]}))
+        run_git(eight, 'switch', '-q', '-c', 'branch')
+        commit(eight, 4, 'add', {'n.md': [c]})
+        commit(eight, 3, 'delete', {'n.md': [], 'r.md': [a]})
+        run_git(eight, 'switch', '-q', 'main')
+        run_git(eight, 'merge', '-q', '--no-ff', '-m', 'Merge the branch', 'branch', day=1)
+        run_git(eight, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+        out = read(eight)
+        check('8 a branch is one change', row(out, 'eight'), [2, 2, 1, 1])
+        check('8 names the merge', 'put back by ' + run_git(eight, 'rev-parse', 'HEAD')[:7]
+              + ' "Merge the branch"' in out, True)
+
+        dashes = ['-- a/a line that looks like a diff header', '++ b/another line that looks so']
+        nine = make('nine', (10, {'x.md': [], 'z.md': []}), (5, {'x.md': dashes}),
+                    (1, {'x.md': [a, b], 'z.md': [c]}))
+        check('9 lines that look like headers', row(read(nine), 'nine'), [2, 5, 2, 0])
+
+        def block(status, at=2):
+            return ['---'] * (at - 1) + [f'status: {status}']
+
+        road = 'design/roadmap/'
+        ten = make('ten',
+                   (12, {road + '1.md': block('PARTIAL'), road + '2.md': block('BUILT'),
+                         road + '3.md': block('PARTIAL'), road + '4.md': block('PARTIAL')}),
+                   (3, {road + '1.md': block('BUILT'), road + '3.md': block('REFUSED'),
+                        road + '4.md': block('BUILT', 30)}))
+        check('10 milestones', section(read(ten), 'Milestones finished'),
+              [f'- example/ten `{road}1.md`'])
+
+        if os.path.exists(calls):
+            os.remove(calls)
+        done = script('--until', '2026-06-30', one, two)
+        check('11 merged counts', section(done.stdout, 'Merged pull requests'),
+              ['Factory repositories 328 (35.1%), all others 607.'])
+        with open(calls) as handle:
+            check('11 one call for two checkouts', handle.read(), 'call\n')
+        done = script('--until', '2026-06-30', one, fail='1')
+        check('11 a failed query exits 1', done.returncode, 1)
+        check('11 says not read', section(done.stdout, 'Merged pull requests'), ['not read'])
+        check('11 keeps the rest', row(done.stdout, 'one'), [2, 2, 1, 1])
+        check('11 one line of error', done.stderr.count('\n'), 1)
+
+        shallow = os.path.join(scratch, 'shallow')
+        run_git(scratch, 'clone', '-q', '--depth', '1', 'file://' + one, shallow)
+        done = script(shallow)
+        check('12 a shallow clone', (done.returncode, done.stdout), (1, ''))
+        check('12 no checkout', script().returncode, 2)
+        check('12 a bad until', script('--until', 'soon', one).returncode, 2)
+
+        # A signer that signs nothing: git prints its stderr when it shows a signature. It reads
+        # its input first: git writes the commit to it through a pipe, and a signer that ends
+        # without reading can make that write fail, so that git exits 128.
+        signer = os.path.join(scratch, 'signer')
+        with open(signer, 'w') as handle:
+            handle.write('#!/bin/sh\ncat >/dev/null\necho "[GNUPG:] SIG_CREATED " >&2\n'
+                         'echo "-----BEGIN PGP SIGNATURE-----"\n'
+                         'echo "-----END PGP SIGNATURE-----"\n')
+        os.chmod(signer, 0o755)
+        thirteen = make('thirteen', (12, {'r.md': [a, x, b], road + '1.md': block('PARTIAL')}))
+        run_git(thirteen, 'config', 'gpg.program', signer)
+        run_git(thirteen, 'config', 'commit.gpgSign', 'true')
+        commit(thirteen, 5, 'change', {'r.md': [c, x, y], road + '1.md': block('BUILT')})
+        commit(thirteen, 1, 'back', {'r.md': [a, x, b]})
+        plain = read(thirteen)
+        check('13 counts', row(plain, 'thirteen'), [2, 4, 2, 2])
+        for setting in ('[color]\n\tui = always\n', '[color]\n\tgrep = always\n',
+                        '[log]\n\tshowSignature = true\n', '[diff]\n\tinterHunkContext = 3\n'):
+            config = os.path.join(scratch, 'config')
+            with open(config, 'w') as handle:
+                handle.write(setting)
+            done = script('--until', '2026-06-30', thirteen, config=config)
+            check(f'13 the same report with {setting.split()[-3]}', done.stdout, plain)
+
+    if failures:
+        print('\n'.join(failures), file=sys.stderr)
+        return 1
+    print(f'rework_report selftest: {cases[0]} cases pass')
+    return 0
+
+
+def main(argv):
+    if argv[1:] == ['--selftest']:
+        return selftest()
+    paths, until = [], int(datetime.datetime.now(datetime.timezone.utc).timestamp())
+    args = iter(argv[1:])
+    for arg in args:
+        if arg == '--until':
+            until = parse_when(next(args, ''))
+        elif arg.startswith('-'):
+            until = None
+        else:
+            paths.append(arg)
+            continue
+        if until is None:
+            print(USAGE, file=sys.stderr)
+            return 2
+    if not paths:
+        print(USAGE, file=sys.stderr)
+        return 2
+    try:
+        return report(paths, until)
+    except Failure as error:
+        print(f'rework_report: {" ".join(str(error).split())}', file=sys.stderr)
+        return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

@@ -33,6 +33,8 @@
 #   kill-foreign  `kill` with a target other than its own `$!`, a PID file read with `cat` or
 #                 `<`, a variable the same command set from one of those, or a job (`%1`); a
 #                 negative target is a process group, and `-1` is refused; `xargs kill`
+#   repo-owner-settings  from the repository owner's role only: `apply-settings`, `sync-labels`,
+#                 and `gh label` with `create`, `edit` or `clone`
 #
 # How matching works. Unlike refuse-ci-polling, which runs anchored regexes over the whole string,
 # this hook splits the command into simple commands and tokenizes each, so a flag is judged only
@@ -43,8 +45,9 @@
 #      command substitution becomes `_q_` and its text is appended as a line of its own, so it is
 #      still judged as a command.
 #   2. Split at `;`, newline, `&&`, `||`, `|`, `(`, `)`, a backtick and a lone `&`.
-#   3. Skip assignments and keywords (`if`, `then`, `env`, `sudo`, ...); the program is the next
-#      token. For git, skip global options and read the subcommand.
+#   3. Skip assignments, keywords (`if`, `then`, `exec`, ...) and the wrappers in `WRAPPERS`
+#      (`env`, `timeout`, `script/heavy`, ...) with their options and operands; the program is the
+#      next token. For git, skip global options and read the subcommand.
 #   4. Judge the arguments up to `--`, rule by rule, first match wins. Long options match by
 #      unambiguous prefix, as git accepts them.
 # Kill rules. `kill_refusal` reads the command once more, through `mark_pids` first: that turns
@@ -64,6 +67,12 @@
 # group), or a job; anything else is refused. Before `--`, the first dash token (or `-s`/`-n` and
 # its value) is the signal and every later token a target, as bash and procps read them; a
 # redirection is skipped. `kill -l` and `kill` with no operand pass.
+#
+# Role rule. `repo-owner-settings` judges only the role `repo-owner` (agents/repo-owner.md,
+# "Settings"). The hook looks for the role after a command matched, so no other call reads the ledger
+# for it: the event's `agent_type` when it names one, else the `agent_type` of the caller's row in the
+# ledger of "Agent IDs" below, found by handle and harness. A settings program run through one of
+# `RUNNERS` is seen; `--help`, `-h`, `--selftest` and a call with no argument pass.
 #
 # Owner check. After the rules above pass, a `git commit` or `git push` is compared with the
 # `**Owner:**` on the first line of its worktree's open pull request (skills/queue/SKILL.md, "The
@@ -194,7 +203,21 @@
 #     hide the program `xargs` runs;
 #   - `read pid < file; kill "$pid"` is refused though it is safe; write `kill "$(cat file)"`;
 #   - `kill $(jobs -p)` is refused though it names only this shell's jobs; use `kill %1`;
-#   - a `kill` under a wrapper the hook does not skip (`timeout`, `nice`, `setsid`) passes;
+#   - the program is not found under a wrapper outside `WRAPPERS` (`flock`, `ionice`, `taskset`),
+#     inside the quoted text of `env -S`, behind a keyword with an option or given by its path
+#     (`time -p`, `/usr/bin/time`), behind a wrapper held in a variable or written in quotes (`$H
+#     --memory 2G -- ...`), behind a wrapper's option that takes a separate word and is not in its
+#     row, or behind a redirection written before it (the settings rule drops those);
+#   - a wrapper's folder is read for the owner check alone, and only from `-C`, `--chdir` and
+#     `--working-directory` as words of their own or before `=`; another spelling is judged in the
+#     event's `cwd`, and the `-C` of `sudo` or `systemd-run`, which names no folder, is read as one;
+#     and of two folders in one command only the last is read, from the event's `cwd`;
+#   - the settings rule does not see a command or a program path inside quotes, a renamed copy, a
+#     program held in a variable, a runner outside `RUNNERS` (`python3.12`), or a runner's option
+#     that takes its value as a separate word (`xargs -I X ...`); it does not judge a raw `gh api`
+#     write or `gh repo edit`; it does not judge a subagent, which has its own role; and it allows
+#     when the ledger cannot be read and the event names no role. The rule stops a mistake and is
+#     no sandbox;
 #   - `kill -0 <pid>` on a foreign PID is refused though it sends no signal; use `ps -p <pid>`;
 #   - the harness's own stop for a background task is not a Bash command and is not judged;
 #   - in auto mode, Claude Code can deny an Agent call whose input this hook changed, and a repeated
@@ -309,6 +332,16 @@ RULES = {
         "a PID found by searching or typed in may belong to another agent, and killing it stops "
         "that agent's work",
         KILL_INSTEAD),
+    "repo-owner-settings": (
+        "the repository owner's role never runs `apply-settings` or `sync-labels` itself, and never "
+        "creates, edits or clones a label with `gh label`",
+        "a whole apply rewrites every label, ruleset and topic, and a release up to v36 sets old "
+        "label colors; a color typed by hand is how labels drifted",
+        "read with `check-settings`; repair labels with "
+        "`agents/repo-owner/scripts/label_repair.py`; make one missing label with "
+        "`palette.py create`; for any other drift open a `Settings request:` issue, which the "
+        "session that runs the orchestrator applies (`skills/queue/SKILL.md`, \"Settings "
+        "requests\"). The rule is in `agents/repo-owner.md`, \"Settings\""),
 }
 
 HARNESS = "claude-code"
@@ -329,7 +362,7 @@ _ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*")
 _CLUSTER = re.compile(r"-[A-Za-z0-9]+")
 _SPECIAL = set(";&|()`$<>'\"\\ \t\n")
 _SKIP = {"!", "{", "}", "if", "then", "else", "elif", "do", "while", "until", "time", "command",
-         "exec", "nohup", "env", "sudo"}
+         "exec"}
 _GIT_NO_VALUE = {"-P", "--no-pager", "--paginate", "-p", "--bare", "--no-replace-objects",
                  "--literal-pathspecs"}
 
@@ -477,11 +510,70 @@ def before(cluster, wanted, stops):
     return False
 
 
-def program_of(tokens):
-    """(program basename, remaining tokens), or (None, [])."""
-    i = 0
-    while i < len(tokens) and (tokens[i] in _SKIP or _ASSIGN.fullmatch(tokens[i])):
+# A program that runs the command after its own options: (the letters of its short options that take
+# a value, its long options that take one, the count of operands before the command).
+WRAPPERS = {
+    "env": ("uC", ("--unset", "--chdir"), 0),
+    "heavy": ("", ("--memory", "--wait"), 0),
+    "nice": ("n", ("--adjustment",), 0),
+    "nohup": ("", (), 0),
+    "setsid": ("", (), 0),
+    "stdbuf": ("ioe", ("--input", "--output", "--error"), 0),
+    "sudo": ("CDghpRrTtUu", ("--chdir", "--group", "--host", "--prompt", "--user"), 0),
+    "systemd-run": ("CEHMpu", ("--description", "--machine", "--property", "--setenv", "--slice",
+                               "--unit", "--working-directory"), 0),
+    "timeout": ("ks", ("--kill-after", "--signal"), 1),
+}
+
+
+def _takes_next(option, letters, names):
+    """True when `option` takes the next word as its value."""
+    if option.startswith("--"):
+        return option in names
+    at = next((i for i, ch in enumerate(option[1:], 1) if ch in letters), None)
+    return at is not None and at == len(option) - 1
+
+
+def _past_wrapper(tokens, i):
+    """The index of the command that the wrapper at `tokens[i]` runs, or None when it names none."""
+    letters, names, operands = WRAPPERS[os.path.basename(tokens[i])]
+    i += 1
+    while i < len(tokens) and tokens[i].startswith("-"):
+        option = tokens[i]
         i += 1
+        if option == "--":
+            break
+        if _takes_next(option, letters, names):
+            i += 1
+    i += operands
+    return i if i < len(tokens) else None
+
+
+def wrapper_directory(tokens):
+    """The folder that `env -C` or `systemd-run --working-directory` in `tokens`, the words before
+    the program, changes to, or None."""
+    found = None
+    for word, value in zip(tokens, [*tokens[1:], None]):
+        name, equals, joined = word.partition("=")
+        if name in ("-C", "--chdir", "--working-directory"):
+            found = joined if equals else value
+    return found
+
+
+def program_of(tokens):
+    """(program basename, remaining tokens), or (None, []), past keywords, assignments and
+    `WRAPPERS`. A wrapper that runs no command is the program itself."""
+    i = 0
+    while i < len(tokens):
+        if tokens[i] in _SKIP or _ASSIGN.fullmatch(tokens[i]):
+            i += 1
+        elif os.path.basename(tokens[i]) in WRAPPERS:
+            command = _past_wrapper(tokens, i)
+            if command is None:
+                break
+            i = command
+        else:
+            break
     if i >= len(tokens):
         return None, []
     return os.path.basename(tokens[i]), tokens[i + 1:]
@@ -744,6 +836,61 @@ def kill_refusal(command):
         if rule_id:
             return rule_id
     return None
+
+
+RUNNERS = {"python", "python3", "sh", "bash", "dash", "uv", "xargs"}
+_SETTINGS_PROGRAMS = ("apply-settings", "sync-labels")
+_HARMLESS = ("--help", "-h", "--selftest")
+_RUNNER_OPERAND = re.compile(r"\d+(\.\d+)?[smhd]?")
+
+
+def _without_redirects(tokens):
+    """`tokens` with each redirection, and the word it takes when that stands apart, left out."""
+    kept, i = [], 0
+    while i < len(tokens):
+        redirect = _REDIRECT.fullmatch(tokens[i])
+        if redirect:
+            i += 1 if redirect.group(1) else 2
+            continue
+        kept.append(tokens[i])
+        i += 1
+    return kept
+
+
+def runs_settings_command(command):
+    """True when a simple command of `command` applies settings or writes a label by hand:
+    `apply-settings` or `sync-labels`, also through one of `RUNNERS`, unless it only asks for help
+    or runs its self-test, or `gh label` with `create`, `edit` or `clone`."""
+    for tokens in simple_commands(command):
+        program, rest = program_of(_without_redirects(tokens))
+        from_input = False
+        while program in RUNNERS:
+            from_input = from_input or program == "xargs"
+            i = 0
+            while i < len(rest) and (rest[i].startswith("-") or rest[i] == "run"
+                                     or _RUNNER_OPERAND.fullmatch(rest[i])):
+                i += 1
+            if i >= len(rest):
+                program, rest = None, []
+            else:
+                program, rest = program_of(rest[i:])
+        if program in _SETTINGS_PROGRAMS:
+            if len(rest) == 1 and rest[0] in _HARMLESS:
+                continue
+            if rest or from_input:
+                return True
+        elif program == "gh" and "--help" not in rest and "-h" not in rest:
+            words, i = [], 0
+            while i < len(rest):
+                if rest[i] in ("-R", "--repo"):
+                    i += 2
+                    continue
+                if not rest[i].startswith("-"):
+                    words.append(rest[i])
+                i += 1
+            if words[:1] == ["label"] and words[1:2] in (["create"], ["edit"], ["clone"]):
+                return True
+    return False
 
 
 _GH_SUBS = {("pr", "create"), ("pr", "edit"), ("pr", "comment"), ("pr", "review"),
@@ -1037,7 +1184,8 @@ def owner_refusal(command, cwd, event, host, lookup, cache_dir=None, now=None, r
         if ours is None:
             return None
         view = (read_view or ledger_view)(event)
-        directory = owner_dir(command, cwd, cdirs)
+        outer = wrapper_directory(tokens[:len(tokens) - len(rest) - 1])
+        directory = owner_dir(command, cwd, cdirs or ([outer] if outer else []))
         cache_dir = cache_dir or owner_cache_dir()
         now = time.time() if now is None else now
         path = _cache_path(directory, cache_dir)
@@ -1302,6 +1450,36 @@ def ledger_view(event, load=load_agent_id, env=os.environ):
     return known, record["agent"], above
 
 
+def caller_role(event, load=load_agent_id, env=os.environ):
+    """The caller's role: the event's `agent_type` when it names one, else the `agent_type` of the
+    caller's ledger row, found as `ledger_view` finds it. None when neither gives one; an unreadable
+    ledger gives None and one line on stderr."""
+    named = _text(event.get("agent_type"))
+    if named is not None:
+        return named
+    harness, handle, _ = identity(event)
+    try:
+        ids = load()
+        if ids is None:
+            return None
+        records = ids.agents(ids.read_rows(ids.default_ledger(env)))
+    except Exception as error:
+        print(f"refuse-rule-breaks [agent-id]: {type(error).__name__}: {error}", file=sys.stderr)
+        return None
+    record = ids.by_handle(records, handle)
+    if record is None or record["harness"] != harness:
+        return None
+    return _text(record.get("agent_type"))
+
+
+def repo_owner_settings_refusal(command, event, read_role=caller_role):
+    """The refusal message when the repository owner's role runs a settings command, else None. The
+    role is asked for only after the command matched."""
+    if runs_settings_command(command) and read_role(event) == "repo-owner":
+        return message("repo-owner-settings")
+    return None
+
+
 def session_known(ids, ledger, event):
     """Whether the ledger has a root row for the event's session, which SessionStart writes."""
     session = _text(event.get("session_id"))
@@ -1411,6 +1589,7 @@ CASES = [
     (HEREDOC_MSG.format("Co-Authored-By: DeepSeek V4.1 Flash <noreply@deepseek.com>"), None),
     (HEREDOC_MSG.format(ROUTER), None),
     (HEREDOC_MSG.format("Co-Authored-By: DeepSeek V4.1 Flash 1017 <noreply@deepseek.com>"), None),
+    (HEREDOC_MSG.format("Co-Authored-By: DeepSeek V4.1 Flash 1214 <noreply@deepseek.com>"), None),
     (HEREDOC_MSG.format("Co-Authored-By: GLM 5.3 <noreply@z.ai>"), None),
     (HEREDOC_MSG.format("Co-Authored-By: Jane Doe <jane@example.com>"), None),
     ("gh pr edit 3 --body-file indented.md", None),
@@ -1564,6 +1743,42 @@ CASES = [
     ("grep -n 'claude -p' README.md", None),
     ("script/opencode_junior start /w b --agent pull-request-reviewer --parent p", None),
     ("git commit -m 'run claude -p'", None),
+    # each wrapper: a command it hides, and one it may run
+    ("env -i A=1 claude -p x", "bare-session"), ("env -u A git stash", "stash"),
+    ("env --unset A -C /w git stash", "stash"), ("env --chdir=/w git stash", "stash"),
+    ("env -u A git commit -m x", None), ("env", None), ("env -i", None),
+    ("timeout 60 claude -p x", "bare-session"), ("timeout 60 opencode run x", "bare-session"),
+    ("timeout -k 5 -s KILL 60 git stash", "stash"), ("timeout -k5 60 git stash", "stash"),
+    ("timeout --signal KILL 60 git stash", "stash"), ("timeout -- 60 git stash", "stash"),
+    ("timeout 60 git status", None), ("timeout 60", None), ("timeout -k 5 60 claude -v", None),
+    ("nice -n 5 claude -p x", "bare-session"), ("nice -5 git stash", "stash"),
+    ("nice --adjustment 5 git stash", "stash"), ("nice -n 5 git log", None),
+    ("nohup git push --no-verify", "no-verify"), ("nohup git push", None),
+    ("setsid -w git commit --amend", "amend"), ("setsid -w git commit -m x", None),
+    ("stdbuf -oL -e 0 git stash", "stash"), ("stdbuf -oL git status", None),
+    ("sudo -u bob git stash", "stash"), ("sudo -nu bob git stash", "stash"),
+    ("sudo -n systemctl status x", None),
+    ("systemd-run --user --scope -p MemoryMax=8G git stash", "stash"),
+    ("systemd-run --user -p MemoryMax=8G --wait make", None),
+    ("/c/script/heavy --memory 2G -- git stash", "stash"),
+    ("script/heavy --memory 2G --wait 60 -- git stash", "stash"),
+    ("script/heavy --memory 2G -- make", None), ("script/heavy --selftest", None),
+    ("H=/c/script/heavy; git status", None),
+    ("run(){ env -i A=1 timeout 60 claude -p \"$@\"; }; run x", "bare-session"),
+    ("nohup env -i nice -n 5 timeout 9 git stash", "stash"),
+    ("timeout 5 pkill x", "kill-by-name"), ("timeout 5 kill 123", "kill-foreign"),
+    ("sleep 9 & timeout 5 kill $!", None), ("pgrep x | xargs timeout 5 kill", "kill-foreign"),
+    ("timeout 60 grep 'git stash' f", None), ("echo timeout 60 git stash", None),
+    # every option of the table that takes a value, with the value as a separate word
+    ("env -u A -C d --unset A --chdir d git stash", "stash"),
+    ("nice -n 5 --adjustment 5 git stash", "stash"),
+    ("stdbuf -i 0 -o L -e L --input 0 --output L --error L git stash", "stash"),
+    ("sudo -C 3 -D d -g g -h h -p p -R r -r r -T 5 -t t -U u -u u git stash", "stash"),
+    ("sudo --chdir d --group g --host h --prompt p --user u git stash", "stash"),
+    ("systemd-run -C c -E e -H h -M m -p p -u u git stash", "stash"),
+    ("systemd-run --description d --machine m --property p git stash", "stash"),
+    ("systemd-run --setenv e --slice s --unit u --working-directory d git stash", "stash"),
+    ("timeout -k 5 -s KILL --kill-after 5 --signal KILL 60 git stash", "stash"),
 ]
 
 
@@ -1578,6 +1793,13 @@ OWNER_CASES = [
     ("git push", {"agent_id": "a1"}, f"**Owner:** `{OWNER}a2`", "owner", 1),
     ("git -C /w commit -m x", {"agent_id": "a1"}, f"**Owner:** `{OWNER}a2`", "owner", 1),
     ("cd /w && git commit -m x", {"agent_id": "a1"}, f"**Owner:** `{OWNER}a2`", "owner", 1),
+    ("env -C /w git push", {"agent_id": "a1"}, f"**Owner:** `{OWNER}a2`", "owner", 1),
+    ("env --chdir=/w git push", {"agent_id": "a1"}, f"**Owner:** `{OWNER}a2`", "owner", 1),
+    ("systemd-run --user --working-directory /w git push", {"agent_id": "a1"},
+     f"**Owner:** `{OWNER}a2`", "owner", 1),
+    ("env -C /x git -C /w push", {"agent_id": "a1"}, f"**Owner:** `{OWNER}a2`", "owner", 1),
+    ("timeout 60 git push", {"agent_id": "a1"}, f"**Owner:** `{OWNER}a2`", "owner", 1),
+    ("timeout 60 git push", {"agent_id": "a1"}, f"**Owner:** `{OWNER}a1`", None, 1),
     (COMMIT, {"agent_id": "a1"}, "**Lane:** `b` \u00b7 **Owner:** `none` since t", None, 1),
     (COMMIT, {"agent_id": "a1"}, "**Lane:** `b`", None, 1),
     (COMMIT, {"agent_id": "a1"}, "", None, 1),
@@ -1636,7 +1858,7 @@ def owner_selftest():
                                 cache, 1000.0)
             check(f"owner {command!r} {event} {body!r}", "owner" if msg else None, want)
             check(f"owner lookups {command!r} {event}", len(seen), lookups)
-            if command.startswith(("git -C /w", "cd /w")):
+            if "/w " in command:
                 check(f"owner directory {command!r}", seen, ["/w"])
         mine = f"**Owner:** `{OWNER}a1`"
         theirs = f"**Owner:** `{OWNER}a2`"
@@ -1798,6 +2020,97 @@ def owner_uuid_selftest():
               (None, frozenset()))
         check("view with no agent_id module", ledger_view({"agent_id": "a1"}, load=lambda: None,
                                                           env=env), NO_VIEW)
+    return run, failures
+
+
+# (command, whether the repository owner's role is refused)
+REPO_OWNER_SETTINGS_CASES = [
+    ("script/apply-settings o/r", True),
+    ("script/apply-settings o/r --dry-run", True),
+    ("cd /c && ./script/apply-settings o/r --labels-only", True),
+    ("python3 -I /c/script/apply-settings o/r", True),
+    ("timeout 300 bash /c/script/apply-settings o/r", True),
+    ("timeout 5m script/sync-labels o/r", True),
+    ("timeout -s KILL 10 script/apply-settings o/r", True),
+    ("timeout 5 >log script/apply-settings o/r", True),
+    (">log script/apply-settings o/r", True),
+    ("bash env -u A script/apply-settings o/r", True),
+    ("uv run script/apply-settings o/r", True),
+    ("echo o/r | xargs script/apply-settings", True),
+    ("xargs -n1 script/apply-settings < l", True),
+    ("script/apply-settings o/r > /l 2>&1", True),
+    ("for r in a b; do script/apply-settings $r; done", True),
+    ("gh label create x -R o/r", True),
+    ("gh -R o/r label create x", True),
+    ("gh label --repo o/r edit x", True),
+    ("gh label clone o/s", True),
+    ("script/check-settings o/r", False),
+    ("gh label list -R o/r", False),
+    ("gh label view x", False),
+    ("gh label delete x --yes", False),
+    ("grep apply-settings README.md", False),
+    ("timeout 10 grep apply-settings f", False),
+    ("script/apply-settings --help", False),
+    ("script/apply-settings --selftest 2>&1", False),
+    ("script/apply-settings", False),
+    ("timeout 10", False),
+    ("gh label create --help", False),
+    ("cat <<'E' > f\nscript/apply-settings o/r\nE\n", False),
+    ("gh issue comment 1 -b 'run script/apply-settings o/r'", False),
+    ('agents/repo-owner/scripts/label_repair.py o/r --owner "x@h/u" --dry-run', False),
+    ("agents/repo-owner/scripts/palette.py create o/r blocked", False),
+]
+
+
+def repo_owner_settings_selftest():
+    """(cases run, failures) for the repository owner's settings rule, with a ledger in a temporary
+    directory."""
+    run = failures = 0
+
+    def check(label, got, want):
+        nonlocal run, failures
+        run += 1
+        if got != want:
+            print(f"repo-owner-settings {label}: expected {want!r}, got {got!r}", file=sys.stderr)
+            failures += 1
+
+    for command, refused in REPO_OWNER_SETTINGS_CASES:
+        for role in ("repo-owner", "junior-engineer", "senior-engineer", None):
+            msg = repo_owner_settings_refusal(command, {}, lambda event: role)
+            check(f"{command!r} as {role}", msg is not None, refused and role == "repo-owner")
+
+    asked = []
+    repo_owner_settings_refusal("script/check-settings o/r", {}, asked.append)
+    check("an allowed command never asks for the role", asked, [])
+
+    ids = load_agent_id()
+    if ids is None:
+        print("repo-owner-settings: script/agent_id did not load", file=sys.stderr)
+        return run + 1, failures + 1
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {ids.LEDGER_ENV: os.path.join(tmp, "agents.jsonl")}
+        ids.mint(env[ids.LEDGER_ENV], None, "opencode", handle="ses_o", agent_type="repo-owner")
+        mine = {"session_id": "ses_o", "harness": "opencode"}
+        check("the role from the ledger", caller_role(mine, env=env), "repo-owner")
+        check("an event that names a role wins",
+              caller_role(dict(mine, agent_type="lane"), env=env), "lane")
+        check("the same handle under the other harness",
+              caller_role({"agent_id": "ses_o"}, env=env), None)
+        check("an unknown handle",
+              caller_role(dict(mine, session_id="ses_x"), env=env), None)
+        check("no agent_id module", caller_role(mine, load=lambda: None, env=env), None)
+        with contextlib.redirect_stderr(io.StringIO()) as said:
+            role = caller_role(mine, load=lambda: 1 // 0, env=env)
+        check("a ledger that cannot be read", (role, "ZeroDivisionError" in said.getvalue()),
+              (None, True))
+        for role, want in (("repo-owner", 2), ("junior-engineer", 0)):
+            event = dict(mine, tool_name="Bash", agent_type=role,
+                         tool_input={"command": "script/apply-settings o/r"})
+            done = subprocess.run([sys.executable, os.path.abspath(__file__)],
+                                  input=json.dumps(event), env={**os.environ, **env},
+                                  capture_output=True, text=True)
+            check(f"the hook run as a program for {role}",
+                  (done.returncode, "[repo-owner-settings]" in done.stderr), (want, want == 2))
     return run, failures
 
 
@@ -2220,8 +2533,10 @@ def selftest():
     uuid_run, uuid_failures = owner_uuid_selftest()
     ids_run, ids_failures = agent_id_selftest()
     heredoc_run, heredoc_failures = heredoc_selftest()
-    total = len(CASES) + owner_run + uuid_run + ids_run + heredoc_run
+    settings_run, settings_failures = repo_owner_settings_selftest()
+    total = len(CASES) + owner_run + uuid_run + ids_run + heredoc_run + settings_run
     failures += owner_failures + uuid_failures + ids_failures + heredoc_failures
+    failures += settings_failures
     if failures:
         print(f"refuse-rule-breaks --selftest: {failures} of {total} cases failed",
               file=sys.stderr)
@@ -2255,6 +2570,10 @@ def main():
     hit = refusal(command, cwd)
     if hit:
         print(hit[1], file=sys.stderr)
+        sys.exit(2)
+    msg = repo_owner_settings_refusal(command, event)
+    if msg:
+        print(msg, file=sys.stderr)
         sys.exit(2)
     host = local_host()
     answer = lane_owner_answer(command, host, event)
