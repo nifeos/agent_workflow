@@ -30,7 +30,9 @@ An entry is dropped when the search no longer lists its issue.
 ITS WORDS. `opus` for a start; `opus-rests`, `opus-held`, `opus-failed`, `opus-owner-cap`,
 `opus-ledger-unread`, `opus-queued`, `opus-timeout`, `claude-rests`, `github-failed`, `asked`,
 `ask-failed`, `ask-label-failed` and `ask-cap`. A dry run prints `would start opus <issue>`, `skip
-opus <issue> <reason>` or `would ask <issue> <cause>`.
+opus <issue> <reason>` or `would ask <issue> <cause>`. While new work waits ("NEW WORK" in
+`script/orchestrator_pass.py`), a real pass does not run this step, and a dry run prints `would
+hold back opus <issue>` in place of the start.
 
 BUGS. Nothing on GitHub shows a start before the senior's draft, so two hosts with a
 `claude_seniors` over 0 can each start a senior on one issue, and the counts of runs and refused
@@ -303,6 +305,10 @@ def opus_issues(round_, passing, sonnets_step, asks, scripts_of, free, limit, al
                 return free, allowed, True
         settle(key, entry)
         said = 'started'
+        if round_.dry and round_.new_work_waits:
+            # only a dry run gets here then; the start takes no slot and no count
+            print(f'would hold back opus {issue}')
+            return free, allowed, False
         if round_.dry:
             round_.count_start()
             round_.say(f'opus {issue}')
