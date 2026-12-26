@@ -42,7 +42,8 @@ is not in a list that has names; the names under `holds` stay. `idle`, there onl
 `review_asks`, there only while the board holds one of them, holds per pull request, in lower case,
 the time of the wait line whose review a pass asked for.
 `new_work_held_since`, there from a read of the gateway's status that said new work waits until one
-that says it starts, holds the time of the first of those reads. It
+that says it starts, holds the time of the first of those reads; a pass that would ask and has no
+`new_work_status` removes it, so that a key added again starts the hours afresh. It
 is written through a temporary file and `os.replace`.
 `pass.log` has one line for each pass. A `pass.json` that cannot be parsed refuses the pass, because
 the count of starts is unknown. A pass that holds the lock and fails writes `<time> pass: failed
@@ -343,20 +344,20 @@ word with its repositories, such as `cap 2 (o/a o/b)`. At the cap the line has a
 <count>/<limit>`, or `unfinished unread/<limit> (<message>)`.
 
 NEW WORK. With a `new_work_status` in `[pass]`, a pass asks the gateway once, after the watch runs
-and before the Opus seniors of security issues, whether new work waits, and only when a seat could
-start as far as the slots, the daily limit and the credit word go (`Round.limited`). The work under
-way comes before that and is not held: reviews, hand-offs, queued starts, returns, Claude Sonnet
-seniors and Opus seniors of lanes, idle lanes, the sweep and the watch runs. It is one GET with no
-key, `STATUS_SECONDS` and at most `STATUS_BYTES`, which follows no redirect. An object whose
-`start_new_work` is `true` lets everything start. `false` holds new work: no Opus senior of a
-security issue starts, and owners are seated only in the repositories with a due `main-red` issue,
-since a red main stops the work that is under way. The line of the pass then ends with
-`cheap-routes-busy`, unless the seats ended it with another word, and a dry run prints `would hold
-back <what>` for each start that is held. The hold ends after `NEW_WORK_HOURS` of `false` in a row,
-by the clock of the pass and not by the status, with the note `cheap-routes-busy-too-long`. Any
-other answer, or none, holds nothing and leaves the time of the first `false` as it was, with the
-note `new-work-status-unread (<cause>)`: `no answer`, `http <code>`, `too long` or `not a status`.
-No line names the address.
+and before the Opus seniors of security issues, whether new work waits, and only when a new lane
+could still start as far as the slots, the daily limit and the credit word go (`Round.room`). The
+work under way comes before that and is not held: reviews, hand-offs, queued starts, returns, Claude
+Sonnet seniors and Opus seniors of lanes, idle lanes, the sweep and the watch runs. It is one GET
+with no key and at most `STATUS_BYTES`, which follows no redirect; `STATUS_SECONDS` is the limit of
+each wait on the socket, not of the whole read. An object whose `start_new_work` is `true` lets
+everything start. `false` holds new work: no Opus senior of a security issue starts, and owners are
+seated only in the repositories with a due `main-red` issue, since a red main stops the work that is
+under way. The line of the pass then ends with `cheap-routes-busy`, unless the seats ended it with
+another word, and a dry run prints `would hold back <what>` for each start that is held. The hold
+ends after `NEW_WORK_HOURS` of `false` in a row, by the clock of the pass and not by the status,
+with the note `cheap-routes-busy-too-long`. Any other answer, or none, holds nothing and leaves the
+time of the first `false` as it was, with the note `new-work-status-unread (<cause>)`: `no answer`,
+`http <code>`, `too long` or `not a status`. No line names the address.
 
 THE HOLD. When the last two owner seats of a repository that say something of it both failed on this
 host, passes seat it no more and open one issue there, titled `HOLD_TITLE`, or comment on the open
@@ -672,8 +673,8 @@ SEAT_SHARE_PERCENT = 80
 REST_MINUTES = 30
 # how long after the previous sweep began the next one is due (skills/queue, "The hourly sweep")
 SWEEP_MINUTES = 60
-# How long the gateway's status may hold back new work, how long one read of it may take and how
-# much of its answer is read.
+# How long the gateway's status may hold back new work, how long each wait on the socket of one
+# read of it may take and how much of its answer is read.
 NEW_WORK_HOURS = 2
 STATUS_SECONDS = 5
 STATUS_BYTES = 65536
@@ -2132,9 +2133,8 @@ class Round:
             free, allowed, stopped = self.watches(free, limit, allowed)
             if stopped:
                 return self.finish()
-        # only for a pass in which a seat could start, so that no other asks
-        self.new_work_waits = (self.limited(free, limit, allowed) is None
-                               and self.new_work_held())
+        # only when a new lane could still start, so that no other pass asks
+        self.new_work_waits = self.room(free, limit, allowed) and self.new_work_held()
         # a new lane goes before new seats, since one seat starts several lanes
         if self.dry or not self.new_work_waits:
             free, allowed, stopped = self.opus_issues(free, limit, allowed)
@@ -2148,6 +2148,7 @@ class Round:
         ("NEW WORK" above)."""
         address = self.policy['new_work_status']
         if address is None:
+            self.memory.pop('new_work_held_since', None)
             return False
         start, cause = read_status(self.opener, address)
         if cause is not None:
@@ -12847,6 +12848,22 @@ Recommendation: A, because the class of the issue stands and only this cause hol
                 r = issue_pass(gh, opener=status)
                 expect('new work: no address, no request',
                        (started_new(r), status.calls), (both, []))
+
+            with lanes(claude_seniors=1):
+                remember(new_work_held_since=ago(hours=3))
+                gh = due()
+                set_policy(slots=16, per_owner=3, claude_seniors=1)
+                issue_pass(gh, opener=Status())
+                expect('new work: no address forgets the first false', since(), None)
+
+            with lanes(claude_seniors=1):
+                status = Status()
+                gh = due()
+                state_with(rows=15)
+                r = issue_pass(gh, opener=status)
+                expect('new work waits with one free slot',
+                       (started_new(r), len(status.calls), r.parts[-1]),
+                       (neither, 1, 'seat-slots'))
 
             with lanes(claude_seniors=1):
                 status = Status()
