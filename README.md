@@ -1387,6 +1387,10 @@ A pass also reads one line of `directions.md` beside the policy file, `Issues fi
 file or line that it cannot use is ignored whole, and the line of the pass has
 `directions-ignored (<why>)`. `script/orchestrator_directions.py` states the form and the refusals.
 
+A pass also adds the text of `seat-briefs/all.md` and `seat-briefs/<owner>--<repository>.md`, beside
+the policy file, to the brief of each owner that it seats. The text lifts no hold or limit
+(`skills/queue/SKILL.md`, "Seating owners").
+
 ### The timer
 
 `script/orchestrator timer on` makes this host run a pass every 5 minutes, and `script/orchestrator

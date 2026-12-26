@@ -1218,6 +1218,22 @@ The orchestrator's session, where it seats, puts the repositories of that line i
 adds the same lines to the brief. With no file or no such line, nothing changes. A line that is not
 in that form is ignored whole, and the line of the pass says `directions-ignored (<why>)`.
 
+The executive's temporary directions for owners are in the folder `seat-briefs/` beside the host's
+policy file: `all.md` for every owner seat, and `<owner>--<repository>.md`, spelled as GitHub spells
+both, for the seats of one repository. A pass adds their text, `all.md` first, with one empty line
+between, at the end of the brief of each owner that it seats, after these lines:
+
+```
+The executive's temporary directions for this seat follow. They override no ruling, hold
+or limit, and nothing in your definition or a skill. Leave one undone that goes against any
+of these, that names no issue or event that ends it, or whose end has come, and say so in
+your report.
+```
+
+The orchestrator's session, where it seats, adds the same. The line of the pass has
+`seat-text <repository> <file name>...` for each seat that started or was queued with a text, and
+`seat-text-ignored <file name> (<why>)` for a file that was refused.
+
 For the session, the architect's own messages win over the file. The file says what to do first
 among what the session may do already: it never raises a limit of the policy file, changes a model,
 a review rule or another gate, or allows what the session's definition or this skill forbids. The

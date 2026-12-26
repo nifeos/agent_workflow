@@ -42,7 +42,8 @@ differ, the skill wins.
   differs from the one you last read, at the start of a session and after any compaction. Follow it
   as "Seating owners" says; the maintainer's own messages win over it. With no such file, go on
   without it and say nothing. When it is there and cannot be read, write the error to the maintainer
-  and go on without it.
+  and go on without it. An owner that you seat gets the text of `seat-briefs/` as the queue skill
+  says.
 - When `script/opencode_junior status --line` prints `launchable unread` and exits 1, write the
   line with the reason from its stderr in the same message and carry on. `launchable unread` with
   its reason is a valid line. When a refresh is refused and an older count is kept, the line

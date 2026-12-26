@@ -6449,6 +6449,11 @@ def selftest(junior, module):
             expect('seat text not started', got,
                    [(['o/a'], []), (['o/a'], ['seat-text o/a all.md'])])
 
+            fenced = re.findall(r'^```\n(The executive\'s temporary directions.*?\n)```$', contents(
+                os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'skills', 'queue',
+                             'SKILL.md')), re.MULTILINE | re.DOTALL)
+            expect('seat text is the skill\'s', fenced, [SEAT_TEXT_BRIEF[:-1]])
+
             # -- a red main --
 
             def red_pass(issue=None, seats=((60, 100),), tried=None, lane_row=None, queue=(),
