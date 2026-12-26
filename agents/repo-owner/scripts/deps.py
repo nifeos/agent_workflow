@@ -44,23 +44,22 @@ untrusted intake line do not change the exit code. After the `cleared:` lines it
 closed as completed by an account that is not trusted. That line names no account and does not
 change the exit code by itself. Exit 1 when it finds a dangling edge, 0 otherwise.
 
-`migrate` converts each existing issue-to-issue `Blocked-by:` line, and each
-issue-to-pull-request line whose pull request closes an issue, into a native dependency and
-removes the line; it never makes an item wait on itself: a target that is the item itself, in any
-letter case, is handled by the clear-or-keep rule, and the item's own ref is skipped among a pull
-request's closing issues, so a pull request that closes only the item follows that rule too; it
-clears each remaining text line in an issue body whose blocker is a merged pull request or an issue
-that a trusted account closed as completed, and keeps the line of an issue that another account
-closed; it posts
-`Dependency cleared: <blocker> (<reason>)` on the issue, and keeps a triage `Dependencies` field when a line is deleted; a line with any
-word beside its targets is left as it is; it writes nothing to a pull request; it skips an item
-whose body changed since the read; a refused native add is reported to stderr and then cleared
-or kept under the same rule; it acts only on an issue whose author `trust.py` trusts, and prints
-`<item_ref> untrusted intake` for an accepted issue by another author that has a dependency line;
-an unaccepted issue's body is withheld by the trust gate, so `migrate` writes nothing to it and
-prints nothing for it; a line inside a code block is read too, as `graph` reads it; comments are
-posted before the body edit; `--dry-run` prints the actions and changes nothing; it ends with
-`migrate: <native> native, <cleared> cleared, <kept> kept` and returns 0.
+`migrate` converts each existing issue-to-issue `Blocked-by:` line, and each issue-to-pull-request
+line whose pull request closes an issue, into a native dependency and removes the line; it never
+makes an item wait on itself: a target that is the item itself, in any letter case, is handled by
+the clear-or-keep rule, and the item's own ref is skipped among a pull request's closing issues, so
+a pull request that closes only the item follows that rule too; it clears each remaining text line
+in an issue body whose blocker is a merged pull request or an issue that a trusted account closed
+as completed, and keeps the line of an issue that another account closed; it posts `Dependency
+cleared: <blocker> (<reason>)` on the issue, and keeps a triage `Dependencies` field when a line is
+deleted; a line with any word beside its targets is left as it is; it writes nothing to a pull
+request; it skips an item whose body changed since the read; a refused native add is reported to
+stderr and then cleared or kept under the same rule; it acts only on an issue whose author
+`trust.py` trusts, and prints `<item_ref> untrusted intake` for an accepted issue by another author
+that has a dependency line; an unaccepted issue's body is withheld by the trust gate, so `migrate`
+writes nothing to it and prints nothing for it; a line inside a code block is read too, as `graph`
+reads it; comments are posted before the body edit; `--dry-run` prints the actions and changes
+nothing; it ends with `migrate: <native> native, <cleared> cleared, <kept> kept` and returns 0.
 
 `refusals` prints what refuses issue N a new lane: `blockedBy` for each open blocker, `closedBy`
 for each open or merged pull request that closes it, then each lane pull request that holds it,

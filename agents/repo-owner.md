@@ -629,8 +629,8 @@ You own the graph between issues and pull requests, and the record of it:
   the issue the pull request closes. It stays a `Blocked-by:` line only when the pull request closes
   no other issue. An issue never waits on itself: the issue that carries the line is skipped among a
   pull request's closing issues, and a `Blocked-by:` line that names its own issue stays a line.
-  Either target follows the clear rule below: kept while it still blocks, cleared when it has merged
-  or completed.
+  Either target follows the clear rule below: kept while it still blocks, cleared when it has
+  merged, or is completed and closed by an account that the rule names.
 - a pull request waits on anything: stays a `Blocked-by:` line in its body (`deps.py` also reads
   `Blocked on:`), since GitHub has no native form (nifeos/record §201 (one roadmap until a citation
   has to cross, and the blocked side declares the dependency)).
@@ -653,12 +653,13 @@ GitHub names the account that merged.
 A blocker closed as not planned, or a pull request closed without merging, still blocks. The native
 edge stays in place after the blocker closes, and the state GitHub reports is the blocker's own, so
 nobody has to delete a native edge. For a remaining `Blocked-by:` or `Blocked on:` line whose
-blocker is merged or completed, remove the line and post `Dependency cleared: <blocker> (merged
-<time>)` on the issue or pull request, or `(completed <time>)` for a completed issue. When
-removing the line leaves no Dependencies field, write `Dependencies: none` in its place. Leave
+blocker is merged, or completed and closed by such an account, remove the line and post `Dependency
+cleared: <blocker> (merged <time>)` on the issue or pull request, or `(completed <time>)` for a
+completed issue. When removing the line leaves no Dependencies field, write `Dependencies: none` in its
+place. Leave
 a cleared `Blocked-by:` or `Blocked on:` line in a pull request body for its lane (#336). Leave a
 cleared `Blocked-by:` or `Blocked on:` line in an accepted issue whose author is outside `[trust]`
-too, since a merged or completed blocker no longer blocks, and post only the `Dependency cleared:`
+too, since such a blocker no longer blocks, and post only the `Dependency cleared:`
 comment: do not edit its body. If GitHub refuses a cross-repository native add, write a
 `Blocked-by:` line instead; it clears under the same rule. Where a new `Blocked-by:` line would be
 written into an accepted issue whose author is outside `[trust]`, do not edit its body: run
@@ -680,7 +681,8 @@ completed yourself, which clears the edge.
 At each turn, after rulings and before the top-up, run `deps.py migrate <owner>/<repo>`. It turns
 each existing issue-to-issue `Blocked-by:` line, and each issue-to-pull-request line whose pull
 request closes another issue, into a native dependency and removes the line; it clears each
-remaining text line in an issue body whose blocker is merged or completed. A line with any word
+remaining text line in an issue body whose blocker is merged, or completed and closed by such an
+account; it keeps the line of any other. A line with any word
 beside its targets is left as it is. It acts only on an issue whose author is trusted. It prints
 `untrusted intake` for an accepted issue by another author that has a dependency line. An
 unaccepted issue's body is withheld by the trust gate, so `migrate` writes nothing to it and
