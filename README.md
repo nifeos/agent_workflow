@@ -59,8 +59,10 @@ could not be read. CI runs it on every pull request, and a pull request merges o
 and `--selftest` of every executable under `agents/<role>/scripts/`.
 `script/lint` runs `script/owners check` too, so an action script with no registered owner, a
 duplicate action or a missing owner definition is a red run.
-CI also runs `script/opencode_junior --selftest`, `script/trial_log --selftest`,
-`script/owner_state --selftest` and `script/stable_worktree --selftest` on macOS, where a detached
+CI also runs self-tests on macOS, in two jobs: `opencode-junior-macos` runs
+`script/opencode_junior --selftest`, and `orchestrator-macos` runs the `--selftest` of
+`script/orchestrator`, `script/stable_worktree`, `script/trial_log`, `script/owner_state`,
+`script/stale_lanes` and `script/installation_token`. There a detached
 junior's double fork, `setsid` and lock must behave as on Linux, `fcntl.flock` must behave as it
 does there (across an `exec` too), and so must the `ps` output `script/owner_state` reads.
 `script/stranger_run --selftest` checks the stranger runner's verdicts without starting a container.
@@ -222,8 +224,9 @@ again by itself.
 
 A refusal that will not pass by itself in minutes puts a hold on the host that `flash_host` names.
 While it stands, nothing new starts or continues there: `start`, `continue` and `junior-start` of a
-`vercel/` model, and `drain` whole, exit 2 with a line that begins `no start on <host>:`, and
-nothing is taken from a queue. Queued starts, hand-offs, branches and sessions stay where they are.
+`vercel/` model, and `drain` while a role, or a queued start's own `--model`, is on a `vercel/`
+model, exit 2 with a line that begins `no start on <host>:`, and a refused `drain` takes nothing from
+the queue. Queued starts, hand-offs, branches and sessions stay where they are.
 A run that waits at the Token Pass's five-hour limit is ended within a minute, unless its next try
 is less than ten minutes away, and counts as such a refusal. A run on a gateway of the host neither
 makes nor meets a hold. The hold is one file, `provider.json`, beside the orchestrator's state file
@@ -426,9 +429,11 @@ Without the `environment` file the unit does not start at all, so no pass runs q
 shipped routes.
 
 **Undo step 1.** Delete the drop-in, then `systemctl --user daemon-reload`; the `show` line above is
-then empty. This also undoes every later step. If one was done, put the `.step1` files in use as
-well. Otherwise the drop-in, when it is written again, moves the later roles too. Keep the other
-three files until every session that began with them has ended.
+then empty. For what the pass starts, this also undoes every later step. If one was done, put the
+`.step1` files in use as well. Otherwise the drop-in, when it is written again, moves the later
+roles too. Keep the other three files until every session that began with them has ended. It does
+not move the orchestrator's session or the runs that it starts, which read `environment` and not the
+drop-in: end that session, and start it again with the command that names no file.
 
 **Step 2: the repository owners.**
 
@@ -463,14 +468,27 @@ gateway's own log for a role that runs in the foreground. Undo a step by putting
 the step before in use, `repo-owner.toml` first. `lane` and `senior-engineer` are one definition
 under two names, so move them in one step.
 
+**The orchestrator's session.** Copy the kept `opencode.json` and `repo-owner.toml` of the last step
+to the next number, add `"orchestrator": {"model": "gateway/<model>"}` under `agents` of the first
+alone, check with `routes`, and put them in use as the other steps do. Then quit the session and
+begin a new one with the command of "The orchestrator" that names the files, without `--session`:
+opencode may keep the model that it stored for a session. When a continued session shows the old
+model under the input box, quit it and begin a new one. To undo it, put the files of the step before
+in use and begin a new session. The entry goes in only once every checkout that this host runs from
+has this change, the promoted commit included where following is on, because an older launcher
+refuses a route file that names the orchestrator and then starts nothing.
+
 **What happens to sessions in either undo.**
 
 - One that is running goes on with the model it began with until it ends, and no edit of the files
-  moves it. It also keeps the route file it began with, and so does each run that it starts. So a
-  moved role that it launches as a subagent still runs on the gateway after the undo, whatever
-  model the session itself runs on, and no state shows it. The gateway is out of use only when
+  moves it. One that the launcher started also keeps the route file it began with, and so does each
+  run that it starts. So a moved role that it launches as a subagent still runs on the gateway after
+  the undo, whatever model the session itself runs on, and no state shows it. The orchestrator's
+  session names the host's files themselves, so each run that it starts reads them as they are at
+  that moment. Its own model stays until it is started again. The gateway is out of use only when
   every opencode session that began with the files, and every run that such a session started, has
-  ended. A pass that is running when the drop-in goes keeps the variables until it ends.
+  ended, the orchestrator's session that was started with the files included. A pass that is running
+  when the drop-in goes keeps the variables until it ends.
 - When the gateway is down, end the sessions that run on it. For a junior engineer:
   `script/opencode_junior stop <session> --parent <uuid>`, with the uuid of the agent that started
   it, which `script/agent_id show <session>` prints. `stop` refuses a repository owner or a
@@ -484,15 +502,16 @@ under two names, so move them in one step.
   gateway, since its model still has a trailer there.
 - A queued start and a waiting hand-off run on the route in effect when they start.
 
-**What it covers.** What the timer's pass starts, and what those sessions start. A pass, a `start`,
-a `continue`, a `junior-start`, a `hand-off` or a `drain` run in any other shell, a person's or the
-orchestrator's, uses the shipped routes, whatever its role, and a gateway session continued there
-moves to the shipped route and says so on stderr. To keep it on the gateway, run the command as
-`(set -a; . <folder>/environment; <command>)`. A Claude Code session that the launcher started does
-not have `OPENCODE_CONFIG`; `start` and `continue` are refused in it anyway, and the junior that it
-hands off is started by the pass, with the files. So count runs by the `model` in each session's
-state and never by role. A session that began on Vercel stays there when it is continued. A start
-with `--model` runs on the model it names.
+**What it covers.** What the timer's pass starts, and what those sessions start; and the
+orchestrator's session that was started with the files, with what it starts. A pass, a `start`, a
+`continue`, a `junior-start`, a `hand-off` or a `drain` run in any other shell, a person's or that
+of an orchestrator session that was started without the files, uses the shipped routes, whatever its
+role, and a gateway session continued there moves to the shipped route and says so on stderr. To
+keep it on the gateway, run the command as `(set -a; . <folder>/environment; <command>)`. A Claude
+Code session that the launcher started does not have `OPENCODE_CONFIG`; `start` and `continue` are
+refused in it anyway, and the junior that it hands off is started by the pass, with the files. So
+count runs by the `model` in each session's state and never by role. A session that began on Vercel
+stays there when it is continued. A start with `--model` runs on the model it names.
 
 **What to know first.**
 
@@ -506,8 +525,9 @@ with `--model` runs on the model it names.
 - A moved role that is launched as a subagent runs on the gateway too, and no launcher note reaches
   it: it signs the trailer in its brief. So that brief names the gateway's trailer, whatever route
   the session that launches it runs on. A subagent whose own role has not moved stays on the shipped
-  route, and its brief names that route's trailer. Every role of the launcher can be moved, and the
-  launcher refuses a route file that names any other, the orchestrator included.
+  route, and its brief names that route's trailer. Every role of the launcher can be moved, and so
+  can the orchestrator's own session, in `opencode.json` alone. The launcher refuses a route file
+  that names anything else.
 - opencode holds no price for the gateway's model, so a run there shows `cost unknown`, and its
   spending is read at the gateway. `script/orchestrator`'s total leaves it out. A session that ran
   on both providers shows only the Vercel part, as if it were the whole. For a lane with any run on
@@ -525,8 +545,11 @@ with `--model` runs on the model it names.
 - When the provider's entry is missing or the gateway is away, no other provider is tried.
 - An agent ID minted by a session without the variables, for a junior that a pass then starts, has
   the shipped model in the agent ledger. The session's state has the right one.
-- A hold on Vercel stops the pass for every role, those on the gateway included, until Vercel
-  answers a probe or `flash_host` changes. A `start` by hand of a role on the gateway is not held.
+- While one role is still on Vercel, a hold there stops the pass for every role, those on the
+  gateway included, until Vercel answers a probe or `flash_host` changes. Once every role has moved,
+  a hold on Vercel stops only what still runs there: the `continue` of a session that began on
+  Vercel, and a queued start with its own `--model vercel/…`, which stops the queue and ends each
+  pass until the hold ends. A `start` by hand of a role on the gateway is never held.
 
 ## The rule hook
 
@@ -1142,12 +1165,27 @@ The launcher drops the variable from every run it starts. `--standalone` gives t
 server, so it does not depend on the environment a background service started with. The definition
 is written by hand, outside `ROLES` and `ROUTES`, so `script/opencode_junior check` does not read
 it. The definition names DeepSeek V4.1 Flash 1214, the maintainer's choice for this session.
+`session-config` leaves the configuration of the checkout on, since this session needs the agent in
+`.opencode/agents/`, while every run that the launcher starts has it off.
+
+On a host with a gateway ("A gateway of the host"), start it with the files:
+
+```
+(set -a; . <folder>/environment && config=$(script/opencode_junior session-config) && OPENCODE_CONFIG_CONTENT=$config opencode --standalone)
+```
+
+Each run that the session starts then uses the host's files too. Ask the session to run
+`script/opencode_junior routes` once: it prints `set` for both variables and `host` for each role
+that moved. The line under the input box names the model that the session itself runs on. The
+session also lists a bare agent for each moved role. Do not switch to one: it has none of the role's
+rules.
 
 The session keeps the pins that it began with. After a change of `flash_host`, quit it and run the
-same command, with `--session <id>` at its end to go on in the same session; `opencode session list
---standalone` prints the IDs. Copy the ID exactly, since opencode begins a new session for an ID
-that it does not know. Change `flash_host` first, or the session starts again on the old value. The
-first call after that pays the full input price.
+command that started it, the one that names the files or the one that names none, with `--session
+<id>` after `--standalone` to go on in the same session; `opencode session list --standalone` prints
+the IDs. Copy the ID exactly, since opencode begins a new session for an ID that it does not know.
+Change `flash_host` first, or the session starts again on the old value. The first call after that
+pays the full input price.
 
 ### Pausing and stopping the fleet
 
@@ -1195,7 +1233,8 @@ starts that the launcher queued (`script/opencode_junior drain`, once for each),
 junior that ended and that nobody took in ten minutes, or whose taker started no senior within
 five, the Claude Sonnet senior of each lane that is
 due and, over a `claude_seniors` of 0, the Claude Opus senior of each security lane that is due, a
-senior for each lane whose senior ended with nothing to wait for (`script/orchestrator_idle.py`), the
+senior for each lane whose senior ended with nothing to wait for, or with a wait whose named items
+have all merged or closed as completed (`script/orchestrator_idle.py`), the
 hourly sweep when it is due, the watch runs that an ended sweep, shepherd or senior asks for, over a
 `claude_seniors` of 0 the first Claude Opus senior of one security issue that has no pull request,
 and then a repository owner in each repository that passes the seating tests of
@@ -1214,19 +1253,24 @@ SENIORS" there). It starts the first Opus senior of a security issue from the is
 account has labelled it `security` (`script/orchestrator_opus_issues.py`). Where only a person or
 another agent can clear what stops the start of a Claude senior, Sonnet or Opus, it asks on the pull
 request, or on the issue where there is none. It returns a senior for an ended junior while a sweep
-runs too (the senior for an idle lane leaves the owner line and waits for the sweep to end), and an
-agent that routes an ended junior itself runs `script/orchestrator take <session>` first. It also
-puts on the review queue a plan or final review that a lane waits for and that nobody queued, and
-the next pass starts it. While the
-provider refuses calls a pass starts no run on it, reports that once and asks again once an hour
-("When the provider refuses"). A pass
-calls no model and waits for no run. A person runs it, or the timer below, once a person has turned
-that on. Like `pause` and `start`, it is refused inside a session the launcher started.
-`script/orchestrator pass --dry-run` prints what a pass would do, starts nothing and is allowed
-there. `script/orchestrator status` also prints the last pass, and `checkout not moved since <time>
-(<why>)` when passes have noted `not-moved` for more than 30 minutes. That line does not say that
-the checkout is behind main. When the last pass ended `on-branch` it prints `checkout on a branch
-since <time>: no pass starts anything`.
+runs too, and one for an idle lane too. The latter leaves the owner line, so a pass starts none
+while a senior that a `subagent` call began in the last 10 minutes has no session state and does not
+count as ended (`script/orchestrator_idle.py`, "THE RULE"), since that senior may not have written
+its owner line yet. An agent that routes
+an ended junior itself runs `script/orchestrator take <session>` first. A pass also puts on the
+review queue a plan or final review that a lane waits for and that nobody queued, and the next pass
+starts it. While the provider refuses calls a pass starts no run on it, reports that once and asks
+again once an hour ("When the provider refuses"). Once an hour a pass keeps one comment on the
+ledger issue of nifeos/agent_workflow that lists each open draft that nothing works on and that no
+pass starts, with the reason (`script/orchestrator_unstarted.py`), and after an ended sweep its line
+has `maintainer <n> (<session>)`, the count of that sweep's `MAINTAINER` lines. A pass calls no
+model and waits for no run. A person runs it, or the timer below, once a person has turned that on.
+Like `pause` and `start`, it is refused inside a session the launcher started. `script/orchestrator
+pass --dry-run` prints what a pass would do, starts nothing and is allowed there.
+`script/orchestrator status` also prints the
+last pass, and `checkout not moved since <time> (<why>)` when passes have noted `not-moved` for more
+than 30 minutes. That line does not say that the checkout is behind main. When the last pass ended
+`on-branch` it prints `checkout on a branch since <time>: no pass starts anything`.
 
 A pass that leaves work waiting with no slot free keeps the slots that this work needs: for 10
 minutes the launcher refuses new work those slots, so that a new lane does not take one before the
@@ -1256,7 +1300,8 @@ a lane has a STOP or waits for a review of itself or, over a `claude_seniors` of
 is open, 2 REST requests for the member lists. Only while a senior ended here
 within a day, it reads the drafts once more for the
 idle lanes and the reviews, about 3 GraphQL points for each 50, with a sweep running too, and one
-GraphQL request for each review that it asks for. Over a
+GraphQL request for each review that it asks for. It also makes one REST request in a pass for each
+item that a lane, otherwise due, waits for. Over a
 `claude_seniors` of 0, each pass that has a slot free makes one search
 request more, and for each labelled issue that it looks at, the reads of the seating tests. It also
 costs one `git fetch`, and, where following `stable` is on, one more GraphQL request to read the
