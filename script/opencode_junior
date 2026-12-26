@@ -805,8 +805,8 @@ of `status`.
 
 It also runs `fake_opencode` under each kind of `flash_host`: what `OPENCODE_CONFIG_CONTENT` a
 started, detached, drained and continued run is given, what a bad value refuses, and the check of
-the tracked pins against the default. It runs `session-config` at each value and the README's
-command that starts the orchestrator's session, and holds the provider's pin in the tracked file.
+the tracked pins against the default. It runs `session-config` at each value and the README's two
+commands that start the orchestrator's session, and holds the provider's pin in the tracked file.
 
 It also holds the route file to its form over a table of files, and runs the stand-in to see the
 copy a run reads and the commands that refuse a file of another form.
@@ -8641,6 +8641,57 @@ def selftest_flash_host(expect):
         r, given = run('session-config', 'x')
         expect('flash_host session-config takes no argument',
                (r.returncode, r.stdout, given), (1, '', None))
+
+        # and its command for a host with a gateway, which reads the two files first
+        set_policy('deepinfra')
+        with open(os.path.join(ROOT, 'README.md'), encoding='utf-8') as f:
+            hosted = [line for line in f.read().splitlines()
+                      if line.startswith('(set -a;') and 'session-config' in line]
+        expect('flash_host the README has one start command with the files', len(hosted), 1)
+        host = os.path.join(tmp, 'host')
+        os.mkdir(host)
+        route, settings = (os.path.join(host, name)
+                           for name in ('opencode.json', 'repo-owner.toml'))
+        with open(route, 'w', encoding='utf-8') as f:
+            json.dump({'providers': {'gateway': {
+                'package': ROUTE_FILE_PACKAGE,
+                'settings': {'baseURL': 'http://127.0.0.1:9/v1', 'apiKey': '{file:/key}'},
+                'models': {'m': {}}}},
+                'agents': {'orchestrator': {'model': 'gateway/m'}}}, f)
+        variables = os.path.join(tmp, 'variables')
+        with open(os.path.join(folder, 'opencode'), 'a', encoding='utf-8') as f:
+            f.write('printf \'%s\\n\' "$OPENCODE_CONFIG" "$REPO_OWNER_CONFIG" > '
+                    + shlex.quote(variables) + '\n')
+
+        def hosted_command(where):
+            """The README's command for the files of `where`, run by bash, since `sh` stops at a
+            missing file whatever follows it, and bash goes on after `;`."""
+            if os.path.exists(record):
+                os.remove(record)
+            r = subprocess.run(['bash', '-c', ''.join(hosted).replace('<folder>', where)],
+                               cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                               env=dict(env, PATH=folder + os.pathsep + env['PATH']), timeout=60)
+            lines = None
+            if os.path.exists(record):
+                with open(record, encoding='utf-8') as f:
+                    lines = f.read().splitlines()
+            return r, lines
+
+        r, lines = hosted_command(host)
+        expect('flash_host README command with no environment file', (r.returncode != 0, lines),
+               (True, None))
+        with open(os.path.join(host, 'environment'), 'w', encoding='utf-8') as f:
+            f.write(f'OPENCODE_CONFIG={route}\nREPO_OWNER_CONFIG={settings}\n')
+        r, lines = hosted_command(host)
+        given = None
+        if os.path.exists(variables):
+            with open(variables, encoding='utf-8') as f:
+                given = f.read().splitlines()
+        expect('flash_host README command with the files',
+               (r.returncode, lines and lines[:1], lines and parsed(lines[-1]), given),
+               (0, ['--standalone'],
+                dict(printed({'only': ['deepinfra']}),
+                     agents={'orchestrator': {'model': 'gateway/m'}}), [route, settings]))
 
 
 def selftest_provider(expect):
