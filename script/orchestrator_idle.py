@@ -14,12 +14,15 @@ THE RULE. A pull request is due when every line below holds.
    any case of letters, or when it has none and its `owner` is the one that the owner line names,
    which finds a senior that was started with `--issue`. The newest by `started` of the states of a
    lane role or a junior that name it is an ended lane role, with an `ended` time and an entry in
-   the agent ledger, not on a Claude model and not stopped by `stop`.
+   the agent ledger, not on a Claude model and not stopped by `stop`. A senior that a `subagent`
+   call began has no session state: it counts as ended when the session that began it has ended,
+   and at that time, unless `stop` ended that session (`ended_subagents`).
 4. There is a worktree: `Step.branch_worktree` of the branch, else the last senior's `worktree` when
    its state holds the `pull_request`; an `--issue` state names a shared checkout.
 5. `lane_runs` is false for the last senior, asked again just before the start.
 6. The owner line is `none`, or names the `owner` of states that name this pull request and have
-   all ended. Any other owner holds the lane, and a body without an owner line is not due.
+   all ended. A `subagent` senior has ended when the session that began it has ended, at that time
+   (line 3). Any other owner holds the lane, and a body without an owner line is not due.
 7. No comment that another account edited (`edited_comment` of `script/stale_lanes`), no trusted
    `STOP sonnet-fallback` line, and no trusted `Ask:` without a later ruling.
 8. No wait and no hold that still stands: the line that `stale.waiting_state` gives for the events
@@ -51,21 +54,23 @@ The step reads nothing with no room for a start, after a `github-failed` of the 
 no senior that ended here within `RETURN_HOURS`. A `subagent` call leaves no session state, so a
 senior that one began is seen at first only by its launch row in the agent ledger. While some
 opencode row of a lane role began less than `SUBAGENT_MINUTES` ago and no session state has its
-handle, the step reads the board for the reviews and starts no idle lane (`fresh_subagent`). It asks
-again, of a fresh read of the ledger and the states, just before each start, and when either read
-fails there it counts `return-ledger-unread` and ends the pass's new starts. A running sweep alone
-holds nothing. It starts one Flash senior for each due lane, oldest end first, and leaves the owner
-line, since an owner `none` that nobody follows would hide the lane from the sweep. It writes the
-attempt to the key `idle` of `pass.json` before the start, so a start that fails twice ends the loop
-for the day. A start that fails, is queued or times out ends the new starts of the pass.
+handle, the step reads the board for the reviews and starts no idle lane (`fresh_subagent`). Only a
+`subagent` senior that does not count as ended holds the lanes in this way: one whose parent has not
+ended, or was ended by `stop` (line 3). It asks again, of a fresh read of the ledger and the states,
+just before each start, and when either read fails there it counts `return-ledger-unread` and ends
+the pass's new starts. A running sweep alone holds nothing. It starts one Flash senior for each due
+lane, oldest end first, and leaves the owner line, since an owner `none` that nobody follows would
+hide the lane from the sweep. It writes the attempt to the key `idle` of `pass.json` before the
+start, so a start that fails twice ends the loop for the day. A start that fails, is queued or times
+out ends the new starts of the pass.
 
 When the step starts nothing, the line of the pass has `idle-skipped 1 (<reason>)`: `no-room` (no
 room for a start), `no-ended-senior` (no senior ended here within `RETURN_HOURS`), `subagent` (one
 of the asks of `fresh_subagent` was true) or `none-due` (neither was: no lane was due, or each due
 lane was left out for its review on the list, for an item of its wait that still holds or could not
 be read, or for a run of it found just before the start). It has no such word beside `idle-held`,
-`idle-failed`, `idle-queued` or `idle-timeout`, after a `github-failed`, or when the ledger or the
-session states cannot be read.
+`idle-failed`, `idle-queued` or `idle-timeout`, after a `github-failed`, when the session states
+cannot be read, or when the ledger cannot be read and a senior's state there has ended.
 
 THE REVIEWS. A review is asked for when every line below holds.
 
@@ -113,14 +118,19 @@ whose launcher died without writing its end is left to nifeos/agent_workflow#387
 that a sweep or another shepherd begins after the second ask, or on a lane that the pass has just
 returned, and a senior that has written no owner line `SUBAGENT_MINUTES` after its launch row, are
 seen only by the owner line: the second senior stops at a live owner (`skills/queue/SKILL.md`, "The
-owner line"). The two starts are per host. A `WAITING` line that stands only in the body is not
-read. A review that a senior asks for with a line only in the body is left to the sweep. So is one
-on a host where no launched senior ended within `RETURN_HOURS`, and one whose worktree is on another
-host. A pass that has no credit or no room for a start asks for none. Two hosts with a worktree of
-the branch can each queue the review. A wait for a ruling, a tag, a soak or a date is not read. An
-Opus lane (`script/orchestrator_sonnets.py`) still waits on a line whose items have merged. When no
-senior ended here within `RETURN_HOURS` the step reads no board, so a wait that ends then is left to
-the sweep.
+owner line"). A `subagent` senior whose parent is itself a `subagent` run, a Claude session or on
+another host is still seen only by its owner line. The state of a `subagent` senior names no
+worktree, so its lane is found only when another session state on the host names that repository
+with a worktree; otherwise the lane is left to the sweep. The two starts are per host. A `WAITING`
+line that stands only in the body is not read. Of several `WAITING` lines in one comment only the
+last is read, and of a wait that wraps only its first line. A review that a senior asks for with a
+line only in the body is left to the sweep. So is one on a host where no senior is known to have
+ended within `RETURN_HOURS`, and one whose worktree is on another host. A pass that has no credit or
+no room for a start asks for none. Two hosts with a worktree of the branch can each queue the
+review. A wait for a ruling, a tag, a soak or a date is not read. An Opus lane
+(`script/orchestrator_sonnets.py`) still waits on a line whose items have merged. When no senior
+ended here within `RETURN_HOURS` the step reads no board, so a wait that ends then is left to the
+sweep.
 
 Name: provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#544: this module,
 `IDLE_RETURNS`, `BLOCKER`, `names`, `last_senior`, `idle_lane`, `brief`, `idle`,
@@ -132,7 +142,8 @@ provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#544. `SUBAGENT_MIN
 `fresh_subagent`, the word `idle-skipped` and its reasons `no-room`, `no-ended-senior`, `subagent`
 and `none-due`: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544. `WAIT_ITEMS`,
 `WAIT_WORDS`, `named_items`, `body_items`, `wait_end` and the word `idle-wait-unread`: provisional,
-minted 2026-12-26 (UTC) in nifeos/agent_workflow#544.
+minted 2026-12-26 (UTC) in nifeos/agent_workflow#544. `ended_subagents`: provisional, minted
+2026-12-26 (UTC) in nifeos/agent_workflow#544.
 """
 
 import datetime
@@ -201,6 +212,35 @@ def fresh_subagent(junior, passing, records, states, now):
         if handle is None or all(state.get('session') != handle for state in states):
             return True
     return False
+
+
+def ended_subagents(junior, passing, records, states):
+    """A session state for each opencode record of a lane role in the ledger's `records` whose run
+    ended with the session that began it: a `subagent` run of this host, which has no state among
+    `states`. A parent that runs, or that `stop` ended, gives none (line 3)."""
+    host = junior.local_host()
+    by_session = {state.get('session'): state for state in states}
+    found = []
+    for record in records.values():
+        handle = record['handle']
+        if (record['harness'] != 'opencode' or record['agent_type'] not in junior.LANE_ROLES
+                or record['host'] != host or not isinstance(handle, str) or handle in by_session
+                or passing.parse_time(record['start']) is None):
+            continue
+        parent = records.get(record['parent'])
+        if parent is None or not isinstance(parent['handle'], str):
+            continue
+        state = by_session.get(parent['handle'])
+        if (state is None or state.get('status') != 'ended'
+                or passing.parse_time(state.get('ended')) is None
+                or junior.launcher_running(parent['handle'])
+                or junior.with_stop_mark(state).get('stopped_by')):
+            continue
+        found.append({'agent': record['agent_type'], 'session': handle,
+                      'owner': f"opencode@{record['host']}/{record['agent']}",
+                      'started': record['start'], 'status': 'ended', 'ended': state['ended'],
+                      'model': record['model'], 'pull_request': None})
+    return found
 
 
 def named_items(text, repository, key, stale):
@@ -501,16 +541,25 @@ def idle(round_, passing, sonnets, free, limit, allowed):
         # no ledger: a later step that needs the states says so
         return free, allowed, False
     hours = datetime.timedelta(hours=passing.RETURN_HOURS)
-    if not any(state.get('agent') in junior.LANE_ROLES and state.get('status') == 'ended'
-               and (ended := passing.parse_time(state.get('ended'))) is not None
-               and age_of(ended) <= hours for state in states):
-        round_.count('idle-skipped', 'no-ended-senior')
-        return free, allowed, False
+
+    def senior_ended():
+        return any(state.get('agent') in junior.LANE_ROLES and state.get('status') == 'ended'
+                   and (ended := passing.parse_time(state.get('ended'))) is not None
+                   and age_of(ended) <= hours for state in states)
+
     try:
         ids, records = passing.ledger_agents(junior)
     except junior.Failure:
-        round_.count('return-ledger-unread')
-        return free, allowed, True
+        # with no senior's state that ended, the pass goes on, so that the sweep still runs
+        if senior_ended():
+            round_.count('return-ledger-unread')
+            return free, allowed, True
+        round_.count('idle-skipped', 'no-ended-senior')
+        return free, allowed, False
+    states = states + ended_subagents(junior, passing, records, states)
+    if not senior_ended():
+        round_.count('idle-skipped', 'no-ended-senior')
+        return free, allowed, False
     fallback = junior.load_sonnet_fallback()
     stale = junior.load_beside('stale_lanes', junior.STALE_LANES_PATH)
     triage = junior.load_repo_script('triage')
@@ -593,6 +642,7 @@ def idle(round_, passing, sonnets, free, limit, allowed):
         except junior.Failure:
             round_.count('return-ledger-unread')
             return free, allowed, True
+        states_now += ended_subagents(junior, passing, records_now, states_now)
         if fresh_subagent(junior, passing, records_now, states_now, round_.clock()):
             fresh = True
             break

@@ -1252,19 +1252,18 @@ account has labelled it `security` (`script/orchestrator_opus_issues.py`). Where
 another agent can clear what stops the start of a Claude senior, Sonnet or Opus, it asks on the pull
 request, or on the issue where there is none. It returns a senior for an ended junior while a sweep
 runs too, and one for an idle lane too. The latter leaves the owner line, so a pass starts none
-while a senior that a `subagent` call began in the last 10 minutes has no session state, since that
-senior may not have written its owner line yet. An agent that routes an ended junior itself runs
-`script/orchestrator take <session>` first. A pass also puts on the review queue a plan or final
-review that a lane waits for and that nobody queued, and the next pass starts it. While the
-provider refuses calls a pass starts no run on it, reports that once and asks again once an hour
-("When the provider refuses"). A pass
-calls no model and waits for no run. A person runs it, or the timer below, once a person has turned
-that on. Like `pause` and `start`, it is refused inside a session the launcher started.
-`script/orchestrator pass --dry-run` prints what a pass would do, starts nothing and is allowed
-there. `script/orchestrator status` also prints the last pass, and `checkout not moved since <time>
-(<why>)` when passes have noted `not-moved` for more than 30 minutes. That line does not say that
-the checkout is behind main. When the last pass ended `on-branch` it prints `checkout on a branch
-since <time>: no pass starts anything`.
+while a senior that a `subagent` call began in the last 10 minutes has no session state and its
+parent still runs, since that senior may not have written its owner line yet. An agent that routes
+an ended junior itself runs `script/orchestrator take <session>` first. A pass also puts on the
+review queue a plan or final review that a lane waits for and that nobody queued, and the next pass
+starts it. While the provider refuses calls a pass starts no run on it, reports that once and asks
+again once an hour ("When the provider refuses"). A pass calls no model and waits for no run. A
+person runs it, or the timer below, once a person has turned that on. Like `pause` and `start`, it
+is refused inside a session the launcher started. `script/orchestrator pass --dry-run` prints what a
+pass would do, starts nothing and is allowed there. `script/orchestrator status` also prints the
+last pass, and `checkout not moved since <time> (<why>)` when passes have noted `not-moved` for more
+than 30 minutes. That line does not say that the checkout is behind main. When the last pass ended
+`on-branch` it prints `checkout on a branch since <time>: no pass starts anything`.
 
 A pass that leaves work waiting with no slot free keeps the slots that this work needs: for 10
 minutes the launcher refuses new work those slots, so that a new lane does not take one before the

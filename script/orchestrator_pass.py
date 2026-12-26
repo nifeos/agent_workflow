@@ -191,12 +191,12 @@ wait, in a `WAITING` or `Blocked-by:` line, whose named items have all merged or
 holds nothing; when GitHub does not answer for an item, the pass's line has
 `idle-wait-unread 1 (<pull request>)`. It
 leaves the owner line as it is, starts none within `SUBAGENT_MINUTES` of a `subagent` senior that
-has no session state, and starts at most `IDLE_RETURNS` on one pull request in 24 hours, within
-`RETURN_LIMIT` senior starts of any kind. It prints `idle <session> <pull request>` for each, and
-`idle-held <pull request> (over the limit)` in each pass while only a limit holds the lane. It
-starts none on a lane whose review is on the list, or that the same pass queued. When the step
-starts nothing, the pass's line has `idle-skipped 1 (<reason>)` (`script/orchestrator_idle.py`,
-"THE RULE").
+has no session state and whose parent has not ended, and starts at most `IDLE_RETURNS` on one pull
+request in 24 hours, within `RETURN_LIMIT` senior starts of any kind. It prints `idle <session>
+<pull request>` for each, and `idle-held <pull request> (over the limit)` in each pass while only a
+limit holds the lane. It starts none on a lane whose review is on the list, or that the same pass
+queued. When the step starts nothing, the pass's line has `idle-skipped 1 (<reason>)`
+(`script/orchestrator_idle.py`, "THE RULE").
 
 THE SONNET SENIORS. After the returns and before the sweep, a pass starts the Claude Sonnet senior
 of each lane that is due, or releases the lane for the next pass (`script/orchestrator_sonnets.py`,
@@ -8151,10 +8151,10 @@ def selftest(junior, module):
                 return path
 
             def agent_row(agent, parent, handle, agent_type, harness='opencode',
-                          model='vercel/x', start=None):
+                          model='vercel/x', start=None, host='h'):
                 ids.append_row(ids.default_ledger(), {
                     'row': 'launch', 'agent': agent, 'parent': parent, 'harness': harness,
-                    'handle': handle, 'model': model, 'agent_type': agent_type, 'host': 'h',
+                    'handle': handle, 'model': model, 'agent_type': agent_type, 'host': host,
                     'start': ago(hours=2) if start is None else start, 'tool_use_id': None})
 
             def parent_of(name):
@@ -11170,7 +11170,9 @@ def selftest(junior, module):
                           **fields):
                 """A ledger row that began `minutes` ago, as a `subagent` call writes it."""
                 fields.setdefault('start', ago(minutes=minutes))
-                agent_row(ids.uuid7(), parent, handle, agent_type, **fields)
+                agent = ids.uuid7()
+                agent_row(agent, parent, handle, agent_type, **fields)
+                return agent
 
             with lanes(seniors=False):
                 agent, _owner = idle_senior()
@@ -11253,6 +11255,32 @@ def selftest(junior, module):
                     (0, 0, 0, ['return-ledger-unread 1']),
                     (0, 0, 0, ['return-ledger-unread 1'])])
 
+            def unread_ledger():
+                """A pass over one due lane whose step cannot read the agent ledger."""
+                real_names = Round.passing_names
+
+                def names_of(round_):
+                    names = real_names(round_)
+
+                    def lost(_junior):
+                        raise junior.Failure('lost')
+                    names.ledger_agents = lost
+                    return names
+
+                with lanes(seniors=False, swept=120):
+                    idle_senior()
+                    Round.passing_names = names_of
+                    try:
+                        r = passing(Board(idle_lane_of()))
+                    finally:
+                        Round.passing_names = real_names
+                    return (len(starts_of(r)),
+                            [part for part in r.parts
+                             if part.startswith(('idle', 'return-ledger'))])
+
+            expect('idle ledger unread beside an ended senior', unread_ledger(),
+                   (0, ['return-ledger-unread 1']))
+
             def skipped(arrange=lambda: None, senior=True, node=None, answer=None, found=False):
                 """The idle starts and words of a pass; `answer` is that of the launcher to the
                 start, and `found` finds a run of the lane just before the start."""
@@ -11306,6 +11334,94 @@ def selftest(junior, module):
                     (0, [f'idle-held {sonnet_pr} (over the limit)']), (1, ['idle-failed 1']),
                     (1, ['idle-queued 1']), (1, ['idle-timeout 1']),
                     (1, [f'idle {seat_session} {sonnet_pr}'])])
+
+            def subagent_senior(host=None, **fields):
+                """The row of a `subagent` senior under a new shepherd row, `sid('s')`: its agent ID
+                and the owner string that it writes."""
+                host = junior.local_host() if host is None else host
+                shepherd = ids.uuid7()
+                agent_row(shepherd, None, sid('s'), 'shepherd')
+                fields.setdefault('minutes', 120)
+                agent = fresh_row(handle=sid('p'), parent=shepherd, host=host, **fields)
+                return agent, f'opencode@{host}/{agent}'
+
+            def parent_state(minutes=20, **fields):
+                ran('s', minutes=minutes, agent='shepherd', **fields)
+
+            with lanes(seniors=False):
+                # a state that names the repository, by which the pass finds the worktree
+                idle_senior('o', pull_request='nifeos/r#9')
+                agent, owner = subagent_senior()
+                parent_state()
+                gh = Board(idle_lane_of(owner=owner))
+                r = passing(gh)
+                expect('idle subagent senior ended with its parent',
+                       (idle_starts_in(r), contents(idle_brief()), idle_parts(r), gh.edits),
+                       ([idle_argv(agent)], idle_text(ago(minutes=20), owner),
+                        [f'idle {seat_session} {sonnet_pr}'], []))
+
+            def subagent_lane(parent=parent_state, lock=False, later_junior=False, **row):
+                """The idle starts and words of a pass over the lane of a `subagent` senior, beside
+                an ended senior of another lane."""
+                with lanes(seniors=False):
+                    idle_senior('o', pull_request='nifeos/r#9')
+                    _agent, owner = subagent_senior(**row)
+                    parent()
+                    if later_junior:
+                        ran('j', agent='junior-engineer', pull_request=sonnet_pr,
+                            started=ago(minutes=60))
+                    with (held(junior.session_path(sid('s'), '.lock')) if lock
+                          else contextlib.nullcontext()):
+                        r = passing(Board(idle_lane_of(owner=owner)))
+                    return len(idle_starts_in(r)), idle_parts(r)
+
+            def parent_stopped():
+                parent_state(code=1, launcher_pid=7)
+                junior.write_state(junior.session_path(sid('s'), junior.STOP_MARK),
+                                   {'pid': 7, 'by': 'x'})
+
+            got = {
+                'parent running': subagent_lane(lambda: parent_state(status='running')),
+                'parent lock held': subagent_lane(lock=True),
+                'no parent state': subagent_lane(lambda: None),
+                'another host': subagent_lane(host='elsewhere'),
+                'claude row': subagent_lane(harness='claude-code'),
+                'parent stopped': subagent_lane(parent_stopped),
+                'parent ended just now': subagent_lane(lambda: parent_state(minutes=5)),
+                'a later junior': subagent_lane(later_junior=True),
+            }
+            expect('idle subagent senior not due', got,
+                   dict.fromkeys(got, (0, ['idle-skipped 1 (none-due)'])))
+
+            with lanes(seniors=False):
+                _agent, owner = subagent_senior()
+                parent_state()
+                gh = Board(idle_lane_of(owner=owner, labels=['held-by-lane']))
+                r = passing(gh)
+                expect('idle subagent senior alone reads the board',
+                       (sum(1 for args in gh.reads if 'query=' + stale_query in args),
+                        idle_parts(r)),
+                       (2, ['idle-skipped 1 (none-due)']))
+
+            def young_subagent(parent, lock=False):
+                """The idle starts and words of a pass over one due lane, beside a `subagent` senior
+                that is 3 minutes old."""
+                with lanes(seniors=False):
+                    idle_senior('q')
+                    subagent_senior(minutes=3)
+                    parent()
+                    with (held(junior.session_path(sid('s'), '.lock')) if lock
+                          else contextlib.nullcontext()):
+                        r = passing(Board(idle_lane_of()))
+                    return len(idle_starts_in(r)), idle_parts(r)
+
+            expect('idle beside a young subagent senior whose parent ended',
+                   young_subagent(lambda: parent_state(minutes=1)),
+                   (1, [f'idle {seat_session} {sonnet_pr}']))
+            expect('idle after a young subagent senior whose parent runs',
+                   [young_subagent(lambda: parent_state(status='running', ended=None), lock=True),
+                    young_subagent(lambda: parent_state(minutes=1), lock=True)],
+                   [(0, ['idle-skipped 1 (subagent)'])] * 2)
 
             # -- the reviews that a lane waits for --
 
