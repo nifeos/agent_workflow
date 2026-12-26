@@ -64,7 +64,7 @@ if [ -n "${REHEARSAL_REVIEW:-}" ]; then
     code=0
     "$ROOT/script/review_wait" run "$REPO#$PR" -- start "$ROOT" "$OUT/final-brief" \
         --agent pull-request-reviewer --parent "$AGENT" \
-        --line --timeout 3000 > "$OUT/review-wait-$N" 2>&1 || code=$?
+        --line --timeout 3000 > "$OUT/review-wait-$N" 2> "$OUT/review-wait-error-$N" || code=$?
     # rehearsal: no slot is free, so the review is queued and the exit is 4
     [ "$code" -eq 4 ] || exit 1
 
