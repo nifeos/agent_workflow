@@ -187,7 +187,10 @@ slot and no start once the pass gets this far; one that ends before this step (`
 THE IDLE LANES. After the Claude seniors and before the sweep, a pass starts the next Flash senior of
 each open draft whose last senior on this host ended and left nothing to wait for
 (`script/orchestrator_idle.py`, "THE RULE"): no `WAITING`, `STOP` or open `Ask:`, no comment that
-another account edited, no hold in its labels or body, and an owner line that names nobody else. It
+another account edited, no hold in its labels or body, and an owner line that names nobody else. A
+wait, in a `WAITING` or `Blocked-by:` line, whose named items have all merged or closed as completed
+holds nothing; when GitHub does not answer for an item, the pass's line has
+`idle-wait-unread 1 (<pull request>)`. It
 leaves the owner line as it is, starts none within `SUBAGENT_MINUTES` of a `subagent` senior that
 has no session state, and starts at most `IDLE_RETURNS` on one pull request in 24 hours, within
 `RETURN_LIMIT` senior starts of any kind. It prints `idle <session> <pull request>` for each, and
@@ -10707,6 +10710,8 @@ def selftest(junior, module):
                     # what the answer counts, when not the issues it lists
                     self.total = None
                     self.reads_of_comments = []
+                    # what GitHub says of each item of a wait, and the reads of them
+                    self.items, self.item_reads = {}, []
                     for one in lanes:
                         self.put(one)
 
@@ -10787,6 +10792,13 @@ def selftest(junior, module):
                             'comments': {'nodes': self.threads.get(number, [])}}}}})
                     if '-X' in args:
                         return self.write(args)
+                    item = re.fullmatch(r'repos/([^/]+/[^/]+)/issues/([0-9]+)', args[-1])
+                    if args[:1] == ('api',) and len(args) == 2 and item:
+                        name = f'{item[1]}#{item[2]}'
+                        self.item_reads.append(name)
+                        if name not in self.items:
+                            raise junior.Failure(f'gh: no item {name}')
+                        return json.dumps(self.items[name])
                     said = self.sonnet_read(args)
                     return super().__call__(*args) if said is None else said
 
@@ -11288,15 +11300,21 @@ def selftest(junior, module):
                 node['body'] += body
                 return node
 
-            def idle_text(ended, owner=None, name='p'):
+            def idle_text(ended, owner=None, name='p', items=None):
+                left = (' and left no WAITING line, no STOP line and no open Ask:.'
+                        if items is None else
+                        f'. It waited for {items}, and each has merged or closed.')
+                taken = '' if items is None else (
+                    'Take each `Blocked on:` or `Blocked-by:` line that names only these out of '
+                    'the body.\n\n')
                 said_owner = '' if owner is None else (
                     f'The owner line still names `{owner}`, whose session has ended. Take the line '
                     'from it (`script/pull_request_body owner nifeos/r#3 --from '
                     f'{owner} --to <your owner>`).\n\n')
                 return ('The event is idle-lane on nifeos/r#3: its last senior, '
-                        f'{sid(name)}, ended at {ended} and left no WAITING line, no STOP line and '
-                        'no open Ask:. No other session works on it on this host.\n\n'
-                        + said_owner +
+                        f'{sid(name)}, ended at {ended}{left} No other session works on it on this '
+                        'host.\n\n'
+                        + taken + said_owner +
                         'Take the lane as `skills/queue/SKILL.md` says, read the specification, '
                         'the comments and the branch, and go on from where it stands. End with the '
                         'lane finished, handed off, or on a `WAITING` or `Ask:` line that names '
@@ -11343,8 +11361,18 @@ def selftest(junior, module):
                 expect('idle senior again', got,
                        [1, 0, 1, (0, [f'idle-held {sonnet_pr} (over the limit)']), 1])
 
+            def merged(minutes=60):
+                return {'state': 'closed', 'closed_at': ago(minutes=minutes),
+                        'pull_request': {'merged_at': ago(minutes=minutes)}}
+
+            def closed(reason='completed', minutes=60):
+                return {'state': 'closed', 'closed_at': ago(minutes=minutes),
+                        'state_reason': reason}
+
+            open_item = {'state': 'open', 'closed_at': None, 'state_reason': None}
+
             def idle_not_due(senior=None, arrange=lambda: None, claude_seniors=None,
-                             number_of=3, **fields):
+                             number_of=3, items=(), **fields):
                 """`(idle starts, exit code)` of a pass over one lane and its senior."""
                 with lanes(seniors=False, claude_seniors=claude_seniors):
                     senior = dict(senior or {})
@@ -11352,7 +11380,9 @@ def selftest(junior, module):
                     arrange()
                     body = fields.pop('body', '')
                     node = idle_lane_of(body, **fields)
-                    r = passing(Board(node))
+                    gh = Board(node)
+                    gh.items.update(items)
+                    r = passing(gh)
                     return len(idle_starts_in(r)), r.code
 
             def own_lane(labels):
@@ -11401,7 +11431,8 @@ def selftest(junior, module):
                 'junior-start': idle_not_due(
                     comments=waiting(f'WAITING junior-start {sid("f")} on {sonnet_pr}')),
                 'watch': idle_not_due(comments=waiting(f'WAITING watch {sonnet_pr}')),
-                'to merge': idle_not_due(comments=waiting('WAITING nifeos/r#2 to merge')),
+                'to merge': idle_not_due(comments=waiting('WAITING nifeos/r#2 to merge'),
+                                         items={'nifeos/r#2': open_item}),
                 'words': idle_not_due(comments=waiting('WAITING the next part')),
                 'ask': idle_not_due(comments=[said('Ask: which?', 8, 10)]),
                 'stop': idle_not_due(comments=[said(stopped_line, 8)]),
@@ -11424,7 +11455,8 @@ def selftest(junior, module):
                 'ended 25 hours ago': idle_not_due({'minutes': 25 * 60, 'began': 27 * 60},
                                                    old_end),
                 'no worktree': idle_not_due({'worktree': os.path.join(checkouts_real, 'gone')}),
-                'blocked-by': idle_not_due(body='\nBlocked-by: nifeos/r#2\n'),
+                'blocked-by': idle_not_due(body='\nBlocked-by: nifeos/r#2\n',
+                                           items={'nifeos/r#2': open_item}),
                 'blocked on': idle_not_due(body='\nBlocked on: the final review\n'),
                 'held on': idle_not_due(body='\nHeld on a ruling.\n'),
                 'ready': idle_not_due(draft=False),
@@ -11461,6 +11493,121 @@ def selftest(junior, module):
                 'blocked elsewhere': idle_count(labels=['blocked']),
             }
             expect('idle old wait', got, dict.fromkeys(got, 1))
+
+            def idle_wait(items, line=None, body='', senior=None, arrange=lambda: None):
+                """`(idle starts, reads of items)` of a pass over one lane that waits."""
+                with lanes(seniors=False):
+                    idle_senior(**(senior or {}))
+                    arrange()
+                    comments = [] if line is None else waiting(f'WAITING {line}')
+                    gh = Board(idle_lane_of(body, comments=comments))
+                    gh.items.update(items)
+                    r = passing(gh)
+                    return len(idle_starts_in(r)), len(gh.item_reads)
+
+            one = {'nifeos/r#2': merged()}
+            two = {**one, 'nifeos/s#4': closed()}
+            aged = {'minutes': 25 * 60, 'began': 27 * 60}
+            link = 'https://github.com/nifeos/r/pull/2'
+            got = {
+                'on merging': idle_wait(one, 'nifeos/r#2 on merging into main'),
+                'run id': idle_wait(one, 'nifeos/r:51882739607 on the merge of nifeos/r#2'),
+                'blocked-by': idle_wait(one, body='\nBlocked-by: nifeos/r#2\n'),
+                'bare number': idle_wait(one, body='\nBlocked-by: #2\n'),
+                'link': idle_wait(one, body=f'\n**Blocked on:** {link}\n'),
+                'two lines': idle_wait(two, 'nifeos/r#2 to merge',
+                                       body='\nBlocked-by: nifeos/s#4\n'),
+                'completed': idle_wait({'nifeos/r#2': closed()}, 'nifeos/r#2 to close'),
+                'old senior': idle_wait(one, 'nifeos/r#2', senior=aged, arrange=old_end),
+            }
+            expect('idle wait is over', {row: found[0] for row, found in got.items()},
+                   dict.fromkeys(got, 1))
+
+            eleven = [f'nifeos/r#{number}' for number in range(11, 22)]
+            unread = {
+                'itself': idle_wait({}, sonnet_pr),
+                'another organization': idle_wait({'o/r#2': merged()}, 'o/r#2 to merge'),
+                'bumps': idle_wait(one, 'nifeos/r#2 on the bumps'),
+                'ruling': idle_wait(one, 'ruling on nifeos/r#2'),
+                'plan-review': idle_wait(one, 'plan-review on nifeos/r#2'),
+                'soak': idle_wait(one, body='\nBlocked-by: nifeos/r#2 and a week of soak\n'),
+                'held on': idle_wait(one, body='\nHeld on nifeos/r#2\n'),
+                'next step': idle_wait(one, 'nifeos/r#2 on its merge to main, then the junior '
+                                            'hand-off of nifeos/r#3'),
+                '11 items': idle_wait({name: merged() for name in eleven}, ' and '.join(eleven)),
+            }
+            read_one = {
+                'open': idle_wait({'nifeos/r#2': open_item}, 'nifeos/r#2'),
+                'not merged': idle_wait(
+                    {'nifeos/r#2': {'state': 'closed', 'closed_at': ago(minutes=60),
+                                    'pull_request': {'merged_at': None}}}, 'nifeos/r#2'),
+                'not planned': idle_wait({'nifeos/r#2': closed('not_planned')}, 'nifeos/r#2'),
+                'one of two': idle_wait({**one, 'nifeos/s#4': open_item},
+                                        'nifeos/r#2 and nifeos/s#4'),
+                'both old': idle_wait({'nifeos/r#2': merged(25 * 60)}, 'nifeos/r#2',
+                                      senior=aged, arrange=old_end),
+            }
+            expect('idle wait still holds',
+                   ({row: found for row, found in unread.items() if found != (0, 0)},
+                    {row: found[0] for row, found in read_one.items() if found[0] != 0}),
+                   ({}, {}))
+
+            def two_waits(second, items, state=lambda: None):
+                """A pass over two lanes that wait, the senior of `nifeos/r#3` the older one."""
+                with lanes(seniors=False, swept=120):
+                    idle_senior(minutes=40)
+                    idle_senior('q', pull_request='nifeos/r#4')
+                    state()
+                    gh = Board(idle_lane_of('\nBlocked-by: nifeos/r#2\n'),
+                               idle_lane_of(f'\nBlocked-by: {second}\n', number=4))
+                    gh.items.update(items)
+                    r = passing(gh)
+                    return ([call[-1] for call in idle_starts_in(r)], gh.item_reads,
+                            idle_parts(r), r.code)
+
+            starts, reads, parts, code = two_waits('nifeos/r#5', {'nifeos/r#5': merged()})
+            expect('idle wait unread',
+                   (starts, reads, [part for part in parts if 'wait' in part], code),
+                   (['nifeos/r#4'], ['nifeos/r#2', 'nifeos/r#5'],
+                    ['idle-wait-unread 1 (nifeos/r#3)'], 0))
+
+            def last_start():
+                state_with(rows=2)
+                hand_off(a)
+
+            both = two_waits('nifeos/r#2', one)
+            last = two_waits('nifeos/r#5', {**one, 'nifeos/r#5': merged()}, last_start)
+            expect('idle wait read once',
+                   (both[0], both[1], last[0], last[1]),
+                   (['nifeos/r#3', 'nifeos/r#4'], ['nifeos/r#2'], ['nifeos/r#3'],
+                    ['nifeos/r#2']))
+
+            def briefed(owned):
+                with lanes(seniors=False):
+                    _agent, owner = idle_senior()
+                    gh = Board(idle_lane_of('\nBlocked-by: nifeos/s#4\n',
+                                            comments=waiting('WAITING nifeos/r#2'),
+                                            **({'owner': owner} if owned else {})))
+                    gh.items.update(two)
+                    passing(gh)
+                    said_owner = owner if owned else None
+                    return (contents(idle_brief()),
+                            idle_text(ago(minutes=30), said_owner,
+                                      items='nifeos/r#2, nifeos/s#4'))
+
+            got = [briefed(False), briefed(True)]
+            expect('idle wait brief', [text for text, _ in got], [text for _, text in got])
+
+            with lanes(seniors=False):
+                idle_senior()
+                for name in '12345':
+                    senior_ran(name, started=ago(hours=5), minutes=240)
+                gh = Board(idle_lane_of('\nBlocked-by: nifeos/r#2\n'))
+                gh.items['nifeos/r#2'] = open_item
+                r = passing(gh)
+                expect('idle wait over the limit',
+                       (len(idle_starts_in(r)), idle_parts(r), gh.item_reads),
+                       (0, ['idle-skipped 1 (none-due)'], ['nifeos/r#2']))
 
             with lanes(seniors=False, swept=120):
                 idle_senior()
