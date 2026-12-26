@@ -525,8 +525,9 @@ with `--model` runs on the model it names.
 - When the provider's entry is missing or the gateway is away, no other provider is tried.
 - An agent ID minted by a session without the variables, for a junior that a pass then starts, has
   the shipped model in the agent ledger. The session's state has the right one.
-- A hold on Vercel stops the pass for every role, those on the gateway included, until Vercel
-  answers a probe or `flash_host` changes. A `start` by hand of a role on the gateway is not held.
+- While one role is still on Vercel, a hold there stops the pass for every role, those on the
+  gateway included, until Vercel answers a probe or `flash_host` changes. Once every role has moved,
+  a hold on Vercel stops nothing. A `start` by hand of a role on the gateway is never held.
 
 ## The rule hook
 
