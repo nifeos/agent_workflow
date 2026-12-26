@@ -514,8 +514,8 @@ start beside that senior. A `pass.json` that cannot be parsed
 refuses `take` too, so no agent routes an ended junior until it is repaired. The log of a `drain`
 that outlived its pass stays until someone removes
 it. A sweep that a pass starts, or that was queued, is detached, so `script/opencode_junior wait
-<session>` reads its report, but nobody reads the `MAINTAINER` lines of its report unless someone
-runs `wait`. A sweep that fails drops the lines of the runs that ended before it began, and the next
+<session>` reads its report. A pass counts the `MAINTAINER` lines of that report once and republishes
+none, since a model wrote them; `wait` prints them. A sweep that fails drops the lines of the runs that ended before it began, and the next
 sweep finds their pull requests. A line that a run writes in a comment only is not seen. Under
 `earliest-deadline-first` the deadline decides between hand-offs and queued starts, so a hand-off
 behind an earlier deadline waits for a later pass. A repository whose reads keep failing ends one
@@ -1404,7 +1404,10 @@ def session_states(junior):
 def well_formed(memory):
     """Whether the seats' three keys of `pass.json`, the capped seats', the sweep's, the watch
     runs', the returns', the Sonnet seniors', the holds', `untriaged`, `opus_issues`, `idle`,
-    `review_asks`, `unstarted`, `new_work_held_since` and `new_work_held_at` have their shapes."""
+    `review_asks`, `unstarted`, `sweep_counted`, `new_work_held_since` and `new_work_held_at` have their
+    shapes."""
+    if 'sweep_counted' in memory and not isinstance(memory['sweep_counted'], str):
+        return False
     if 'unstarted' in memory and not (isinstance(memory['unstarted'], dict)
                                       and parse_time(memory['unstarted'].get('at'))):
         return False
@@ -3091,9 +3094,28 @@ class Round:
 
     # -- the sweep --
 
+    def count_maintainer(self):
+        """Note once how many `MAINTAINER` lines the report of an ended sweep holds. A ledger that
+        cannot be read leaves them to a later pass."""
+        try:
+            previous = previous_sweep(self.junior)
+        except self.junior.Failure:
+            return
+        if previous is None:
+            return
+        session, state = previous[0]['handle'], previous[1]
+        if state.get('status') != 'ended' or self.memory.get('sweep_counted') == session:
+            return
+        count = sum(line.strip(' \t*`-').startswith('MAINTAINER ')
+                    for line in self.junior.last_message(state).split('\n'))
+        self.memory['sweep_counted'] = session
+        if count:
+            self.notes.append(f'maintainer {count} ({session})')
+
     def sweep(self, free, limit, allowed):
         """Start the sweep that is due: `(free, allowed, stop)`, where `stop` ends the pass's new
         starts."""
+        self.count_maintainer()
         if free <= 0 or len(self.memory['starts']) >= limit or allowed == 0:
             return free, allowed, False
         try:
@@ -12556,6 +12578,54 @@ def selftest(junior, module):
                     r = passing(Board(held_lane()))
                     got.append((r.code, r.commands.calls))
             expect('unstarted pass.json malformed', got, [(1, [])] * 2)
+
+            # -- the `MAINTAINER` lines of an ended sweep --
+
+            def report(*lines):
+                """The summary of the sweep `previous` that said `lines` last."""
+                return f'session {previous}\nexit 0\nlog /l\n\n' + ''.join(
+                    line + '\n' for line in lines)
+
+            def maintainer_parts(result):
+                return [part for part in result.parts if part.startswith('maintainer')]
+
+            two = ('**MAINTAINER https://github.com/o/r/pull/1 a credential**',
+                   '- MAINTAINER https://github.com/o/r/pull/2 a bench session',
+                   'The MAINTAINER lines are above.')
+            with lanes(seniors=False):
+                ran('w', agent='shepherd', summary=report(*two))
+                r = passing(Board())
+                got = [maintainer_parts(r), memory().get('sweep_counted')]
+                got.append(maintainer_parts(passing(Board(), at=later(1))))
+            expect('maintainer lines counted once', got,
+                   [[f'maintainer 2 ({previous})'], previous, []])
+
+            with lanes(seniors=False):
+                ran('w', agent='shepherd', summary=report('nothing to say'))
+                r = passing(Board())
+                expect('maintainer lines, none',
+                       (maintainer_parts(r), memory().get('sweep_counted')), ([], previous))
+
+            with lanes(seniors=False):
+                ran('w', agent='shepherd', status='running', ended=None, exit=None,
+                    summary=report(*two))
+                with held(junior.session_path(previous, '.lock')):
+                    r = passing(Board())
+                expect('maintainer lines of a running sweep',
+                       (maintainer_parts(r), memory().get('sweep_counted')), ([], None))
+
+            with lanes(seniors=False):
+                ran('w', agent='shepherd', summary=report(*two))
+                before = read('pass.json')
+                r = passing(Board(), dry=True)
+                expect('maintainer lines in a dry run',
+                       (maintainer_parts(r), read('pass.json') == before),
+                       ([f'maintainer 2 ({previous})'], True))
+
+            with lanes(seniors=False):
+                remember(sweep_counted=7)
+                r = passing(Board())
+                expect('maintainer pass.json malformed', (r.code, r.commands.calls), (1, []))
 
             # -- the Opus seniors --
 
