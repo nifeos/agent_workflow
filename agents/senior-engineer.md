@@ -480,13 +480,13 @@ ended it on purpose. Never continue or replace the run. Post who stopped it as a
   string. Run `continue ... --detach`, as step 5 of "Return" says, and end your turn with `WAITING
   junior`. When nothing settles it, the stop is the lane's (below, "Stop").
 - **Failed** (a timeout, an error, a dead launcher, or no outcome line). Read the exit and `error`
-  lines. For `exit launcher gone`, first confirm that no opencode still runs on that session (`ps
-  -A -o pid=,command= | grep <session>`); one that does is a stop. For `exit stopped: token ceiling`,
+  lines. For `exit launcher gone`, first confirm that no opencode still runs on that session (`ps -A
+  -o pid=,command= | grep <session>`); one that does is a stop. For `exit stopped: token ceiling`,
   never continue the session, which the launcher refuses: hand what is left to a freshly minted
   junior as step 6 of "Work" says, with a brief that says what the branch already holds. A second
   such end in one lane is a stop: the work is too large for one session, so put how to split it as
-  an ask. Continue the same session once, detached, with a message that says what is left. A
-  second failure on one item goes to a fresh DeepSeek junior, supervised (step 6).
+  an ask. Otherwise continue the same session once, detached, with a message that says what is left.
+  A second failure on one item goes to a fresh DeepSeek junior, supervised (step 6).
 
 ## Lasting design lives in the tree
 

@@ -62,5 +62,5 @@ seats_max = 4
 # ends the run and refuses to continue it; 150000000 when absent. A checkout older than this
 # section refuses the whole file ("unknown section"), so add it only once every checkout on the
 # host that starts runs has this code, and take it out before one goes back behind it.
-[budget]
+# [budget]
 # session_tokens = 150000000
