@@ -744,8 +744,9 @@ READ_SECONDS = 120
 UNTRIAGED_SEATS = 2
 # how long it then stops, unless they change
 UNTRIAGED_HOURS = 24
-# repositories in one probe query: small enough for GitHub to answer in one query
-PROBE_SIZE = 50
+# repositories in one probe query. It is 20 because GitHub answered 50 with `Resource limits for
+# this query exceeded` once each repository brought its startable issues, and 20 leaves a margin
+PROBE_SIZE = 20
 # the oldest ready issues per repository that the probe reads, to see how long work has waited
 STARTABLE_ISSUES = 10
 # the title of the issue that says a repository is held, by which a pass finds it again
