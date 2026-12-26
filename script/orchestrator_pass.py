@@ -41,7 +41,9 @@ issue last could not be written, or null). `seats`, `checked` and `untriaged` dr
 is not in a list that has names; the names under `holds` stay. `idle`, there only while one is under
 24 hours old, holds per pull request, in lower case, the times of the starts of the idle lanes.
 `review_asks`, there only while the board holds one of them, holds per pull request, in lower case,
-the time of the wait line whose review a pass asked for.
+the time of the wait line whose review a pass asked for. `unstarted`, there once a pass came to
+the list of the lanes that no pass moves, holds `at`, the time of the last attempt. `sweep_counted`,
+there once a pass read the report of an ended sweep, holds the session of the last one.
 `new_work_held_since` and `new_work_held_at`, there from a read of the gateway's status that said
 new work waits until one that says it starts, hold the time of the first read of those in a row and
 of the newest ("NEW WORK"); a pass that would ask and has no `new_work_status` removes both, so that
@@ -192,12 +194,14 @@ wait, in a `WAITING` or `Blocked-by:` line, whose named items have all merged or
 holds nothing; when GitHub does not answer for an item, the pass's line has
 `idle-wait-unread 1 (<pull request>)`. It
 leaves the owner line as it is, starts none within `SUBAGENT_MINUTES` of a `subagent` senior that
-has no session state and whose parent has not ended, and starts at most `IDLE_RETURNS` on one pull
+has no session state and does not count as ended (`script/orchestrator_idle.py`, "THE RULE"), and
+starts at most `IDLE_RETURNS` on one pull
 request in 24 hours, within `RETURN_LIMIT` senior starts of any kind. It prints `idle <session>
 <pull request>` for each, and `idle-held <pull request> (over the limit)` in each pass while only a
 limit holds the lane. It starts none on a lane whose review is on the list, or that the same pass
 queued. When the step starts nothing, the pass's line has `idle-skipped 1 (<reason>)`
-(`script/orchestrator_idle.py`, "THE RULE").
+(`script/orchestrator_idle.py`, "THE RULE"). Once an hour the same step keeps one comment that
+names each idle lane that no pass moves, with the reason (`script/orchestrator_unstarted.py`).
 
 THE SONNET SENIORS. After the returns and before the sweep, a pass starts the Claude Sonnet senior
 of each lane that is due, or releases the lane for the next pass (`script/orchestrator_sonnets.py`,
@@ -573,6 +577,9 @@ second round reads takes up to about 5 seconds, with no limit on their number, a
 `pass.lock` meanwhile, so a `take` can answer `left` for it. The step for the Opus seniors of issues
 does not follow the line of the directions file. The two rounds of seats stand, so a repository with
 ready work comes before a listed one that has only untriaged issues.
+
+Name: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544: `Round.count_maintainer`,
+the key `sweep_counted` of `pass.json` and the word `maintainer`.
 
 Name: provisional, `orchestrator_pass`, its constants and `pass.lock`, `pass.json` and `pass.log`,
 minted 2026-12-22 (UTC) by lane/388-orchestrator-pass; `SEAT_SLOTS`, `REST_MINUTES`,
