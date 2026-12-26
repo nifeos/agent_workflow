@@ -3092,7 +3092,9 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout):
     returns: `(text, exit code, code)`.
 
     This checkout's definition of `role` is passed as `--agents`, so nothing need be installed in
-    the home directory, and the prompt goes to an unnamed temporary file on standard input, so it is
+    the home directory. Claude Code reads the user's settings alone and no MCP server but its
+    built-in ones, and is given the `project_instructions` of the folder in a file, since with those
+    settings it reads none itself. The prompt goes to an unnamed temporary file on standard input, so it is
     in no argument list. A senior's `--session-id` is `claude_session_id(session)`, a reviewer's a
     random UUID; `claude_tools` gives the tools. A run Claude Code ended before its first turn is a
     refused start, since it wrote no review: `script/review_wait` then prints `review-refused` and
@@ -3113,14 +3115,26 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout):
                '--model', CLAUDE_CODE_MODELS[model],
                '--output-format', 'stream-json', '--verbose',
                '--settings', json.dumps(CLAUDE_SETTINGS),
+               # the user's settings alone, and no MCP server but the built-in ones
+               '--setting-sources', 'user', '--strict-mcp-config',
                '--permission-mode', 'dontAsk',
                '--allowedTools', ', '.join(tools).replace(', ', ',')]
+    files = project_instructions(worktree)
+    paths = log_paths()
+    if files:
+        # by file and never as an argument, since `process_arguments` reads the argument lists
+        given = os.path.abspath(paths[0][:-len('.jsonl')] + '.instructions.md')
+        fd = os.open(given, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with open(fd, 'w', encoding='utf-8') as f:
+            f.write('\n'.join(f'Instructions from: {path}\n{instruction_text(path)}'
+                              for path in files))
+        command += ['--append-system-prompt-file', given]
     with tempfile.TemporaryFile(mode='w+', encoding='utf-8') as stdin:
         stdin.write(prompt)
         stdin.seek(0)
         started = utc_clock().replace(microsecond=0)
         code, interrupted, log, err = run_child(command, worktree, claude_env(worktree), timeout,
-                                                stdin=stdin)
+                                                stdin=stdin, paths=paths)
     obj, limit = claude_log(log)
     # before any refusal, so that a refused run records too
     keep_claude_reading(limit, started)
@@ -5487,6 +5501,12 @@ def result_line(state):
             if line.strip().startswith('error '):
                 text = line.strip()
                 break
+        if text is None:
+            # `exit=` already says that it was a launcher error
+            for line in header:
+                if line.startswith('launcher error: '):
+                    text = line[len('launcher error: '):]
+                    break
         if text is None:
             for line in header:
                 if line.strip().startswith('log '):
@@ -13308,7 +13328,8 @@ def selftest_claude(expect):
             wanted = ['-p', '--agent', 'pull-request-reviewer', '--session-id', '<uuid>',
                       '--agents', agents, '--model', 'claude-opus-5-6', '--output-format',
                       'stream-json', '--verbose', '--settings',
-                      '{"switchModelsOnFlag": false}', '--permission-mode', 'dontAsk',
+                      '{"switchModelsOnFlag": false}', '--setting-sources', 'user',
+                      '--strict-mcp-config', '--permission-mode', 'dontAsk',
                       '--allowedTools', ', '.join(tools).replace(', ', ',')]
             marked = [w if w is not None else '<uuid>' for w in wanted]
 
@@ -14144,8 +14165,9 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
             expect('sonnet 12 the exact command', got,
                    ['-p', '--agent', 'senior-engineer', '--session-id', derived, '--agents',
                     agents, '--model', 'claude-sonnet-5-6', '--output-format', 'stream-json',
-                    '--verbose', '--settings', '{"switchModelsOnFlag": false}', '--permission-mode',
-                    'dontAsk', '--allowedTools', tools])
+                    '--verbose', '--settings', '{"switchModelsOnFlag": false}', '--setting-sources',
+                    'user', '--strict-mcp-config', '--permission-mode', 'dontAsk',
+                    '--allowedTools', tools])
             agent = owner.group(2) if owner else None
             expect('sonnet 12 the notes above the brief', read('stdin').split('\n')[1:4],
                    [owner_note(local_host(), agent, 'claude-code'),
@@ -14675,8 +14697,9 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
             expect('opus 1 the exact command', read('args').splitlines(),
                    ['-p', '--agent', 'senior-engineer', '--session-id', derived, '--agents',
                     agents, '--model', 'claude-opus-5-6', '--output-format', 'stream-json',
-                    '--verbose', '--settings', '{"switchModelsOnFlag": false}', '--permission-mode',
-                    'dontAsk', '--allowedTools', tools])
+                    '--verbose', '--settings', '{"switchModelsOnFlag": false}', '--setting-sources',
+                    'user', '--strict-mcp-config', '--permission-mode', 'dontAsk',
+                    '--allowedTools', tools])
             expect('opus 1 the notes above the brief', read('stdin').split('\n')[1:4],
                    [owner_note(local_host(), agent, 'claude-code'),
                     trailer_note('Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>'),
@@ -15345,6 +15368,25 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
             expect('issue opus 7 the Opus form is refused inside a seat', inside_seat,
                    '--detach is refused inside a lane session: the detached launcher dies with '
                    'this tool call; launch the child from the session that started this one')
+
+            # a link that leads out of the worktree, met by a senior that the proof lets through
+            with open(os.path.join(tmp, 'outside.md'), 'w') as f:
+                f.write('rules\n')
+            os.mkdir(os.path.join(tree, 'sub'))
+            os.symlink(os.path.join(tmp, 'outside.md'), os.path.join(tree, 'sub', 'AGENTS.md'))
+            put(990, pull())
+            forget('runs')
+            r, session = start('o/r#990')
+            ended(session)
+            name = json.dumps('sub/AGENTS.md')
+            message = (f'a link leads out of the worktree: {name}, to '
+                       f'{json.dumps(os.path.realpath(os.path.join(tmp, "outside.md")))}')
+            whole = run('wait', session or 'none', '--timeout', '60').stdout.split('\n')
+            line = run('wait', session or 'none', '--timeout', '60', '--line').stdout
+            expect('configuration a refused Claude Code run is a launcher error',
+                   (f'launcher error: {message}' in whole, 'exit=launcher error' in line,
+                    f'a link leads out of the worktree: {name}' in line, read('runs')),
+                   (True, True, True, ''))
     finally:
         for session in watched:
             state = read_state(session_path(session, '.json'))
@@ -15833,6 +15875,137 @@ def selftest_run_configuration(expect):
                    given and (given[0], given[1], given[2].endswith('.route.json')),
                    ('1', dict(pins, instructions=[rules]), True))
     finally:
+        os.environ.clear()
+        os.environ.update(saved)
+
+
+def selftest_claude_run_configuration(expect):
+    """What a launched Claude Code run is configured with, and how an opencode run that a link
+    refuses ends; `selftest_sonnet_senior` holds the same for a Claude senior. Stand-ins for both
+    harnesses and for `gh`. No model, no network.
+
+    Name: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#718."""
+    script = os.path.abspath(__file__)
+    saved = dict(os.environ)
+    watched = []
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = os.path.realpath(tmp)
+            home, brief, policy, args_path, copy, ran = (os.path.join(tmp, name) for name in (
+                'home', 'brief.md', 'policy.toml', 'args', 'copy', 'ran'))
+            tree, plain = os.path.join(home, 'tree'), os.path.join(home, 'plain')
+            bindir = os.path.join(tmp, 'bin')
+            for folder in (home, plain, bindir):
+                os.mkdir(folder)
+
+            def write(path, text, mode=None):
+                with open(path, 'w', encoding='utf-8') as f:
+                    f.write(text)
+                if mode is not None:
+                    os.chmod(path, mode)
+
+            claude = os.path.join(bindir, 'claude')
+            write(claude, '#!/bin/sh\n'
+                  f'printf "%s\\0" "$@" > {shlex.quote(args_path)}\n'
+                  f': > {shlex.quote(ran)}\n'
+                  'while [ $# -gt 0 ]; do\n'
+                  '  if [ "$1" = --append-system-prompt-file ]; then\n'
+                  f'    stat -c %a "$2" > {shlex.quote(copy)}; cat "$2" >> {shlex.quote(copy)}\n'
+                  '  fi\n'
+                  '  shift\n'
+                  'done\n'
+                  'cat > /dev/null\n'
+                  'echo \'{"type":"result","is_error":false,"result":"ok","num_turns":3,'
+                  '"total_cost_usd":1}\'\n', 0o755)
+            write(os.path.join(bindir, 'gh'), '#!/bin/sh\nexit 1\n', 0o755)
+            write(policy, '[host]\nslots = 1024\nper_owner = 1024\ndisk_floor_gb = 0\n'
+                  '\n[remediate]\nprune_command = ""\n')
+            write(brief, 'do the thing')
+            env = {name: value for name, value in saved.items()
+                   if not name.startswith(('FAKE_OPENCODE_', 'GIT_'))
+                   and name not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
+                                    'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG', 'OPENCODE_CONFIG')}
+            env.update(HOME=home, CLAUDE_BIN=claude, OPENCODE_BIN=STAND_IN,
+                       XDG_CACHE_HOME=os.path.join(tmp, 'cache'),
+                       XDG_STATE_HOME=os.path.join(tmp, 'state'),
+                       XDG_CONFIG_HOME=os.path.join(tmp, 'config'),
+                       AGENT_WORKFLOW_ORCHESTRATOR=policy,
+                       AGENT_WORKFLOW_LEDGER=os.path.join(tmp, 'agents.jsonl'),
+                       INSTALLATION_TOKEN_CONFIG=os.path.join(tmp, 'no-tokens.toml'),
+                       GIT_CEILING_DIRECTORIES=tmp,
+                       PATH=bindir + os.pathsep + saved.get('PATH', os.defpath),
+                       FAKE_OPENCODE_SAY='done', FAKE_OPENCODE_EXPORT='1',
+                       FAKE_OPENCODE_RUN=f': > {shlex.quote(ran)}',
+                       FAKE_OPENCODE_RUN_DONE=brief)
+            os.environ.clear()
+            os.environ.update(env)
+            for words in (['init', '-q', '-b', 'lane/x', tree],
+                          ['-C', tree, '-c', 'user.name=t', '-c', 'user.email=t@example.com',
+                           'commit', '-q', '--allow-empty', '-m', 'x']):
+                subprocess.run(['git', *words], env=env, check=True, capture_output=True)
+            rules = os.path.join(tree, 'AGENTS.md')
+            write(rules, 'rules\n')
+
+            def read(path):
+                try:
+                    with open(path, encoding='utf-8') as f:
+                        return f.read()
+                except FileNotFoundError:
+                    return ''
+
+            for role, model in ((REVIEW_ROLE, CLAUDE_OPUS), ('senior-engineer', CLAUDE_SONNET)):
+                for folder in (tree, plain):
+                    for path in (args_path, copy):
+                        with contextlib.suppress(FileNotFoundError):
+                            os.remove(path)
+                    text, exit_code, _code = run_claude(claude, folder, mint_session(), model,
+                                                        role, 'do the thing', 60)
+                    words = read(args_path).split('\0')[:-1]
+                    at = words.index('--setting-sources') if '--setting-sources' in words else 0
+                    log = next((line[4:] for line in text.split('\n')
+                                if line.startswith('log ')), '')
+                    given = log.removesuffix('.jsonl') + '.instructions.md'
+                    after = (words[words.index('--append-system-prompt-file') + 1:][:1]
+                             if '--append-system-prompt-file' in words else None)
+                    where = 'with a file' if folder == tree else 'with none'
+                    expect(f'configuration the arguments of a Claude {role} {where}',
+                           (exit_code, words[at:at + 3], after, any('\n' in one for one in words),
+                            read(copy)),
+                           (0, ['--setting-sources', 'user', '--strict-mcp-config'],
+                            [given] if folder == tree else None, False,
+                            f'600\nInstructions from: {rules}\nrules\n'
+                            if folder == tree else ''))
+
+            write(os.path.join(tmp, 'outside.md'), 'rules\n')
+            os.mkdir(os.path.join(tree, 'sub'))
+            os.symlink(os.path.join(tmp, 'outside.md'), os.path.join(tree, 'sub', 'AGENTS.md'))
+            name = json.dumps('sub/AGENTS.md')
+            message = (f'a link leads out of the worktree: {name}, to '
+                       f'{json.dumps(os.path.join(tmp, "outside.md"))}')
+
+            def run(*args):
+                return subprocess.run([script, *args], env=env, stdin=subprocess.DEVNULL,
+                                      capture_output=True, text=True, timeout=120)
+
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(ran)
+            r = run('start', tree, brief, '--parent', 'none', '--detach', '--pull-request',
+                    'o/r#1')
+            session = session_of_text(r.stdout) or 'none'
+            watched.append(session)
+            whole = run('wait', session, '--timeout', '60').stdout.split('\n')
+            line = run('wait', session, '--timeout', '60', '--line').stdout
+            expect('configuration a refused opencode run is a launcher error',
+                   (f'launcher error: {message}' in whole, 'exit=launcher error' in line,
+                    f'a link leads out of the worktree: {name}' in line, os.path.exists(ran)),
+                   (True, True, True, False))
+    finally:
+        for session in watched:
+            state = read_state(session_path(session, '.json'))
+            pid = state.get('launcher_pid') if state else None
+            if isinstance(pid, int) and launcher_running(session):
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.kill(pid, signal.SIGTERM)
         os.environ.clear()
         os.environ.update(saved)
 
@@ -16720,6 +16893,7 @@ def selftest_cases():
     selftest_claude(expect)
     selftest_sonnet_senior(expect)
     selftest_run_configuration(expect)
+    selftest_claude_run_configuration(expect)
     selftest_reap(expect)
     selftest_recovered(expect)
     selftest_signals(expect)
