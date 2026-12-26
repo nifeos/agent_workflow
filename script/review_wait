@@ -28,6 +28,10 @@ Name: provisional, `kind`, `ALWAYS_SHORT`, `FINAL_HEADER`, `SHOULD_FIX`, `AS_IS`
 `BLOCKING`, `NOT_SECURITY`, `final_reviews`, `verdict`, `security_shown` and `review_kind`, minted
 2026-12-25 (UTC) by lane/692-second-review (#692).
 
+Name: provisional, `review_model`, `PLAN_BRIEF`, `earlier_review`, `REVIEW_SECONDS`, `ENDED_LINE`
+and `ENDED_NOTE` here, and `refuse_sonnet_review` and `SONNET_REVIEW_NOTE` in
+`script/opencode_junior`, minted 2026-12-26 (UTC) by lane/699-sonnet-first-plan-review (#699).
+
 # THE CONTRACT
 
 1. It takes the time `T` before it starts the launcher, runs the launcher with the arguments after
@@ -42,26 +46,41 @@ Name: provisional, `kind`, `ALWAYS_SHORT`, `FINAL_HEADER`, `SHOULD_FIX`, `AS_IS`
    account edited it last, unless that account is a member (`altered` in
    `agents/repo-owner/scripts/trust.py`, which asks GitHub by GraphQL). It posts nothing and
    changes nothing.
-3. A run whose result line ends ` · declined by <model>; fallback <model>`, both ids `claude-code/`
-   ones, and that left no review, exited other than 0, and has at least `LEAST_SECONDS` of its
-   timeout left, runs once more on the fallback. The second run gets a copy of the brief ending,
-   after a blank line, with `DECLINED_NOTE`: the models that declined and that run, and the line
-   `DECLINED_LINE` the review must hold under its heading, which says which model reviewed and is
-   not the attribution the reviewer's definition forbids. The copy is removed when the run returns
-   or raises. A review that landed without that line is still `review-landed`, and this script
-   says on stderr `review_wait: the review does not say: <the line>`, so whoever started the wait
-   puts it on the pull request. The brief of item 5 then has that message as a second line. The
-   line counts only from an author whose review counts, and in that author's own text.
+3. A run that left no review may run once more:
+   - a run whose result line ends ` · declined by <model>; fallback <model>`, both ids
+     `claude-code/` ones, and that exited other than 0, on that fallback, when the line names the
+     model that has just run and the launcher's `CLAUDE_FALLBACKS` gives it that fallback;
+   - a run on `CLAUDE_SONNET`, on `CLAUDE_OPUS`, whether it declined, failed, timed out or ended
+     well.
+
+   So each model runs at most once, and an Opus 5.6 run that declines, first or after Sonnet, runs
+   once more on Opus 5.5. Each next run is built from the first run's arguments: its `--model` is
+   the fallback of the model that has just run, its brief is the original brief with a note about
+   the run that has just ended only, and its timeout is the first timeout less the time since the
+   first run began. The note follows a blank line. It is `DECLINED_NOTE` for a decline and
+   `ENDED_NOTE` for any other end: the model that ran, the one that runs now, and the line,
+   `DECLINED_LINE` or `ENDED_LINE`, that the review must hold under its heading, which says which
+   model reviewed and is not the attribution the reviewer's definition forbids. The copy of the
+   brief is removed when the run returns or raises. A review that landed without the line of the
+   last run is still `review-landed`, and this script says on stderr `review_wait: the review does
+   not say: <the line>`, so whoever started the wait puts it on the pull request. The brief of item
+   5 then has that message as a second line. The line counts only from an author whose review
+   counts, and in that author's own text.
+
+   A run after Opus starts with at least `LEAST_SECONDS` of the timeout left. The run after Sonnet
+   needs `REVIEW_SECONDS`: with less it does not start here, and the review goes on the queue. A
+   start that has no entry there, because its form cannot be queued, is `review-missing`.
 4. It prints one line and exits:
 
 | exit | line | meaning |
 |---|---|---|
 | 0 | `event <pr> review-landed <url>` | the reviewer ended and a review is on the pull request: the lane's `new-lane` route applies now, with no sweep between |
 | 2 | `event <pr> review-missing <launcher result line>` | the reviewer ran and ended and left no review that counts: it posted none, or another account edited it last; routed as a failure, never as an answered wait |
-| 3 | `event <pr> review-refused <launcher message>` | the launcher did not start a reviewer (Claude Code did not start it, a refused form, a refusal that is not queued), or the first run declined and the launcher refused the second (stderr names the decline): the wait stays standing |
+| 3 | `event <pr> review-refused <launcher message>` | the launcher did not start a reviewer (Claude Code did not start it, a refused form, a refusal that is not queued), or a run left no review and the launcher refused the next (stderr names that run's model): the wait stays standing |
 | 3 | `event <pr> review-refused parked: sweep (review missing)` | from `add` only: a reviewer of this pull request ended without a review under `PARKED_HOURS` hours ago, so nothing is queued |
 | 4 | `event <pr> review-queued <position> (<reason>)` or `event <pr> review-queued running` | no slot was free, so the review waits on this host and `next` starts it, or a process runs it already: the wait stays standing |
 | 4 | `event <pr> review-queued <position> (added)` | from `add`: the review waits on this host and `next` starts it |
+| 4 | `event <pr> review-queued <position> (<model> ended without a review)` | a Sonnet run left no review and under `REVIEW_SECONDS` of the timeout is left: the review waits on Opus and `next` starts it; no failure, and no shepherd |
 | 1 | a message on stderr | bad usage, GitHub did not answer, or the state could not be read, or the trusted reviewers or the edit record could not be read; from `add`, also a review that cannot be queued or a caller that may not add it |
 
 5. With `--wake <checkout> --parent <uuid>`, exit 0 and exit 2 also start one shepherd run for that
@@ -80,6 +99,23 @@ than `T` never counts: an answered wait from an earlier round does not answer th
 must also be one that counts (a member of a trusted organization, or a bot in `[trust]
 review_bots`); any other author's is ignored, and so is one whose text is not its author's own.
 
+# THE MODEL
+
+`review_model(brief, run=None)` gives `(model, why)`, the model that a review of `brief` may start
+on. It is the launcher's `CLAUDE_SONNET`, with `why` None, only when all of these hold, and
+otherwise `CLAUDE_OPUS`, with the first that fails as `why`:
+
+1. The brief is exactly `plan https://github.com/<owner>/<repo>/pull/<N>`, with or without one
+   newline at its end.
+2. The pull request's comments and reviews hold no plan or final review by an author whose review
+   counts, whoever edited it since.
+3. `security_shown` gives None for the pull request.
+
+Any exception in 2 or 3 is Opus. `run` stands in for `trust.gh`, as in `kind`. The files of a pull
+request are usually not there yet at its first plan review, so 3 rests on the label, the issues and
+the body's `Security:` line. The launcher asks it before it starts a reviewer on Sonnet. No command
+here does: `run` and `carry` take the model they are given, and `add` takes `CLAUDE_OPUS`.
+
 # THE QUEUE
 
 A review that the launcher refuses as `not admitted` is kept in the `reviews` list of the
@@ -94,6 +130,10 @@ The start is rebuilt from them, always as `start <worktree> <brief copy> --agent
 pull-request-reviewer --parent <parent> --model <model> --line --timeout <timeout>`. A run whose
 arguments are not of that form is not kept: it exits 3 when refused. An entry a process of the same
 user wrote is checked field by field before use.
+
+Once a Sonnet run has ended without a review, the entry's model is `CLAUDE_OPUS` and the entry
+stays, whatever stops the next run: no slot, a pause, another refusal, an exception or too little
+time. `run` and `carry` keep its place and its failures.
 
 `add` puts one review on the queue and starts nothing, so it works while the fleet is paused.
 `next` starts it, as it does one that found no slot. It takes no launcher arguments: the brief is
@@ -147,6 +187,8 @@ and may make a short review full (`agents/pull-request-reviewer.md`, "Method", s
 
 # BUGS
 
+- A lane that says `Security: no` wrongly gets a Sonnet first plan review. Every later review of
+  it is on Opus.
 - `next` runs at a pass or at the orchestrator's check, not when a slot frees.
 - The reviews that one caller adds share its `per_owner` cap, so a sweep's reviews run at most
   that many at once.
@@ -179,6 +221,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LAUNCHER = os.path.join(ROOT, 'script', 'opencode_junior')
@@ -189,6 +232,11 @@ RESULT = re.compile(r'^pull-request-reviewer ses_[0-9A-Za-z]{26} ')
 DECLINED = re.compile(r' · declined by (claude-code/[^;]+); fallback (claude-code/[^;]+)$')
 # The least time a second run is worth starting with, in seconds.
 LEAST_SECONDS = 60
+# The least time, in seconds, left of the timeout for the run after a Sonnet run to start here.
+REVIEW_SECONDS = 900
+# The one brief that may start a review on Claude Sonnet.
+PLAN_BRIEF = re.compile(r'plan https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)'
+                        r'/pull/([1-9][0-9]*)\n?')
 # The launcher's refusal for want of a slot, the one refusal that is queued.
 NOT_ADMITTED = re.compile(r'^opencode_junior: not admitted \((.*)\); ')
 PAUSED_TEXT = 'the fleet is paused since'
@@ -217,11 +265,17 @@ USAGE = (
     '       script/review_wait next\n'
     '       script/review_wait kind <owner>/<repo>#<N>')
 DECLINED_LINE = '{model} declined this review; it ran on {fallback}.'
+ENDED_LINE = '{model} ended without a review; this one ran on {fallback}.'
+_LINE_PURPOSE = ('The line records which model reviewed, and is not the attribution the '
+                 'reviewer\'s definition forbids.')
 DECLINED_NOTE = (
     'Launcher note (script/review_wait): {model} declined this review, so it runs once more on '
-    '{fallback}. The review must hold this line under its heading: `' + DECLINED_LINE + '` The '
-    'line records which model reviewed, and is not the attribution the reviewer\'s definition '
-    'forbids.')
+    '{fallback}. The review must hold this line under its heading: `' + DECLINED_LINE + '` '
+    + _LINE_PURPOSE)
+ENDED_NOTE = (
+    'Launcher note (script/review_wait): {model} ended without a review, so this review runs on '
+    '{fallback}. The review must hold this line under its heading: `' + ENDED_LINE + '` '
+    + _LINE_PURPOSE)
 
 
 class Failure(Exception):
@@ -409,6 +463,39 @@ def security_shown(pr, run):
     return None
 
 
+def earlier_review(data):
+    """The URL (`-` when empty) of a plan or final review in `data`, what `fetch_pull_request`
+    gives, by an author whose review counts (`author_counts`); None when there is none. Who edited
+    it since does not matter: the pull request was reviewed."""
+    opens = load_stale_lanes().opens_review
+    for field in ('comments', 'reviews'):
+        for item in data.get(field) or []:
+            if opens(item.get('body') or '') and author_counts(item.get('user')):
+                return item.get('html_url') or '-'
+    return None
+
+
+def review_model(brief, run=None):
+    """`(model, why)` as "THE MODEL" says. `run` stands in for `trust.gh`."""
+    launcher = load_launcher()
+    opus = launcher.CLAUDE_OPUS
+    found = PLAN_BRIEF.fullmatch(brief)
+    if found is None:
+        return opus, 'the brief is not one plan line'
+    pr = '{}/{}#{}'.format(*found.groups())
+    try:
+        url = earlier_review(fetch_pull_request(pr))
+        if url is not None:
+            return opus, f'{url} reviewed it already'
+        why = security_shown(pr, run or load_stale_lanes().trusted_authors()[0].trust.gh)
+    except Exception as error:
+        return opus, ('the review history or the security test cannot be read: '
+                      + one_line(str(error)))
+    if why is not None:
+        return opus, why
+    return launcher.CLAUDE_SONNET, None
+
+
 def review_kind(repository, reviews, security, status):
     """The line of "THE KIND OF A FINAL REVIEW" for `repository`, from what `final_reviews` and
     `security_shown` give and the status of GitHub's comparison, or None."""
@@ -477,55 +564,62 @@ def says_declined(data, since, line):
     return False
 
 
-def fallback_args(launcher_args, line, elapsed):
-    """The launcher arguments of the second run, on the declined model's fallback, or None.
-
-    `line` is the first run's result line, and `elapsed` the seconds since the first run began.
-    None when the line is no decline, when the arguments name no `--model` or `--timeout`, when an
-    option is where the worktree or the brief must be, when the declined model is not the one the
-    arguments name, or the fallback is not the one the launcher's `CLAUDE_FALLBACKS` gives that
-    model (a reviewer's last message can hold any text), when the brief cannot be read, or when
-    less than `LEAST_SECONDS` of the timeout is left. The second run gets a copy of the brief
-    ending with `DECLINED_NOTE`; its caller removes the copy."""
-    found = DECLINED.search(line)
-    if found is None:
+def option_value(args, name):
+    """The word after `name` in `args`, or None."""
+    if name not in args or args.index(name) + 1 >= len(args):
         return None
-    model, fallback = found.groups()
+    return args[args.index(name) + 1]
+
+
+def seconds_left(args, elapsed):
+    """The seconds of the `--timeout` of `args` left after `elapsed`, or None when unreadable."""
+    try:
+        return int(option_value(args, '--timeout')) - int(elapsed)
+    except (TypeError, ValueError):
+        return None
+
+
+def fallback_args(launcher_args, model, code, line, elapsed):
+    """`(args, line)` of the run after one on `model`, or None.
+
+    `launcher_args` are the first run's, `code` and `line` the exit and result line of the run on
+    `model`, and `elapsed` the seconds since the first run began. `args` are the next run's
+    launcher arguments and `line` what its review must hold. None when the run is no decline and
+    `model` is not the launcher's `CLAUDE_SONNET`, when the arguments name no `--model` or
+    `--timeout`, when an option is where the worktree or the brief must be, when the launcher's
+    `CLAUDE_FALLBACKS` gives `model` no fallback, when the brief cannot be read, or when less than
+    `LEAST_SECONDS` of the timeout is left. A decline is an exit other than 0 and a line that names
+    `model` and its fallback (a reviewer's last message can hold any text). The next run gets a
+    copy of the brief ending with `DECLINED_NOTE` or `ENDED_NOTE`; its caller removes the copy."""
     if len(launcher_args) < 3 or launcher_args[1].startswith('--') \
             or launcher_args[2].startswith('--'):
         return None
-    try:
-        model_at = launcher_args.index('--model')
-        timeout_at = launcher_args.index('--timeout')
-    except ValueError:
+    launcher = load_launcher()
+    fallback = launcher.CLAUDE_FALLBACKS.get(model)
+    found = DECLINED.search(line)
+    declined = found is not None and code != 0 and found.groups() == (model, fallback)
+    if fallback is None or not (declined or model == launcher.CLAUDE_SONNET):
         return None
-    if model_at + 1 >= len(launcher_args) or timeout_at + 1 >= len(launcher_args):
-        return None
-    if launcher_args[model_at + 1] != model:
-        return None
-    if load_script('opencode_junior').CLAUDE_FALLBACKS.get(model) != fallback:
-        return None
-    try:
-        left = int(launcher_args[timeout_at + 1]) - int(elapsed)
-    except ValueError:
-        return None
-    if left < LEAST_SECONDS:
+    left = seconds_left(launcher_args, elapsed)
+    if option_value(launcher_args, '--model') is None or left is None or left < LEAST_SECONDS:
         return None
     try:
         with open(launcher_args[2], encoding='utf-8') as f:
             text = f.read()
     except OSError:
         return None
-    note = DECLINED_NOTE.format(model=model, fallback=fallback)
+    note, said = (DECLINED_NOTE, DECLINED_LINE) if declined else (ENDED_NOTE, ENDED_LINE)
+    note = note.format(model=model, fallback=fallback)
     with tempfile.NamedTemporaryFile('w', suffix='.md', delete=False) as copy:
         copy.write(text + ('' if text.endswith('\n') else '\n') + '\n' + note + '\n')
-    print(f'review_wait: {model} declined {launcher_args[1]}; once more on {fallback}',
+    what = 'declined' if declined else 'ended without a review of'
+    print(f'review_wait: {model} {what} {launcher_args[1]}; once more on {fallback}',
           file=sys.stderr)
     second = list(launcher_args)
-    second[model_at + 1] = fallback
-    second[timeout_at + 1] = str(left)
+    second[launcher_args.index('--model') + 1] = fallback
+    second[launcher_args.index('--timeout') + 1] = str(left)
     second[2] = copy.name
-    return second
+    return second, said.format(model=model, fallback=fallback)
 
 
 def check_entry(entry):
@@ -602,20 +696,25 @@ def review_entry(pr, worktree, parent, model, timeout, brief):
     return entry
 
 
-def run_reviewer(pr, launcher_args):
-    """Run the reviewer, once more on the fallback when it declined.
+def run_reviewer(pr, launcher_args, entry=None):
+    """Run the reviewer, and once more as item 3 of the contract says.
 
-    Gives `(code, line, lines, brief)`: for a refused start, exit 3, its line, the launcher's output
-    lines and None; else the exit, the line and the shepherd's brief. That brief is one line, and
-    has a second, `review_wait: the review does not say: <line>`, when the review ran on the
-    fallback and does not say so.
+    Gives `(code, line, lines, brief, later)`: for a refused start, exit 3, its line, the
+    launcher's output lines and None; else the exit, the line and the shepherd's brief. That brief
+    is one line, and has a second, `review_wait: the review does not say: <line>`, when the review
+    ran on a fallback and does not say so. `later` is the Sonnet model when its run left no review,
+    too little time is left for the next and there is an entry to queue, and None otherwise; the
+    rest is then what `review-missing` gives. `entry` is this run's queue entry or None; its model
+    becomes `CLAUDE_OPUS` once a Sonnet run has ended without a review.
     """
+    launcher = load_launcher()
     since = utc_now()
     began = time.monotonic()
-    first, second, declined_line = True, None, None
+    second, said_line, later = None, None, None
     while True:
+        args = launcher_args if second is None else second
         try:
-            code, output = run_launcher(launcher_args if second is None else second)
+            code, output = run_launcher(args)
         finally:
             if second is not None:
                 with contextlib.suppress(OSError):
@@ -623,57 +722,67 @@ def run_reviewer(pr, launcher_args):
         lines = [line for line in output.splitlines() if line.strip()]
         if not lines or not RESULT.match(lines[0]):
             message = one_line(lines[0] if lines else 'no output')
-            return 3, f'event {pr} review-refused {message}', lines, None
+            return 3, f'event {pr} review-refused {message}', lines, None, None
         data = fetch_pull_request(pr)
         url = newest_review(data, since)
-        if url is None and first and code != 0:
-            again = fallback_args(launcher_args, lines[0], time.monotonic() - began)
-            if again is not None:
-                found = DECLINED.search(lines[0])
-                declined_line = DECLINED_LINE.format(model=found.group(1),
-                                                    fallback=found.group(2))
-                first, second = False, again
-                continue
-        break
+        if url is not None:
+            break
+        model = option_value(args, '--model')
+        elapsed = time.monotonic() - began
+        if model == launcher.CLAUDE_SONNET:
+            if entry is not None:
+                entry['model'] = launcher.CLAUDE_OPUS
+            left = seconds_left(launcher_args, elapsed)
+            if left is not None and left < REVIEW_SECONDS:
+                later = model if entry is not None else None
+                break
+        again = fallback_args(launcher_args, model, code, lines[0], elapsed)
+        if again is None:
+            break
+        second, said_line = again
     if url is None:
         return 2, f'event {pr} review-missing {one_line(lines[0])}', lines, \
-            f'review-ended {pr} missing'
+            f'review-ended {pr} missing', later
     brief = f'review-ended {pr} landed {url}'
-    if second is not None and not says_declined(data, since, declined_line):
-        said = f'review_wait: the review does not say: {declined_line}'
+    if said_line is not None and not says_declined(data, since, said_line):
+        said = f'review_wait: the review does not say: {said_line}'
         print(said, file=sys.stderr)
         brief += '\n' + said
-    return 0, f'event {pr} review-landed {url}', lines, brief
+    return 0, f'event {pr} review-landed {url}', lines, brief, None
 
 
-def settle_refusal(pr, line, lines, entry, held):
+def settle_refusal(pr, line, lines, entry, held, moved):
     """`(code, line)` for a refused start, after the queue has been told. `held` is what
-    `hold_review` said, `carried` for `carry`, or None when this run has no entry."""
+    `hold_review` said, `carried` for `carry`, or None when this run has no entry. `moved` is true
+    when a Sonnet run ended without a review before the refusal: `entry` then stays, on its new
+    model."""
     if held is None:
         return 3, line
     orchestrator = load_orchestrator()
     pid = os.getpid()
+    kept = entry if moved else None
     found = next(filter(None, map(NOT_ADMITTED.match, lines)), None)
     if found is not None:
-        position = orchestrator.return_review(pr, pid, entry=entry)
+        position = orchestrator.return_review(pr, pid,
+                                              entry=kept if held == 'carried' else entry)
         if position is None:
             return 3, line
         return 4, f'event {pr} review-queued {position} ({found.group(1)})'
-    if held == 'new':
+    if held == 'new' and not moved:
         orchestrator.drop_review(pr, pid)
-    elif held == 'waiting':
-        orchestrator.return_review(pr, pid)
+    elif held != 'carried':
+        orchestrator.return_review(pr, pid, entry=kept)
     else:
         failed = not any(PAUSED_TEXT in text for text in lines)
-        if orchestrator.return_review(pr, pid, failed=failed) is None and failed:
+        if orchestrator.return_review(pr, pid, failed=failed, entry=kept) is None and failed:
             line += f'\nevent {pr} review-dropped {orchestrator.REVIEW_TRIES} failures'
     return 3, line
 
 
-def review(pr, launcher_args, wake=None, carried=False):
+def review(pr, launcher_args, wake=None, carried=None):
     """Run the reviewer, then `(exit code, line)` as the contract says; `wake` is
-    `(checkout, parent)` or None. `carried` is true for `carry`, whose process holds the entry and
-    handles what this raises."""
+    `(checkout, parent)` or None. `carried` is the entry of `carry`, whose process holds it and
+    handles what this raises, or None."""
     if not PULL_REQUEST.fullmatch(pr):
         raise Failure(f'review_wait: bad pull request {pr!r}')
     if launcher_args[:1] != ['start'] or '--agent' not in launcher_args \
@@ -682,8 +791,8 @@ def review(pr, launcher_args, wake=None, carried=False):
                       'pull-request-reviewer ...`')
     orchestrator = load_orchestrator()
     pid = os.getpid()
-    entry, held = None, 'carried'
-    if not carried:
+    entry, held = carried, 'carried'
+    if carried is None:
         entry = review_request(pr, launcher_args)
         if entry is None:
             held = None
@@ -695,19 +804,28 @@ def review(pr, launcher_args, wake=None, carried=False):
             busy = held == 'running'
         if busy:
             return 4, f'event {pr} review-queued running'
+    first_model = None if entry is None else entry['model']
+
+    def moved():
+        return entry is not None and entry['model'] != first_model
+
     settled = False
     try:
-        code, line, lines, brief = run_reviewer(pr, launcher_args)
+        code, line, lines, brief, later = run_reviewer(pr, launcher_args, entry)
         if brief is None:
-            code, line = settle_refusal(pr, line, lines, entry, held)
+            code, line = settle_refusal(pr, line, lines, entry, held, moved())
+        elif later is not None and (position := orchestrator.return_review(
+                pr, pid, entry=entry)) is not None:
+            code, brief = 4, None
+            line = f'event {pr} review-queued {position} ({later} ended without a review)'
         else:
             orchestrator.drop_review(pr, pid)
         settled = True
     finally:
-        if not settled and held == 'new':
+        if not settled and held == 'new' and not moved():
             orchestrator.drop_review(pr, pid)
-        elif not settled and held == 'waiting':
-            orchestrator.return_review(pr, pid)
+        elif not settled and held in ('new', 'waiting'):
+            orchestrator.return_review(pr, pid, entry=entry if moved() else None)
     if brief is not None and wake is not None:
         line += wake_shepherd(wake, pr, brief)
     return code, line
@@ -847,7 +965,7 @@ def carry(pr):
         drop(wrong)
         return 0
     wake = (ROOT, entry['parent'])
-    brief = None
+    brief, model = None, entry['model']
     try:
         state = fetch_state(pr)
         if state != 'OPEN':
@@ -866,11 +984,12 @@ def carry(pr):
         start = ['start', entry['worktree'], brief, '--agent', 'pull-request-reviewer',
                  '--parent', entry['parent'], '--model', entry['model'], '--line', '--timeout',
                  str(entry['timeout'])]
-        code, line = review(pr, start, wake, carried=True)
+        code, line = review(pr, start, wake, carried=entry)
         log_line(line)
         return code
     except BaseException as err:
-        gone = orchestrator.return_review(pr, pid, failed=True) is None
+        kept = entry if entry['model'] != model else None
+        gone = orchestrator.return_review(pr, pid, failed=True, entry=kept) is None
         if not isinstance(err, Exception):
             raise
         log_line(str(err) if isinstance(err, Failure) else f'review_wait: {err!r}', sys.stderr)
@@ -948,7 +1067,7 @@ def selftest_queue(check, home):
     own_text = lambda item: True  # noqa: E731
     launcher, orchestrator = load_launcher(), load_orchestrator()
     ids = launcher.load_agent_id()
-    model = sorted(launcher.CLAUDE_CODE_MODELS)[-1]
+    model = launcher.CLAUDE_OPUS
     session = 'ses_' + '0' * 26
     pr, pr2, pr3 = 'o/r#1', 'o/r#2', 'o/r#3'
     old, between = '2020-01-01T00:00:00Z', '2022-01-01T00:00:00Z'
@@ -1702,10 +1821,238 @@ def selftest_queue(check, home):
             code, out, err = call('add', *argv)
             wanted = 'usage:' if usage else 'this review cannot be queued'
             check(f'31: {label}', (code, out, wanted in err, entries()), (1, [], True, []))
+        selftest_sonnet(check, locals())
     finally:
         sleeper.kill()
         sleeper.wait()
         run_launcher, fetch_pull_request, fetch_state, spawn, own_text = real
+
+
+def selftest_sonnet(check, queue):
+    """The run after a Sonnet run that left no review, with the fakes and helpers of
+    `selftest_queue`, whose locals are `queue`."""
+    global time
+    (launcher, orchestrator, pr, session, reviewed, review_body, future, old, member, full, done,
+     ran, shepherds, replies, states_of_review, fresh, save, entry, entries, arguments, run, call,
+     queue_one, events) = (queue[name] for name in (
+         'launcher', 'orchestrator', 'pr', 'session', 'reviewed', 'review_body', 'future', 'old',
+         'member', 'full', 'done', 'ran', 'shepherds', 'replies', 'states_of_review', 'fresh',
+         'save', 'entry', 'entries', 'arguments', 'run', 'call', 'queue_one', 'events'))
+    sonnet, opus = launcher.CLAUDE_SONNET, launcher.CLAUDE_OPUS
+    opus_55 = launcher.CLAUDE_OPUS_FALLBACK
+    failed = (1, f'pull-request-reviewer {session} failed {pr} exit=1 · error\n')
+
+    def declined(model, fallback):
+        return (1, f'pull-request-reviewer {session} failed {pr} exit=1 · declined by {model}; '
+                   f'fallback {fallback}\n')
+
+    def models():
+        return [args[args.index('--model') + 1] for args, _text in ran]
+
+    def saying(line):
+        return {'comments': [{'created_at': future, 'body': f'{review_body}\n\n{line}',
+                              'html_url': 'https://r/1', 'user': member}]}
+
+    def notes(text):
+        return text.count('Launcher note (script/review_wait)')
+
+    for label, first, template, line_form in (
+            ('declines', declined(sonnet, opus), DECLINED_NOTE, DECLINED_LINE),
+            ('ends with no review', done, ENDED_NOTE, ENDED_LINE),
+            ('fails', failed, ENDED_NOTE, ENDED_LINE)):
+        said = line_form.format(model=sonnet, fallback=opus)
+        for posts, unsaid in ((saying(said), False), (reviewed, True)):
+            fresh()
+            replies.extend([first, done])
+            states_of_review.extend([{}, posts])
+            code, out, err = run(arguments(model=sonnet))
+            check(f'Sonnet {label}: once more on Opus', (code, out, models(), entries()),
+                  (0, [f'event {pr} review-landed https://r/1'], [sonnet, opus], []))
+            check(f'Sonnet {label}: the brief holds the note',
+                  (ran[1][1], notes(ran[0][1]), os.path.exists(ran[1][0][2])),
+                  ('review it\n\n' + template.format(model=sonnet, fallback=opus) + '\n', 0,
+                   False))
+            check(f'Sonnet {label}: the review lacks the line: {unsaid}',
+                  f'review_wait: the review does not say: {said}' in err, unsaid)
+
+    # a third run, whose timeout counts both runs before it
+    real_time, clock = time, [0]
+    time = types.SimpleNamespace(monotonic=lambda: clock[0])
+    real_launcher = run_launcher
+    took = [1000, 500, 0]
+
+    def timed_launcher(args):
+        got = real_launcher(args)
+        clock[0] += took.pop(0)
+        return got
+
+    globals()['run_launcher'] = timed_launcher
+    try:
+        fresh()
+        replies.extend([done, declined(opus, opus_55), done])
+        line = DECLINED_LINE.format(model=opus, fallback=opus_55)
+        states_of_review.extend([{}, {}, saying(line)])
+        code, _out, err = run(arguments(model=sonnet))
+    finally:
+        time = real_time
+        globals()['run_launcher'] = real_launcher
+    check('a third run: models', (code, models()), (0, [sonnet, opus, opus_55]))
+    check('a third run: timeouts', [args[args.index('--timeout') + 1] for args, _text in ran],
+          ['3000', '2000', '1500'])
+    check('a third run: one note, of the last run', ran[-1][1],
+          'review it\n\n' + DECLINED_NOTE.format(model=opus, fallback=opus_55) + '\n')
+    check('a third run: the line of the last run is enough', 'does not say' in err, False)
+
+    fresh()
+    replies.extend([done, done])
+    states_of_review.extend([{}, {}])
+    code, out, _err = run(arguments(model=sonnet))
+    check('Sonnet and Opus end with no review',
+          (code, out[0].split(' pull-request-reviewer')[0], models(), entries()),
+          (2, f'event {pr} review-missing', [sonnet, opus], []))
+
+    def waiting():
+        return [(e['model'], e['pid'], e['accepted'], e['failures'], e['queued'] == old)
+                for e in entries()]
+
+    queued_line = [f'event {pr} review-queued 1 ({sonnet} ended without a review)']
+    for label, prior in (('new', False), ('waiting', True)):
+        fresh()
+        if prior:
+            save(reviews=[entry(model=sonnet, failures=1)])
+        replies.append(done)
+        states_of_review.append({})
+        code, out, _err = run(arguments(model=sonnet, timeout='899'))
+        check(f'too little time, run, {label}', (code, out, models(), shepherds, waiting()),
+              (4, queued_line, [sonnet], [],
+               [(opus, None, True, 1 if prior else 0, prior)]))
+    queue_one(model=sonnet, timeout=899, failures=1)
+    replies.append(done)
+    states_of_review.extend([{}, {}])
+    code, out, _err = call('carry', pr)
+    check('too little time, carry', (code, events(out), models(), shepherds, waiting()),
+          (4, queued_line, [sonnet], [], [(opus, None, True, 1, True)]))
+    fresh()
+    replies.append(done)
+    states_of_review.append({})
+    args = [word for word in arguments(model=sonnet, timeout='899') if word != '--line']
+    code, out, _err = run(args)
+    check('too little time, no entry',
+          (code, out[0].split(' pull-request-reviewer')[0], models(), entries()),
+          (2, f'event {pr} review-missing', [sonnet], []))
+    fresh()
+    replies.extend([done, done])
+    states_of_review.extend([{}, reviewed])
+    code, _out, _err = run(arguments(model=sonnet, timeout='900'))
+    check('900 seconds are enough', (code, models()), (0, [sonnet, opus]))
+
+    paused = (1, f'opencode_junior: the fleet is paused since {old}; a person runs it\n')
+    other = (1, 'opencode_junior: Claude Code did not start the reviewer: no\n')
+    for why, refusal, code_of_run, counted in (('no slot', full, 4, 0), ('a pause', paused, 3, 0),
+                                               ('another refusal', other, 3, 1)):
+        for label, prior in (('new', False), ('waiting', True)):
+            fresh()
+            if prior:
+                save(reviews=[entry(model=sonnet, failures=1)])
+            replies.extend([done, refusal])
+            states_of_review.append({})
+            code, _out, _err = run(arguments(model=sonnet))
+            check(f'the Opus run is refused, {why}, run, {label}', (code, models(), waiting()),
+                  (code_of_run, [sonnet, opus], [(opus, None, True, 1 if prior else 0, prior)]))
+        queue_one(model=sonnet, failures=1)
+        replies.extend([done, refusal])
+        states_of_review.extend([{}, {}])
+        code, _out, _err = call('carry', pr)
+        check(f'the Opus run is refused, {why}, carry', (code, models(), waiting()),
+              (code_of_run, [sonnet, opus], [(opus, None, True, 1 + counted, True)]))
+
+    unread = Failure('review_wait: gh could not read')
+    for label, prior in (('new', False), ('waiting', True)):
+        fresh()
+        if prior:
+            save(reviews=[entry(model=sonnet, failures=1)])
+        replies.extend([done, done])
+        states_of_review.extend([{}, unread])
+        code, _out, _err = run(arguments(model=sonnet))
+        check(f'the read after the Opus run raises, run, {label}', (code, waiting()),
+              (1, [(opus, None, True, 1 if prior else 0, prior)]))
+    queue_one(model=sonnet, failures=1)
+    replies.extend([done, done])
+    states_of_review.extend([{}, {}, unread])
+    code, _out, _err = call('carry', pr)
+    check('the read after the Opus run raises, carry', (code, waiting()),
+          (1, [(opus, None, True, 2, True)]))
+
+
+def selftest_model(check, posted, member, stranger):
+    """The cases of `review_model`, with the reads faked as for `kind`."""
+    launcher = load_launcher()
+    sonnet, opus = launcher.CLAUDE_SONNET, launcher.CLAUDE_OPUS
+    state = {}
+
+    def run(*args):
+        if isinstance(state['node'], Exception):
+            raise state['node']
+        return json.dumps({'data': {'repository': {'pullRequest': state['node']}}})
+
+    def node(body='Security: no', labels=()):
+        many = {'totalCount': 0, 'nodes': []}
+        return {'state': 'OPEN', 'isDraft': True, 'isCrossRepository': False, 'body': body,
+                'lastEditedAt': None, 'createdAt': '',
+                'author': {'__typename': 'User', 'login': 'calef'},
+                'labels': {'totalCount': len(labels), 'nodes': [{'name': n} for n in labels]},
+                'files': many, 'closingIssuesReferences': many, 'comments': {'nodes': []},
+                'reviews': {'nodes': []}}
+
+    def said(heading, user=member, url='c/1'):
+        return {'created_at': '2026-01-01T00:00:00Z', 'body': heading, 'html_url': url,
+                'user': user}
+
+    brief = 'plan https://github.com/o/r/pull/9'
+    plain = (opus, 'the brief is not one plan line')
+    unread = 'the review history or the security test cannot be read: '
+
+    def ask(label, want, text=brief, comments=(), reviews=(), read=None):
+        state['node'] = node() if read is None else read
+        posted['data'] = {'comments': list(comments), 'reviews': list(reviews)}
+        try:
+            got = review_model(text, run=run)
+        except Exception as error:  # noqa: BLE001
+            got = f'uncaught {type(error).__name__}'
+        check(f'review_model: {label}', got, want)
+
+    ask('a first plan review', (sonnet, None))
+    ask('with a newline', (sonnet, None), brief + '\n')
+    ask('the label', (opus, 'it carries the security label'), read=node(labels=('security',)))
+    ask('Security: yes', (opus, 'its body says Security: yes'), read=node('Security: yes'))
+    ask('no Security: line', (opus, 'its body has no Security: no line'), read=node(''))
+    for label, heading in (('a plan review', '# Plan review of o/r#9'),
+                           ('a plan re-review', '# Plan re-review of o/r#9'),
+                           ('a final review', '# Review of o/r#9')):
+        ask(f'{label} by a member', (opus, 'c/1 reviewed it already'), comments=[said(heading)])
+        ask(f'{label} as a pull request review', (opus, 'c/1 reviewed it already'),
+            reviews=[said(heading)])
+    ask('an edited review still counts', (opus, 'c/1 reviewed it already'),
+        comments=[{**said('# Plan review of o/r#9'), 'altered': True}])
+    ask('a review by a stranger', (sonnet, None),
+        comments=[said('# Plan review of o/r#9', stranger)])
+    ask('a comment that is no review', (sonnet, None), comments=[said('Looks fine')])
+    for label, text in (('a final brief', brief.replace('plan', 'final')),
+                        ('a second line', brief + '\nand more'),
+                        ('two newlines', brief + '\n\n'),
+                        ('another host', brief.replace('github.com', 'example.com'))):
+        ask(label, plain, text)
+    ask('the security test raises', (opus, unread + 'no answer'), read=ValueError('no answer'))
+    real_fetch = fetch_pull_request
+
+    def refuse(_pr):
+        raise Failure('review_wait: gh could not read o/r#9')
+
+    globals()['fetch_pull_request'] = refuse
+    try:
+        ask('the comments cannot be read', (opus, unread + 'review_wait: gh could not read o/r#9'))
+    finally:
+        globals()['fetch_pull_request'] = real_fetch
 
 
 def selftest_kind(check, posted, member, stranger):
@@ -2049,6 +2396,7 @@ def selftest_cases(home):
         check('older review', review(pr, arguments)[0], 2)
 
         selftest_kind(check, posted, member, stranger)
+        selftest_model(check, posted, member, stranger)
 
         # A failed reviewer run that still posted a review has landed.
         reply['launcher'] = (1, f'pull-request-reviewer {session} failed {pr} exit=1 · error\n')
@@ -2118,7 +2466,9 @@ def selftest_cases(home):
             # run began, and the copies it makes are removed here.
             for elapsed, wanted in ((0, '3000'), (1000, '2000')):
                 with contextlib.redirect_stderr(io.StringIO()):
-                    made = fallback_args(args, declined_56.strip(), elapsed)
+                    made = fallback_args(args, 'claude-code/claude-opus-5.6', 1,
+                                         declined_56.strip(), elapsed)
+                made = made and made[0]
                 check(f'fallback_args at {elapsed}',
                       made and made[made.index('--timeout') + 1], wanted)
                 if made:

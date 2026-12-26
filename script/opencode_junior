@@ -1120,7 +1120,6 @@ CLAUDE_OPUS = 'claude-code/claude-opus-5.6'
 # work Opus 5.5 answers, and Claude Code hides a decline by default, so `script/review_wait` starts
 # the second run by this id when the first result line says the model declined.
 CLAUDE_OPUS_FALLBACK = 'claude-code/claude-opus-5.5'
-CLAUDE_FALLBACKS = {CLAUDE_OPUS: CLAUDE_OPUS_FALLBACK}
 # The Claude Opus models. Only a reviewer runs on them here, save CLAUDE_OPUS for a lane's role
 # within the host's bound (`refuse_model`).
 CLAUDE_OPUS_MODELS = (CLAUDE_OPUS, CLAUDE_OPUS_FALLBACK)
@@ -1138,6 +1137,9 @@ SENIOR_NOTE = ('Launcher note (script/opencode_junior): you are a Claude {name} 
 # runs on it, only from the proof of `refuse_sonnet_start`. No role is routed to it, and a declined
 # run has no fallback. Provisional, minted 2026-12-22 (UTC).
 CLAUDE_SONNET = 'claude-code/claude-sonnet-5.6'
+# The model that a reviewer's run goes once more on, by the model it ran on
+# (`script/review_wait`, item 3 of its contract).
+CLAUDE_FALLBACKS = {CLAUDE_OPUS: CLAUDE_OPUS_FALLBACK, CLAUDE_SONNET: CLAUDE_OPUS}
 # The Claude models that a lane's role runs on, each with the name its note and refusals give it.
 # Name: provisional, minted 2026-12-23 (UTC).
 CLAUDE_SENIORS = {CLAUDE_SONNET: 'Sonnet', CLAUDE_OPUS: 'Opus'}
