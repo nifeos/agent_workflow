@@ -32,7 +32,8 @@ one rule.
 SHARED WITH THE OPUS SENIOR. `script/security_senior.py` proves a Claude Opus senior on a security
 lane with the same functions: `open_refusal` (rules 1 to 4), `class_arguments` (what rule 5 reads),
 `owner_refusal` (rules 6 and 7), `event_refusal` (rules 9 to 11), `open_ask` (rule 10), `lines`
-and `_fields`. `script/orchestrator_idle.py` reads `read`, `newest_stop` and `open_ask` too.
+and `_fields`. `script/orchestrator_idle.py` reads `read`, `newest_stop`, `open_ask` and what
+"WHAT ENDS A WAIT" names too.
 
 WHO MAY WRITE THE STOP LINE. These repositories are public, so anyone can comment. A line counts
 only when `wait_author_trusted` of `script/stale_lanes` accepts its author: a member of a trusted
@@ -50,20 +51,48 @@ A STALE OR ANSWERED STOP. Rule 11 reads the events newer than the newest STOP, w
 through `stale_lanes.waiting_state`. With no `WAITING` line the senior starts. It starts too on an
 answered plan or final review wait, since the returning senior is due, and on `junior <session>`
 or `junior-start <session>` whose session has ended: a junior that the senior handed off leaves its
-`junior-start` line as the newest wait when it ends. A hand-off that has not started has no session
-state, so it is unknown and refused; one that continues an ended junior is refused by rule 7,
-since the owner line names the junior. Everything else refuses: an unanswered review wait, a
-running or unknown junior, and any other wait. A `Plan send-back` line changes nothing. A STOP that
-a running Sonnet senior has answered is refused by rule 7 once that senior has taken the owner
-line, and by the launcher's lock from the start until then.
+`junior-start` line as the newest wait when it ends. It starts too on a named wait that has ended
+("WHAT ENDS A WAIT"). A hand-off that has not started has no session state, so it is unknown and
+refused; one that continues an ended junior is refused by rule 7, since the owner line names the
+junior. Everything else refuses: an unanswered review wait, a running or unknown junior, and any
+other wait. A `Plan send-back` line changes nothing. A STOP that a running Sonnet senior has
+answered is refused by rule 7 once that senior has taken the owner line, and by the launcher's lock
+from the start until then.
+
+WHAT ENDS A WAIT. A `WAITING` line that names items and nothing else refuses no Claude senior once
+every item it names has ended and the body holds nothing that stands. `named_items` reads the text
+of the line, and of a body line after the colon of `BLOCKER`. An item is a link to a pull request
+or an issue of GitHub, `<owner>/<repo>#<N>` or `#<N>`. A run ID beside an item is left out. The
+text holds the lane whatever GitHub says when it has a word outside `WAIT_WORDS`, no item, more
+than `WAIT_ITEMS`, the lane itself or an item of another organization. `body_items` reads the body,
+which holds the lane on such a blocker line and on any other `HOLD_LINE` of `script/stale_lanes`.
+Line and body name at most `WAIT_ITEMS` items together. `item_end` asks GitHub for one item, one
+REST request. A pull request is over when it merged, and an issue when it closed as completed by an
+account that `wait_trusted` accepts. A pull request closed without a merge, an issue closed as not
+planned and an issue that another account closed keep the hold, since what follows is a judgment.
+An item that cannot be read refuses too.
+
+The proofs load nothing and run nothing, so the reader of an item is on the node: `read` puts
+`item_end` there, over the `run` that it was given, with `pull_request`. A pass puts its own reader
+on each node of the board. A node with no `item_end`, as `script/stale_lanes` has, refuses every
+such wait and reads nothing.
+
+BUGS. An issue that a workflow closed, as `github-actions[bot]`, ends no wait; a trusted account
+changes the line or closes the issue again.
 
 Name: provisional, minted 2026-12-22 (UTC) in nifeos/agent_workflow#418, with its functions `read`,
 `lines` and `refusal`. `newest_stop` and `stop_refusal`: provisional, minted 2026-12-23 (UTC) by
 lane/451-seat-first. `open_refusal`, `class_arguments`, `owner_refusal` and `event_refusal`:
 provisional, minted 2026-12-23 (UTC) in nifeos/agent_workflow#495. `open_ask`: provisional, minted
-2026-12-25 (UTC) in nifeos/agent_workflow#544.
+2026-12-25 (UTC) in nifeos/agent_workflow#544. `BLOCKER`, `WAIT_ITEMS`, `WAIT_WORDS`,
+`named_items`, `body_items` and `wait_end`: provisional, minted 2026-12-26 (UTC) in
+nifeos/agent_workflow#544, in `script/orchestrator_idle.py`. `item_end`, `ended_wait` and the keys
+`item_end` and `pull_request` of a node: provisional, minted 2026-12-26 (UTC) in
+nifeos/agent_workflow#544.
 """
 
+import datetime
+import functools
 import json
 import re
 
@@ -87,16 +116,117 @@ UNREADABLE = 'the pull request cannot be read'
 WAITS_ON_A_PERSON = ('needs-architect', 'needs-bench')
 JUNIOR_WAIT = re.compile(r'junior(?:-start)? (ses_[0-9a-f]{26})(?: on \S+)?')
 RULING_HEADING = re.compile(r'#{1,6}\s+Ruling\b')
+# a body line that names a blocker, and what it names
+BLOCKER = re.compile(r'[\s>*_-]*blocked[- ](?:on|by)[\s*_]*:(.*)', re.IGNORECASE)
+# the most items that one lane may wait for
+WAIT_ITEMS = 10
+# the words that a wait may hold beside its items and still name nothing else
+WAIT_WORDS = frozenset(
+    'on the a its merge merges merged merging to into main of and until land lands landing landed '
+    'close closes closed closing pull request pr issue'.split())
 
 
 def read(pull_request, run):
-    """The pull request node of `<owner>/<repo>#<N>`, from one GraphQL request. It raises what
-    `run` raises, and KeyError, TypeError or ValueError on an answer of another shape."""
+    """The pull request node of `<owner>/<repo>#<N>`, from one GraphQL request, with `item_end`
+    and `pull_request` ("WHAT ENDS A WAIT"). It raises what `run` raises, and KeyError, TypeError
+    or ValueError on an answer of another shape."""
     repository, _, number = pull_request.partition('#')
     owner, _, name = repository.partition('/')
     out = run('api', 'graphql', '-f', 'owner=' + owner, '-f', 'name=' + name,
               '-F', 'number=' + number, '-f', 'query=' + QUERY)
-    return json.loads(out)['data']['repository']['pullRequest']
+    node = json.loads(out)['data']['repository']['pullRequest']
+    if isinstance(node, dict):
+        node['item_end'] = functools.partial(item_end, run)
+        node['pull_request'] = pull_request
+    return node
+
+
+def named_items(text, repository, key, stale):
+    """The items that `text` waits for, as a sorted tuple of `<owner>/<repo>#<N>` in lower case, or
+    None when `text` holds the lane whatever GitHub says. A bare `#<N>` is of `repository`, and
+    `key` is the lane itself ("WHAT ENDS A WAIT")."""
+    found = set()
+
+    def take(match):
+        found.add(f'{match[1] or repository}#{match[2]}'.lower())
+        return ' '
+
+    for form in (r'https://github\.com/([\w.-]+/[\w.-]+)/(?:pull|issues)/([0-9]+)',
+                 r'([\w.-]+/[\w.-]+)#([0-9]+)', r'()#([0-9]+)'):
+        text = re.sub(form, take, text)
+    text = re.sub(r'(?:[\w.-]+/[\w.-]+:)?\b[0-9]{6,}\b', ' ', text)
+    if (not found or len(found) > WAIT_ITEMS or key in found
+            or any(item.split('/')[0] not in stale.ORGS for item in found)
+            or any(word and word.lower() not in WAIT_WORDS for word in re.split(r'\W+', text))):
+        return None
+    return tuple(sorted(found))
+
+
+def body_items(body, repository, key, stale):
+    """The items of every `BLOCKER` line of `body` together, `()` when there is none, or None when
+    a line of `body` holds the lane whatever GitHub says."""
+    items = set()
+    for line in body.split('\n'):
+        found = BLOCKER.match(line)
+        if found is not None:
+            if found[1].strip(' \t\r*_`.').lower() not in ('none', 'nothing'):
+                named = named_items(found[1], repository, key, stale)
+                if named is None:
+                    return None
+                items.update(named)
+        elif stale.HOLD_LINE.match(line):
+            return None
+    return tuple(sorted(items))
+
+
+def item_end(run, item, wait_trusted):
+    """The aware time at which `item`, `<owner>/<repo>#<N>`, ended, or None while it holds, from
+    one REST request ("WHAT ENDS A WAIT"). It raises what `run` and `wait_trusted` raise, and
+    KeyError, TypeError or ValueError on an answer of another shape."""
+    repository, _, number = item.partition('#')
+    answer = json.loads(run('api', f'repos/{repository}/issues/{number}'))
+    if answer['state'] != 'closed':
+        return None
+    if 'pull_request' in answer:
+        at = answer['pull_request']['merged_at']
+    elif answer['state_reason'] == 'completed' and wait_trusted(answer['closed_by']):
+        at = answer['closed_at']
+    else:
+        return None
+    return None if at is None else datetime.datetime.fromisoformat(at.replace('Z', '+00:00'))
+
+
+def wait_end(items, item_end, wait_trusted):
+    """The newest time at which one of `items` ended, or None when one still holds, or when there
+    are none. `item_end(item, wait_trusted)` gives the end of one."""
+    newest = None
+    for item in items:
+        ended = item_end(item, wait_trusted)
+        if ended is None:
+            return None
+        newest = ended if newest is None else max(newest, ended)
+    return newest
+
+
+def ended_wait(line, node, repository, key, stale, wait_trusted):
+    """`(items, end)` when the `WAITING` line `line` of `node` is a wait that has ended and its
+    body holds nothing that stands, else None ("WHAT ENDS A WAIT"): `items` is a sorted tuple and
+    `end` the newest of their ends. `repository` and `key` are of the lane, in lower case. It
+    raises what the reader of the node raises."""
+    reader = node.get('item_end')
+    if reader is None:
+        return None
+    waited = named_items(line, repository, key, stale)
+    if waited is None:
+        return None
+    held = body_items(node['body'], repository, key, stale)
+    if held is None:
+        return None
+    items = tuple(sorted({*waited, *held}))
+    if len(items) > WAIT_ITEMS:
+        return None
+    end = wait_end(items, reader, wait_trusted)
+    return None if end is None else (items, end)
 
 
 def lines(text):
@@ -269,4 +399,8 @@ def event_refusal(node, stale, wait_trusted, running, after='', body='', body_ti
     junior = JUNIOR_WAIT.fullmatch(line)
     if junior and running(junior.group(1)) == 'ended':
         return None
+    if node.get('item_end') is not None:
+        key = node['pull_request'].lower()
+        if ended_wait(line, node, key.partition('#')[0], key, stale, wait_trusted) is not None:
+            return None
     return f'it waits on {line}'
