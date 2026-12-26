@@ -145,7 +145,8 @@ Rules:
   it: `git config extensions.worktreeConfig true` and `git config --worktree lane.owner <owner>`.
 - **Hand off**: a lane that ends sets `none` with the time (`script/pull_request_body owner ...
   --from <the present owner> --to none`). The shepherd releases a lane the same way on a `new-lane`
-  or `release` route (`agents/shepherd.md`, "Stalled lanes"), and the maintainer one whose owner it
+  or `release` route (`agents/shepherd.md`, "Stalled lanes"), or when `continue` refuses the owner's
+  session because it is over the token ceiling ("Routing"), and the maintainer one whose owner it
   knows has ended; the next agent takes it. Nobody writes another agent's id onto the line, except
   that a bracketed lane's specifying senior writes the owner string that `script/opencode_junior
   mint` printed for the junior it is about to start (`agents/senior-engineer.md`, step 6). In a
@@ -994,10 +995,11 @@ Each sweep runs these steps:
    --limit 200`.
 2. Run `script/stale_lanes` from a checkout of nifeos/agent_workflow. Each pull request it lists
    is routed by its route, the word after `idle <minutes>m`, in step 9, as `agents/shepherd.md`
-   ("Stalled lanes") says, whatever its row says. A listing alone never releases an owner line;
-   only a `new-lane` route, in the turn that starts the next agent, or a `release` route does. A pull
-   request labelled `stalled` ("The stalled label") is read the same way;
-   `gh search prs --owner nifeos --owner partsfoundry --state open --label stalled` lists them.
+   ("Stalled lanes") says, whatever its row says. A listing alone never releases an owner line; only
+   a `new-lane` route or a `continue` refused because the session is over the token ceiling
+   ("Routing"), each in the turn that starts the next agent, or a `release` route does. A pull
+   request labelled `stalled` ("The stalled label") is read the same way; `gh search prs --owner
+   nifeos --owner partsfoundry --state open --label stalled` lists them.
 3. When the state file exists, list its row keys with
 
    ```
@@ -1022,12 +1024,11 @@ Each sweep runs these steps:
    `parked: sweep` row, with or without a reason after it in parentheses, is routed the same way
    and its local annotation updated. A row `parked: sweep (senior start)` is handled as "The junior
    waiter" says. A row `parked: sweep (review missing)` under 24 hours old keeps its time. Check too
-   that its owner is live (`script/owner_state show <owner>`); release an owner only on a `new-lane`
-   or `release` route (step 2). For an owner `opencode@<host>/<session>` on this host, run
-   `script/opencode_junior wait <session> --timeout 0`: `running` keeps the owner live, and an ended
-   run routes by its role's row in the table, which for a junior begins with `script/orchestrator
-   take <session>`. An owner on another host is live unless `script/stale_lanes` printed `release`
-   for it ("The owner line").
+   that its owner is live (`script/owner_state show <owner>`); release an owner only as step 2 says.
+   For an owner `opencode@<host>/<session>` on this host, run `script/opencode_junior wait <session>
+   --timeout 0`: `running` keeps the owner live, and an ended run routes by its role's row in the
+   table, which for a junior begins with `script/orchestrator take <session>`. An owner on another
+   host is live unless `script/stale_lanes` printed `release` for it ("The owner line").
 5. For each draft, read its hold paragraph and check every item it waits on. Mark each finished draft
    ready ("The finished draft"), and put an ask on each stalled one ("The stalled draft"). A draft
    that "The finished draft" calls finished or nearly finished is never a stalled one.
