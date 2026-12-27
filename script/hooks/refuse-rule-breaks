@@ -1214,13 +1214,13 @@ def lane_owner_answer(command, host, event, read_view=None):
         who = "The hook sees no agent or session id, so it cannot tell your lane owner string."
     elif me is not None:
         who = (f"Your lane owner string is {harness}@{host}/{me}. Write it on the pull "
-               "request's **Lane:** line as skills/queue says, and set git config --worktree "
-               "lane.owner to it.")
+               "request's **Lane:** line as skills/queue says, and in the lane's own "
+               "worktree, never in the main checkout, set git config --worktree lane.owner to it.")
     else:
         who = (f"Your lane owner string is {harness}@{host}/{agent}, your handle: this machine's "
                "agent ledger has no ID for you (README, \"Agent IDs\"). Write it on the pull "
-               "request's **Lane:** line as skills/queue says, and set git config --worktree "
-               "lane.owner to it.")
+               "request's **Lane:** line as skills/queue says, and in the lane's own "
+               "worktree, never in the main checkout, set git config --worktree lane.owner to it.")
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": who}}
 
 
@@ -2036,6 +2036,7 @@ REPO_OWNER_SETTINGS_CASES = [
     (">log script/apply-settings o/r", True),
     ("bash env -u A script/apply-settings o/r", True),
     ("uv run script/apply-settings o/r", True),
+    ("uv run --python 3.12 script/apply-settings o/r", True),
     ("echo o/r | xargs script/apply-settings", True),
     ("xargs -n1 script/apply-settings < l", True),
     ("script/apply-settings o/r > /l 2>&1", True),

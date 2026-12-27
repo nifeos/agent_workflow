@@ -44,8 +44,8 @@ Exit statuses, apart from the command's own:
     127  the command was not found
 
 BUGS.
-- A command that starts its own `systemd-run --scope` (`script/preflight-queue` of nifeos/nife does
-  for its lint) or a podman container leaves the slice, so what that uses is not in the sum.
+- A command that starts its own `systemd-run --scope` or a podman container leaves the slice, so
+  what that uses is not in the sum.
 - The reservation is what the command may use, not what it uses, so memory can stand idle while a
   call waits.
 - A call that gives up loses its place.
@@ -54,6 +54,8 @@ BUGS.
 - systemd only.
 
 The names `heavy`, `heavy.toml`, `agent_workflow_heavy.slice` and `HEAVY_SLICE` are provisional.
+`heavy_reservation` in `helpers/kani_peaks.py` of nifeos/nife reads the name of the slice, so a
+rename changes it there too, or that script takes a call inside a reservation for one outside.
 """
 
 import contextlib

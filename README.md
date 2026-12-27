@@ -1264,7 +1264,7 @@ junior that ended and that nobody took in ten minutes, or whose taker started no
 five, the Claude Sonnet senior of each lane that is
 due and, over a `claude_seniors` of 0, the Claude Opus senior of each security lane that is due, a
 senior for each lane whose senior ended with nothing to wait for, or with a wait whose named items
-have all merged or closed as completed (`script/orchestrator_idle.py`), the
+have all ended (`script/orchestrator_idle.py`; `script/sonnet_fallback.py`, "WHAT ENDS A WAIT"), the
 hourly sweep when it is due, the watch runs that an ended sweep, shepherd or senior asks for, over a
 `claude_seniors` of 0 the first Claude Opus senior of one security issue that has no pull request,
 and then a repository owner in each repository that passes the seating tests of
@@ -1295,7 +1295,8 @@ again once an hour ("When the provider refuses"). Once an hour a pass keeps one 
 ledger issue of nifeos/agent_workflow that lists each open draft that nothing works on and that no
 pass starts, with the reason (`script/orchestrator_unstarted.py`), and after an ended sweep its line
 has `orchestrator <n> (<session>)`, the count of that sweep's `ORCHESTRATOR` lines. A pass calls no
-model and waits for no run. A person runs it, or the timer below, once a person has turned that on.
+model, except in the small run that asks a held provider, and it waits for no other run. A person
+runs it, or the timer below, once a person has turned that on.
 Like `pause` and `start`, it is refused inside a session the launcher started. `script/orchestrator
 pass --dry-run` prints what a pass would do, starts nothing and is allowed there.
 `script/orchestrator status` also prints the
@@ -1616,8 +1617,8 @@ One with a comment or review of a trusted author that another account edited is 
 the orchestrator, unless it already waits for the architect. Only a pull request by a trusted author
 is listed, and only a trusted author's `WAITING` line counts. The shepherd's hourly sweep runs it
 (`skills/queue/SKILL.md`), and acts on each line's route (`agents/shepherd.md`, "Stalled lanes");
-only a `new-lane` or `release` route releases an owner line. Private repositories are left out.
-`--repository <owner>/<repo>` reads that repository only.
+of these routes, only `new-lane` and `release` release an owner line. Private repositories are left
+out. `--repository <owner>/<repo>` reads that repository only.
 
 The route comes from the state of the owner, and of each owner string its `WAITING` reason names,
 as `script/owner_state show` gives it on this machine ("Owner state"): `leave` while one of them

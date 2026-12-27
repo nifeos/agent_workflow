@@ -188,8 +188,10 @@ yourself otherwise is a pull request's body or a comment.
    - Run `script/opencode_junior mint --parent <uuid>`, where `<uuid>` is the agent part of your
      own owner string, as `: lane-owner` answers it, or `none` when the ledger has no ID for you.
      It prints the junior's session and owner string. Take the lane for that owner string, as
-     `skills/queue/SKILL.md` says ("The owner line"): the line names the junior from here until the
-     junior ends, so release nothing at the handoff. The release in step 9 is for a finished lane.
+     `skills/queue/SKILL.md` says ("The owner line"), which is two writes: the line, and
+     `lane.owner` in the lane's worktree, without which a git hook can refuse the junior's commit.
+     The line names the junior from here until the junior ends, so release nothing at the handoff.
+     The release in step 9 is for a finished lane.
    - Write the brief. It links the pull request, and names the worktree's absolute path, the branch,
      the junior's owner string as the lane's owner, and the attribution trailer of the model the
      junior runs on (`Co-Authored-By: DeepSeek V4.1 Flash 1214 <noreply@deepseek.com>` by default),
@@ -241,7 +243,8 @@ yourself otherwise is a pull request's body or a comment.
    read and the shape of the report. It runs on DeepSeek V4.1 Flash 1214, holds no `edit` and no
    `shell`, and takes no lane: it writes no file, commits nothing and pushes nothing, and its last
    message is a list of findings with a citation for each. Run it before you specify, so the
-   specification carries what the sources say.
+   specification carries what the sources say. A senior that the launcher started cannot start one,
+   since the launcher refuses a `start` inside a session of its own: it reads the sources itself.
 
 7. **Review**, in a supervised lane and on a return, the diff (`git log -p <base>..HEAD`), not the
    summary, and every gate's exit code.
@@ -263,6 +266,17 @@ yourself otherwise is a pull request's body or a comment.
    is left open. When a final review has only nits, make no commit for them: fix one that is in the
    pull request body, and give each of the others one line on the cleanup issue or in the answer.
    When another finding needs a commit, the nits may go in it.
+   A review that was posted as a comment because an unsubmitted review stopped it does not count.
+   Answer its findings, and ask for no other final review until the unsubmitted review is gone. Post
+   an ask (`skills/writing/SKILL.md`, "Asking for a ruling") that names the review's login and asks
+   for the review to be submitted or deleted, with this line, copied in one piece:
+
+   ```
+   Fails the two-way test: security and trust; only the person who uses that login can say whether the review is theirs
+   ```
+
+   Then release the owner line (`none`, with the time) and end with no `WAITING` line. The senior
+   that returns after the ruling asks for the final review.
 9. **Finish.** Confirm the remote head is the commit you reviewed (`git ls-remote` against
    `git rev-parse HEAD`). Reply on each review thread and resolve every thread whose finding is
    answered, as "Review threads" says. Then mark the pull request ready and arm it, as "Ready and
@@ -307,9 +321,12 @@ its author, in a pull request comment for the orchestrator, and end without armi
 
 For each other unresolved thread, answer its finding before resolving the thread. An answer is the
 commit that fixes the finding, the reason the finding is declined, or a link to where the work
-moved. Post the answer as a reply on the thread:
+moved. Post the answer as a reply on the thread, where `<databaseId>` is that of its first comment:
 
-    gh api graphql -f query='mutation($thread:ID!,$body:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$thread,body:$body}){comment{url}}}' -f thread=<thread id> -f body='<the answer>'
+    gh api repos/<owner>/<repo>/pulls/<N>/comments/<databaseId>/replies -f body='<the answer>' --jq .html_url
+
+This posts at once. The GraphQL mutation for a reply can leave it in a review that nobody submits,
+and GitHub then refuses the next review of the pull request by the same login.
 
 Then resolve the thread:
 
@@ -514,17 +531,18 @@ session: the brief carries everything the junior said.
 4. Confirm that the remote head is the head the brief names (`git ls-remote`), and read the head's
    checks.
 5. Send each fix back to the same junior. Write the fix as a message file. Take the lane again for
-   the junior's owner string (the brief's `Junior:` line). Run `script/opencode_junior continue
-   <worktree> <session> <message-file> --detach`, adding `--model` with the `vercel` model of the
-   junior's own snapshot when the junior began on `openrouter`, post a comment whose last line is
-   `WAITING junior <session> on <owner>/<repo>#<N>` and end with it. Code review answers go back the
-   same way. When `script/opencode_junior` started you, or started the session whose `subagent` call
-   you are, run `script/opencode_junior hand-off <worktree> <message-file> --session <session>
-   --pull-request <owner>/<repo>#<N>` in place of `continue`, and post and end with the `WAITING
-   junior-start` line it prints, as step 6 of "Work" says. `hand-off` takes no `--model`, so when
-   the junior began on `openrouter`, mint a new one and hand off what is left. This holds wherever
-   this definition says `continue ... --detach`. When `continue` or `hand-off` refuses the session
-   because it is over the token ceiling, mint a new junior and hand off the fix to it.
+   the junior's owner string (the brief's `Junior:` line), with both writes of step 6. Run
+   `script/opencode_junior continue <worktree> <session> <message-file> --detach`, adding `--model`
+   with the `vercel` model of the junior's own snapshot when the junior began on `openrouter`, post
+   a comment whose last line is `WAITING junior <session> on <owner>/<repo>#<N>` and end with it.
+   Code review answers go back the same way. When `script/opencode_junior` started you, or started
+   the session whose `subagent` call you are, run `script/opencode_junior hand-off <worktree>
+   <message-file> --session <session> --pull-request <owner>/<repo>#<N>` in place of `continue`, and
+   post and end with the `WAITING junior-start` line it prints, as step 6 of "Work" says. `hand-off`
+   takes no `--model`, so when the junior began on `openrouter`, mint a new one and hand off what is
+   left. This holds wherever this definition says `continue ... --detach`. When `continue` or
+   `hand-off` refuses the session because it is over the token ceiling, mint a new junior and hand
+   off the fix to it.
 6. With nothing to send back, continue at step 8; record the lane (below) only when step 9
    finishes in the same turn.
 
@@ -607,7 +625,8 @@ below (README, "The rule hook"); the rules hold where it is not.
   the repository.
 - Never `--no-verify`: fix what the hook reports, or stop and report it.
 - Never amend, rebase, reset or force-push, even before the first push: a fix is a new commit;
-  bring main in with a merge.
+  bring main in with a merge. When that merge had a conflict and you commit it with `--no-edit`, add
+  `--cleanup=strip`, or the `# Conflicts:` lines of git stay in the message after the trailer.
 - Start every heavy command (a build, clippy, a whole lint or test suite, a proof, fuzzing, mutation
   testing) as `script/heavy --memory <size> -- <command>`, naming `script/heavy` by its path in a
   checkout of nifeos/agent_workflow at current `main`. `<size>` is the most the command may use, and
@@ -623,6 +642,9 @@ below (README, "The rule hook"); the rules hold where it is not.
   Under opencode give the first call that tool timeout too, since the default is 120000 ms. Never
   start it another way because it waits. On a host without systemd it exits 69 and starts nothing:
   run one heavy command at a time there (README, "Heavy commands").
+- A command that loads the processors on purpose (a stress run) also gets a bounded number of
+  workers, through its own option (`-j 4`, `--test-threads 4`), and a time limit, such as
+  `timeout 600 <command>`. Never wait for the load average of the host to fall.
 - Put a clone, a build's `target` folder and any other large scratch file outside your worktree under
   `${TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/tmp}`, in a folder of your own (`mkdir -p` it first),
   and remove that folder when you are done. The system's own temporary folder is memory on many
