@@ -263,10 +263,14 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    A review that was posted as a comment because an unsubmitted review stopped it does not count.
    Answer its findings, and ask for no other final review until the unsubmitted review is gone. Post
    an ask (`skills/writing/SKILL.md`, "Asking for a ruling") that names the review's login and asks
-   for the review to be submitted or deleted, with the line `Fails the two-way test: security and
-   trust; only the person who uses that login can say whether the review is theirs`. Then release the
-   owner line (`none`, with the time) and end with no `WAITING` line. The senior that returns after
-   the ruling asks for the final review.
+   for the review to be submitted or deleted, with this line, copied in one piece:
+
+   ```
+   Fails the two-way test: security and trust; only the person who uses that login can say whether the review is theirs
+   ```
+
+   Then release the owner line (`none`, with the time) and end with no `WAITING` line. The senior
+   that returns after the ruling asks for the final review.
 9. **Finish.** Confirm the remote head is the commit you reviewed (`git ls-remote` against
    `git rev-parse HEAD`). Reply on each review thread and resolve every thread whose finding is
    answered, as "Review threads" says. Then mark the pull request ready and arm it, as "Ready and
