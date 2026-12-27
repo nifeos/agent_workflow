@@ -38,7 +38,8 @@ configured ignore list (`labels.ignore`); the configured `[lease] label` and `[o
 sent labels are added to that list. Health's `untriaged` count uses `triage.py`'s `untriaged`
 definition, so it excludes ready, claimed, closed-label, ledger-label and ignored issues exactly as
 `triage.py` does. Health's `priority` line counts the open issues at each level, urgent, high,
-medium and low, by `triage.priority_for`, so an issue with no level is counted in none; a
+medium and low, by `triage.priority_for`, so an issue with no level is counted in none. It
+counts the same set as `open issues`, so an issue that trust did not accept counts too; a
 repository where most issues are `high` stands out. An issue carrying a label in `labels.closed` is
 not listed in Next and is not counted in Health's `ready` count, as `triage.ready` excludes it.
 `Now` lists assigned issues and every lane: an open pull request whose body starts with the owner
