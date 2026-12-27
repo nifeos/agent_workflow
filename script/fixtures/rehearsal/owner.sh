@@ -46,6 +46,9 @@ echo "$AGENT" > "$OUT/seat-agent"
 # from agents/repo-owner.md: triage.py missing <owner>/<repo>
 "$SCRIPTS/triage.py" missing "$REPO" > "$OUT/triage-missing" 2>&1
 
+# from agents/repo-owner.md: triage.py claimed <owner>/<repo>
+"$SCRIPTS/triage.py" claimed "$REPO" > "$OUT/triage-claimed" 2>&1
+
 # from agents/repo-owner.md: triage.py inbox <owner>/<repo>
 "$SCRIPTS/triage.py" inbox "$REPO" > "$OUT/triage-inbox" 2>&1
 
