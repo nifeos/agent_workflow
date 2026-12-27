@@ -1306,9 +1306,10 @@ than 30 minutes. That line does not say that the checkout is behind main. When t
 A pass that leaves work waiting with no slot free keeps the slots that this work needs: for 10
 minutes the launcher refuses new work those slots, so that a new lane does not take one before the
 next pass. Kept slots are for the plan and final reviews that wait, the junior hand-offs that could
-start, the queued starts and the seniors for ended juniors; a reviewer and a handed-off junior may
-still take one, and every other start is new work, which is queued as for full slots, or, for a
-seat lane, refused. The line of the pass has `kept <n>` then. With passes every 5 minutes the slots
+start, the queued starts and the seniors for ended juniors; a reviewer, a handed-off junior and a
+seat's senior on an open pull request may still take one, and every other start is new work, which
+is queued as for full slots, or, for a seat lane on an issue, refused. The line of the pass has
+`kept <n>` then. With passes every 5 minutes the slots
 stay kept while the work waits, and where no pass runs they are free again after 10 minutes
 (`script/orchestrator_pass.py`, "THE KEPT SLOTS").
 
@@ -1882,9 +1883,16 @@ specification and each block it names, the diff changes or `--block` adds, and p
 block: `advances`, `edits`, `carried`, `refused` or `complete`.
 
 It refuses a change that completes a block and names neither the block edit nor a carrier, and one
-whose specification moves the block without naming a status change and a delivery citation. It
-cannot see a change that closes a block's last open finding when the specification neither names
-the block nor declares a status; the plan reviewer judges that. Exit
+whose diff moves the block without the specification naming a status change or a delivery
+citation. A mention in a specification with no status and no delivery citation does not move a
+block: a block moves when the diff changes it, or when the specification names it and gives a
+status or a delivery citation. The tool does not tie a status or a delivery citation to one block:
+when the specification gives one, every block it names reads it, so a block it only mentions can
+print `edits`. With no diff, as at plan review, the tool cannot tell a specification that moves a
+block and gives neither from one that only mentions it. It sees that a change closes a block's
+last open finding only when the diff changes the block, when the specification names the block
+and gives a status or a delivery citation, when the status it declares is terminal, or when it
+declares a status and names none of the blocks read; otherwise the plan reviewer judges that. Exit
 is 3 on a refusal and 5 when every named block is already terminal at the base commit. The plan
 review runs it in item 7 and makes each `refused` line Blocking
 (`agents/pull-request-reviewer.md`). The block is read at the pull request's base commit from a
