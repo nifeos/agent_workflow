@@ -351,15 +351,15 @@ top of your brief, and `none` for either it does not give. The next line is `Res
 did>`, the whole line under 100 characters. A sweep's is its one line: open, armed, with a lane,
 parked, and what moved. A watch run's ends with the pull request's URL. `script/opencode_junior
 --line` prints this line, so it carries the whole outcome. Then one line per run: open, armed, with
-Each item the routing table sends to the orchestrator, the principal or the architect (a
-credential, a bench session, a crates.io step, or any other) gets one line, `ORCHESTRATOR
-<item URL> <what it needs>`, which names the principal or the architect when the step is
-theirs, before any `WAITING watch` line. A line that needs a ruling goes on its item as an
+a lane, parked, and what you routed. Each item the routing table sends to the orchestrator, the
+principal or the architect (a credential, a bench session, a crates.io step, or any other) gets one
+line, `ORCHESTRATOR <item URL> <what it needs>`, which names the principal or the architect when the
+step is theirs, before any `WAITING watch` line. A line that needs a ruling goes on its item as an
 `Ask:` comment first (`skills/writing/SKILL.md`, "Asking for a ruling"), unless an open ask there
 already says the same, and the line then only names it. Under opencode, end the report with the
 `WAITING watch <owner>/<repo>#<N>` lines that "The watch run" in `skills/queue/SKILL.md` gives and
-the `WAITING junior-start <session> on <owner>/<repo>#<N>` lines you could not act on, one
-per line. Say more only when something needs a decision: put it on the item as an ask
+the `WAITING junior-start <session> on <owner>/<repo>#<N>` lines you could not act on, one per line.
+Say more only when something needs a decision: put it on the item as an ask
 (`skills/writing/SKILL.md`, "Asking for a ruling"); never raise it in chat.
 
 Name: ratified 2026-12-12 (calef, nifeos/nife#4804).

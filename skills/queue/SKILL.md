@@ -40,9 +40,12 @@ or the architect when the step is theirs, and the orchestrator passes that item 
 takes every other item itself and leaves none for someone else: where a row or a table says "report
 it to the orchestrator" and the orchestrator is the one that acts on it, it keeps the item and does
 the step. Its own reports go to the architect. A step of the principal goes in the same report,
-named as the principal's, since an opencode session cannot message a Claude Code one. A `WAITING`
-line that names a role names one of these three. "Maintainer" is the ordinary word for a person who
-maintains a project, in text for outside readers, and names no role.
+named as the principal's, since an opencode session cannot message a Claude Code one.
+
+A `WAITING` line does not wait on a role that no step has answer it (`agents/senior-engineer.md`,
+"Work", step 9): the step goes in the report, or on the item as an `Ask:`. A line that does name a
+role names one of these three. "Maintainer" is the ordinary word for a person who maintains a
+project, in text for outside readers, and names no role.
 
 ## Arming, per repository
 

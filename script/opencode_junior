@@ -643,19 +643,18 @@ state file's `agent` when it names a role of `ROLES`, else `junior-engineer`; th
 session; word is `running` while it runs, `refused` when `refused_start` gives a message (the rule
 is in `wait`), else `succeeded` or `failed` by the exit for a state naming an `issue` or a
 `repository`, the junior's `outcome` for a junior, and `ended` or `failed` for any other role; the
-target is `pull_request`, else `issue`, else `repository`, else `-`; the exit is
-`none` when the state has none; and the text is the last message's first `Result: ` line, else its
-first line that is neither blank nor an `Outcome:` line, else the summary header's first `error `
-line, else its `launcher error: ` line without that prefix, since `exit=` already says it, else the
-header's `log ` line, else `(no message)`, with every run of whitespace
-collapsed. The whole line is cut to 200 characters, `...` replacing what does not fit. After it come
-the last message's lines that begin `WAITING `, `STOP ` or `ORCHESTRATOR ` (after leading
-whitespace), each cut the same way, in message order. `--line` is refused with `--detach`, and a
-start that
-`drain` starts later keeps it. Without `--line` the output is unchanged, byte for byte. A session
-that waits on many runs (the orchestrator, nifeos/agent_workflow#315) takes `--line` only on `wait`,
-and only for a seat, a sweep or a watch run, so their whole briefs stay out of its context. Its
-`wait` on a junior takes no `--line`, because that whole output is the next senior's brief.
+target is `pull_request`, else `issue`, else `repository`, else `-`; the exit is `none` when the
+state has none; and the text is the last message's first `Result: ` line, else its first line that
+is neither blank nor an `Outcome:` line, else the summary header's first `error ` line, else its
+`launcher error: ` line without that prefix, since `exit=` already says it, else the header's `log `
+line, else `(no message)`, with every run of whitespace collapsed. The whole line is cut to 200
+characters, `...` replacing what does not fit. After it come the last message's lines that begin
+`WAITING `, `STOP ` or `ORCHESTRATOR ` (after leading whitespace), each cut the same way, in message
+order. `--line` is refused with `--detach`, and a start that `drain` starts later keeps it. Without
+`--line` the output is unchanged, byte for byte. A session that waits on many runs (the
+orchestrator, nifeos/agent_workflow#315) takes `--line` only on `wait`, and only for a seat, a sweep
+or a watch run, so their whole briefs stay out of its context. Its `wait` on a junior takes no
+`--line`, because that whole output is the next senior's brief.
 
 `agent` writes `opencode/agents/<role>.md` for every role in `ROLES`: the source's
 `description`, opencode's frontmatter (mode, model, an ordered permissions list whose first rule
