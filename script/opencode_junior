@@ -546,8 +546,8 @@ Its junior starts through `mint` and `hand-off`, which `withdraw` can undo; `sta
 `drain` and `junior-start` are refused inside it. A Claude Code run that ends before its first turn,
 as at the subscription's usage limit, ends the run `launcher error` with
 `Claude Code did not start the <role>`, which `wait` reads `refused` by the rule in `wait`, and
-`failed` when its log shows that it had begun to work; nothing changed, so the same command is
-right later.
+`failed` when its log shows that it had begun to work. A start that reads `refused` changed nothing,
+so the same command is right later; after `failed`, read the lane first.
 
 THE OPUS SENIOR (nifeos/agent_workflow#495). A security lane takes a Claude Opus senior, and `start
 --agent senior-engineer|lane --model claude-code/claude-opus-5.6 --detach --pull-request
@@ -586,7 +586,8 @@ permissions, settings and note, which differs only in the model's name. A declin
 second run: its message opens `Result: declined by claude-code/claude-opus-5.6`. A start that the
 subscription refuses ends `launcher error` with `Claude Code did not start the <role>` and its
 reason, which `wait` reads `refused` by the rule in `wait`, and `failed` when its log shows that
-it had begun to work; it frees the slot, the lock and the row, and leaves the lane as it was.
+it had begun to work. Either way it frees the slot, the lock and the row; a start that reads
+`refused` leaves the lane as it was.
 
 Every run holds that lock, detached or not: a foreground `start` or `continue` takes
 `<session>.lock` before opencode starts and lets it go when opencode ends, and refuses with
