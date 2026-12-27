@@ -146,12 +146,12 @@ the field is already `high`, else `urgent` when Severity is `high`, else the Sev
 below what an open accepted issue that waits behind it needs (`urgent` is a `high` floor unless
 this issue is an escaped defect with Severity `high`), refused only when the word is also below
 the level in force, so a raise and the level in force are never refused by this floor; a level set
-by hand, where the field differs from the Priority the issue was filed with or the last recorded
-level and has no trusted record of that value; `urgent` for anything but an escaped defect with
-Severity `high`; and an organization with no `Priority` option of that name. When the field holds
-the word already, it prints `#<N> Priority is <word>` and writes nothing. Else it writes the
-field, posts the record comment, and prints `#<N> Priority <old or unset> to <word>`. It writes no
-type, label or body.
+by hand, where the field differs from the Priority the issue was filed with and from the last
+trusted record, an older record of the same value not counting; `urgent` for anything but an
+escaped defect with Severity `high`; and an organization with no `Priority` option of that name.
+When the field holds the word already, it prints `#<N> Priority is <word>` and writes nothing.
+Else it writes the field, posts the record comment, and prints `#<N> Priority <old or unset> to
+<word>`. It writes no type, label or body.
 
 `inbox --dry-run` prints the same lines, except a `not written` line, which it never prints, and
 changes nothing. `inbox` prints one line for each acted
