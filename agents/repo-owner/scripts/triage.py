@@ -227,6 +227,9 @@ BUGS.
 5. An issue that is closed or relabelled while `migrate` runs is still written, and one whose body
    is edited while it runs is written from the body that the list gave.
 6. The labels and the body that `raise` judges by are those that the list gave just before.
+7. `revisit` goes by `updatedAt`, which any comment or label moves, the `Triage: missing` comment of
+   `inbox` included. Such an issue is not listed for another 14 days, although nobody asked whether
+   it still applies.
 
 Name: the command security is provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495,
 and so are NATIVE_QUERY, SET_PRIORITY_MUTATION, SET_TYPE_MUTATION and write_native, minted
