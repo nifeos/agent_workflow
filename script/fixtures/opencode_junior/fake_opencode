@@ -29,6 +29,7 @@ stdout: all of it when stdout is a regular file, and only its first 262,144 byte
 as opencode 2.2.0 does. Its `info` is the shape opencode 2.2.0 writes: `id`, `directory` (the value
 of $FAKE_OPENCODE_EXPORT_DIRECTORY when set, else $PWD, or the working directory when $PWD is
 unset), `time` with `created` and `updated`, `cost` and `tokens`. With
+$FAKE_OPENCODE_EXPORT_UNUSED set, the five token counts and the cost are 0. With
 $FAKE_OPENCODE_EXPORT_NOTIME set it leaves `time` out, as an export whose start time cannot be
 read. With $FAKE_OPENCODE_EXPORT_MESSAGES set, the value of the JSON file it names is the export's
 `messages`; without it the export has none. Every other command fails.
@@ -51,11 +52,14 @@ import time
 
 if sys.argv[1:3] == ['session', 'export'] and os.environ.get('FAKE_OPENCODE_EXPORT'):
     session = sys.argv[3] if len(sys.argv) > 3 else ''
-    info = {'id': session, 'cost': 0.25,
+    unused = os.environ.get('FAKE_OPENCODE_EXPORT_UNUSED')
+    info = {'id': session, 'cost': 0 if unused else 0.25,
             'directory': (os.environ.get('FAKE_OPENCODE_EXPORT_DIRECTORY')
                           or os.environ.get('PWD', os.getcwd())),
-            'tokens': {'input': 1, 'output': 2, 'reasoning': 3,
-                       'cache': {'read': 4, 'write': 5}}}
+            'tokens': ({'input': 0, 'output': 0, 'reasoning': 0,
+                        'cache': {'read': 0, 'write': 0}} if unused else
+                       {'input': 1, 'output': 2, 'reasoning': 3,
+                        'cache': {'read': 4, 'write': 5}})}
     if not os.environ.get('FAKE_OPENCODE_EXPORT_NOTIME'):
         info['time'] = {'created': 1793158592784, 'updated': 1793158592784}
     document = {'info': info}

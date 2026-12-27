@@ -105,7 +105,7 @@ is left behind. `script/rehearsal --list` prints its scenarios:
   when a dead owner's live lease can be taken, when its stale one cannot, when the lane that it
   left does not merge, or when its slot is not given back.
 - `provider-refuses`: a seat whose provider refuses its first call because the month is used up ends
-  as failed and leaves a hold: `status` shows it, a pass says that it would report it and starts
+  as refused and leaves a hold: `status` shows it, a pass says that it would report it and starts
   nothing, a second start is refused with the queue, the lease and the issues as they were, an hour
   later a pass says that it would ask the provider, and a `probe` that is answered ends the hold. It
   fails when a refusal makes no hold, when anything starts while it stands, or when an answer does
@@ -230,7 +230,11 @@ the queue. Queued starts, hand-offs, branches and sessions stay where they are.
 A run that waits at the Token Pass's five-hour limit is ended within a minute, unless its next try
 is less than ten minutes away, and counts as such a refusal. A run on a gateway of the host neither
 makes nor meets a hold. The hold is one file, `provider.json`, beside the orchestrator's state file
-(`script/provider_hold.py`).
+(`script/provider_hold.py`). A start that the provider refuses, or one that Claude Code does not
+start, reads `refused` in `script/opencode_junior wait` and with `--line` when the launcher can
+tell that the run did no work; the docstring of `script/opencode_junior` gives the rule. The
+launcher keeps a mark beside the session, and `script/opencode_junior status` prints `refused <n>
+in the last hour: <the oldest one's message>` right after its `provider` line when there is one.
 
 | the hold says | the provider | what a person does |
 |---|---|---|
@@ -747,8 +751,9 @@ Measured by https://github.com/calef/agent-workflow-permission-canary/actions/ru
   dispatcher (#164, not built) will detect auto-merge armed by any actor other than the shepherd's
   token or a human member, ruled at
   https://github.com/nifeos/agent_workflow/issues/164#issuecomment-7873254083 as part of the detection
-  ruling. Since a senior arms its own pull request once the final review is clean (#489), the
-  proposal is that it accepts a senior's token when that review is there
+  ruling. Since a senior arms its own pull request once the final review is clean or it needs none
+  (#489), the proposal is that it accepts a senior's token when that review is there or it needs
+  none
   (https://github.com/nifeos/agent_workflow/issues/164#issuecomment-7969153964).
 
 ### App tokens
@@ -1071,7 +1076,7 @@ wait`. When the junior ends, that agent, or a pass, for an end that nobody took 
 or whose taker started no senior within five,
 claims the end (for an agent, `script/orchestrator take <session>`), releases the junior's owner and
 launches a fresh senior with the waiter's output: the returning senior on `done`, an answering
-senior on `stopped` or `failed`. The returning senior judges the diff against the specification,
+senior on `stopped`, `failed` or `refused`. The returning senior judges the diff against the specification,
 runs the code review, and finishes the lane (`agents/senior-engineer.md`, "Return").
 
 The three phases run on the model in "Model routing" above, and `agents/senior-engineer.md` ("The
@@ -1580,7 +1585,10 @@ and exits 1 when it lists any. It also lists a pull request whose owner is on an
 shown no activity for two hours, and one that is ready, CLEAN, not held and not armed. It also lists
 a pull request with owner `none` that waits for its next senior: one whose review wait is answered
 by a review that nobody has taken up, and one that `STOP sonnet-fallback` hands to a Claude Sonnet
-senior. One with a comment or review of a trusted author that another account edited is listed for
+senior. It also lists a pull request with owner `none` whose `WAITING` reason makes it wait on
+itself (its own pull request, on itself or on the maintainer, or the maintainer on it), whatever
+its other labels are except `needs-architect`; `needs-bench` and `blocked` do not leave it out.
+One with a comment or review of a trusted author that another account edited is listed for
 the maintainer, unless it already waits for the architect. Only a pull request by a trusted author
 is listed, and only a trusted author's `WAITING` line counts. The shepherd's hourly sweep runs it
 (`skills/queue/SKILL.md`), and acts on each line's route (`agents/shepherd.md`, "Stalled lanes");

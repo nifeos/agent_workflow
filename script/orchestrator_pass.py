@@ -741,8 +741,9 @@ TAKEN_MINUTES = 5
 # the last line of a returning senior's brief (nifeos/agent_workflow#489): the rule, or, for a pull
 # request that carries one of `RETURN_HOLD_LABELS`, the refusal that names them
 RETURN_MAY_ARM = ('Mark this pull request ready and arm it once its final review is clean on the '
-                  'current head, as "Ready and arm" of agents/senior-engineer.md says. Do neither '
-                  'while one of the reasons it lists holds: read them again just before.')
+                  'current head, or it needs none, as "Ready and arm" of '
+                  'agents/senior-engineer.md says. Do neither while one of the reasons it lists '
+                  'holds: read them again just before.')
 RETURN_MAY_NOT_ARM = ('You may not mark this pull request ready and you may not arm it: it '
                       'carries {}.')
 RETURN_HOLD_LABELS = ('needs-architect', 'needs-bench')
@@ -3027,7 +3028,7 @@ class Round:
         code, out, _err, timed_out = self.command(
             [sys.executable, script, 'wait', session, '--timeout', '0'], START_SECONDS,
             STOP_SECONDS)
-        first = (f'junior {re.escape(session)} (done|stopped|failed) '
+        first = (f'junior {re.escape(session)} (done|stopped|failed|refused) '
                  f'{re.escape(pull_request)}')
         if timed_out or code != 0 or not re.fullmatch(first, out.split('\n', 1)[0]):
             return None
@@ -9328,9 +9329,9 @@ def selftest(junior, module):
                     return Result(f'raised {raised!r}', '', '', commands, gh)
 
             may_arm = ('Mark this pull request ready and arm it once its final review is clean on '
-                       'the current head, as "Ready and arm" of agents/senior-engineer.md says. Do '
-                       'neither while one of the reasons it lists holds: read them again just '
-                       'before.')
+                       'the current head, or it needs none, as "Ready and arm" of '
+                       'agents/senior-engineer.md says. Do neither while one of the reasons it '
+                       'lists holds: read them again just before.')
 
             def may_not_arm(labels):
                 return ('You may not mark this pull request ready and you may not arm it: it '
@@ -10017,7 +10018,7 @@ def selftest(junior, module):
                    [([], [], [], ('resting', 0), [f'return-failed 1 ({pr})'])] * 5)
 
             got = []
-            for word in ('done', 'stopped', 'failed'):
+            for word in ('done', 'stopped', 'failed', 'refused'):
                 with scratch():
                     state = ended()
                     said = f'junior {sid("j")} {word} {pr}\n'
@@ -10025,7 +10026,7 @@ def selftest(junior, module):
                     got.append((len(seniors(r)), contents(returns_brief())))
             expect('return waiter words', got,
                    [(1, f'junior {sid("j")} {word} {pr}\n\n{may_arm}\n')
-                    for word in ('done', 'stopped', 'failed')])
+                    for word in ('done', 'stopped', 'failed', 'refused')])
 
             with scratch():
                 first, second = ended('j', 40), ended('k', 30, other_pr)
@@ -14402,8 +14403,9 @@ Recommendation: A, because the work so far stays and only this cause holds it.
                     'issue, run `agents/repo-owner/scripts/triage.py hold nifeos/s 1 --label '
                     'blocked`, and end.\n'
                     "- Mark the lane's pull request ready and arm it once its final review is clean "
-                    'on the current head, as "Ready and arm" of agents/senior-engineer.md says. Do '
-                    'neither while one of the reasons it lists holds: read them again just before.\n'
+                    'on the current head, or it needs none, as "Ready and arm" of '
+                    'agents/senior-engineer.md says. Do neither while one of the reasons it lists '
+                    'holds: read them again just before.\n'
                     '- Take this lane until its pull request is armed. If something stops you after '
                     'the draft exists, end as your definition says for it, with a WAITING or STOP '
                     'line or an Ask: comment on the pull request. Never end with an open draft that '
