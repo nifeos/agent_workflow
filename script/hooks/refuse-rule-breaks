@@ -1149,7 +1149,7 @@ def _owner_message(clash, harness, ours, host, view):
     if kind == "other":
         return (f"refuse-rule-breaks [owner]: this worktree's pull request is owned by {named}, "
                 f"not by {you}. Why: two agents committing to one lane write competing commits "
-                "(nifeos/nife#4851). Instead: stop and report the owner line; the maintainer or "
+                "(nifeos/nife#4851). Instead: stop and report the owner line; the orchestrator or "
                 "the shepherd releases a lane (skills/queue, \"The owner line\"). " + SEE)
     if named == f"{harness}@{host}/{ours}":
         return (f"refuse-rule-breaks [owner]: this worktree's pull request names its owner "
@@ -1167,7 +1167,7 @@ def _owner_message(clash, harness, ours, host, view):
     return (f"refuse-rule-breaks [owner]: this worktree's pull request names the owner {named}, "
             "which is not an agent in this machine's agent ledger. Why: an owner line names its "
             "agent by the UUID in the ledger, so that a junior can be checked against its senior "
-            "(#47). Instead: stop and report the owner line; the maintainer or the shepherd "
+            "(#47). Instead: stop and report the owner line; the orchestrator or the shepherd "
             "releases it (skills/queue, \"The owner line\"). " + SEE)
 
 

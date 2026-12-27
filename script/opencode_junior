@@ -472,7 +472,7 @@ reviewer starts nothing itself, since it is not a senior. Models: `--model
 claude-code/claude-opus-5.6` runs the reviewer under Claude Code, in the foreground, and every
 Claude model through OpenRouter or Vercel is refused. A Claude Opus model for any other role is
 refused, except `claude-code/claude-opus-5.6` for a lane's role within the host's bound ("THE OPUS
-SENIOR" below): otherwise the maintainer starts an Opus senior from a Claude Code session.
+SENIOR" below): otherwise the principal starts an Opus senior from a Claude Code session.
 `--model claude-code/claude-sonnet-5.6` runs a reviewer too, only for a plan review of a
 lane that is not security work: before anything is admitted, `refuse_sonnet_review` asks
 `review_model` of `script/review_wait` about the brief, and every other review on Sonnet, one it
@@ -649,8 +649,9 @@ first line that is neither blank nor an `Outcome:` line, else the summary header
 line, else its `launcher error: ` line without that prefix, since `exit=` already says it, else the
 header's `log ` line, else `(no message)`, with every run of whitespace
 collapsed. The whole line is cut to 200 characters, `...` replacing what does not fit. After it come
-the last message's lines that begin `WAITING `, `STOP ` or `MAINTAINER ` (after leading whitespace),
-each cut the same way, in message order. `--line` is refused with `--detach`, and a start that
+the last message's lines that begin `WAITING `, `STOP ` or `ORCHESTRATOR ` (after leading
+whitespace), each cut the same way, in message order. `--line` is refused with `--detach`, and a
+start that
 `drain` starts later keeps it. Without `--line` the output is unchanged, byte for byte. A session
 that waits on many runs (the orchestrator, nifeos/agent_workflow#315) takes `--line` only on `wait`,
 and only for a seat, a sweep or a watch run, so their whole briefs stay out of its context. Its
@@ -1177,12 +1178,12 @@ FLASH = 'vercel/deepseek/deepseek-v4.1-flash-1214'
 # its rows and pins stay so that a session that began on it can go on. Name: provisional, minted
 # 2026-12-24 (UTC).
 FLASH_EARLIER = 'vercel/deepseek/deepseek-v4.1-flash-1017'
-# The Claude model a reviewer runs under Claude Code (maintainer, 2026-12-21 UTC), for every review
+# The Claude model a reviewer runs under Claude Code (ruled 2026-12-21 UTC), for every review
 # but a plan review that CLAUDE_SONNET below may take: the launcher starts it through the
 # `claude` program, never through OpenRouter, whose guardrail blocks Claude on purpose. No role is
 # routed to it: `script/review_wait` names the model of a review.
 CLAUDE_OPUS = 'claude-code/claude-opus-5.6'
-# The model a declined review runs once more on (maintainer, 2026-12-21 UTC): Opus 5.6 can decline
+# The model a declined review runs once more on (ruled 2026-12-21 UTC): Opus 5.6 can decline
 # work Opus 5.5 answers, and Claude Code hides a decline by default, so `script/review_wait` starts
 # the second run by this id when the first result line says the model declined.
 CLAUDE_OPUS_FALLBACK = 'claude-code/claude-opus-5.5'
@@ -1218,7 +1219,7 @@ SONNET_REVIEW_NOTE = ('Launcher note (script/opencode_junior): your review must 
                       'which model reviewed, and is not the attribution your definition forbids.')
 # Name: provisional, minted 2026-12-23 (UTC).
 OPUS_REFUSED = ('only a pull-request-reviewer runs on Claude Opus through this launcher; the '
-                'maintainer starts an Opus senior from a Claude Code session')
+                'principal starts an Opus senior from a Claude Code session')
 # The name Claude Code takes for each launcher model: the `--model` value a Claude Code run is
 # given.
 CLAUDE_CODE_MODELS = {CLAUDE_OPUS: 'claude-opus-5-6', CLAUDE_OPUS_FALLBACK: 'claude-opus-5-5',
@@ -1332,7 +1333,7 @@ OPENED_QUERY = (
     'query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name)'
     '{pullRequest(number:$number){state createdAt isCrossRepository headRefName body '
     'userContentEdits(first:100){totalCount nodes{editedAt diff}}}}}')
-PASSED_PREFIXES = ('WAITING ', 'STOP ', 'MAINTAINER ')
+PASSED_PREFIXES = ('WAITING ', 'STOP ', 'ORCHESTRATOR ')
 SEAT_ROLE = 'repo-owner'
 SWEEP_ROLE = 'shepherd'
 SEAT_OWNER = 'repo-owner:{repository}'
@@ -1358,7 +1359,7 @@ SEAT_INSTRUCTION = ('A repo-owner seat for {repository} ended. No senior returns
 # Every role this repository runs under opencode, and the parts of its generated definition that
 # differ. `mode` is opencode's: `primary` is a session that `opencode run --agent <name>` starts,
 # `subagent` is one another agent launches with the `subagent` action, and `all` is either. A role
-# that the maintainer or the shepherd may start as a session and another agent may launch as a
+# that the orchestrator or the shepherd may start as a session and another agent may launch as a
 # child is `all`. `extra` names actions allowed after PERMISSIONS; `deny` names one PERMISSIONS
 # would allow that this role must not have, which the opening deny-all rule then refuses.
 ROLES = {
@@ -5315,7 +5316,7 @@ def run_junior_start(args):
     except FileNotFoundError:
         if os.path.exists(claimed):
             raise Failure(f'another junior-start has taken the hand-off of {args.session}; when '
-                          f'none runs, it was cut short: report it to the maintainer')
+                          f'none runs, it was cut short: report it to the architect')
         raise Failure(f'no hand-off waits for session {args.session}')
     done = False
     try:
@@ -5596,7 +5597,7 @@ INSTRUCTIONS = {
 ROLE_INSTRUCTION = ('This {role} session is not a junior: no stop waits for an answer, and this is '
                     'no brief for a senior. Route its end by the row for a session started with '
                     '--agent {role} in "Routing" of skills/queue/SKILL.md of nifeos/agent_workflow; '
-                    'report it to the maintainer when no row names that role. The run started at '
+                    'report it to the orchestrator when no row names that role. The run started at '
                     '{started}: an older WAITING or STOP line on the pull request is not its line.')
 SWEEP_INSTRUCTION = 'A sweep ended. No senior returns to it; its report is the last message above.'
 
@@ -5837,7 +5838,8 @@ def result_line(state):
 
 
 def passed_lines(state):
-    """The last message's WAITING, STOP and MAINTAINER lines, stripped and cut, in message order."""
+    """The last message's WAITING, STOP and ORCHESTRATOR lines, stripped and cut, in message
+    order."""
     passed = []
     for line in last_message(state).splitlines():
         stripped = line.strip()
@@ -8179,7 +8181,7 @@ def selftest_hand_off(expect):
                    (r.returncode, r.stderr.split('\n')[0],
                     any(line.startswith(f'hand-off-starting {junior} ') for line in shown)),
                    (1, f'opencode_junior: another junior-start has taken the hand-off of {junior}; '
-                       'when none runs, it was cut short: report it to the maintainer', True))
+                       'when none runs, it was cut short: report it to the architect', True))
             inside('senior-engineer', 'fix', [call('fix', *offer(junior))])
             kinds = [record['kind'] for record in hand_offs()]
             r = run('junior-start', junior, **said)
@@ -12785,10 +12787,10 @@ def selftest_orchestrator(expect):
                    f'repo-owner {s} failed o/r exit=1 · From: a · To: b')
             state = {'session': s, 'agent': 'shepherd', 'status': 'ended', 'exit': 0,
                      'summary': 'head\n\nFrom: a · To: b\nResult: open 12, armed 3\n'
-                                'MAINTAINER https://github.com/o/r/pull/9 a credential'}
+                                'ORCHESTRATOR https://github.com/o/r/pull/9 a credential'}
             expect('result line other role', line_report(state),
                    f'shepherd {s} ended - exit=0 · open 12, armed 3\n'
-                   'MAINTAINER https://github.com/o/r/pull/9 a credential\n')
+                   'ORCHESTRATOR https://github.com/o/r/pull/9 a credential\n')
             state = {'session': s, 'pull_request': 'o/r#7', 'status': 'ended',
                      'exit': 'launcher gone', 'summary': None}
             expect('result line empty', result_line(state),
@@ -14498,11 +14500,11 @@ def selftest_claude(expect):
                  launcher('start', tmp, brief, '--agent', 'senior-engineer', '--model',
                           CLAUDE_OPUS, '--parent', 'none'),
                  'only a pull-request-reviewer runs on Claude Opus through this launcher; the '
-                 'maintainer starts an Opus senior from a Claude Code session'),
+                 'principal starts an Opus senior from a Claude Code session'),
                 ('a Claude junior',
                  launcher('start', tmp, brief, '--model', CLAUDE_OPUS, '--parent', 'none'),
                  'only a pull-request-reviewer runs on Claude Opus through this launcher; the '
-                 'maintainer starts an Opus senior from a Claude Code session'),
+                 'principal starts an Opus senior from a Claude Code session'),
                 ('a detached Claude reviewer',
                  launcher('start', tmp, brief, '--agent', 'pull-request-reviewer', '--model',
                           CLAUDE_OPUS, '--parent', 'none', '--detach', '--pull-request',
@@ -15546,7 +15548,7 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                                     (CLAUDE_OPUS, REVIEW_ROLE))],
                    [None, sonnet_only,
                     'only a pull-request-reviewer runs on Claude Opus through this launcher; the '
-                    'maintainer starts an Opus senior from a Claude Code session',
+                    'principal starts an Opus senior from a Claude Code session',
                     None, None, None])
 
             # THE OPUS SENIOR (#495).
@@ -15635,7 +15637,7 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                 os.unlink(session_path(session, '.json'))
 
             opus_only = ('only a pull-request-reviewer runs on Claude Opus through this launcher; '
-                         'the maintainer starts an Opus senior from a Claude Code session')
+                         'the principal starts an Opus senior from a Claude Code session')
             not_shown = ('it is not shown to be a security lane; apply the test in '
                          'script/senior_model, then add a Security: yes line or start a senior on '
                          'the default model')

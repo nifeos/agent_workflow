@@ -90,8 +90,8 @@ it works: one row per repository, and the row is live while its heartbeat is ins
 ## What the owner is
 
 [`agents/repo-owner.md`](https://github.com/nifeos/agent_workflow/blob/main/agents/repo-owner.md)
-is the job description. The owner is the repository's single-threaded maintainer of record: it owns
-the roadmap and the issue queue, the issue and pull request dependencies, the repository's settings
+is the job description. The owner is its repository's single-threaded owner: it holds the roadmap
+and the issue queue, the issue and pull request dependencies, the repository's settings
 and its own record, and it delegates execution to lanes. It does not write code and does not merge
 by hand.
 
