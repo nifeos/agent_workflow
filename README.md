@@ -55,7 +55,7 @@ could not be read. CI runs it on every pull request, and a pull request merges o
 `script/visible_text --selftest`, `script/owners --selftest`, `script/gh_reads --selftest`,
 `script/stable --selftest`, `script/stable_worktree --selftest`, `script/canary --selftest`,
 `script/heavy --selftest`, `script/reproduction --selftest`, `script/rework_report --selftest`,
-`script/scratch_sweep --selftest`,
+`script/scratch_sweep --selftest`, `script/low_risk_review.py --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
 `script/lint` runs `script/owners check` too, so an action script with no registered owner, a
 duplicate action or a missing owner definition is a red run.
