@@ -1859,7 +1859,9 @@ specification and each block it names, the diff changes or `--block` adds, and p
 block: `advances`, `edits`, `carried`, `refused` or `complete`.
 
 It refuses a change that completes a block and names neither the block edit nor a carrier, and one
-whose specification moves the block without naming a status change and a delivery citation. Exit
+whose specification moves the block without naming a status change and a delivery citation. It
+cannot see a change that closes a block's last open finding when the specification neither names
+the block nor declares a status; the plan reviewer judges that. Exit
 is 3 on a refusal and 5 when every named block is already terminal at the base commit. The plan
 review runs it in item 7 and makes each `refused` line Blocking
 (`agents/pull-request-reviewer.md`). The block is read at the pull request's base commit from a
