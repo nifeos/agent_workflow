@@ -8,7 +8,7 @@
 
 Every agent starts at about 46k tokens before its brief (#40). This is the repeatable measurement,
 so a trim to a definition, a skill or an instructions file can be measured before and after. The
-maintainer runs it after such a change, and with the weekly lane measures, to see drift.
+orchestrator runs it after such a change, and with the weekly lane measures, to see drift.
 
 `definitions` measures a checkout, or each `PATH` that names one, without a session: every agent in
 `agents/*.md` and every skill in `skills/*/SKILL.md`, with the characters of its frontmatter

@@ -163,7 +163,7 @@ agent outside a launched session is not refused `timer on` or `timer off`, as wi
 short is not listed: it has no state file, and its caller ended with it. A foreground `continue`
 that `stop` ended is listed, though nothing but its caller can say what it was for. A run that a
 launcher from an older checkout started is ended like any other. `stop` does not end the
-maintainer's own sessions, in opencode or in Claude Code, and its last line does not speak of them;
+architect's own sessions, in opencode or in Claude Code, and its last line does not speak of them;
 a run they started through the launcher is ended. A review that `stop` ends is dropped from the
 review queue: `script/review_wait` reads its end as `review-missing`, and the closed gate refuses
 the wake of the shepherd. After `start`, the `review` route of the next sweep queues the review
