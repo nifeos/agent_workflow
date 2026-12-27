@@ -13,8 +13,8 @@
     triage.py claimed <owner>/<repo>           assigned issues whose standing claim has lapsed
     triage.py migrate <owner>/<repo> --dry-run | --write <count>
                                                fill in the Priority and type of triaged issues
-    triage.py raise <owner>/<repo> <N> --priority <word>
-                                               raise the Priority of one issue
+    triage.py set-priority <owner>/<repo> <N> --priority <word> --reason <why>
+                                               set the Priority of one issue
     triage.py stale <owner>/<repo> [<owner>/<repo>...]
                                                print repositories with a stale untriaged issue
     triage.py --selftest
@@ -140,19 +140,25 @@ mutation that fails stops the run, with `triage.py: #<N>: <reason>` and no last 
 written stays, and a field written before a refused type is printed first. To go on, run
 `--dry-run` again and give its count.
 
-`raise` sets the native `Priority` field of one open issue to `--priority <word>` (`low`, `medium`,
-`high` or `urgent`), for the repository's owner. It takes held, claimed and untriaged issues too. It
-never lowers a priority, whoever set it, because GitHub shows the same login for an owner's write
-and a person's. It refuses, with `triage.py: <reason>` and exit 1, in this order: an issue that is
-not open (`#<N> is not an open issue`); one that is not accepted (`#<N> untrusted intake`), of which
-nothing else is read or printed; a field set to an option that is not a level; a word below the
-level in force, which is the field as read directly before the write, else the body's line, and is
-at least an escaped defect's Severity; for an escaped defect, a word below its Severity, also when
-no level is in force; `urgent` for anything but an escaped defect with Severity `high`; and an
-organization with no `Priority` option of that name. When the field holds the word already, it
-prints `#<N> Priority is <word>` and writes nothing. Else it writes the field, also when the word is
-only the level in force, and prints `#<N> Priority <old or unset> to <word>`. It writes no type,
-label, comment or body.
+`set-priority` sets the native `Priority` field of one open issue to `--priority <word>` (`low`,
+`medium`, `high` or `urgent`), higher or lower, and needs `--reason <why>` with non-empty stripped
+text. It takes held, claimed and untriaged issues too. It comments `Priority set to <word>:
+<reason>` on the issue as the record of the level it set; a level with no such trusted comment, and
+no older `Priority raised from <old> to <new>:` comment, is read as set by hand when it differs
+from the Priority the issue was filed with. It refuses, with `triage.py: <reason>` and exit 1, in
+this order: an issue that is not open (`#<N> is not an open issue`); one that is not accepted
+(`#<N> untrusted intake`), of which nothing else is read or printed; a field set to an option that
+is not a level; a word below an escaped defect's Severity floor (`high` when Severity is `high` and
+the field is already `high`, else `urgent` when Severity is `high`, else the Severity); a word
+below what an open accepted issue that waits behind it needs (`urgent` is a `high` floor unless
+this issue is an escaped defect with Severity `high`), refused only when the word is also below
+the level in force, so a raise and the level in force are never refused by this floor; a level set
+by hand, where the field differs from the Priority the issue was filed with and from the last
+trusted record, an older record of the same value not counting; `urgent` for anything but an
+escaped defect with Severity `high`; and an organization with no `Priority` option of that name.
+When the field holds the word already, it prints `#<N> Priority is <word>` and writes nothing.
+Else it writes the field, posts the record comment, and prints `#<N> Priority <old or unset> to
+<word>`. It writes no type, label or body.
 
 `inbox --dry-run` prints the same lines, except a `not written` line, which it never prints, and
 changes nothing. `inbox` prints one line for each acted
@@ -244,21 +250,22 @@ on the issue where its host runs Claude seniors. It takes no `--label` and no `-
 `script/orchestrator pass` reads `for_owner`, not `stale`, and starts a full owner run, never a
 triage-only run.
 
-Exit 0 on success, 1 when GitHub fails, the count of `migrate --write` differs or `raise` refuses,
-2 on bad usage.
+Exit 0 on success, 1 when GitHub fails, the count of `migrate --write` differs or `set-priority`
+refuses, 2 on bad usage.
 
 BUGS.
 
 1. `inbox` reads an issue's first 100 comments; a `Triage: missing` comment past them is not seen,
    and the issue is commented again.
-2. A field that a person sets between the read and the write of `inbox`, `migrate` or `raise` is
-   overwritten.
+2. A field that a person sets between the read and the write of `inbox`, `migrate` or
+   `set-priority` is overwritten.
 3. A field, type or comment that was not written is not tried again, because `inbox` does not
    revisit a labelled issue. `migrate` writes the field or type.
 4. `triage.py label` writes neither field nor type.
 5. An issue that is closed or relabelled while `migrate` runs is still written, and one whose body
    is edited while it runs is written from the body that the list gave.
-6. The labels and the body that `raise` judges by are those that the list gave just before.
+6. The labels, body and comments that `set-priority` judges by are those that the list gave just
+   before.
 7. `claimed` reads only an issue's first 100 comments, so a claim marker past them is seen as no
    claim comment.
 8. `claimed` prints a reserved issue on every run, because a comment saying why an assignee keeps it
@@ -268,14 +275,31 @@ BUGS.
 10. `revisit` goes by `updatedAt`, which any comment or label moves, the `Triage: missing` comment
     of `inbox` included. Such an issue is not listed for another 14 days, although nobody asked
     whether it still applies.
+11. `set-priority` reads only the first 100 comments of an issue, so a record past them is not seen
+    and the level reads as set by hand.
+12. `set-priority` does not see a waiter in another repository, or one behind a chain through
+    another repository or through a pull request, because `deps.py graph` reads one repository and
+    the walk follows issues only.
+13. `ready` and `set-priority` can disagree about the need of a waiter once #746 (the pull request
+    of #706) lands, since `set-priority` reads one repository.
+14. A refused comment after the field write leaves the new level with no record, which a later run
+    reads as set by hand. Posting `Priority set to <word>: <reason>` on the issue restores the
+    record.
+15. A level that `raise` set, with no record, reads as set by hand.
+16. A level that a person sets by hand to the filed Priority, or to the last recorded level, is not
+    told from an agent's.
+17. The filed Priority is read from the body as it is now.
 
 Name: the command security is provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495,
 and so are NATIVE_QUERY, SET_PRIORITY_MUTATION, SET_TYPE_MUTATION and write_native, minted
 2026-12-24 (UTC) in nifeos/agent_workflow#571. read_native, native_writes, set_priority and
 set_type are provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#586, and so is the
-command migrate with `--write <count>`, minted 2026-12-24 (UTC) in nifeos/agent_workflow#594. The
-command raise with `--priority <word>`, and raise_to, are provisional, minted 2026-12-24 (UTC) in
-nifeos/agent_workflow#602. own_words is provisional, minted 2026-12-25 (UTC) by
+command migrate with `--write <count>`, minted 2026-12-24 (UTC) in nifeos/agent_workflow#594.
+set-priority with `--reason <why>`, set_priority_level, PRIORITY_SET_COMMENT, PRIORITY_RECORD,
+last_priority_record, hand_set and waiting_behind are provisional, minted 2026-12-26 (UTC) in
+nifeos/agent_workflow#716. The command `raise` and `raise_to`, minted 2026-12-24 (UTC) in
+nifeos/agent_workflow#602, and the old form of `PRIORITY_RAISED_COMMENT`, added 2026-12-20 (UTC) in
+nifeos/agent_workflow#300, are removed. own_words is provisional, minted 2026-12-25 (UTC) by
 lane/242-edited-readers. CLEANUP_TITLE and the mark `merged part:` are provisional, minted
 2026-12-26 (UTC) in nifeos/agent_workflow#724. The command claimed, CLAIM_MARKER, CLAIM_FIELD,
 CLAIM_QUIET_HOURS, CLAIM_PERSON_DAYS, in_trusted_org, comment_time, trusted_triage_time,
@@ -334,8 +358,12 @@ PRIORITIES = ('low', 'medium', 'high')
 # Severity of `high` gives it.
 LEVELS = (*PRIORITIES, 'urgent')
 ESCAPED_DEFECT_LABEL = 'escaped-defect'
-PRIORITY_RAISED_COMMENT = ("Priority raised from {stated} to {level}: an escaped defect's "
+PRIORITY_SET_COMMENT = 'Priority set to {level}: {reason}'
+PRIORITY_RAISED_COMMENT = ("Priority set to {level}: raised from {stated}, an escaped defect's "
                            'Priority is at least its Severity.')
+PRIORITY_RECORD = re.compile(
+    r'^Priority (?:set to (low|medium|high|urgent)|raised from \S+ to '
+    r'(low|medium|high|urgent)):')
 WORK_FORM = os.path.normpath(os.path.join(
     os.path.dirname(os.path.abspath(__file__)), '..', '..', '..',
     '.github', 'ISSUE_TEMPLATE', 'work.yml'))
@@ -624,6 +652,73 @@ def priority_raise(issue):
     if LEVELS.index(current) < LEVELS.index(severity):
         return (current, priority_for(issue))
     return None
+
+
+def last_priority_record(issue, trusted):
+    """The level of the last trusted Priority record comment, or None."""
+    level = None
+    for comment in issue.get('comments', []):
+        if not own_words(comment, trusted):
+            continue
+        login = author_login(comment.get('author'))
+        body = comment.get('body')
+        if trust.outside_report(login, body, trusted.bots):
+            continue
+        if not isinstance(body, str):
+            continue
+        found = PRIORITY_RECORD.match(body.split('\n', 1)[0])
+        if found:
+            level = found.group(1) or found.group(2)
+    return level
+
+
+def hand_set(issue, value, trusted):
+    """True when a set field's level counts as set by hand."""
+    if value is None:
+        return False
+    stated = priority_word(field_text(issue.get('body') or '', ('priority',)))
+    filed = priority_for(dict(issue, priority=None))
+    if value == stated or value == filed:
+        return False
+    return last_priority_record(issue, trusted) != value
+
+
+def waiting_behind(repo, number, settings, items, trusted):
+    """The highest Priority needed by an accepted open issue that waits behind this one."""
+    import deps  # here, since deps imports this module
+    by_ref = {f'{repo}#{issue["number"]}'.lower(): issue for issue in items}
+    edges = [(blocker.lower(), blocked.lower())
+             for blocker, blocked in deps.graph(repo, settings, trusted)]
+    start = f'{repo}#{number}'.lower()
+    reached = {start}
+    accepted = {}
+    changed = True
+    while changed:
+        changed = False
+        for blocker, blocked in edges:
+            if blocker not in reached or blocked in reached or blocked not in by_ref:
+                continue
+            if blocked not in accepted:
+                accepted[blocked] = issue_accepted(
+                    repo, by_ref[blocked], trusted, run=gh)
+            if accepted[blocked]:
+                reached.add(blocked)
+                changed = True
+    levels = {}
+    for ref in reached:
+        if ref == start:
+            continue
+        issue = by_ref[ref]
+        if (names(issue) & {'needs-bench', 'needs-architect'}
+                or issue.get('title') == CLEANUP_TITLE):
+            continue
+        level = priority_for(issue)
+        if level is not None:
+            levels.setdefault(level, []).append(issue['number'])
+    if not levels:
+        return (None, [])
+    needed = max(levels, key=LEVELS.index)
+    return (needed, [f'{repo}#{issue_number}' for issue_number in sorted(levels[needed])])
 
 
 def by_priority(issue):
@@ -1299,34 +1394,60 @@ def migrate(repo, settings, expected=None):
     return 0
 
 
-def raise_to(repo, number, word, settings):
-    """Raise the native `Priority` field of one issue to `word`; never lower it."""
-    issue = next((i for i in issues(repo) if i['number'] == number), None)
+def set_priority_level(repo, number, word, reason, settings):
+    """Set the native `Priority` field of one issue to `word`, higher or lower, and comment."""
+    items = issues(repo)
+    issue = next((i for i in items if i['number'] == number), None)
     if issue is None:
         raise Failure(f'#{number} is not an open issue')
-    if not issue_accepted(repo, issue, trust.load_trust(settings, run=gh)):
+    trusted = trust.load_trust(settings, run=gh)
+    if not issue_accepted(repo, issue, trusted):
         raise Failure(f'#{number} untrusted intake')
     found = read_native(repo, number)
     value = found['value']
     if value is not None and value not in LEVELS:
         raise Failure(f'#{number} Priority is set to an option that is not a level')
-    level = priority_for(dict(issue, priority=value))
-    if level is not None and LEVELS.index(word) < LEVELS.index(level):
-        raise Failure(f'#{number} Priority is {level}, and raise never lowers one')
     escaped = ESCAPED_DEFECT_LABEL in names(issue)
     severity = severity_word(issue.get('body') or '') if escaped else None
-    if severity is not None and LEVELS.index(word) < LEVELS.index(severity):
-        raise Failure(f"#{number} Severity is {severity}, and an escaped defect's Priority is "
-                      'at least that')
+    if severity is not None:
+        if severity == 'high' and value == 'high':
+            floor = 'high'
+        elif severity == 'high':
+            floor = 'urgent'
+        else:
+            floor = severity
+        if LEVELS.index(word) < LEVELS.index(floor):
+            raise Failure(f"#{number} Severity is {severity}, and an escaped defect's Priority "
+                          f'is at least {floor}')
+    needed, refs = waiting_behind(repo, number, settings, items, trusted)
+    if needed is not None:
+        floor = needed
+        if needed == 'urgent' and not (escaped and severity == 'high'):
+            floor = 'high'
+        current = priority_for(dict(issue, priority=value))
+        if (LEVELS.index(word) < LEVELS.index(floor)
+                and (current is None or LEVELS.index(word) < LEVELS.index(current))):
+            raise Failure(f'#{number} Priority {word} is below {floor} needed by '
+                          f"{', '.join(refs)}, which wait behind it")
     if value == word:
         print(f'#{number} Priority is {word}')
         return 0
+    if hand_set(issue, value, trusted):
+        raise Failure(f'#{number} Priority {value} was set by hand, so it is left; comment on '
+                      'the issue instead')
     if word == 'urgent' and severity != 'high':
         raise Failure(f'#{number} urgent is only for an escaped defect with Severity high')
     if found['field'] is None or word not in found['field'][1]:
         raise Failure(f'#{number} the organization has no Priority option {word}')
     field, options = found['field']
     set_priority(found['id'], (field, options[word]))
+    try:
+        gh('issue', 'comment', str(number), '-R', repo, '--body',
+           PRIORITY_SET_COMMENT.format(level=word, reason=reason))
+    except Failure as err:
+        raise Failure(
+            f"#{number} Priority is now {word}, and the comment was refused ({err}); post "
+            f"'Priority set to {word}: {reason}' on the issue to restore the record")
     print(f"#{number} Priority {value or 'unset'} to {word}")
     return 0
 
@@ -1429,13 +1550,15 @@ def main(argv):
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument('command',
                         choices=('list', 'ready', 'revisit', 'label', 'security', 'hold',
-                                 'release', 'inbox', 'missing', 'claimed', 'migrate', 'raise'))
+                                 'release', 'inbox', 'missing', 'claimed', 'migrate',
+                                 'set-priority'))
     parser.add_argument('repo')
     parser.add_argument('number', nargs='?', type=int)
     parser.add_argument('--label')
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--write')
     parser.add_argument('--priority')
+    parser.add_argument('--reason')
     try:
         args = parser.parse_args(argv)
     except SystemExit:
@@ -1460,11 +1583,13 @@ def main(argv):
     if args.command == 'security' and (args.number is None or args.label is not None):
         print(usage, file=sys.stderr)
         return 2
-    if args.command == 'raise' and (args.number is None or args.priority not in LEVELS
-                                    or args.label is not None):
-        print(usage, file=sys.stderr)
-        return 2
-    if args.command != 'raise' and args.priority is not None:
+    if args.command == 'set-priority':
+        if (args.number is None or args.priority not in LEVELS
+                or args.reason is None or not args.reason.strip()
+                or args.label is not None):
+            print(usage, file=sys.stderr)
+            return 2
+    elif args.priority is not None or args.reason is not None:
         print(usage, file=sys.stderr)
         return 2
     try:
@@ -1481,8 +1606,9 @@ def main(argv):
         if args.command == 'migrate':
             return migrate(args.repo, settings,
                            expected=None if args.dry_run else int(args.write))
-        if args.command == 'raise':
-            return raise_to(args.repo, args.number, args.priority, settings)
+        if args.command == 'set-priority':
+            return set_priority_level(args.repo, args.number, args.priority, args.reason,
+                                      settings)
         if args.command == 'list':
             trusted = trust.load_trust(settings, run=gh)
             for issue in untriaged(issues(args.repo), labels):
@@ -1855,9 +1981,10 @@ def selftest():
                     'author': author or {'login': 'member'},
                     'closed_by': list(closed_by), 'assignedAt': assigned_at}
 
-        def comment(body, login='member', bot=False, created=None):
+        def comment(body, login='member', bot=False, created=None, lastEditedAt=None,
+                    editor=None):
             return {'author': {'login': login, 'is_bot': bot}, 'body': body,
-                    'createdAt': created}
+                    'createdAt': created, 'lastEditedAt': lastEditedAt, 'editor': editor}
 
         def issue_node(item):
             author = item.get('author')
@@ -1878,7 +2005,9 @@ def selftest():
                                 'login': login}
                                if login is not None else None),
                     'body': entry.get('body'),
-                    'createdAt': entry.get('createdAt')})
+                    'createdAt': entry.get('createdAt'),
+                    'lastEditedAt': entry.get('lastEditedAt'),
+                    'editor': entry.get('editor')})
             values = []
             if item.get('priority'):
                 values = [{'name': item['priority'].capitalize(), 'field': {'name': 'Priority'}}]
@@ -3115,7 +3244,7 @@ def selftest():
                 return [write for write in found if write[0] == 'type']
 
             def raised_text(stated, level):
-                return (f"Priority raised from {stated} to {level}: an escaped defect's "
+                return (f"Priority set to {level}: raised from {stated}, an escaped defect's "
                         'Priority is at least its Severity.')
 
             low_fields = all_fields.replace('**Priority:** high', '**Priority:** low')
@@ -3496,10 +3625,14 @@ def selftest():
                     {'field': {'name': 'Priority'}})],
                 [unwritten('the answer is malformed')] * 3))
 
-            def raised(word, item, number=140, fail=None, **native):
-                fake, recorded = fake_inbox([item], fail=fail, **native)
+            def set_priority_run(word, fixture, number=140, reason='because', fail=None,
+                                 repo='o/r', **native):
+                if isinstance(fixture, dict):
+                    fixture = [fixture]
+                fake, recorded = fake_inbox(fixture, fail=fail, **native)
                 rc, out, err = run_main(
-                    ['raise', 'o/r', str(number), '--priority', word], fake)
+                    ['set-priority', repo, str(number), '--priority', word, '--reason', reason],
+                    fake)
                 return rc, out, err, writes(recorded), recorded
 
             def target(body=None, priority=None, label_names=(), **given):
@@ -3517,102 +3650,350 @@ def selftest():
             def refusal(reason):
                 return (1, '', f'triage.py: #140 {reason}\n', [])
 
-            def lower_than(level):
-                return refusal(f'Priority is {level}, and raise never lowers one')
+            def record_call(number=140, word='high', reason='because', repo='o/r'):
+                return ('issue', 'comment', str(number), '-R', repo, '--body',
+                        f'Priority set to {word}: {reason}')
+
+            def issue_comments(got):
+                return [call for call in got[4] if call[:2] == ('issue', 'comment')]
 
             only_urgent = refusal('urgent is only for an escaped defect with Severity high')
             unstated = all_fields.replace('**Priority:** high\n', '')
+            hand_refusal = refusal('Priority high was set by hand, so it is left; comment on '
+                                   'the issue instead')
+            saved_graph = deps.graph
+
+            def empty_graph(repo, settings=None, trusted=None, reads=None):
+                return []
+
+            deps.graph = empty_graph
 
             usage_got = []
-            for argv in (['raise', 'o/r', '--priority', 'high'], ['raise', 'o/r', '140'],
-                         ['raise', 'o/r', '140', '--priority', 'High'],
-                         ['raise', 'o/r', '140', '--priority', 'x'],
-                         ['raise', 'o/r', '140', '--priority', 'high', '--label', 'blocked'],
-                         ['raise', 'o/r', '140', '--priority', 'high', '--dry-run'],
-                         ['raise', 'o/r', '140', '--priority', 'high', '--write', '1'],
-                         ['inbox', 'o/r', '--priority', 'high'],
-                         ['label', 'o/r', '140', '--priority', 'high']):
+            for argv in (
+                    ['set-priority', 'o/r', '--priority', 'high', '--reason', 'why'],
+                    ['set-priority', 'o/r', '140', '--priority', 'high'],
+                    ['set-priority', 'o/r', '140', '--priority', 'high', '--reason', '   '],
+                    ['set-priority', 'o/r', '140', '--reason', 'why'],
+                    ['set-priority', 'o/r', '140', '--priority', 'High', '--reason', 'why'],
+                    ['set-priority', 'o/r', '140', '--priority', 'x', '--reason', 'why'],
+                    ['set-priority', 'o/r', '140', '--priority', 'high', '--reason', 'why',
+                     '--label', 'blocked'],
+                    ['set-priority', 'o/r', '140', '--priority', 'high', '--reason', 'why',
+                     '--dry-run'],
+                    ['set-priority', 'o/r', '140', '--priority', 'high', '--reason', 'why',
+                     '--write', '1'],
+                    ['inbox', 'o/r', '--priority', 'high'],
+                    ['label', 'o/r', '140', '--priority', 'high'],
+                    ['inbox', 'o/r', '--reason', 'why'],
+                    ['label', 'o/r', '140', '--reason', 'why']):
                 fake, recorded = fake_inbox([target()])
                 usage_got.append((run_main(argv, fake)[0], recorded))
-            cases.append(('raise: bad usage exits 2 and calls nothing', usage_got,
-                          [(2, [])] * 9))
+            cases.append(('set-priority: bad usage exits 2 and calls nothing', usage_got,
+                          [(2, [])] * len(usage_got)))
 
-            got = raised('high', target(low_fields, 'low'))
+            got = set_priority_run('high', target(low_fields, 'low'))
             cases.append((
-                'raise: a low field is raised with one mutation',
-                (got[:4], [c for c in got[4] if c[:1] == ('issue',)]), (wrote('high', 'low'), [])))
+                'set-priority: a low field is raised, commented and printed',
+                (got[:4], issue_comments(got), [c for c in got[4] if c[:1] == ('issue',)]),
+                (wrote('high', 'low'), [record_call()], [record_call()])))
             cases.append((
-                'raise: the old value of an unset field is unset, not the body word',
-                raised('high', target(low_fields))[:4], wrote('high', 'unset')))
+                'set-priority: the old value of an unset field is unset, not the body word',
+                set_priority_run('high', target(low_fields))[:4], wrote('high', 'unset')))
             cases.append((
-                'raise: the body word is written to an unset field',
-                raised('high', target())[:4], wrote('high', 'unset')))
+                'set-priority: the body word is written to an unset field',
+                set_priority_run('high', target())[:4], wrote('high', 'unset')))
+            got = set_priority_run('high', target(low_fields, 'low'),
+                                   reason='the roadmap changed')
             cases.append((
-                'raise: a set field is not lowered',
-                raised('medium', target(unstated, 'high'))[:4], lower_than('high')))
+                'set-priority: posts the reason in the record comment',
+                (got[:4], issue_comments(got)),
+                (wrote('high', 'low'), [record_call(reason='the roadmap changed')])))
+
+            got = set_priority_run(
+                'medium', target(low_fields, 'high',
+                                 comments=[comment('Priority set to high: raised')]))
             cases.append((
-                'raise: the body word is not lowered',
-                raised('medium', target())[:4], lower_than('high')))
+                'set-priority: lowers a level an agent set by its record',
+                (got[:4], issue_comments(got)),
+                (wrote('medium', 'high'), [record_call(word='medium')])))
+            got = set_priority_run('medium', target(all_fields, 'high'))
             cases.append((
-                'raise: the fresh read wins over the list',
-                raised('medium', target(unstated, 'low'),
-                       values=[{'name': 'High', 'field': {'name': 'Priority'}}])[:4],
-                lower_than('high')))
+                'set-priority: lowers a level equal to the filed Priority with no record',
+                (got[:4], issue_comments(got)),
+                (wrote('medium', 'high'), [record_call(word='medium')])))
+            got = set_priority_run(
+                'medium', target(low_fields, 'high',
+                                 comments=[comment(
+                                     'Priority raised from low to high: an escaped defect\'s '
+                                     'Priority is at least its Severity.')]))
             cases.append((
-                'raise: a Severity of high makes the level urgent',
-                raised('high', target(severe('high'), 'low', defect))[:4],
-                lower_than('urgent')))
+                'set-priority: accepts the old Priority raised from record',
+                (got[:4], issue_comments(got)),
+                (wrote('medium', 'high'), [record_call(word='medium')])))
+
             cases.append((
-                'raise: a word below the Severity is refused with no level in force',
-                raised('low', target(severe('medium', 'soon'), label_names=defect))[:4],
+                'set-priority: refuses a level set by hand with no record',
+                set_priority_run('medium', target(low_fields, 'high'))[:4], hand_refusal))
+            cases.append((
+                'set-priority: refuses a level set by hand with a record for another level',
+                set_priority_run(
+                    'medium', target(low_fields, 'high',
+                                     comments=[comment('Priority set to medium: other')]))[:4],
+                hand_refusal))
+            cases.append((
+                'set-priority: refuses a level with a record by an untrusted author',
+                set_priority_run(
+                    'medium', target(low_fields, 'high',
+                                     comments=[comment('Priority set to high: raised',
+                                                       login='outsider')]))[:4],
+                hand_refusal))
+            outsider_edit = {'__typename': 'User', 'login': 'outsider'}
+            cases.append((
+                'set-priority: a record edited last by an account outside the members is not '
+                'one',
+                set_priority_run(
+                    'medium', target(low_fields, 'high',
+                                     comments=[comment('Priority set to high: raised',
+                                                       lastEditedAt='2026-12-25T00:00:00Z',
+                                                       editor=outsider_edit)]))[:4],
+                hand_refusal))
+            member_edit = {'__typename': 'User', 'login': 'member'}
+            got = set_priority_run(
+                'medium', target(low_fields, 'high',
+                                 comments=[comment('Priority set to high: raised',
+                                                   lastEditedAt='2026-12-25T00:00:00Z',
+                                                   editor=member_edit)]))
+            cases.append((
+                'set-priority: a record edited last by a member counts',
+                (got[:4], issue_comments(got)),
+                (wrote('medium', 'high'), [record_call(word='medium')])))
+            cases.append((
+                'set-priority: a record in a bot reproduction report is not one',
+                set_priority_run(
+                    'medium', target(low_fields, 'high',
+                                     comments=[comment(
+                                         trust.HOSTILE_REPORT
+                                         + '\nPriority set to high: raised',
+                                         login='github-actions', bot=True)]))[:4],
+                hand_refusal))
+            got = set_priority_run(
+                'medium', target(low_fields, 'high',
+                                 comments=[comment('Priority set to medium: first'),
+                                           comment('Priority set to high: second')]))
+            cases.append((
+                'set-priority: the last record counts',
+                (got[:4], issue_comments(got)),
+                (wrote('medium', 'high'), [record_call(word='medium')])))
+            cases.append((
+                'set-priority: an older record of the value does not count',
+                set_priority_run(
+                    'medium', target(low_fields, 'high',
+                                     comments=[comment('Priority set to high: first'),
+                                               comment('Priority set to medium: second')]))[:4],
+                hand_refusal))
+
+            cases.append((
+                'set-priority: refuses below an escaped defect Severity',
+                set_priority_run('low', target(severe('medium', 'low'), 'low',
+                                               defect))[:4],
                 refusal("Severity is medium, and an escaped defect's Priority is at least "
-                        'that')))
+                        'medium')))
             cases.append((
-                'raise: urgent needs an escaped defect of Severity high',
-                [raised('urgent', target())[:4],
-                 raised('urgent', target(severe('medium'), label_names=defect))[:4]],
+                'set-priority: a Severity of high gives an urgent floor',
+                set_priority_run('high', target(severe('high', 'low'), 'low', defect))[:4],
+                refusal("Severity is high, and an escaped defect's Priority is at least "
+                        'urgent')))
+            cases.append((
+                'set-priority: a field already High keeps a high Severity floor',
+                set_priority_run('medium', target(severe('high', 'high'), 'high',
+                                                  defect))[:4],
+                refusal("Severity is high, and an escaped defect's Priority is at least "
+                        'high')))
+            cases.append((
+                'set-priority: a word below the Severity is refused with no level in force',
+                set_priority_run('low', target(severe('medium', 'soon'),
+                                               label_names=defect))[:4],
+                refusal("Severity is medium, and an escaped defect's Priority is at least "
+                        'medium')))
+            cases.append((
+                'set-priority: a field already High is kept with a high Severity',
+                set_priority_run('high', target(severe('high', 'high'), 'high',
+                                                defect))[:4],
+                kept('high')))
+            cases.append((
+                'set-priority: the fresh read wins over the list',
+                set_priority_run('medium', target(unstated, 'low'),
+                                 values=[{'name': 'High',
+                                          'field': {'name': 'Priority'}}])[:4],
+                hand_refusal))
+            got = set_priority_run('high', target(severe('high', 'low'), 'low'))
+            cases.append((
+                'set-priority: a Severity without the label gives no floor',
+                got[:4], wrote('high', 'low')))
+            cases.append((
+                'set-priority: a Severity without the label gives no urgent',
+                set_priority_run('urgent', target(severe('high')))[:4], only_urgent))
+            cases.append((
+                'set-priority: urgent needs an escaped defect of Severity high',
+                [set_priority_run('urgent', target())[:4],
+                 set_priority_run('urgent', target(severe('medium'),
+                                                   label_names=defect))[:4]],
                 [only_urgent] * 2))
+            got = set_priority_run('urgent', target(severe('high', 'high'), 'high', defect))
             cases.append((
-                'raise: a Severity without the label does not give urgent',
-                raised('urgent', target(severe('high')))[:4], only_urgent))
+                'set-priority: an escaped defect of Severity high is set urgent',
+                (got[:4], issue_comments(got)),
+                (wrote('urgent', 'high'), [record_call(word='urgent')])))
             cases.append((
-                'raise: an escaped defect of Severity high is raised to urgent',
-                raised('urgent', target(severe('high'), 'high', defect))[:4],
-                wrote('urgent', 'high')))
+                'set-priority: a field that holds the word is kept',
+                set_priority_run('high', target(priority='high'))[:4], kept('high')))
             cases.append((
-                'raise: a field that is urgent already is kept',
-                raised('urgent', target(priority='urgent'))[:4], kept('urgent')))
-            cases.append((
-                'raise: a field that holds the word is not written',
-                raised('high', target(priority='high'))[:4], kept('high')))
+                'set-priority: a field that is urgent already is kept',
+                set_priority_run('urgent', target(priority='urgent'))[:4], kept('urgent')))
 
             unread_got = [
-                raised('high', target(low_fields, title='secret title',
-                                      author={'login': 'stranger'})),
-                raised('high', target(low_fields, title='secret title'), number=141)]
+                set_priority_run('high', target(low_fields, title='secret title',
+                                                author={'login': 'stranger'})),
+                set_priority_run('high', target(low_fields, title='secret title'), number=141)]
             cases.append((
-                'raise: an issue that is not accepted or not open is not read',
+                'set-priority: an issue that is not accepted or not open is not read',
                 [(got[:4], [c for c in got[4] if 'query=' + NATIVE_QUERY in c],
                   'secret title' in got[1] + got[2]) for got in unread_got],
                 [(refusal('untrusted intake'), [], False),
                  ((1, '', 'triage.py: #141 is not an open issue\n', []), [], False)]))
 
             cases.append((
-                'raise: an option outside the levels is not written over',
-                raised('high', target(unstated),
-                       values=[{'name': 'Someday', 'field': {'name': 'Priority'}}])[:4],
+                'set-priority: an option outside the levels is not written over',
+                set_priority_run('high', target(unstated),
+                                 values=[{'name': 'Someday',
+                                          'field': {'name': 'Priority'}}])[:4],
                 refusal('Priority is set to an option that is not a level')))
             cases.append((
-                'raise: an organization without the field or the option is left',
-                [raised('high', target(low_fields), owner=owner)[:4]
+                'set-priority: an organization without the field or the option is left',
+                [set_priority_run('high', target(low_fields), owner=owner)[:4]
                  for owner in (organization(fields=[{}, effort_field]),
                                organization(fields=[single_field('F_priority', 'Priority',
                                                                  ('Low',))]))],
                 [refusal('the organization has no Priority option high')] * 2))
+            got = set_priority_run('high', target(low_fields, 'low'),
+                                   fail={'field': 'gh: refused'})
             cases.append((
-                'raise: a refused mutation exits 1 and prints no change',
-                raised('high', target(low_fields), fail={'field': 'gh: refused'})[:3],
-                (1, '', 'triage.py: gh: refused\n')))
+                'set-priority: a refused mutation exits 1 and prints no change',
+                (got[:3], issue_comments(got)), ((1, '', 'triage.py: gh: refused\n'), [])))
+            got = set_priority_run('high', target(low_fields, 'low'),
+                                   fail={'comment': 'gh: refused'})
+            cases.append((
+                'set-priority: a refused comment exits 1 after the field write',
+                (got[:3], writes(got[4]), issue_comments(got)),
+                ((1, '', "triage.py: #140 Priority is now high, and the comment was refused "
+                  "(gh: refused); post 'Priority set to high: because' on the issue to restore "
+                  'the record\n'),
+                 [priority_write('High')], [record_call()])))
+
+            def waiter(number, level, **given):
+                return issue(number, '2026-12-19T00:00:00Z', all_fields, priority=level,
+                             **given)
+
+            def with_edges(edges, thunk):
+                deps.graph = lambda repo, settings=None, trusted=None, reads=None: list(edges)
+                try:
+                    return thunk()
+                finally:
+                    deps.graph = empty_graph
+
+            got = with_edges(
+                [('o/r#140', 'o/r#150')],
+                lambda: set_priority_run('medium',
+                                         [target(all_fields, 'high'), waiter(150, 'high')]))
+            cases.append((
+                'set-priority: refuses below a high waiter',
+                got[:4],
+                refusal('Priority medium is below high needed by o/r#150, which wait behind '
+                        'it')))
+            got = with_edges(
+                [('o/r#140', 'o/r#150')],
+                lambda: set_priority_run('high',
+                                         [target(low_fields, 'low'), waiter(150, 'urgent')]))
+            cases.append((
+                'set-priority: an urgent waiter sets a low issue to high',
+                (got[:4], issue_comments(got)),
+                (wrote('high', 'low'), [record_call()])))
+            got = with_edges(
+                [('o/r#140', 'o/r#150')],
+                lambda: set_priority_run('medium',
+                                         [target(low_fields, 'low'), waiter(150, 'high')]))
+            cases.append((
+                'set-priority: a high waiter allows a low issue to be raised to medium',
+                (got[:4], issue_comments(got)),
+                (wrote('medium', 'low'), [record_call(word='medium')])))
+            got = with_edges(
+                [('o/r#140', 'o/r#150'), ('o/r#150', 'o/r#151')],
+                lambda: set_priority_run(
+                    'medium', [target(all_fields, 'high'), waiter(150, 'medium'),
+                               waiter(151, 'high')]))
+            cases.append((
+                'set-priority: the waiting floor is transitive and names the highest waiter',
+                got[:4],
+                refusal('Priority medium is below high needed by o/r#151, which wait behind '
+                        'it')))
+            excluded = [
+                waiter(150, 'urgent', label_names=('needs-bench',)),
+                waiter(150, 'urgent', label_names=('needs-architect',)),
+                waiter(150, 'urgent', title=CLEANUP_TITLE)]
+            got = [with_edges(
+                [('o/r#140', 'o/r#150'), ('o/r#150', 'o/r#151')],
+                lambda item=item: set_priority_run(
+                    'low', [target(all_fields, 'high'), item, waiter(151, 'medium')]))[:4]
+                for item in excluded]
+            cases.append((
+                'set-priority: a held or cleanup waiter is walked through but gives no floor',
+                got,
+                [refusal('Priority low is below medium needed by o/r#151, which wait behind '
+                         'it')] * 3))
+            got = with_edges(
+                [('nifeos/r#5', 'NifeOS/r#6')],
+                lambda: set_priority_run(
+                    'medium',
+                    [issue(5, '2026-12-19T00:00:00Z', all_fields, priority='high'),
+                     issue(6, '2026-12-19T00:00:00Z', all_fields, priority='high')],
+                    number=5, repo='NifeOS/r'))
+            cases.append((
+                'set-priority: compares refs without letter case',
+                got[:4],
+                (1, '', 'triage.py: #5 Priority medium is below high needed by NifeOS/r#6, '
+                 'which wait behind it\n', [])))
+            got = with_edges(
+                [('o/r#140', 'o/r#150')],
+                lambda: set_priority_run(
+                    'medium', [target(all_fields, 'high'),
+                               waiter(150, 'urgent', author={'login': 'stranger'})]))
+            cases.append((
+                'set-priority: an unaccepted waiter gives no floor',
+                (got[:4], issue_comments(got)),
+                (wrote('medium', 'high'), [record_call(word='medium')])))
+            got = with_edges(
+                [('o/r#140', 'o/r#150'), ('o/r#150', 'o/r#151')],
+                lambda: set_priority_run(
+                    'medium', [target(all_fields, 'high'),
+                               waiter(150, 'urgent', author={'login': 'stranger'}),
+                               waiter(151, 'high')]))
+            cases.append((
+                'set-priority: a high issue behind an unaccepted waiter gives no floor',
+                (got[:4], issue_comments(got)),
+                (wrote('medium', 'high'), [record_call(word='medium')])))
+            got = with_edges(
+                [('o/r#140', 'o/r#150'), ('o/r#150', 'o/r#151'),
+                 ('o/r#151', 'o/r#150')],
+                lambda: set_priority_run(
+                    'medium', [target(all_fields, 'high'), waiter(150, 'high'),
+                               waiter(151, 'high')]))
+            cases.append((
+                'set-priority: waiters that block each other end the walk and give their floor',
+                got[:4],
+                refusal('Priority medium is below high needed by o/r#150, o/r#151, which '
+                        'wait behind it')))
+            deps.graph = saved_graph
+            cases.append(('set-priority: restores deps graph', deps.graph is saved_graph, True))
 
             fixture_ob = [
                 issue(111, '2026-12-19T00:00:00Z', half_fields,
