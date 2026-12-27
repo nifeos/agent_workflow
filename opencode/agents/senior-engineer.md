@@ -500,13 +500,14 @@ take the lane, as `skills/queue/SKILL.md` says, before any edit.
 
 ## Answer a stop
 
-A brief whose first line, after any `Agent:` line, is `junior <session> stopped ...` or `junior
-<session> failed ...` wakes you for one answer. Your context is the brief, the specification and
-the worktree. Never read the junior's log or its session. Post a comment on the pull request,
-`Junior stop: <cause>`, so that the final senior counts it in the `Lane measures:` line.
+A brief whose first line, after any `Agent:` line, is `junior <session> stopped ...`, `junior
+<session> failed ...` or `junior <session> refused ...` wakes you for one answer. Your context is
+the brief, the specification and the worktree. Never read the junior's log or its session. Post a
+comment on the pull request, `Junior stop: <cause>`, so that the final senior counts it in the
+`Lane measures:` line.
 
-Read the session line first. When it says `stopped by`, neither bullet applies: the run's parent
-ended it on purpose. Never continue or replace the run. Post who stopped it as an ask
+Read the session line first. When it says `stopped by`, none of the bullets below applies: the
+run's parent ended it on purpose. Never continue or replace the run. Post who stopped it as an ask
 (`skills/writing/SKILL.md`, "Asking for a ruling") that says what is left, release the owner line
 (`none`, with the time) and end reporting it.
 
@@ -522,6 +523,9 @@ ended it on purpose. Never continue or replace the run. Post who stopped it as a
   such end in one lane is a stop: the work is too large for one session, so put how to split it as
   an ask. Otherwise continue the same session once, detached, with a message that says what is left.
   A second failure on one item goes to a fresh DeepSeek junior, supervised (step 6).
+- **Refused** (the provider refused the junior's first request). The junior did nothing, so the
+  branch is as the handoff left it. Do as for **Failed**; the message says to carry out the whole
+  brief.
 
 ## Lasting design lives in the tree
 

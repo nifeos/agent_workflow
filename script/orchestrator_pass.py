@@ -3028,7 +3028,7 @@ class Round:
         code, out, _err, timed_out = self.command(
             [sys.executable, script, 'wait', session, '--timeout', '0'], START_SECONDS,
             STOP_SECONDS)
-        first = (f'junior {re.escape(session)} (done|stopped|failed) '
+        first = (f'junior {re.escape(session)} (done|stopped|failed|refused) '
                  f'{re.escape(pull_request)}')
         if timed_out or code != 0 or not re.fullmatch(first, out.split('\n', 1)[0]):
             return None
@@ -10018,7 +10018,7 @@ def selftest(junior, module):
                    [([], [], [], ('resting', 0), [f'return-failed 1 ({pr})'])] * 5)
 
             got = []
-            for word in ('done', 'stopped', 'failed'):
+            for word in ('done', 'stopped', 'failed', 'refused'):
                 with scratch():
                     state = ended()
                     said = f'junior {sid("j")} {word} {pr}\n'
@@ -10026,7 +10026,7 @@ def selftest(junior, module):
                     got.append((len(seniors(r)), contents(returns_brief())))
             expect('return waiter words', got,
                    [(1, f'junior {sid("j")} {word} {pr}\n\n{may_arm}\n')
-                    for word in ('done', 'stopped', 'failed')])
+                    for word in ('done', 'stopped', 'failed', 'refused')])
 
             with scratch():
                 first, second = ended('j', 40), ended('k', 30, other_pr)
