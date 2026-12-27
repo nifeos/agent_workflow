@@ -116,8 +116,9 @@ gh api --paginate repos/<owner>/<repo>/issues/<N>/comments --jq '.[] | "\(.id) \
    `inbox.py read <owner>/<repo>`, and one item in full with `inbox.py item <owner>/<repo>#<N>`.
    A triage-only run ("Triage") does not run `inbox.py read`. Every other owner
    run, whatever item its brief names, reads the inbox and runs the triage step ("Triage":
-   `triage.py missing <owner>/<repo>`, the fill, then `triage.py inbox <owner>/<repo>`) before or
-   after its item; a one-item brief cannot narrow the run past this step.
+   `triage.py missing <owner>/<repo>`, `triage.py claimed <owner>/<repo>`, the fill, then
+   `triage.py inbox <owner>/<repo>`) before or after its item; a one-item brief cannot narrow the
+   run past this step.
 5. If your repository is the `report_repository` that `script/app_installations.toml` names in
    nifeos/agent_workflow, run `script/app_installations report` there at most once a day (UTC);
    the ledger's Health records the day of the last run and its exit status, and a day already
@@ -228,6 +229,21 @@ The Work form is `.github/ISSUE_TEMPLATE/work.yml` and the escaped-defect form i
 read it from nifeos/agent_workflow's `.github/ISSUE_TEMPLATE/` and write its sections the same
 way.
 
+In the triage step, also run `triage.py claimed <owner>/<repo>` as the lapsed-claim report; a
+triage-only run runs it too, since it changes nothing and counts against no budget. It prints
+`#<number> <title> claim lapsed: <detail>` for an assigned issue whose lane pull request merged or
+closed, whose lane claim comment is 6 hours old with no pull request, whose person claim is 14 days
+old with no pull request, or which is assigned with no claim comment after 6 hours. A claim with an
+open pull request is not listed, and held issues are not listed. For each line, read the issue and
+its lane pull request with `inbox.py item`, then close the issue when nothing remains, file what
+remains as its own issue and release the claim, or hold it with `blocked` when only an event is
+outstanding. Release a lane claim with
+`helpers/issue_claim.py release --issue <N> --repo <owner>/<repo> --reason <text>` from a checkout
+of a repository that carries it, and never release a hand assignment without the decision-maker.
+For a `no claim comment` line, read the issue first. When a trusted comment says why the assignee
+keeps it, or you cannot tell, change nothing and name the issue in your report. Never close such an
+issue or remove the assignee without the decision-maker.
+
 While you triage, add a native dependency for each issue an issue names as a blocker:
 `gh issue edit <N> -R <owner>/<repo> --add-blocked-by https://github.com/<owner>/<repo>/issues/<M>`
 (or `<M>` alone for an issue in the same repository). Write no `Blocked-by:` line for an
@@ -289,17 +305,19 @@ accepted issue, by its author or its owner, makes `trust.label_acceptance` retur
 member must reapply the accepted label before it is accepted again. `missing` does not list it to
 fill.
 
-A fleet agent is a role App or the host account naming its agent ID (nifeos/agent_workflow#310, the
-owner completes an untriaged issue that a fleet agent filed). A role App is one of the smelter Apps,
-`nife-smelter[bot]` or `partsfoundry-smelter[bot]`, trusted under `[trust] bots`; the other trusted
-bots, `dependabot[bot]` and `github-actions[bot]`, are not role Apps. The host account is
-`governance.decision_maker` when it is a GitHub login, `calef` in the shipped configuration, and the
-issue carries a line `Agent ID: <uuid>` in its body or in a trusted comment. The agent ID is a
-lowercase UUIDv7 from `script/agent_id`. Read comments only under the trust gate: an agent ID in an
-untrusted comment does not count, a comment with the output of a reproduction is left out by
-`trust.outside_report`, and a UUID that is not on an `Agent ID:` line (an owner string, a cited
-`senior` ID) never counts. An issue from the host account that carries a trusted `Triage:
-missing` comment and whose body names its filer is not waiting on its author. The body names its
+A fleet agent is a role App, `github-actions[bot]` in a repository of a `[trust] organizations`
+organization, or the host account (`governance.decision_maker` when a GitHub login, `calef` in the
+shipped configuration) naming its agent ID on an `Agent ID:` line in its body or a trusted comment,
+or whose oldest trusted `Triage: missing` comment is at least `[triage] host_days` (7 in the
+shipped configuration) old (nifeos/agent_workflow#310, the owner completes an untriaged issue that
+a fleet agent filed). A role App is one of the smelter Apps, `nife-smelter[bot]` or
+`partsfoundry-smelter[bot]`, trusted under `[trust] bots`. `dependabot[bot]` is not a fleet agent.
+The host account's agent ID is a lowercase UUIDv7 from `script/agent_id`. Read comments only under
+the trust gate: an agent ID in an untrusted comment does not count, a comment with the output of a
+reproduction is left out by `trust.outside_report`, and a UUID that is not on an `Agent ID:` line
+(an owner string, a cited `senior` ID) never counts. An issue from the host account that carries a
+trusted `Triage: missing` comment and whose body names its filer is not waiting on its author. The
+body names its
 filer only by a sentence that begins `Filed by` and ends `(<owner>/<repo>#<N>).`, anywhere in the
 body, or by a line that begins ``Found on lane `lane/<name>` ``; a pull request in an `Origin`,
 `Blocked-by` or `Dependencies` line, or cited anywhere else, is never the filer:
@@ -316,14 +334,19 @@ body, or by a line that begins ``Found on lane `lane/<name>` ``; a pull request 
 
 Apply the filer rule before `triage.py missing`: read with `read.py item` each host-account issue
 that `triage.py list` prints and that carries a trusted `Triage: missing` comment and no `Agent ID:`
-line, and follow the steps above for each whose body names its filer.
+line, and follow the steps above for each whose body names its filer. A host-account issue whose
+body names no filer waits on its author until that comment is `[triage] host_days` old, after which
+`missing` lists it and the owner fills it.
 
 Fill before you comment. Run `triage.py missing <owner>/<repo>` first: it prints
 `#<number> missing: <names>` for each untriaged accepted issue from a trusted author that lacks a
 field, does not carry a hold label, and either has no trusted `Triage: missing` comment or is
 fleet-agent-filed, oldest first, within the budget, and changes nothing; it lists a fleet-agent
 issue that already carries a trusted `Triage: missing` comment, and the owner fills it instead of
-waiting on its author. An issue that is not accepted prints `#<number> untrusted intake` before the
+waiting on its author. A `github-actions[bot]` issue in a repository of a `[trust] organizations`
+organization and a host-account issue whose oldest trusted `Triage: missing` comment is at least
+`[triage] host_days` old are fleet-agent-filed too. An issue that is not accepted prints
+`#<number> untrusted intake` before the
 budget check and does not count against it. An accepted issue whose author is outside `[trust]` is
 skipped and does not count against the budget, and `inbox` comments `Triage: missing` on it instead.
 For each issue printed as `missing:`, fill every field the issue's own text, the roadmap and its
@@ -366,9 +389,11 @@ owner: <field list>` for any fields it did fill. Name the held issue and its mis
 report. When a later run finds the fact, or someone adds the field, fill it, remove the hold with
 `triage.py release <owner>/<repo> <N> --label blocked`, and run `inbox`.
 
-An issue from a human or an outside author keeps waiting on its author. A human-filed issue carrying
-a trusted `Triage: missing` comment is not listed by `missing` and is skipped by `inbox`; an outside
-issue stays behind the trust gate.
+An issue from another member or an outside author keeps waiting on its author. A member-filed
+issue carrying a trusted `Triage: missing` comment is not listed by `missing` and is skipped by
+`inbox`; an outside issue stays behind the trust gate. A host-account issue waits only until its
+oldest trusted `Triage: missing` comment is `[triage] host_days` old, after which `missing` lists it
+and the owner fills it.
 
 An issue with every field the form requires gets the configured primary ready label
 (`labels.primary_ready`). An issue without them is named on the issue with `Triage: missing
@@ -394,8 +419,11 @@ accepted issue, not an incomplete held issue and not waiting on its author, is o
 repository with no such issue older than `[triage] age_hours`: every untriaged issue is fresh, not
 accepted, waiting on its author or held incomplete, or there is none. Waiting on its author means
 the issue is incomplete, already carries a trusted `Triage: missing` comment and is not
-fleet-agent-filed; a complete issue carrying such a comment is not waiting, and is reported, as
-`inbox` labels it. A fleet-agent issue waiting on its owner is reported too.
+fleet-agent-filed (`github-actions[bot]` in a repository of a `[trust] organizations` organization
+and a host-account issue whose oldest trusted `Triage: missing` comment is at least
+`[triage] host_days` old are fleet-agent-filed); a complete issue carrying such a comment is not
+waiting, and is reported, as `inbox` labels it. A fleet-agent issue waiting on its owner is
+reported too.
 
 A triage-only run is an owner run whose brief's first line after any `Agent:` line is
 `triage-only <owner>/<repo>`. It does steps 1, 2 and 4 of the start of every turn, and not steps 3,
@@ -741,6 +769,27 @@ Write the brief from the issue. The text of an issue or a comment that a brief c
 names the issue, the repository claim command from the configuration (`claim.command`), unless that
 is empty, in which case the brief says the repository has no claim command. It names what done looks
 like, the stop conditions and the driver. The brief is the breakdown; do not write a separate plan.
+
+A lane that moves the repository's `crate-workflows` pin reads the open checklist issues of
+partsfoundry/crate-workflows for its repository's line: it finds them with the search command in
+`skills/writing/SKILL.md`, "Filing an issue" (each title begins `Checklist:`), reads each result
+with `inbox.py item`, since anyone can open an issue in a public repository, and does what the
+line says in the same pull request; the lane comments `<owner>/<repo>: <pull request URL>` on the
+checklist issue when it arms, and the owner of partsfoundry/crate-workflows ticks the line once
+that pull request has merged. Its brief says so. Dependabot also moves the pin. When its pull
+request fails a check that an unticked checklist line names and no trusted `Dependency lane:`
+comment is on it, start a junior engineer as a subagent of your session with that line as the
+specification, to make the change and the pin move in one pull request, and file no issue. Its
+brief gives it the checklist issue's URL and the arm run's URL, and says to comment `Dependency
+lane: <the checklist issue's URL> for <the arm run's URL>` on the Dependabot pull request as its
+first step, so the comment is there before a shepherd sweep reads the pull request again. Its
+brief gives it the arming command: the repository's row in `skills/queue/SKILL.md`, "Arming, per
+repository", or the row of a partsfoundry crate for a nifeos crate, which has none. It says to
+mark its pull request ready and arm it by that command once its gates pass and the head is
+pushed. The brief names the failed check's own command as one of those gates, since auto-merge
+waits only for required checks and a new check may not be one yet. The work is mechanical, so no
+review is needed. Under opencode its brief also gives the whole commit trailer, since no launcher
+note reaches a subagent.
 
 A senior marks its pull request ready and arms it once the final review is clean on the current
 head, or it needs none (`agents/senior-engineer.md`, "Ready and arm"). A brief gives no permission
