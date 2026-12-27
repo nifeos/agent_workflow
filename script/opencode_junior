@@ -12126,6 +12126,8 @@ def selftest_orchestrator(expect):
             expect('orchestrator example cap keys',
                    (got['unfinished_limit'], got['unfinished_exempt']), (24, ['o/r', 'o/r#7']))
             expect('orchestrator example leaves claude_seniors off', got['claude_seniors'], 0)
+            expect('orchestrator example leaves claude_standard_until off',
+                   got['claude_standard_until'], None)
             empty_config = os.path.join(work, 'empty-config')
             buffer = io.StringIO()
             with contextlib.redirect_stderr(buffer):
@@ -12137,6 +12139,7 @@ def selftest_orchestrator(expect):
             expect('cap 14 the cap keys default',
                    (got['unfinished_limit'], got['unfinished_exempt']), (24, []))
             expect('cap 14 claude_seniors defaults to 0', got['claude_seniors'], 0)
+            expect('claude_standard_until defaults to None', got['claude_standard_until'], None)
             expect('flash_host defaults to token-pass', got['flash_host'], 'token-pass')
             expect('orchestrator defaults line', buffer.getvalue(),
                    'orchestrator: using built-in defaults (slots=4 per_owner=1 '
@@ -12176,6 +12179,18 @@ def selftest_orchestrator(expect):
                     ('cap 14 claude_seniors negative', '[host]\nclaude_seniors = -1\n'),
                     ('cap 14 claude_seniors text', '[host]\nclaude_seniors = "2"\n'),
                     ('cap 14 claude_seniors a float', '[host]\nclaude_seniors = 1.0\n'),
+                    ('claude_standard_until a date only',
+                     '[host]\nclaude_standard_until = "2027-01-03"\n'),
+                    ('claude_standard_until an offset',
+                     '[host]\nclaude_standard_until = "2027-01-03T23:00:00+01:00"\n'),
+                    ('claude_standard_until no zone',
+                     '[host]\nclaude_standard_until = "2027-01-03T23:00:00"\n'),
+                    ('claude_standard_until no such day',
+                     '[host]\nclaude_standard_until = "2027-02-30T00:00:00Z"\n'),
+                    ('claude_standard_until a TOML time',
+                     '[host]\nclaude_standard_until = 2027-01-03T23:00:00Z\n'),
+                    ('claude_standard_until a bool', '[host]\nclaude_standard_until = true\n'),
+                    ('claude_standard_until empty', '[host]\nclaude_standard_until = ""\n'),
                     ('flash_host an unknown name', '[host]\nflash_host = "deep-infra"\n'),
                     ('flash_host empty', '[host]\nflash_host = ""\n'),
                     ('flash_host a list', '[host]\nflash_host = ["deepinfra"]\n'),
@@ -12196,6 +12211,23 @@ def selftest_orchestrator(expect):
                 f.write('[host]\nclaude_seniors = 2\n')
             got = orchestrator.load_policy(env={'AGENT_WORKFLOW_ORCHESTRATOR': bad}, announce=False)
             expect('cap 14 claude_seniors is read', got['claude_seniors'], 2)
+            with open(bad, 'w', encoding='utf-8') as f:
+                f.write('[host]\nclaude_standard_until = "2027-01-03T23:00:00Z"\n')
+            got = orchestrator.load_policy(env={'AGENT_WORKFLOW_ORCHESTRATOR': bad}, announce=False)
+            expect('claude_standard_until is read', got['claude_standard_until'],
+                   '2027-01-03T23:00:00Z')
+            with open(bad, 'w', encoding='utf-8') as f:
+                f.write('[host]\nclaude_standard_until = "2020-01-01T00:00:00Z"\n')
+            got = orchestrator.load_policy(env={'AGENT_WORKFLOW_ORCHESTRATOR': bad}, announce=False)
+            expect('claude_standard_until in the past is read', got['claude_standard_until'],
+                   '2020-01-01T00:00:00Z')
+            with open(bad, 'w', encoding='utf-8') as f:
+                f.write('[host]\nclaude_standard_until = "2027-01-03"\n')
+            expect('claude_standard_until message',
+                   (error_of(lambda: orchestrator.load_policy(
+                       env={'AGENT_WORKFLOW_ORCHESTRATOR': bad}, announce=False)) or '')
+                   .endswith('claude_standard_until must be a UTC time such as '
+                             '"2027-01-03T23:00:00Z"'), True)
             expect('orchestrator refuses an explicit missing policy',
                    'no such policy file' in
                    (error_of(lambda: orchestrator.load_policy(
