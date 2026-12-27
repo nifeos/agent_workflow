@@ -19,6 +19,10 @@ own `AGENTS.md` says how its pull requests are armed and swept.
 Every open pull request in both organizations has something moving it to merge. This skill says
 how to tell, and what to do when nothing is.
 
+Small related changes of documents, issue forms and pins of our own repositories that are ready at
+the same time in one repository go into one pull request, within the usual size limit
+(`agents/repo-owner.md`, "Bundles"). One final review then reads them all.
+
 ## Arming, per repository
 
 Read the repository's own `AGENTS.md` first; it wins over this table.
