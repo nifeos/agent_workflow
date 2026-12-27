@@ -70,11 +70,10 @@ When `script/hooks/refuse-rule-breaks` exists, it must be executable and pass it
 `script/sandbox_egress.py`, `script/sandbox_token.py`, `script/visible_text`,
 `script/orchestrator`, `script/gh_reads`, `script/stable`,
 `script/stable_worktree`, `script/canary`, `script/pull_request_body`, `script/heavy`,
-`script/reproduction`, `script/rework_report`, `script/standard_senior.py` or
-`script/low_risk_review.py` exists, it must be executable and `--selftest` must exit 0, and
-likewise for
-`script/opencode_junior`'s
-`check` and `script/owners`'s `check`.
+`script/reproduction`, `script/rework_report`, `script/standard_senior.py`,
+`script/low_risk_review.py`, `script/review_wait` or `script/scratch_sweep` exists, it must be
+executable and `--selftest` must exit 0, and likewise for `script/opencode_junior`'s `check` and
+`script/owners`'s `check`.
 It runs `--selftest` of every executable regular file directly under `agents/<role>/scripts/`, so a
 role script's selftest cannot go unrun. Every executable regular file directly under `script/`,
 `script/hooks/` or `agents/<role>/scripts/` must start with `#!`. Without one, a shell runs a Python

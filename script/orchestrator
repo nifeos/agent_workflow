@@ -77,27 +77,27 @@ this host, oldest first, the starts that the launcher queued, a senior for each 
 and that nobody took, and the Claude Sonnet senior of each lane that is due, and, over a
 `claude_seniors` of 0 in the policy's `[host]`, the Claude Opus senior of each security lane that is
 due (`script/orchestrator_sonnets.py`), then a senior for each lane whose senior ended with nothing
-to wait for, or with a wait whose named items have all merged or closed as completed
-(`script/orchestrator_idle.py`), and, over a bound of 0, the first Opus senior of a security
-issue that has no pull request (`script/orchestrator_opus_issues.py`), which `[pass]` `seat_skip`
-keeps out of the repositories it lists, within the limits of `script/orchestrator_pass.py`, which
-says each step, its limits and its files. It then starts a repository owner in each repository that
-passes the seating tests of `skills/queue/SKILL.md`, within the policy's `[pass]` `seat_first`,
-`seat_skip` and `seats_max` and the cap on unfinished pull requests ("THE SEATS" in
-`script/orchestrator_pass.py`). While the gateway's status at `[pass]` `new_work_status` holds new
-work, it starts no first Opus senior of a security issue, and owners only for a red `main`
-("NEW WORK" there). It calls no model and waits for no run. It prints `review <pull
-request>` for each review it starts, one line for each record, `junior <session> <pull request>` or
-`skip <session> <reason>`, `queued <session> <lane>` or `queued foreground <lane>` for each queued
-start, `return <session> <pull request>` for each senior it returns to a lane, `sonnet <session>
-<pull request>` for each Sonnet senior, `idle <session> <pull request>` for each senior of an idle
-lane, `review-asked <pull request> <kind>` for each review it queues for a waiting lane, `opus
-<session> <pull request>` for each Opus senior of a
-lane and `opus <session> <issue>` for one of an issue, `asked <pull request or issue> <cause>` for
-each ask it posts about a Claude senior, `sweep <session>` for the sweep
-that was due, `watch <session> <pull request>` for each watch run it starts, `hold
-<repository>#<number>` for each repository it puts on hold, one line `seat <session> <repository>`
-for each owner it starts, and then the line it adds to `pass.log`. `pass --dry-run`
+to wait for, or with a wait whose named items have all ended (`script/orchestrator_idle.py`;
+`script/sonnet_fallback.py`, "WHAT ENDS A WAIT"), and, over a bound of 0, the first Opus senior of a
+security issue that has no pull request (`script/orchestrator_opus_issues.py`), which `[pass]`
+`seat_skip` keeps out of the repositories it lists, within the limits of
+`script/orchestrator_pass.py`, which says each step, its limits and its files. It then starts a
+repository owner in each repository that passes the seating tests of `skills/queue/SKILL.md`, within
+the policy's `[pass]` `seat_first`, `seat_skip` and `seats_max` and the cap on unfinished pull
+requests ("THE SEATS" in `script/orchestrator_pass.py`). While the gateway's status at `[pass]`
+`new_work_status` holds new work, it starts no first Opus senior of a security issue, and owners
+only for a red `main` ("NEW WORK" there). It calls no model, except in the small run that asks a
+held provider, and it waits for no other run. It prints `review <pull request>` for each review it
+starts, one line for each record, `junior <session> <pull request>` or `skip <session> <reason>`,
+`queued <session> <lane>` or `queued foreground <lane>` for each queued start, `return <session>
+<pull request>` for each senior it returns to a lane, `sonnet <session> <pull request>` for each
+Sonnet senior, `idle <session> <pull request>` for each senior of an idle lane, `review-asked <pull
+request> <kind>` for each review it queues for a waiting lane, `opus <session> <pull request>` for
+each Opus senior of a lane and `opus <session> <issue>` for one of an issue, `asked <pull request or
+issue> <cause>` for each ask it posts about a Claude senior, `sweep <session>` for the sweep that
+was due, `watch <session> <pull request>` for each watch run it starts, `hold <repository>#<number>`
+for each repository it puts on hold, one line `seat <session> <repository>` for each owner it
+starts, and then the line it adds to `pass.log`. `pass --dry-run`
 prints what a pass would do, as `would start review <pull request>`, `would start junior <session>
 <pull request>`, `would start queued <owner> <lane>`, `would return <pull request>` or `skip return
 <pull request> <why>`, `would start sonnet <pull request>`, `would release <pull request>`, `skip

@@ -30,9 +30,11 @@ over `SEAT_SIZE_MAX`, one that holds a NUL character, and one that is refused fo
 but the form of a line, gives no text and a reason. It does not stop the other file from being used.
 
 BUGS. A line inside a code fence counts as any other. A line under another name, such as
-`First issues:`, is prose and is not reported. An issue that has closed keeps its repository's
-place until the line drops it. A file of `seat-briefs/` with a misspelled name has no effect and is
-not reported: the names in the line of the pass show which files were used.
+`First issues:`, is prose and is not reported. So is a line without its colon, such as `Issues first
+<owner>/<repo>#<N>`: a dry run without `directions-ignored` does not show that each line was read.
+An issue that has closed keeps its repository's place until the line drops it. A file of
+`seat-briefs/` with a misspelled name has no effect and is not reported: the names in the line of
+the pass show which files were used.
 
 Name: provisional, this module, its constants and `first_issues`, minted 2026-12-25 (UTC) in
 nifeos/agent_workflow#502; `read_text`, `seat_texts`, `SEAT_FOLDER`, `SEAT_FILE_ALL`,

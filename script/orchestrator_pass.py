@@ -3,7 +3,8 @@
 sweep when it is due, then seat repository owners.
 
 `script/orchestrator` imports this module for `pass`, `take` and `status`; it is not a command. A
-pass calls no model and waits for no run. It starts, in this order, the plan and final reviews that
+pass calls no model, except in the small run that asks a held provider, and it waits for no other
+run. It starts, in this order, the plan and final reviews that
 wait, the junior hand-offs that wait (oldest first), the starts that the launcher queued, the
 seniors for the juniors that ended and that nobody took, the Claude Sonnet and Opus seniors that are
 due, the seniors for the lanes whose senior ended with nothing to wait for, the sweep that is due,
@@ -13020,7 +13021,7 @@ def selftest(junior, module):
                 got['ended'] = rows_of(gh)
             expect('unstarted Opus rows', got, {
                 'dead': [row_of('its last run is gone and left no end')],
-                'no wait': [row_of('no answered review or ended junior')],
+                'no wait': [row_of('no answered review, ended junior or ended wait')],
                 'answered': [row_of('it waits for a Claude Opus senior', at='10:00')],
                 'waits': [row_of('its `WAITING` line still stands', at='09:30')],
                 'asks': [row_of('an Ask: waits for its ruling', at='09:30')],
