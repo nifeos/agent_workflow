@@ -3,6 +3,7 @@
 
     triage.py list <owner>/<repo>              open issues that are not triaged
     triage.py ready <owner>/<repo>             triaged issues that are claimable
+    triage.py revisit <owner>/<repo>           list old open issues to look at again
     triage.py label <owner>/<repo> <N>         add the triaged label
     triage.py security <owner>/<repo> <N>      state that its lane is security work
     triage.py hold <owner>/<repo> <N> --label L
@@ -166,7 +167,13 @@ count against the budget, because the owner fills only issues authored by a trus
 not edit its body. The owner fills those issues' fields from what they already say before `inbox`
 runs (`agents/repo-owner.md`, "Triage").
 
-`inbox`, `missing`, `stale`, `list` and `ready` load trust once with
+`revisit` prints up to three open issues that nobody has looked at for 14 days, each as
+`#<number> <title>`, oldest creation first. It takes each accepted issue, held and claimed ones
+included, whose `updatedAt` is more than 14 days before now and that carries no ignored, ledger or
+closed label. An issue that is not accepted is skipped and not printed. It changes nothing. It takes
+no issue number, `--label`, `--dry-run`, `--write` or `--priority`.
+
+`inbox`, `missing`, `stale`, `list`, `ready` and `revisit` load trust once with
 `trust.load_trust(settings, run=gh)`, and each acts on an issue, or prints its title, only when the
 author is trusted or `trust.py` accepts it. An acceptance check that raises `config.Failure`
 withholds the issue, and an unaccepted issue is never labelled, commented on or printed with its
@@ -227,19 +234,22 @@ BUGS.
    is edited while it runs is written from the body that the list gave.
 6. The labels, body and comments that `set-priority` judges by are those that the list gave just
    before.
-7. `set-priority` reads only the first 100 comments of an issue, so a record past them is not seen
+7. `revisit` goes by `updatedAt`, which any comment or label moves, the `Triage: missing` comment of
+   `inbox` included. Such an issue is not listed for another 14 days, although nobody asked whether
+   it still applies.
+8. `set-priority` reads only the first 100 comments of an issue, so a record past them is not seen
    and the level reads as set by hand.
-8. `set-priority` does not see a waiter in another repository, or one behind a chain through
+9. `set-priority` does not see a waiter in another repository, or one behind a chain through
    another repository or through a pull request, because `deps.py graph` reads one repository and
    the walk follows issues only.
-9. `ready` and `set-priority` can disagree about the need of a waiter once #746 (the pull request
-   of #706) lands, since `set-priority` reads one repository.
-10. A refused comment after the field write leaves the new level with no record, which a later run
+10. `ready` and `set-priority` can disagree about the need of a waiter once #746 (the pull request
+    of #706) lands, since `set-priority` reads one repository.
+11. A refused comment after the field write leaves the new level with no record, which a later run
     reads as set by hand.
-11. A level that `raise` set, with no record, reads as set by hand.
-12. A level that a person sets by hand to the filed Priority, or to the last recorded level, is not
+12. A level that `raise` set, with no record, reads as set by hand.
+13. A level that a person sets by hand to the filed Priority, or to the last recorded level, is not
     told from an agent's.
-13. The filed Priority is read from the body as it is now.
+14. The filed Priority is read from the body as it is now.
 
 Name: the command security is provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495,
 and so are NATIVE_QUERY, SET_PRIORITY_MUTATION, SET_TYPE_MUTATION and write_native, minted
@@ -248,10 +258,13 @@ set_type are provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#586, 
 command migrate with `--write <count>`, minted 2026-12-24 (UTC) in nifeos/agent_workflow#594.
 set-priority with `--reason <why>`, set_priority_level, PRIORITY_SET_COMMENT, PRIORITY_RECORD,
 last_priority_record, hand_set and waiting_behind are provisional, minted 2026-12-26 (UTC) in
-nifeos/agent_workflow#716. The command `raise`, `raise_to` and the old form of
-`PRIORITY_RAISED_COMMENT`, minted 2026-12-24 (UTC) in nifeos/agent_workflow#602, are removed.
-own_words is provisional, minted 2026-12-25 (UTC) by lane/242-edited-readers. CLEANUP_TITLE and
-the mark `merged part:` are provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#724.
+nifeos/agent_workflow#716. The command `raise` and `raise_to`, minted 2026-12-24 (UTC) in
+nifeos/agent_workflow#602, and the old form of `PRIORITY_RAISED_COMMENT`, added 2026-12-20 (UTC) in
+nifeos/agent_workflow#300, are removed. own_words is provisional, minted 2026-12-25 (UTC) by
+lane/242-edited-readers. CLEANUP_TITLE and the mark `merged part:` are provisional, minted
+2026-12-26 (UTC) in nifeos/agent_workflow#724. The command revisit, with REVISIT_DAYS,
+REVISIT_LIMIT, updated_at and old_issues, is provisional, minted 2026-12-26 (UTC) in
+nifeos/agent_workflow#713.
 """
 
 import argparse
@@ -292,6 +305,8 @@ AGENT_ID_LINE = re.compile(
 ROLE_APPS = frozenset({'nife-smelter[bot]', 'partsfoundry-smelter[bot]'})
 NO_RESPONSE = '_No response_'
 CLEANUP_TITLE = 'Cleanup: small findings'
+REVISIT_DAYS = 14
+REVISIT_LIMIT = 3
 PRIORITIES = ('low', 'medium', 'high')
 # The levels in force, lowest first. The body's line cannot say `urgent`; the field can, and a
 # Severity of `high` gives it.
@@ -325,6 +340,7 @@ ISSUES_QUERY = '''query($owner: String!, $name: String!, $endCursor: String) {
         number
         title
         createdAt
+        updatedAt
         body
         viewerCanSetFields
         issueFieldValues(first: 100) {
@@ -440,6 +456,7 @@ def _issue_from_node(node):
         'labels': [{'name': label['name']} for label in labels.get('nodes', [])],
         'assignees': [{'login': assignee['login']} for assignee in assignees.get('nodes', [])],
         'createdAt': node.get('createdAt'),
+        'updatedAt': node.get('updatedAt'),
         'body': node.get('body'),
         'comments': [
             {'author': ({'login': author_login(comment['author'])}
@@ -811,6 +828,15 @@ def created_at(issue):
         raise Failure(f"issue #{issue.get('number')}: bad createdAt {value!r}")
 
 
+def updated_at(issue):
+    value = issue.get('updatedAt')
+    try:
+        return datetime.datetime.strptime(
+            value, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=datetime.timezone.utc)
+    except (TypeError, ValueError):
+        raise Failure(f"issue #{issue.get('number')}: bad updatedAt {value!r}")
+
+
 def for_owner(repo, items, labels, trusted, settings):
     """The untriaged issues of `items` that an owner can act on, in the order of `items`: without
     those not accepted, those held and incomplete, and those that wait on their author."""
@@ -834,6 +860,27 @@ def oldest_untriaged(repo, items, labels, trusted, settings):
     if not kept:
         return None
     return min(kept, key=lambda issue: (created_at(issue), issue['number']))
+
+
+def old_issues(repo, items, labels, trusted, current):
+    """The accepted issues of `items` that nobody has looked at for REVISIT_DAYS, oldest creation
+    first, held and claimed ones included."""
+    ignored = set(labels.get('ignore', ()))
+    cutoff = current - datetime.timedelta(days=REVISIT_DAYS)
+    kept = []
+    for issue in items:
+        if not issue_accepted(repo, issue, trusted):
+            continue
+        found = names(issue)
+        if found & ignored:
+            continue
+        state = classify(issue, labels)
+        if state['ledger'] or state['closed']:
+            continue
+        if updated_at(issue) >= cutoff:
+            continue
+        kept.append(issue)
+    return sorted(kept, key=lambda issue: (created_at(issue), issue['number']))
 
 
 def now():
@@ -1228,6 +1275,17 @@ def stale(repos, settings):
     return 0
 
 
+def revisit(repo, settings):
+    """Print up to REVISIT_LIMIT old issues to look at again, oldest creation first, and change
+    nothing."""
+    labels = settings['labels']
+    trusted = trust.load_trust(settings, run=gh)
+    current = now()
+    for issue in old_issues(repo, issues(repo), labels, trusted, current)[:REVISIT_LIMIT]:
+        print(f"#{issue['number']} {issue['title']}")
+    return 0
+
+
 def main(argv):
     if '--selftest' in argv:
         return selftest()
@@ -1245,8 +1303,8 @@ def main(argv):
             return 1
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument('command',
-                        choices=('list', 'ready', 'label', 'security', 'hold', 'release',
-                                 'inbox', 'missing', 'migrate', 'set-priority'))
+                        choices=('list', 'ready', 'revisit', 'label', 'security', 'hold',
+                                 'release', 'inbox', 'missing', 'migrate', 'set-priority'))
     parser.add_argument('repo')
     parser.add_argument('number', nargs='?', type=int)
     parser.add_argument('--label')
@@ -1259,8 +1317,8 @@ def main(argv):
     except SystemExit:
         print(usage, file=sys.stderr)
         return 2
-    if args.command in ('inbox', 'missing') and (args.number is not None
-                                                 or args.label is not None):
+    if args.command in ('inbox', 'missing', 'revisit') and (args.number is not None
+                                                           or args.label is not None):
         print(usage, file=sys.stderr)
         return 2
     if args.dry_run and args.command not in ('inbox', 'migrate'):
@@ -1294,6 +1352,8 @@ def main(argv):
             return inbox(args.repo, settings, dry_run=args.dry_run)
         if args.command == 'missing':
             return missing(args.repo, settings)
+        if args.command == 'revisit':
+            return revisit(args.repo, settings)
         if args.command == 'migrate':
             return migrate(args.repo, settings,
                            expected=None if args.dry_run else int(args.write))
@@ -1657,11 +1717,13 @@ def selftest():
             return path
 
         def issue(number, created, body, title=None, author=None, comments=(),
-                  label_names=(), assignees=(), priority=None):
+                  label_names=(), assignees=(), priority=None, updated=None):
             return {'priority': priority, 'number': number, 'title': title or f'issue {number}',
                     'labels': [{'name': name} for name in label_names],
                     'assignees': [{'login': login} for login in assignees],
-                    'createdAt': created, 'body': body, 'comments': list(comments),
+                    'createdAt': created,
+                    'updatedAt': created if updated is None else updated,
+                    'body': body, 'comments': list(comments),
                     'author': author or {'login': 'member'}}
 
         def comment(body, login='member', bot=False, lastEditedAt=None, editor=None):
@@ -1697,6 +1759,7 @@ def selftest():
                 'number': item['number'],
                 'title': item.get('title'),
                 'createdAt': item.get('createdAt'),
+                'updatedAt': item.get('updatedAt'),
                 'body': item.get('body'),
                 'labels': {'nodes': item.get('labels', [])},
                 'assignees': {'nodes': item.get('assignees', [])},
@@ -2081,7 +2144,7 @@ def selftest():
                   and all(text in ISSUES_QUERY for text in (
                       'states: OPEN', 'orderBy: {field: CREATED_AT, direction: ASC}',
                       '$endCursor: String', 'after: $endCursor', 'first: 100',
-                      'hasNextPage', 'endCursor', 'number', 'title', 'createdAt',
+                      'hasNextPage', 'endCursor', 'number', 'title', 'createdAt', 'updatedAt',
                       'body', 'labels', 'assignees', 'comments', 'author'))),
                  True))
             reads_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -2253,6 +2316,7 @@ def selftest():
                   'labels': [{'name': 'triaged'}],
                   'assignees': [{'login': 'calef'}],
                   'createdAt': '2026-12-19T00:00:00Z',
+                  'updatedAt': '2026-12-19T00:00:00Z',
                   'body': 'body text',
                   'comments': [{'author': {'login': 'member'},
                                 'body': 'Triage: missing Priority.',
@@ -3508,6 +3572,42 @@ def selftest():
                           author={'login': 'outsider'},
                           label_names=('intake-accepted',)),
                 ],
+                'o/revisit': [
+                    issue(71, '2026-12-01T00:00:00Z', '', title='old issue',
+                          updated='2026-12-05T00:00:00Z'),
+                    issue(72, '2026-12-01T00:00:00Z', '', title='updated yesterday',
+                          updated='2026-12-19T00:00:00Z'),
+                ],
+                'o/revisit-held': [
+                    issue(73, '2026-12-01T00:00:00Z', '', title='held old',
+                          updated='2026-12-05T00:00:00Z', label_names=('blocked',)),
+                    issue(74, '2026-12-01T01:00:00Z', '', title='claimed old',
+                          updated='2026-12-05T00:00:00Z', assignees=('calef',)),
+                ],
+                'o/revisit-excluded': [
+                    issue(75, '2026-12-01T00:00:00Z', '', title='ignored old',
+                          updated='2026-12-05T00:00:00Z', label_names=('repo-owners',)),
+                    issue(76, '2026-12-01T00:00:00Z', '', title='ledger old',
+                          updated='2026-12-05T00:00:00Z', label_names=('repo-ledger',)),
+                    issue(77, '2026-12-01T00:00:00Z', '', title='closed old',
+                          updated='2026-12-05T00:00:00Z', label_names=('wontfix',)),
+                    issue(78, '2026-12-01T00:00:00Z', '', title='unaccepted old',
+                          updated='2026-12-05T00:00:00Z', author={'login': 'outsider'}),
+                ],
+                'o/revisit-four': [
+                    issue(21, '2026-12-03T00:00:00Z', '', title='four 21'),
+                    issue(24, '2026-12-01T00:00:00Z', '', title='four 24'),
+                    issue(22, '2026-12-04T00:00:00Z', '', title='four 22'),
+                    issue(23, '2026-12-02T00:00:00Z', '', title='four 23'),
+                ],
+                'o/revisit-edge': [
+                    issue(79, '2026-12-01T00:00:00Z', '', title='exactly fourteen days',
+                          updated='2026-12-06T00:00:00Z'),
+                ],
+                'o/revisit-none': [
+                    issue(80, '2026-12-01T00:00:00Z', '', title='not old',
+                          updated='2026-12-19T00:00:00Z'),
+                ],
             }
             stale_calls = []
 
@@ -3588,6 +3688,60 @@ def selftest():
                 cases.append(
                     ('for_owner leaves out an issue that is not accepted',
                      [i['number'] for i in got], [40, 105, 103]))
+                rc, out, _ = run_main(['revisit', 'o/revisit'], fake_stale)
+                cases += [
+                    ('revisit lists an old issue', (rc, out.splitlines()),
+                     (0, ['#71 old issue'])),
+                    ('revisit skips an issue updated yesterday', '#72' in out, False),
+                ]
+                rc, out, _ = run_main(['revisit', 'o/revisit-held'], fake_stale)
+                cases.append(
+                    ('revisit: held and claimed old issues', (rc, out.splitlines()),
+                     (0, ['#73 held old', '#74 claimed old'])))
+                rc, out, _ = run_main(['revisit', 'o/revisit-excluded'], fake_stale)
+                cases.append(
+                    ('revisit: ignored, ledger, closed and unaccepted old issues print nothing',
+                     (rc, out), (0, '')))
+                rc, out, _ = run_main(['revisit', 'o/revisit-four'], fake_stale)
+                cases += [
+                    ('revisit: oldest first', (rc, out.splitlines()),
+                     (0, ['#24 four 24', '#23 four 23', '#21 four 21'])),
+                    ('revisit: stops at three', len(out.splitlines()), 3),
+                ]
+                rc, out, _ = run_main(['revisit', 'o/revisit-edge'], fake_stale)
+                cases.append(
+                    ('revisit: an issue updated exactly 14 days ago is not printed',
+                     (rc, out), (0, '')))
+                rc, out, _ = run_main(['revisit', 'o/revisit-none'], fake_stale)
+                cases.append(
+                    ('revisit: none old prints nothing', (rc, out), (0, '')))
+                revisit_usage_got = []
+                for argv in (['revisit'], ['revisit', 'o/r', '4'],
+                             ['revisit', 'o/r', '--label', 'blocked'],
+                             ['revisit', 'o/r', '--dry-run'],
+                             ['revisit', 'o/r', '--write', '1'],
+                             ['revisit', 'o/r', '--priority', 'high']):
+                    fake, recorded = fake_inbox(by_repo['o/revisit'])
+                    revisit_usage_got.append(run_main(argv, fake)[0])
+                cases.append(
+                    ('revisit: bad usage exits 2', revisit_usage_got, [2] * 6))
+
+                def fake_revisit_fail(*args, input_text=None):
+                    if args[:2] == ('api', '--paginate'):
+                        return 'calef\nmember\n'
+                    raise Failure('gh: refused')
+
+                rc, out, err = run_main(['revisit', 'o/revisit'], fake_revisit_fail)
+                cases.append(
+                    ('revisit: GitHub fails with exit 1 and the reason',
+                     (rc, out, err), (1, '', 'triage.py: gh: refused\n')))
+                cases.append((
+                    'updated_at refuses a missing or malformed updatedAt',
+                    [error_of(lambda: updated_at({'number': 1})) or '',
+                     error_of(lambda: updated_at({'number': 1, 'updatedAt': 'yesterday'}))
+                     or ''],
+                    ['issue #1: bad updatedAt None',
+                     "issue #1: bad updatedAt 'yesterday'"]))
             finally:
                 globals()['now'] = saved_now
         finally:

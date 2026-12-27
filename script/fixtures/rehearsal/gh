@@ -42,7 +42,7 @@ STATE = os.environ['REHEARSAL_GITHUB']
 LOCK = STATE + '.lock'
 
 # triage.ISSUES_QUERY in agents/repo-owner/scripts/triage.py
-ISSUES_QUERY = 'cf32244536be8ded2832300c2341785ea1e3408741eff604fa925ca9d005c7db'
+ISSUES_QUERY = '7450b048eaa4fc063a6a906d674dc9577edf8c9bb3e0298e107f619fda0d6c01'
 # EDITORS_QUERY in agents/repo-owner/scripts/trust.py
 EDITORS_QUERY = '682d5944f15d9f083bdb5667cba45f4b5b05302759a8ef8aa166ff1d9143306a'
 # triage.NATIVE_QUERY, triage.SET_PRIORITY_MUTATION and triage.SET_TYPE_MUTATION in the same file
@@ -203,6 +203,7 @@ def graphql_node(found):
         'number': found['number'],
         'title': found['title'],
         'createdAt': found['created_at'],
+        'updatedAt': found.get('updated_at') or found['created_at'],
         'body': found['body'],
         'author': {'__typename': 'User', 'login': found['author']},
         'labels': {'nodes': [{'name': label} for label in found['labels']]},
