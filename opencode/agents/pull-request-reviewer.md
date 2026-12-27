@@ -167,7 +167,7 @@ names is not the pull request's code when you run it from nifeos/agent_workflow'
   it is killed above that: `2G` for `script/lint` of nifeos/agent_workflow, `8G` (the default) for a
   build or a test suite, `16G` for proofs and mutation testing. All of them share one limit on the
   host, so a call may wait. It says so, and after 90 seconds it exits 75 without starting the
-  command. Then start it again as your harness needs, whatever its message says:
+  command. Then start it again as your harness needs:
   - under Claude Code, in the background with `--wait 3600` and a tool timeout of 7200000 ms: its
     end wakes you;
   - under opencode, in the foreground with `--wait 1800` and a tool timeout of 3600000 ms, and never
@@ -216,7 +216,9 @@ head. Everything you say holds for that head.
    dictates, and each design file it names updated. A change that the specification names is not out
    of scope because it was added to clear a review finding (`agents/senior-engineer.md`, step 5,
    "A small blocker in the same repository"), unless it needs a design of its own or makes the lane
-   a security lane. When a `Plan send-back <n>:` comment with `n`
+   a security lane. A body that says `Security: no` over a change that the test in
+   `script/senior_model` covers is a Blocking finding: the line decides who reviews the lane. When a
+   `Plan send-back <n>:` comment with `n`
    of 3 or more is followed by a `WAITING junior` or `WAITING junior-start` line, with no `Ask:`
    comment between them, check that each specification text applied under it is the suggested
    specification text of the matching Blocking finding of that review verbatim; a mismatch is a
