@@ -1054,7 +1054,7 @@ def claim_lapsed(repo, issue, trusted, current, pull=None, refusals=None, run=No
         found = refusals
     else:
         import deps  # here, since deps imports this module
-        found = deps.read_refusals(repo, issue['number'], run=run)
+        found = deps.read_refusals(repo, issue['number'], run=run or gh)
     for line, merged_at in found:
         words = line.split()
         if len(words) >= 2 and words[1] == 'OPEN':
@@ -1154,8 +1154,8 @@ def lapsed_claims(repo, items, labels, trusted, current=None, run=None):
         for alias, number in group['pulls']:
             fields.append(f'{alias}:pullRequest(number:{number}){{state closedAt}}')
         parts.append(
-            f'{ralias_of[key]}:repository(owner=' + json.dumps(group['owner']) +
-            ',name=' + json.dumps(group['name']) + '){' + ' '.join(fields) + '}')
+            f'{ralias_of[key]}:repository(owner:' + json.dumps(group['owner']) +
+            ',name:' + json.dumps(group['name']) + '){' + ' '.join(fields) + '}')
     query = 'query Claims{' + ' '.join(parts) + '}'
     try:
         out = run('api', 'graphql', '-f', 'query=' + query)
