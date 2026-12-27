@@ -556,7 +556,7 @@ def waiting_graph(settings, trusted=None, run=gh):
         if type(count) is not int or count < 0:
             raise malformed()
         if count > 1000:
-            raise Failure('the waiting graph has more open issues than GitHub returns')
+            raise Failure('the waiting graph has more open issues than GitHub search returns')
         nodes = search.get('nodes')
         if not isinstance(nodes, list):
             raise malformed()
@@ -2033,6 +2033,18 @@ def selftest_body():
         [waiting_issue(70, 'low')], [('o/r#70', 'o/r#70')])
     cases.append(('waiting order: a self edge reports one cycle', self_edge[1],
                   [('o/r#70', 'o/r#70')]))
+    old_out = waiting_order(
+        [waiting_issue(610), waiting_issue(611), waiting_issue(612)],
+        [('o/r#610', 'o/r#611'), ('o/r#611', 'o/r#610'),
+         ('o/r#610', 'o/r#612')])
+    cases.append(('waiting order: a cycle ignores an edge out of its group',
+                  old_out[1], [('o/r#610', 'o/r#611', 'o/r#610')]))
+    diamond = waiting_order(
+        [waiting_issue(620), waiting_issue(621), waiting_issue(622)],
+        [('o/r#620', 'o/r#621'), ('o/r#620', 'o/r#622'),
+         ('o/r#621', 'o/r#622'), ('o/r#622', 'o/r#620')])
+    cases.append(('waiting order: a cycle skips an issue it has already reached',
+                  diamond[1], [('o/r#620', 'o/r#622', 'o/r#620')]))
 
     def waiting_node(number, priority=None, labels=(), title=None, body='', repo='o/r',
                      private=False, state='OPEN', blocked_by=(), total=None, author='calef'):
@@ -2059,15 +2071,17 @@ def selftest_body():
             'pageInfo': {'hasNextPage': False, 'endCursor': None}}}}
             for nodes in pages])
 
-    def waiting_read(reply):
+    def waiting_read(reply, trusted_value=trusted):
         calls = []
 
         def fake(*args, input_text=None):
             calls.append(args)
+            if args[:2] == ('api', '--paginate'):
+                return 'calef\n'
             return reply() if callable(reply) else reply
 
         return safe(lambda: with_gh(fake, lambda: waiting_graph(
-            settings, trusted=trusted, run=globals()['gh']))), calls
+            settings, trusted=trusted_value, run=globals()['gh']))), calls
 
     malformed_got = []
     for reply in ('{}', '[{"data": {}}]', '[{"data": {"search": {"issueCount": 1, '
@@ -2079,7 +2093,7 @@ def selftest_body():
     found, _calls = waiting_read(waiting_reply([[waiting_node(1)]]).replace(
         '"issueCount": 1', '"issueCount": 1001'))
     cases.append(('waiting graph: the search cap raises', found,
-                  'Failure: the waiting graph has more open issues than GitHub returns'))
+                  'Failure: the waiting graph has more open issues than GitHub search returns'))
     unaccepted = waiting_read(waiting_reply([[
         waiting_node(80, 'low', body='Blocked-by: #81', blocked_by=('o/r#81',)),
         waiting_node(81, 'high', author='stranger', blocked_by=('o/r#80',))]]))
@@ -2099,6 +2113,107 @@ def selftest_body():
                    sorted(paged['issues'])),
                   (1, ('api', 'graphql', '--paginate', '--slurp'), True, True,
                    ['o/r#90', 'o/r#91'])))
+
+    def waiting_changed(change, number=1, priority='low', **given):
+        node = waiting_node(number, priority, **given)
+        change(node)
+        return waiting_reply([[node]])
+
+    def waiting_count(change):
+        pages = json.loads(waiting_reply([[waiting_node(1, 'low')]]))
+        change(pages[0]['data']['search'])
+        return json.dumps(pages)
+
+    malformed_cases = [
+        ('waiting graph: an answer that is not JSON raises', 'not json'),
+        ('waiting graph: an answer that is not a list raises', '{}'),
+        ('waiting graph: a page without data raises', '[{}]'),
+        ('waiting graph: a page that is not an object raises', '[1]'),
+        ('waiting graph: a data without search raises', '[{"data": {}}]'),
+        ('waiting graph: a missing issueCount raises',
+         waiting_count(lambda search: search.pop('issueCount'))),
+        ('waiting graph: a negative issueCount raises',
+         waiting_count(lambda search: search.update(issueCount=-1))),
+        ('waiting graph: nodes not a list raises',
+         json.dumps([{'data': {'search': {'issueCount': 1, 'nodes': 'x'}}}])),
+        ('waiting graph: a node that is not an object raises',
+         waiting_reply([[1]])),
+        ('waiting graph: a node with a wrong number raises',
+         waiting_changed(lambda node: node.update(number='1'))),
+        ('waiting graph: a node with a wrong state raises',
+         waiting_changed(lambda node: node.update(state=1))),
+        ('waiting graph: a node with a wrong title raises',
+         waiting_changed(lambda node: node.update(title=1))),
+        ('waiting graph: a node whose repository is not an object raises',
+         waiting_changed(lambda node: node.update(repository='o/r'))),
+        ('waiting graph: a node whose repository owner is not text raises',
+         waiting_changed(lambda node: node['repository'].update(nameWithOwner=1))),
+        ('waiting graph: a node whose repository privacy is not bool raises',
+         waiting_changed(lambda node: node['repository'].update(isPrivate='no'))),
+        ('waiting graph: a blockedBy that is not an object raises',
+         waiting_changed(lambda node: node.update(blockedBy=[]))),
+        ('waiting graph: a blockedBy totalCount that is not an int raises',
+         waiting_changed(lambda node: node['blockedBy'].update(totalCount='0'))),
+        ('waiting graph: a blockedBy nodes that is not a list raises',
+         waiting_changed(lambda node: node['blockedBy'].update(nodes={}))),
+        ('waiting graph: a partial blockedBy raises',
+         waiting_reply([[waiting_node(1, 'low', total=2)]])),
+        ('waiting graph: a blockedBy node that is not an object raises',
+         waiting_changed(lambda node: node['blockedBy'].update(
+             nodes=[1], totalCount=1))),
+        ('waiting graph: a blockedBy node with a wrong number raises',
+         waiting_changed(lambda node: node['blockedBy']['nodes'][0].update(number='2'),
+                         blocked_by=('o/r#2',))),
+        ('waiting graph: a blockedBy node with a wrong state raises',
+         waiting_changed(lambda node: node['blockedBy']['nodes'][0].update(state=1),
+                         blocked_by=('o/r#2',))),
+        ('waiting graph: a blockedBy node with a wrong repository raises',
+         waiting_changed(lambda node: node['blockedBy']['nodes'][0].update(
+             repository='o/r'), blocked_by=('o/r#2',))),
+        ('waiting graph: a blockedBy node with a wrong owner raises',
+         waiting_changed(lambda node: node['blockedBy']['nodes'][0]['repository'].update(
+             nameWithOwner=1), blocked_by=('o/r#2',))),
+        ('waiting graph: a node triage._issue_from_node refuses raises',
+         waiting_changed(lambda node: node.update(labels={'nodes': [{}]}))),
+    ]
+    for label, reply in malformed_cases:
+        failed, _calls = waiting_read(reply)
+        cases.append((label, failed, 'Failure: the waiting graph is malformed'))
+    non_open, _calls = waiting_read(waiting_reply([[
+        waiting_node(93, 'high', state='CLOSED'), waiting_node(94, 'low')]]))
+    cases.append((
+        'waiting graph: a node whose state is not OPEN is left out',
+        (sorted(non_open['issues']), non_open['order'], non_open['cycles']),
+        (['o/r#94'],
+         {'o/r#94': {'own': 'low', 'level': 'low', 'behind': 0, 'source': None}},
+         [])))
+    loaded, loaded_calls = waiting_read(
+        waiting_reply([[waiting_node(95, 'medium')]]), trusted_value=None)
+    member_reads = [args[:3] for args in loaded_calls if args[:2] == ('api', '--paginate')]
+    cases.append((
+        'waiting graph: trusted None loads trust through run and accepts a member issue',
+        (loaded['issues']['o/r#95']['accepted'], loaded['order']['o/r#95'], member_reads),
+        (True, {'own': 'medium', 'level': 'medium', 'behind': 0, 'source': None},
+         [('api', '--paginate', 'orgs/nifeos/members?per_page=100'),
+          ('api', '--paginate', 'orgs/partsfoundry/members?per_page=100')])))
+    native_edge, _calls = waiting_read(waiting_reply([[
+        waiting_node(101, 'low'),
+        waiting_node(102, 'high', blocked_by=('o/r#101',))]]))
+    cases.append(('waiting graph: a native edge raises the blocker',
+                  native_edge['order'].get('o/r#101'),
+                  {'own': 'low', 'level': 'high', 'behind': 1, 'source': 'o/r#102'}))
+    blocked_by_edge, _calls = waiting_read(waiting_reply([[
+        waiting_node(111, 'low'),
+        waiting_node(112, 'high', body='Blocked-by: #111')]]))
+    cases.append(('waiting graph: a Blocked-by line raises the blocker',
+                  blocked_by_edge['order'].get('o/r#111'),
+                  {'own': 'low', 'level': 'high', 'behind': 1, 'source': 'o/r#112'}))
+    blocks_edge, _calls = waiting_read(waiting_reply([[
+        waiting_node(121, 'low', body='Blocks: #122'),
+        waiting_node(122, 'high')]]))
+    cases.append(('waiting graph: a Blocks line raises the blocker',
+                  blocks_edge['order'].get('o/r#121'),
+                  {'own': 'low', 'level': 'high', 'behind': 1, 'source': 'o/r#122'}))
     bad = 0
     for label, got, want in cases:
         if got != want:
