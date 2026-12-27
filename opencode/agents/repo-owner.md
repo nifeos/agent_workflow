@@ -1065,6 +1065,10 @@ of its first issue in the order.
 
 - An issue belongs when it comes from the same stranger run or audit as the first, or changes the
   same file.
+- An issue also belongs when it and the first are small related changes of documents, issue forms
+  or pins of our own repositories, and both are ready now. They are related when they serve one
+  purpose, such as one correction in several documents or the pins of one release. One final review
+  then reads them all.
 - An issue gets its own lane when it is large, a change to a public interface or to what code does,
   a high-severity escaped defect or a `main-red` issue. In doubt, it gets its own lane. This holds
   for the first issue too.
