@@ -183,8 +183,10 @@ model as `script/senior_model`'s docstring says, including the four-condition se
 senior lane that is not security work, whatever its kind, runs on DeepSeek V4.1 Flash 1214 under
 opencode (`standard`), and a security lane's senior runs on Claude Opus under Claude Code (`opus`).
 A senior lane is still bracketed (#42): the senior writes the specification, the junior carries it
-out, and a fresh senior judges the result; a Flash lane's plan and final reviews and the Sonnet
-takeover are in `agents/senior-engineer.md` step 5 and "The bracket". `script/lane_tokens` measures
+out, and a fresh senior judges the result, except a small lane that the trial of #768 picks, where
+the senior makes the change itself (`agents/senior-engineer.md`, "Making the change itself"). A
+Flash lane's plan and final reviews and the Sonnet takeover are in `agents/senior-engineer.md` step
+5 and "The bracket". `script/lane_tokens` measures
 the cost; opencode is billed per token through Vercel AI Gateway, and the Claude scales cost too
 much. #42 first routed the senior roles to Claude Opus 5.5 and the junior roles to Flash 1017. The
 Claude Code definitions in `agents/` keep their own models.
@@ -1078,6 +1080,14 @@ claims the end (for an agent, `script/orchestrator take <session>`), releases th
 launches a fresh senior with the waiter's output: the returning senior on `done`, an answering
 senior on `stopped`, `failed` or `refused`. The returning senior judges the diff against the specification,
 runs the code review, and finishes the lane (`agents/senior-engineer.md`, "Return").
+
+The trial of #768 lets a senior that runs on DeepSeek V4.1 Flash 1214 make a small change itself,
+without a junior: the specification and its plan review stay as they are, and once the plan is
+approved the senior that returns makes the change itself, edits, commits, gates, push and ready
+included, and starts no junior (`agents/senior-engineer.md`, "Making the change itself"). If the
+work grows past 100 changed lines of source or needs a new decision, the lane goes on as a bracketed
+one. Its final review stays with Claude in a session of its own, the pull request is not counted in
+the trial of #762, and its body says that the senior made the change.
 
 The three phases run on the model in "Model routing" above, and `agents/senior-engineer.md` ("The
 bracket") states the same table. `script/opencode_junior check` reads that table and fails when it

@@ -63,8 +63,10 @@ their own models.
 | `repo-owner` | `vercel/deepseek/deepseek-v4.1-flash-1214` | the single-threaded owner of one repository: roadmap, dependencies, configuration and delegation |
 
 A senior lane is bracketed: a senior writes the specification, a junior carries it out, and a fresh
-senior judges the result; a Flash senior whose plan is sent back twice moves to a Claude Sonnet
-senior, which `script/opencode_junior` starts, as `agents/senior-engineer.md` ("The bracket") says.
+senior judges the result, except for a small lane that the trial of #768 picks, where the senior
+makes the change itself (`agents/senior-engineer.md`, "Making the change itself"); a Flash senior
+whose plan is sent back twice moves to a Claude Sonnet senior, which `script/opencode_junior` starts,
+as `agents/senior-engineer.md` ("The bracket") says.
 `agents/senior-engineer.md` ("The bracket") states the model of each of those three phases, and
 `script/opencode_junior check` fails when that table and `ROUTES` disagree. A role with no row in `ROUTES`, a route to a model with no
 `TRAILERS` row, or a route `opencode/opencode.json` does not pin is a refusal:
