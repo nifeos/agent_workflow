@@ -243,7 +243,7 @@ in the last hour: <the oldest one's message>` right after its `provider` line wh
 | `window-used` | the Token Pass's five-hour limit is used up | wait |
 | `key-refused` | the gateway refused the key, or worded another refusal in a new way | read the log of the session that the hold names, and repair the key |
 
-A pass reports a hold once, as a line of `pass.log` that holds `MAINTAINER`, and
+A pass reports a hold once, as a line of `pass.log` that holds `ORCHESTRATOR`, and
 `script/orchestrator status` and `script/opencode_junior status` show a `provider` line for as long
 as it stands. Once an hour a pass asks the provider with one very small run; an answer ends the
 hold, and so does another value of `flash_host`. `script/opencode_junior probe` asks at once, for
@@ -834,7 +834,7 @@ missing or excess, and the check names each one.
 
 It reads coverage with the Apps' JWTs. The organization steward's read-only App,
 `partsfoundry-steward`, lists the repositories with a token that holds only `metadata: read`. For
-an owner in the table's `login_fallback`, the maintainer's login lists them while the steward
+an owner in the table's `login_fallback`, the architect's login lists them while the steward
 cannot, and the output names the source of each listing (#232). It exits 0 on a match, 1 on a
 mismatch, 2 on a table or usage fault and 3 on a failed read, which is never a match. It never
 changes an installation.
@@ -1104,7 +1104,7 @@ pass starts a senior for that end.
 
 Some work stays on Claude:
 
-- The routing of the shepherd and the maintainer. A Claude Code shepherd launches and resumes
+- The routing of the shepherd and the principal. A Claude Code shepherd launches and resumes
   Claude Code agents with the Agent tool and SendMessage, and is woken by its own background
   commands; opencode can do none of that for a Claude Code agent. An opencode shepherd starts its
   roles as opencode subagents and runs `script/opencode_junior wait` and `script/pr_wait` in the
@@ -1123,7 +1123,7 @@ Some work stays on Claude:
   on Claude Sonnet 5.6 unless the lane is security work, and every other review on Claude Opus 5.6;
   `script/review_wait` picks the model. The launcher runs a reviewer on Claude Opus and refuses
   every other role on it save the senior of a security lane, or of a security issue that has no
-  pull request, within the host's `claude_seniors`, 0 when absent. At 0 the maintainer starts that
+  pull request, within the host's `claude_seniors`, 0 when absent. At 0 the principal starts that
   senior; over 0 a pass does, from the pull request of the lane or, where it has none, from the
   issue (`skills/queue/SKILL.md`, "The Opus senior"). The launcher also accepts Claude Sonnet 5.6
   for a plan review of a lane that is not security work, and refuses it for every other review. A
@@ -1172,7 +1172,7 @@ the command there, with the reason on the first line that it prints, which is wh
 The launcher drops the variable from every run it starts. `--standalone` gives the session a private
 server, so it does not depend on the environment a background service started with. The definition
 is written by hand, outside `ROLES` and `ROUTES`, so `script/opencode_junior check` does not read
-it. The definition names DeepSeek V4.1 Flash 1214, the maintainer's choice for this session.
+it. The definition names DeepSeek V4.1 Flash 1214, the architect's choice for this session.
 `session-config` leaves the configuration of the checkout on, since this session needs the agent in
 `.opencode/agents/`, while every run that the launcher starts has it off.
 
@@ -1203,7 +1203,7 @@ exit 2 and the line `the fleet is paused since <time>; a person runs script/orch
 Runs already going finish by themselves, and `script/orchestrator status` shows when none is left.
 Then run `script/orchestrator stop --now`, and power the host off only when its last line says that
 it can be. `start` allows starts again. The state survives a reboot, and a refused start is not
-queued, so a pause builds no backlog that begins at once. A pause does not end the maintainer's own
+queued, so a pause builds no backlog that begins at once. A pause does not end the architect's own
 interactive sessions. Only a person runs `pause`, `stop` and `start`: all three are refused inside a
 session the launcher started, and `status` is allowed there, since it changes nothing. A damaged
 gate, which refuses every start and every command of `script/orchestrator`, is repaired by removing
@@ -1272,7 +1272,7 @@ starts it. While the provider refuses calls a pass starts no run on it, reports 
 again once an hour ("When the provider refuses"). Once an hour a pass keeps one comment on the
 ledger issue of nifeos/agent_workflow that lists each open draft that nothing works on and that no
 pass starts, with the reason (`script/orchestrator_unstarted.py`), and after an ended sweep its line
-has `maintainer <n> (<session>)`, the count of that sweep's `MAINTAINER` lines. A pass calls no
+has `orchestrator <n> (<session>)`, the count of that sweep's `ORCHESTRATOR` lines. A pass calls no
 model and waits for no run. A person runs it, or the timer below, once a person has turned that on.
 Like `pause` and `start`, it is refused inside a session the launcher started. `script/orchestrator
 pass --dry-run` prints what a pass would do, starts nothing and is allowed there.
@@ -1494,7 +1494,7 @@ beside the plan review and code review lines. It reads each junior's harness and
 agent ledger, so `junior_models` names the model the junior ran on, or `unknown` when the ledger
 cannot say, never the routing table's default. The format is at the top of `script/lane_measures`.
 
-The maintainer runs `script/lane_measures summary` each week and brings its paragraph and table to
+The orchestrator runs `script/lane_measures summary` each week and brings its paragraph and table to
 the architect. It reads that line from each body, with what GitHub shows about the closed pull
 requests of nifeos and partsfoundry: pushes before green, failed runs, draft-to-merge time,
 follow-ups and reverts. When the body has no line, it reads the newest comment by the pull request's
@@ -1507,7 +1507,7 @@ the range.
 
 `script/rework_report` prints for one week the lines that a change put back, the share of new lines
 deleted within 7 days, the files rewritten most, the finished roadmap milestones, and the merged
-pull requests of the factory's repositories against all others. The maintainer runs it each week
+pull requests of the factory's repositories against all others. The orchestrator runs it each week
 beside `script/lane_measures summary`. Fetch each checkout first, because the script does not:
 
 ```
@@ -1558,7 +1558,7 @@ Lanes in the senior-model trial, and their launcher, write the maintainers' priv
 through `script/trial_log`: a lane adds its row with `append`, and the launcher fills the cost
 cells with `set`. Both take one advisory lock, on the sidecar file `<log>.lock`, so a row appended
 while `set` replaces the log is not lost. The log's path is passed as `--log <path>` or in
-`TRIAL_LOG`, and the repository never names it. The log is never committed (the maintainer commits
+`TRIAL_LOG`, and the repository never names it. The log is never committed (a person commits
 it), and neither is the sidecar. The commands and every refusal are at the top of
 `script/trial_log`.
 
@@ -1586,10 +1586,11 @@ shown no activity for two hours, and one that is ready, CLEAN, not held and not 
 a pull request with owner `none` that waits for its next senior: one whose review wait is answered
 by a review that nobody has taken up, and one that `STOP sonnet-fallback` hands to a Claude Sonnet
 senior. It also lists a pull request with owner `none` whose `WAITING` reason makes it wait on
-itself (its own pull request, on itself or on the maintainer, or the maintainer on it), whatever
-its other labels are except `needs-architect`; `needs-bench` and `blocked` do not leave it out.
+itself (its own pull request, on itself, on the orchestrator, the principal or the architect, or the
+orchestrator or the principal on it), whatever its other labels are except `needs-architect`;
+`needs-bench` and `blocked` do not leave it out.
 One with a comment or review of a trusted author that another account edited is listed for
-the maintainer, unless it already waits for the architect. Only a pull request by a trusted author
+the orchestrator, unless it already waits for the architect. Only a pull request by a trusted author
 is listed, and only a trusted author's `WAITING` line counts. The shepherd's hourly sweep runs it
 (`skills/queue/SKILL.md`), and acts on each line's route (`agents/shepherd.md`, "Stalled lanes");
 only a `new-lane` or `release` route releases an owner line. Private repositories are left out.
@@ -1603,7 +1604,7 @@ answered, `sonnet` for an owner `none` whose pull request proves a Sonnet senior
 an owner `none` whose newest wait is an unanswered `plan-review` or `final-review` wait,
 `junior-start` for an owner that is the junior of a hand-off waiting on this machine, `arm` for a
 ready pull request nobody armed, `release` for an owner on another host that has gone stale (a live
-one there reads `leave`), and `maintainer` for everything else, including an owner running for
+one there reads `leave`), and `orchestrator` for everything else, including an owner running for
 longer than `--running-minutes` (default 180), since an end event can be lost. An answered review
 wait prints `answered` before `waiting` and routes `new-lane` when its owner has ended or is
 `none`, unless the pull request is ready to arm, which routes `arm`. The rules are at the top of the
@@ -1673,7 +1674,7 @@ this state file or except it.
 
 `script/owner_state show <owner>...` says whether the agent an owner line names is still running,
 from state kept on that agent's own machine, so that the shepherd can route a stalled lane without
-asking the maintainer (#71). It prints one line per owner string: `running` (a turn or an opencode
+asking the orchestrator (#71). It prints one line per owner string: `running` (a turn or an opencode
 run is in progress), `idle` (its turn has ended and its session lives, so that session can resume
 it), `ended` (its session's process is gone, or its opencode run is over) or `unknown` (another
 machine, no state for it, or a process it cannot check). A Claude Code owner's line adds the age,
@@ -1800,8 +1801,8 @@ the tool list, the skill and agent listings, the instructions files and memory.
 family and role, the median size of each of those parts in thousands of tokens. It prints only
 numbers, model families, role names and counts, never text read from a record.
 
-The maintainer runs it after a change to a definition, a skill or an instructions file, and with the
-weekly lane measures, to see drift. The format and the token method are at the top of
+The orchestrator runs it after a change to a definition, a skill or an instructions file, and with
+the weekly lane measures, to see drift. The format and the token method are at the top of
 `script/starting_context`.
 
 ## Agent IDs
