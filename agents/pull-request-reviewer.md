@@ -160,7 +160,7 @@ names is not the pull request's code when you run it from nifeos/agent_workflow'
   it is killed above that: `2G` for `script/lint` of nifeos/agent_workflow, `8G` (the default) for a
   build or a test suite, `16G` for proofs and mutation testing. All of them share one limit on the
   host, so a call may wait. It says so, and after 90 seconds it exits 75 without starting the
-  command. Then start it again as your harness needs, whatever its message says:
+  command. Then start it again as your harness needs:
   - under Claude Code, in the background with `--wait 3600` and a tool timeout of 7200000 ms: its
     end wakes you;
   - under opencode, in the foreground with `--wait 1800` and a tool timeout of 3600000 ms, and never
@@ -587,7 +587,10 @@ scratch file with a shell command (a `cat` heredoc), never an editor tool. Struc
 ## Not checked
 ```
 
-`merge after the should-fix items` means: merge once each should-fix item is fixed or answered.
+`merge after the should-fix items` means: each should-fix item is fixed or answered before the
+merge. The verdict holds for the head that the review read and does not by itself permit merging a
+later one: `agents/senior-engineer.md`, "Ready and arm", says which later commits need a new final
+review.
 Write the verdict as one of the four texts exactly, with nothing after it, because
 `script/review_wait kind` reads that line; put a condition in the paragraph under it.
 

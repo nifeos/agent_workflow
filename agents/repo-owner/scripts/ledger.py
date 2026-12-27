@@ -357,7 +357,8 @@ def main(argv):
         # The text is read before the verdict, so an edit after an acceptance is not printed.
         items = deps.items(args.repo, settings, trusted)
         accepted = {item['number'] for item in items if item['accepted']}
-        edges = deps.graph_from(items, args.repo, functools.cache(deps.target_state))
+        state = functools.cache(lambda ref: deps.target_state(ref, trusted))
+        edges = deps.graph_from(items, args.repo, state)
         text = render(args.repo, issues, pulls, args.owner, labels, accepted, edges)
         if args.write:
             write(args.repo, text, labels, trusted)
@@ -761,6 +762,8 @@ def selftest():
             ('render prints the Now count without a limit',
              (code, '## Now (WIP 4)' in out.getvalue(),
               '## Now (WIP 4/' not in out.getvalue()), (0, True, True)),
+            ('render reads the edges',
+             '- o/r#5: waits on o/r#2' in out.getvalue(), True),
             ('retired ledger config is refused by render',
              (retired_code, 'unknown section [ledger]' in err.getvalue()), (1, True)),
         ]
