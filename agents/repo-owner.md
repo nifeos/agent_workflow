@@ -186,11 +186,16 @@ no title, body or owner line. `Dependencies` may still name its number in an edg
 item states. The `intake-untrusted` label never decides it. Do not write such an item's text into
 the ledger yourself.
 
-The order in `Next` is authoritative. A rendered `Next`, like `triage.py ready`, is in priority
-order: urgent, high, medium, low, then none, and by number within one. Start from that order. On
-every run but a triage-only one, put the issues that `Next` already lists in that order again before
-the top-up, so that a changed field moves its issue in that run, and record the new order when you
-write the ledger; keep an order that the maintainer set, and the exceptions below. An open issue
+The order in `Next` is authoritative. A rendered `Next`, like `triage.py ready`, orders by the
+effective Priority of an issue (the highest Priority of itself and every open issue behind it
+through the chain and across repositories, urgent, high, medium, low, then none), then by how many
+open issues are behind it, then by number. An issue behind carrying `needs-bench` or
+`needs-architect`, or a cleanup list, does not count. The Priority field on GitHub is not changed.
+`ready` prints the derived bracket `[medium, high from <ref>]` for an issue raised by one behind
+it, and a circle ends and is reported. Start from that order. On every run but a triage-only one,
+put the issues that `Next` already lists in that order again before the top-up, so that a changed
+field moves its issue in that run, and record the new order when you write the ledger; keep an
+order that the maintainer set, and the exceptions below. An open issue
 labelled `escaped-defect` whose Severity is `high` comes before every other issue in `Next` when you
 order it, and the top-up launches it first after a `main-red` issue, once it is launchable, whatever
 order `Next` shows. When several do, they keep the order they have among themselves, and medium and
@@ -1178,6 +1183,9 @@ Measures you keep: issues routed before the next turn, the triaged count and the
 remaining in each run, ready queue depth and age, work in progress and the organization's slots in
 use (`slots <used>/<total>`), settings drift, weekly reds closed, escaped defects given a home, and
 the configured decision-maker's attention per week. The last one should fall.
+
+`triage.py blockers <owner>/<repo>` lists the blockers with the most open issues behind them that
+cannot start, each with its reason: `deps.py refusals`, a hold label, a claim or not triaged.
 
 ## Hard limits
 
