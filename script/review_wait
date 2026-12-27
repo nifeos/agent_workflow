@@ -2,7 +2,8 @@
 """Run a plan or final reviewer, wait for its exit, and say what the pull request's lane does next.
 
     script/review_wait run <owner>/<repo>#<N> [--wake <checkout> --parent <uuid>]
-                       -- <script/opencode_junior start arguments for a pull-request-reviewer>
+                       -- <script/opencode_junior start arguments for a pull-request-reviewer,
+                           with no --model: THE MODEL>
     script/review_wait add <owner>/<repo>#<N> plan|final <worktree> --parent <uuid>
     script/review_wait next
     script/review_wait carry <owner>/<repo>#<N>        (started by `next` only)
@@ -33,10 +34,16 @@ Name: provisional, `review_model`, `PLAN_BRIEF`, `earlier_review`, `REVIEW_SECON
 `SONNET_REVIEW_NOTE` and `REVIEW_WAIT_PATH` in `script/opencode_junior`, minted 2026-12-26 (UTC) by
 lane/699-sonnet-first-plan-review (#699).
 
+Name: provisional, `chosen_model` and `with_model`, minted 2026-12-26 (UTC) by
+lane/699-choose-review-model (#699).
+
 # THE CONTRACT
 
 1. It takes the time `T` before it starts the launcher, runs the launcher with the arguments after
    `--` (which must start with `start` and name `--agent pull-request-reviewer`), and waits.
+   Arguments that name no `--model` get `--model` and the model that `chosen_model` gives for the
+   brief (THE MODEL), before the review may be queued, and it prints `review_wait: <model>`, with
+   `: <why>` when there is one, on stderr. Arguments that name a model stay as they are.
 2. When the launcher returns it reads the pull request once: its comments with `gh api --paginate
    --slurp repos/<owner>/<repo>/issues/<N>/comments`, since a comment from `gh pr view --json
    comments` does not say whether its author is a bot, and its reviews with `gh api --paginate
@@ -108,14 +115,21 @@ otherwise `CLAUDE_OPUS`, with the first that fails as `why`:
 
 1. The brief is exactly `plan https://github.com/<owner>/<repo>/pull/<N>`, with or without one
    newline at its end.
-2. The pull request's comments and reviews hold no plan or final review by an author whose review
-   counts, whoever edited it since.
+2. The pull request's comments and reviews hold no final review (one of the first three lines of
+   its body opens with `# Review of`) by an author whose review counts, whoever edited it since. A
+   plan review or re-review does not count.
 3. `security_shown` gives None for the pull request.
 
 Any exception in 2 or 3 is Opus. `run` stands in for `trust.gh`, as in `kind`. The files of a pull
 request are usually not there yet at its first plan review, so 3 rests on the label, the issues and
-the body's `Security:` line. The launcher asks it before it starts a reviewer on Sonnet. No command
-here does: `run` and `carry` take the model they are given, and `add` takes `CLAUDE_OPUS`.
+the body's `Security:` line. The launcher asks it before it starts a reviewer on Sonnet.
+
+`chosen_model(pr, brief)` gives `(model, why)` for `run` without `--model` and for `add`. It is
+`CLAUDE_OPUS`, with `a review with this brief waits on Claude Opus` as `why` and GitHub not read,
+when the review queue holds an entry of `pr` with the same brief, one newline at the end aside, on a
+model other than `CLAUDE_SONNET`; without this the next sweep would put a review back on Sonnet
+after a Sonnet run had ended without one. Otherwise it is what `review_model` gives. A brief file
+that `run` cannot read is `CLAUDE_OPUS`.
 
 # THE QUEUE
 
@@ -139,8 +153,9 @@ refusal, an exception or too little time. `run` and `carry` keep its place and i
 
 `add` puts one review on the queue and starts nothing, so it works while the fleet is paused.
 `next` starts it, as it does one that found no slot. It takes no launcher arguments: the brief is
-`plan <pull request URL>` or `final <pull request URL>` and a newline, the model is the launcher's
-`CLAUDE_OPUS` and the timeout is `ADD_TIMEOUT` seconds. Outside a launched session anyone may add.
+`plan <pull request URL>` or `final <pull request URL>` and a newline, the model is what
+`chosen_model` gives once the caller and the parked row have been checked, and the timeout is
+`ADD_TIMEOUT` seconds. Outside a launched session anyone may add.
 Inside one, only the senior, lane or shepherd that `--parent` names may, or a repository owner's
 seat for its own repository; a junior and a reviewer may not. Adding twice keeps one entry with
 its place, failures and rest, and renews `requested`. While the ownership table's local state
@@ -153,7 +168,9 @@ once: `event <pr> review-dropped <cause>`, `event <pr> review-started`, then `re
 with `(<reason>)` when one did not start. It exits 1 when it could not start a process and 2 when
 the fleet is paused. Each process it starts is `carry`, which drops an entry that is bad, whose
 pull request is not open or that already has a review dated after the request (and then wakes the
-shepherd), and otherwise runs the reviewer as `run` does. Its output is `reviews.log` beside the
+shepherd), and otherwise runs the reviewer as `run` does. For an entry on `CLAUDE_SONNET` it asks
+`review_model` again first, since hours may have passed, and logs a change; an entry on another
+model keeps it, so `carry` never moves a review to Sonnet. Its output is `reviews.log` beside the
 state file. A refusal for a slot or a paused fleet puts the entry back; any other failure counts,
 and `REVIEW_TRIES` of them remove it. A failed review rests `REVIEW_REST_MINUTES`
 (`script/orchestrator.py`) before `next` starts it again; a direct `run` may start it at once.
@@ -189,8 +206,8 @@ and may make a short review full (`agents/pull-request-reviewer.md`, "Method", s
 
 # BUGS
 
-- A lane that says `Security: no` wrongly gets a Sonnet first plan review. Every later review of
-  it is on Opus.
+- A lane that says `Security: no` wrongly gets Sonnet for each of its plan reviews, and Opus at
+  its first code review.
 - `next` runs at a pass or at the orchestrator's check, not when a slot frees.
 - The reviews that one caller adds share its `per_owner` cap, so a sweep's reviews run at most
   that many at once.
@@ -264,7 +281,7 @@ PARKED_MISSING = 'parked: sweep (review missing)'
 PARKED_HOURS = 24
 USAGE = (
     'usage: script/review_wait run <owner>/<repo>#<N> [--wake <checkout> --parent <uuid>] -- '
-    'start <dir> <brief> --agent pull-request-reviewer ...\n'
+    'start <dir> <brief> --agent pull-request-reviewer [--model <model>] ...\n'
     '       script/review_wait add <owner>/<repo>#<N> plan|final <worktree> --parent <uuid>\n'
     '       script/review_wait next\n'
     '       script/review_wait kind <owner>/<repo>#<N>')
@@ -474,13 +491,15 @@ def security_shown(pr, run):
 
 
 def earlier_review(data):
-    """The URL (`-` when empty) of a plan or final review in `data`, what `fetch_pull_request`
-    gives, by an author whose review counts (`author_counts`); None when there is none. Who edited
-    it since does not matter: the pull request was reviewed."""
-    opens = load_stale_lanes().opens_review
+    """The URL (`-` when empty) of a final review in `data`, what `fetch_pull_request` gives, by
+    an author whose review counts (`author_counts`); None when there is none. One of the first
+    three lines of its body opens with `FINAL_HEADER`, so a plan review is none. Who edited it
+    since does not matter: the change was reviewed."""
     for field in ('comments', 'reviews'):
         for item in data.get(field) or []:
-            if opens(item.get('body') or '') and author_counts(item.get('user')):
+            if any(line.lstrip().startswith(FINAL_HEADER)
+                   for line in (item.get('body') or '').split('\n')[:3]) \
+                    and author_counts(item.get('user')):
                 return item.get('html_url') or '-'
     return None
 
@@ -504,6 +523,38 @@ def review_model(brief, run=None):
     if why is not None:
         return opus, why
     return launcher.CLAUDE_SONNET, None
+
+
+def chosen_model(pr, brief):
+    """`(model, why)` for a review of `pr` with `brief` that names no model, as "THE MODEL"
+    says."""
+    launcher = load_launcher()
+    orchestrator = load_orchestrator()
+    for other in orchestrator.reviews(orchestrator.snapshot()):
+        waits = other.get('brief')
+        if other.get('pull_request') == pr and other.get('model') != launcher.CLAUDE_SONNET \
+                and isinstance(waits, str) \
+                and waits.removesuffix('\n') == brief.removesuffix('\n'):
+            return launcher.CLAUDE_OPUS, 'a review with this brief waits on Claude Opus'
+    return review_model(brief)
+
+
+def with_model(pr, launcher_args):
+    """`launcher_args`, with `--model` and a model appended when they are a reviewer's `start` that
+    names none; the choice is printed on stderr."""
+    if '--model' in launcher_args or launcher_args[:1] != ['start'] or len(launcher_args) < 3 \
+            or launcher_args[1].startswith('--') or launcher_args[2].startswith('--') \
+            or option_value(launcher_args, '--agent') != 'pull-request-reviewer':
+        return launcher_args
+    try:
+        with open(launcher_args[2], encoding='utf-8') as f:
+            brief = f.read()
+    except (OSError, UnicodeError):
+        model, why = load_launcher().CLAUDE_OPUS, 'the brief cannot be read'
+    else:
+        model, why = chosen_model(pr, brief)
+    print(f'review_wait: {model}' + (f': {why}' if why else ''), file=sys.stderr)
+    return [*launcher_args, '--model', model]
 
 
 def review_kind(repository, reviews, security, status):
@@ -903,6 +954,7 @@ def add(pr, kind, worktree, parent):
     refuse_other_caller(pr, parent)
     if parked_missing(pr):
         return 3, f'event {pr} review-refused {PARKED_MISSING}'
+    entry['model'] = chosen_model(pr, entry['brief'])[0]
     orchestrator = load_orchestrator()
     pid = os.getpid()
     held = orchestrator.hold_review(entry, pid)
@@ -987,6 +1039,11 @@ def carry(pr):
             rest = wake_shepherd(wake, pr, f'review-ended {pr} landed {url}')
             log_line(rest.lstrip())
             return 0
+        if entry['model'] == load_launcher().CLAUDE_SONNET:
+            chosen, why = review_model(entry['brief'])
+            if chosen != entry['model']:
+                log_line(f'review_wait: {pr} runs on {chosen}: {why}')
+                entry['model'] = chosen
         with tempfile.NamedTemporaryFile('w', encoding='utf-8', suffix='.md',
                                          delete=False) as f:
             brief = f.name
@@ -1052,7 +1109,7 @@ def main(argv):
         wake = (options[1], options[3])
 
     def run():
-        code, line = review(argv[2], launcher_args, wake)
+        code, line = review(argv[2], with_model(argv[2], launcher_args), wake)
         print(line)
         return code
 
@@ -1071,7 +1128,8 @@ def run_command(command):
 
 def selftest_queue(check, home):
     """The queue: cases 1 to 22 of the specification, with the launcher, the two GitHub reads and
-    `spawn` faked, in the scratch environment `selftest` sets."""
+    `spawn` faked, in the scratch environment `selftest` sets; then the run after Sonnet and the
+    choice of the model."""
     global run_launcher, fetch_pull_request, fetch_state, spawn, own_text
     real = (run_launcher, fetch_pull_request, fetch_state, spawn, own_text)
     own_text = lambda item: True  # noqa: E731
@@ -1132,6 +1190,20 @@ def selftest_queue(check, home):
         return take(spawns, os.getpid())
 
     states_of_review = []
+    # What `trust.gh` answers for `security_shown`, so that no case starts the real `gh`.
+    asked_gh, pull_labels = [], []
+
+    def fake_gh(*args):
+        asked_gh.append(args)
+        many = {'totalCount': 0, 'nodes': []}
+        node = {'state': 'OPEN', 'isDraft': True, 'isCrossRepository': False,
+                'body': 'Security: no', 'lastEditedAt': None, 'createdAt': '',
+                'author': {'__typename': 'User', 'login': 'calef'},
+                'labels': {'totalCount': len(pull_labels),
+                           'nodes': [{'name': name} for name in pull_labels]},
+                'files': many, 'closingIssuesReferences': many, 'comments': {'nodes': []},
+                'reviews': {'nodes': []}}
+        return json.dumps({'data': {'repository': {'pullRequest': node}}})
 
     def write_policy(slots, per_owner, order='oldest-waiting-first'):
         with open(os.environ['AGENT_WORKFLOW_ORCHESTRATOR'], 'w', encoding='utf-8') as f:
@@ -1142,7 +1214,7 @@ def selftest_queue(check, home):
         os.environ['XDG_STATE_HOME'] = tempfile.mkdtemp(dir=home)
         write_policy(slots, per_owner)
         for values in (ran, shepherds, replies, reads, states, spawns, states_of_review,
-                       shepherd_errors):
+                       shepherd_errors, asked_gh, pull_labels):
             values.clear()
 
     def state_path():
@@ -1216,6 +1288,8 @@ def selftest_queue(check, home):
     run_launcher, fetch_pull_request = fake_launcher, fake_fetch
     fetch_state, spawn = fake_state, fake_spawn
     sleeper = subprocess.Popen(['sleep', '600'])
+    trust = load_stale_lanes().trusted_authors()[0].trust
+    real_gh, trust.gh = trust.gh, fake_gh
     try:
         # 1: a refusal for a slot is kept, with the brief's text.
         fresh()
@@ -1664,7 +1738,8 @@ def selftest_queue(check, home):
             check(f'23: the entry: {kind}',
                   [(e['brief'], e['model'], e['timeout'], e['parent'], e['owner'], e['worktree'],
                     e['pid'], e['accepted']) for e in entries()],
-                  [(f'{kind} https://github.com/o/r/pull/1\n', launcher.CLAUDE_OPUS, 3000,
+                  [(f'{kind} https://github.com/o/r/pull/1\n',
+                    launcher.CLAUDE_SONNET if kind == 'plan' else launcher.CLAUDE_OPUS, 3000,
                     parents[0], owners[0], worktree, None, True)])
             check(f'23: next starts it: {kind}', (call('next')[:2], [e['pid'] for e in entries()]),
                   ((0, [f'event {pr} review-started', 'reviews waiting 0']), [os.getpid()]))
@@ -1831,8 +1906,15 @@ def selftest_queue(check, home):
             code, out, err = call('add', *argv)
             wanted = 'usage:' if usage else 'this review cannot be queued'
             check(f'31: {label}', (code, out, wanted in err, entries()), (1, [], True, []))
-        selftest_sonnet(check, locals())
+        real_review_model = review_model
+        globals()['review_model'] = lambda brief: (launcher.CLAUDE_SONNET, None)
+        try:
+            selftest_sonnet(check, locals())
+        finally:
+            globals()['review_model'] = real_review_model
+        selftest_choice(check, locals())
     finally:
+        trust.gh = real_gh
         sleeper.kill()
         sleeper.wait()
         run_launcher, fetch_pull_request, fetch_state, spawn, own_text = real
@@ -2010,6 +2092,189 @@ def selftest_sonnet(check, queue):
           (1, [sonnet], [(opus, None, True, 2, True)]))
 
 
+def selftest_choice(check, queue):
+    """The model of a review that names none, and the one that `carry` runs, with the fakes and
+    helpers of `selftest_queue`, whose locals are `queue`, and the real `review_model`."""
+    global run_launcher, review_model
+    (launcher, orchestrator, pr, pr2, pr3, reviewed, member, old, between, full, done,
+     ran, replies, reads, states_of_review, asked_gh, pull_labels, fresh, save, entry, entries,
+     arguments, run, call, queue_one, add, park, missing) = (queue[name] for name in (
+         'launcher', 'orchestrator', 'pr', 'pr2', 'pr3', 'reviewed', 'member', 'old',
+         'between', 'full', 'done', 'ran', 'replies', 'reads', 'states_of_review', 'asked_gh',
+         'pull_labels', 'fresh', 'save', 'entry', 'entries', 'arguments', 'run', 'call',
+         'queue_one', 'add', 'park', 'missing'))
+    sonnet, opus = launcher.CLAUDE_SONNET, launcher.CLAUDE_OPUS
+    plan = 'plan https://github.com/o/r/pull/1\n'
+    final = 'final https://github.com/o/r/pull/1\n'
+
+    def unnamed(text=plan):
+        args = arguments(text=text)
+        at = args.index('--model')
+        return args[:at] + args[at + 2:]
+
+    def models():
+        return [args[args.index('--model') + 1] for args, _text in ran]
+
+    def earlier(heading, field='comments', **more):
+        stamp = 'created_at' if field == 'comments' else 'submitted_at'
+        return {field: [{stamp: old, 'body': heading, 'html_url': 'c/1', 'user': member, **more}]}
+
+    fresh()
+    replies.extend([done, done])
+    states_of_review.extend([{}, {}, reviewed])
+    code, _out, err = run(unnamed())
+    check('no --model, a first plan review',
+          (code, models(), f'review_wait: {sonnet}\n' in err), (0, [sonnet, opus], True))
+
+    for label, data in (
+            ('with an earlier plan review', earlier('# Plan review of o/r#1')),
+            ('with an earlier plan re-review', earlier('# Plan re-review of o/r#1')),
+            ('with an earlier plan review edited since',
+             earlier('# Plan review of o/r#1', altered=True))):
+        fresh()
+        replies.append(done)
+        states_of_review.extend([data, reviewed])
+        code, _out, _err = run(unnamed())
+        check(f'no --model, {label}', (code, models()), (0, [sonnet]))
+
+    already = 'c/1 reviewed it already'
+    unread = 'the review history or the security test cannot be read: review_wait: gh no'
+    for label, text, data, labels, why in (
+            ('a final brief', final, {}, (), 'the brief is not one plan line'),
+            ('the security label', plan, {}, ('security',), 'it carries the security label'),
+            ('an earlier final review, a comment', plan, earlier('# Review of o/r#1'), (),
+             already),
+            ('an earlier final review, a review', plan, earlier('# Review of o/r#1', 'reviews'),
+             (), already),
+            ('GitHub cannot be read', plan, Failure('review_wait: gh no'), (), unread)):
+        fresh()
+        pull_labels.extend(labels)
+        replies.append(done)
+        states_of_review.extend([data] if text == plan else [])
+        states_of_review.append(reviewed)
+        code, _out, err = run(unnamed(text))
+        check(f'no --model, {label}', (code, models(), f'review_wait: {opus}: {why}\n' in err),
+              (0, [opus], True))
+
+    real_review_model = review_model
+    asked = []
+    try:
+        for label, named, other in (('Opus', opus, sonnet), ('Sonnet', sonnet, opus)):
+            def answer(brief, other=other):
+                asked.append(brief)
+                return other, 'x'
+
+            review_model = answer
+            fresh()
+            asked.clear()
+            args = arguments(text=plan, model=named)
+            replies.append(done)
+            states_of_review.append(reviewed)
+            code, _out, _err = run(args)
+            check(f'`run` that names {label}', (code, [a for a, _text in ran], asked),
+                  (0, [args], []))
+    finally:
+        review_model = real_review_model
+
+    fresh()
+    args = unnamed()
+    args[2] += '.gone'
+    started = []
+    real_launcher = run_launcher
+
+    def record(given):
+        started.append(given)
+        return 1, 'opencode_junior: cannot read the brief\n'
+
+    run_launcher = record
+    try:
+        code, _out, err = run(args)
+    finally:
+        run_launcher = real_launcher
+    check('no --model, the brief file is missing',
+          (code, started, f'review_wait: {opus}: the brief cannot be read\n' in err, reads),
+          (3, [[*args, '--model', opus]], True, []))
+
+    for text, want in ((plan, sonnet), (final, opus)):
+        fresh()
+        replies.append(full)
+        states_of_review.append({})
+        code, _out, _err = run(unnamed(text))
+        check(f'no --model and no slot: {text.split()[0]}',
+              (code, [(e['model'], e['brief']) for e in entries()]), (4, [(want, text)]))
+
+    def mine():
+        return [(e['model'], e['queued'], e['failures']) for e in entries()
+                if e['pull_request'] == pr]
+
+    fresh()
+    save(reviews=[entry(pr2, 1, queued=old),
+                  entry(brief=plan.rstrip('\n'), queued=between, failures=1),
+                  entry(pr3, 2, queued='2023-01-01T00:00:00Z')])
+    code, out, _err = add()
+    check('`add` over an entry with the same brief',
+          (code, out, mine(), reads, asked_gh),
+          (4, [f'event {pr} review-queued 2 (added)'], [(opus, between, 1)], [], []))
+    replies.append(full)
+    code, _out, err = run(unnamed(plan.rstrip('\n')))
+    check('`run` over an entry with the same brief',
+          (code, models(), mine(), reads, asked_gh,
+           f'review_wait: {opus}: a review with this brief waits on Claude Opus\n' in err),
+          (4, [opus], [(opus, between, 1)], [], [], True))
+
+    fresh()
+    save(reviews=[entry(brief=final)])
+    code, _out, _err = add()
+    check('`add` over an entry with a `final` brief', (code, [e['model'] for e in entries()]),
+          (4, [sonnet]))
+
+    real_checks = (launcher.reviewer_parent_of_caller, launcher.seat_of_caller)
+
+    def refuse(*_args):
+        raise launcher.Failure('no')
+
+    launcher.reviewer_parent_of_caller = launcher.seat_of_caller = refuse
+    os.environ['OPENCODE_JUNIOR_LAUNCHED'] = '1'
+    try:
+        fresh()
+        code, _out, _err = add()
+    finally:
+        del os.environ['OPENCODE_JUNIOR_LAUNCHED']
+        launcher.reviewer_parent_of_caller, launcher.seat_of_caller = real_checks
+    check('`add` refused for its caller', (code, reads, asked_gh), (1, [], []))
+    fresh()
+    park(missing(1))
+    code, _out, _err = add()
+    check('`add` refused as parked', (code, reads, asked_gh), (3, [], []))
+
+    for label, labels, want, why in (
+            ('nothing changed', (), sonnet, None),
+            ('got the label since', ('security',), opus, 'it carries the security label')):
+        queue_one(model=sonnet, brief=plan)
+        pull_labels.extend(labels)
+        replies.append(done)
+        states_of_review.extend([{}, {}, reviewed])
+        code, out, _err = call('carry', pr)
+        logged = [line.split(' ', 1)[1] for line in out if ' runs on ' in line]
+        check(f'`carry` of a Sonnet entry, {label}', (code, models(), logged),
+              (0, [want], [f'review_wait: {pr} runs on {want}: {why}'] if why else []))
+
+    def answer_sonnet(brief):
+        asked.append(brief)
+        return sonnet, None
+
+    queue_one(model=opus, brief=plan)
+    asked.clear()
+    review_model = answer_sonnet
+    try:
+        replies.append(done)
+        states_of_review.extend([{}, reviewed])
+        code, _out, _err = call('carry', pr)
+    finally:
+        review_model = real_review_model
+    check('`carry` of an Opus entry', (code, models(), asked), (0, [opus], []))
+
+
 def selftest_model(check, posted, member, stranger):
     """The cases of `review_model`, with the reads faked as for `kind`."""
     launcher = load_launcher()
@@ -2052,16 +2317,19 @@ def selftest_model(check, posted, member, stranger):
     ask('the label', (opus, 'it carries the security label'), read=node(labels=('security',)))
     ask('Security: yes', (opus, 'its body says Security: yes'), read=node('Security: yes'))
     ask('no Security: line', (opus, 'its body has no Security: no line'), read=node(''))
-    for label, heading in (('a plan review', '# Plan review of o/r#9'),
-                           ('a plan re-review', '# Plan re-review of o/r#9'),
-                           ('a final review', '# Review of o/r#9')):
-        ask(f'{label} by a member', (opus, 'c/1 reviewed it already'), comments=[said(heading)])
-        ask(f'{label} as a pull request review', (opus, 'c/1 reviewed it already'),
-            reviews=[said(heading)])
-    ask('an edited review still counts', (opus, 'c/1 reviewed it already'),
-        comments=[{**said('# Plan review of o/r#9'), 'altered': True}])
+    reviewed = (opus, 'c/1 reviewed it already')
+    for label, heading, want in (
+            ('a plan review', '# Plan review of o/r#9', (sonnet, None)),
+            ('a plan re-review', '# Plan re-review of o/r#9', (sonnet, None)),
+            ('a final review', '# Review of o/r#9', reviewed),
+            ('a final review headed on line 3', 'a\nb\n# Review of o/r#9', reviewed),
+            ('a final heading on line 4', 'a\nb\nc\n# Review of o/r#9', (sonnet, None))):
+        ask(f'{label} by a member', want, comments=[said(heading)])
+        ask(f'{label} as a pull request review', want, reviews=[said(heading)])
+    ask('an edited final review still counts', reviewed,
+        comments=[{**said('# Review of o/r#9'), 'altered': True}])
     ask('a review by a stranger', (sonnet, None),
-        comments=[said('# Plan review of o/r#9', stranger)])
+        comments=[said('# Review of o/r#9', stranger)])
     ask('a comment that is no review', (sonnet, None), comments=[said('Looks fine')])
     for label, text in (('a final brief', brief.replace('plan', 'final')),
                         ('a second line', brief + '\nand more'),

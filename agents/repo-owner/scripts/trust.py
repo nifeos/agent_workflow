@@ -55,7 +55,8 @@ provisional, minted 2026-12-25 (UTC) by lane/640-withhold-report (#640).
 
 `[trust] review_bots` and `load_review_trust`: provisional, minted 2026-12-22 (UTC) by
 lane/468-review-author (#468). `[trust] wait_bots` and `wait_trust`: provisional, minted 2026-12-22
-(UTC) by lane/waiting-author.
+(UTC) by lane/waiting-author. `closer_trusted`: provisional, minted 2026-12-26 (UTC) by
+lane/blocker-closed-by.
 
 `PAGE_SIZE`, `TIMELINE_PAGES` and `TOO_LONG`: provisional, minted 2026-12-23 (UTC) by
 lane/213-trust-history-bound (#213).
@@ -224,6 +225,21 @@ def author_trusted(login, trust):
         return False
     login = login.lower()
     return login in trust.members or login in trust.bots
+
+
+def closer_trusted(login, repository, trust):
+    """Whether the account that closed an issue of `repository` is trusted to have closed it. It is
+    for that account and for nothing else.
+
+    A member or a login of `wait_bots` counts in any repository: the fleet's own sessions close
+    issues through that App. A login of `bots` counts only in the trusted organizations, because
+    `github-actions[bot]` is one login in every repository. False for None and for an empty login.
+    """
+    if author_trusted(login, wait_trust(trust)):
+        return True
+    owner = repository.partition('/')[0].lower()
+    organizations = {name.lower() for name in trust.settings['organizations']}
+    return owner in organizations and author_trusted(login, trust)
 
 
 def human_member(actor, trust):
@@ -1275,6 +1291,12 @@ def selftest(load=config.load):
     add('wait trust: no other bot and no stranger',
         [author_trusted(login, waiters) for login in untrusted_waiters],
         [False] * len(untrusted_waiters))
+    closes = (('Calef', 'o/r'), ('nife-smelter[bot]', 'nifeos/r'), ('nifeos-agents[bot]', 'o/r'),
+              ('github-actions[bot]', 'PartsFoundry/r'), ('github-actions[bot]', 'x/y'),
+              ('stranger', 'nifeos/r'), (None, 'nifeos/r'), ('', 'nifeos/r'))
+    add('closer trust: members and wait bots anywhere, other bots in our organizations',
+        [closer_trusted(login, repository, trust) for login, repository in closes],
+        [True, True, True, True, False, False, False, False])
     add('the agents App is trusted for waits only',
         (author_trusted('nifeos-agents[bot]', trust),
          author_trusted('nifeos-agents[bot]', reviewers)), (False, False))

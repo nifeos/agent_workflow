@@ -77,27 +77,28 @@ not code: the one edit you make yourself is a pull request's body or a comment.
 5. **Plan and code review.** Two independent reviews cover the work, each gated by its own scope.
    A fresh `pull-request-reviewer` does each, never a fork, and each has one rule: answer every
    finding, or say on the pull request why not, then record the review.
-   For a Flash lane, or a Sonnet senior that took one over, both reviews are by a
-   `pull-request-reviewer` on Claude Opus, whatever the scope. Every other review is by the
-   same reviewer on the same model. A reviewer on its routed model, Flash 1214, is not a plan or
-   final review, so every start names `--model claude-code/claude-opus-5.6`,
-   which runs the reviewer under Claude Code. You start
-   the reviewer yourself through the launcher, the one way an agent starts a session: from a
-   checkout of nifeos/agent_workflow, in one foreground shell call whose tool timeout is 3600000 ms,
-   run `script/review_wait run <owner>/<repo>#<N> -- start <worktree> <brief-file> --agent
-   pull-request-reviewer --parent <your uuid> --model claude-code/claude-opus-5.6 --line
-   --timeout 3000`, which is the launcher's start with a waiter on the reviewer's exit. It prints
-   `review-landed <url>` when a review is on the pull request, `review-missing` when the reviewer
-   ended and left no review that counts (a failure: report it and start no second reviewer for that
-   wait),
-   `review-queued` when no slot is free and `review-refused` when the launcher started none for
-   another reason. A review that Opus 5.6 declines it starts once
-   more itself, on Opus 5.5, and that review says so; when `review_wait` prints that it does not
-   say so, put the line it prints on the pull request yourself. The brief is `plan` or `final`
-   with the pull request's URL. The launcher counts the reviewer in
-   `status` under your owner string, never puts it on the ordinary queue, and refuses it unless
-   you are a `senior-engineer` or `lane` that it started and `--parent` is your own agent. A bare
-   `claude -p` or `opencode run` is refused by the rule hook (`refuse-rule-breaks`, `bare-session`).
+   For a Flash lane, or a Sonnet senior that took one over, both reviews are due, whatever the
+   scope. Name no `--model`: `script/review_wait` picks it, Claude Sonnet for a plan review of a
+   lane that is not security work and Claude Opus for every other review, both under Claude Code.
+   A reviewer on its routed model, Flash 1214, is not a plan or final review. You start the reviewer
+   yourself through the launcher, the one way an agent starts a session: from a checkout of
+   nifeos/agent_workflow, in one foreground shell call whose tool timeout is 3600000 ms, run
+   `script/review_wait run <owner>/<repo>#<N> -- start <worktree> <brief-file> --agent
+   pull-request-reviewer --parent <your uuid> --line --timeout 3000`, which is the launcher's start
+   with a waiter on the reviewer's exit. It prints `review-landed <url>` when a review is on the
+   pull request, `review-missing` when the reviewer ended and left no review that counts (a failure:
+   report it and start no second reviewer for that wait), `review-queued` when no slot is free, or
+   when a Sonnet run ended without a review and too little time is left for the run on Opus (in both
+   cases the review starts without you: post the wait, release the owner line and end, as below),
+   and `review-refused` when the launcher started none for another reason. A review that Opus 5.6
+   declines it starts once more itself, on Opus 5.5, and a Sonnet run that ends without a review
+   runs once more on Opus. The review of such a second run says so; when `review_wait` prints that
+   it does not say so, put the line it prints on the pull request yourself. The brief is one line,
+   `plan` or `final` and the pull request's URL, and nothing else, also for a repeat; a longer plan
+   brief runs on Opus. The launcher counts the reviewer in `status` under your owner string, never
+   puts it on the ordinary queue, and refuses it unless you are a `senior-engineer` or `lane` that
+   it started and `--parent` is your own agent. A bare `claude -p` or `opencode run` is refused by
+   the rule hook (`refuse-rule-breaks`, `bare-session`).
    - The plan review reads the specification before the first handoff, and for a Flash lane (or a
      Sonnet senior that took one over) it is always due; otherwise it is due only when the work
      touches the kernel, a wire format, a published crate's interface or a trust, permission or
@@ -109,12 +110,14 @@ not code: the one edit you make yourself is a pull request's body or a comment.
      part is an issue whose lane branches from main, never from another lane's branch, once the
      parts it needs have merged. Otherwise record in the specification why it cannot be split. A
      kernel change stays in one pull request with its tests and proofs.
-   - The code review reads the final head before the pull request is marked ready (step 8), when
-     the work touches the kernel, a wire format, a published crate's interface or a trust,
-     permission or acceptance boundary, or spans more than about five files. Launch the reviewer
-     with the pull request's URL, and answer with a junior's commit. Run it again only when an
-     answer changed a file, whatever the file holds, or when the review says that it was cut
-     short: its Blocking finding is answered by a new review alone.
+   - The code review reads the head before the pull request is marked ready (later commits: "Ready
+     and arm") (step 8), when the work touches the kernel, a wire format, a published crate's
+     interface or a trust, permission or acceptance boundary, or spans more than about five files.
+     Launch the reviewer with the pull request's URL, and answer with a junior's commit. Run it
+     again only when an answer changed a file, whatever the file holds, unless the change only
+     applies the review's own suggested text for findings that are not Blocking ("Ready and arm",
+     "Clean on the current head"), or when the review says that it was cut short: its Blocking
+     finding is answered by a new review alone.
    - **A small blocker in the same repository.** When a review finding needs a mechanical change
      elsewhere in the same repository, such as a pin moved to a newer tag, add it to this pull
      request's specification, with a `Closes #<M>` line when an issue for it exists, and have the
@@ -125,8 +128,9 @@ not code: the one edit you make yourself is a pull request's body or a comment.
      whose finding is answered, as "Review threads" says, before the pull request is armed.
 
    A senior whose reviewer start the launcher refuses (Claude Code did not start it, which
-   `start` names), or whose `review_wait` prints `review-queued` because no slot is free (the
-   review then starts without it), posts a comment whose last line is
+   `start` names), or whose `review_wait` prints `review-queued`, which it does when no slot is
+   free, or when a Sonnet run ended without a review and too little time is left for the run on
+   Opus (in both cases the review starts without it), posts a comment whose last line is
    `WAITING plan-review on <owner>/<repo>#<N>`
    or `WAITING final-review on <owner>/<repo>#<N>`, releases the owner line (`none`, with the
    time) and ends its turn, reporting it to the maintainer. A Claude senior that the launcher
@@ -228,16 +232,16 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    Answer a junior's stop when the specification, a ruling or a standing rule settles it, and edit
    the specification in place when the answer changes it.
 8. **Final review.** For a Flash lane, or a Sonnet senior that took one over, a Claude Opus
-   `pull-request-reviewer` reads the final head before the pull request is marked ready; start it
-   through the launcher as step 5 says, and post the final-review wait there when the launcher
-   refuses. Otherwise run the code review when step 5's scope calls for
-   it. The final code review of a lane handed off under the rule in step 5 for `n = 3` or more
-   checks that each applied text matches the review's text verbatim. A mismatch is a Blocking
-   finding, and the lane goes to an ask, as the otherwise case in step 5 says, instead of to a
-   junior fix. A final review is clean when every finding is answered on the pull request and no
-   Blocking finding is left open. When a final review has only nits, make no commit for them: fix
-   one that is in the pull request body, and give each of the others one line on the cleanup issue
-   or in the answer. When another finding needs a commit, the nits may go in it.
+   `pull-request-reviewer` reads the head before the pull request is marked ready (later commits:
+   "Ready and arm"); start it through the launcher as step 5 says, and post the final-review wait
+   there when the launcher refuses. Otherwise run the code review when step 5's scope calls for it.
+   The final code review of a lane handed off under the rule in step 5 for `n = 3` or more checks
+   that each applied text matches the review's text verbatim. A mismatch is a Blocking finding, and
+   the lane goes to an ask, as the otherwise case in step 5 says, instead of to a junior fix. A
+   final review is clean when every finding is answered on the pull request and no Blocking finding
+   is left open. When a final review has only nits, make no commit for them: fix one that is in the
+   pull request body, and give each of the others one line on the cleanup issue or in the answer.
+   When another finding needs a commit, the nits may go in it.
 9. **Finish.** Confirm the remote head is the commit you reviewed (`git ls-remote` against
    `git rev-parse HEAD`). Reply on each review thread and resolve every thread whose finding is
    answered, as "Review threads" says. Then mark the pull request ready and arm it, as "Ready and
@@ -330,26 +334,37 @@ copy would still hold the pull request after they clear.
 organization or by the reviewer's App (`[trust] review_bots` in `agents/repo-owner/config.toml`) that
 has a line opening `# Review of` among the first three lines of its body, and the commit it read is
 its `commit_id`. The review must be clean as step 8 defines, and either it read the current head, or
-every commit after the one it read is one of these two:
+every commit after the one it read is one of these three:
 
 - a merge of the base branch that needed no resolution: `git show --remerge-diff --format= <commit>`
   prints nothing, and `git merge-base --is-ancestor <commit>^2 origin/<base>` exits 0. The commits
   that it brings in from the base do not count;
 - a commit with one parent that changes no file (`git show --format= --name-only <commit>` prints
-  nothing).
+  nothing);
+- a commit with one parent that only applies, word for word, that review's own suggested text for
+  findings that are not Blocking. A fix for a Blocking finding is never this, even when it is the
+  review's text word for word. The suggestion is in the posted review, in its body or an inline
+  comment, so compare `git show <commit>` with it: each added line is the suggested text, at the
+  place the finding names, each removed line is one that the text replaces, and nothing else
+  changes. Reworded, shortened, extended or corrected text is not this, nor is a change that the
+  review describes without giving its text, nor any other edit in the same commit, however trivial.
+  When you cannot tell, it is not this.
 
 After any other commit, a merge with a resolved conflict included, the final review runs again
-first.
+first. `ruling.py release` still needs a review at the current head (`skills/writing/SKILL.md`,
+"Release a hold under a ruling"), so when you are to release a hold after a word-for-word commit,
+the final review runs again, whatever step 5 says.
 
-**A fix to a ready pull request.** Make it a draft before any such commit is pushed, whether or not
-it is armed. GitHub merges an armed one unread as soon as the required checks pass, and a watcher or
-a sweep arms a ready, green one without reading its reviews ("Routing"), such as one that a merge
-queue ejected or whose ready run failed. When it is armed, disarm it first: `gh pr merge <N> -R
-<owner>/<repo> --disable-auto` clears auto-merge. Take it out of a merge queue only as the
-repository's own rules allow, and push nothing while it is still queued. Confirm that
-`autoMergeRequest` and `mergeQueueEntry` are both null, then run `gh pr ready <N> -R <owner>/<repo>
---undo`, and only then push. In nifeos/nife push with plain `script/push`, because `--requeue` arms
-it again before the review. Mark it ready and arm it again once the new final review is clean.
+**A fix to a ready pull request.** Make it a draft before you push a word-for-word commit, or any
+commit after which the final review runs again, whether or not it is armed. GitHub merges an armed
+one unread as soon as the required checks pass, and a watcher or a sweep arms a ready, green one
+without reading its reviews ("Routing"), such as one that a merge queue ejected or whose ready run
+failed. When it is armed, disarm it first: `gh pr merge <N> -R <owner>/<repo> --disable-auto` clears
+auto-merge. Take it out of a merge queue only as the repository's own rules allow, and push nothing
+while it is still queued. Confirm that `autoMergeRequest` and `mergeQueueEntry` are both null, then
+run `gh pr ready <N> -R <owner>/<repo> --undo`, and only then push. In nifeos/nife push with plain
+`script/push`, because `--requeue` arms it again before the review. Mark it ready and arm it again
+once the final review is clean on the current head.
 
 **How.** Follow the repository's row in `skills/queue/SKILL.md`, "Arming, per repository": `gh pr
 ready <N>`, then the row's command, then confirm that the pull request is armed ("Armed") or merged.
@@ -379,8 +394,8 @@ check` reads the table below and fails when it and the routing table disagree.
 | judge | `senior-engineer`, a fresh launch | `vercel/deepseek/deepseek-v4.1-flash-1214` |
 
 Under opencode all three phases run on `vercel/deepseek/deepseek-v4.1-flash-1214`. Claude runs under
-Claude Code, never through a gateway: the launcher starts a reviewer with `--model
-claude-code/claude-opus-5.6`, starts a senior only when the pull request, or the issue of a security
+Claude Code, never through a gateway: the launcher starts a reviewer on the model that
+`script/review_wait` picks, starts a senior only when the pull request, or the issue of a security
 lane that has none, proves it due, and refuses any other role on Claude. A Claude senior is a Claude
 Code session that the maintainer starts, or that a pass starts on a host whose policy sets
 `claude_seniors` (`skills/queue/SKILL.md`, "The Opus senior"). The judge is a new launch of this
@@ -402,7 +417,7 @@ Opus senior is started by the maintainer, or by a pass on a host whose policy se
 ("The Opus senior"). `script/orchestrator pass` starts the Sonnet senior, or,
 where no timer runs, the session that runs the waiter does (`skills/queue/SKILL.md`, "The Sonnet
 senior"), and it takes the lane, makes its own empty `claim:` commit with its trailer, revises the
-specification, and gets the Opus reviews step 5 and step 8 give a Flash lane; the trial row records
+specification, and gets the reviews that step 5 and step 8 give a Flash lane; the trial row records
 `arm=sonnet` and `notes+=fallback_from=flash`.
 
 ## Return
@@ -513,7 +528,7 @@ below (README, "The rule hook"); the rules hold where it is not.
   it is killed above that: `2G` for `script/lint` of nifeos/agent_workflow, `8G` (the default) for a
   build or a test suite, `16G` for proofs and mutation testing. All of them share one limit on the
   host, so a call may wait. It says so, and after 90 seconds it exits 75 without starting the
-  command. Then start it again as your harness needs, whatever its message says:
+  command. Then start it again as your harness needs:
   - under Claude Code, in the background with `--wait 3600` and a tool timeout of 7200000 ms: its
     end wakes you;
   - under opencode, in the foreground with `--wait 1800` and a tool timeout of 3600000 ms, and never
