@@ -747,8 +747,9 @@ Measured by https://github.com/calef/agent-workflow-permission-canary/actions/ru
   dispatcher (#164, not built) will detect auto-merge armed by any actor other than the shepherd's
   token or a human member, ruled at
   https://github.com/nifeos/agent_workflow/issues/164#issuecomment-7873254083 as part of the detection
-  ruling. Since a senior arms its own pull request once the final review is clean (#489), the
-  proposal is that it accepts a senior's token when that review is there
+  ruling. Since a senior arms its own pull request once the final review is clean or it needs none
+  (#489), the proposal is that it accepts a senior's token when that review is there or it needs
+  none
   (https://github.com/nifeos/agent_workflow/issues/164#issuecomment-7969153964).
 
 ### App tokens
@@ -1580,7 +1581,10 @@ and exits 1 when it lists any. It also lists a pull request whose owner is on an
 shown no activity for two hours, and one that is ready, CLEAN, not held and not armed. It also lists
 a pull request with owner `none` that waits for its next senior: one whose review wait is answered
 by a review that nobody has taken up, and one that `STOP sonnet-fallback` hands to a Claude Sonnet
-senior. One with a comment or review of a trusted author that another account edited is listed for
+senior. It also lists a pull request with owner `none` whose `WAITING` reason makes it wait on
+itself (its own pull request, on itself or on the maintainer, or the maintainer on it), whatever
+its other labels are except `needs-architect`; `needs-bench` and `blocked` do not leave it out.
+One with a comment or review of a trusted author that another account edited is listed for
 the maintainer, unless it already waits for the architect. Only a pull request by a trusted author
 is listed, and only a trusted author's `WAITING` line counts. The shepherd's hourly sweep runs it
 (`skills/queue/SKILL.md`), and acts on each line's route (`agents/shepherd.md`, "Stalled lanes");
