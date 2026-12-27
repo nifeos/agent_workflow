@@ -748,11 +748,14 @@ comment is on it, start a junior engineer as a subagent of your session with tha
 specification, to make the change and the pin move in one pull request, and file no issue. Its
 brief gives it the checklist issue's URL and the arm run's URL, and says to comment `Dependency
 lane: <the checklist issue's URL> for <the arm run's URL>` on the Dependabot pull request as its
-first step, so the comment is there before a shepherd sweep reads the pull request again. It says
-to mark its pull request ready and arm it, by the repository's row in `skills/queue/SKILL.md`,
-"Arming, per repository", once its gates pass and the head is pushed; auto-merge waits for the
-checks, and the work is mechanical, so no review is needed. Under opencode its brief also gives
-the whole commit trailer, since no launcher note reaches a subagent.
+first step, so the comment is there before a shepherd sweep reads the pull request again. Its
+brief gives it the arming command: the repository's row in `skills/queue/SKILL.md`, "Arming, per
+repository", or the row of a partsfoundry crate for a nifeos crate, which has none. It says to
+mark its pull request ready and arm it by that command once its gates pass and the head is
+pushed. The brief names the failed check's own command as one of those gates, since auto-merge
+waits only for required checks and a new check may not be one yet. The work is mechanical, so no
+review is needed. Under opencode its brief also gives the whole commit trailer, since no launcher
+note reaches a subagent.
 
 A senior marks its pull request ready and arms it once the final review is clean on the current head
 (`agents/senior-engineer.md`, "Ready and arm"). A brief gives no permission for it, since none is
