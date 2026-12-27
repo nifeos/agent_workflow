@@ -19,6 +19,10 @@ own `AGENTS.md` says how its pull requests are armed and swept.
 Every open pull request in both organizations has something moving it to merge. This skill says
 how to tell, and what to do when nothing is.
 
+Small related changes of documents, issue forms and pins of our own repositories that are ready at
+the same time in one repository go into one pull request, within the usual size limit
+(`agents/repo-owner.md`, "Bundles"). One final review then reads them all.
+
 ## Arming, per repository
 
 Read the repository's own `AGENTS.md` first; it wins over this table.
@@ -145,7 +149,8 @@ Rules:
   it: `git config extensions.worktreeConfig true` and `git config --worktree lane.owner <owner>`.
 - **Hand off**: a lane that ends sets `none` with the time (`script/pull_request_body owner ...
   --from <the present owner> --to none`). The shepherd releases a lane the same way on a `new-lane`
-  or `release` route (`agents/shepherd.md`, "Stalled lanes"), and the maintainer one whose owner it
+  or `release` route (`agents/shepherd.md`, "Stalled lanes"), or when `continue` refuses the owner's
+  session because it is over the token ceiling ("Routing"), and the maintainer one whose owner it
   knows has ended; the next agent takes it. Nobody writes another agent's id onto the line, except
   that a bracketed lane's specifying senior writes the owner string that `script/opencode_junior
   mint` printed for the junior it is about to start (`agents/senior-engineer.md`, step 6). In a
@@ -481,7 +486,8 @@ checkout of nifeos/agent_workflow on the junior's host: in the background where 
 when a background command ends, and in the foreground of a turn where the harness wakes nobody, as
 under opencode (the orchestrator's session waits as "Waiting" says). It reads only a local file, so
 it can run for hours without a network. It exits 0 when the junior ends, and its first line is
-`junior <session> <done|stopped|failed>` and then the pull request, as `<owner>/<repo>#<N>`. It
+`junior <session> <done|stopped|failed|refused>` and then the pull request, as
+`<owner>/<repo>#<N>`. It
 exits 2, printing `running`, at its timeout; start it again. Its output is the next senior's brief:
 never trim it, and never add the junior's log to it. `script/orchestrator pass` takes an end that
 nobody has taken after ten minutes, or whose taker started no senior within five,
@@ -537,11 +543,12 @@ the review, since a senior has then answered it. Otherwise it follows the `new-l
 starts. `script/stale_lanes` does not list a lane whose body was edited after the review.
 
 The same command waits on a session of another role that names a pull request, a senior or a watch
-run. Its first line is then `<role> <session> <ended|failed> <owner>/<repo>#<N>`, for example
-`senior-engineer <session> ended ...`. `ended` says only that the session exited 0, or recovered from
-an error and finished. `failed` says
-that it timed out, was killed or ended in an error. Neither is a junior's end, so its output is no
-senior's brief: route it by the row for that role in "Routing". Read only a `WAITING` or `STOP` line
+run. Its first line is then `<role> <session> <ended|failed|refused> <owner>/<repo>#<N>`, for
+example `senior-engineer <session> ended ...`. `ended` says only that the session exited 0, or
+recovered from an error and finished. `failed` says
+that it timed out, was killed or ended in an error. `refused` says that the provider refused its
+first request, or Claude Code ended before it did any work. None is a junior's end, so its output is
+no senior's brief: route it by the row for that role in "Routing". Read only a `WAITING` or `STOP` line
 newer than the start that the output's last line names, since an older one is an earlier session's.
 
 ## Routing
@@ -561,15 +568,15 @@ threads-open row instead of arming it. List the threads with the first query in
 | `unarmed` or `auto-merge-off`, and the pull request is ready and green, and Dependabot did not open it | report one from a fork to the maintainer; otherwise arm it, by the table above; with an unresolved review thread, take the threads-open row instead |
 | `unarmed` or `auto-merge-off` on a pull request Dependabot opened (`dependabot[bot]`) | "Dependency reviews" below |
 | `behind` or `dirty` with a mechanical cause (main to merge in, a CHANGELOG conflict, a pin bump) | a `junior-engineer`, with a short specification in its brief |
-| `check-failed` on a real test, proof or design failure; `queue-unmergeable` or `ejected` with a cause in the code | resume the agent the owner line names where its harness has a way to message it (SendMessage, or `script/opencode_junior continue`); otherwise, or when nobody owns the lane, start a `senior-engineer` with the event in its brief |
-| `threads-open` | resume the senior the owner line names where its harness has a way to message it (SendMessage, or `script/opencode_junior continue`); otherwise, or when nobody owns the lane, start a `senior-engineer` with the event in its brief. The senior replies on each open thread and resolves each thread whose finding is answered (`agents/senior-engineer.md`, "Review threads"); a shepherd never resolves a thread. When a senior's comment by a trusted author already names every open thread as one with an untrusted author, start no senior: report the pull request to the maintainer |
+| `check-failed` on a real test, proof or design failure; `queue-unmergeable` or `ejected` with a cause in the code | resume the agent the owner line names where its harness has a way to message it (SendMessage, or `script/opencode_junior continue`); otherwise, or when nobody owns the lane, start a `senior-engineer` with the event in its brief. When `continue` refuses the session because it is over the token ceiling, that agent has ended: start a fresh `senior-engineer` with the event in its brief, and release the owner line in that turn, as for the `new-lane` route (`agents/shepherd.md`, "Stalled lanes"). |
+| `threads-open` | resume the senior the owner line names where its harness has a way to message it (SendMessage, or `script/opencode_junior continue`); otherwise, or when nobody owns the lane, start a `senior-engineer` with the event in its brief. When `continue` refuses the session because it is over the token ceiling, that agent has ended: start a fresh `senior-engineer` with the event in its brief, and release the owner line in that turn, as for the `new-lane` route (`agents/shepherd.md`, "Stalled lanes"). The senior replies on each open thread and resolves each thread whose finding is answered (`agents/senior-engineer.md`, "Review threads"); a shepherd never resolves a thread. When a senior's comment by a trusted author already names every open thread as one with an untrusted author, start no senior: report the pull request to the maintainer |
 | a draft | read its hold paragraph (`Held on`, `Blocked on:`, `Blocked-by:`, `needs-architect` and its `Ask:` comment); every item it waits on needs a mover. A stalled draft ("The stalled draft") gets an ask, never a lane. A reviewed draft is never held for demand: route it to finish and merge |
 | a decision, an architect fork included | the item carries an ask (`skills/writing/SKILL.md`, "Asking for a ruling"); put one on it when it has none. With `needs-architect`, park it `parked: architect <the ask's URL>`; without, the repository owner reviews it at its next turn, and the row is `parked: sweep (owner ask)`. Never route it to a lane before its ruling |
 | a credential, a bench session or a crates.io step | report to the maintainer and park it; never route these to a lane. A bench session runs under `bench-operator` (`agents/bench-operator.md`), with the architect at the desk |
 | a senior ended on an open draft and left no `WAITING`, `STOP` or open `Ask:` line, or left a wait whose named items have all merged or closed as completed | a pass on its host starts the next senior ten minutes later, where the draft has no hold and its owner line names nobody else (`script/orchestrator_idle.py`). For a lane with a `STOP sonnet-fallback` or a security lane, a pass starts its Claude senior on such a wait too (`script/sonnet_fallback.py`, "WHAT ENDS A WAIT"). The repeats end at two such starts in 24 hours, or at six senior starts of any kind |
 | the waiter on a session started with `--agent senior-engineer` or `--agent lane` exits 0 (`script/agent_id show <session>` names its `agent_type`) | first, before any line is read: when the waiter's output says `Claude Code did not start the <who>`, record `parked: sweep (sonnet start)` and start nothing in this turn. Then, when the pull request is armed or has merged, do nothing, whatever its older lines say; otherwise read its newest `WAITING` or `STOP` line by a trusted author (below) that is newer than the start the output's last line names ("The junior waiter"): `WAITING junior-start <session>` starts that junior ("The junior hand-off"); `WAITING junior <session>` starts that junior's waiter; `WAITING watch <owner>/<repo>#<N>` starts a watch run ("The watch run"); `WAITING plan-review` or `WAITING final-review` does nothing, since the `review` route takes it; `STOP sonnet-fallback` starts the Sonnet senior ("The Sonnet senior"), which a pass does too, so do it only where no timer runs; anything else goes to the maintainer |
 | the waiter on a session started with `--agent shepherd` exits 0 (`script/agent_id show <session>` names its `agent_type` `shepherd`) | read its last message as a shepherd report: start each `WAITING watch` line and each `WAITING junior-start` line it names, start the Sonnet senior for each `STOP sonnet-fallback on <pull request>` line ("The Sonnet senior") where no timer runs, since a pass does it otherwise, and report every maintainer item; where no timer runs passes, each `orchestrator: queued` line in the report means running `script/opencode_junior drain` as "Seating owners" says, with a waiter for each `session` it prints; no other senior is launched from a report |
-| the junior waiter exits 0 (`junior <session> done`, `stopped` or `failed`) | run `script/orchestrator take <session>` ("The junior waiter"), and only when "The junior waiter" lets you go on: release the junior's owner (`none`, with the time), then launch a fresh `senior-engineer` on the lane's arm (`sonnet` when the pull request carries a `STOP sonnet-fallback` line, `opus` for a security lane, else `flash`) with the waiter's whole output as its brief, and nothing about marking ready or arming (below the table); a `sonnet` arm starts as "The Sonnet senior" says, where no timer runs, since a pass starts it otherwise; a shepherd under opencode reports a security lane's senior, or an `opus` arm, to the maintainer instead of launching it; or a pass does it, for an end that nobody took in ten minutes, or whose taker started no senior within five, and starts the `sonnet` arm, or the `flash` arm on a lane that a Flash senior specified, the latter with a brief that says when that senior may mark ready and arm ("The junior waiter"); a returning Flash senior's start that is queued or finds its worktree busy waits for the next sweep, as "The junior waiter" says |
+| the junior waiter exits 0 (`junior <session> done`, `stopped`, `failed` or `refused`) | run `script/orchestrator take <session>` ("The junior waiter"), and only when "The junior waiter" lets you go on: release the junior's owner (`none`, with the time), then launch a fresh `senior-engineer` on the lane's arm (`sonnet` when the pull request carries a `STOP sonnet-fallback` line, `opus` for a security lane, else `flash`) with the waiter's whole output as its brief, and nothing about marking ready or arming (below the table); a `sonnet` arm starts as "The Sonnet senior" says, where no timer runs, since a pass starts it otherwise; a shepherd under opencode reports a security lane's senior, or an `opus` arm, to the maintainer instead of launching it; or a pass does it, for an end that nobody took in ten minutes, or whose taker started no senior within five, and starts the `sonnet` arm, or the `flash` arm on a lane that a Flash senior specified, the latter with a brief that says when that senior may mark ready and arm ("The junior waiter"); a returning Flash senior's start that is queued or finds its worktree busy waits for the next sweep, as "The junior waiter" says |
 | the junior waiter exits 2 (`running`) | not an event; start the waiter again |
 | `script/review_wait` prints `review-landed <url>` (exit 0), or a shepherd's brief opens `review-ended <owner>/<repo>#<N> landed <url>` | the reviewer ended and its review is on the pull request: take the `new-lane` route for that one pull request in the same turn, without waiting for the sweep or for the lane to read as idle, and read no other pull request |
 | `script/review_wait` prints `review-missing <result line>` (exit 2), or a brief opens `review-ended <owner>/<repo>#<N> missing` | the reviewer ended and left no review that counts: it posted none, or another account edited it last. It is a failure, never an answered wait. A review that Opus 5.6 declined has already run once more on Opus 5.5 when its time allowed, and a Sonnet run that left no review has already run once more on Opus, or waits for it as `review-queued`, so start no second reviewer for this wait; record `parked: sweep (review missing)` and report the result line to the maintainer |
@@ -582,7 +589,7 @@ threads-open row instead of arming it. List the threads with the first query in
 | `timeout` | not an event; start the watcher again, except under opencode, where the row becomes `parked: sweep (watcher timeout)` ("The watch run") |
 
 A senior marks its pull request ready and arms it by default, once the final review is clean on the
-current head (`agents/senior-engineer.md`, "Ready and arm"). So whoever writes a senior's brief, the
+current head or it needs none (`agents/senior-engineer.md`, "Ready and arm"). So whoever writes a senior's brief, the
 orchestrator and the shepherd included, says nothing about it, and never tells a senior that it may
 not only because no earlier brief said that it may. To withhold it, write `Do not mark this pull
 request ready and do not arm it: <why>.` with a real reason. The senior copies that line into the
@@ -916,7 +923,11 @@ Two drafts that are nearly finished are left as they are. One whose `Code review
 required (<why>)` is reported to the maintainer as `finished, no code review`, since no reviewed head
 exists to compare. One held only by an unresolved review thread, and by the BLOCKED state it causes
 where the branch rules require resolution, takes the threads-open row ("Routing"), and the next sweep
-reads it again. A shepherd resolves no thread.
+reads it again. A draft whose line begins `Code review: not required (mechanical` and that meets
+every condition above, but for the `each finding answered` of its `Code review:` line and the clean
+final review, is not reported: the sweep's shepherd starts a fresh senior on its lane's arm, which
+reads the whole diff at the current head and arms it as "Ready and arm" says. A shepherd resolves no
+thread.
 
 ## The hourly sweep
 
@@ -996,10 +1007,11 @@ Each sweep runs these steps:
    --limit 200`.
 2. Run `script/stale_lanes` from a checkout of nifeos/agent_workflow. Each pull request it lists
    is routed by its route, the word after `idle <minutes>m`, in step 9, as `agents/shepherd.md`
-   ("Stalled lanes") says, whatever its row says. A listing alone never releases an owner line;
-   only a `new-lane` route, in the turn that starts the next agent, or a `release` route does. A pull
-   request labelled `stalled` ("The stalled label") is read the same way;
-   `gh search prs --owner nifeos --owner partsfoundry --state open --label stalled` lists them.
+   ("Stalled lanes") says, whatever its row says. A listing alone never releases an owner line; only
+   a `new-lane` route or a `continue` refused because the session is over the token ceiling
+   ("Routing"), each in the turn that starts the next agent, or a `release` route does. A pull
+   request labelled `stalled` ("The stalled label") is read the same way; `gh search prs --owner
+   nifeos --owner partsfoundry --state open --label stalled` lists them.
 3. When the state file exists, list its row keys with
 
    ```
@@ -1024,12 +1036,11 @@ Each sweep runs these steps:
    `parked: sweep` row, with or without a reason after it in parentheses, is routed the same way
    and its local annotation updated. A row `parked: sweep (senior start)` is handled as "The junior
    waiter" says. A row `parked: sweep (review missing)` under 24 hours old keeps its time. Check too
-   that its owner is live (`script/owner_state show <owner>`); release an owner only on a `new-lane`
-   or `release` route (step 2). For an owner `opencode@<host>/<session>` on this host, run
-   `script/opencode_junior wait <session> --timeout 0`: `running` keeps the owner live, and an ended
-   run routes by its role's row in the table, which for a junior begins with `script/orchestrator
-   take <session>`. An owner on another host is live unless `script/stale_lanes` printed `release`
-   for it ("The owner line").
+   that its owner is live (`script/owner_state show <owner>`); release an owner only as step 2 says.
+   For an owner `opencode@<host>/<session>` on this host, run `script/opencode_junior wait <session>
+   --timeout 0`: `running` keeps the owner live, and an ended run routes by its role's row in the
+   table, which for a junior begins with `script/orchestrator take <session>`. An owner on another
+   host is live unless `script/stale_lanes` printed `release` for it ("The owner line").
 5. For each draft, read its hold paragraph and check every item it waits on. Mark each finished draft
    ready ("The finished draft"), and put an ask on each stalled one ("The stalled draft"). A draft
    that "The finished draft" calls finished or nearly finished is never a stalled one.
@@ -1143,7 +1154,8 @@ top-up"), which `script/opencode_junior status` lists as a `row` whose `owner=` 
 owner string and whose `lane=` is the issue, and which `slots` and `per_owner` count while it runs.
 The seat's run lasts until its lanes end, bounded by the seat's own `--timeout` (7200 seconds by
 default); the launcher stops any lane still running when the seat's run ends, so a seat's `wait`
-prints `succeeded` or `failed` only after its lanes have ended. A seat runs at most `per_owner`
+prints `succeeded`, `failed` or `refused` only after its lanes have ended. A seat runs at most
+`per_owner`
 lanes at once, the same value that bounds seats per repository; a host whose `per_owner` is below
 the free slots fills a seat's lanes only that far. A seat's lane can also be refused while
 `status` shows free slots, when a pass keeps those slots for the work that waits
@@ -1290,8 +1302,8 @@ the slots are full, the pass ends. It starts the seat with `script/opencode_juni
 <brief> --agent repo-owner --repository <owner>/<repo> --parent <uuid|none> --detach` and runs
 `script/opencode_junior wait <session> --line --timeout 280`, in a shell call whose tool timeout is
 300000 milliseconds. Exit 2 (`repo-owner <session> running <owner>/<repo>`) means run `wait` again.
-Only when `wait` prints `repo-owner <session> succeeded` or `failed` does it check the next
-repository. With a `seats_max` over 1 in the host's policy, the orchestrator's session does not wait
+Only when `wait` prints `repo-owner <session> succeeded`, `failed` or `refused` does it check the
+next repository. With a `seats_max` over 1 in the host's policy, the orchestrator's session does not wait
 for that: it may check and seat the next repository while fewer than `seats_max` owner seats run or
 are queued, and it runs `wait` for each seat that it started. The seat's brief names no item, save
 that of a repository with a due `main-red` issue, those of the directions file and those that only

@@ -68,8 +68,8 @@ differ, the skill wins.
   exception to the 5 minutes is `drain` of a queued start that was not detached, which holds the
   call until that run ends.
 - When you write a senior's brief, do not write that it may not mark its pull request ready or arm
-  it. A senior does both by default once its final review is clean, and only a real reason, written
-  in the brief, withholds it (`skills/queue/SKILL.md`, "Routing").
+  it. A senior does both by default once its final review is clean or it needs none, and only a real
+  reason, written in the brief, withholds it (`skills/queue/SKILL.md`, "Routing").
 - After any compaction, and whenever step 0 moves your checkout to a commit that changes
   `skills/queue/SKILL.md`, read "The hourly sweep", "Waiting", "Seating owners" and "The report
   line" there again before the next action.

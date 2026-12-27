@@ -245,6 +245,11 @@
     "owner": "repo-owner",
     "description": "Say whether an ordinary issue may get a Claude Opus senior and whether this host has room for one."
   },
+  "low_risk_review": {
+    "script": "script/low_risk_review.py",
+    "owner": "senior-engineer",
+    "description": "Say whether the files of a pull request are only documents, issue forms or pins of ours."
+  },
   "starting_context": {
     "script": "script/starting_context",
     "owner": "repo-owner",

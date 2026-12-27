@@ -20,9 +20,11 @@ A pull request, draft or ready, is stalled when all five hold:
    `needs-bench`. A review is unread when it is newer than the body's last edit (`lastEditedAt`,
    else `createdAt`) and at least N minutes old. One with owner `none` and a comment that another
    account edited (below) is listed too, whatever its other labels are, unless it carries
-   `needs-architect`: a person has to look at the comment before anyone reads the lane again. Any
-   other pull request with owner `none` and any other waiting reason, an answered review wait, or
-   no waiting reason stays skipped;
+   `needs-architect`: a person has to look at the comment before anyone reads the lane again. A
+   pull request with owner `none` whose reason names itself (`names_itself`, below) is listed too,
+   whatever its other labels are, except `needs-architect`; `needs-bench` and `blocked` do not
+   leave it out. Any other pull request with owner `none` and any other waiting reason, an
+   answered review wait, or no waiting reason stays skipped;
 3. neither its head commit nor its body has changed for N minutes (default 20): the newer of the
    head commit's `committedDate` and the body's `lastEditedAt` (its `createdAt` when never edited)
    is at least N minutes old;
@@ -75,6 +77,12 @@ leading spaces and any leading `>`, `-` and `*` characters (and the spaces betwe
 removed. The reason is the rest of the line, its runs of whitespace made single spaces, trimmed, and
 cut to 120 characters with `...` added when longer.
 
+A line whose reason makes the pull request wait for nothing that can happen (`names_itself`: the
+pull request alone, on itself or on the maintainer, or the maintainer on it) states the reason `a
+WAITING line waits on its own pull request` instead of its own text, with `answered` false. An
+owned lane is listed with that reason and keeps the route of its owner's state; one whose owner is
+`none` is listed too and routes to the maintainer.
+
 # THE ROUTES
 
 Each line's route comes from the state of its owner, and of every owner string its `WAITING` reason
@@ -100,7 +108,7 @@ matches gives the route and the cause printed in parentheses:
 10. the owner is `idle`, not `here`: `maintainer`, `owner idle in another session`;
 11. otherwise, the owner is `unknown`: `maintainer`, `owner unknown`.
 
-Seven routes come before or between the numbered rules:
+Eight routes come before or between the numbered rules:
 
 - before rule 1, a pull request that is ready to arm is `arm`, `ready clean unarmed`, whoever owns
   it, unless its owner is remote and stale;
@@ -110,6 +118,9 @@ Seven routes come before or between the numbered rules:
 - between rules 4 and 5, first, one with such an edited comment is `maintainer`, `a comment was
   edited by another account`, unless its owner is remote and not stale; it is never `arm`. A member
   deletes the comment, or edits it to vouch for its text;
+- then one whose owner is `none` and whose reason is `a WAITING line waits on its own pull request`
+  (`SELF_WAIT`, by `names_itself`) is `maintainer`, `a WAITING line waits on its own pull request`;
+  an owned lane keeps the route of its owner's state;
 - then `junior-start` (the next paragraph), and after it, one whose owner is
   remote and not stale is `leave`, `owner remote live`;
 - directly before rule 5, one whose owner is `none` and that waits for a Sonnet senior (item 2
@@ -164,7 +175,8 @@ wait_author_trusted: provisional, minted 2026-12-22 (UTC) by lane/waiting-author
 parse_owner_since, last_activity, remote_owner_state, is_held, is_armable and live_host:
 provisional, minted 2026-12-22 (UTC) by lane/328-remote-owner-arm (#439). newest_review_time,
 review_unread, waits_for_sonnet, load_sonnet_fallback, junior_state, --repository and the `sonnet`
-route word: provisional, minted 2026-12-23 (UTC) by lane/451-seat-first.
+route word: provisional, minted 2026-12-23 (UTC) by lane/451-seat-first. `names_itself` and
+SELF_WAIT: provisional, minted 2026-12-26 (UTC) by lane/720-mechanical-arm.
 
 # THE API CONTRACT
 
@@ -250,6 +262,7 @@ HOLD_LINE = re.compile(
     r'(?:(?:pr|pull request|issue)\s+)?(?:\[[^\]]*\]\()?'
     r'(?:[\w.-]+/[\w.-]+#\d+|#\d+|https://github\.com/\S+/(?:pull|issues)/\d+))', re.IGNORECASE)
 EDITED_COMMENT = 'a comment was edited by another account'
+SELF_WAIT = 'a WAITING line waits on its own pull request'
 STATE_LINE = re.compile(r'^(\S+) (running|idle|ended|unknown)(?: ([0-9]+)m since (\S+))?( here)?$')
 SEARCH_QUERY = '''query($q:String!,$after:String){search(query:$q,type:ISSUE,first:50,after:$after){issueCount pageInfo{hasNextPage endCursor}
 nodes{... on PullRequest{number isDraft isCrossRepository createdAt lastEditedAt body author{__typename login} repository{nameWithOwner} headRefName
@@ -332,6 +345,19 @@ def review_wait(reason):
 def waiting_reason(text):
     """`waiting_line(text)`, cut as the listing prints it, or None."""
     return cut_reason(waiting_line(text))
+
+
+def names_itself(reason, target):
+    """True when the `WAITING` reason `reason` makes `target` (`<owner>/<repo>#<N>`) wait for
+    nothing that can happen: `target` alone, `target` on itself or on the maintainer, or the
+    maintainer on `target`."""
+    if reason is None:
+        return False
+    repository, _, number = target.partition('#')
+    itself = rf'(?:(?:{re.escape(repository)})?#{number})(?![0-9])'
+    return any(re.match(pattern, reason, re.IGNORECASE) for pattern in (
+        rf'{itself}(?:$| on {itself}| on (?:the )?maintainer\b)',
+        rf'(?:the )?maintainer\b.* on {itself}'))
 
 
 def opens_review(body):
@@ -581,6 +607,8 @@ def route(owner, owner_state, waited, running_minutes, reason=None, answered=Fal
                     f'waits on {name} running {wminutes}m, past {running_minutes}m')
     if reason == EDITED_COMMENT and not remote:
         return ('maintainer', EDITED_COMMENT)
+    if reason == SELF_WAIT and owner == 'none':
+        return ('maintainer', SELF_WAIT)
     if hand_off is not None:
         return ('junior-start', f'hand-off {hand_off} waits')
     if remote:
@@ -695,9 +723,11 @@ def assess(node, now, minutes, local_host=None):
     is skipped when it has a merge-queue entry, when a check on that head is running, or when the
     newer of the head commit and the body is under `minutes` old. An owner of `none` is accepted
     only for an unanswered `plan-review ` or `final-review ` wait, for an answered one whose newest
-    review is unread (`review_unread`), and when it waits for a Sonnet senior (`waits_for_sonnet`),
-    where `sonnet` is true, the reason None and `answered` False; the last two not with the
-    `needs-bench` label, and with the `needs-architect` label it is skipped. When another account
+    review is unread (`review_unread`), when it waits for a Sonnet senior (`waits_for_sonnet`),
+    where `sonnet` is true, the reason None and `answered` False, and when its reason names itself
+    (`names_itself`), where the reason is `SELF_WAIT` and `answered` False; the answered review wait
+    and the Sonnet wait not with the `needs-bench` label, and with the `needs-architect` label it is
+    skipped, the self-wait included. When another account
     edited a comment (`edited_comment`), no event is read: the reason is `EDITED_COMMENT`, `arm` and
     `sonnet` are False, and an owner of `none` is accepted unless the pull request carries
     `needs-architect`. Otherwise the reason comes from the newest event by a trusted author that
@@ -738,6 +768,9 @@ def assess(node, now, minutes, local_host=None):
     events = timed_events(node)
     body_time = node.get('lastEditedAt') or node['createdAt']
     line, answered = waiting_state(events, node.get('body') or '', body_time)
+    waited = waited_owners(line, owner)
+    if names_itself(line, target):
+        line, answered = SELF_WAIT, False
     arm = arm and (answered or review_wait(line) is None)
     sonnet = False
     if not (stale_remote or arm):
@@ -751,12 +784,11 @@ def assess(node, now, minutes, local_host=None):
             stopped, due = waits_for_sonnet(node, events, body_time, now, minutes)
             if stopped and due and not bench:
                 sonnet, line, answered = True, None, False
-            elif not unanswered and (
+            elif not unanswered and line != SELF_WAIT and (
                     stopped or bench or not answered
                     or not review_unread(newest_review_time(events), body_time, now, minutes)):
                 return None
     reason = cut_reason(line)
-    waited = waited_owners(line, owner)
     return target, owner, idle, reason, waited, answered, remote, stale_remote, arm, sonnet
 
 
@@ -1144,6 +1176,23 @@ def selftest():
     check(9, 'bare WAITING and CR', waiting_reason('WAITING\r'), None)
     check(9, 'reason and CR', waiting_reason('WAITING 5 on lint\r'), '5 on lint')
     check(9, 'WAITINGROOM', waiting_reason('WAITINGROOM 1'), None)
+    check(9, 'names itself on maintainer', names_itself('nifeos/nife#1 on maintainer', target),
+          True)
+    check(9, 'names itself bare number and maintainer',
+          names_itself('#1 on the maintainer arming a draft', target), True)
+    check(9, 'maintainer on itself', names_itself('maintainer arming on nifeos/nife#1', target),
+          True)
+    check(9, 'names itself alone', names_itself('nifeos/nife#1', target), True)
+    check(9, 'names itself on itself', names_itself('nifeos/nife#1 on nifeos/nife#1', target),
+          True)
+    check(9, 'another number', names_itself('nifeos/nife#10 on maintainer', target), False)
+    check(9, 'another pull request', names_itself('nifeos/nife#2 on maintainer', target), False)
+    check(9, 'another item on itself', names_itself('ruling on nifeos/nife#1', target), False)
+    check(9, 'itself on another pull request',
+          names_itself('nifeos/nife#1 on nifeos/record#943', target), False)
+    check(9, 'a plan review wait', names_itself('plan-review on nifeos/nife#1', target), False)
+    check(9, 'a watch wait', names_itself('watch nifeos/nife#1', target), False)
+    check(9, 'None', names_itself(None, target), False)
     check(10, 'comment reason wins', assess(node(
         body=owner_line + '\nWAITING 1 on body\n',
         comments={'nodes': [{'body': 'WAITING 2 on comment', 'author': calef}]}), now, 20),
@@ -1156,6 +1205,19 @@ def selftest():
         comments={'nodes': [{'body': 'WAITING 2 on older', 'author': calef},
                             {'body': 'Stalled: no activity.', 'author': calef}]}), now, 20),
         stalled(60, '2 on older'))
+    check(10, 'a wait on its own maintainer',
+          assess(node(body=owner_line + '\nWAITING nifeos/nife#1 on maintainer\n'), now, 20),
+          stalled(60, SELF_WAIT))
+    check(10, 'a released lane that waits on its own maintainer', assess(node(
+        body='**Lane:** `lane/x` · **Owner:** `none` since 2026-12-13T09:00Z\n'
+             '\nWAITING nifeos/nife#1 on maintainer\n'), now, 20),
+        ('nifeos/nife#1', 'none', 60, SELF_WAIT, [], False, False, False, False, False))
+    check(10, 'an owner none self wait routes to the maintainer',
+          route('none', st('ended', 5), [], 180, reason=SELF_WAIT),
+          ('maintainer', SELF_WAIT))
+    check(10, 'an owned self wait keeps its owner route',
+          route('claude-code@anvil/a1', st('ended', 5), [], 180, reason=SELF_WAIT),
+          ('new-lane', 'owner ended'))
     fixtures = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixtures', 'stale_lanes')
 
     def fixture_fetch(after):
