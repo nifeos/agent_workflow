@@ -879,9 +879,9 @@ waits only for required checks and a new check may not be one yet. The work is m
 review is needed. Under opencode its brief also gives the whole commit trailer, since no launcher
 note reaches a subagent.
 
-A senior marks its pull request ready and arms it once the final review is clean on the current head
-(`agents/senior-engineer.md`, "Ready and arm"). A brief gives no permission for it, since none is
-needed. Every senior's brief says how the lane ends, in these words:
+A senior marks its pull request ready and arms it once the final review is clean on the current
+head, or it needs none (`agents/senior-engineer.md`, "Ready and arm"). A brief gives no permission
+for it, since none is needed. Every senior's brief says how the lane ends, in these words:
 
     Take this lane until its pull request is armed. If something stops you first, end as your
     definition says for it, with a `WAITING` or `STOP` line or an `Ask:` comment on the pull request.
