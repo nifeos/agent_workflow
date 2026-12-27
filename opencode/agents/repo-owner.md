@@ -746,9 +746,13 @@ that pull request has merged. Its brief says so. Dependabot also moves the pin. 
 request fails a check that an unticked checklist line names and no trusted `Dependency lane:`
 comment is on it, start a junior engineer as a subagent of your session with that line as the
 specification, to make the change and the pin move in one pull request, and file no issue. Its
-brief says to mark its pull request ready and arm it once its checks are green; the work is
-mechanical, so no review is needed. Once the lane has started, comment `Dependency lane: <the
-checklist issue's URL> for <the arm run's URL>` on the Dependabot pull request.
+brief gives it the checklist issue's URL and the arm run's URL, and says to comment `Dependency
+lane: <the checklist issue's URL> for <the arm run's URL>` on the Dependabot pull request as its
+first step, so the comment is there before a shepherd sweep reads the pull request again. It says
+to mark its pull request ready and arm it, by the repository's row in `skills/queue/SKILL.md`,
+"Arming, per repository", once its gates pass and the head is pushed; auto-merge waits for the
+checks, and the work is mechanical, so no review is needed. Under opencode its brief also gives
+the whole commit trailer, since no launcher note reaches a subagent.
 
 A senior marks its pull request ready and arms it once the final review is clean on the current head
 (`agents/senior-engineer.md`, "Ready and arm"). A brief gives no permission for it, since none is
