@@ -17,10 +17,11 @@ commit.
 What is never low-risk: anything outside that list, since it may change code, an interface, a
 decision or a contract that code is written against. A page under `docs/`, `notes/` or `design/`
 is never low-risk, although many are no contract: a path does not say which. A file in a folder
-such as `skills/`, `agents/` or `src/`, or whose path holds `contract`, is never a document move.
-A repository of instructions, policy or drafts is never low-risk, and a README that states a
-contract is never low-risk. In doubt it is not low-risk: the ruling of nifeos/agent_workflow#750
-sends an uncertain pull request to Claude Opus.
+such as `skills/`, `agents/` or `src/`, or whose path holds `contract`, is never a document. A file
+named `AGENTS.md`, `CLAUDE.md` or `SKILL.md` is never low-risk in any folder, an issue form folder
+included. A repository of instructions, policy or drafts is never low-risk, and a README that
+states a contract is never low-risk. In doubt it is not low-risk: the ruling of
+nifeos/agent_workflow#750 sends an uncertain pull request to Claude Opus.
 
 This reads the files alone: `Security: no`, the labels, the author and the base branch are the
 caller's. `refusal` lets every exception of `run`, `json` and a missing key through: the caller
@@ -49,8 +50,8 @@ BUGS.
 Name: provisional, minted 2026-12-27 (UTC) by lane/750-low-risk-review: for the module
 `low_risk_review`, its functions `refusal`, `files_refusal`, `document`, `blocks`, `workflow_pin`,
 `manifest_pin` and `lock_pin`, and its constants `OURS`, `FILES`, `NEVER_REPOSITORIES`,
-`CONTRACT_READMES`, `NEVER_FOLDERS`, `DOCUMENT_NAMES`, `FORM`, `WORKFLOW`, `USES`, `DEPENDENCY`,
-`SOURCE` and `VERSION`.
+`CONTRACT_READMES`, `NEVER_FOLDERS`, `INSTRUCTION_NAMES`, `DOCUMENT_NAMES`, `FORM`, `WORKFLOW`,
+`USES`, `DEPENDENCY`, `SOURCE` and `VERSION`.
 """
 
 import contextlib
@@ -78,10 +79,14 @@ NEVER_FOLDERS = frozenset((
     'docs', 'notes', 'design', 'agents', 'skills', 'opencode', 'briefs', 'src', 'script',
     'scripts', 'scaffold', 'scaffold-workspace', 'sample', 'sample-workspace', 'fixtures', 'tests',
     'falsifications', 'vendor', 'patches'))
-# The file names, in lower case, that are documents outside those folders. A README has its own rule.
+# The file names, in lower case, that hold instructions for agents: never low-risk in any folder.
+INSTRUCTION_NAMES = frozenset(('agents.md', 'claude.md', 'skill.md'))
+# The file names, in lower case, that are documents outside those folders. A README has its own
+# rule.
 DOCUMENT_NAMES = frozenset((
     'changelog.md', 'changes.md', 'security.md', 'code_of_conduct.md'))
-FORM = re.compile(r'\.github/ISSUE_TEMPLATE/[^/]+\.(?:yml|yaml|md)|\.github/pull_request_template\.md')
+FORM = re.compile(r'\.github/ISSUE_TEMPLATE/[^/]+\.(?:yml|yaml|md)'
+                  r'|\.github/pull_request_template\.md')
 WORKFLOW = re.compile(r'\.github/workflows/[^/]+\.ya?ml')
 USES = re.compile(r'(\s*(?:- )?uses: ((?:nifeos|partsfoundry)/[A-Za-z0-9_.-]+)'
                   r'(?:/[A-Za-z0-9_./-]+)?@)'
@@ -95,6 +100,8 @@ USAGE = 'usage: script/low_risk_review.py --selftest'
 
 def document(repository, path):
     """True when a change of `path` in `repository` is a change of a document or a form."""
+    if path.lower().rsplit('/', 1)[-1] in INSTRUCTION_NAMES:
+        return False
     if FORM.fullmatch(path):
         return True
     if repository.lower() in NEVER_REPOSITORIES or not path.endswith('.md'):
@@ -373,6 +380,15 @@ def selftest():
                  'src/CHANGELOG.md', '.claude/CHANGELOG.md', 'crates/a_contract/CHANGELOG.md'):
         check(f'never folder document refused:{path}',
               answer('nifeos/ext4', [plain(path)]), refused(path))
+    for repository, path in (('nifeos/ext4', 'changelog.d/AGENTS.md'),
+                             ('nifeos/ext4', 'changelog.d/CLAUDE.md'),
+                             ('nifeos/ext4', 'changelog.d/SKILL.md'),
+                             ('nifeos/ext4', '.github/ISSUE_TEMPLATE/AGENTS.md'),
+                             ('nifeos/ext4', '.github/ISSUE_TEMPLATE/CLAUDE.md'),
+                             ('nifeos/agent_workflow',
+                              '.github/ISSUE_TEMPLATE/CLAUDE.md')):
+        check(f'instruction file refused:{repository}:{path}',
+              answer(repository, [plain(path)]), refused(path))
 
     hold_path = '.github/workflows/hold.yml'
     hold_old = ('    uses: partsfoundry/crate-workflows/.github/workflows/hold.yml@'
@@ -442,12 +458,29 @@ def selftest():
               changed('Cargo.lock', ([lock_old_version, lock_old_source],
                                      [lock_new_version, lock_new_source]))],
               statuses=(('nifeos/moho_abi', new_rev, 'behind'),)), None)
+    tag_files = [
+        changed('Cargo.toml', ([dep_old], [dep_tag])),
+        changed('Cargo.lock', ([lock_old_version, lock_old_source],
+                               [lock_new_version, lock_tag_source]))]
     check('Cargo.toml and Cargo.lock pin moved from rev to tag',
-          answer('nifeos/ext4', [
-              changed('Cargo.toml', ([dep_old], [dep_tag])),
-              changed('Cargo.lock', ([lock_old_version, lock_old_source],
-                                     [lock_new_version, lock_tag_source]))],
-              statuses=moho_statuses), None)
+          answer('nifeos/ext4', tag_files, statuses=moho_statuses), None)
+    check('Cargo.toml and Cargo.lock pin moved to tag with lock commit diverged refused',
+          answer('nifeos/ext4', tag_files,
+                 statuses=(('nifeos/moho_abi', new_rev, 'diverged'),)),
+          f'nifeos/moho_abi@{new_rev[:12]} is not in the history of its default branch')
+    lock_nifefs_new = lock_new_source.replace('nifeos/moho_abi', 'nifeos/nifefs')
+    check('Cargo.lock source moves from nifeos/moho_abi to nifeos/nifefs refused',
+          answer('nifeos/ext4',
+                 [changed('Cargo.lock', ([lock_old_source], [lock_nifefs_new]))],
+                 statuses=(('nifeos/nifefs', new_rev, 'identical'),)),
+          more_lock)
+    check('Cargo.lock run of two lines with a renamed package over a source move refused',
+          answer('nifeos/ext4',
+                 [changed('Cargo.lock', (
+                     ['name = "a"', lock_old_source],
+                     ['name = "b"', lock_new_source]))],
+                 statuses=moho_statuses),
+          more_lock)
     check('pins with a changed src/lib.rs refused naming src/lib.rs',
           answer('nifeos/ext4', [
               changed('Cargo.toml', ([dep_old], [dep_new])),
@@ -480,7 +513,7 @@ def selftest():
     check('Cargo.toml repository outside ours refused',
           answer('nifeos/ext4', [changed('Cargo.toml', ([outside_old], [outside_new]))],
                  statuses=moho_statuses), more_cargo)
-    comment_after_old = (outside_old + ' # ' + moho_url.replace('git = ', 'git = '))
+    comment_after_old = outside_old + ' # ' + moho_url
     comment_after_new = (outside_new + ' # ' + moho_url)
     check('Cargo.toml ours only in comment after another repository refused',
           answer('nifeos/ext4', [changed('Cargo.toml',
