@@ -736,6 +736,15 @@ names the issue, the repository claim command from the configuration (`claim.com
 is empty, in which case the brief says the repository has no claim command. It names what done looks
 like, the stop conditions and the driver. The brief is the breakdown; do not write a separate plan.
 
+A lane that moves the repository's `crate-workflows` pin reads the open checklist issues of
+partsfoundry/crate-workflows for its repository's line and does what the line says in the same
+pull request; the lane comments `<owner>/<repo>: <pull request URL>` on the checklist issue when
+it arms, and the owner of partsfoundry/crate-workflows ticks the line once that pull request has
+merged. Its brief says so. Dependabot also moves the pin. When its pull request fails a check
+that an unticked checklist line names and no trusted `Dependency lane:` comment is on it, brief a
+junior engineer with that line as the specification, to make the change and the pin move in one
+pull request, and file no issue.
+
 A senior marks its pull request ready and arms it once the final review is clean on the current head
 (`agents/senior-engineer.md`, "Ready and arm"). A brief gives no permission for it, since none is
 needed. Every senior's brief says how the lane ends, in these words:
