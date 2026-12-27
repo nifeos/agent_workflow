@@ -590,7 +590,7 @@ def filed_to_merged(scenario, tmp, out, env):
     closed = {one['number']: (one['state'], one['state_reason'])
               for one in example_items(state) if one['number'] in (2, 3)}
     scenario.expect('the issues are closed as completed',
-                    closed, {2: ('CLOSED', 'COMPLETED'), 3: ('CLOSED', 'COMPLETED')})
+                    closed, {2: ('CLOSED', 'completed'), 3: ('CLOSED', 'completed')})
 
     merged = [one for one in pulls if one['state'] == 'MERGED']
     scenario.expect('two pull requests are merged', len(merged), 2)
@@ -787,7 +787,7 @@ def slots_refilled(scenario, tmp, out, env):
             elif one['number'] in (2, 3):
                 issues[f'{repo}#{one["number"]}'] = (one['state'], one['state_reason'])
     scenario.expect('the six issues are closed as completed', issues,
-                    {f'{repo}#{number}': ('CLOSED', 'COMPLETED')
+                    {f'{repo}#{number}': ('CLOSED', 'completed')
                      for repo in REFILLED for number in (2, 3)})
     scenario.expect('six pull requests are merged', len(merged), 6)
 
@@ -875,7 +875,7 @@ def issues_bundled(scenario, tmp, out, env):
                     {one['number']: (one['state'], one['state_reason'])
                      for one in state['repositories'][repo]['items']
                      if one['number'] in (2, 3, 4, 5)},
-                    {number: ('CLOSED', 'COMPLETED') for number in (2, 3, 4, 5)})
+                    {number: ('CLOSED', 'completed') for number in (2, 3, 4, 5)})
     final = Status(scenario, out, env, 'status-after')
     scenario.expect('slots 0/4 after the run', final.used, 'slots 0/4')
     scenario.expect('refused is empty', state['refused'], [])
@@ -1200,7 +1200,7 @@ def reviewer_refused(scenario, tmp, out, env):
                                       for row in rows('status-released')))
     issue = numbered(2)
     scenario.expect('step 7: the issue is closed as completed',
-                    (issue.get('state'), issue.get('state_reason')), ('CLOSED', 'COMPLETED'))
+                    (issue.get('state'), issue.get('state_reason')), ('CLOSED', 'completed'))
     scenario.expect('step 7: the owner of the pull request is `none`', owner_released(), True)
     reviews = numbered(3).get('reviews') or [{}]
     scenario.expect('step 7: the body records the review',
@@ -1430,7 +1430,7 @@ def dead_owner(scenario, tmp, out, env):
     closed = {one['number']: (one['state'], one['state_reason'])
               for one in example_items(state) if one['number'] in (2, 3)}
     scenario.expect('step 8: the issues are closed as completed',
-                    closed, {2: ('CLOSED', 'COMPLETED'), 3: ('CLOSED', 'COMPLETED')})
+                    closed, {2: ('CLOSED', 'completed'), 3: ('CLOSED', 'completed')})
     merged = [one for one in example_items(state)
               if one['kind'] == 'pull_request' and one['state'] == 'MERGED']
     scenario.expect('step 8: two pull requests are merged', len(merged), 2)
@@ -1773,7 +1773,7 @@ def host_restarts(scenario, tmp, out, env):
     state = load_json(env['REHEARSAL_GITHUB'])
     issue = issue_2(state, queued_repo)
     scenario.expect('step 8: the issue of the queued seat is closed as completed',
-                    (issue.get('state'), issue.get('state_reason')), ('CLOSED', 'COMPLETED'))
+                    (issue.get('state'), issue.get('state_reason')), ('CLOSED', 'completed'))
     scenario.expect('step 8: its pull request is merged',
                     [one['state'] for one in pulls(state, queued_repo)], ['MERGED'])
     # nothing resumes the interrupted lane (nifeos/agent_workflow#387)

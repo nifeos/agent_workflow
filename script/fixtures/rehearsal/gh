@@ -739,7 +739,7 @@ def pr(state, words):
         for number in {int(n) for n in CLOSES.findall(found['body'] or '')}:
             _repo, closed = item(state, name, number)
             closed['state'] = 'CLOSED'
-            closed['state_reason'] = 'COMPLETED'
+            closed['state_reason'] = 'completed'
             closed['closed_at'] = found['closed_at']
         save_state(state)
         return 0
