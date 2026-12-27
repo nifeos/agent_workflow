@@ -32,6 +32,7 @@ script/heavy --selftest
 script/reproduction --selftest
 script/rework_report --selftest
 script/standard_senior.py --selftest
+script/low_risk_review.py --selftest
 script/scratch_sweep --selftest
 agents/intake/scripts/intake_read.py --selftest
 agents/intake/scripts/intake_sessions.py --selftest
