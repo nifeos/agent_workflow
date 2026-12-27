@@ -597,7 +597,10 @@ scratch file with a shell command (a `cat` heredoc), never an editor tool. Struc
 ## Not checked
 ```
 
-`merge after the should-fix items` means: merge once each should-fix item is fixed or answered.
+`merge after the should-fix items` means: each should-fix item is fixed or answered before the
+merge. The verdict holds for the head that the review read and does not by itself permit merging a
+later one: `agents/senior-engineer.md`, "Ready and arm", says which later commits need a new final
+review.
 Write the verdict as one of the four texts exactly, with nothing after it, because
 `script/review_wait kind` reads that line; put a condition in the paragraph under it.
 
