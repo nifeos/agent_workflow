@@ -18,8 +18,10 @@ the block its issue is about.
 The tool tells a block that completes from one that advances as the issue that raised it says: the
 block's status line at the pull request's base commit moves to `BUILT`, `DONE`, `COMPLETE` or
 `WITHDRAWN`, at the head or in the specification, or the specification declares one of those
-statuses; or the block's `## Finding status` list has one open item at the base, which this change
-is the last to close. A block that is already terminal at the base is not completed again.
+statuses; or the block's `## Finding status` list has one open item at the base, and the change
+moves the block or its specification declares a status. A specification that closes that item and
+does neither prints `advances`: the tool cannot see it, and the plan reviewer judges it. A block
+that is already terminal at the base is not completed again.
 
 The block is read with `git show <ref>:<path>` from the repository under review when that
 repository holds the file, else from the checkout `--record` names (default `$NIFE_RECORD`, then
@@ -174,7 +176,7 @@ def judge(spec, body, changed, paths, base_blocks, head_blocks):
         completes = (declared.upper() in TERMINAL
                      or (block_is_terminal(head_status) and not block_is_terminal(base_status)))
         moves = names_edit(spec, path) or path in changed
-        if open_findings(base_blocks.get(path, '')) == 1:
+        if open_findings(base_blocks.get(path, '')) == 1 and (moves or declared):
             completes = True
         if block_is_terminal(base_status):
             found.append(('complete', path, base_status))
@@ -433,8 +435,11 @@ def selftest():
                 '- P1-1, the last open item: Waiting on nifeos/record#2.\n\n## Done when\n\nAll.\n')
     two_open = findings.replace('- P0-1, the manifest: Done, nifeos/record#1.\n',
                                 '- P0-1, the manifest: Waiting on nifeos/record#1.\n')
-    check('falsifier: the last open finding with no block edit and no carrier is refused',
-          kinds(verdict(spec_advances, base=findings)), [('refused', block_path)])
+    spec_status = '## Specification\n\nstatus: PARTIAL\n'
+    check('falsifier: a status edit on the last open finding with no block edit is refused',
+          kinds(verdict(spec_status, base=findings)), [('refused', block_path)])
+    check('a block that only --block names advances with one open finding',
+          kinds(verdict(spec_advances, base=findings)), [('advances', block_path)])
     check('two open findings leave the change advancing',
           kinds(verdict(spec_advances, base=two_open)), [('advances', block_path)])
 

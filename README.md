@@ -89,6 +89,13 @@ is left behind. `script/rehearsal --list` prints its scenarios:
 - `issues-bundled`: a seat gives three documentation issues to one lane and a code issue to
   another. It fails when a bundle's pull request does not close every issue of it, when a bundled
   issue gets a lane of its own, or when one stays launchable while its lane is held.
+- `issues-revisited`: one seat per repository revisits old open issues; `partsfoundry/line_editor#32`
+  is closed as not planned with the ruling in `nifeos/record`'s first-publish file as evidence,
+  `nifeos/nife#5109` is rewritten to point at nifeos/agent_workflow, `nifeos/nife#5110` is left
+  alone except for its `Revisited: still applies, ...` comment, and the wait loop between
+  `nifeos/record#752` and `partsfoundry/jh7110_audio_output#24` is commented on both with `#752`
+  recorded as waiting on `#24` while `#24`'s edge stays. It fails when an outcome is not reached,
+  when a closing comment lacks its evidence, or when a valid old issue changes otherwise.
 - `slots-refilled`: the lanes of two repositories fill the slot pool, two of them end, and the
   lanes of a third repository fill it again while a lane of the second still runs. It fails when
   seat lanes cannot run at once, are not counted, or stop with another seat.
@@ -147,8 +154,9 @@ together. No junior runs, so the hand-off is not rehearsed. Of `script/orchestra
 dry run is run, in `provider-refuses`, `local-fault` and `slots-kept`, since a real pass refuses
 to run inside a session the launcher started and a scenario must pass there; `reviewer-refused` runs
 `script/review_wait next` and `script/opencode_junior drain` in place of a pass. Its returning
-senior is a child process of the shepherd's script, since the stand-in for opencode has no
-`subagent` tool. `inbox.py`, `read.py`, `ruling.py`, `holds.py` and `deps.py migrate` are not run;
+senior is a child process of the shepherd's script: the shepherd's queued start is not rehearsed,
+and `selftest_shepherd_seniors` covers it. `inbox.py`, `read.py`, `ruling.py`, `holds.py` and
+`deps.py migrate` are not run;
 and the stand-in knows only what is written in it, so a change in GitHub's own answers is not seen.
 
 ## The canary
@@ -1106,9 +1114,10 @@ Some work stays on Claude:
 
 - The routing of the shepherd and the maintainer. A Claude Code shepherd launches and resumes
   Claude Code agents with the Agent tool and SendMessage, and is woken by its own background
-  commands; opencode can do none of that for a Claude Code agent. An opencode shepherd starts its
-  roles as opencode subagents and runs `script/opencode_junior wait` and `script/pr_wait` in the
-  foreground of a turn, since opencode has no background command that wakes it. On a sweep, each
+  commands; opencode can do none of that for a Claude Code agent. An opencode shepherd's standard
+  seniors go on the launcher's queue and its other roles run as opencode subagents, and it runs
+  `script/opencode_junior wait` and `script/pr_wait` in the foreground of a turn, since opencode
+  has no background command that wakes it. On a sweep, each
   pull request that needs a watch run gets the local state annotation `parked: sweep (no watch
   run)` and a `WAITING watch <owner>/<repo>#<N>` line in its report; whoever launched the shepherd,
   or a pass on that host, starts one `watch` run for each line, which holds a launcher slot until it
@@ -1860,7 +1869,9 @@ specification and each block it names, the diff changes or `--block` adds, and p
 block: `advances`, `edits`, `carried`, `refused` or `complete`.
 
 It refuses a change that completes a block and names neither the block edit nor a carrier, and one
-whose specification moves the block without naming a status change and a delivery citation. Exit
+whose specification moves the block without naming a status change and a delivery citation. It
+cannot see a change that closes a block's last open finding when the specification neither names
+the block nor declares a status; the plan reviewer judges that. Exit
 is 3 on a refusal and 5 when every named block is already terminal at the base commit. The plan
 review runs it in item 7 and makes each `refused` line Blocking
 (`agents/pull-request-reviewer.md`). The block is read at the pull request's base commit from a

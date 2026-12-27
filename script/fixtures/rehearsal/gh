@@ -11,8 +11,10 @@ followed by ` (<reason>)` when it knows one. It never answers an unknown call wi
 A GraphQL query is matched on the SHA-256 of its text with every run of white space made one
 space. The digests below stand beside the file and constant they came from.
 
-State: `$REHEARSAL_GITHUB`, one JSON object with `repositories`, `members` and `refused`. A label
-made through the REST API is in its repository's `made_labels`, name to node ID, and
+State: `$REHEARSAL_GITHUB`, one JSON object with `repositories`, `members` and `refused`. An issue
+carries `updated_at`, `blocked_by` and `comments`, where `comments` are GraphQL comment nodes; a
+repository's `contents` maps a path to the text of a file. A label made through the REST API is in
+its repository's `made_labels`, name to node ID, and
 `label_count` counts the IDs given out. A scenario that follows `stable` keeps `deployments`, oldest
 first, each a `commit` and a `task`. A pull request that has been reviewed or commented on keeps
 `comments` and `reviews`, oldest first, in GitHub's REST shape; their times (`created_at` and
@@ -27,6 +29,7 @@ the lane rules of test 4 are run here but tested only in the self-tests of `deps
 `script/opencode_junior`.
 """
 
+import base64
 import datetime
 import fcntl
 import hashlib
@@ -66,8 +69,10 @@ BOARD_SEARCH = ('is:pr is:open is:public draft:true archived:false org:nifeos '
                 'org:partsfoundry')
 # DELETE_LABEL in agents/repo-owner/scripts/lease.py
 DELETE_LABEL_QUERY = 'a9d29a6652cdce610fe40dbf150b794e953b00054c1ec3a78a6620a0828f0735'
-# REFUSALS_QUERY in agents/repo-owner/scripts/deps.py
+# REFUSALS_QUERY, and the text of refusals_query with its issues replaced, in
+# agents/repo-owner/scripts/deps.py
 REFUSALS_QUERY = '751be4345c9e1123abaa0dcf61f6f04e5015b4ef3f181500b1e21d289df98ac1'
+REFUSALS_OF_QUERY = '37291a7c2b29cc3d12ac5a7b265a0a1eb428076f95343686ed81e6a0b3ae4d05'
 
 # What each query's caller sends beside `query`: its `--paginate` and `--slurp`, and each input
 # with the flag it is passed by.
@@ -76,6 +81,7 @@ NATIVE_CALL = ([], {'owner': '-f', 'name': '-f', 'number': '-F'})  # triage.read
 SET_PRIORITY_CALL = ([], {'issue': '-f', 'field': '-f', 'option': '-f'})  # triage.set_priority
 SET_TYPE_CALL = ([], {'issue': '-f', 'type': '-f'})  # triage.set_type
 REFUSALS_CALL = ([], {'owner': '-f', 'name': '-f', 'number': '-F'})  # deps.refusals
+REFUSALS_OF_CALL = ([], {'owner': '-f', 'name': '-f'})  # deps.read_refusals_of
 PR_WAIT_CALL = ([], {'owner': '-F', 'name': '-F', 'n': '-F'})  # snapshot; no page follows here
 DELETE_LABEL_CALL = ([], {'id': '-f'})  # drop_lock
 # unfinished_cap.read; no page follows here
@@ -107,6 +113,11 @@ class GitHubError(Exception):
 
 def normalize(text):
     return ' '.join(text.split())
+
+
+ISSUE_ALIAS = re.compile(r'i(\d+):issue\(number:\1\)\{\.\.\.refusals\}')
+ISSUES_RUN = re.compile(r'i(\d+):issue\(number:\1\)\{\.\.\.refusals\}'
+                        r'(?:\s+i(\d+):issue\(number:\2\)\{\.\.\.refusals\})*')
 
 
 def digest(text):
@@ -177,6 +188,45 @@ def is_open(found):
     return found['state'] == 'OPEN'
 
 
+def now_utc():
+    return datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def touch(found):
+    found['updated_at'] = now_utc()
+
+
+def blocked_nodes(state, found):
+    nodes = []
+    for ref in found.get('blocked_by', []):
+        blocker_name, _, blocker_number = ref.rpartition('#')
+        _repo, blocker = item(state, blocker_name, int(blocker_number))
+        nodes.append({
+            'id': f'I_{blocker_name}#{int(blocker_number)}',
+            'number': int(blocker_number),
+            'state': 'OPEN' if is_open(blocker) else 'CLOSED',
+            'title': blocker['title'],
+            'url': f'https://github.com/{blocker_name}/issues/{blocker_number}',
+        })
+    return {'nodes': nodes, 'totalCount': len(nodes)}
+
+
+def block_ref(state, name, ref):
+    match = re.fullmatch(r'https://github\.com/([^/]+/[^/]+)/issues/([0-9]+)', ref)
+    if match:
+        target, number = match.group(1), int(match.group(2))
+    else:
+        match = re.fullmatch(r'([^/#]+/[^/#]+)#([0-9]+)', ref)
+        if match:
+            target, number = match.group(1), int(match.group(2))
+        elif re.fullmatch(r'[0-9]+', ref):
+            target, number = name, int(ref)
+        else:
+            raise Unmatched('blocked-by reference ' + ref)
+    item(state, target, number)
+    return f'{target}#{number}'
+
+
 def rest_item(name, found):
     out = {
         'number': found['number'],
@@ -208,7 +258,7 @@ def graphql_node(found):
         'author': {'__typename': 'User', 'login': found['author']},
         'labels': {'nodes': [{'name': label} for label in found['labels']]},
         'assignees': {'nodes': [{'login': login} for login in found['assignees']]},
-        'comments': {'nodes': []},
+        'comments': {'nodes': found.get('comments', [])},
     }
 
 
@@ -395,11 +445,12 @@ def graphql(state, words, jq):
     query_flag, query = inputs.pop('query', (None, None))
     if query_flag != '-f':
         raise Unmatched('graphql without -f query')
-    known = digest(query)
+    known = digest(ISSUES_RUN.sub('ISSUES', query))
     calls = {ISSUES_QUERY: ISSUES_CALL,
              PR_WAIT_QUERY: PR_WAIT_CALL, DELETE_LABEL_QUERY: DELETE_LABEL_CALL,
              UNFINISHED_QUERY: UNFINISHED_CALL, BOARD_QUERY: BOARD_CALL,
-             REFUSALS_QUERY: REFUSALS_CALL, NATIVE_QUERY: NATIVE_CALL,
+             REFUSALS_QUERY: REFUSALS_CALL, REFUSALS_OF_QUERY: REFUSALS_OF_CALL,
+             NATIVE_QUERY: NATIVE_CALL,
              SET_PRIORITY_MUTATION: SET_PRIORITY_CALL, SET_TYPE_MUTATION: SET_TYPE_CALL}
     wanted = calls.get(known)
     if wanted is None:
@@ -431,6 +482,11 @@ def graphql(state, words, jq):
         return [issues_page(state, name)]
     if known == REFUSALS_QUERY:
         return test_four(state, name, int(values['number']))
+    if known == REFUSALS_OF_QUERY:
+        numbers = [int(number) for number in ISSUE_ALIAS.findall(query)]
+        return {'data': {'repository': {
+            f'i{number}': test_four(state, name, number)['data']['repository']['issue']
+            for number in numbers}}}
     return pull_request(state, name, int(values['n']))
 
 
@@ -484,7 +540,8 @@ def editors(state, words, jq):
             or not all(word.startswith('ids[]=') for word in words[1:-2:2])):
         raise Unmatched('graphql ids call')
     found = {entry['node_id']: entry for repo in state['repositories'].values()
-             for one in repo['items'] for kind in ('comments', 'reviews')
+             for one in repo['items'] if one['kind'] == 'pull_request'
+             for kind in ('comments', 'reviews')
              for entry in one.get(kind, [])}
     if not set(ids) <= set(found):
         raise Unmatched('graphql ids: an unknown node ID')
@@ -584,6 +641,16 @@ def api(state, words):
         if len(parts) == 4 and parts[2] == 'labels' and query is None and jq is None:
             name = f'{parts[0]}/{parts[1]}'
             return emit(read_label(state, name, urllib.parse.unquote(parts[3])))
+        if len(parts) >= 4 and parts[2] == 'contents' and query is None:
+            name = f'{parts[0]}/{parts[1]}'
+            file_path = '/'.join(parts[3:])
+            contents = repository(state, name).get('contents') or {}
+            if file_path not in contents:
+                raise Unmatched(f'unknown file {file_path}')
+            if jq not in (None, '.content | @base64d'):
+                raise Unmatched('content --jq')
+            encoded = base64.b64encode(contents[file_path].encode('utf-8')).decode('ascii')
+            return emit({'content': encoded, 'encoding': 'base64'}, jq)
         raise Unmatched('api repos/' + path)
     raise Unmatched()
 
@@ -610,11 +677,19 @@ def search_issues(state, words):
 def issue(state, words):
     if words[:1] == ['list']:
         if len(words) != 9 or words[1] != '-R' or words[3] != '--state' or words[4] != 'open' \
-                or words[5] != '--json' or words[6] != 'number,body,blockedBy,author,labels' \
+                or words[5] != '--json' \
+                or words[6] not in ('number,body,blockedBy,author,labels',
+                                    'number,labels,assignees') \
                 or words[7] != '--limit' or words[8] != '1000':
             raise Unmatched('issue list call')
         name = words[2]
         repo = repository(state, name)
+        if words[6] == 'number,labels,assignees':
+            return emit([{'number': one['number'],
+                          'labels': [{'name': label} for label in one['labels']],
+                          'assignees': [{'login': login} for login in one['assignees']]}
+                         for one in repo['items']
+                         if one['kind'] == 'issue' and is_open(one)])
         # deps.py reads the author and labels too: its trust gate withholds an unaccepted item.
         return emit([{'number': one['number'], 'body': one['body'],
                       'author': {'login': one['author'], 'is_bot': False},
@@ -624,11 +699,22 @@ def issue(state, words):
                           for ref in one.get('blocked_by', [])]}}
                      for one in repo['items'] if one['kind'] == 'issue' and is_open(one)])
     if words[:1] == ['view']:
-        if len(words) != 6 or words[2] != '-R' or words[4] != '--json' or words[5] != 'labels':
+        if (len(words) != 6 or words[2] != '-R' or words[4] != '--json'
+                or words[5] not in ('labels', 'blockedBy', 'title,body,labels,state,blockedBy')):
             raise Unmatched('issue view call')
         name = words[3]
         _repo, found = item(state, name, int(words[1]))
-        return emit({'labels': [{'name': label} for label in found['labels']]})
+        if words[5] == 'labels':
+            return emit({'labels': [{'name': label} for label in found['labels']]})
+        if words[5] == 'blockedBy':
+            return emit({'blockedBy': blocked_nodes(state, found)})
+        return emit({
+            'title': found['title'],
+            'body': found['body'],
+            'labels': [{'name': label} for label in found['labels']],
+            'state': 'OPEN' if found['state'] == 'OPEN' else 'CLOSED',
+            'blockedBy': blocked_nodes(state, found),
+        })
     if words[:1] == ['edit']:
         if len(words) < 5 or words[2] != '-R':
             raise Unmatched('issue edit call')
@@ -636,16 +722,78 @@ def issue(state, words):
         _repo, found = item(state, name, int(words[1]))
         rest = words[4:]
         if rest == ['--body-file', '-']:
-            body = sys.stdin.read()
-            found['body'] = body
+            found['body'] = sys.stdin.read()
+            touch(found)
             save_state(state)
             return 0
         if rest[:1] == ['--add-label'] and len(rest) == 2:
             if rest[1] not in found['labels']:
                 found['labels'].append(rest[1])
+            touch(found)
+            save_state(state)
+            return 0
+        if (len(rest) == 4 and rest[0] == '--title' and rest[2] == '--body-file'):
+            found['title'] = rest[1]
+            if rest[3] == '-':
+                found['body'] = sys.stdin.read()
+            else:
+                with open(rest[3], encoding='utf-8') as f:
+                    found['body'] = f.read()
+            touch(found)
+            save_state(state)
+            return 0
+        if rest[:1] == ['--add-blocked-by'] and len(rest) == 2:
+            canonical = block_ref(state, name, rest[1])
+            if canonical not in found.setdefault('blocked_by', []):
+                found['blocked_by'].append(canonical)
+            touch(found)
+            save_state(state)
+            return 0
+        if rest[:1] == ['--remove-blocked-by'] and len(rest) == 2:
+            canonical = block_ref(state, name, rest[1])
+            if canonical in found.setdefault('blocked_by', []):
+                found['blocked_by'].remove(canonical)
+            touch(found)
             save_state(state)
             return 0
         raise Unmatched('issue edit ' + ' '.join(rest))
+    if words[:1] == ['comment']:
+        if len(words) != 6 or words[2] != '-R' or words[4] not in ('--body-file', '--body'):
+            raise Unmatched('issue comment call')
+        name = words[3]
+        _repo, found = item(state, name, int(words[1]))
+        if words[4] == '--body':
+            body = words[5]
+        elif words[5] == '-':
+            body = sys.stdin.read()
+        else:
+            with open(words[5], encoding='utf-8') as f:
+                body = f.read()
+        comments = found.setdefault('comments', [])
+        comments.append({
+            'author': {'__typename': 'User', 'login': 'calef'},
+            'body': body,
+            'createdAt': now_utc(),
+            'lastEditedAt': None,
+            'editor': None,
+        })
+        touch(found)
+        save_state(state)
+        print(f'https://github.com/{name}/issues/{found["number"]}'
+              f'#issuecomment-{len(comments)}')
+        return 0
+    if words[:1] == ['close']:
+        if (len(words) != 6 or words[2] != '-R' or words[4] != '--reason'
+                or words[5] != 'not planned'):
+            raise Unmatched('issue close call')
+        name = words[3]
+        _repo, found = item(state, name, int(words[1]))
+        found['state'] = 'CLOSED'
+        found['state_reason'] = 'NOT_PLANNED'
+        found['closed_at'] = now_utc()
+        touch(found)
+        save_state(state)
+        return 0
     raise Unmatched()
 
 

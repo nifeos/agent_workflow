@@ -28,6 +28,14 @@ refuse() {
     exit 1
 }
 
+# in_var <number> <space-separated variable value>: true when <number> is one of its words
+in_var() {
+    case " $2 " in
+        *" $1 "*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 # rehearsal: a seat reads its ID from the Agent line of its brief, which this script is not given
 AGENT=$("$ROOT/script/agent_id" show "$FAKE_OPENCODE_SESSION" |
     awk '$1 == "agent" { print $2; exit }')
@@ -42,6 +50,85 @@ echo "$AGENT" > "$OUT/seat-agent"
 
 # from agents/repo-owner.md: lease.py acquire <owner>/<repo> --owner <your owner string>
 "$SCRIPTS/lease.py" acquire "$REPO" --owner "$OWNER" > "$OUT/lease-acquire" 2>&1
+
+# from agents/repo-owner.md: triage.py revisit <owner>/<repo>
+"$SCRIPTS/triage.py" revisit "$REPO" > "$OUT/triage-revisit" 2>&1
+# rehearsal: a model reads the numbers off the list; a script has to cut them out
+awk '{ sub(/^#/, "", $1); print $1 }' "$OUT/triage-revisit" > "$OUT/revisit-numbers"
+# from agents/repo-owner.md: Ask four questions of an issue before its fields, at triage and again before you start a lane on it:
+while read -r R; do
+    # rehearsal: inbox.py and read.py are not run here
+    gh issue view "$R" -R "$REPO" --json title,body,labels,state,blockedBy \
+        > "$OUT/revisit-$R" 2>&1
+    if in_var "$R" "${REHEARSAL_CLOSE:-}"; then
+        # from agents/repo-owner.md: gh api repos/<owner>/<repo>/contents/<path> --jq '.content | @base64d'
+        gh api repos/nifeos/record/contents/design/roadmap/1098-line-editor-outside-review/first-publish.md \
+            --jq '.content | @base64d' > "$OUT/revisit-file-$R" 2>&1
+        if ! grep -qF 'does not publish now (ruled 2026-12-04 UTC)' "$OUT/revisit-file-$R"; then
+            echo "owner.sh: $REPO#$R: the first-publish ruling is missing" >&2
+            exit 1
+        fi
+        cat > "$OUT/revisit-comment-$R" <<'EOF'
+Closed as not planned: nifeos/record's design/roadmap/1098-line-editor-outside-review/first-publish.md carries the ruling of 2026-12-04 that `line_editor` does not publish now. This issue's condition, that the crate publishes, is ruled out.
+EOF
+        # from agents/repo-owner.md: gh issue comment <N> -R <owner>/<repo> --body-file <file>
+        gh issue comment "$R" -R "$REPO" --body-file "$OUT/revisit-comment-$R"
+        # from agents/repo-owner.md: gh issue close <N> -R <owner>/<repo> --reason "not planned"
+        gh issue close "$R" -R "$REPO" --reason "not planned"
+    elif in_var "$R" "${REHEARSAL_REWRITE:-}"; then
+        cat > "$OUT/revisit-body-$R" <<'EOF'
+### Customer
+
+Maintainers of nifeos repositories reading the skill.
+
+### Driver
+
+The senior-model class rule and review waits moved to nifeos/agent_workflow, so the skill must point there instead of copying them.
+
+### Scope
+
+Point `notes/skills/maintainer/SKILL.md` to `script/senior_model` and `agents/senior-engineer.md` in nifeos/agent_workflow instead of copying the old rules.
+
+### Acceptance
+
+The maintainer skill points to nifeos/agent_workflow for the senior-model class rule and review waits.
+
+### Dependencies
+
+none
+
+### Priority
+
+medium
+EOF
+        # from agents/repo-owner.md: gh issue edit <N> -R <owner>/<repo> --title <title> --body-file <file>
+        gh issue edit "$R" -R "$REPO" \
+            --title "Maintainer skill: replace the ended senior-model trial with a pointer to nifeos/agent_workflow" \
+            --body-file "$OUT/revisit-body-$R"
+    elif in_var "$R" "${REHEARSAL_LOOP:-}"; then
+        OTHER_REPO=${REHEARSAL_LOOP_OTHER%%#*}
+        OTHER_N=${REHEARSAL_LOOP_OTHER##*#}
+        # from agents/repo-owner.md: gh issue view <M> -R <owner>/<repo> --json blockedBy
+        gh issue view "$OTHER_N" -R "$OTHER_REPO" --json blockedBy \
+            > "$OUT/revisit-other-$R" 2>&1
+        printf 'Loop between %s#%s and %s#%s: the wrong wait is %s#%s waiting on %s#%s, and the right wait is %s#%s waiting on %s#%s.\n' \
+            "$REPO" "$R" "$OTHER_REPO" "$OTHER_N" \
+            "$OTHER_REPO" "$OTHER_N" "$REPO" "$R" \
+            "$REPO" "$R" "$OTHER_REPO" "$OTHER_N" > "$OUT/revisit-loop-$R"
+        # from agents/repo-owner.md: gh issue comment <N> -R <owner>/<repo> --body-file <file>
+        gh issue comment "$R" -R "$REPO" --body-file "$OUT/revisit-loop-$R"
+        gh issue comment "$OTHER_N" -R "$OTHER_REPO" --body-file "$OUT/revisit-loop-$R"
+        # from agents/repo-owner.md: gh issue edit <N> -R <owner>/<repo> --add-blocked-by
+        gh issue edit "$R" -R "$REPO" \
+            --add-blocked-by "https://github.com/$OTHER_REPO/issues/$OTHER_N"
+    elif in_var "$R" "${REHEARSAL_STILL:-}"; then
+        # from agents/repo-owner.md: Revisited: still applies, <what was checked>
+        printf 'Revisited: still applies, checked its title, body, labels, state and blockedBy.\n' \
+            > "$OUT/revisit-still-$R"
+        # from agents/repo-owner.md: gh issue comment <N> -R <owner>/<repo> --body-file <file>
+        gh issue comment "$R" -R "$REPO" --body-file "$OUT/revisit-still-$R"
+    fi
+done < "$OUT/revisit-numbers"
 
 # from agents/repo-owner.md: triage.py missing <owner>/<repo>
 "$SCRIPTS/triage.py" missing "$REPO" > "$OUT/triage-missing" 2>&1
