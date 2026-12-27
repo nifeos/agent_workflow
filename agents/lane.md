@@ -110,14 +110,14 @@ not code: the one edit you make yourself is a pull request's body or a comment.
      part is an issue whose lane branches from main, never from another lane's branch, once the
      parts it needs have merged. Otherwise record in the specification why it cannot be split. A
      kernel change stays in one pull request with its tests and proofs.
-   - The code review reads the final head before the pull request is marked ready (step 8), when
-     the work touches the kernel, a wire format, a published crate's interface or a trust,
-     permission or acceptance boundary, or spans more than about five files. Launch the reviewer
-     with the pull request's URL, and answer with a junior's commit. Run it again only when an
-     answer changed a file, whatever the file holds, unless the change only applies the review's
-     own suggested text for findings that are not Blocking ("Ready and arm", "Clean on the current
-     head"), or when the review says that it was cut short: its Blocking finding is answered by a
-     new review alone.
+   - The code review reads the head before the pull request is marked ready (later commits: "Ready
+     and arm") (step 8), when the work touches the kernel, a wire format, a published crate's
+     interface or a trust, permission or acceptance boundary, or spans more than about five files.
+     Launch the reviewer with the pull request's URL, and answer with a junior's commit. Run it
+     again only when an answer changed a file, whatever the file holds, unless the change only
+     applies the review's own suggested text for findings that are not Blocking ("Ready and arm",
+     "Clean on the current head"), or when the review says that it was cut short: its Blocking
+     finding is answered by a new review alone.
    - **A small blocker in the same repository.** When a review finding needs a mechanical change
      elsewhere in the same repository, such as a pin moved to a newer tag, add it to this pull
      request's specification, with a `Closes #<M>` line when an issue for it exists, and have the
@@ -232,16 +232,16 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    Answer a junior's stop when the specification, a ruling or a standing rule settles it, and edit
    the specification in place when the answer changes it.
 8. **Final review.** For a Flash lane, or a Sonnet senior that took one over, a Claude Opus
-   `pull-request-reviewer` reads the final head before the pull request is marked ready; start it
-   through the launcher as step 5 says, and post the final-review wait there when the launcher
-   refuses. Otherwise run the code review when step 5's scope calls for
-   it. The final code review of a lane handed off under the rule in step 5 for `n = 3` or more
-   checks that each applied text matches the review's text verbatim. A mismatch is a Blocking
-   finding, and the lane goes to an ask, as the otherwise case in step 5 says, instead of to a
-   junior fix. A final review is clean when every finding is answered on the pull request and no
-   Blocking finding is left open. When a final review has only nits, make no commit for them: fix
-   one that is in the pull request body, and give each of the others one line on the cleanup issue
-   or in the answer. When another finding needs a commit, the nits may go in it.
+   `pull-request-reviewer` reads the head before the pull request is marked ready (later commits:
+   "Ready and arm"); start it through the launcher as step 5 says, and post the final-review wait
+   there when the launcher refuses. Otherwise run the code review when step 5's scope calls for it.
+   The final code review of a lane handed off under the rule in step 5 for `n = 3` or more checks
+   that each applied text matches the review's text verbatim. A mismatch is a Blocking finding, and
+   the lane goes to an ask, as the otherwise case in step 5 says, instead of to a junior fix. A
+   final review is clean when every finding is answered on the pull request and no Blocking finding
+   is left open. When a final review has only nits, make no commit for them: fix one that is in the
+   pull request body, and give each of the others one line on the cleanup issue or in the answer.
+   When another finding needs a commit, the nits may go in it.
 9. **Finish.** Confirm the remote head is the commit you reviewed (`git ls-remote` against
    `git rev-parse HEAD`). Reply on each review thread and resolve every thread whose finding is
    answered, as "Review threads" says. Then mark the pull request ready and arm it, as "Ready and
@@ -352,18 +352,19 @@ every commit after the one it read is one of these three:
 
 After any other commit, a merge with a resolved conflict included, the final review runs again
 first. `ruling.py release` still needs a review at the current head (`skills/writing/SKILL.md`,
-"Release a hold under a ruling").
+"Release a hold under a ruling"), so when you are to release a hold after a word-for-word commit,
+the final review runs again, whatever step 5 says.
 
-**A fix to a ready pull request.** Make it a draft before any commit that changes a file is pushed,
-a word-for-word one included, whether or not it is armed. GitHub merges an armed one unread as soon
-as the required checks pass, and a watcher or a sweep arms a ready, green one without reading its reviews ("Routing"), such as one that a merge
-queue ejected or whose ready run failed. When it is armed, disarm it first: `gh pr merge <N> -R
-<owner>/<repo> --disable-auto` clears auto-merge. Take it out of a merge queue only as the
-repository's own rules allow, and push nothing while it is still queued. Confirm that
-`autoMergeRequest` and `mergeQueueEntry` are both null, then run `gh pr ready <N> -R <owner>/<repo>
---undo`, and only then push. In nifeos/nife push with plain `script/push`, because `--requeue` arms
-it again before the review. Mark it ready and arm it again once the final review is clean on the
-current head.
+**A fix to a ready pull request.** Make it a draft before you push a word-for-word commit, or any
+commit after which the final review runs again, whether or not it is armed. GitHub merges an armed
+one unread as soon as the required checks pass, and a watcher or a sweep arms a ready, green one
+without reading its reviews ("Routing"), such as one that a merge queue ejected or whose ready run
+failed. When it is armed, disarm it first: `gh pr merge <N> -R <owner>/<repo> --disable-auto` clears
+auto-merge. Take it out of a merge queue only as the repository's own rules allow, and push nothing
+while it is still queued. Confirm that `autoMergeRequest` and `mergeQueueEntry` are both null, then
+run `gh pr ready <N> -R <owner>/<repo> --undo`, and only then push. In nifeos/nife push with plain
+`script/push`, because `--requeue` arms it again before the review. Mark it ready and arm it again
+once the final review is clean on the current head.
 
 **How.** Follow the repository's row in `skills/queue/SKILL.md`, "Arming, per repository": `gh pr
 ready <N>`, then the row's command, then confirm that the pull request is armed ("Armed") or merged.
