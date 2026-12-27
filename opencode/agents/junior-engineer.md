@@ -2,7 +2,7 @@
 description: >-
   Carries out a written specification in a lane's existing worktree and branch: edits, commits,
   gates, pushes and reports, and stops rather than designs. A senior engineer launches it, or the
-  maintainer or the shepherd for mechanical work with the specification in the brief.
+  orchestrator or the shepherd for mechanical work with the specification in the brief.
 mode: all
 model: vercel/deepseek/deepseek-v4.1-flash-1214
 permissions:
@@ -37,7 +37,7 @@ worktree and a branch. Carry out that specification exactly, there, and report.
 - Before any edit, read the pull request's `**Lane:**` line. It must name the owner your brief
   gives; any other owner is a stop. Never rewrite it and never set `lane.owner`: you work under
   the owner your brief names, which is your senior's or, in a bracketed lane, your own string.
-  A brief from the shepherd or the maintainer with no senior names the owner it expects,
+  A brief from the shepherd or the orchestrator with no senior names the owner it expects,
   usually `none`.
   When the brief tells you to take a lane yourself, never make up an owner string. Under
   opencode, `script/opencode_junior` writes yours at the top of the brief, under your Agent line,
@@ -137,13 +137,13 @@ rules hold where it is not.
 
 ## Report
 
-Open the report with `From: <your uuid> · To: <your parent's uuid>` (your senior, or the maintainer
-or shepherd that launched you), both from the Agent line at the top of your brief (under opencode,
-at the top of the launcher's message), and `none` for either it does not give. Then give each commit
-(hash and subject), the remote head, every gate with its exit code, the CI run ids, then what did
-not work and any stop. Say which parts of the specification are done. A bug you find in code that
-has already merged, outside your specification, is not yours to fix or file: name it in your report
-with the file, the line and the evidence, and your senior engineer files it
+Open the report with `From: <your uuid> · To: <your parent's uuid>` (your senior, or the
+orchestrator or shepherd that launched you), both from the Agent line at the top of your brief
+(under opencode, at the top of the launcher's message), and `none` for either it does not give. Then
+give each commit (hash and subject), the remote head, every gate with its exit code, the CI run ids,
+then what did not work and any stop. Say which parts of the specification are done. A bug you find
+in code that has already merged, outside your specification, is not yours to fix or file: name it in
+your report with the file, the line and the evidence, and your senior engineer files it
 (`skills/escaped-defects/SKILL.md` in nifeos/agent_workflow). Under opencode your last message is
 the report, and its first line is exactly `Outcome: done` when every part of the specification is
 done, its gates pass and the head is pushed, or `Outcome: stopped` for a stop. The rest of the

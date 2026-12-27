@@ -57,7 +57,7 @@ It prints one line per listed pull request, the longest idle first (then by `<ow
     <owner>/<repo>#<N> <owner string> idle <minutes>m <route> (<cause>) answered waiting <reason>
 
 `<route>` is one of `leave`, `resume`, `junior-start`, `sonnet`, `review`, `release`, `arm`,
-`new-lane` and `maintainer`, picked by "THE ROUTES" below from the state of the owner and of each
+`new-lane` and `orchestrator`, picked by "THE ROUTES" below from the state of the owner and of each
 owner string its `WAITING` reason names.
 
 `<reason>` is the text after `WAITING ` on the last line that states one (below) in the newest of
@@ -78,10 +78,11 @@ removed. The reason is the rest of the line, its runs of whitespace made single 
 cut to 120 characters with `...` added when longer.
 
 A line whose reason makes the pull request wait for nothing that can happen (`names_itself`: the
-pull request alone, on itself or on the maintainer, or the maintainer on it) states the reason `a
-WAITING line waits on its own pull request` instead of its own text, with `answered` false. An
-owned lane is listed with that reason and keeps the route of its owner's state; one whose owner is
-`none` is listed too and routes to the maintainer.
+pull request alone, on itself, on the orchestrator, the principal or the architect, or the
+orchestrator or the principal on it) states the reason `a WAITING line waits on its own pull
+request` instead of its own text, with `answered` false. An owned lane is listed with that reason
+and keeps the route of its owner's state; one whose owner is `none` is listed too and routes to
+the orchestrator.
 
 # THE ROUTES
 
@@ -93,20 +94,20 @@ matches gives the route and the cause printed in parentheses:
 
 1. a waited agent is `running`, age under `R` or none: `leave`, `waits on <owner string> running`;
 2. the owner is `running`, age under `R` or none: `leave`, `owner running`;
-3. the owner is `running`, age `R` or more: `maintainer`, `owner running <m>m, past <R>m`;
-4. a waited agent is `running`, age `R` or more: `maintainer`,
+3. the owner is `running`, age `R` or more: `orchestrator`, `owner running <m>m, past <R>m`;
+4. a waited agent is `running`, age `R` or more: `orchestrator`,
    `waits on <owner string> running <m>m, past <R>m`;
 5. the owner is `none` and the reason is an unanswered `plan-review ` or `final-review ` wait:
    `review`, `waiting <kind>`;
 6. the owner is `idle here` and is not a top-level session: `resume`, `owner idle here`;
 7. the owner is `ended` and every waited agent is `ended` or `idle`, or there is none: `new-lane`,
    `owner ended`;
-8. the owner is `ended` and a waited agent is `unknown`: `maintainer`,
+8. the owner is `ended` and a waited agent is `unknown`: `orchestrator`,
    `owner ended, waits on <owner string> unknown` (the first such, in reason order);
-9. the owner is `idle here` and is a top-level session: `maintainer`,
+9. the owner is `idle here` and is a top-level session: `orchestrator`,
    `owner idle here, a top-level session`;
-10. the owner is `idle`, not `here`: `maintainer`, `owner idle in another session`;
-11. otherwise, the owner is `unknown`: `maintainer`, `owner unknown`.
+10. the owner is `idle`, not `here`: `orchestrator`, `owner idle in another session`;
+11. otherwise, the owner is `unknown`: `orchestrator`, `owner unknown`.
 
 Eight routes come before or between the numbered rules:
 
@@ -115,12 +116,12 @@ Eight routes come before or between the numbered rules:
 - between rules 1 and 2, one whose owner is remote and stale is `release`, `owner remote idle`,
   ready to arm or not: the shepherd releases the owner and arms it in the same turn, unless another
   account edited a comment;
-- between rules 4 and 5, first, one with such an edited comment is `maintainer`, `a comment was
+- between rules 4 and 5, first, one with such an edited comment is `orchestrator`, `a comment was
   edited by another account`, unless its owner is remote and not stale; it is never `arm`. A member
   deletes the comment, or edits it to vouch for its text;
 - then one whose owner is `none` and whose reason is `a WAITING line waits on its own pull request`
-  (`SELF_WAIT`, by `names_itself`) is `maintainer`, `a WAITING line waits on its own pull request`;
-  an owned lane keeps the route of its owner's state;
+  (`SELF_WAIT`, by `names_itself`) is `orchestrator`, `a WAITING line waits on its own pull
+  request`; an owned lane keeps the route of its owner's state;
 - then `junior-start` (the next paragraph), and after it, one whose owner is
   remote and not stale is `leave`, `owner remote live`;
 - directly before rule 5, one whose owner is `none` and that waits for a Sonnet senior (item 2
@@ -142,7 +143,7 @@ RULE 5, THE REVIEW ROUTE. A pull request whose owner is `none` and whose newest 
 unanswered `plan-review <target>` or `final-review <target>` is offered to a reviewer: `review`
 tells the sweep to start one. The launcher writes the reviewer's owner string on the owner line
 while it runs, so rules 2 and 3 leave a running reviewer and a past-`R` one goes to the
-maintainer. A comment or pull-request review answers the wait when one of its first three lines,
+orchestrator. A comment or pull-request review answers the wait when one of its first three lines,
 stripped of leading spaces, opens with `# Plan review of`, `# Plan re-review of` or `# Review of`,
 its author is a member of a trusted organization or a bot in `[trust] review_bots`
 (`review_author_trusted`), and it is newer than the waiting line, or, for a wait taken from the
@@ -210,12 +211,12 @@ by its pull request alone, never by asking that machine, so a remote owner that 
 two hours without a push, an edit or a comment is released, and any trusted author's comment, a
 sweep's included, keeps a dead one for two hours more. A remote owner whose line has no readable
 `since`, or an owner whose state `script/owner_state` cannot read, reads `unknown` and routes to the
-maintainer. A hold line still holds after its item closes, and prose or an example that opens a line
-with `Held on` holds too, inside a fenced code block as well. Review threads are not read, so an
-`arm` line can name a pull request with one unresolved; the shepherd checks. `mergeStateStatus` can
-read UNKNOWN while GitHub computes it, and that pull request waits for the next run. The routes are
-only as exact as `script/owner_state` (its BUGS). An owner string in a WAITING reason is read only
-from the reason's last WAITING line. A review with an empty body, such as a reply to an inline
+orchestrator. A hold line still holds after its item closes, and prose or an example that opens a
+line with `Held on` holds too, inside a fenced code block as well. Review threads are not read, so
+an `arm` line can name a pull request with one unresolved; the shepherd checks. `mergeStateStatus`
+can read UNKNOWN while GitHub computes it, and that pull request waits for the next run. The routes
+are only as exact as `script/owner_state` (its BUGS). An owner string in a WAITING reason is read
+only from the reason's last WAITING line. A review with an empty body, such as a reply to an inline
 thread, or with a null `submittedAt` is skipped, so the review that answers a wait needs its own
 body; only the last 100 comments and the last 100 reviews are read, and a newer reply can push the
 opening review out of that window. The member lists are read with the session's own login. When a
@@ -224,8 +225,8 @@ the members gives a smaller list with no error, and the lines of the members it 
 ignored. A pull request by any other author is not listed, even one that a member accepted: it is
 routed by hand. An edit of the body after a review lands, by anyone and for any reason, hides an
 answered wait whose owner is `none`, and a STOP that the review followed. A STOP that 100 newer
-comments follow is not read. A Sonnet senior's junior that ran on another host reads as unknown,
-so its lane is not listed here.
+comments follow is not read. A Sonnet senior's junior that ran on another host reads as unknown, so
+its lane is not listed here.
 """
 
 import contextlib
@@ -349,15 +350,15 @@ def waiting_reason(text):
 
 def names_itself(reason, target):
     """True when the `WAITING` reason `reason` makes `target` (`<owner>/<repo>#<N>`) wait for
-    nothing that can happen: `target` alone, `target` on itself or on the maintainer, or the
-    maintainer on `target`."""
+    nothing that can happen: `target` alone, `target` on itself, on the orchestrator, the
+    principal or the architect, or the orchestrator or the principal on `target`."""
     if reason is None:
         return False
     repository, _, number = target.partition('#')
     itself = rf'(?:(?:{re.escape(repository)})?#{number})(?![0-9])'
     return any(re.match(pattern, reason, re.IGNORECASE) for pattern in (
-        rf'{itself}(?:$| on {itself}| on (?:the )?maintainer\b)',
-        rf'(?:the )?maintainer\b.* on {itself}'))
+        rf'{itself}(?:$| on {itself}| on (?:the )?(?:orchestrator|principal|architect)\b)',
+        rf'(?:the )?(?:orchestrator|principal)\b.* on {itself}'))
 
 
 def opens_review(body):
@@ -600,15 +601,15 @@ def route(owner, owner_state, waited, running_minutes, reason=None, answered=Fal
     if state == 'running' and (minutes is None or minutes < running_minutes):
         return ('leave', 'owner running')
     if state == 'running':
-        return ('maintainer', f'owner running {minutes}m, past {running_minutes}m')
+        return ('orchestrator', f'owner running {minutes}m, past {running_minutes}m')
     for name, (wstate, wminutes, _, _) in waited:
         if wstate == 'running':
-            return ('maintainer',
+            return ('orchestrator',
                     f'waits on {name} running {wminutes}m, past {running_minutes}m')
     if reason == EDITED_COMMENT and not remote:
-        return ('maintainer', EDITED_COMMENT)
+        return ('orchestrator', EDITED_COMMENT)
     if reason == SELF_WAIT and owner == 'none':
-        return ('maintainer', SELF_WAIT)
+        return ('orchestrator', SELF_WAIT)
     if hand_off is not None:
         return ('junior-start', f'hand-off {hand_off} waits')
     if remote:
@@ -628,12 +629,12 @@ def route(owner, owner_state, waited, running_minutes, reason=None, answered=Fal
     if state == 'ended':
         for name, (wstate, _, _, _) in waited:
             if wstate == 'unknown':
-                return ('maintainer', f'owner ended, waits on {name} unknown')
+                return ('orchestrator', f'owner ended, waits on {name} unknown')
     if state == 'idle' and here and top_level:
-        return ('maintainer', 'owner idle here, a top-level session')
+        return ('orchestrator', 'owner idle here, a top-level session')
     if state == 'idle':
-        return ('maintainer', 'owner idle in another session')
-    return ('maintainer', 'owner unknown')
+        return ('orchestrator', 'owner idle in another session')
+    return ('orchestrator', 'owner unknown')
 
 
 def checks_running(commit):
@@ -1141,7 +1142,7 @@ def selftest():
         body='**Lane:** `lane/x` · **Owner:** `none` since 2026-12-13T09:00Z\n'), now, 20), None)
     check(2, 'a bare owner none', assess(node(
         body='**Lane:** `lane/x` · **Owner:** none since 2026-12-13T09:00Z\n'), now, 20), None)
-    for bad in ('the maintainer', '`opencode@your-host/ses_1', 'opencode@your-host/ses_1,',
+    for bad in ('the orchestrator', '`opencode@your-host/ses_1', 'opencode@your-host/ses_1,',
                 'nonesuch', 'opencode@your-host/'):
         check(2, 'malformed: ' + bad,
               parse_owner(f'**Owner:** {bad} since 2026-12-13T09:00Z\n'), None)
@@ -1176,17 +1177,25 @@ def selftest():
     check(9, 'bare WAITING and CR', waiting_reason('WAITING\r'), None)
     check(9, 'reason and CR', waiting_reason('WAITING 5 on lint\r'), '5 on lint')
     check(9, 'WAITINGROOM', waiting_reason('WAITINGROOM 1'), None)
-    check(9, 'names itself on maintainer', names_itself('nifeos/nife#1 on maintainer', target),
-          True)
-    check(9, 'names itself bare number and maintainer',
-          names_itself('#1 on the maintainer arming a draft', target), True)
-    check(9, 'maintainer on itself', names_itself('maintainer arming on nifeos/nife#1', target),
-          True)
+    check(9, 'names itself on orchestrator',
+          names_itself('nifeos/nife#1 on orchestrator', target), True)
+    check(9, 'names itself bare number and orchestrator',
+          names_itself('#1 on the orchestrator arming a draft', target), True)
+    check(9, 'orchestrator on itself',
+          names_itself('orchestrator arming on nifeos/nife#1', target), True)
     check(9, 'names itself alone', names_itself('nifeos/nife#1', target), True)
     check(9, 'names itself on itself', names_itself('nifeos/nife#1 on nifeos/nife#1', target),
           True)
-    check(9, 'another number', names_itself('nifeos/nife#10 on maintainer', target), False)
-    check(9, 'another pull request', names_itself('nifeos/nife#2 on maintainer', target), False)
+    check(9, 'another number', names_itself('nifeos/nife#10 on orchestrator', target), False)
+    check(9, 'another pull request', names_itself('nifeos/nife#2 on orchestrator', target), False)
+    check(9, 'names itself on the principal',
+          names_itself('nifeos/nife#1 on the principal', target), True)
+    check(9, 'principal on itself',
+          names_itself('principal starts a senior on nifeos/nife#1', target), True)
+    check(9, 'architect ruling on itself',
+          names_itself('architect ruling on nifeos/nife#1', target), False)
+    check(9, 'names itself on the architect',
+          names_itself('nifeos/nife#1 on the architect', target), True)
     check(9, 'another item on itself', names_itself('ruling on nifeos/nife#1', target), False)
     check(9, 'itself on another pull request',
           names_itself('nifeos/nife#1 on nifeos/record#943', target), False)
@@ -1205,16 +1214,16 @@ def selftest():
         comments={'nodes': [{'body': 'WAITING 2 on older', 'author': calef},
                             {'body': 'Stalled: no activity.', 'author': calef}]}), now, 20),
         stalled(60, '2 on older'))
-    check(10, 'a wait on its own maintainer',
-          assess(node(body=owner_line + '\nWAITING nifeos/nife#1 on maintainer\n'), now, 20),
+    check(10, 'a wait on its own orchestrator',
+          assess(node(body=owner_line + '\nWAITING nifeos/nife#1 on orchestrator\n'), now, 20),
           stalled(60, SELF_WAIT))
-    check(10, 'a released lane that waits on its own maintainer', assess(node(
+    check(10, 'a released lane that waits on its own orchestrator', assess(node(
         body='**Lane:** `lane/x` · **Owner:** `none` since 2026-12-13T09:00Z\n'
-             '\nWAITING nifeos/nife#1 on maintainer\n'), now, 20),
+             '\nWAITING nifeos/nife#1 on orchestrator\n'), now, 20),
         ('nifeos/nife#1', 'none', 60, SELF_WAIT, [], False, False, False, False, False))
-    check(10, 'an owner none self wait routes to the maintainer',
+    check(10, 'an owner none self wait routes to the orchestrator',
           route('none', st('ended', 5), [], 180, reason=SELF_WAIT),
-          ('maintainer', SELF_WAIT))
+          ('orchestrator', SELF_WAIT))
     check(10, 'an owned self wait keeps its owner route',
           route('claude-code@anvil/a1', st('ended', 5), [], 180, reason=SELF_WAIT),
           ('new-lane', 'owner ended'))
@@ -1310,10 +1319,10 @@ def selftest():
     check(17, 'rule 2', route('o', st('running', 5), [], run_limit),
           ('leave', 'owner running'))
     check(17, 'rule 3', route('o', st('running', 300), [], run_limit),
-          ('maintainer', 'owner running 300m, past 180m'))
+          ('orchestrator', 'owner running 300m, past 180m'))
     check(17, 'rule 4', route('o', st('ended', 5), [('w', st('running', 180))],
                               run_limit),
-          ('maintainer', 'waits on w running 180m, past 180m'))
+          ('orchestrator', 'waits on w running 180m, past 180m'))
     check(17, 'rule 6', route('o', st('idle', 10, True, False), [], run_limit),
           ('resume', 'owner idle here'))
     check(17, 'rule 7 with no waited', route('o', st('ended', 5), [], run_limit),
@@ -1323,28 +1332,28 @@ def selftest():
         ('new-lane', 'owner ended'))
     check(17, 'rule 8', route(
         'o', st('ended', 5), [('a', st('unknown')), ('b', st('unknown'))], run_limit),
-        ('maintainer', 'owner ended, waits on a unknown'))
+        ('orchestrator', 'owner ended, waits on a unknown'))
     check(17, 'rule 9', route('o', st('idle', 10, True, True), [], run_limit),
-          ('maintainer', 'owner idle here, a top-level session'))
+          ('orchestrator', 'owner idle here, a top-level session'))
     check(17, 'rule 10', route('o', st('idle', 10, False, False), [], run_limit),
-          ('maintainer', 'owner idle in another session'))
+          ('orchestrator', 'owner idle in another session'))
     check(17, 'rule 11', route('o', st('unknown'), [], run_limit),
-          ('maintainer', 'owner unknown'))
+          ('orchestrator', 'owner unknown'))
     check(17, 'owner running 179', route('o', st('running', 179), [], run_limit),
           ('leave', 'owner running'))
     check(17, 'owner running 180', route('o', st('running', 180), [], run_limit),
-          ('maintainer', 'owner running 180m, past 180m'))
+          ('orchestrator', 'owner running 180m, past 180m'))
     check(17, 'waited running 179', route(
         'o', st('ended', 5), [('w', st('running', 179))], run_limit),
         ('leave', 'waits on w running'))
     check(17, 'waited running 180', route(
         'o', st('ended', 5), [('w', st('running', 180))], run_limit),
-        ('maintainer', 'waits on w running 180m, past 180m'))
+        ('orchestrator', 'waits on w running 180m, past 180m'))
     check(17, 'rule 1 wins over rule 3', route(
         'o', st('running', 300), [('w', st('running', 5))], run_limit),
         ('leave', 'waits on w running'))
     check(17, 'rule 6 needs here', route('o', st('idle', 10, False, False), [], run_limit),
-          ('maintainer', 'owner idle in another session'))
+          ('orchestrator', 'owner idle in another session'))
 
     state_calls = []
 
@@ -1366,9 +1375,9 @@ def selftest():
           [(['claude-code@anvil/a1', 'opencode@anvil/ses_w', 'opencode@anvil/ses_z'], now)])
     check(18, 'missing owners route unknown', collected,
           [('nifeos/nife#1', 'claude-code@anvil/a1', 60, 'opencode@anvil/ses_w on it',
-            'maintainer', 'owner unknown', False),
+            'orchestrator', 'owner unknown', False),
            ('nifeos/nife#2', 'opencode@anvil/ses_z', 60, None,
-            'maintainer', 'owner unknown', False)])
+            'orchestrator', 'owner unknown', False)])
 
     stderr = io.StringIO()
     saved_loader = load_owner_state
@@ -1680,7 +1689,7 @@ def selftest():
             ('a junior that runs', pair, ('running', None, False, False), [],
              f'leave (owner running) waiting {start_wait}'),
             ('a comment with no record', {}, unknown, [],
-             f'maintainer (owner unknown) waiting {start_wait}'),
+             f'orchestrator (owner unknown) waiting {start_wait}'),
             ('a hand-off of another owner', {('claude-code@anvil/a2', 'nifeos/nife#1'): session},
              ended, [], f'new-lane (owner ended) waiting {start_wait}'),
             ('a hand-off of another pull request', {(junior, 'nifeos/nife#2'): session}, ended, [],
@@ -1893,7 +1902,7 @@ def selftest():
         return [f'nifeos/nife#1 claude-code@patagonia/a1 idle {minutes}m {rest}']
 
     released, live = 'release (owner remote idle)', 'leave (owner remote live)'
-    unread = 'maintainer (owner unknown)'
+    unread = 'orchestrator (owner unknown)'
     armed = {'enabledAt': '2026-12-13T10:00:00Z'}
     recent = '2026-12-13T11:30:00Z'
     actions = {'__typename': 'Bot', 'login': 'github-actions'}
@@ -2045,7 +2054,7 @@ def selftest():
             return {**entry, 'lastEditedAt': on('11:59'), 'editor': editor}
 
         smelter = {'__typename': 'Bot', 'login': 'nife-smelter'}
-        edited_line = ['nifeos/nife#1 none idle 60m maintainer (a comment was edited by another '
+        edited_line = ['nifeos/nife#1 none idle 60m orchestrator (a comment was edited by another '
                        'account) waiting a comment was edited by another account']
         for label, editor, want in (
                 ('an app', smelter, edited_line), ('a deleted account', None, edited_line),
@@ -2089,7 +2098,7 @@ def selftest():
             ('leave', 'owner remote live'))
         check(58, 'before a hand-off', route(
             'claude-code@anvil/a1', st('ended', 5), [], 180, reason=EDITED_COMMENT,
-            hand_off='ses_x'), ('maintainer', EDITED_COMMENT))
+            hand_off='ses_x'), ('orchestrator', EDITED_COMMENT))
         proof = load_sonnet_fallback().QUERY
         fields = ' body author{__typename login} lastEditedAt editor{__typename login}'
         check(58, "the proof's query reads who edited comments and reviews",
