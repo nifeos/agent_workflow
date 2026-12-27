@@ -793,7 +793,7 @@ def selftest_body():
         'claim': {
             'command': 'script/claim',
         },
-        'triage': {'budget': 10, 'age_hours': 24},
+        'triage': {'budget': 10, 'age_hours': 24, 'host_days': 7},
         'governance': {
             'decision_maker': 'calef',
         },
