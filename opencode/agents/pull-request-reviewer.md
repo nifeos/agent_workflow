@@ -540,8 +540,11 @@ on the pull request, since a later ruling can narrow it. It covers the change on
 hold:
 
 - it is a ruling by the architect, with no `(provisional)` mark;
-- it names this change. A general rule that implies it is not enough, and neither is a ruling on a
-  similar change;
+- it names this change. Naming the same item where it is re-exported with `pub use`, or a consumer
+  that follows the rename by moving its pin, is naming this change. It names that item only; every
+  other break that the pin move brings needs its own ruling. A ruling with a condition names it once
+  the work that it waits for has landed; a closed issue is not proof. A general rule that implies it
+  is not enough, and neither is a ruling on a similar change;
 - for an edit to a decision of the record: the edit only brings the text level with what he has
   ruled, or with what has landed under his ruling. It decides nothing new, changes nothing that was
   decided and drops no condition.

@@ -40,6 +40,7 @@ body:
     id: priority
     attributes:
       label: Priority
+      description: "By what happens if the work waits; see [Priority levels](https://github.com/nifeos/agent_workflow/blob/main/agents/repo-owner/priority.md)."
       options:
         - high
         - medium
