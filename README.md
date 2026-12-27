@@ -1322,7 +1322,10 @@ know one of those pull requests, it costs one more for each. The full check of a
 most once in 15 minutes, and once an hour when nothing changes there, save for a repository that the
 pass did not reach in its second round, which the next pass checks again, and costs a few requests
 for its issues and asks and more for each blocker, ready issue, held issue and open pull request it
-reads. An untriaged issue by an author who is not trusted costs the reads of its acceptance. A
+reads. A repository with an accepted assigned issue in its second round also costs one GraphQL read
+for its lapsed claims, and an assigned issue by an author who is not trusted costs the reads of its
+acceptance; one with no assigned issue costs none. An untriaged issue by an author who is not
+trusted costs the reads of its acceptance. A
 repository rests 30 minutes after a pass tried to seat it or its seat ended, and 120 minutes after a
 seat that failed or started no lane, because the seating tests do not see the whole launchable test.
 An open issue with the label `main-red` by a trusted author, which says that main is red there, lifts
@@ -1336,7 +1339,8 @@ count is at the limit. The cap does this once for a repository: while a second s
 recorded, which ends 2 hours after a pass last recorded it, the repository rests as usual. A pass
 seats owners for ready issues and asks first, and then, in the repositories where it found neither,
 for untriaged issues that an owner can act on and for issues whose hold looks over because every
-blocker has landed. The same such work, unchanged, gets two seats and then none for 24 hours. A pass
+blocker has landed and for assigned issues whose claim has lapsed. The same such work, unchanged,
+gets two seats and then none for 24 hours. A pass
 first runs `script/stable_worktree move`, and one that moved the checkout ends there, so the next
 runs the new code. `move` also detaches a checkout that is on `main` with no change and no commit of
 its own; any other branch, and a `main` with a change or a commit of its own, ends every pass as
