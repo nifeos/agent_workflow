@@ -66,7 +66,8 @@ BOARD_SEARCH = ('is:pr is:open is:public draft:true archived:false org:nifeos '
                 'org:partsfoundry')
 # DELETE_LABEL in agents/repo-owner/scripts/lease.py
 DELETE_LABEL_QUERY = 'a9d29a6652cdce610fe40dbf150b794e953b00054c1ec3a78a6620a0828f0735'
-# REFUSALS_QUERY and REFUSALS_OF_QUERY in agents/repo-owner/scripts/deps.py
+# REFUSALS_QUERY, and the text of refusals_query with its issues replaced, in
+# agents/repo-owner/scripts/deps.py
 REFUSALS_QUERY = '751be4345c9e1123abaa0dcf61f6f04e5015b4ef3f181500b1e21d289df98ac1'
 REFUSALS_OF_QUERY = '37291a7c2b29cc3d12ac5a7b265a0a1eb428076f95343686ed81e6a0b3ae4d05'
 

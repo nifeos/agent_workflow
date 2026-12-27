@@ -2184,6 +2184,13 @@ def selftest():
                 ((0, ['#1 issue 1 [no priority] merged part: nifeos/x#38',
                       '#2 issue 2 [no priority]', '#3 issue 3 [no priority]'], []),
                  [(1, 2, 3)])))
+            got, read = part_run({n: part(n, 'OPEN') for n in range(1, 42) if n != 3},
+                                 [ready_issue(n) for n in range(1, 42)])
+            cases.append((
+                'ready keeps a failed read to its own 20 issues',
+                (got[0], len(got[1]), got[2], tuple(range(21, 41)) in read,
+                 sorted(n for n in read if isinstance(n, int) and n > 20)),
+                (0, 41, ['triage: #3: test 4 not read'], True, [41])))
             cases.append(('ready makes no read for an untrusted issue',
                           part_run({}, [ready_issue(7, author={'login': 'stranger'})]),
                           ((0, ['#7 untrusted intake'], []), [])))
