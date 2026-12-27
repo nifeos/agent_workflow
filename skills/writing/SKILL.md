@@ -279,8 +279,7 @@ is for these, and it stands alone in the form below, with no background and no o
 
 - a change that a general rule only implies, and a part of a change that the ruling does not name;
 - an outward step;
-- a hold that `ruling.py release` does not take: a `needs-architect` that a person's login put on, a
-  labeler's hold in nifeos/nife, whose merge drain puts a released label back (nifeos/nife#5372),
+- a hold that `ruling.py release` does not take: a `needs-architect` that a person's login put on,
   and the hold on a new correction of error in nifeos/record, about which the ask is the full one
   unless a ruling decides it.
 
