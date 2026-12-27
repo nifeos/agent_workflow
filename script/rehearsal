@@ -17,7 +17,15 @@ landed review wakes and `returning.sh` for the senior that returns to it.
 
 The scenarios are `filed-to-merged`, one seat that takes an issue filed and an issue triaged to
 merged pull requests; `issues-bundled`, in which a seat gives three small issues to one lane and a
-fourth to another; `slots-refilled`, in which the lanes of two repositories fill the slot pool,
+fourth to another; `issues-revisited`, in which a seat per repository revisits old open issues in
+`partsfoundry/line_editor`, `nifeos/nife` and `nifeos/record`: `partsfoundry/line_editor#32` is closed
+as not planned with the ruling in `nifeos/record`'s first-publish file as evidence, `nifeos/nife#5109`
+is rewritten to point at nifeos/agent_workflow, `nifeos/nife#5110` is left alone except for its
+`Revisited: still applies, ...` comment, and the wait loop between `nifeos/record#752` and
+`partsfoundry/jh7110_audio_output#24` is commented on both with `#752` recorded as waiting on `#24`
+while `#24`'s edge stays; it fails when an outcome is not reached, when a closing comment lacks its
+evidence, or when a valid old issue changes otherwise; `slots-refilled`, in which the lanes of two
+repositories fill the slot pool,
 two of them end, and the lanes of a third repository fill it again while a lane of the second still
 runs; `stable-followed`, in which the fleet follows a promotion and a rollback, each seat from
 the worktree of the commit that was promoted when it started, with the real `exec` of
@@ -162,12 +170,14 @@ class Scenario:
         return path
 
 
-def item(number, kind, title, body, labels, created='2026-12-22T00:00:00Z'):
+def item(number, kind, title, body, labels, created='2026-12-22T00:00:00Z',
+         updated=None, comments=None, blocked_by=None):
     return {
         'number': number, 'kind': kind, 'title': title, 'body': body, 'labels': labels,
         'state': 'OPEN', 'state_reason': None, 'closed_at': None, 'author': 'calef',
-        'assignees': [], 'created_at': created, 'is_draft': False, 'head': '',
-        'merge_commit': None,
+        'assignees': [], 'created_at': created, 'updated_at': updated or created,
+        'comments': list(comments or ()), 'blocked_by': list(blocked_by or ()),
+        'is_draft': False, 'head': '', 'merge_commit': None,
     }
 
 
@@ -878,6 +888,267 @@ def issues_bundled(scenario, tmp, out, env):
                     {number: ('CLOSED', 'COMPLETED') for number in (2, 3, 4, 5)})
     final = Status(scenario, out, env, 'status-after')
     scenario.expect('slots 0/4 after the run', final.used, 'slots 0/4')
+    scenario.expect('refused is empty', state['refused'], [])
+
+
+def revisited_state():
+    """Old open issues in partsfoundry/line_editor, nifeos/nife and nifeos/record, and the wait
+    loop between nifeos/record#752 and partsfoundry/jh7110_audio_output#24."""
+    still = item(
+        5110, 'issue',
+        'Milestone 200: build the address types into moho_abi and the driver crates',
+        'Customer: the maintainer\n'
+        'Driver: milestone 200\n'
+        'Scope: build the address types into moho_abi and the driver crates\n'
+        'Acceptance: the address types build in moho_abi and the driver crates\n'
+        'Dependencies: none\n'
+        'Priority: high\n',
+        ['triaged'], created='2026-12-05T04:02:50Z', updated='2026-12-11T00:00:00Z')
+    still['assignees'] = ['calef']
+    return github_state({
+        'partsfoundry/line_editor': {
+            'labels': ['repo-ledger'],
+            'next': 33,
+            'items': [
+                ledger_item('partsfoundry/line_editor'),
+                item(32, 'issue',
+                     'Consider an embedded-io adapter for Sink if the crate publishes',
+                     """## What
+
+If `line_editor` is published to crates.io, consider an `embedded-io` integration for its output `Sink`. This is conditional on publication: the crate is currently `publish = false`, and nothing has decided that it publishes.
+
+## Scope
+
+- An optional, off-by-default feature named for the `embedded-io` version (`embedded-io-07` is the name `file_allocation_table` already uses). It needs a wrapper type: a blanket impl of `Sink` over `embedded_io::Write` would conflict with downstream impls of `Sink`.
+- `Sink` itself stays as it is.
+- Out of scope: replacing `Sink` with an `embedded-io` trait. A required 0.x dependency in the public interface would force a breaking release at each `embedded-io` major version.
+
+## Revisit when
+
+- the crate is ruled to publish, or
+- a second partsfoundry crate needs an `embedded-io` adapter feature, which is when the shared feature-naming rule gets decided.
+""", [], created='2026-12-05T20:50:41Z', updated='2026-12-11T04:08:44Z'),
+            ],
+        },
+        'nifeos/nife': {
+            'labels': ['repo-ledger', 'triaged', 'documentation'],
+            'next': 5111,
+            'items': [
+                ledger_item('nifeos/nife'),
+                item(5109, 'issue',
+                     'Maintainer skill: carry the senior-model class rule and review waits '
+                     '(after nifeos/agent_workflow#185)',
+                     """Dependencies: none
+
+`notes/skills/maintainer/SKILL.md`, "The senior-model trial", must change after nifeos/agent_workflow#185 merges, in a separate pull request in nife citing its merge commit. Its section should carry:
+
+- the class rule and a link to the four-condition security test in `script/senior_model`'s docstring: `standard` runs on Flash 1214 under opencode, `security` on Claude Opus under Claude Code, whatever the lane's kind;
+- `script/senior_model <class>` (`standard` or `security`; no argument refused);
+- the arms `flash`, `sonnet` and `opus`, with no `excluded`;
+- `flash` in the attention log;
+- `script/trial_cost` as the settled conversion (not nifeos/agent_workflow#87 as unsettled);
+- the plan and final review waits (`WAITING plan-review on <owner>/<repo>#<N>` and `WAITING final-review on <owner>/<repo>#<N>`) with no fallback reviewer when the Claude week is exhausted;
+- the send-back and Sonnet takeover: a send-back is a plan review whose verdict is `hand off after the blocking items`; on the second, the senior posts `STOP sonnet-fallback` and a Claude Code `senior-engineer` with `model: sonnet` takes the lane, makes its own `claim:` commit, revises the specification and gets the same Opus reviews; record `arm=sonnet` and `notes+=fallback_from=flash`.
+
+The `script/senior_model <class>` item may land earlier, citing nifeos/agent_workflow#184's merge commit, so the launcher's procedure stops naming the refused interface while #185 is open.
+
+""", ['documentation'],
+                     created='2026-12-04T22:35:12Z', updated='2026-12-06T06:19:06Z'),
+                still,
+            ],
+        },
+        'nifeos/record': {
+            'labels': ['repo-ledger', 'triaged', 'blocked', 'request'],
+            'next': 753,
+            'contents': {
+                'design/roadmap/1098-line-editor-outside-review/first-publish.md':
+                    '# First publish\n\n## The publish decision\n\n'
+                    '`line_editor` does not publish now (ruled 2026-12-04 UTC).\n',
+            },
+            'items': [
+                ledger_item('nifeos/record'),
+                item(752, 'issue',
+                     'Request from partsfoundry/jh7110_audio_output#24: Release review of '
+                     'jh7110_audio_output under milestone 1129',
+                     """# Request from partsfoundry/jh7110_audio_output#24
+
+**Customer:** the maintainer, whose first publish of jh7110_audio_output 0.1.0 waits on condition 3 of its first-publish appendix
+
+**Driver:** Condition 3 of jh7110_audio_output's first-publish appendix reads open because no release review under milestone 1129 exists for the crate.
+
+**What:** A release review under milestone 1129 weighs jh7110_audio_output's public interface against the best in its space and records whether the crate stays standalone; follow the review rules and output shape of milestone 1129.
+
+**Acceptance:** A release review under milestone 1129 exists for jh7110_audio_output and reads BUILT, and condition 3 of the first-publish appendix reads met.
+
+**Priority:** high
+
+**Dependencies:** none
+
+**Links:** partsfoundry/jh7110_audio_output#24; milestone 1129 (nifeos/record:design/roadmap/1129-crate-interfaces-best-in-class.md); first-publish appendix (nifeos/record:design/roadmap/1321-jh7110-audio-output-outside-review/first-publish.md); crate repository partsfoundry/jh7110_audio_output
+
+---
+
+Opened by the repo owner of partsfoundry/jh7110_audio_output. The target repository's owner owns the decision to
+accept, defer or decline this request.
+""", ['triaged', 'blocked', 'request'],
+                     created='2026-12-07T09:08:28Z', updated='2026-12-07T09:08:28Z'),
+            ],
+        },
+        'partsfoundry/jh7110_audio_output': {
+            'labels': ['triaged'],
+            'next': 25,
+            'items': [
+                item(24, 'issue', 'A release review under milestone 1129',
+                     """**Customer:** the maintainer, whose first publish of `0.1.0` waits on condition 3 of the first-publish appendix
+**Driver:** Condition 3 of the first-publish appendix is open: no release review under milestone 1129 (the combine review: each crate's interface against the best in its space) exists for the crate.
+**Scope:** A release review under milestone 1129 weighs the crate's interface against the best in its space and rules whether it stays standalone.
+**Acceptance:** A release review under 1129 exists for the crate and reads BUILT, and condition 3 of the appendix reads met.
+**Dependencies:** nifeos/record#752
+**Priority:** high
+
+Condition 3 of [the first-publish appendix](https://github.com/nifeos/record/blob/main/design/roadmap/1321-jh7110-audio-output-outside-review/first-publish.md) is open: no release review under milestone 1129 (the combine review: each crate's interface against the best in its space) exists for the crate.
+
+**End condition.** A release review under 1129 exists for the crate and reads BUILT, and condition 3 reads met.
+
+Journey 5, step 36 ([the journey](https://github.com/nifeos/record/blob/main/design/journeys/05-crates-released-on-their-own.md)). Filed by the journey 5 tasks lane (nifeos/record#723).""",
+                     ['triaged'], created='2026-12-05T04:03:11Z',
+                     updated='2026-12-07T09:08:33Z', blocked_by=['nifeos/record#752']),
+            ],
+        },
+    })
+
+
+def issues_revisited(scenario, tmp, out, env):
+    def issue_of(name, number):
+        items = load_json(env['REHEARSAL_GITHUB'])['repositories'][name]['items']
+        return next(one for one in items if one['number'] == number)
+
+    def snapshot(one, keys):
+        return {key: (list(one.get(key)) if isinstance(one.get(key), list) else one.get(key))
+                for key in keys}
+
+    still = issue_of('nifeos/nife', 5110)
+    before5110 = snapshot(still, ('title', 'body', 'labels', 'state', 'state_reason',
+                                  'assignees', 'blocked_by', 'updated_at'))
+    other = issue_of('partsfoundry/jh7110_audio_output', 24)
+    before24 = snapshot(other, ('title', 'body', 'labels', 'state'))
+    rewritten = issue_of('nifeos/nife', 5109)
+    before5109 = snapshot(rewritten, ('title', 'body'))
+
+    seats = (
+        ('line-editor-1', 'partsfoundry/line_editor',
+         {'REHEARSAL_CLOSE': '32'},
+         ['#32 Consider an embedded-io adapter for Sink if the crate publishes']),
+        ('nife-1', 'nifeos/nife',
+         {'REHEARSAL_REWRITE': '5109', 'REHEARSAL_STILL': '5110'},
+         ['#5109 Maintainer skill: carry the senior-model class rule and review waits '
+          '(after nifeos/agent_workflow#185)',
+          '#5110 Milestone 200: build the address types into moho_abi and the driver crates']),
+        ('record-1', 'nifeos/record',
+         {'REHEARSAL_LOOP': '752',
+          'REHEARSAL_LOOP_OTHER': 'partsfoundry/jh7110_audio_output#24'},
+         ['#752 Request from partsfoundry/jh7110_audio_output#24: Release review of '
+          'jh7110_audio_output under milestone 1129']),
+    )
+    for seat, repo, extra, listed in seats:
+        session = start_seat(scenario, tmp, out, env, seat, repo, extra=extra)
+        if session is None:
+            return
+        seat_succeeds(scenario, out, env, seat, session, repo)
+        wait_released(scenario, out, env, [repo])
+        scenario.expect(f'the revisit list of {seat}',
+                        read_text(os.path.join(out, seat, 'triage-revisit')).splitlines(),
+                        listed)
+
+    closed = issue_of('partsfoundry/line_editor', 32)
+    scenario.expect('#32 is closed as not planned',
+                    (closed['state'], closed['state_reason']), ('CLOSED', 'NOT_PLANNED'))
+    comments = closed.get('comments', [])
+    scenario.expect('#32 has one closing comment', len(comments), 1)
+    body = comments[0]['body'] if comments else ''
+    scenario.expect('#32 closing comment names the ruling',
+                    ('design/roadmap/1098-line-editor-outside-review/first-publish.md' in body,
+                     '2026-12-04' in body,
+                     'line_editor' in body,
+                     'does not publish now' in body),
+                    (True, True, True, True))
+
+    rewritten = issue_of('nifeos/nife', 5109)
+    scenario.expect('#5109 is rewritten to point at nifeos/agent_workflow',
+                    (rewritten['title'], rewritten['title'] != before5109['title'],
+                     rewritten['body'] != before5109['body'],
+                     'nifeos/agent_workflow' in rewritten['title'],
+                     'nifeos/agent_workflow' in rewritten['body']),
+                    ('Maintainer skill: replace the ended senior-model trial with a pointer to '
+                     'nifeos/agent_workflow', True, True, True, True))
+    for label in ('Customer', 'Driver', 'Scope', 'Acceptance', 'Dependencies', 'Priority'):
+        scenario.expect(f'#5109 body has the {label} section',
+                        f'### {label}' in rewritten['body'], True)
+    scenario.expect('#5109 Scope points to the senior definition',
+                    ('script/senior_model' in rewritten['body']
+                     and 'agents/senior-engineer.md' in rewritten['body']
+                     and 'nifeos/agent_workflow' in rewritten['body']),
+                    True)
+    scenario.expect('#5109 has no old trial text',
+                    ('The senior-model trial' not in rewritten['body']
+                     and 'script/trial_cost' not in rewritten['body']),
+                    True)
+    scenario.expect('#5109 has no comment', rewritten.get('comments', []), [])
+    scenario.expect('#5109 carries the triaged label', 'triaged' in rewritten['labels'], True)
+    scenario.expect('nife-1 triage-missing is empty',
+                    read_text(os.path.join(out, 'nife-1', 'triage-missing')).splitlines(), [])
+
+    after5110 = snapshot(issue_of('nifeos/nife', 5110),
+                         ('title', 'body', 'labels', 'state', 'state_reason',
+                          'assignees', 'blocked_by', 'updated_at'))
+    kept = tuple(key for key in before5110 if key != 'updated_at')
+    scenario.expect('#5110 fields unchanged',
+                    {key: after5110[key] for key in kept},
+                    {key: before5110[key] for key in kept})
+    scenario.expect('#5110 updated_at moved later',
+                    after5110['updated_at'] > before5110['updated_at'], True)
+    still_comments = issue_of('nifeos/nife', 5110).get('comments', [])
+    scenario.expect('#5110 has one new Revisited comment',
+                    (len(still_comments),
+                     still_comments[0]['body'].startswith('Revisited: still applies, ')
+                     if still_comments else False),
+                    (1, True))
+
+    loop = issue_of('nifeos/record', 752)
+    scenario.expect('#752 records the right wait',
+                    loop['blocked_by'], ['partsfoundry/jh7110_audio_output#24'])
+    loop_comments = loop.get('comments', [])
+    scenario.expect('#752 has one loop comment', len(loop_comments), 1)
+    loop_body = loop_comments[0]['body'] if loop_comments else ''
+    scenario.expect('#752 loop comment names the loop and wrong wait',
+                    ('loop' in loop_body.lower(),
+                     'nifeos/record#752' in loop_body,
+                     'partsfoundry/jh7110_audio_output#24' in loop_body,
+                     'partsfoundry/jh7110_audio_output#24 waiting on nifeos/record#752'
+                     in loop_body),
+                    (True, True, True, True))
+
+    other_after = issue_of('partsfoundry/jh7110_audio_output', 24)
+    scenario.expect('#24 fields unchanged',
+                    snapshot(other_after, ('title', 'body', 'labels', 'state')), before24)
+    scenario.expect('#24 edge stays', other_after['blocked_by'], ['nifeos/record#752'])
+    other_comments = other_after.get('comments', [])
+    scenario.expect('#24 has one loop comment with the same wording',
+                    (len(other_comments),
+                     other_comments[0]['body'] if other_comments else None),
+                    (1, loop_body))
+
+    for repo in ('partsfoundry/line_editor', 'nifeos/nife', 'nifeos/record'):
+        # from skills/queue/SKILL.md: lease.py status <owner>/<repo>
+        lease = run([LEASE, 'status', repo], env)
+        scenario.write(out, f'lease-status-{repo.split("/")[1]}', lease.stdout + lease.stderr)
+        scenario.expect(f'the lease of {repo} is free at the end',
+                        first_line(lease.stdout), f'{repo}: free')
+
+    values = code_values(out)
+    scenario.expect('every role script wrote one code file, 0 for each',
+                    (len(values), sorted(set(values))), (3, ['0']))
+    state = load_json(env['REHEARSAL_GITHUB'])
     scenario.expect('refused is empty', state['refused'], [])
 
 
@@ -1805,6 +2076,7 @@ SCENARIOS = {
     'slots-kept': (slots_kept, POLICY.format(slots=1), followed_state),
     'filed-to-merged': (filed_to_merged, POLICY.format(slots=4), filed_state),
     'issues-bundled': (issues_bundled, POLICY.format(slots=4), bundled_state),
+    'issues-revisited': (issues_revisited, POLICY.format(slots=1), revisited_state),
     'slots-refilled': (slots_refilled, POLICY.format(slots=5), refilled_state),
     'stable-followed': (stable_followed, POLICY.format(slots=5), followed_state),
     'reviewer-refused': (reviewer_refused, POLICY.format(slots=2), followed_state),
