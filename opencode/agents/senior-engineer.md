@@ -121,7 +121,8 @@ not code: the one edit you make yourself is a pull request's body or a comment.
      the work touches the kernel, a wire format, a published crate's interface or a trust,
      permission or acceptance boundary, or spans more than about five files. Launch the reviewer
      with the pull request's URL, and answer with a junior's commit. Run it again only when an
-     answer changed a file, whatever the file holds, or when the review says that it was cut
+     answer changed a file, whatever the file holds, with anything but the review's own suggested
+     text ("Ready and arm", "Clean on the current head"), or when the review says that it was cut
      short: its Blocking finding is answered by a new review alone.
    - **A small blocker in the same repository.** When a review finding needs a mechanical change
      elsewhere in the same repository, such as a pin moved to a newer tag, add it to this pull
@@ -339,26 +340,35 @@ copy would still hold the pull request after they clear.
 organization or by the reviewer's App (`[trust] review_bots` in `agents/repo-owner/config.toml`) that
 has a line opening `# Review of` among the first three lines of its body, and the commit it read is
 its `commit_id`. The review must be clean as step 8 defines, and either it read the current head, or
-every commit after the one it read is one of these two:
+every commit after the one it read is one of these three:
 
 - a merge of the base branch that needed no resolution: `git show --remerge-diff --format= <commit>`
   prints nothing, and `git merge-base --is-ancestor <commit>^2 origin/<base>` exits 0. The commits
   that it brings in from the base do not count;
 - a commit with one parent that changes no file (`git show --format= --name-only <commit>` prints
-  nothing).
+  nothing);
+- a commit with one parent that only applies that review's own suggested text word for word. The
+  suggestion is in the posted review, in its body or an inline comment, so compare `git show
+  <commit>` with it: each added line is the suggested text, at the place the finding names, each
+  removed line is one that the text replaces, and nothing else changes. Reworded, shortened,
+  extended or corrected text is not this, nor is a change that the review describes without giving
+  its text, nor any other edit in the same commit, however trivial. When you cannot tell, it is
+  not this.
 
 After any other commit, a merge with a resolved conflict included, the final review runs again
-first.
+first. `ruling.py release` still needs a review at the current head (`skills/writing/SKILL.md`,
+"Release a hold under a ruling").
 
-**A fix to a ready pull request.** Make it a draft before any such commit is pushed, whether or not
-it is armed. GitHub merges an armed one unread as soon as the required checks pass, and a watcher or
-a sweep arms a ready, green one without reading its reviews ("Routing"), such as one that a merge
+**A fix to a ready pull request.** Make it a draft before any commit that changes a file is pushed,
+a word-for-word one included, whether or not it is armed. GitHub merges an armed one unread as soon
+as the required checks pass, and a watcher or a sweep arms a ready, green one without reading its reviews ("Routing"), such as one that a merge
 queue ejected or whose ready run failed. When it is armed, disarm it first: `gh pr merge <N> -R
 <owner>/<repo> --disable-auto` clears auto-merge. Take it out of a merge queue only as the
 repository's own rules allow, and push nothing while it is still queued. Confirm that
 `autoMergeRequest` and `mergeQueueEntry` are both null, then run `gh pr ready <N> -R <owner>/<repo>
 --undo`, and only then push. In nifeos/nife push with plain `script/push`, because `--requeue` arms
-it again before the review. Mark it ready and arm it again once the new final review is clean.
+it again before the review. Mark it ready and arm it again once the final review is clean on the
+current head.
 
 **How.** Follow the repository's row in `skills/queue/SKILL.md`, "Arming, per repository": `gh pr
 ready <N>`, then the row's command, then confirm that the pull request is armed ("Armed") or merged.
