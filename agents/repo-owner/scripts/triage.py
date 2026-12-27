@@ -3194,6 +3194,21 @@ def selftest():
                                          + '\nPriority set to high: raised',
                                          login='github-actions', bot=True)]))[:4],
                 hand_refusal))
+            got = set_priority_run(
+                'medium', target(low_fields, 'high',
+                                 comments=[comment('Priority set to medium: first'),
+                                           comment('Priority set to high: second')]))
+            cases.append((
+                'set-priority: the last record counts',
+                (got[:4], issue_comments(got)),
+                (wrote('medium', 'high'), [record_call(word='medium')])))
+            cases.append((
+                'set-priority: an older record of the value does not count',
+                set_priority_run(
+                    'medium', target(low_fields, 'high',
+                                     comments=[comment('Priority set to high: first'),
+                                               comment('Priority set to medium: second')]))[:4],
+                hand_refusal))
 
             cases.append((
                 'set-priority: refuses below an escaped defect Severity',
