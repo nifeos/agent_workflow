@@ -7,8 +7,8 @@
 
 A change that completes a roadmap block, or leaves one owed, must say so. This tool reads a pull
 request's specification and the block it names, and refuses one that completes a block without
-naming the block edit or the pull request that will carry it, and one that says the block moves
-without naming a status change and a delivery citation.
+naming the block edit or the pull request that will carry it, and one whose diff moves the block
+without the specification naming a status change or a delivery citation.
 
 The specification is the `## Specification` section of the body, or the whole body when there is
 none. The block is each path under `design/roadmap/` the specification names, each one the diff
@@ -19,9 +19,19 @@ The tool tells a block that completes from one that advances as the issue that r
 block's status line at the pull request's base commit moves to `BUILT`, `DONE`, `COMPLETE` or
 `WITHDRAWN`, at the head or in the specification, or the specification declares one of those
 statuses; or the block's `## Finding status` list has one open item at the base, and the change
-moves the block or its specification declares a status. A specification that closes that item and
-does neither prints `advances`: the tool cannot see it, and the plan reviewer judges it. A block
-that is already terminal at the base is not completed again.
+moves the block, or its specification declares a status and names none of the blocks read. A
+specification that closes that item and does neither prints `advances`: the tool cannot see it,
+and the plan reviewer judges it. A block that is already terminal at the base is not completed
+again.
+
+A mention in a specification with no status and no delivery citation does not move a block. A
+block moves when the diff changes it, or when the specification names it and gives a status or a
+delivery citation. The tool does not tie a status or a delivery citation to one block: when the
+specification gives one, every block it names reads it, so a block it only mentions can print
+`edits`. A terminal status also completes a block that only `--block` names; any other status
+does not reach such a block when the specification names one of the blocks read. With no diff, as
+at plan review, the tool cannot tell a specification that moves a block and gives neither a status
+nor a delivery citation from one that only mentions it; the plan reviewer judges that.
 
 The block is read with `git show <ref>:<path>` from the repository under review when that
 repository holds the file, else from the checkout `--record` names (default `$NIFE_RECORD`, then
@@ -165,6 +175,7 @@ def judge(spec, body, changed, paths, base_blocks, head_blocks):
     declared = declared_status(spec)
     delivery = delivery_of(spec)
     carrier = carrier_of(spec, body)
+    named_any = any(names_edit(spec, path) for path in paths)
     found = []
     seen = []
     for path in paths:
@@ -175,8 +186,10 @@ def judge(spec, body, changed, paths, base_blocks, head_blocks):
         head_status = status_of(head_blocks.get(path, '')) or declared
         completes = (declared.upper() in TERMINAL
                      or (block_is_terminal(head_status) and not block_is_terminal(base_status)))
-        moves = names_edit(spec, path) or path in changed
-        if open_findings(base_blocks.get(path, '')) == 1 and (moves or declared):
+        named = names_edit(spec, path)
+        moves = path in changed or (named and bool(declared or delivery))
+        if (open_findings(base_blocks.get(path, '')) == 1
+                and (moves or (declared and not named_any))):
             completes = True
         if block_is_terminal(base_status):
             found.append(('complete', path, base_status))
@@ -378,8 +391,10 @@ def selftest():
           kinds(verdict(spec_completes_bare + '\nThe block at ' + block_path + ' is edited.\n')),
           [('edits', block_path)])
 
-    # Case 2, and its falsifier: a block that moves names its status and delivery.
-    moving = verdict(spec_moves_bare)
+    # Case 2, and its falsifier: a mention alone advances; a moving block names its status and delivery.
+    check('a specification that only mentions the block advances',
+          kinds(verdict(spec_moves_bare)), [('advances', block_path)])
+    moving = verdict(spec_moves_bare, changed=[block_path])
     check('falsifier: a block that moves with no status change and no delivery is refused',
           kinds(moving), [('refused', block_path)])
     check('the refusal names the status change and the delivery citation',
@@ -406,7 +421,7 @@ def selftest():
     body_later = ('## Specification\n\nThe block at ' + block_path + ' states what landed.\n\n'
                   '## What else the change carries\n\n`status: BUILT` and '
                   '`delivered_by: nifeos/nife#4850`.\n')
-    later = verdict(specification(body_later), body_later)
+    later = verdict(specification(body_later), body_later, changed=[block_path])
     check('falsifier: a status in a later section is not the specification section',
           kinds(later), [('refused', block_path)])
 
@@ -440,18 +455,45 @@ def selftest():
           kinds(verdict(spec_status, base=findings)), [('refused', block_path)])
     check('a block that only --block names advances with one open finding',
           kinds(verdict(spec_advances, base=findings)), [('advances', block_path)])
+    check('a mention of a block with one open finding advances',
+          kinds(verdict('## Specification\n\nBlock 1264 does not change.\n', base=findings)),
+          [('advances', block_path)])
     check('two open findings leave the change advancing',
           kinds(verdict(spec_advances, base=two_open)), [('advances', block_path)])
 
     # Case 10: a pull request with no specification section is read whole.
-    whole = 'Closes #647. The block at ' + block_path + ' sets BUILT.'
+    whole = 'Closes #647. ' + spec_moves_full.split('\n\n', 1)[1].strip()
     check('a body with no specification section is read whole',
-          kinds(verdict(specification(whole))), [('refused', block_path)])
+          kinds(verdict(specification(whole))), [('edits', block_path)])
 
     # Case 11: the delivery citation may be prose.
     check('a delivery citation in prose counts',
           kinds(verdict(spec_moves_bare + '\ndelivered by nifeos/nife#4850\n')),
           [('edits', block_path)])
+
+    # Case 12: a specification that says the block does not change advances it.
+    mention_only = '## Specification\n\nBlock 1264 does not change.\n'
+    check('a specification that says the block does not change advances it',
+          kinds(verdict(mention_only)), [('advances', block_path)])
+
+    # Case 13: a status for one block does not complete another untouched --block path.
+    other = block_path.replace('1264-', '1265-')
+    spec_a = ('## Specification\n\n' + block_path + ' takes `status: PARTIAL` and '
+              '`delivered_by: nifeos/nife#4850`.\n')
+    two = judge(spec_a, '', set(), [block_path, other],
+                {block_path: partial, other: findings},
+                {block_path: partial, other: findings})
+    check('a status for one block does not complete another untouched --block path',
+          kinds(two), [('edits', block_path), ('advances', other)])
+
+    # Case 14, the falsifier of case 13: a terminal status still reaches an unnamed --block path.
+    spec_done = ('## Specification\n\nThis completes the block. Block 1265 does not change.\n\n'
+                 'status: ' 'BUILT\n')
+    done = judge(spec_done, '', set(), [block_path, other],
+                 {block_path: findings, other: partial},
+                 {block_path: findings, other: partial})
+    check('falsifier: naming another block does not hide a completing status',
+          kinds(done), [('refused', block_path), ('edits', other)])
 
     bad = 0
     for label, got, want in checks:
