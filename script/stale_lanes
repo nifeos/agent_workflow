@@ -20,9 +20,11 @@ A pull request, draft or ready, is stalled when all five hold:
    `needs-bench`. A review is unread when it is newer than the body's last edit (`lastEditedAt`,
    else `createdAt`) and at least N minutes old. One with owner `none` and a comment that another
    account edited (below) is listed too, whatever its other labels are, unless it carries
-   `needs-architect`: a person has to look at the comment before anyone reads the lane again. Any
-   other pull request with owner `none` and any other waiting reason, an answered review wait, or
-   no waiting reason stays skipped;
+   `needs-architect`: a person has to look at the comment before anyone reads the lane again. A
+   pull request with owner `none` whose reason names itself (`names_itself`, below) is listed too,
+   whatever its other labels are, except `needs-architect`; `needs-bench` and `blocked` do not
+   leave it out. Any other pull request with owner `none` and any other waiting reason, an
+   answered review wait, or no waiting reason stays skipped;
 3. neither its head commit nor its body has changed for N minutes (default 20): the newer of the
    head commit's `committedDate` and the body's `lastEditedAt` (its `createdAt` when never edited)
    is at least N minutes old;
@@ -78,8 +80,8 @@ cut to 120 characters with `...` added when longer.
 A line whose reason makes the pull request wait for nothing that can happen (`names_itself`: the
 pull request alone, on itself or on the maintainer, or the maintainer on it) states the reason `a
 WAITING line waits on its own pull request` instead of its own text, with `answered` false. An
-owned lane is listed with that reason, and one whose owner is `none` is listed too and routes to
-the maintainer.
+owned lane is listed with that reason and keeps the route of its owner's state; one whose owner is
+`none` is listed too and routes to the maintainer.
 
 # THE ROUTES
 
@@ -116,9 +118,9 @@ Eight routes come before or between the numbered rules:
 - between rules 4 and 5, first, one with such an edited comment is `maintainer`, `a comment was
   edited by another account`, unless its owner is remote and not stale; it is never `arm`. A member
   deletes the comment, or edits it to vouch for its text;
-- then one whose reason is `a WAITING line waits on its own pull request` (`SELF_WAIT`, by
-  `names_itself`) is `maintainer`, `a WAITING line waits on its own pull request`, unless its owner
-  is remote;
+- then one whose owner is `none` and whose reason is `a WAITING line waits on its own pull request`
+  (`SELF_WAIT`, by `names_itself`) is `maintainer`, `a WAITING line waits on its own pull request`;
+  an owned lane keeps the route of its owner's state;
 - then `junior-start` (the next paragraph), and after it, one whose owner is
   remote and not stale is `leave`, `owner remote live`;
 - directly before rule 5, one whose owner is `none` and that waits for a Sonnet senior (item 2
@@ -605,7 +607,7 @@ def route(owner, owner_state, waited, running_minutes, reason=None, answered=Fal
                     f'waits on {name} running {wminutes}m, past {running_minutes}m')
     if reason == EDITED_COMMENT and not remote:
         return ('maintainer', EDITED_COMMENT)
-    if reason == SELF_WAIT and not remote:
+    if reason == SELF_WAIT and owner == 'none':
         return ('maintainer', SELF_WAIT)
     if hand_off is not None:
         return ('junior-start', f'hand-off {hand_off} waits')
@@ -721,9 +723,11 @@ def assess(node, now, minutes, local_host=None):
     is skipped when it has a merge-queue entry, when a check on that head is running, or when the
     newer of the head commit and the body is under `minutes` old. An owner of `none` is accepted
     only for an unanswered `plan-review ` or `final-review ` wait, for an answered one whose newest
-    review is unread (`review_unread`), and when it waits for a Sonnet senior (`waits_for_sonnet`),
-    where `sonnet` is true, the reason None and `answered` False; the last two not with the
-    `needs-bench` label, and with the `needs-architect` label it is skipped. When another account
+    review is unread (`review_unread`), when it waits for a Sonnet senior (`waits_for_sonnet`),
+    where `sonnet` is true, the reason None and `answered` False, and when its reason names itself
+    (`names_itself`), where the reason is `SELF_WAIT` and `answered` False; the answered review wait
+    and the Sonnet wait not with the `needs-bench` label, and with the `needs-architect` label it is
+    skipped, the self-wait included. When another account
     edited a comment (`edited_comment`), no event is read: the reason is `EDITED_COMMENT`, `arm` and
     `sonnet` are False, and an owner of `none` is accepted unless the pull request carries
     `needs-architect`. Otherwise the reason comes from the newest event by a trusted author that
@@ -1211,6 +1215,9 @@ def selftest():
     check(10, 'an owner none self wait routes to the maintainer',
           route('none', st('ended', 5), [], 180, reason=SELF_WAIT),
           ('maintainer', SELF_WAIT))
+    check(10, 'an owned self wait keeps its owner route',
+          route('claude-code@anvil/a1', st('ended', 5), [], 180, reason=SELF_WAIT),
+          ('new-lane', 'owner ended'))
     fixtures = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixtures', 'stale_lanes')
 
     def fixture_fetch(after):

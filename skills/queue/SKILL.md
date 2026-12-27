@@ -912,12 +912,13 @@ the watch run arms it ("The watch run"), and the `arm` route is the backstop.
 
 Two drafts that are nearly finished are left as they are. One whose `Code review:` line says `not
 required (<why>)` is reported to the maintainer as `finished, no code review`, since no reviewed head
-exists to compare; a draft whose line begins `Code review: not required (mechanical` and that meets
-every condition above, but for the `each finding answered` of its `Code review:` line and the clean
-final review, is not reported: the sweep's shepherd starts a fresh senior on its lane's arm, which reads the whole diff at the current head and
-arms it as "Ready and arm" says. One held only by an unresolved review thread, and by the BLOCKED state it causes
+exists to compare. One held only by an unresolved review thread, and by the BLOCKED state it causes
 where the branch rules require resolution, takes the threads-open row ("Routing"), and the next sweep
-reads it again. A shepherd resolves no thread.
+reads it again. A draft whose line begins `Code review: not required (mechanical` and that meets
+every condition above, but for the `each finding answered` of its `Code review:` line and the clean
+final review, is not reported: the sweep's shepherd starts a fresh senior on its lane's arm, which
+reads the whole diff at the current head and arms it as "Ready and arm" says. A shepherd resolves no
+thread.
 
 ## The hourly sweep
 

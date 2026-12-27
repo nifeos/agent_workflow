@@ -172,7 +172,9 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    `Code review: <the review's URL>; each finding answered.` A review that did not run says
    `not required (<why>)`. Mechanical work needs neither review and is never split, except at a
    trust, permission or acceptance boundary; its line reads `Code review: not required (mechanical:
-   <what changes>)`. A security lane is never mechanical.
+   <what changes>)`. A security lane is never mechanical, and neither is work that touches the
+   kernel, a wire format, a published crate's interface or a trust, permission or acceptance
+   boundary.
 6. **Hand off** to `junior-engineer`. By default the lane is bracketed: a junior under opencode on
    DeepSeek V4.1 Flash carries out the whole specification while no senior waits on it. From a
    checkout of nifeos/agent_workflow at current `main`, never from a lane's worktree of it, whose

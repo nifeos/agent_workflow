@@ -1560,7 +1560,10 @@ and exits 1 when it lists any. It also lists a pull request whose owner is on an
 shown no activity for two hours, and one that is ready, CLEAN, not held and not armed. It also lists
 a pull request with owner `none` that waits for its next senior: one whose review wait is answered
 by a review that nobody has taken up, and one that `STOP sonnet-fallback` hands to a Claude Sonnet
-senior. One with a comment or review of a trusted author that another account edited is listed for
+senior. It also lists a pull request with owner `none` whose `WAITING` reason makes it wait on
+itself (its own pull request, on itself or on the maintainer, or the maintainer on it), whatever
+its other labels are except `needs-architect`; `needs-bench` and `blocked` do not leave it out.
+One with a comment or review of a trusted author that another account edited is listed for
 the maintainer, unless it already waits for the architect. Only a pull request by a trusted author
 is listed, and only a trusted author's `WAITING` line counts. The shepherd's hourly sweep runs it
 (`skills/queue/SKILL.md`), and acts on each line's route (`agents/shepherd.md`, "Stalled lanes");
