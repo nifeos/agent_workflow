@@ -123,8 +123,9 @@ gh api --paginate repos/<owner>/<repo>/issues/<N>/comments --jq '.[] | "\(.id) \
    `inbox.py read <owner>/<repo>`, and one item in full with `inbox.py item <owner>/<repo>#<N>`.
    A triage-only run ("Triage") does not run `inbox.py read`. Every other owner
    run, whatever item its brief names, reads the inbox and runs the triage step ("Triage":
-   `triage.py missing <owner>/<repo>`, the fill, then `triage.py inbox <owner>/<repo>`) before or
-   after its item; a one-item brief cannot narrow the run past this step.
+   `triage.py missing <owner>/<repo>`, `triage.py claimed <owner>/<repo>`, the fill, then
+   `triage.py inbox <owner>/<repo>`) before or after its item; a one-item brief cannot narrow the
+   run past this step.
 5. If your repository is the `report_repository` that `script/app_installations.toml` names in
    nifeos/agent_workflow, run `script/app_installations report` there at most once a day (UTC);
    the ledger's Health records the day of the last run and its exit status, and a day already
@@ -233,7 +234,8 @@ The Work form is `.github/ISSUE_TEMPLATE/work.yml` and the escaped-defect form i
 read it from nifeos/agent_workflow's `.github/ISSUE_TEMPLATE/` and write its sections the same
 way.
 
-The lapsed-claim report is `triage.py claimed <owner>/<repo>`. It prints
+In the triage step, also run `triage.py claimed <owner>/<repo>` as the lapsed-claim report; a
+triage-only run runs it too, since it changes nothing and counts against no budget. It prints
 `#<number> <title> claim lapsed: <detail>` for an assigned issue whose lane pull request merged or
 closed, whose lane claim comment is 6 hours old with no pull request, whose person claim is 14 days
 old with no pull request, or which is assigned with no claim comment after 6 hours. A claim with an
@@ -392,9 +394,11 @@ owner: <field list>` for any fields it did fill. Name the held issue and its mis
 report. When a later run finds the fact, or someone adds the field, fill it, remove the hold with
 `triage.py release <owner>/<repo> <N> --label blocked`, and run `inbox`.
 
-An issue from a human or an outside author keeps waiting on its author. A human-filed issue carrying
-a trusted `Triage: missing` comment is not listed by `missing` and is skipped by `inbox`; an outside
-issue stays behind the trust gate.
+An issue from another member or an outside author keeps waiting on its author. A member-filed
+issue carrying a trusted `Triage: missing` comment is not listed by `missing` and is skipped by
+`inbox`; an outside issue stays behind the trust gate. A host-account issue waits only until its
+oldest trusted `Triage: missing` comment is `[triage] host_days` old, after which `missing` lists it
+and the owner fills it.
 
 An issue with every field the form requires gets the configured primary ready label
 (`labels.primary_ready`). An issue without them is named on the issue with `Triage: missing

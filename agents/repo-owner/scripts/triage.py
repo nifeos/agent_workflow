@@ -186,7 +186,9 @@ to an assignment with no claim comment; `CLAIM_PERSON_DAYS` is 14 and applies to
 with no lane and no pull request. Before printing any detail `claim_lapsed` knows no open pull
 request holds the issue: `OPEN` among `issue['closed_by']` returns no detail, and
 `deps.read_refusals` (imported inside `claim_lapsed`) returns no detail when any line has `OPEN` as
-its second word. A pull read that raises `Failure` prints
+its second word. `CLAIM_QUIET_HOURS` also applies to the `mergedAt` of any merged lane part that
+`deps.read_refusals` returns: a lane with a part merged within the window returns no detail. A pull
+read that raises `Failure` prints
 `triage: #<number>: claim pull not read` on standard error, prints no line for that issue, and keeps
 the exit code 0.
 
@@ -900,9 +902,13 @@ def claim_lapsed(repo, issue, trusted, current):
         detail = f"assigned to {holders}, no claim comment"
     import deps  # here, since deps imports this module
     found = deps.read_refusals(repo, issue['number'], run=gh)
-    for line, _merged_at in found:
+    for line, merged_at in found:
         words = line.split()
         if len(words) >= 2 and words[1] == 'OPEN':
+            return None
+        merged = comment_time(merged_at)
+        if merged is not None and current - merged < datetime.timedelta(
+                hours=CLAIM_QUIET_HOURS):
             return None
     return detail
 
@@ -2576,6 +2582,32 @@ def selftest():
                     (rc, out.splitlines(), err),
                     (0, ['#16 issue 16 claim lapsed: assigned to @calef, no claim comment'],
                      '')))
+                rc, out, err = claimed_run(
+                    [issue(18, '2026-12-01T00:00:00Z', '', assignees=('calef',),
+                           comments=[comment(claim_pull_a, login='calef')])],
+                    {'o/r#24': ('MERGED', '2026-12-01T00:00:00Z')},
+                    refusals={18: {'timelineItems': {'nodes': [{
+                        'source': {
+                            'number': 25, 'state': 'MERGED',
+                            'headRefName': 'lane/18-x',
+                            'body': '**Lane:** `lane/18-x`\n\nPart of o/r#18',
+                            'mergedAt': '2026-12-19T23:00:00Z',
+                            'repository': {'nameWithOwner': 'o/r'}}}]}}})
+                cases.append((
+                    'claimed omits a lane with a later part merged an hour ago',
+                    (rc, out.splitlines(), err), (0, [], '')))
+                rc, out, err = claimed_run(
+                    [issue(19, '2026-12-01T00:00:00Z', '', assignees=('calef',))], {},
+                    refusals={19: {'timelineItems': {'nodes': [{
+                        'source': {
+                            'number': 26, 'state': 'MERGED',
+                            'headRefName': 'lane/19-x',
+                            'body': '**Lane:** `lane/19-x`\n\nPart of o/r#19',
+                            'mergedAt': '2026-12-19T23:00:00Z',
+                            'repository': {'nameWithOwner': 'o/r'}}}]}}})
+                cases.append((
+                    'claimed omits an assignment whose later part merged an hour ago',
+                    (rc, out.splitlines(), err), (0, [], '')))
             finally:
                 globals()['now'] = claim_saved_now
 
