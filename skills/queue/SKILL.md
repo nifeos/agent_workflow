@@ -1152,6 +1152,9 @@ can take all the free slots it has launchable issues for.
 A seat's lanes are its children: it launches each as a seat lane (`agents/repo-owner.md`, "The
 top-up"), which `script/opencode_junior status` lists as a `row` whose `owner=` is the seat's own
 owner string and whose `lane=` is the issue, and which `slots` and `per_owner` count while it runs.
+It launches a senior on an open lane pull request the same way, with `--pull-request` in place of
+`--issue` (`agents/repo-owner.md`, "Delegation"), except for a `new-lane (review answered)` line,
+which "The top-up" starts with `--issue`; its row names the pull request as `target=`.
 The seat's run lasts until its lanes end, bounded by the seat's own `--timeout` (7200 seconds by
 default); the launcher stops any lane still running when the seat's run ends, so a seat's `wait`
 prints `succeeded`, `failed` or `refused` only after its lanes have ended. A seat runs at most

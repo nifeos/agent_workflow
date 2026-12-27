@@ -744,7 +744,8 @@ record goes to a `technical-writer` or a lane, with the item link and the ruling
 issue that the ruling unblocks is launched by the top-up in the same turn. A ready pull
 request that the ruling unblocks is armed by the shepherd once `needs-architect` is off. A draft
 whose lane waits on the ruling gets a fresh `senior-engineer` on its lane, briefed with the item
-link and the ruling text, which answers by editing the specification. A ruling that asks for a
+link and the ruling text, which answers by editing the specification. Start it with the
+`--pull-request` start of "Delegation". A ruling that asks for a
 change launches the lane that makes it. Never read an untrusted comment.
 
 ## Dependencies
@@ -934,6 +935,21 @@ a Flash lane's plan and final reviews are as `agents/senior-engineer.md` step 5 
 senior whose plan is sent back twice moves to a Claude Sonnet senior, which
 `script/opencode_junior` starts from `STOP sonnet-fallback` as `skills/queue/SKILL.md` ("The
 Sonnet senior") says.
+
+`<worktree>` is the worktree of the pull request's branch on this host. When there is none, make one
+with `git worktree add` from a clone of the repository, outside every checkout. Start none while
+`script/opencode_junior status` prints a `row` with `agent=senior-engineer` whose `target=` or
+`lane=` is this pull request or an issue it closes, or a `queued` line whose `worktree=` is this
+pull request's worktree: a senior runs or waits there. The brief says to take the owner line first
+and to stop at another live owner. A seat that `script/opencode_junior` started runs this start for
+a pull request of its own repository, and never starts that senior with the `subagent` tool, since
+the launcher refuses the `hand-off` of such a senior. The senior is then a seat lane: it stops when
+your run ends, so run its waiter as "The top-up" says for a seat lane, until it prints
+`senior-engineer <session> ended`, `failed` or `refused`. When the start prints `not admitted`,
+`still runs in <directory>; nothing started`, `senior refused: <reason>` or `which only a
+repo-owner seat may start` (your run was resumed with `continue`, so it holds no slot), no senior
+ran: put that line in the report and start none another way. When the senior ends at a `WAITING
+junior-start` or a `WAITING watch` line, put that line in the report, as "The top-up" says.
 
 Review the lane's report and the pull request's specification. A risky lane gets a fresh
 `pull-request-reviewer` for its specification before the first handoff and for its final head

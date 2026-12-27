@@ -1286,9 +1286,10 @@ than 30 minutes. That line does not say that the checkout is behind main. When t
 A pass that leaves work waiting with no slot free keeps the slots that this work needs: for 10
 minutes the launcher refuses new work those slots, so that a new lane does not take one before the
 next pass. Kept slots are for the plan and final reviews that wait, the junior hand-offs that could
-start, the queued starts and the seniors for ended juniors; a reviewer and a handed-off junior may
-still take one, and every other start is new work, which is queued as for full slots, or, for a
-seat lane, refused. The line of the pass has `kept <n>` then. With passes every 5 minutes the slots
+start, the queued starts and the seniors for ended juniors; a reviewer, a handed-off junior and a
+seat's senior on an open pull request may still take one, and every other start is new work, which
+is queued as for full slots, or, for a seat lane on an issue, refused. The line of the pass has
+`kept <n>` then. With passes every 5 minutes the slots
 stay kept while the work waits, and where no pass runs they are free again after 10 minutes
 (`script/orchestrator_pass.py`, "THE KEPT SLOTS").
 
