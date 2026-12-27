@@ -240,8 +240,9 @@ ask existed does not count. A fresh `pull-request-reviewer` reviews an ask the o
 
 A crate's review package has its own test, [clearing a
 package](https://github.com/nifeos/record/blob/main/notes/crate-reviews.md#clearing-a-package). A
-package it clears, and the repository for a move already ruled, are not asked again, although
-creating a repository is an outward step.
+package it clears is not asked again. Creating a repository is an outward step, so the repository
+for a move already ruled is still confirmed
+([ruled on #758](https://github.com/nifeos/agent_workflow/pull/758#issuecomment-8114821987)).
 
 The ask comment stands alone on the item in one of two fixed forms and opens with `Ask:`:
 
@@ -283,9 +284,21 @@ An option that a standing rule forbids is not an option. Leave it out, or name i
 `Background`, and apply the two-way test to the options that are left, also when only one is left.
 
 Write no ask when a ruling of the architect names the exact change
-([ruled on #555](https://github.com/nifeos/agent_workflow/issues/555#issuecomment-8073528188)). An
-edit to a decision of the record is such a change when it only brings the text level with what he
-has ruled, or with what has landed under his ruling, and decides nothing new
+([ruled on #555](https://github.com/nifeos/agent_workflow/issues/555#issuecomment-8073528188)). A
+ruling names the change also where the same item is re-exported with `pub use`, and where a consumer
+follows the rename by moving its pin; it names that item only, and every other break that the pin
+move brings needs its own ruling. A ruling with a condition decides the question once the condition
+holds: check that the work has landed, since a closed issue is not proof. That releases no outward
+step by itself: confirm every outward step first, creating a repository included, also when a ruling
+already sent the work there. Do each other step that an agent can do. What is left for the architect
+is a step, not a second question: post the confirmation form below with those steps in order in its
+`Ask:` line, so that it reaches his queue. The `Fails the two-way test:` line of a confirmation
+about a step names that step's category, `outward step` or `security and trust`, in place of
+`one-way door`. Neither that confirmation nor one for an outward step is withdrawn for naming the
+change while its step is neither ruled nor done (`agents/repo-owner.md`, "Rulings that name the
+change", has the worked examples). An edit to a decision of the record also needs no ask when it
+only brings the text level with what he has ruled, or with what has landed under his ruling, and
+decides nothing new
 ([ruled on nifeos/record#898](https://github.com/nifeos/record/issues/898#issuecomment-8074013311)).
 An edit that changes what was decided, drops a condition or has no ruling to link is not one. The
 pull request links the ruling in its body, and its final review confirms that the ruling names the
@@ -296,6 +309,7 @@ is for these, and it stands alone in the form below, with no background and no o
 
 - a change that a general rule only implies, and a part of a change that the ruling does not name;
 - an outward step;
+- a step that only the architect can do, left after a ruling's condition holds;
 - a hold that `ruling.py release` does not take: a `needs-architect` that a person's login put on,
   and the hold on a new correction of error in nifeos/record, about which the ask is the full one
   unless a ruling decides it.

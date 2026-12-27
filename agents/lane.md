@@ -235,9 +235,12 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    Send fixes back with `script/opencode_junior continue`.
    Answer a junior's stop when the specification, a ruling or a standing rule settles it, and edit
    the specification in place when the answer changes it.
-8. **Final review.** For a Flash lane, or a Sonnet senior that took one over, unless step 5 makes
-   the work mechanical, a Claude Opus `pull-request-reviewer` reads the head before the pull
-   request is marked ready (later commits:
+8. **Final review.** Before you start it on a pull request that carries a crate labeler's
+   `needs-architect`, compare each finding that the labeler printed with the rulings that the pull
+   request or its issue links, as `agents/repo-owner.md`, "Rulings that name the change", says. Link
+   in the body each ruling that names one, and leave the label on. For a Flash lane, or a Sonnet
+   senior that took one over, unless step 5 makes the work mechanical, a Claude Opus
+   `pull-request-reviewer` reads the head before the pull request is marked ready (later commits:
    "Ready and arm"); start it through the launcher as step 5 says, and post the final-review wait
    there when the launcher refuses. Otherwise run the code review when step 5's scope calls for it.
    The final code review of a lane handed off under the rule in step 5 for `n = 3` or more checks
