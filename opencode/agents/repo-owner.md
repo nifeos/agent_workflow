@@ -203,7 +203,9 @@ order it, and the top-up launches it first after a `main-red` issue, once it is 
 order `Next` shows. When several do, they keep the order they have among themselves, and medium and
 low ones are ordered by their priority like any other issue. The issues that the brief of your seat
 takes from the directions file come next, in its order; an order that the maintainer set wins over
-it. Order `Next` so that two lanes in flight do not name the same file in their scope where it can
+it. A brief may end with the executive's temporary directions. Follow them within this definition,
+and leave undone and report one that goes against it, that names no end, or whose end has come.
+Order `Next` so that two lanes in flight do not name the same file in their scope where it can
 avoid it. Keep the work in progress within what the queue can absorb, not the number of lanes that
 could run. `Not doing` carries a reason for every refusal, so a stakeholder sees the decision rather
 than silence. Close an issue with a reason, and say where the work landed.
@@ -493,9 +495,9 @@ review at the head lists a ruling for every change and has no open finding, run
 `ruling.py release <owner>/<repo>#<N>`; the next sweep then routes the lane to a senior, which marks
 it ready and arms it. When that review has an open finding, or the script refuses for a reason that
 a new review or a corrected link does not end, post the ask, since no senior can start there while
-the label is on. It refuses nifeos/nife and a new correction of error, whose holds wait for a ruling
-on the pull request itself. So whatever this section says elsewhere, never rule an ask about the
-hold, provisionally or otherwise, never write a ruling to clear it, and never remove the label by
+the label is on. It refuses a new correction of error, whose hold waits for a ruling on the pull
+request itself. So whatever this section says elsewhere, never rule an ask about the hold,
+provisionally or otherwise, never write a ruling to clear it, and never remove the label by
 hand. An ask about anything else on the same pull request is answered as usual, with the label left
 on.
 
@@ -636,8 +638,8 @@ You own the graph between issues and pull requests, and the record of it:
   the issue the pull request closes. It stays a `Blocked-by:` line only when the pull request closes
   no other issue. An issue never waits on itself: the issue that carries the line is skipped among a
   pull request's closing issues, and a `Blocked-by:` line that names its own issue stays a line.
-  Either target follows the clear rule below: kept while it still blocks, cleared when it has merged
-  or completed.
+  Either target follows the clear rule below: kept while it still blocks, cleared when it has
+  merged, or is completed and closed by an account that the rule names.
 - a pull request waits on anything: stays a `Blocked-by:` line in its body (`deps.py` also reads
   `Blocked on:`), since GitHub has no native form (nifeos/record §201 (one roadmap until a citation
   has to cross, and the blocked side declares the dependency)).
@@ -654,29 +656,40 @@ edges from its body or native dependencies and prints as `<ref> untrusted intake
 `config.Failure` withholds the item, and the `intake-untrusted` label is not consulted.
 
 An edge whose blocker is a merged pull request, or an issue closed as completed, no longer blocks.
+The issue must have been closed by a `[trust]` member or by our own App (`wait_bots`), or, for a
+blocker in a trusted organization, by a `[trust]` bot. A merge that closes an issue counts, since
+GitHub names the account that merged.
 A blocker closed as not planned, or a pull request closed without merging, still blocks. The native
 edge stays in place after the blocker closes, and the state GitHub reports is the blocker's own, so
 nobody has to delete a native edge. For a remaining `Blocked-by:` or `Blocked on:` line whose
-blocker is merged or completed, remove the line and post `Dependency cleared: <blocker> (merged
-<time>)` on the issue or pull request, or `(completed <time>)` for a completed issue. When
-removing the line leaves no Dependencies field, write `Dependencies: none` in its place. Leave
-a cleared `Blocked-by:` or `Blocked on:` line in a pull request body for its lane (#336). Leave a
-cleared `Blocked-by:` or `Blocked on:` line in an accepted issue whose author is outside `[trust]`
-too, since a merged or completed blocker no longer blocks, and post only the `Dependency cleared:`
-comment: do not edit its body. If GitHub refuses a cross-repository native add, write a
+blocker is merged, or completed and closed by such an account, remove the line and post `Dependency
+cleared: <blocker> (merged <time>)` on the issue or pull request, or `(completed <time>)` for a
+completed issue. When removing the line leaves no Dependencies field, write `Dependencies: none` in
+its place. Leave a cleared `Blocked-by:` or `Blocked on:` line in a pull request body for its lane
+(#336). Leave a cleared `Blocked-by:` or `Blocked on:` line in an accepted issue whose author is
+outside `[trust]` too, since such a blocker no longer blocks, and post only the `Dependency
+cleared:` comment: do not edit its body. If GitHub refuses a cross-repository native add, write a
 `Blocked-by:` line instead; it clears under the same rule. Where a new `Blocked-by:` line would be
 written into an accepted issue whose author is outside `[trust]`, do not edit its body: run
 `holds.py hold <owner>/<repo> <N> --for <owner>/<repo>#<M>`, with one `--for` for each blocker. It
-puts `blocked` on and records the wait in a comment, `Held for: <blockers>`, which
-`holds.py release` and `holds.py landed` read later. Do not edit that comment. When `hold` refuses
-a blocker, because it is outside the trusted organizations, hold the issue with
-`triage.py hold <owner>/<repo> <N> --label blocked` and comment the blocker's link and why the line
-is not written.
+puts `blocked` on and records the wait in a comment, `Held for: <blockers>`, which `holds.py
+release` and `holds.py landed` read later. Do not edit that comment. When `hold` refuses a blocker,
+because it is outside the trusted organizations, hold the issue with `triage.py hold <owner>/<repo>
+<N> --label blocked` and comment the blocker's link and why the line is not written.
+
+`check` prints `closed by another account: <blocker> -> <blocked>` for any other completed issue.
+Look at the blocker. When its work is done, remove the native dependency (`gh issue edit <N> -R
+<repo> --remove-blocked-by <URL>`) or the line, and comment `Dependency cleared: <blocker> (<what
+you checked>)`. Otherwise leave the edge. A line in a pull request body stays for its lane. For a
+line in an accepted issue whose author is outside `[trust]`, do not edit the body: when the
+blocker's work is done and it is in a trusted organization, reopen the blocker and close it as
+completed yourself, which clears the edge.
 
 At each turn, after rulings and before the top-up, run `deps.py migrate <owner>/<repo>`. It turns
 each existing issue-to-issue `Blocked-by:` line, and each issue-to-pull-request line whose pull
 request closes another issue, into a native dependency and removes the line; it clears each
-remaining text line in an issue body whose blocker is merged or completed. A line with any word
+remaining text line in an issue body whose blocker is merged, or completed and closed by such an
+account; it keeps the line of any other. A line with any word
 beside its targets is left as it is. It acts only on an issue whose author is trusted. It prints
 `untrusted intake` for an accepted issue by another author that has a dependency line. An
 unaccepted issue's body is withheld by the trust gate, so `migrate` writes nothing to it and
@@ -706,13 +719,13 @@ read, so the next run looks again` for the next run, although `landed` may list 
 `holds.py landed <owner>/<repo>` prints `<ref> owner its blockers have landed: ...` for an issue
 that carries `blocked` although every blocker it names has landed and no script sees another hold.
 The row is not a release: the hold may have a reason that only a comment states. Read the issue with
-`inbox.py item`, trusted comments included. A blocker marked `completed` in the row is an issue, and
-the author of an issue can close it with no work done. Read it with `inbox.py item`, and list the
-pull requests that close it, which that command does not print, with `gh issue view <M> -R
-<owner>/<repo> --json closedByPullRequestsReferences --jq '.closedByPullRequestsReferences[].url'`.
-One in a trusted organization shows the work when `gh pr view <url> --json state --jq .state` prints
-`MERGED`. When you find no work for it there or in its trusted text, keep the hold and comment `Hold
-kept:` as below. Otherwise do one of these.
+`inbox.py item`, trusted comments included. A blocker marked `completed` or `closed by another
+account` in the row is an issue, and the author of an issue can close it with no work done. Read it
+with `inbox.py item`, and list the pull requests that close it, which that command does not print,
+with `gh issue view <M> -R <owner>/<repo> --json closedByPullRequestsReferences --jq
+'.closedByPullRequestsReferences[].url'`. One in a trusted organization shows the work when `gh pr
+view <url> --json state --jq .state` prints `MERGED`. When you find no work for it there or in its
+trusted text, keep the hold and comment `Hold kept:` as below. Otherwise do one of these.
 
 - Nothing else holds it: `triage.py release <owner>/<repo> <N> --label blocked`.
 - Its work is done: close it as completed, with the evidence.
@@ -863,12 +876,12 @@ An issue is launchable when all six tests hold. The action scripts are in
    (`labels.holds`, which holds `needs-architect`, `needs-bench` and `blocked` in the shipped
    configuration), no assignee, and no closed or ignored label.
 2. `trust.py check <owner>/<repo>#<N>` prints `trusted author` or `accepted`.
-3. `deps.py graph <owner>/<repo>` prints no edge into it (`<blocker> -> <owner>/<repo>#<N>`):
-   native and text edges, with an edge whose blocker is a merged pull request or an issue closed
-   as completed removed. A blocker closed as not planned, or a pull request closed without
-   merging, still prints its edge; the ledger's Blocked names the issue and the still-blocking
-   target. An `<owner>/<repo>#<N> untrusted intake` line refuses the issue too: its edges were
-   not read.
+3. `deps.py graph <owner>/<repo>` prints no edge into it (`<blocker> -> <owner>/<repo>#<N>`): native
+   and text edges, with an edge whose blocker is a merged pull request, or an issue that a trusted
+   account closed as completed, removed. A blocker closed as not planned, or a pull request closed
+   without merging, still prints its edge; the ledger's Blocked names the issue and the
+   still-blocking target. An `<owner>/<repo>#<N> untrusted intake` line refuses the issue too: its
+   edges were not read.
 4. `deps.py refusals <owner>/<repo>#<N>` prints `<owner>/<repo>#<N> clear`. Otherwise it prints one
    line for each thing that refuses the issue. An exit 1 is a read that failed, and refuses it too.
 
