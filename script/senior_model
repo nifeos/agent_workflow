@@ -8,7 +8,7 @@
 Flash 1214 under opencode, the default for every senior lane that is not security work, whatever
 its kind (kernel, crates or tooling), including wire formats, on-disk layouts, upstream
 submissions, publish preparation and `needs-architect`. `security` prints `opus` and a newline,
-exit 0: Claude Opus under Claude Code, started by the maintainer, or by the launcher on a host
+exit 0: Claude Opus under Claude Code, started by the principal, or by the launcher on a host
 whose policy allows it (`script/security_senior.py`); the launcher starts a Claude Sonnet senior
 from a `STOP sonnet-fallback` line (`script/opencode_junior`).
 

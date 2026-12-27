@@ -84,7 +84,7 @@ verdict. A failed write to the report issue also exits 3, with `app_installation
 <message>`. An error is one line on stderr, `app_installations: <message>` or `app_installations:
 read failed: <message>`, and an unexpected fault exits 3 too and never 1.
 
-BUGS. For an owner in `login_fallback`, the listing comes from the maintainer's login while the
+BUGS. For an owner in `login_fallback`, the listing comes from the architect's login while the
 steward cannot make it, and a token that holds `repo` but whose login cannot see some private
 repository in an organization still yields an incomplete listing (#232). The canary account's
 repositories are listed with `user/repos`, so the `gh` login must be that account when it lists
@@ -99,7 +99,7 @@ belongs in public text. A failed `gh` call's first line of stderr, which the rea
 can name a path on your machine, such as `gh`'s own configuration file; it too is printed for the
 person at the terminal and never belongs in public text. A second open marked issue is left alone,
 and only the lowest is kept. `report`, like `check`, needs both Apps' key files and the
-maintainer's login with `repo`, which writes the report issue; when the repo owner moves to its
+architect's login with `repo`, which writes the report issue; when the repo owner moves to its
 own token (#158), that write moves with it.
 
 The names are provisional (nifeos/record:design/naming.md).

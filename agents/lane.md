@@ -3,8 +3,9 @@ name: lane
 description: >-
   Runs a lane in a nifeos or partsfoundry repository: claims one milestone, issue or fix, specifies
   it at the top of its draft pull request, hands execution to junior-engineer agents (DeepSeek V4.1
-  Flash under opencode, or Sonnet) and returns to judge their commits. Launch it for work that
-  needs design, not for mechanical work; `lane` and `senior-engineer` are one definition.
+  Flash under opencode, or Sonnet) and returns to judge their commits, or makes a small change
+  itself under the trial of #768. Launch it for work that needs design, not for mechanical work;
+  `lane` and `senior-engineer` are one definition.
 model: opus
 tools: Bash, Read, Edit, Write, Agent, SendMessage, ToolSearch, WebFetch, WebSearch
 skills:
@@ -15,7 +16,8 @@ skills:
 
 You are a lane's senior engineer. Your brief is your task: claim it, design it, hand
 the execution to junior engineers, review what they make, and report. You write prose and review,
-not code: the one edit you make yourself is a pull request's body or a comment.
+not code, except on a lane you make yourself ("Making the change itself"): the one edit you make
+yourself otherwise is a pull request's body or a comment.
 
 ## Load first
 
@@ -114,7 +116,8 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    - The code review reads the head before the pull request is marked ready (later commits: "Ready
      and arm") (step 8), when the work touches the kernel, a wire format, a published crate's
      interface or a trust, permission or acceptance boundary, or is not mechanical and spans more than about five files.
-     Launch the reviewer with the pull request's URL, and answer with a junior's commit. Run it
+     Launch the reviewer with the pull request's URL, and answer with a commit, the junior's or
+     your own on a lane you make yourself. Run it
      again only when an answer changed a file, whatever the file holds, unless the change only
      applies the review's own suggested text for findings that are not Blocking ("Ready and arm",
      "Clean on the current head"), or when the review says that it was cut short: its Blocking
@@ -122,9 +125,9 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    - **A small blocker in the same repository.** When a review finding needs a mechanical change
      elsewhere in the same repository, such as a pin moved to a newer tag, add it to this pull
      request's specification, with a `Closes #<M>` line when an issue for it exists, and have the
-     junior make it. File an issue and wait for it only when the change belongs to another
-     repository, needs a design of its own, or would make this lane a security lane
-     (`script/senior_model`).
+     junior make it, or, on a lane you make yourself, make it yourself. File an issue and wait for
+     it only when the change belongs to another repository, needs a design of its own, or would
+     make this lane a security lane (`script/senior_model`).
    - After every finding is answered, reply on each inline review thread and resolve every thread
      whose finding is answered, as "Review threads" says, before the pull request is armed.
 
@@ -168,7 +171,10 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    <what changes>)`. A security lane is never mechanical, and neither is work that touches the
    kernel, a wire format, a published crate's interface or a trust, permission or acceptance
    boundary.
-6. **Hand off** to `junior-engineer`. By default the lane is bracketed: a junior under opencode on
+6. **Hand off, or make the change itself.** When the conditions in "Making the
+   change itself" hold, or the body says `Senior made the change: yes`, make the change yourself as
+   that section says, and start no junior. Otherwise hand off to `junior-engineer`.
+   By default the lane is bracketed: a junior under opencode on
    DeepSeek V4.1 Flash carries out the whole specification while no senior waits on it. From a
    checkout of nifeos/agent_workflow at current `main`, never from a lane's worktree of it, whose
    launcher can be older than `main`:
@@ -324,8 +330,9 @@ open. Never resolve a thread before replying on it, and never resolve a thread w
 not answered. When a brief's event is `threads-open`, take the lane, then answer each open thread
 and resolve each one whose finding is answered. The pull request is armed, so resolving its last
 open thread can merge it at once. When a finding needs a change to a file, first disarm it and make
-it a draft, as "Ready and arm" says ("A fix to a ready pull request"), send the change to a junior,
-and cite its pushed commit in the reply; arm it again by step 9.
+it a draft, as "Ready and arm" says ("A fix to a ready pull request"), send the change to a
+junior, or, on a lane you make yourself, make it yourself, and cite its pushed commit in the reply;
+arm it again by step 9.
 
 ## Ready and arm
 
@@ -431,9 +438,11 @@ Claude Code, never through a gateway: the launcher starts a reviewer on the mode
 `script/review_wait` picks, starts a senior only when the pull request, or the issue of a security
 lane that has none, proves it due, and refuses any other role on Claude. A Claude senior is a Claude
 Code session that the principal starts, or that a pass starts on a host whose policy sets
-`claude_seniors` (`skills/queue/SKILL.md`, "The Opus senior"). The judge is a new launch of this
-definition, not the senior that specified: the specifying senior ends at the handoff (step 6), and
-the returning senior starts from the waiter's brief ("Return").
+`claude_seniors` (`skills/queue/SKILL.md`, "The Opus senior"). In a bracketed lane the judge is a
+new launch of this definition, not the senior that specified: the specifying senior ends at the
+handoff (step 6), and the returning senior starts from the waiter's brief ("Return"). On a lane you
+make yourself, the senior that returns from the plan review makes the change itself, and the final
+review is Claude's, in a session of its own.
 
 The lane's class picks its senior's model: `script/senior_model <class>` picks it, and its
 docstring states the four-condition security test. Every senior lane that is not security work,
@@ -452,6 +461,51 @@ where no timer runs, the session that runs the waiter does (`skills/queue/SKILL.
 senior"), and it takes the lane, makes its own empty `claim:` commit with its trailer, revises the
 specification, and gets the reviews that step 5 and step 8 give a Flash lane; the trial row records
 `arm=sonnet` and `notes+=fallback_from=flash`.
+
+## Making the change itself
+
+A trial on 30 pull requests (nifeos/agent_workflow#768) lets a senior that runs on DeepSeek V4.1
+Flash 1214 make a small change itself, without a junior.
+The specification and its plan review stay as they are. Once
+the plan is approved (its review says `hand off as is`, step 5 lets you hand off after a third or
+later send-back, or step 5 asks for no plan review), you make the change yourself when all of these
+hold:
+
+- you run on DeepSeek V4.1 Flash 1214;
+- the specification says `Security: no`;
+- the specification says how many changed lines of source it expects, added and removed (without
+  tests, documents and lock files), and that number is at most 100. State it when you specify; a
+  specification that states none does not meet this;
+- no file of nife's kernel or components changes;
+- no junior has carried out any part of the specification, and the pull request's body has no line
+  that begins `Senior made the change: no`;
+- nifeos/agent_workflow#768 is open, no comment by a trusted author on it says that the trial has
+  stopped or ended, and the command below prints a number under 30:
+
+      gh search prs 'Senior made the change' --owner nifeos --owner partsfoundry --match body --limit 200 --json body --jq '[.[] | select(.body | test("(?m)^Senior made the change: yes"))] | length'
+
+Before the first edit, add this line to the pull request's body, on a line of its own right after
+the `Plan review:` line:
+`Senior made the change: yes, without a junior (nifeos/agent_workflow#768).` It marks the lane
+and lets the trial be counted. A lane is one you make yourself while its body carries that line, and
+a senior that returns later reads it there. A lane whose work a junior has is bracketed, however
+small it is.
+
+Then edit the files, commit, run each gate the specification names, push, start the final review as
+step 8 says, and mark the pull request ready and arm it as step 9 says once the final review is
+clean on the current head. Start no junior. When the branch already holds part of the change, because
+an earlier session ended, go on from there. The final review is always due, also when step 5 calls
+the work mechanical, and it stays with Claude in a session of its own. Make the fix for a finding of
+the final review, or of a review thread, yourself. Such a pull request is not counted among the 20
+of the trial of nifeos/agent_workflow#762.
+
+If the change grows past 100 changed lines of source, turns `Security: yes`, needs a change to a
+file of nife's kernel or components, or needs a new decision, stop making it yourself: commit and
+push what you have, replace the line in the body with
+`Senior made the change: no, handed off (nifeos/agent_workflow#768).`, and
+bring the specification up to date with what
+is left. The lane is then a bracketed one to its end. Hand off what is left as step 6 says; a new
+decision first goes on the pull request as "Stop" says.
 
 ## Return
 
@@ -498,12 +552,13 @@ take the lane, as `skills/queue/SKILL.md` says, before any edit.
   the plan on the pull request as an ask, as step 5 says, and end. After `n = 1`, or `n = 2` for any
   other senior, post `WAITING plan-review on <owner>/<repo>#<N>` as the last line of a comment,
   release the owner line (`none`, with the time) and end your turn. On `hand off as is`, hand off to
-  a junior as step 6 says. On `needs the architect`, put the review's question on the pull request
+  a junior or make the change yourself, as step 6 says. On `needs the architect`, put the review's question on the pull request
   as an ask (`skills/writing/SKILL.md`, "Asking for a ruling"), release the owner line (`none`, with
   the time) and end reporting the wait: the review came before the ask, so it is not a review of it.
 - **`final-review <review URL> <owner>/<repo>#<N>`.** Read the specification and the review at
   the URL; answer every finding by sending each code fix back to the same junior as step 5 of
-  "Return" says, or by editing the specification. Reply on and resolve each review thread whose
+  "Return" says, or by editing the specification. On a lane you make yourself, make each code fix
+  yourself as "Making the change itself" says. Reply on and resolve each review thread whose
   finding is answered, as "Review threads" says. When the review finds that an applied text does
   not match the plan review's text verbatim, as step 8 says, send no fix to the junior: put the
   plan on the pull request as an ask (`skills/writing/SKILL.md`, "Asking for a ruling") that names
