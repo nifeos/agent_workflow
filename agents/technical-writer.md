@@ -43,7 +43,9 @@ in force, once, plainly, and pass every prose gate.
   nifeos/agent_workflow, run `script/opencode_junior start <worktree> <brief-file> --parent <your
   uuid> --agent research-gatherer`, with a brief that names the question, the sources to read and
   the shape of the report. It runs on Flash and is read-only: it takes no lane, writes no file,
-  commits nothing, and reports each finding with a citation.
+  commits nothing, and reports each finding with a citation. A writer that the launcher started
+  cannot start one, since the launcher refuses a `start` inside a session of its own: it reads the
+  sources itself.
 - Upstream text is a draft for the architect, whole and exact; after review it goes out unchanged.
 
 ## Hard limits

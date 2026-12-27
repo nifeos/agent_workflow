@@ -90,7 +90,8 @@ rules hold where it is not.
   the repository.
 - Never `--no-verify`: fix what the hook reports, or stop and report it.
 - Never amend, rebase, reset or force-push, even before the first push: a fix is a new commit;
-  bring main in with a merge.
+  bring main in with a merge. When that merge had a conflict and you commit it with `--no-edit`, add
+  `--cleanup=strip`, or the `# Conflicts:` lines of git stay in the message after the trailer.
 - Start every heavy command (a build, clippy, a whole lint or test suite, a proof, fuzzing, mutation
   testing) as `script/heavy --memory <size> -- <command>`, naming `script/heavy` by its path in a
   checkout of nifeos/agent_workflow at current `main`. `<size>` is the most the command may use, and
@@ -106,6 +107,9 @@ rules hold where it is not.
   Under opencode give the first call that tool timeout too, since the default is 120000 ms. Never
   start it another way because it waits. On a host without systemd it exits 69 and starts nothing:
   run one heavy command at a time there (README, "Heavy commands").
+- A command that loads the processors on purpose (a stress run) also gets a bounded number of
+  workers, through its own option (`-j 4`, `--test-threads 4`), and a time limit, such as
+  `timeout 600 <command>`. Never wait for the load average of the host to fall.
 - Put a clone, a build's `target` folder and any other large scratch file outside your worktree under
   `${TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/tmp}`, in a folder of your own (`mkdir -p` it first),
   and remove that folder when you are done. The system's own temporary folder is memory on many
