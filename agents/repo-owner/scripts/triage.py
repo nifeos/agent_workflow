@@ -3258,6 +3258,96 @@ def selftest():
                 'lapsed_claims omits an open lane pull',
                 (len(calls), got), (1, ([], []))))
 
+            calls = []
+            got = lapsed_claims(
+                'o/r',
+                [issue(1, '2026-12-01T00:00:00Z', '', assignees=('calef',),
+                       label_names=(sorted(labels['holds'])[0],)),
+                 issue(2, '2026-12-01T00:00:00Z', '', assignees=('calef',),
+                       author={'login': 'stranger'})],
+                labels, fleet_trust,
+                run=lapsed_fake([], {}, {}, False, calls))
+            cases.append((
+                'lapsed_claims skips held and unaccepted issues without a claim read',
+                (got, any('query Claims' in ' '.join(call) for call in calls)),
+                (([], []), False)))
+
+            calls = []
+
+            def foreign_fake(*args, input_text=None):
+                calls.append(args)
+                if args[:2] == ('pr', 'view'):
+                    state, closed_at = {'o/r#24': (
+                        'MERGED', '2026-12-01T00:00:00Z')}[f'{args[4]}#{args[2]}']
+                    return json.dumps({'state': state, 'closedAt': closed_at})
+                if args[:2] == ('api', 'graphql'):
+                    query_arg = next(a for a in args if a.startswith('query='))
+                    if query_arg == 'query=' + deps.REFUSALS_QUERY:
+                        return json.dumps({'data': {'repository': {'issue': {
+                            'blockedBy': {'nodes': []},
+                            'closedByPullRequestsReferences': {'nodes': []},
+                            'timelineItems': {'nodes': []}}}}})
+                    if query_arg.startswith('query=query Claims'):
+                        raise RuntimeError('foreign')
+                raise AssertionError(args)
+
+            got = lapsed_claims(
+                'o/r',
+                [issue(1, '2026-12-01T00:00:00Z', '', assignees=('calef',),
+                       comments=[comment(claim_pull_a, login='calef')])],
+                labels, fleet_trust, current=claim_now(), run=foreign_fake)
+            cases.append((
+                'lapsed_claims turns a foreign read error into a failure',
+                got, ([(1, 'lane `lane/a` pull o/r#24 MERGED')], [])))
+
+            claim_pull_zero = (
+                '\n\n<!-- issue-claim: claim holder=calef lane=lane/a pull=o/r#0 -->')
+            calls, got = lapsed_case(
+                [issue(1, '2026-12-01T00:00:00Z', '', assignees=('calef',),
+                       comments=[comment(claim_pull_zero, login='calef')])], {})
+            cases.append((
+                'lapsed_claims reports a malformed claim pull as unread',
+                got, ([], [1])))
+
+            def raw_fake(raw):
+                def fake(*args, input_text=None):
+                    if args[:2] == ('api', 'graphql'):
+                        query_arg = next(a for a in args if a.startswith('query='))
+                        if query_arg.startswith('query=query Claims'):
+                            return raw
+                    raise AssertionError(args)
+                return fake
+
+            malformed_answers = [
+                error_of(lambda raw=raw: lapsed_claims(
+                    'o/r',
+                    [issue(1, '2026-12-01T00:00:00Z', '', assignees=('calef',),
+                           comments=[comment(claim_pull_a, login='calef')])],
+                    labels, fleet_trust, current=claim_now(), run=raw_fake(raw)))
+                for raw in ('not json', '[]')]
+            cases.append((
+                'lapsed_claims refuses a malformed answer',
+                malformed_answers, ['the claim read is malformed'] * 2))
+
+            raw_node_answer = json.dumps({'data': {'r0': {
+                'i0': None,
+                'i1': {'timelineItems': None},
+                'i2': {'timelineItems': {'nodes': []}},
+                'p0': {'state': 'MERGED', 'closedAt': '2026-12-01T00:00:00Z'},
+                'p1': None}}})
+            got = lapsed_claims(
+                'o/r',
+                [issue(1, '2026-12-01T00:00:00Z', '', assignees=('calef',),
+                       comments=[comment(claim_pull_a, login='calef')]),
+                 issue(2, '2026-12-01T00:00:00Z', '', assignees=('calef',),
+                       assigned_at='2026-11-30T00:00:00Z'),
+                 issue(3, '2026-12-01T00:00:00Z', '', assignees=('calef',),
+                       comments=[comment(claim_pull_b, login='calef')])],
+                labels, fleet_trust, current=claim_now(), run=raw_fake(raw_node_answer))
+            cases.append((
+                'lapsed_claims lists a malformed node as unread',
+                got, ([], [1, 2, 3])))
+
             def fake_paged(*args, input_text=None):
                 return json.dumps(issue_pages(
                     [issue(91, '2026-12-19T00:00:00Z', all_fields),
