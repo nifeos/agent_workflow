@@ -8407,12 +8407,12 @@ def selftest_shepherd_seniors(expect):
             if wait and session:
                 run('wait', session, '--timeout', '60')
             return session
-        def wait_file(path, seconds=10):
+        def wait_file(path, seconds=60):
             for _ in range(int(seconds / 0.05)):
                 if os.path.exists(path):
-                    return True
+                    return
                 time.sleep(0.05)
-            return False
+            expect(f'shepherd senior wait for {os.path.basename(path)}', 'timed out', 'found')
         def touch(path):
             with open(path, 'w'):
                 pass
@@ -8515,7 +8515,8 @@ def selftest_shepherd_seniors(expect):
             call('cont-refused', 'continue', q(tree), 'ses_' + '0' * 26, 'message'),
             call('drain-refused', 'drain'),
             call('jr-refused', 'start', q(tree), q(brief), '--agent', 'junior-engineer', '--parent',
-                 '"$ME"', '--detach', '--pull-request', 'o/r#7'), call('refused-status', 'status')])
+                 '"$ME"', '--detach', '--pull-request', 'o/r#7'), call('refused-status', 'status'),
+            f'XDG_STATE_HOME={q(mark("no-rows"))} ' + call('no-row', *start_args(brief))])
         expect('shepherd senior 8 continue, drain and a junior start inside a shepherd refuse',
                (result('cont-refused'), result('drain-refused'), result('jr-refused'),
                 'queue 0' in read('refused-status.out').split('\n')),
@@ -8524,6 +8525,8 @@ def selftest_shepherd_seniors(expect):
                 ('1', 'opencode_junior: drain is refused inside a lane session: a session the '
                       'launcher started cannot start another'),
                 ('1', 'opencode_junior: ' + no_detach), True))
+        expect('shepherd senior 11 a shepherd that holds no row keeps the nested refusal',
+               result('no-row'), ('1', 'opencode_junior: ' + no_detach))
         tree2 = mark('tree2'); tree_at(tree2)
         lane8 = os.path.basename(os.path.realpath(tree2))
         first8, second8 = mint_session(), mint_session()
@@ -8575,6 +8578,37 @@ def selftest_shepherd_seniors(expect):
                (paused_result, 'queue 0' in paused_status),
                (('2', f'opencode_junior: the fleet is paused since {since}; a person runs '
                       f'script/orchestrator start'), True))
+        def unreadable(pull_request, session):
+            raise Failure('bad\nstate ' + 'x' * 300)
+        def closed(*_args):
+            raise orchestrator.GateClosed('closed under the start')
+        def refusal_of(thunk):
+            try:
+                return 'no refusal', thunk()
+            except (Failure, Refusal) as err:
+                return type(err).__name__, str(err)
+        copies = lambda: [n for n in os.listdir(os.path.dirname(session_path('x', '.json')))
+                          if n.endswith(QUEUED_BRIEF)]
+        real = {n: globals()[n] for n in ('senior_present', 'load_orchestrator')}
+        around = {n: os.environ.get(n) for n in ('OPENCODE_BIN', 'PATH')}
+        try:
+            globals()['senior_present'] = unreadable
+            unread = refusal_of(lambda: refuse_second_senior('o/r#9', 'ses_x'))
+            globals()['senior_present'] = lambda pull_request, session: False
+            orchestrator.enqueue = closed
+            globals()['load_orchestrator'] = lambda: orchestrator
+            os.environ.update(OPENCODE_BIN=STAND_IN, PATH=env['PATH'])
+            before = copies()
+            late = refusal_of(lambda: start_run(
+                queued_start({'args': dict(entry8(None), pull_request='o/r#9')}), None, []))
+        finally:
+            globals().update(real)
+            for n, value in around.items():
+                os.environ.pop(n, None) if value is None else os.environ.__setitem__(n, value)
+        expect('shepherd senior 12 a state that cannot be read refuses the senior',
+               unread, ('SeniorRefused', ('senior refused: bad state ' + 'x' * 300)[:216]))
+        expect('shepherd senior 13 a gate that closes at the queue leaves no copied brief',
+               (late, copies() == before), (('Refusal', 'closed under the start'), True))
     finally:
         for path in releases:
             with contextlib.suppress(OSError):
