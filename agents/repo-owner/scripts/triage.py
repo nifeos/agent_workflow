@@ -9,6 +9,7 @@
     triage.py release <owner>/<repo> <N> --label L
     triage.py inbox <owner>/<repo> [--dry-run] triage the inbox within the configured budget
     triage.py missing <owner>/<repo>           incomplete trusted issues for the owner to fill
+    triage.py claimed <owner>/<repo>           assigned issues whose standing claim has lapsed
     triage.py migrate <owner>/<repo> --dry-run | --write <count>
                                                fill in the Priority and type of triaged issues
     triage.py raise <owner>/<repo> <N> --priority <word>
@@ -53,32 +54,38 @@ and an issue with the field set is not missing Priority. An escaped defect's Pri
 least its Severity. The field is visible to organization members only, and a token that cannot see
 it gets an answer without it and no error, which reads as unset. So the query asks for
 `viewerCanSetFields`, which keeps the read on the login's token (`script/gh_reads.py`), at the cost
-of about 4 points a page from the login's GraphQL allowance.
+of about 6 points a page from the login's GraphQL allowance.
 
 Every command reads every open issue, oldest first, by paging through the repository's open issues
 in creation order (`issues`), so a repository with more open issues than one page loses none of
 them.
 
-A fleet-agent issue is one whose author is a role App or is the host account naming its agent ID.
-A role App is `nife-smelter[bot]` or `partsfoundry-smelter[bot]`, trusted under `[trust] bots`; the
-other trusted bots are not role Apps. The host account is `governance.decision_maker` when it is a
+A fleet-agent issue is one whose author is a role App, `github-actions[bot]` in a repository of a
+trusted organization, or the host account naming its agent ID or whose oldest trusted
+`Triage: missing` comment is at least `[triage] host_days` days before now. A role App is
+`nife-smelter[bot]` or `partsfoundry-smelter[bot]`, trusted under `[trust] bots`; the other trusted
+bots are not role Apps. `github-actions[bot]` is a fleet agent only in a repository whose owner is
+one of `[trust] organizations`. The host account is `governance.decision_maker` when it is a
 GitHub login and not an `org/team` slug. The issue names its filer's agent ID only on a line of the
 exact form `Agent ID: <lowercase UUIDv7>` (`script/agent_id`'s form), in its body or in a comment by
 a trusted author. A comment that another account edited last does not count, here or as a
 `Triage: missing` comment, unless that account is a member (`edited_by_another` in `trust.py`). A
 UUID not on such a line (an owner string, a cited ID) does not count. A comment with the output of a
-reproduction is left out by `trust.outside_report`. An incomplete fleet-agent issue with a trusted
-`Triage: missing` comment is not waiting on its author: `missing` lists it for the owner to fill,
-and `stale` reports it as waiting on its owner.
+reproduction is left out by `trust.outside_report`. The host account's `Triage: missing` comment is
+its oldest trusted one that starts with the prefix; `[triage] host_days` defaults to 7. An
+incomplete fleet-agent issue with a trusted `Triage: missing` comment is not waiting on its author:
+`missing` lists it for the owner to fill, and `stale` reports it as waiting on its owner.
 
 An issue carrying any configured hold label (`labels.holds`) is skipped by `missing`, which cannot
 finish it, and an incomplete held issue is not reported by `stale`. A complete held issue is still
 reported by `stale`, and `inbox` labels it as at the base.
 
 `inbox` lets every owner run triage the open issues within a bounded budget. The `[triage]` section
-supplies `budget`, at most this many untriaged issues one run acts on, oldest first, and
-`age_hours`, the age past which an untriaged issue is stale for `stale`; the shipped values remain
-10 and 24, and both are integers at least 1. `inbox` reads the untriaged issues oldest first and
+supplies `budget`, at most this many untriaged issues one run acts on, oldest first, `age_hours`,
+the age past which an untriaged issue is stale for `stale`, and `host_days`, the age in days of a
+host-account issue's oldest trusted `Triage: missing` comment after which it is fleet-agent-filed;
+the shipped values remain 10, 24 and 7, and all three are integers at least 1. `inbox` reads the
+untriaged issues oldest first and
 stops after the configured budget. An issue is acted on when its author is trusted under `[trust]`
 or `trust.py` accepts it (`trust.acceptance`); an issue that is not accepted is printed as
 `#<number> untrusted intake`, with no title, body or comment, is neither labelled nor commented on,
@@ -160,6 +167,29 @@ count against the budget, because the owner fills only issues authored by a trus
 not edit its body. The owner fills those issues' fields from what they already say before `inbox`
 runs (`agents/repo-owner.md`, "Triage").
 
+`claimed` reports assigned issues whose standing claim has lapsed, and changes nothing. It prints
+`#<number> <title> claim lapsed: <detail>` for an assigned issue whose lane pull request is merged
+or closed, whose lane claim comment has no pull request after 6 hours, whose person claim has no
+pull request after 14 days, or which is assigned with no claim comment after 6 hours. It skips an
+issue carrying an ignored, held, closed or ledger label, and an issue with no assignee; an issue
+that is not accepted prints `#<number> untrusted intake` and no title or detail. It loads trust
+once, reads the issues once, prints nothing else, and returns 0. A claim marker is an HTML comment
+on its own line of the form
+`<!-- issue-claim: claim holder=<login> lane=<lane> pull=<owner>/<repo>#<N> -->` or
+`<!-- issue-claim: release holder=<login> -->`. `standing_claim` walks comments oldest first, trusts
+only one that passes `own_words` and is not `trust.outside_report`, clears the standing claim on a
+release, and sets one on a claim only when none stands; its `at` is the comment's `createdAt`. A
+pull reference is read with `gh pr view` for its `state` and `closedAt`: `OPEN` is live, and
+`CLOSED` or `MERGED` reports after `CLAIM_QUIET_HOURS` from `closedAt` (a missing or malformed
+`closedAt` reports). `CLAIM_QUIET_HOURS` is 6 and applies to a lane claim with no pull request and
+to an assignment with no claim comment; `CLAIM_PERSON_DAYS` is 14 and applies to a person's claim
+with no lane and no pull request. Before printing any detail `claim_lapsed` knows no open pull
+request holds the issue: `OPEN` among `issue['closed_by']` returns no detail, and
+`deps.read_refusals` (imported inside `claim_lapsed`) returns no detail when any line has `OPEN` as
+its second word. A pull read that raises `Failure` prints
+`triage: #<number>: claim pull not read` on standard error, prints no line for that issue, and keeps
+the exit code 0.
+
 `inbox`, `missing`, `stale`, `list` and `ready` load trust once with
 `trust.load_trust(settings, run=gh)`, and each acts on an issue, or prints its title, only when the
 author is trusted or `trust.py` accepts it. An acceptance check that raises `config.Failure`
@@ -220,6 +250,12 @@ BUGS.
 5. An issue that is closed or relabelled while `migrate` runs is still written, and one whose body
    is edited while it runs is written from the body that the list gave.
 6. The labels and the body that `raise` judges by are those that the list gave just before.
+7. `claimed` reads only an issue's first 100 comments, so a claim marker past them is seen as no
+   claim comment.
+8. `claimed` prints a reserved issue on every run, because a comment saying why an assignee keeps it
+   is not a claim marker.
+9. The orchestrator pass does not start an owner for a lapsed claim alone: `claimed` runs only in a
+   run started for another reason.
 
 Name: the command security is provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495,
 and so are NATIVE_QUERY, SET_PRIORITY_MUTATION, SET_TYPE_MUTATION and write_native, minted
@@ -229,7 +265,10 @@ command migrate with `--write <count>`, minted 2026-12-24 (UTC) in nifeos/agent_
 command raise with `--priority <word>`, and raise_to, are provisional, minted 2026-12-24 (UTC) in
 nifeos/agent_workflow#602. own_words is provisional, minted 2026-12-25 (UTC) by
 lane/242-edited-readers. CLEANUP_TITLE and the mark `merged part:` are provisional, minted
-2026-12-26 (UTC) in nifeos/agent_workflow#724.
+2026-12-26 (UTC) in nifeos/agent_workflow#724. The command claimed, CLAIM_MARKER, CLAIM_FIELD,
+CLAIM_QUIET_HOURS, CLAIM_PERSON_DAYS, in_trusted_org, comment_time, trusted_triage_time,
+standing_claim, pull_state and claim_lapsed, and the setting host_days, are provisional, minted
+2026-12-26 (UTC) in nifeos/agent_workflow#705.
 """
 
 import argparse
@@ -268,6 +307,10 @@ AGENT_ID_LINE = re.compile(
     r'^Agent ID: [0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b',
     re.MULTILINE)
 ROLE_APPS = frozenset({'nife-smelter[bot]', 'partsfoundry-smelter[bot]'})
+CLAIM_QUIET_HOURS = 6
+CLAIM_PERSON_DAYS = 14
+CLAIM_MARKER = re.compile(r'^<!-- issue-claim: (claim|release)((?: [a-z]+=[^ ]+)*) -->$', re.M)
+CLAIM_FIELD = re.compile(r' ([a-z]+)=([^ ]+)')
 NO_RESPONSE = '_No response_'
 CLEANUP_TITLE = 'Cleanup: small findings'
 PRIORITIES = ('low', 'medium', 'high')
@@ -313,7 +356,11 @@ ISSUES_QUERY = '''query($owner: String!, $name: String!, $endCursor: String) {
         labels(first: 100) { nodes { name } }
         assignees(first: 100) { nodes { login } }
         comments(first: 100) {
-          nodes { author { __typename login } body lastEditedAt editor { __typename login } }
+          nodes { author { __typename login } body createdAt lastEditedAt editor { __typename login } }
+        }
+        closedByPullRequestsReferences(first: 20, includeClosedPrs: false) { nodes { state } }
+        timelineItems(last: 1, itemTypes: [ASSIGNED_EVENT]) {
+          nodes { ... on AssignedEvent { createdAt } }
         }
       }
     }
@@ -407,6 +454,17 @@ def _issue_from_node(node):
     labels = node.get('labels') or {}
     assignees = node.get('assignees') or {}
     comments = node.get('comments') or {}
+    closed = node.get('closedByPullRequestsReferences')
+    closed_by = []
+    if isinstance(closed, dict) and isinstance(closed.get('nodes'), list):
+        closed_by = [entry.get('state') for entry in closed['nodes']
+                     if isinstance(entry, dict) and isinstance(entry.get('state'), str)]
+    timeline = node.get('timelineItems')
+    assigned_at = None
+    if isinstance(timeline, dict):
+        entries = timeline.get('nodes')
+        if isinstance(entries, list) and entries and isinstance(entries[0], dict):
+            assigned_at = entries[0].get('createdAt')
     level = (native_priority(node) or '').lower()
     return {
         'number': node['number'],
@@ -419,11 +477,14 @@ def _issue_from_node(node):
             {'author': ({'login': author_login(comment['author'])}
                         if comment.get('author') else None),
              'body': comment.get('body'),
+             'createdAt': comment.get('createdAt'),
              'edit': {key: comment.get(key) for key in ('author', 'lastEditedAt', 'editor')}}
             for comment in comments.get('nodes', [])
         ],
         'author': mapped_author,
         'priority': level if level in LEVELS else None,
+        'closed_by': closed_by,
+        'assignedAt': assigned_at,
     }
 
 
@@ -682,26 +743,168 @@ def has_triage_comment(issue, trusted):
     return False
 
 
-def is_fleet_agent(issue, trusted, settings):
-    """True when the issue's author is a role App or the host account naming its agent ID."""
+def in_trusted_org(repo, settings):
+    """True when `repo` is `<owner>/<name>` of an organization in `[trust] organizations`."""
+    if not isinstance(repo, str):
+        return False
+    owner, sep, name = repo.partition('/')
+    if not sep or not owner or not name or '/' in name:
+        return False
+    organizations = {name.lower() for name in settings['trust']['organizations']}
+    return owner.lower() in organizations
+
+
+def comment_time(text):
+    """The UTC datetime of a `YYYY-MM-DDTHH:MM:SSZ` string, else None."""
+    if not isinstance(text, str) or not re.fullmatch(
+            r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z', text):
+        return None
+    try:
+        return datetime.datetime.strptime(
+            text, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=datetime.timezone.utc)
+    except ValueError:
+        return None
+
+
+def trusted_triage_time(issue, trusted):
+    """The earliest trusted `Triage: missing` comment's creation time, else None."""
+    times = []
+    for comment in issue.get('comments') or []:
+        if not own_words(comment, trusted):
+            continue
+        body = comment.get('body')
+        if not isinstance(body, str) or not body.startswith(TRIAGE_MISSING_PREFIX):
+            continue
+        if trust.outside_report(author_login(comment.get('author')), body, trusted.bots):
+            continue
+        when = comment_time(comment.get('createdAt'))
+        if when is not None:
+            times.append(when)
+    return min(times) if times else None
+
+
+def is_fleet_agent(issue, trusted, settings, repo=None, current=None):
+    """True when the issue's author is a role App, a trusted-organization github-actions[bot], or
+    the host account naming its agent ID or past `host_days` from its oldest trusted Triage
+    comment."""
     if not issue_author_trusted(issue, trusted):
         return False
     author = issue.get('author') or {}
-    if author.get('is_bot'):
-        login = author.get('login') or ''
-        if login.startswith('app/'):
-            login = login[4:] + '[bot]'
-        return login.lower() in ROLE_APPS
+    if author.get('is_bot') or author.get('__typename') == 'Bot':
+        login = (author_login(author) or '').lower()
+        if login in ROLE_APPS:
+            return True
+        return (login == 'github-actions[bot]' and repo is not None
+                and in_trusted_org(repo, settings))
     host = settings['governance']['decision_maker']
     if '/' in host or (author.get('login') or '').lower() != host.lower():
         return False
     texts = [issue.get('body') or '']
-    for comment in issue.get('comments', []):
+    for comment in issue.get('comments') or []:
         login = author_login(comment.get('author'))
         body = comment.get('body')
         if own_words(comment, trusted) and not trust.outside_report(login, body, trusted.bots):
             texts.append(body or '')
-    return any(AGENT_ID_LINE.search(text) for text in texts)
+    if any(AGENT_ID_LINE.search(text) for text in texts):
+        return True
+    if current is not None:
+        when = trusted_triage_time(issue, trusted)
+        if when is not None and current - when >= datetime.timedelta(
+                days=settings['triage']['host_days']):
+            return True
+    return False
+
+
+def standing_claim(issue, trusted):
+    """The standing claim marker on an issue, or None, reading trusted comments oldest first."""
+    claim = None
+    for comment in issue.get('comments') or []:
+        if not own_words(comment, trusted):
+            continue
+        body = comment.get('body')
+        if not isinstance(body, str):
+            continue
+        if trust.outside_report(author_login(comment.get('author')), body, trusted.bots):
+            continue
+        for kind, raw in CLAIM_MARKER.findall(body):
+            values = dict(CLAIM_FIELD.findall(raw))
+            if kind == 'release':
+                claim = None
+            elif claim is None:
+                claim = {
+                    'holder': values.get('holder'),
+                    'lane': values.get('lane'),
+                    'pull': values.get('pull'),
+                    'at': comment_time(comment.get('createdAt')),
+                }
+    return claim
+
+
+def pull_state(ref):
+    """The `(state, closedAt)` of a pull reference, or a `Failure` when it cannot be read."""
+    repo, sep, number = ref.partition('#') if isinstance(ref, str) else ('', '', '')
+    owner, slash, name = repo.partition('/')
+    if (not sep or not slash or not owner or not name or '/' in name
+            or not re.fullmatch(r'[0-9]+', number) or int(number) < 1):
+        raise Failure(f'{ref!r}: expected <owner>/<repo>#<N>')
+    out = gh('pr', 'view', number, '-R', repo, '--json', 'state,closedAt')
+    try:
+        answer = json.loads(out)
+    except (ValueError, TypeError):
+        raise Failure(f'{ref}: the pull request state is not JSON')
+    if not isinstance(answer, dict):
+        raise Failure(f'{ref}: the pull request state is malformed')
+    state = answer.get('state')
+    if state not in ('OPEN', 'CLOSED', 'MERGED'):
+        raise Failure(f'{ref}: the pull request state is malformed')
+    return state, answer.get('closedAt')
+
+
+def claim_lapsed(repo, issue, trusted, current):
+    """The detail of a lapsed claim on `issue`, None when it is live, or a `Failure` from a read."""
+    if 'OPEN' in (issue.get('closed_by') or []):
+        return None
+    claim = standing_claim(issue, trusted)
+    detail = None
+    if claim is not None and claim.get('pull'):
+        ref = claim['pull']
+        state, closed_at = pull_state(ref)
+        if state == 'OPEN':
+            return None
+        closed = comment_time(closed_at)
+        if closed is not None and current - closed < datetime.timedelta(
+                hours=CLAIM_QUIET_HOURS):
+            return None
+        if claim.get('lane'):
+            detail = f"lane `{claim['lane']}` pull {ref} {state}"
+        else:
+            detail = f"pull {ref} {state}"
+    elif claim is not None and claim.get('lane'):
+        at = claim.get('at')
+        if at is not None and current - at < datetime.timedelta(hours=CLAIM_QUIET_HOURS):
+            return None
+        detail = f"lane `{claim['lane']}` has no pull request"
+    elif claim is not None:
+        at = claim.get('at')
+        if at is not None and current - at < datetime.timedelta(days=CLAIM_PERSON_DAYS):
+            return None
+        holder = claim.get('holder') or 'unknown'
+        detail = f"@{holder} has no pull request"
+    else:
+        assigned = comment_time(issue.get('assignedAt'))
+        if assigned is not None and current - assigned < datetime.timedelta(
+                hours=CLAIM_QUIET_HOURS):
+            return None
+        holders = ', '.join('@' + assignee['login']
+                            for assignee in issue.get('assignees') or [])
+        detail = f"assigned to {holders}, no claim comment"
+    import deps  # here, since deps imports this module
+    found = deps.read_refusals(repo, issue['number'], run=gh)
+    for line, _merged_at in found:
+        words = line.split()
+        if len(words) >= 2 and words[1] == 'OPEN':
+            return None
+    return detail
 
 
 def is_held(issue, labels):
@@ -718,9 +921,11 @@ def created_at(issue):
         raise Failure(f"issue #{issue.get('number')}: bad createdAt {value!r}")
 
 
-def for_owner(repo, items, labels, trusted, settings):
+def for_owner(repo, items, labels, trusted, settings, current=None):
     """The untriaged issues of `items` that an owner can act on, in the order of `items`: without
     those not accepted, those held and incomplete, and those that wait on their author."""
+    if current is None:
+        current = now()
     kept = []
     for issue in untriaged(items, labels):
         if not issue_accepted(repo, issue, trusted):
@@ -730,14 +935,14 @@ def for_owner(repo, items, labels, trusted, settings):
             continue
         if (missing_fields(issue.get('body'), names(issue), issue.get('priority'))
                 and has_triage_comment(issue, trusted)
-                and not is_fleet_agent(issue, trusted, settings)):
+                and not is_fleet_agent(issue, trusted, settings, repo=repo, current=current)):
             continue
         kept.append(issue)
     return kept
 
 
-def oldest_untriaged(repo, items, labels, trusted, settings):
-    kept = for_owner(repo, items, labels, trusted, settings)
+def oldest_untriaged(repo, items, labels, trusted, settings, current=None):
+    kept = for_owner(repo, items, labels, trusted, settings, current=current)
     if not kept:
         return None
     return min(kept, key=lambda issue: (created_at(issue), issue['number']))
@@ -748,7 +953,7 @@ def now():
 
 
 def stale_line(repo, items, labels, age_hours, current, trusted, settings):
-    oldest = oldest_untriaged(repo, items, labels, trusted, settings)
+    oldest = oldest_untriaged(repo, items, labels, trusted, settings, current=current)
     if oldest is None:
         return None
     age = current - created_at(oldest)
@@ -1079,6 +1284,7 @@ def missing(repo, settings):
     labels = settings['labels']
     budget = settings['triage']['budget']
     trusted = trust.load_trust(settings, run=gh)
+    current = now()
     pending = sorted(untriaged(issues(repo), labels),
                      key=lambda i: (i.get('createdAt') or '', i['number']))
     shown = 0
@@ -1095,10 +1301,38 @@ def missing(repo, settings):
         absent = missing_fields(issue.get('body'), names(issue), issue.get('priority'))
         if not absent:
             continue
-        if has_triage_comment(issue, trusted) and not is_fleet_agent(issue, trusted, settings):
+        if (has_triage_comment(issue, trusted)
+                and not is_fleet_agent(issue, trusted, settings, repo=repo, current=current)):
             continue
         print(f"#{issue['number']} missing: {', '.join(absent)}")
         shown += 1
+    return 0
+
+
+def claimed(repo, settings):
+    """Print the assigned issues whose standing claim has lapsed, in order, and change nothing."""
+    labels = settings['labels']
+    trusted = trust.load_trust(settings, run=gh)
+    current = now()
+    items = issues(repo)
+    ignored = set(labels.get('ignore', ()))
+    holds = set(labels['holds'])
+    closed_labels = set(labels['closed'])
+    for issue in items:
+        found = names(issue)
+        if (found & ignored or found & holds or labels['ledger'] in found
+                or found & closed_labels or not issue.get('assignees')):
+            continue
+        if not issue_accepted(repo, issue, trusted):
+            print(f"#{issue['number']} untrusted intake")
+            continue
+        try:
+            detail = claim_lapsed(repo, issue, trusted, current)
+        except Failure:
+            print(f"triage: #{issue['number']}: claim pull not read", file=sys.stderr)
+            continue
+        if detail is not None:
+            print(f"#{issue['number']} {issue['title']} claim lapsed: {detail}")
     return 0
 
 
@@ -1132,7 +1366,7 @@ def main(argv):
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument('command',
                         choices=('list', 'ready', 'label', 'security', 'hold', 'release',
-                                 'inbox', 'missing', 'migrate', 'raise'))
+                                 'inbox', 'missing', 'claimed', 'migrate', 'raise'))
     parser.add_argument('repo')
     parser.add_argument('number', nargs='?', type=int)
     parser.add_argument('--label')
@@ -1144,8 +1378,8 @@ def main(argv):
     except SystemExit:
         print(usage, file=sys.stderr)
         return 2
-    if args.command in ('inbox', 'missing') and (args.number is not None
-                                                 or args.label is not None):
+    if args.command in ('inbox', 'missing', 'claimed') and (args.number is not None
+                                                            or args.label is not None):
         print(usage, file=sys.stderr)
         return 2
     if args.dry_run and args.command not in ('inbox', 'migrate'):
@@ -1177,6 +1411,8 @@ def main(argv):
             return inbox(args.repo, settings, dry_run=args.dry_run)
         if args.command == 'missing':
             return missing(args.repo, settings)
+        if args.command == 'claimed':
+            return claimed(args.repo, settings)
         if args.command == 'migrate':
             return migrate(args.repo, settings,
                            expected=None if args.dry_run else int(args.write))
@@ -1465,21 +1701,25 @@ def selftest():
             ('override primary ready', override['primary_ready'], 'go'),
             ('default triage budget', settings['triage']['budget'], 10),
             ('default triage age hours', settings['triage']['age_hours'], 24),
+            ('default triage host days', settings['triage']['host_days'], 7),
         ]
         triage_override_path = os.path.join(tmp, 'triage-override.toml')
         with open(triage_override_path, 'w', encoding='utf-8') as f:
-            f.write('[triage]\nbudget = 3\nage_hours = 6\n')
+            f.write('[triage]\nbudget = 3\nage_hours = 6\nhost_days = 5\n')
         triage_override = config.load(
             env={'REPO_OWNER_CONFIG': triage_override_path})['triage']
         cases += [
             ('override triage budget', triage_override['budget'], 3),
             ('override triage age hours', triage_override['age_hours'], 6),
+            ('override triage host days', triage_override['host_days'], 5),
         ]
         refusal_files = (
             ('budget refusal', 'budget = 0', 'budget', ()),
             ('budget type refusal', 'budget = "10"', 'budget', ('integer',)),
             ('age hours refusal', 'age_hours = 0', 'age_hours', ()),
             ('age hours type refusal', 'age_hours = "24"', 'age_hours', ('integer',)),
+            ('host days refusal', 'host_days = 0', 'host_days', ()),
+            ('host days type refusal', 'host_days = "7"', 'host_days', ('integer',)),
         )
         for name, line, key, extra in refusal_files:
             path = os.path.join(tmp, name.replace(' ', '-') + '.toml')
@@ -1539,15 +1779,18 @@ def selftest():
             return path
 
         def issue(number, created, body, title=None, author=None, comments=(),
-                  label_names=(), assignees=(), priority=None):
+                  label_names=(), assignees=(), priority=None, closed_by=(),
+                  assigned_at=None):
             return {'priority': priority, 'number': number, 'title': title or f'issue {number}',
                     'labels': [{'name': name} for name in label_names],
                     'assignees': [{'login': login} for login in assignees],
                     'createdAt': created, 'body': body, 'comments': list(comments),
-                    'author': author or {'login': 'member'}}
+                    'author': author or {'login': 'member'},
+                    'closed_by': list(closed_by), 'assignedAt': assigned_at}
 
-        def comment(body, login='member', bot=False):
-            return {'author': {'login': login, 'is_bot': bot}, 'body': body}
+        def comment(body, login='member', bot=False, created=None):
+            return {'author': {'login': login, 'is_bot': bot}, 'body': body,
+                    'createdAt': created}
 
         def issue_node(item):
             author = item.get('author')
@@ -1567,7 +1810,8 @@ def selftest():
                     'author': ({'__typename': 'Bot' if author.get('is_bot') else 'User',
                                 'login': login}
                                if login is not None else None),
-                    'body': entry.get('body')})
+                    'body': entry.get('body'),
+                    'createdAt': entry.get('createdAt')})
             values = []
             if item.get('priority'):
                 values = [{'name': item['priority'].capitalize(), 'field': {'name': 'Priority'}}]
@@ -1580,6 +1824,11 @@ def selftest():
                 'labels': {'nodes': item.get('labels', [])},
                 'assignees': {'nodes': item.get('assignees', [])},
                 'comments': {'nodes': comment_nodes},
+                'closedByPullRequestsReferences': {
+                    'nodes': [{'state': state} for state in item.get('closed_by', ())]},
+                'timelineItems': {
+                    'nodes': ([{'createdAt': item.get('assignedAt')}]
+                              if item.get('assignedAt') is not None else [])},
                 'author': node_author,
             }
 
@@ -1708,15 +1957,39 @@ def selftest():
         def agent_issue(body='', author=None, comments=()):
             return {'author': author, 'body': body, 'comments': list(comments)}
 
+        host_now = datetime.datetime(2026, 12, 20, 0, 0, tzinfo=datetime.timezone.utc)
         cases += [
             ('fleet agent: trusted role App',
              is_fleet_agent(agent_issue(
                  author={'login': 'app/nife-smelter', 'is_bot': True}),
                  fleet_trust, settings), True),
-            ('fleet agent: github-actions is not a role App',
+            ('fleet agent: github-actions in a trusted organization',
+             is_fleet_agent(agent_issue(
+                 author={'login': 'app/github-actions', 'is_bot': True}),
+                 fleet_trust, settings, repo='nifeos/x'), True),
+            ('fleet agent: github-actions outside our organizations',
+             is_fleet_agent(agent_issue(
+                 author={'login': 'app/github-actions', 'is_bot': True}),
+                 fleet_trust, settings, repo='stranger/x'), False),
+            ('fleet agent: github-actions with no repository',
              is_fleet_agent(agent_issue(
                  author={'login': 'app/github-actions', 'is_bot': True}),
                  fleet_trust, settings), False),
+            ('fleet agent: host account after host_days',
+             is_fleet_agent(agent_issue(
+                 author={'login': 'calef'},
+                 comments=[comment('Triage: missing Priority.',
+                                   created='2026-12-10T00:00:00Z')]),
+                 fleet_trust, settings, current=host_now), True),
+            ('fleet agent: host account before host_days',
+             is_fleet_agent(agent_issue(
+                 author={'login': 'calef'},
+                 comments=[comment('Triage: missing Priority.',
+                                   created='2026-12-19T00:00:00Z')]),
+                 fleet_trust, settings, current=host_now), False),
+            ('fleet agent: host account without Triage comment',
+             is_fleet_agent(agent_issue(author={'login': 'calef'}),
+                            fleet_trust, settings, current=host_now), False),
             ('fleet agent: host account with agent ID in body',
              is_fleet_agent(agent_issue(
                  body=f'Agent ID: {fleet_id}\n', author={'login': 'calef'}),
@@ -1972,7 +2245,8 @@ def selftest():
                           gh_reads.moves(list(query_call or ())), False))
             cases += [
                 ('issues query requests __typename for comment authors',
-                 'nodes { author { __typename login } body lastEditedAt editor { __typename login } }'
+                 'nodes { author { __typename login } body createdAt lastEditedAt '
+                 'editor { __typename login } }'
                  in ISSUES_QUERY, True),
                 ('inbox complete issue is labelled',
                  (rc, called(recorded, 'issue', 'edit', '30', '-R', 'o/r',
@@ -2098,6 +2372,213 @@ def selftest():
                           part_run({}, [ready_issue(7, author={'login': 'stranger'})]),
                           ((0, ['#7 untrusted intake'], []), [])))
 
+            def claimed_run(fixture, states, refusals=None):
+                listing, _ = fake_inbox(fixture)
+                refusals = refusals or {}
+
+                def fake(*args, input_text=None):
+                    if args[:2] == ('pr', 'view'):
+                        key = f'{args[4]}#{args[2]}'
+                        if key not in states:
+                            raise Failure('gh refused')
+                        state, closed_at = states[key]
+                        return json.dumps({'state': state, 'closedAt': closed_at})
+                    if 'query=' + deps.REFUSALS_QUERY in args:
+                        number = int(next(a for a in args
+                                          if a.startswith('number='))[7:])
+                        issue_data = {
+                            'blockedBy': {'nodes': []},
+                            'closedByPullRequestsReferences': {'nodes': []},
+                            'timelineItems': {'nodes': []},
+                        }
+                        issue_data.update(refusals.get(number, {}))
+                        return json.dumps({'data': {'repository': {
+                            'issue': issue_data}}})
+                    return listing(*args, input_text=input_text)
+
+                return run_main(['claimed', 'o/r'], fake)
+
+            claim_pull_a = (
+                '\n\n<!-- issue-claim: claim holder=calef lane=lane/a pull=o/r#24 -->')
+            claim_pull_b = (
+                '\n\n<!-- issue-claim: claim holder=calef lane=lane/b pull=o/r#25 -->')
+            claim_lane_b = '\n\n<!-- issue-claim: claim holder=calef lane=lane/b -->'
+            claim_person = '\n\n<!-- issue-claim: claim holder=calef -->'
+            release_marker = '\n\n<!-- issue-claim: release holder=calef -->'
+            claim_saved_now = globals()['now']
+
+            def claim_now():
+                return datetime.datetime(2026, 12, 20, 0, 0,
+                                         tzinfo=datetime.timezone.utc)
+
+            globals()['now'] = claim_now
+            try:
+                rc, out, err = claimed_run(
+                    [issue(1, '2026-12-01T00:00:00Z', '', assignees=('calef',),
+                           comments=[comment(claim_pull_a, login='calef')])],
+                    {'o/r#24': ('MERGED', '2026-12-01T00:00:00Z')})
+                cases.append((
+                    'claimed reports a merged pull request',
+                    (rc, out.splitlines(), err),
+                    (0, ['#1 issue 1 claim lapsed: lane `lane/a` pull o/r#24 MERGED'], '')))
+                rc, out, err = claimed_run(
+                    [issue(2, '2026-12-01T00:00:00Z', '', assignees=('calef',),
+                           comments=[comment(claim_pull_a, login='calef')])],
+                    {'o/r#24': ('CLOSED', '2026-12-01T00:00:00Z')})
+                cases.append((
+                    'claimed reports a closed pull request',
+                    (rc, out.splitlines(), err),
+                    (0, ['#2 issue 2 claim lapsed: lane `lane/a` pull o/r#24 CLOSED'], '')))
+                rc, out, err = claimed_run(
+                    [issue(2, '2026-12-01T00:00:00Z', '', assignees=('calef',),
+                           comments=[comment(claim_pull_a, login='calef')])],
+                    {'o/r#24': ('OPEN', None)})
+                cases.append(('claimed omits an open pull request',
+                              (rc, out.splitlines(), err), (0, [], '')))
+                rc, out, err = claimed_run(
+                    [issue(17, '2026-12-01T00:00:00Z', '', assignees=('calef',),
+                           comments=[comment(claim_pull_a, login='calef')])],
+                    {'o/r#24': ('MERGED', '2026-12-19T23:00:00Z')})
+                cases.append(('claimed omits a pull request merged an hour ago',
+                              (rc, out.splitlines(), err), (0, [], '')))
+                rc, out, err = claimed_run(
+                    [issue(3, '2026-12-01T00:00:00Z', '', assignees=('calef',),
+                           comments=[comment(claim_pull_a, login='calef')],
+                           closed_by=('OPEN',))],
+                    {'o/r#24': ('MERGED', '2026-12-01T00:00:00Z')})
+                cases.append((
+                    'claimed omits an issue with a second open closing pull request',
+                    (rc, out.splitlines(), err), (0, [], '')))
+                rc, out, err = claimed_run(
+                    [issue(9, '2026-12-01T00:00:00Z', '', assignees=('calef',))],
+                    {},
+                    refusals={9: {'timelineItems': {'nodes': [{
+                        'source': {
+                            'number': 24, 'state': 'OPEN',
+                            'headRefName': 'lane/9-x',
+                            'body': '**Lane:** `lane/9-x`\n\nPart of o/r#9',
+                            'mergedAt': None,
+                            'repository': {'nameWithOwner': 'o/r'}}}]}}})
+                cases.append((
+                    'claimed omits an issue whose open lane draft holds it',
+                    (rc, out.splitlines(), err), (0, [], '')))
+                rc, out, err = claimed_run(
+                    [issue(4, '2026-12-01T00:00:00Z', '', assignees=('calef',))], {})
+                cases.append((
+                    'claimed reports an assignment with no claim comment',
+                    (rc, out.splitlines(), err),
+                    (0, ['#4 issue 4 claim lapsed: assigned to @calef, no claim comment'],
+                     '')))
+                rc, out, err = claimed_run(
+                    [issue(10, '2026-12-01T00:00:00Z', '', assignees=('calef',),
+                           assigned_at='2026-12-19T22:00:00Z')], {})
+                cases.append(('claimed omits an assignment 2 hours old',
+                              (rc, out.splitlines(), err), (0, [], '')))
+                rc, out, err = claimed_run(
+                    [issue(5, '2026-12-01T00:00:00Z', '', assignees=('calef',),
+                           comments=[comment(claim_lane_b, login='calef',
+                                             created='2026-12-19T22:00:00Z')])], {})
+                cases.append(('claimed omits a live session with no pull request',
+                              (rc, out.splitlines(), err), (0, [], '')))
+                rc, out, err = claimed_run(
+                    [issue(6, '2026-12-01T00:00:00Z', '', assignees=('calef',),
+                           comments=[comment(claim_lane_b, login='calef',
+                                             created='2026-12-19T17:00:00Z')])], {})
+                cases.append((
+                    'claimed reports a quiet claim with no pull request',
+                    (rc, out.splitlines(), err),
+                    (0, ['#6 issue 6 claim lapsed: lane `lane/b` has no pull request'],
+                     '')))
+                rc, out, err = claimed_run(
+                    [issue(11, '2026-12-01T00:00:00Z', '', assignees=('calef',),
+                           comments=[comment(claim_person, login='calef',
+                                             created='2026-12-19T22:00:00Z')])], {})
+                cases.append(('claimed omits a recent person claim',
+                              (rc, out.splitlines(), err), (0, [], '')))
+                rc, out, err = claimed_run(
+                    [issue(12, '2026-12-01T00:00:00Z', '', assignees=('calef',),
+                           comments=[comment(claim_person, login='calef',
+                                             created='2026-12-05T00:00:00Z')])], {})
+                cases.append((
+                    'claimed reports an old person claim',
+                    (rc, out.splitlines(), err),
+                    (0, ['#12 issue 12 claim lapsed: @calef has no pull request'], '')))
+                rc, out, err = claimed_run(
+                    [issue(7, '2026-12-01T00:00:00Z', '', assignees=('calef',),
+                           comments=[comment(claim_pull_a, login='calef')])], {})
+                cases.append((
+                    'claimed leaves a failed pull read unprinted',
+                    (rc, out.splitlines(), err),
+                    (0, [], 'triage: #7: claim pull not read\n')))
+                rc, out, err = claimed_run(
+                    [issue(8, '2026-12-01T00:00:00Z', '', assignees=('calef',),
+                           author={'login': 'stranger'}, title='SECRET-TITLE')], {})
+                cases.append((
+                    'claimed withholds an untrusted issue\'s title',
+                    (rc, out.splitlines(), err),
+                    (0, ['#8 untrusted intake'], '')))
+                rc, out, err = claimed_run(
+                    [issue(number, '2026-12-01T00:00:00Z', '', assignees=('calef',),
+                           label_names=(label_name,))
+                     for number, label_name in enumerate(
+                         ('repo-owners', 'blocked', 'needs-bench', 'wontfix',
+                          'repo-ledger'), start=21)],
+                    {})
+                cases.append((
+                    'claimed skips ignored, held, closed-label and ledger issues',
+                    (rc, out.splitlines(), err), (0, [], '')))
+                bad_fake, _ = fake_inbox([])
+                bad_claimed = [
+                    run_main(['claimed', 'o/r', '1'], bad_fake),
+                    run_main(['claimed', 'o/r', '--label', 'blocked'], bad_fake)]
+                cases.append((
+                    'claimed bad usage exits 2',
+                    [(code, 'triage.py claimed <owner>/<repo>' in error)
+                     for code, _, error in bad_claimed],
+                    [(2, True), (2, True)]))
+                rc, out, err = claimed_run(
+                    [issue(13, '2026-12-01T00:00:00Z', '', assignees=('calef',),
+                           comments=[comment(claim_pull_a, login='stranger')])],
+                    {'o/r#24': ('OPEN', None)})
+                cases.append((
+                    'claimed ignores an outsider claim marker',
+                    (rc, out.splitlines(), err),
+                    (0, ['#13 issue 13 claim lapsed: assigned to @calef, no claim comment'],
+                     '')))
+                rc, out, err = claimed_run(
+                    [issue(14, '2026-12-01T00:00:00Z', '', assignees=('calef',),
+                           comments=[comment(claim_pull_a, login='calef'),
+                                     comment(release_marker, login='stranger')])],
+                    {'o/r#24': ('CLOSED', '2026-12-01T00:00:00Z')})
+                cases.append((
+                    'claimed ignores an outsider release marker',
+                    (rc, out.splitlines(), err),
+                    (0, ['#14 issue 14 claim lapsed: lane `lane/a` pull o/r#24 CLOSED'],
+                     '')))
+                rc, out, err = claimed_run(
+                    [issue(15, '2026-12-01T00:00:00Z', '', assignees=('calef',),
+                           comments=[comment(claim_pull_a, login='calef'),
+                                     comment(claim_pull_b, login='calef')])],
+                    {'o/r#24': ('CLOSED', '2026-12-01T00:00:00Z'),
+                     'o/r#25': ('OPEN', None)})
+                cases.append((
+                    'claimed keeps the first member claim',
+                    (rc, out.splitlines(), err),
+                    (0, ['#15 issue 15 claim lapsed: lane `lane/a` pull o/r#24 CLOSED'],
+                     '')))
+                rc, out, err = claimed_run(
+                    [issue(16, '2026-12-01T00:00:00Z', '', assignees=('calef',),
+                           comments=[comment(claim_pull_a, login='calef'),
+                                     comment(release_marker, login='calef')])],
+                    {'o/r#24': ('OPEN', None)})
+                cases.append((
+                    'claimed reports after a member release',
+                    (rc, out.splitlines(), err),
+                    (0, ['#16 issue 16 claim lapsed: assigned to @calef, no claim comment'],
+                     '')))
+            finally:
+                globals()['now'] = claim_saved_now
+
             def fake_paged(*args, input_text=None):
                 return json.dumps(issue_pages(
                     [issue(91, '2026-12-19T00:00:00Z', all_fields),
@@ -2135,10 +2616,13 @@ def selftest():
                   'body': 'body text',
                   'comments': [{'author': {'login': 'member'},
                                 'body': 'Triage: missing Priority.',
+                                'createdAt': None,
                                 'edit': {'author': {'__typename': 'User', 'login': 'member'},
                                          'lastEditedAt': None, 'editor': None}}],
                   'author': {'login': 'app/github-actions', 'is_bot': True},
-                  'priority': None}]))
+                  'priority': None,
+                  'closed_by': [],
+                  'assignedAt': None}]))
 
             mapped_bot_fixture = [issue(
                 93, '2026-12-19T00:00:00Z', 'body text',
@@ -3152,6 +3636,18 @@ def selftest():
                           author={'login': 'outsider'},
                           label_names=('intake-accepted',)),
                 ],
+                'o/hostold': [
+                    issue(108, '2026-12-17T00:00:00Z', half_fields,
+                          author={'login': 'calef'},
+                          comments=[comment('Triage: missing Acceptance, Priority.',
+                                            created='2026-12-10T00:00:00Z')]),
+                ],
+                'o/hostnew': [
+                    issue(108, '2026-12-17T00:00:00Z', half_fields,
+                          author={'login': 'calef'},
+                          comments=[comment('Triage: missing Acceptance, Priority.',
+                                            created='2026-12-19T00:00:00Z')]),
+                ],
             }
             stale_calls = []
 
@@ -3177,6 +3673,42 @@ def selftest():
 
             try:
                 globals()['now'] = fake_now
+                actions_issue = issue(
+                    110, '2026-12-10T00:00:00Z', half_fields,
+                    author={'login': 'app/github-actions', 'is_bot': True},
+                    comments=[comment('Triage: missing Acceptance, Priority.',
+                                      login='github-actions', bot=True,
+                                      created='2026-12-10T00:00:00Z')])
+                fake, _ = fake_inbox([actions_issue])
+                rc, out, _ = run_main(['missing', 'nifeos/x'], fake)
+                cases.append((
+                    'missing lists a github-actions issue with a Triage comment',
+                    (rc, out.splitlines()),
+                    (0, ['#110 missing: Acceptance, Priority'])))
+                fake, _ = fake_inbox([actions_issue])
+                rc, out, _ = run_main(['missing', 'stranger/x'], fake)
+                cases.append((
+                    'missing omits a github-actions issue outside our organizations',
+                    (rc, out.splitlines()), (0, [])))
+                host_old_issue = issue(
+                    111, '2026-12-13T00:00:00Z', half_fields, author={'login': 'calef'},
+                    comments=[comment('Triage: missing Acceptance, Priority.',
+                                      created='2026-12-10T00:00:00Z')])
+                fake, _ = fake_inbox([host_old_issue])
+                rc, out, _ = run_main(['missing', 'o/r'], fake)
+                cases.append((
+                    'missing lists a host-account issue after host_days',
+                    (rc, out.splitlines()),
+                    (0, ['#111 missing: Acceptance, Priority'])))
+                host_new_issue = issue(
+                    111, '2026-12-13T00:00:00Z', half_fields, author={'login': 'calef'},
+                    comments=[comment('Triage: missing Acceptance, Priority.',
+                                      created='2026-12-19T00:00:00Z')])
+                fake, _ = fake_inbox([host_new_issue])
+                rc, out, _ = run_main(['missing', 'o/r'], fake)
+                cases.append((
+                    'missing omits a host-account issue before host_days',
+                    (rc, out.splitlines()), (0, [])))
                 rc, out, _ = run_main(['stale', 'o/old', 'o/fresh', 'o/answered'], fake_stale)
                 cases += [
                     ('stale lists old untriaged issue', (rc, out),
@@ -3212,6 +3744,14 @@ def selftest():
                 rc, out, _ = run_main(['stale', 'o/fieldasked'], fake_stale)
                 cases.append(('stale reports a commented issue whose field is set', (rc, out),
                               (0, 'o/fieldasked#107 72h\n')))
+                rc, out, _ = run_main(['stale', 'o/hostold'], fake_stale)
+                cases.append((
+                    'stale reports a host-account issue after host_days',
+                    (rc, out), (0, 'o/hostold#108 72h\n')))
+                rc, out, _ = run_main(['stale', 'o/hostnew'], fake_stale)
+                cases.append((
+                    'stale omits a host-account issue before host_days',
+                    (rc, out), (0, '')))
                 accepted_numbers.add(50)
                 rc, out, _ = run_main(['stale', 'o/outside'], fake_stale)
                 accepted_numbers.clear()
@@ -3232,6 +3772,11 @@ def selftest():
                 cases.append(
                     ('for_owner leaves out an issue that is not accepted',
                      [i['number'] for i in got], [40, 105, 103]))
+                got = for_owner('o/r', [by_repo['o/hostold'][0]], labels,
+                                fleet_trust, settings)
+                cases.append(
+                    ('for_owner keeps a host-account issue after host_days',
+                     [i['number'] for i in got], [108]))
             finally:
                 globals()['now'] = saved_now
         finally:

@@ -39,6 +39,9 @@ command = "script/claim"
 budget = 10
 # An untriaged issue older than this many hours is stale; `triage.py stale` reports it.
 age_hours = 24
+# An incomplete host-account issue with no Agent ID is fleet-agent-filed after this many days
+# from its oldest trusted Triage: missing comment.
+host_days = 7
 
 [governance]
 # The GitHub login (calef) or org/team slug (nifeos/crate-maintainers) that findings, naming
