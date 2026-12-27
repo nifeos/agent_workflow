@@ -65,7 +65,7 @@ body:
     id: priority
     attributes:
       label: Priority
-      description: "At least the Severity; leave blank to take it. A high Severity gives Urgent."
+      description: "At least the Severity; leave blank to take it. A high Severity gives Urgent. By what happens if the work waits; see [Priority levels](https://github.com/nifeos/agent_workflow/blob/main/agents/repo-owner/priority.md)."
       options:
         - high
         - medium
