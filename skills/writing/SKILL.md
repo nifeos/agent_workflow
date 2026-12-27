@@ -90,15 +90,18 @@ New work, such as a feature or a design, is not a finding: it gets its own issue
 
 A check that a release of partsfoundry/crate-workflows adds or tightens, and that needs a change
 in more than one repository, is tracked in one checklist issue in partsfoundry/crate-workflows,
-which whoever publishes the release files before it publishes, running the caller census without
-`--file-issue`, not in an issue in each repository. The checklist issue has one checklist line for
-each affected repository, saying which file and change it needs, and no issue is filed in those
-repositories. The checklist issue carries the label `blocked` while a line is unticked, so no lane
-takes it, and the owner of partsfoundry/crate-workflows closes it when every line is ticked. The
-lane that moves a repository's `crate-workflows` pin does its line's change in the same pull
-request; the lane comments `<owner>/<repo>: <pull request URL>` on the checklist issue when it
-arms, and the owner of partsfoundry/crate-workflows ticks the line once that pull request has
-merged (`agents/repo-owner.md`, "Delegation"). A repository gets its own issue when its fix needs a
+which the lane that adds or tightens the check files before its pull request merges, running the
+caller census without `--file-issue`, not in an issue in each repository. Its title begins
+`Checklist:`, and a lane finds the open ones with
+`gh issue list -R partsfoundry/crate-workflows --state open --search 'Checklist in:title'`. The
+checklist issue has one checklist line for each affected repository, saying which file and change
+it needs, and no issue is filed in those repositories. The checklist issue carries the label
+`blocked` while a line is unticked, so no lane takes it, and the owner of
+partsfoundry/crate-workflows closes it when every line is ticked. The lane that moves a
+repository's `crate-workflows` pin does its line's change in the same pull request; the lane
+comments `<owner>/<repo>: <pull request URL>` on the checklist issue when it arms, and the owner of
+partsfoundry/crate-workflows ticks the line once that pull request has merged
+(`agents/repo-owner.md`, "Delegation"). A repository gets its own issue when its fix needs a
 design, a decision or more than the pin move, for example whether the crate supports 32-bit
 targets.
 

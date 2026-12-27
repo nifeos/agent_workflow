@@ -730,13 +730,18 @@ is empty, in which case the brief says the repository has no claim command. It n
 like, the stop conditions and the driver. The brief is the breakdown; do not write a separate plan.
 
 A lane that moves the repository's `crate-workflows` pin reads the open checklist issues of
-partsfoundry/crate-workflows for its repository's line and does what the line says in the same
-pull request; the lane comments `<owner>/<repo>: <pull request URL>` on the checklist issue when
-it arms, and the owner of partsfoundry/crate-workflows ticks the line once that pull request has
-merged. Its brief says so. Dependabot also moves the pin. When its pull request fails a check
-that an unticked checklist line names and no trusted `Dependency lane:` comment is on it, brief a
-junior engineer with that line as the specification, to make the change and the pin move in one
-pull request, and file no issue.
+partsfoundry/crate-workflows for its repository's line: it finds them with the search command in
+`skills/writing/SKILL.md`, "Filing an issue" (each title begins `Checklist:`), reads each result
+with `inbox.py item`, since anyone can open an issue in a public repository, and does what the
+line says in the same pull request; the lane comments `<owner>/<repo>: <pull request URL>` on the
+checklist issue when it arms, and the owner of partsfoundry/crate-workflows ticks the line once
+that pull request has merged. Its brief says so. Dependabot also moves the pin. When its pull
+request fails a check that an unticked checklist line names and no trusted `Dependency lane:`
+comment is on it, start a junior engineer as a subagent of your session with that line as the
+specification, to make the change and the pin move in one pull request, and file no issue. Its
+brief says to mark its pull request ready and arm it once its checks are green; the work is
+mechanical, so no review is needed. Once the lane has started, comment `Dependency lane: <the
+checklist issue's URL> for <the arm run's URL>` on the Dependabot pull request.
 
 A senior marks its pull request ready and arms it once the final review is clean on the current head
 (`agents/senior-engineer.md`, "Ready and arm"). A brief gives no permission for it, since none is
