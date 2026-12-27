@@ -114,9 +114,10 @@ not code: the one edit you make yourself is a pull request's body or a comment.
      the work touches the kernel, a wire format, a published crate's interface or a trust,
      permission or acceptance boundary, or spans more than about five files. Launch the reviewer
      with the pull request's URL, and answer with a junior's commit. Run it again only when an
-     answer changed a file, whatever the file holds, with anything but the review's own suggested
-     text ("Ready and arm", "Clean on the current head"), or when the review says that it was cut
-     short: its Blocking finding is answered by a new review alone.
+     answer changed a file, whatever the file holds, unless the change only applies the review's
+     own suggested text for findings that are not Blocking ("Ready and arm", "Clean on the current
+     head"), or when the review says that it was cut short: its Blocking finding is answered by a
+     new review alone.
    - **A small blocker in the same repository.** When a review finding needs a mechanical change
      elsewhere in the same repository, such as a pin moved to a newer tag, add it to this pull
      request's specification, with a `Closes #<M>` line when an issue for it exists, and have the
@@ -340,13 +341,14 @@ every commit after the one it read is one of these three:
   that it brings in from the base do not count;
 - a commit with one parent that changes no file (`git show --format= --name-only <commit>` prints
   nothing);
-- a commit with one parent that only applies that review's own suggested text word for word. The
-  suggestion is in the posted review, in its body or an inline comment, so compare `git show
-  <commit>` with it: each added line is the suggested text, at the place the finding names, each
-  removed line is one that the text replaces, and nothing else changes. Reworded, shortened,
-  extended or corrected text is not this, nor is a change that the review describes without giving
-  its text, nor any other edit in the same commit, however trivial. When you cannot tell, it is
-  not this.
+- a commit with one parent that only applies, word for word, that review's own suggested text for
+  findings that are not Blocking. A fix for a Blocking finding is never this, even when it is the
+  review's text word for word. The suggestion is in the posted review, in its body or an inline
+  comment, so compare `git show <commit>` with it: each added line is the suggested text, at the
+  place the finding names, each removed line is one that the text replaces, and nothing else
+  changes. Reworded, shortened, extended or corrected text is not this, nor is a change that the
+  review describes without giving its text, nor any other edit in the same commit, however trivial.
+  When you cannot tell, it is not this.
 
 After any other commit, a merge with a resolved conflict included, the final review runs again
 first. `ruling.py release` still needs a review at the current head (`skills/writing/SKILL.md`,
