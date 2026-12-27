@@ -747,8 +747,9 @@ Measured by https://github.com/calef/agent-workflow-permission-canary/actions/ru
   dispatcher (#164, not built) will detect auto-merge armed by any actor other than the shepherd's
   token or a human member, ruled at
   https://github.com/nifeos/agent_workflow/issues/164#issuecomment-7873254083 as part of the detection
-  ruling. Since a senior arms its own pull request once the final review is clean (#489), the
-  proposal is that it accepts a senior's token when that review is there
+  ruling. Since a senior arms its own pull request once the final review is clean or it needs none
+  (#489), the proposal is that it accepts a senior's token when that review is there or it needs
+  none
   (https://github.com/nifeos/agent_workflow/issues/164#issuecomment-7969153964).
 
 ### App tokens

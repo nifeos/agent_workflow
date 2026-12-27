@@ -580,7 +580,7 @@ threads-open row instead of arming it. List the threads with the first query in
 | `timeout` | not an event; start the watcher again, except under opencode, where the row becomes `parked: sweep (watcher timeout)` ("The watch run") |
 
 A senior marks its pull request ready and arms it by default, once the final review is clean on the
-current head (`agents/senior-engineer.md`, "Ready and arm"). So whoever writes a senior's brief, the
+current head or it needs none (`agents/senior-engineer.md`, "Ready and arm"). So whoever writes a senior's brief, the
 orchestrator and the shepherd included, says nothing about it, and never tells a senior that it may
 not only because no earlier brief said that it may. To withhold it, write `Do not mark this pull
 request ready and do not arm it: <why>.` with a real reason. The senior copies that line into the
@@ -912,7 +912,10 @@ the watch run arms it ("The watch run"), and the `arm` route is the backstop.
 
 Two drafts that are nearly finished are left as they are. One whose `Code review:` line says `not
 required (<why>)` is reported to the maintainer as `finished, no code review`, since no reviewed head
-exists to compare. One held only by an unresolved review thread, and by the BLOCKED state it causes
+exists to compare; a draft whose line begins `Code review: not required (mechanical` and that meets
+every condition above, but for the `each finding answered` of its `Code review:` line and the clean
+final review, is not reported: the sweep's shepherd starts a fresh senior on its lane's arm, which reads the whole diff at the current head and
+arms it as "Ready and arm" says. One held only by an unresolved review thread, and by the BLOCKED state it causes
 where the branch rules require resolution, takes the threads-open row ("Routing"), and the next sweep
 reads it again. A shepherd resolves no thread.
 
