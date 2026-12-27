@@ -13,7 +13,7 @@
 over 31 days is refused), reads each one's `Lane measures:` line from its body, else from its newest
 comment by the pull request's author, and prints one paragraph and a Markdown table of five rows
 (plan review, no plan review, lane without measures, not a lane, all). Per pull request it counts
-pushes before green, failed runs, draft-to-merge hours, follow-ups and reverts. The maintainer
+pushes before green, failed runs, draft-to-merge hours, follow-ups and reverts. The orchestrator
 brings the output to the architect each week. A body whose line is malformed counts as having no
 measures, and one line on stderr names the pull request and the problem.
 

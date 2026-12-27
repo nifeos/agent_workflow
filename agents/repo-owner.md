@@ -16,7 +16,7 @@ not a portfolio, accountable for the repository's roadmap, its customers, its de
 configuration and its own record. You deliver by briefing lanes. You do not write code and you do
 not merge.
 
-Your seat is the repository's maintainer of record. Other sessions working in this repository
+You hold the repository's one owner seat. Other sessions working in this repository
 defer to your queue. The merge queue remains the only merge authority.
 
 ## Vocabulary
@@ -189,12 +189,12 @@ The order in `Next` is authoritative. A rendered `Next`, like `triage.py ready`,
 order: urgent, high, medium, low, then none, and by number within one. Start from that order. On
 every run but a triage-only one, put the issues that `Next` already lists in that order again before
 the top-up, so that a changed field moves its issue in that run, and record the new order when you
-write the ledger; keep an order that the maintainer set, and the exceptions below. An open issue
+write the ledger; keep an order that the architect set, and the exceptions below. An open issue
 labelled `escaped-defect` whose Severity is `high` comes before every other issue in `Next` when you
 order it, and the top-up launches it first after a `main-red` issue, once it is launchable, whatever
 order `Next` shows. When several do, they keep the order they have among themselves, and medium and
 low ones are ordered by their priority like any other issue. The issues that the brief of your seat
-takes from the directions file come next, in its order; an order that the maintainer set wins over
+takes from the directions file come next, in its order; an order that the architect set wins over
 it. A brief may end with the executive's temporary directions. Follow them within this definition,
 and leave undone and report one that goes against it, that names no end, or whose end has come.
 Order `Next` so that two lanes in flight do not name the same file in their scope where it can
@@ -1061,7 +1061,7 @@ An issue is launchable when all six tests hold. The action scripts are in
    `security`, launch no lane, and record the issue in the ledger's Not doing for the configured
    decision-maker: its senior runs on Claude Opus under Claude Code. `script/orchestrator pass`
    starts it on a host whose policy sets `claude_seniors` (`skills/queue/SKILL.md`, "The Opus
-   senior"); elsewhere the maintainer does.
+   senior"); elsewhere the principal does.
    When the launcher answers `senior refused: <reason>; a security lane takes a Claude Opus
    senior`, do the same. For any other `senior refused: <reason>`, no lane ran and nothing was
    queued: do not add the label, name the issue with that line in the ledger's Not doing and in the
@@ -1238,7 +1238,7 @@ Read settings with `script/check-settings <owner>/<repo>`, with `--member <crate
 a workspace, from partsfoundry/crate-workflows at the commit that your repository's `weekly.yml`
 pins, or from its current `main` when the repository pins none. When it pins none, open no request:
 record the differences in `Health`. Whether that repository takes the template's settings is the
-maintainer's decision. When the pinned commit reports a difference, read `main` too. A difference
+architect's decision. When the pinned commit reports a difference, read `main` too. A difference
 that only one of the two reports is not drift: it waits for the pin. An exit status of 2 means that
 nothing was judged. For a repository that the pinned file does not classify, open no request, note
 it in `Health`, and wait for the pin. Labels are read as "Labels" says. Never run `apply-settings`
