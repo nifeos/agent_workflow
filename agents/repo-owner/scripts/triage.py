@@ -245,7 +245,8 @@ BUGS.
 10. `ready` and `set-priority` can disagree about the need of a waiter once #746 (the pull request
     of #706) lands, since `set-priority` reads one repository.
 11. A refused comment after the field write leaves the new level with no record, which a later run
-    reads as set by hand.
+    reads as set by hand. Posting `Priority set to <word>: <reason>` on the issue restores the
+    record.
 12. A level that `raise` set, with no record, reads as set by hand.
 13. A level that a person sets by hand to the filed Priority, or to the last recorded level, is not
     told from an agent's.
@@ -1229,8 +1230,13 @@ def set_priority_level(repo, number, word, reason, settings):
         raise Failure(f'#{number} the organization has no Priority option {word}')
     field, options = found['field']
     set_priority(found['id'], (field, options[word]))
-    gh('issue', 'comment', str(number), '-R', repo, '--body',
-       PRIORITY_SET_COMMENT.format(level=word, reason=reason))
+    try:
+        gh('issue', 'comment', str(number), '-R', repo, '--body',
+           PRIORITY_SET_COMMENT.format(level=word, reason=reason))
+    except Failure as err:
+        raise Failure(
+            f"#{number} Priority is now {word}, and the comment was refused ({err}); post "
+            f"'Priority set to {word}: {reason}' on the issue to restore the record")
     print(f"#{number} Priority {value or 'unset'} to {word}")
     return 0
 
@@ -3282,8 +3288,10 @@ def selftest():
             cases.append((
                 'set-priority: a refused comment exits 1 after the field write',
                 (got[:3], writes(got[4]), issue_comments(got)),
-                ((1, '', 'triage.py: gh: refused\n'), [priority_write('High')],
-                 [record_call()])))
+                ((1, '', "triage.py: #140 Priority is now high, and the comment was refused "
+                  "(gh: refused); post 'Priority set to high: because' on the issue to restore "
+                  'the record\n'),
+                 [priority_write('High')], [record_call()])))
 
             def waiter(number, level, **given):
                 return issue(number, '2026-12-19T00:00:00Z', all_fields, priority=level,
