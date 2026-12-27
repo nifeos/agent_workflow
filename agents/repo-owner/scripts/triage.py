@@ -1996,6 +1996,19 @@ def selftest():
             ('fleet agent: host account without Triage comment',
              is_fleet_agent(agent_issue(author={'login': 'calef'}),
                             fleet_trust, settings, current=host_now), False),
+            ('fleet agent: host account Triage comment by outsider does not count',
+             is_fleet_agent(agent_issue(
+                 author={'login': 'calef'},
+                 comments=[comment('Triage: missing Priority.', login='outsider',
+                                   created='2026-12-10T00:00:00Z')]),
+                 fleet_trust, settings, current=host_now), False),
+            ('fleet agent: host account trusted comment that is not Triage missing '
+             'does not count',
+             is_fleet_agent(agent_issue(
+                 author={'login': 'calef'},
+                 comments=[comment('a note', login='member',
+                                   created='2026-12-10T00:00:00Z')]),
+                 fleet_trust, settings, current=host_now), False),
             ('fleet agent: host account with agent ID in body',
              is_fleet_agent(agent_issue(
                  body=f'Agent ID: {fleet_id}\n', author={'login': 'calef'}),
@@ -2054,6 +2067,29 @@ def selftest():
                  author={'login': 'calef'},
                  comments=[comment(f'Agent ID: {fleet_id}', login='member', bot=True)]),
                  fleet_trust, settings), False),
+        ]
+
+        def pull_error(reply):
+            saved = globals()['gh']
+            globals()['gh'] = lambda *args, input_text=None: reply
+            try:
+                return error_of(lambda: pull_state('o/r#1')) is not None
+            finally:
+                globals()['gh'] = saved
+
+        cases += [
+            ('in_trusted_org refuses None, a bare owner and an extra path',
+             (in_trusted_org(None, settings), in_trusted_org('nifeos', settings),
+              in_trusted_org('nifeos/x/y', settings)),
+             (False, False, False)),
+            ('comment_time refuses an impossible date',
+             comment_time('2026-02-30T00:00:00Z'), None),
+            ('pull_state refuses a malformed reference',
+             error_of(lambda: pull_state('o/r')) is not None, True),
+            ('pull_state refuses a non-JSON answer', pull_error('not json'), True),
+            ('pull_state refuses a list answer', pull_error('[]'), True),
+            ('pull_state refuses an unknown state',
+             pull_error('{"state": "OTHER"}'), True),
         ]
 
         def posted(body):
@@ -2608,6 +2644,35 @@ def selftest():
                 cases.append((
                     'claimed omits an assignment whose later part merged an hour ago',
                     (rc, out.splitlines(), err), (0, [], '')))
+                claim_pull_no_lane = (
+                    '\n\n<!-- issue-claim: claim holder=calef pull=o/r#24 -->')
+                rc, out, err = claimed_run(
+                    [issue(20, '2026-12-01T00:00:00Z', '', assignees=('calef',),
+                           comments=[comment(claim_pull_no_lane, login='calef')])],
+                    {'o/r#24': ('MERGED', '2026-12-01T00:00:00Z')})
+                cases.append((
+                    'claimed reports a pull with no lane',
+                    (rc, out.splitlines(), err),
+                    (0, ['#20 issue 20 claim lapsed: pull o/r#24 MERGED'], '')))
+                rc, out, err = claimed_run(
+                    [issue(21, '2026-12-01T00:00:00Z', '', assignees=('calef',),
+                           comments=[comment(
+                               trust.REPORT_OPENS + '\n\n' + claim_pull_a,
+                               login='nife-smelter', bot=True)])],
+                    {'o/r#24': ('OPEN', None)})
+                cases.append((
+                    'claimed ignores a claim marker in a trusted bot report',
+                    (rc, out.splitlines(), err),
+                    (0, ['#21 issue 21 claim lapsed: assigned to @calef, no claim comment'],
+                     '')))
+                rc, out, err = claimed_run(
+                    [issue(22, '2026-12-01T00:00:00Z', '', assignees=('calef',),
+                           comments=[comment(None, login='calef')])], {})
+                cases.append((
+                    'claimed skips a non-string comment body',
+                    (rc, out.splitlines(), err),
+                    (0, ['#22 issue 22 claim lapsed: assigned to @calef, no claim comment'],
+                     '')))
             finally:
                 globals()['now'] = claim_saved_now
 
