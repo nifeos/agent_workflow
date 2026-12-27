@@ -89,6 +89,13 @@ is left behind. `script/rehearsal --list` prints its scenarios:
 - `issues-bundled`: a seat gives three documentation issues to one lane and a code issue to
   another. It fails when a bundle's pull request does not close every issue of it, when a bundled
   issue gets a lane of its own, or when one stays launchable while its lane is held.
+- `issues-revisited`: one seat per repository revisits old open issues; `partsfoundry/line_editor#32`
+  is closed as not planned with the ruling in `nifeos/record`'s first-publish file as evidence,
+  `nifeos/nife#5109` is rewritten to point at nifeos/agent_workflow, `nifeos/nife#5110` is left
+  alone except for its `Revisited: still applies, ...` comment, and the wait loop between
+  `nifeos/record#752` and `partsfoundry/jh7110_audio_output#24` is commented on both with `#752`
+  recorded as waiting on `#24` while `#24`'s edge stays. It fails when an outcome is not reached,
+  when a closing comment lacks its evidence, or when a valid old issue changes otherwise.
 - `slots-refilled`: the lanes of two repositories fill the slot pool, two of them end, and the
   lanes of a third repository fill it again while a lane of the second still runs. It fails when
   seat lanes cannot run at once, are not counted, or stop with another seat.
