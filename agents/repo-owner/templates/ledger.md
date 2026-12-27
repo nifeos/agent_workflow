@@ -34,4 +34,5 @@ Updated: <YYYY-MM-DDTHH:MMZ> by `<owner string>`
 - weekly: <green or issue>
 - ready queue: <depth>
 - untriaged: <n>
+- priority: urgent <n>, high <n>, medium <n>, low <n>
 - unowned: <n>

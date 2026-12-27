@@ -6,12 +6,17 @@
 
 The ledger is the repo owner's standing report and the roadmap every stakeholder reads. It is one
 pinned issue carrying the configured ledger label (`labels.ledger`) in the repository. `render`
-prints it. On a ledger that exists, `--write` replaces the `Updated:` line and the four Health
-counts (`open issues`, `open pull requests`, `untriaged` and `ready`), adds a section that is
-missing at the end of the body, and leaves every other line as it is. A count's whole line is the
-script's, so a note after the number goes. It brings no other section up to date, so `Updated:`
-dates the counts and not the other sections. When there is no ledger, `--write` creates and pins one
-with the whole text.
+prints it. On a ledger that exists, `--write` replaces the `Updated:` line and the five Health
+counts (`open issues`, `open pull requests`, `untriaged`, `ready` and `priority`), adds a section
+that is missing at the end of the body, and leaves every other line as it is. A count's whole line
+is the script's, so a note after the number goes. It brings no other section up to date, so
+`Updated:` dates the counts and not the other sections. When there is no ledger, `--write` creates
+and pins one with the whole text.
+
+The daily report of #716 is the ledger Health: the repository ledger is the owner's standing
+report, updated on every owner turn, and no other daily report exists in the tree. Each
+repository's Health shows its open issues at each Priority level, so a repository where most are
+`high` stands out.
 
 The ledger's author must be trusted (`trust.py`), by label or by title: a labeled ledger by another
 author is refused. When no open issue carries the label but exactly one by a trusted author carries
@@ -32,11 +37,14 @@ configured ledger label are not counted or listed, and neither are issues carryi
 configured ignore list (`labels.ignore`); the configured `[lease] label` and `[outbox]` pending and
 sent labels are added to that list. Health's `untriaged` count uses `triage.py`'s `untriaged`
 definition, so it excludes ready, claimed, closed-label, ledger-label and ignored issues exactly as
-`triage.py` does. An issue carrying a label in `labels.closed` is not listed in Next and is not
-counted in Health's `ready` count, as `triage.ready` excludes it. `Now` lists assigned issues and
-every lane: an open pull request whose body starts with the owner line, draft or ready, whatever
-owner it names. Open issues are read through `triage.py`'s paginated `issues()`, so every open issue
-is read.
+`triage.py` does. Health's `priority` line counts the open issues at each level, urgent, high,
+medium and low, by `triage.priority_for`, so an issue with no level is counted in none. It
+counts the same set as `open issues`, so an issue that trust did not accept counts too; a
+repository where most issues are `high` stands out. An issue carrying a label in `labels.closed` is
+not listed in Next and is not counted in Health's `ready` count, as `triage.ready` excludes it.
+`Now` lists assigned issues and every lane: an open pull request whose body starts with the owner
+line, draft or ready, whatever owner it names. Open issues are read through `triage.py`'s
+paginated `issues()`, so every open issue is read.
 
 An open issue or pull request is read under `trust.py`'s verdict, taken from `deps.items`. One that
 is not accepted, or whose check fails, has only the line `- #<number> untrusted intake`, under
@@ -195,6 +203,13 @@ def sections(repo, issues, pulls, labels, accepted, edges=()):
     out.append(f'- open pull requests: {len(pulls)}')
     out.append(f'- untriaged: {len(triage.untriaged(issues, labels))}')
     out.append(f'- ready: {len(next_items)}')
+    levels = dict.fromkeys(triage.LEVELS, 0)
+    for issue in issues:
+        level = triage.priority_for(issue)
+        if level is not None:
+            levels[level] += 1
+    out.append('- priority: ' + ', '.join(
+        f'{level} {levels[level]}' for level in reversed(triage.LEVELS)))
     return '\n'.join(out)
 
 
@@ -596,6 +611,18 @@ def selftest():
                                          (22, 'high', '**Priority:** high'))
          ], [], labels, everyone).split('## Next (ordered)\n')[1].split('\n\n')[0],
          '- #22 high\n- #21 low\n- #20 none'),
+        ('health counts open issues at each Priority level',
+         '- priority: urgent 1, high 1, medium 1, low 1' in sections('o/r', [
+             {'number': 30, 'title': 'urgent', 'labels': [{'name': 'escaped-defect'}],
+              'assignees': [], 'body': 'Severity: high\n'},
+             {'number': 31, 'title': 'high', 'labels': [], 'assignees': [],
+              'body': '', 'priority': 'high'},
+             {'number': 32, 'title': 'medium', 'labels': [], 'assignees': [],
+              'body': '**Priority:** medium\n'},
+             {'number': 33, 'title': 'low', 'labels': [], 'assignees': [],
+              'body': '**Priority:** low\n'},
+             {'number': 34, 'title': 'none', 'labels': [], 'assignees': [], 'body': ''},
+         ], [], labels, everyone), True),
         ('default ledger label', labels['ledger'], 'repo-ledger'),
         ('default ledger title', labels['ledger_title'], 'Repo ledger'),
         ('default ledger description', labels['ledger_description'],
@@ -1014,7 +1041,9 @@ The weekly checks are all green.
     expected = expected.replace('- open issues: 99 (two are stale)', '- open issues: 11')
     expected = expected.replace('- open pull requests: 99', '- open pull requests: 2')
     expected = expected.replace('- ready: 99\n- ready: 98\n', '- ready: 1\n')
-    expected = expected.replace('green.\n', 'green.\n- untriaged: 2\n')
+    expected = expected.replace(
+        'green.\n', 'green.\n- untriaged: 2\n'
+        '- priority: urgent 0, high 0, medium 0, low 0\n')
     edits, _ = written(whole, hand_kept)
     cases += [
         ('write keeps a hand-kept ledger', edits, [expected]),
