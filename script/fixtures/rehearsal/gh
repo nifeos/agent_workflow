@@ -621,11 +621,19 @@ def search_issues(state, words):
 def issue(state, words):
     if words[:1] == ['list']:
         if len(words) != 9 or words[1] != '-R' or words[3] != '--state' or words[4] != 'open' \
-                or words[5] != '--json' or words[6] != 'number,body,blockedBy,author,labels' \
+                or words[5] != '--json' \
+                or words[6] not in ('number,body,blockedBy,author,labels',
+                                    'number,labels,assignees') \
                 or words[7] != '--limit' or words[8] != '1000':
             raise Unmatched('issue list call')
         name = words[2]
         repo = repository(state, name)
+        if words[6] == 'number,labels,assignees':
+            return emit([{'number': one['number'],
+                          'labels': [{'name': label} for label in one['labels']],
+                          'assignees': [{'login': login} for login in one['assignees']]}
+                         for one in repo['items']
+                         if one['kind'] == 'issue' and is_open(one)])
         # deps.py reads the author and labels too: its trust gate withholds an unaccepted item.
         return emit([{'number': one['number'], 'body': one['body'],
                       'author': {'login': one['author'], 'is_bot': False},
