@@ -3,7 +3,8 @@
 sweep when it is due, then seat repository owners.
 
 `script/orchestrator` imports this module for `pass`, `take` and `status`; it is not a command. A
-pass calls no model and waits for no run. It starts, in this order, the plan and final reviews that
+pass calls no model, except in the small run that asks a held provider, and it waits for no other
+run. It starts, in this order, the plan and final reviews that
 wait, the junior hand-offs that wait (oldest first), the starts that the launcher queued, the
 seniors for the juniors that ended and that nobody took, the Claude Sonnet and Opus seniors that are
 due, the seniors for the lanes whose senior ended with nothing to wait for, the sweep that is due,
@@ -365,6 +366,14 @@ take those first. The line orders and does nothing else: it lifts no rest, hold,
 `seats_max`, `slots`, `starts_per_day` and the cap hold as before. A file or line that cannot be
 used is ignored whole, and the line of the pass has `directions-ignored (<why>)`.
 
+The executive's temporary directions for owners are the files of `seat-briefs/` beside the host's
+policy file (`script/orchestrator_directions.py`). Each seat, in a dry run too, reads `all.md` and
+then `<owner>--<repository>.md`, and its brief ends with `SEAT_TEXT_BRIEF` and their texts. The text
+lifts no test, hold or limit, since the pass never acts on it. The line of the pass has
+`seat-text <repository> <file name>...` for each seat that started or was queued with a text, or
+in a dry run would start, and `seat-text-ignored <file name> (<why>)`, once for each file that was
+refused. A refused file never stops a seat.
+
 A seat that only the cap on unfinished pull requests stopped does not rest as idle. Each pass, one
 that ends early too, reads the count that the launcher keeps and, when it is at the limit, records
 in `capped_seats` each seat that runs, or ended under `CAP_SEEN_MINUTES` ago, and had started when
@@ -473,7 +482,7 @@ says nothing of the provider. When a refusal decides the word, the line of the p
 A pass that knows that the fleet is not paused and has moved deals with the hold before anything can
 end it for slots or the daily limit. A hold of a host that `flash_host` no longer names ends. A
 standing hold is reported once, in one line of `pass.log` that begins with the time and
-`MAINTAINER`, and once the hold, or the last probe, is `PROBE_MINUTES` old the pass runs
+`ORCHESTRATOR`, and once the hold, or the last probe, is `PROBE_MINUTES` old the pass runs
 `script/opencode_junior probe` and reads the fleet's state and gate again. A probe that ends the
 hold adds the line `<time> provider <host> answers`, and that same pass starts work. A dry run
 prints `would report provider <word>` and `would probe <host>`, does neither and writes nothing. The
@@ -537,7 +546,7 @@ start beside that senior. A `pass.json` that cannot be parsed
 refuses `take` too, so no agent routes an ended junior until it is repaired. The log of a `drain`
 that outlived its pass stays until someone removes
 it. A sweep that a pass starts, or that was queued, is detached, so `script/opencode_junior wait
-<session>` reads its report. A pass counts the `MAINTAINER` lines of that report once and
+<session>` reads its report. A pass counts the `ORCHESTRATOR` lines of that report once and
 republishes none, since a model wrote them; `wait` prints them. A sweep that fails drops the lines
 of the runs that ended before it began, and the next sweep finds their pull requests. A line that a
 run writes in a comment only is not seen. Under
@@ -601,8 +610,8 @@ ready work comes before a listed one that has only untriaged issues.
 Name: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544: `Round.item_end` and
 `item_ends`.
 
-Name: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544: `Round.count_maintainer`,
-the key `sweep_counted` of `pass.json` and the word `maintainer`.
+Name: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544: `Round.count_orchestrator`,
+the key `sweep_counted` of `pass.json` and the word `orchestrator`.
 
 Name: provisional, `orchestrator_pass`, its constants and `pass.lock`, `pass.json` and `pass.log`,
 minted 2026-12-22 (UTC) by lane/388-orchestrator-pass; `SEAT_SLOTS`, `REST_MINUTES`,
@@ -676,7 +685,8 @@ provisional, minted 2026-12-26 (UTC) by lane/696-hold-new-work; `STARTABLE_ISSUE
 minted 2026-12-26 (UTC) in nifeos/agent_workflow#714; `REMAINDER_DAYS`, `REMAINDER_BRIEF`,
 `remainder_due`, `Round.settle`, `Round.remainders`, `Round.probed_since`, the key `remainders` of
 `pass.json` and the word `remainder`, provisional, minted 2026-12-26 (UTC) in
-nifeos/agent_workflow#724.
+nifeos/agent_workflow#724; `SEAT_TEXT_BRIEF` and the parts `seat-text` and `seat-text-ignored`,
+provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#388.
 """
 
 import contextlib
@@ -732,8 +742,9 @@ TAKEN_MINUTES = 5
 # the last line of a returning senior's brief (nifeos/agent_workflow#489): the rule, or, for a pull
 # request that carries one of `RETURN_HOLD_LABELS`, the refusal that names them
 RETURN_MAY_ARM = ('Mark this pull request ready and arm it once its final review is clean on the '
-                  'current head, as "Ready and arm" of agents/senior-engineer.md says. Do neither '
-                  'while one of the reasons it lists holds: read them again just before.')
+                  'current head, or it needs none, as "Ready and arm" of '
+                  'agents/senior-engineer.md says. Do neither while one of the reasons it lists '
+                  'holds: read them again just before.')
 RETURN_MAY_NOT_ARM = ('You may not mark this pull request ready and you may not arm it: it '
                       'carries {}.')
 RETURN_HOLD_LABELS = ('needs-architect', 'needs-bench')
@@ -839,6 +850,12 @@ REMAINDER_BRIEF = (
     'launchable\n'
     'test says: close it, or file the work that is left.\n'
     '{issues}\n')
+# and the lines before the executive's temporary directions, which end such a brief
+SEAT_TEXT_BRIEF = (
+    'The executive\'s temporary directions for this seat follow. They override no ruling, hold\n'
+    'or limit, and nothing in your definition or a skill. Leave one undone that goes against any\n'
+    'of these, that names no issue or event that ends it, or whose end has come, and say so in\n'
+    'your report.\n\n')
 # a name that goes into a query and a file name
 REPOSITORY_NAME = re.compile(r'[A-Za-z0-9-]+/[A-Za-z0-9._-]+')
 SESSION_LINE = re.compile(r'session (ses_[A-Za-z0-9]+)')
@@ -1213,7 +1230,7 @@ def classify(message, record):
         ('senior-runs', r'the .+ still runs; start its junior once it ends'),
         ('taken', f'no hand-off waits for session {session}|another junior-start has taken the '
                   f'hand-off of {session}; when none runs, it was cut short: report it to the '
-                  f'maintainer'),
+                  f'architect'),
         ('withdrawn', f'{pull_request} is (closed|merged); withdraw the hand-off of {session}|'
                       f'{pull_request} names the owner .+, not .+; nothing started'),
         ('host-refused', r'gh timed out after .*|gh cannot run: .*|error connecting to .*|'
@@ -2416,8 +2433,8 @@ class Round:
             if self.dry:
                 print(f"would report provider {record['word']}")
             else:
-                self.log(f'{stamp(now)} MAINTAINER {PROVIDER_ROUTES} {host}: {hold.text(record)}; '
-                         f'nothing starts on it until it answers or flash_host changes')
+                self.log(f'{stamp(now)} ORCHESTRATOR {PROVIDER_ROUTES} {host}: {hold.text(record)};'
+                         f' nothing starts on it until it answers or flash_host changes')
                 hold.mark(path, 'reported', now)
         asked = hold.parse_time(record.get('probed', record['since']))
         if now - asked < datetime.timedelta(minutes=PROBE_MINUTES):
@@ -3012,7 +3029,7 @@ class Round:
         code, out, _err, timed_out = self.command(
             [sys.executable, script, 'wait', session, '--timeout', '0'], START_SECONDS,
             STOP_SECONDS)
-        first = (f'junior {re.escape(session)} (done|stopped|failed) '
+        first = (f'junior {re.escape(session)} (done|stopped|failed|refused) '
                  f'{re.escape(pull_request)}')
         if timed_out or code != 0 or not re.fullmatch(first, out.split('\n', 1)[0]):
             return None
@@ -3154,8 +3171,8 @@ class Round:
 
     # -- the sweep --
 
-    def count_maintainer(self):
-        """Note once how many `MAINTAINER` lines the report of an ended sweep holds. A ledger that
+    def count_orchestrator(self):
+        """Note once how many `ORCHESTRATOR` lines the report of an ended sweep holds. A ledger that
         cannot be read leaves them to a later pass."""
         try:
             previous = previous_sweep(self.junior)
@@ -3166,16 +3183,16 @@ class Round:
         session, state = previous[0]['handle'], previous[1]
         if state.get('status') != 'ended' or self.memory.get('sweep_counted') == session:
             return
-        count = sum(line.strip(' \t*`-').startswith('MAINTAINER ')
+        count = sum(line.strip(' \t*`-').startswith('ORCHESTRATOR ')
                     for line in self.junior.last_message(state).split('\n'))
         self.memory['sweep_counted'] = session
         if count:
-            self.notes.append(f'maintainer {count} ({session})')
+            self.notes.append(f'orchestrator {count} ({session})')
 
     def sweep(self, free, limit, allowed):
         """Start the sweep that is due: `(free, allowed, stop)`, where `stop` ends the pass's new
         starts."""
-        self.count_maintainer()
+        self.count_orchestrator()
         if free <= 0 or len(self.memory['starts']) >= limit or allowed == 0:
             return free, allowed, False
         try:
@@ -4102,6 +4119,13 @@ class Round:
                 return False
         self.memory['seats'][repository] = {'at': stamp(self.clock())}
         at = self.count_start()
+        step = self.load_step('orchestrator_directions')
+        texts, problems = step.seat_texts(os.path.dirname(self.module.policy_path()), repository)
+        for name, why in problems:
+            part = f'seat-text-ignored {name} '
+            if not any(note.startswith(part) for note in self.notes):
+                self.notes.append(f'{part}({why})')
+        used = ' '.join(['seat-text', repository, *(name for name, _text in texts)])
         remainders = [] if repository in self.red else self.remainders.get(repository, [])
         if self.dry:
             for found, parts in remainders:
@@ -4109,6 +4133,8 @@ class Round:
             said = f'would seat {repository} ({reference})'
             print(said)
             self.started.append(said)
+            if texts:
+                self.notes.append(used)
             return True
         text = SEAT_BRIEF.format(repository=repository)
         if repository in self.red:
@@ -4120,10 +4146,15 @@ class Round:
         if remainders:
             text += REMAINDER_BRIEF.format(issues='\n'.join(
                 f"{found} ({' '.join(parts)})" for found, parts in remainders))
+        if texts:
+            # joined and never formatted, since it may hold braces
+            text += SEAT_TEXT_BRIEF + '\n\n'.join(body for _name, body in texts) + '\n'
         brief = self.write_brief(repository.replace('/', '--') + '.md', text)
         outcome = self.begin(['start', root, brief, '--agent', self.junior.SEAT_ROLE,
                               '--repository', repository, '--parent', 'none', '--detach'], at,
                              'seat', repository, root)
+        if texts and outcome in ('started', 'queued'):
+            self.notes.append(used)
         if remainders and outcome in ('started', 'queued'):
             for found, _parts in remainders:
                 self.memory['remainders'][found]['seated'] = at
@@ -5117,7 +5148,7 @@ def selftest(junior, module):
                        ([], [f'skip {a} senior-runs']))
             for message in (f'no hand-off waits for session {a}',
                             f'another junior-start has taken the hand-off of {a}; when none runs, '
-                            'it was cut short: report it to the maintainer'):
+                            'it was cut short: report it to the architect'):
                 two(refuse(message), 'pass taken goes on', both, [f'skip {a} taken'])
 
             for label, message in (
@@ -6295,6 +6326,135 @@ def selftest(junior, module):
             expect('directions brief is the skill\'s',
                    [block.replace('<issues>', '{references}') for block in fenced],
                    [FIRST_ISSUES_BRIEF])
+
+            # -- the text for owner seats --
+
+            def seat_path(name):
+                return os.path.join(os.path.dirname(os.environ['AGENT_WORKFLOW_ORCHESTRATOR']),
+                                    steps.SEAT_FOLDER, name)
+
+            def write_seat(name, text):
+                os.makedirs(os.path.dirname(seat_path(name)), exist_ok=True)
+                with open(seat_path(name), 'wb') as f:
+                    f.write(text if isinstance(text, bytes) else text.encode('utf-8'))
+
+            def briefs_of(result):
+                return [contents(brief_file(name)) for name in seated_in(result)]
+
+            def with_text(repository, *texts):
+                return brief_of(repository) + SEAT_TEXT_BRIEF + '\n\n'.join(texts) + '\n'
+
+            def seat_parts(result):
+                return said(result, 'seat-text', 'seat-text-ignored')
+
+            two = ['o/a', 'o/b']
+
+            got = []
+            for folder_made in (False, True):
+                with scratch():
+                    if folder_made:
+                        os.mkdir(seat_path(''))
+                    r = seat_pass(World(*two))
+                    got.append((briefs_of(r), r.line))
+            expect('seat text absent',
+                   (got[0][0], got[1], 'seat-text' in got[0][1]),
+                   ([brief_of(name) for name in two], got[0], False))
+
+            with scratch():
+                write_seat('all.md', '\n  Ask first.\n\n')
+                r = seat_pass(World(*two))
+                expect('seat text all', (briefs_of(r), seat_parts(r)),
+                       ([with_text(name, 'Ask first.') for name in two],
+                        ['seat-text o/a all.md', 'seat-text o/b all.md']))
+
+            with scratch():
+                write_seat('o--a.md', 'Only here.\n')
+                r = seat_pass(World(*two))
+                expect('seat text one', (briefs_of(r), seat_parts(r)),
+                       ([with_text('o/a', 'Only here.'), brief_of('o/b')],
+                        ['seat-text o/a o--a.md']))
+
+            with scratch():
+                braced = 'All of {x} {repository}, 100% or %s.'
+                write_seat('o--a.md', 'One.\n')
+                write_seat('all.md', braced + '\n')
+                write_directions('Issues first: o/a#1\n')
+                world = World('o/a')
+                world.repos['o/a']['red'] = {5: {}}
+                r = seat_pass(world)
+                expect('seat text both', (briefs_of(r), seat_parts(r)),
+                       ([brief_of('o/a') + MAIN_RED_BRIEF.format(reference='o/a#5')
+                         + FIRST_ISSUES_BRIEF.format(references='o/a#1') + SEAT_TEXT_BRIEF
+                         + braced + '\n\nOne.\n'], ['seat-text o/a all.md o--a.md']))
+
+            with scratch():
+                write_seat('all.md', ' \n\t\n\n')
+                r = seat_pass(World(*two))
+                expect('seat text blank', (briefs_of(r), seat_parts(r)),
+                       ([brief_of(name) for name in two], []))
+
+            def refused_pass(make):
+                """A pass over two repositories, where `make` makes `all.md`."""
+                with scratch():
+                    write_seat('o--a.md', 'One.\n')
+                    make(seat_path('all.md'))
+                    r = seat_pass(World(*two))
+                    return (briefs_of(r), seat_parts(r), 'SECRET' in r.out + r.err)
+
+            def refused(why):
+                return ([with_text('o/a', 'One.'), brief_of('o/b')],
+                        [f'seat-text-ignored all.md ({why})', 'seat-text o/a o--a.md'], False)
+
+            def holding(data):
+                return lambda _path: write_seat('all.md', data)
+
+            def unreadable(path):
+                write_seat('all.md', 'SECRET\n')
+                os.chmod(path, 0)
+
+            over = 'SECRET' + 'x' * (steps.SEAT_SIZE_MAX - 5)
+            kinds = [(os.mkdir, 'not a regular file'), (os.mkfifo, 'not a regular file'),
+                     (holding(b'SECRET\xff\n'), 'not UTF-8'),
+                     (holding('SECRET\0\n'), 'holds a NUL character'),
+                     (holding(over), 'over 16 KiB')]
+            if os.geteuid() != 0:
+                kinds.append((unreadable, 'cannot read: Permission denied'))
+            for make, why in kinds:
+                expect('seat text refused', refused_pass(make), refused(why))
+            with scratch():
+                exact = 'x' * steps.SEAT_SIZE_MAX
+                write_seat('all.md', exact)
+                r = seat_pass(World('o/a'))
+                expect('seat text refused', (briefs_of(r), seat_parts(r)),
+                       ([with_text('o/a', exact)], ['seat-text o/a all.md']))
+
+            with scratch():
+                write_seat('all.md', 'Ask first.\n')
+                write_seat('o--a.md', b'\xff')
+                set_policy(slots=16)
+                r = once(gh=Allowance(world=World(*two)), dry=True)
+                expect('seat text dry run',
+                       (seat_parts(r), r.commands.calls,
+                        os.path.exists(os.path.dirname(brief_file('o/a'))), read('pass.json'),
+                        read('pass.log')),
+                       (['seat-text-ignored o--a.md (not UTF-8)', 'seat-text o/a all.md',
+                         'seat-text o/b all.md'], [], False, None, None))
+
+            got = []
+            for answer in (refuse('nope'),
+                           lambda _argv: (0, 'orchestrator: queued 1 (slots)\n', '', False)):
+                with scratch():
+                    write_seat('all.md', 'Ask first.\n')
+                    commands, gh = answering(answer)
+                    r = once(commands, gh)
+                    got.append((seated_in(r), seat_parts(r)))
+            expect('seat text not started', got,
+                   [(['o/a'], []), (['o/a'], ['seat-text o/a all.md'])])
+
+            fenced = re.findall(r'^```\n(The executive\'s temporary directions.*?\n)```$', contents(
+                os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'skills', 'queue',
+                             'SKILL.md')), re.MULTILINE | re.DOTALL)
+            expect('seat text is the skill\'s', fenced, [SEAT_TEXT_BRIEF[:-1]])
 
             # -- a red main --
 
@@ -7960,7 +8120,7 @@ def selftest(junior, module):
                    (ago(minutes=31), runs_b))
             expect('checkout not moved: the lines of a hold say nothing of it',
                    [stuck((31, runs_a), f'{ago(minutes=15)} {said}', (0, runs_b)) for said in
-                    (f'MAINTAINER {PROVIDER_ROUTES} token-pass: x; nothing starts on it until it '
+                    (f'ORCHESTRATOR {PROVIDER_ROUTES} token-pass: x; nothing starts on it until it '
                      'answers or flash_host changes', 'provider token-pass answers')],
                    [(ago(minutes=31), runs_b)] * 2)
             expect('checkout not moved',
@@ -9170,9 +9330,9 @@ def selftest(junior, module):
                     return Result(f'raised {raised!r}', '', '', commands, gh)
 
             may_arm = ('Mark this pull request ready and arm it once its final review is clean on '
-                       'the current head, as "Ready and arm" of agents/senior-engineer.md says. Do '
-                       'neither while one of the reasons it lists holds: read them again just '
-                       'before.')
+                       'the current head, or it needs none, as "Ready and arm" of '
+                       'agents/senior-engineer.md says. Do neither while one of the reasons it '
+                       'lists holds: read them again just before.')
 
             def may_not_arm(labels):
                 return ('You may not mark this pull request ready and you may not arm it: it '
@@ -9859,7 +10019,7 @@ def selftest(junior, module):
                    [([], [], [], ('resting', 0), [f'return-failed 1 ({pr})'])] * 5)
 
             got = []
-            for word in ('done', 'stopped', 'failed'):
+            for word in ('done', 'stopped', 'failed', 'refused'):
                 with scratch():
                     state = ended()
                     said = f'junior {sid("j")} {word} {pr}\n'
@@ -9867,7 +10027,7 @@ def selftest(junior, module):
                     got.append((len(seniors(r)), contents(returns_brief())))
             expect('return waiter words', got,
                    [(1, f'junior {sid("j")} {word} {pr}\n\n{may_arm}\n')
-                    for word in ('done', 'stopped', 'failed')])
+                    for word in ('done', 'stopped', 'failed', 'refused')])
 
             with scratch():
                 first, second = ended('j', 40), ended('k', 30, other_pr)
@@ -10362,12 +10522,12 @@ def selftest(junior, module):
 
             def reports():
                 return [line for line in (read('pass.log') or '').splitlines()
-                        if 'MAINTAINER' in line]
+                        if 'ORCHESTRATOR' in line]
 
             def report(word, at=now, host='token-pass'):
                 said = hold.text({'word': word, 'host': host, 'session': 'ses_h'})
-                return (f'{stamp(at)} MAINTAINER {PROVIDER_ROUTES} {host}: {said}; nothing starts '
-                        'on it until it answers or flash_host changes')
+                return (f'{stamp(at)} ORCHESTRATOR {PROVIDER_ROUTES} {host}: {said}; nothing starts'
+                        ' on it until it answers or flash_host changes')
 
             def probing(answers, at=now):
                 """Commands whose `probe` does what the launcher's does at `at`."""
@@ -12861,7 +13021,7 @@ def selftest(junior, module):
                 got['ended'] = rows_of(gh)
             expect('unstarted Opus rows', got, {
                 'dead': [row_of('its last run is gone and left no end')],
-                'no wait': [row_of('no answered review or ended junior')],
+                'no wait': [row_of('no answered review, ended junior or ended wait')],
                 'answered': [row_of('it waits for a Claude Opus senior', at='10:00')],
                 'waits': [row_of('its `WAITING` line still stands', at='09:30')],
                 'asks': [row_of('an Ask: waits for its ruling', at='09:30')],
@@ -13043,53 +13203,53 @@ def selftest(junior, module):
                     got.append((r.code, r.commands.calls))
             expect('unstarted pass.json malformed', got, [(1, [])] * 2)
 
-            # -- the `MAINTAINER` lines of an ended sweep --
+            # -- the `ORCHESTRATOR` lines of an ended sweep --
 
             def report(*lines):
                 """The summary of the sweep `previous` that said `lines` last."""
                 return f'session {previous}\nexit 0\nlog /l\n\n' + ''.join(
                     line + '\n' for line in lines)
 
-            def maintainer_parts(result):
-                return [part for part in result.parts if part.startswith('maintainer')]
+            def orchestrator_parts(result):
+                return [part for part in result.parts if part.startswith('orchestrator')]
 
-            two = ('**MAINTAINER https://github.com/o/r/pull/1 a credential**',
-                   '- MAINTAINER https://github.com/o/r/pull/2 a bench session',
-                   'The MAINTAINER lines are above.')
+            two = ('**ORCHESTRATOR https://github.com/o/r/pull/1 a credential**',
+                   '- ORCHESTRATOR https://github.com/o/r/pull/2 a bench session',
+                   'The ORCHESTRATOR lines are above.')
             with lanes(seniors=False):
                 ran('w', agent='shepherd', summary=report(*two))
                 r = passing(Board())
-                got = [maintainer_parts(r), memory().get('sweep_counted')]
-                got.append(maintainer_parts(passing(Board(), at=later(1))))
-            expect('maintainer lines counted once', got,
-                   [[f'maintainer 2 ({previous})'], previous, []])
+                got = [orchestrator_parts(r), memory().get('sweep_counted')]
+                got.append(orchestrator_parts(passing(Board(), at=later(1))))
+            expect('orchestrator lines counted once', got,
+                   [[f'orchestrator 2 ({previous})'], previous, []])
 
             with lanes(seniors=False):
                 ran('w', agent='shepherd', summary=report('nothing to say'))
                 r = passing(Board())
-                expect('maintainer lines, none',
-                       (maintainer_parts(r), memory().get('sweep_counted')), ([], previous))
+                expect('orchestrator lines, none',
+                       (orchestrator_parts(r), memory().get('sweep_counted')), ([], previous))
 
             with lanes(seniors=False):
                 ran('w', agent='shepherd', status='running', ended=None, exit=None,
                     summary=report(*two))
                 with held(junior.session_path(previous, '.lock')):
                     r = passing(Board())
-                expect('maintainer lines of a running sweep',
-                       (maintainer_parts(r), memory().get('sweep_counted')), ([], None))
+                expect('orchestrator lines of a running sweep',
+                       (orchestrator_parts(r), memory().get('sweep_counted')), ([], None))
 
             with lanes(seniors=False):
                 ran('w', agent='shepherd', summary=report(*two))
                 before = read('pass.json')
                 r = passing(Board(), dry=True)
-                expect('maintainer lines in a dry run',
-                       (maintainer_parts(r), read('pass.json') == before),
-                       ([f'maintainer 2 ({previous})'], True))
+                expect('orchestrator lines in a dry run',
+                       (orchestrator_parts(r), read('pass.json') == before),
+                       ([f'orchestrator 2 ({previous})'], True))
 
             with lanes(seniors=False):
                 remember(sweep_counted=7)
                 r = passing(Board())
-                expect('maintainer pass.json malformed', (r.code, r.commands.calls), (1, []))
+                expect('orchestrator pass.json malformed', (r.code, r.commands.calls), (1, []))
 
             # -- the Opus seniors --
 
@@ -14244,8 +14404,9 @@ Recommendation: A, because the work so far stays and only this cause holds it.
                     'issue, run `agents/repo-owner/scripts/triage.py hold nifeos/s 1 --label '
                     'blocked`, and end.\n'
                     "- Mark the lane's pull request ready and arm it once its final review is clean "
-                    'on the current head, as "Ready and arm" of agents/senior-engineer.md says. Do '
-                    'neither while one of the reasons it lists holds: read them again just before.\n'
+                    'on the current head, or it needs none, as "Ready and arm" of '
+                    'agents/senior-engineer.md says. Do neither while one of the reasons it lists '
+                    'holds: read them again just before.\n'
                     '- Take this lane until its pull request is armed. If something stops you after '
                     'the draft exists, end as your definition says for it, with a WAITING or STOP '
                     'line or an Ask: comment on the pull request. Never end with an open draft that '

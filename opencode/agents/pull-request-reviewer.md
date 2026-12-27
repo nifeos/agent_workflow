@@ -88,7 +88,8 @@ minute, and compare. These rules hold for a plan review and a code review alike:
    yet. Post it sooner, before the first command that can take more than five minutes. No script and
    no senior takes a comment with that first line for a review, so nothing acts on it. That line
    replaces the heading of the review: no other line of the comment begins `# Review of`, `# Plan
-   review of` or `# Plan re-review of`. If the run ends too soon, it is what remains of your work.
+   review of` or `# Plan re-review of`. No line of it begins with `WAITING`, with or without a list
+   or quote mark before it. If the run ends too soon, it is what remains of your work.
 2. **Add to it** when you have a new finding: write the whole text to a file and replace the
    comment's body with `gh api -X PATCH repos/<o>/<r>/issues/comments/<id> -F body=@<file>`.
 3. **Post the full review by the latest time**, as "Plan mode" or "Posting" says, with what was
@@ -167,7 +168,7 @@ names is not the pull request's code when you run it from nifeos/agent_workflow'
   it is killed above that: `2G` for `script/lint` of nifeos/agent_workflow, `8G` (the default) for a
   build or a test suite, `16G` for proofs and mutation testing. All of them share one limit on the
   host, so a call may wait. It says so, and after 90 seconds it exits 75 without starting the
-  command. Then start it again as your harness needs, whatever its message says:
+  command. Then start it again as your harness needs:
   - under Claude Code, in the background with `--wait 3600` and a tool timeout of 7200000 ms: its
     end wakes you;
   - under opencode, in the foreground with `--wait 1800` and a tool timeout of 3600000 ms, and never
@@ -540,8 +541,11 @@ on the pull request, since a later ruling can narrow it. It covers the change on
 hold:
 
 - it is a ruling by the architect, with no `(provisional)` mark;
-- it names this change. A general rule that implies it is not enough, and neither is a ruling on a
-  similar change;
+- it names this change. Naming the same item where it is re-exported with `pub use`, or a consumer
+  that follows the rename by moving its pin, is naming this change. It names that item only; every
+  other break that the pin move brings needs its own ruling. A ruling with a condition names it once
+  the work that it waits for has landed; a closed issue is not proof. A general rule that implies it
+  is not enough, and neither is a ruling on a similar change;
 - for an edit to a decision of the record: the edit only brings the text level with what he has
   ruled, or with what has landed under his ruling. It decides nothing new, changes nothing that was
   decided and drops no condition.
@@ -594,7 +598,10 @@ scratch file with a shell command (a `cat` heredoc), never an editor tool. Struc
 ## Not checked
 ```
 
-`merge after the should-fix items` means: merge once each should-fix item is fixed or answered.
+`merge after the should-fix items` means: each should-fix item is fixed or answered before the
+merge. The verdict holds for the head that the review read and does not by itself permit merging a
+later one: `agents/senior-engineer.md`, "Ready and arm", says which later commits need a new final
+review.
 Write the verdict as one of the four texts exactly, with nothing after it, because
 `script/review_wait kind` reads that line; put a condition in the paragraph under it.
 
@@ -616,6 +623,14 @@ in the brief, under the upstream rule below.
 - Post one review with event `COMMENT` (never `APPROVE` or `REQUEST_CHANGES`) through
   `gh api repos/<o>/<r>/pulls/<N>/reviews`, with `commit_id` set to the head SHA, the summary as the
   body and each finding that has a line as an inline comment on that line.
+- GitHub keeps at most one unsubmitted review for each login on a pull request, and refuses yours
+  with 422 while there is one ("User can only have one pending review per pull request"). The REST
+  list of reviews does not show it, so look before you post, with the token you post with:
+  `gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviews(last:5,states:PENDING){nodes{id author{login}}}}}}' -f o=<o> -f r=<r> -F n=<N>`.
+  When it lists one, neither submit nor delete it, since a person may be writing it. Post your whole
+  text as one comment on the pull request, say there that an unsubmitted review by that login
+  stopped the posting, and report the same. Such a comment is not the final review, since it names
+  no commit. In dependency mode post no comment: report it.
 - Language: the brief's, else the repository's convention. tgoskits takes Chinese only; outside
   nifeos and partsfoundry, do not post at all unless the brief says the text was already reviewed,
   and then post it unchanged. The maintainers' own canary repository, calef/agent-workflow-canary,

@@ -14,7 +14,7 @@ it loads. Procedures shared between roles live in `../skills/`; rules live in
 | `technical-writer` | opus | Bash, Read, Edit, Write, Agent, SendMessage, ToolSearch, WebFetch, WebSearch | record and repository prose, drafts of upstream text | `writing` |
 | `pull-request-reviewer` | opus | Bash, Read, Write, ToolSearch, WebFetch, WebSearch | reviews one pull request, read-only, and posts one comment review; with `plan`, a lane's specification and its size before handoff; a Flash lane's plan review and final review as `agents/senior-engineer.md` step 5 says; also a risky lane's final head before arming | `writing` |
 | `organization-steward` | DeepSeek V4.1 Flash 1214 under opencode, or sonnet | Bash, Read, Edit, Write, Glob, Grep, ToolSearch, WebFetch | runs the partsfoundry organization steward through the read-only app; reads the private policy, inventories the organization, and reports drift and proposals | nothing; its brief names the `partsfoundry/org-policy` checkout |
-| `executive` | inherit | chosen at launch | the maintainer's partner session: measures the fleet and its host, files fixes as issues, sets the fleet's dials within limits; hands off, so it never commits, reviews, arms, merges or starts fleet sessions | `writing`, `escaped-defects` |
+| `executive` | inherit | chosen at launch | the architect's partner session: measures the fleet and its host, files fixes as issues, sets the fleet's dials within limits; hands off, so it never commits, reviews, arms, merges or starts fleet sessions | `writing`, `escaped-defects` |
 | `repo-owner` | opus | Bash, Read, Write, Agent, SendMessage, ToolSearch, WebFetch | the single-threaded owner of one repository: its roadmap, dependencies, configuration and own record; delegates to lanes and never writes code | `queue`, `writing` |
 | `stranger` | sonnet | set by `script/stranger_run` | tests a repository from its public text alone, as an outside developer | nothing; run only by script/stranger_run |
 | `intake` | sonnet, never started there | `intake_read`, `intake_titles`, `intake_write` | gives an outside issue its first answer: reads it as a person sees it and posts one comment that a script builds; a maintainer decides | nothing; no launcher starts it yet (#170) |
@@ -63,8 +63,10 @@ their own models.
 | `repo-owner` | `vercel/deepseek/deepseek-v4.1-flash-1214` | the single-threaded owner of one repository: roadmap, dependencies, configuration and delegation |
 
 A senior lane is bracketed: a senior writes the specification, a junior carries it out, and a fresh
-senior judges the result; a Flash senior whose plan is sent back twice moves to a Claude Sonnet
-senior, which `script/opencode_junior` starts, as `agents/senior-engineer.md` ("The bracket") says.
+senior judges the result, except for a small lane that the trial of #768 picks, where the senior
+makes the change itself (`agents/senior-engineer.md`, "Making the change itself"); a Flash senior
+whose plan is sent back twice moves to a Claude Sonnet senior, which `script/opencode_junior` starts,
+as `agents/senior-engineer.md` ("The bracket") says.
 `agents/senior-engineer.md` ("The bracket") states the model of each of those three phases, and
 `script/opencode_junior check` fails when that table and `ROUTES` disagree. A role with no row in `ROUTES`, a route to a model with no
 `TRAILERS` row, or a route `opencode/opencode.json` does not pin is a refusal:
@@ -80,10 +82,11 @@ above, the junior included. The generated definitions in `opencode/agents/` take
 model from `ROUTES`, and `script/opencode_junior agent` rewrites them from the sources here;
 `script/opencode_junior check`, which `script/lint` runs, fails when one is stale or its route is
 missing. `opencode/opencode.json` pins the routed model to one host, holds every other `vercel`
-model to the Token Pass and sets `experimental.subagent_depth` to 2, which `script/opencode_junior
-check` requires, so a role that runs as a subagent can launch one; the shepherd starts a standard
-lane's senior with the `subagent` tool. It also cuts any one tool call's output at 200 lines or 8 KB
-(`tool_output`) and starts compaction when half the model's window is used (`compaction`). The
+model to the Token Pass and sets `experimental.subagent_depth` to 1, which `script/opencode_junior
+check` requires: a session may launch a subagent, and a role that runs as a subagent may launch
+none. A shepherd starts a standard lane's senior with `script/opencode_junior start`, which queues
+it when the launcher started the shepherd. It also cuts any one tool call's output at 200 lines or
+8 KB (`tool_output`) and starts compaction when half the model's window is used (`compaction`). The
 `model:` line in each source is the model the role takes in Claude Code.
 
 `pull-request-reviewer` runs read-only under opencode: its generated definition denies `edit`, so
@@ -96,12 +99,14 @@ Start a primary role from its worktree with
 `OPENCODE_CONFIG_DIR=<checkout>/opencode opencode run --agent <name>`, where `<checkout>` is this
 repository on `main`; that directory is how the definitions and the rule hook load, and the
 machine's global opencode configuration stays as it is. A role starts a child it runs as its own
-subagent with opencode's `subagent` tool, such as a shepherd starting a standard lane's senior. A
-launcher-started seat starts its standard lanes with `script/opencode_junior start <dir> <brief>
---agent senior-engineer --parent <uuid> --detach --issue <owner>/<repo>#<N>`, and a repository
-owner its ordinary lanes with `--pull-request <owner>/<repo>#<N>` in place of `--issue`; a senior
-starts its junior through `script/opencode_junior`, which supplies the owner ledger, the brief
-notes and the timeout, and its `pull-request-reviewer` through `script/review_wait run`.
+subagent with opencode's `subagent` tool. A launcher-started seat starts a new standard lane with
+`script/opencode_junior start <dir> <brief> --agent senior-engineer --parent <uuid> --detach
+--issue <owner>/<repo>#<N>`, and a senior on an open lane pull request of its own repository with
+`--pull-request <owner>/<repo>#<N>` in place of `--issue`, never with the `subagent` tool, since the
+`hand-off` of such a senior is refused; a `new-lane (review answered)` line is the exception, which
+"The top-up" of `agents/repo-owner.md` starts with `--issue`; a senior starts its junior through
+`script/opencode_junior`, which supplies the owner ledger, the brief notes and the timeout, and its
+`pull-request-reviewer` through `script/review_wait run`.
 
 In the senior-model trial (#168), whoever launches a senior lane calls `script/senior_model <class>`
 with `standard` or `security`; no argument is refused. The security test and the Sonnet fallback

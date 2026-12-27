@@ -21,9 +21,10 @@ this item. The blocked side is authoritative, so a pair needs only one side writ
 `Blocked-by:` is parsed tolerantly: tokens that do not name a target are ignored. `Blocked on:` is
 parsed strictly: every token must name a target, so prose after it invents no edge.
 
-An edge whose blocker is a merged pull request or an issue closed as completed no longer blocks.
-An issue closed as not planned, or a pull request closed without merging, still blocks. A native
-`blockedBy` edge stays in GitHub and is filtered by the graph.
+An edge whose blocker is a merged pull request, or an issue that a trusted account closed as
+completed (`trust.closer_trusted`), no longer blocks. A merge closes an issue as the account that
+merged. An issue closed by another account or as not planned, or a pull request closed without
+merging, still blocks. A native `blockedBy` edge stays in GitHub and is filtered by the graph.
 
 An item is accepted when its author is trusted, or when `trust.acceptance` accepts it: an outside
 issue by a human member's accepting label, an outside pull request by a human member's review of
@@ -38,25 +39,27 @@ items. `check` reports a target in this repository that is not open, a self
 edge, and every cross-repository target it does not check, prints one `<ref> untrusted intake`
 line for each withheld item before its `external:` lines, and prints
 `cleared: <blocker> -> <blocked> (<reason>)` for each edge the graph dropped; a cleared edge and an
-untrusted intake line do not change the exit code. Exit 1 when it finds a dangling edge, 0
-otherwise.
+untrusted intake line do not change the exit code. After the `cleared:` lines it prints
+`closed by another account: <blocker> -> <blocked>` for each active edge whose blocker is an issue
+closed as completed by an account that is not trusted. That line names no account and does not
+change the exit code by itself. Exit 1 when it finds a dangling edge, 0 otherwise.
 
-`migrate` converts each existing issue-to-issue `Blocked-by:` line, and each
-issue-to-pull-request line whose pull request closes an issue, into a native dependency and
-removes the line; it never makes an item wait on itself: a target that is the item itself, in any
-letter case, is handled by the clear-or-keep rule, and the item's own ref is skipped among a pull
-request's closing issues, so a pull request that closes only the item follows that rule too; it
-clears each remaining text line in an issue body whose blocker is a merged pull request or an issue
-closed as completed, posts `Dependency cleared: <blocker> (<reason>)`
-on the issue, and keeps a triage `Dependencies` field when a line is deleted; a line with any
-word beside its targets is left as it is; it writes nothing to a pull request; it skips an item
-whose body changed since the read; a refused native add is reported to stderr and then cleared
-or kept under the same rule; it acts only on an issue whose author `trust.py` trusts, and prints
-`<item_ref> untrusted intake` for an accepted issue by another author that has a dependency line;
-an unaccepted issue's body is withheld by the trust gate, so `migrate` writes nothing to it and
-prints nothing for it; a line inside a code block is read too, as `graph` reads it; comments are
-posted before the body edit; `--dry-run` prints the actions and changes nothing; it ends with
-`migrate: <native> native, <cleared> cleared, <kept> kept` and returns 0.
+`migrate` converts each existing issue-to-issue `Blocked-by:` line, and each issue-to-pull-request
+line whose pull request closes an issue, into a native dependency and removes the line; it never
+makes an item wait on itself: a target that is the item itself, in any letter case, is handled by
+the clear-or-keep rule, and the item's own ref is skipped among a pull request's closing issues, so
+a pull request that closes only the item follows that rule too; it clears each remaining text line
+in an issue body whose blocker is a merged pull request or an issue that a trusted account closed
+as completed, and keeps the line of an issue that another account closed; it posts `Dependency
+cleared: <blocker> (<reason>)` on the issue, and keeps a triage `Dependencies` field when a line is
+deleted; a line with any word beside its targets is left as it is; it writes nothing to a pull
+request; it skips an item whose body changed since the read; a refused native add is reported to
+stderr and then cleared or kept under the same rule; it acts only on an issue whose author
+`trust.py` trusts, and prints `<item_ref> untrusted intake` for an accepted issue by another author
+that has a dependency line; an unaccepted issue's body is withheld by the trust gate, so `migrate`
+writes nothing to it and prints nothing for it; a line inside a code block is read too, as `graph`
+reads it; comments are posted before the body edit; `--dry-run` prints the actions and changes
+nothing; it ends with `migrate: <native> native, <cleared> cleared, <kept> kept` and returns 0.
 
 `refusals` prints what refuses issue N a new lane: `blockedBy` for each open blocker, `closedBy`
 for each open or merged pull request that closes it, then each lane pull request that holds it,
@@ -78,8 +81,15 @@ none.
 of a merged lane pull request and None otherwise; `merged_parts` lists those pull requests when they
 are all that refuses the issue and each is in a repository of a trusted organization, else nothing.
 The umbrella rule: the issue that carries what is left is recorded as a blocker of the old one, so
-an open blocker, not prose, drops the old issue. Name: `read_refusals` and `merged_parts` are
-provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#724.
+an open blocker, not prose, drops the old issue. `read_refusals_of` gives the same pairs for a list
+of numbers as a dict from each number to its pairs, 20 in one call; a call that raises `Failure` is
+cut in halves down to single reads, and a failed read raises, so no number is missing from the dict.
+A group of 20 whose every call fails costs five calls, one after the other, before it raises.
+Name: `read_refusals_of`, `read_refusals_slice`, `refusals_from`, `refusals_query`,
+`REFUSALS_FIELDS` and `REFUSALS_TOGETHER` are provisional, minted 2026-12-26 (UTC) in
+nifeos/agent_workflow#448; `read_refusals` and `merged_parts` are provisional, minted 2026-12-26
+(UTC) in nifeos/agent_workflow#724. `trusted_close` and `closed_by_another` are provisional,
+minted 2026-12-26 (UTC) by lane/blocker-closed-by.
 
 Every command but `refusals` reads at most 1000 open issues and 1000 open pull requests of the
 repository.
@@ -93,6 +103,8 @@ configuration path is refused here as it is in the other repo-owner action scrip
 BUGS. An item's body is read before its verdict. A review submitted, or an accepting label
 reapplied, between the two reads, after an edit, accepts a body this run did not read; the window
 is one run's list-to-verdict time.
+An issue outside the trusted organizations is closed by accounts that are not trusted, so its edge
+stays until an owner drops it.
 `migrate` keeps only issues, but its `items` call reads outside pull requests through the same
 acceptance gate and discards the result, spending up to `pull_request_reads_per_run` reads.
 `migrate` compares a target with the item's native dependencies and with its other targets letter
@@ -105,6 +117,7 @@ misses a lane whose branch does not carry the number and that says only `Refs`, 
 
 import argparse
 import contextlib
+import importlib.util
 import io
 import json
 import os
@@ -126,16 +139,18 @@ FULL = re.compile(r'(?:https?://github\.com/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+
                   r'(?:/(?:issues|pull)/|#)([0-9]+)')
 HASH = re.compile(r'#([0-9]+)')
 ISSUE_REF = re.compile(r'([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([0-9]+)')
-REFUSALS_QUERY = '''
-query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){
-  issue(number:$number){
+REFUSALS_FIELDS = '''
     blockedBy(first:20){nodes{state}}
     closedByPullRequestsReferences(first:20,includeClosedPrs:true){nodes{state}}
     timelineItems(last:100,itemTypes:[CROSS_REFERENCED_EVENT]){nodes{
       ... on CrossReferencedEvent{source{
         ... on PullRequest{number state body headRefName mergedAt
-          repository{nameWithOwner}}}}}}}}}
+          repository{nameWithOwner}}}}}}'''
+REFUSALS_QUERY = '''
+query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){
+  issue(number:$number){''' + REFUSALS_FIELDS + '''}}}
 '''
+REFUSALS_TOGETHER = 20
 
 Failure = config.Failure
 
@@ -248,11 +263,12 @@ def items(repo, settings, trusted=None, reads=None):
     return out
 
 
-def target_state(ref):
+def target_state(ref, trusted):
     owner_repo, _, number = ref.partition('#')
     try:
         out = gh('api', f'repos/{owner_repo}/issues/{number}',
-                 '--jq', '{state, state_reason, closed_at, pull_request}')
+                 '--jq',
+                 '{state, state_reason, closed_at, closed_by: .closed_by.login, pull_request}')
     except Failure as err:
         if 'HTTP 404' in str(err) or 'Not Found' in str(err):
             return {'kind': 'missing'}
@@ -268,9 +284,13 @@ def target_state(ref):
         return {'kind': 'pull-request', 'state': data.get('state'),
                 'merged_at': pull_request.get('merged_at'),
                 'closed_at': data.get('closed_at')}
+    closed_by = data.get('closed_by')
+    if not isinstance(closed_by, (str, type(None))):
+        raise Failure(f'{ref}: issue read is malformed')
     return {'kind': 'issue', 'state': data.get('state'),
             'state_reason': data.get('state_reason'), 'closed_at': data.get('closed_at'),
-            'merged_at': None}
+            'merged_at': None,
+            'trusted_close': trust.closer_trusted(closed_by, owner_repo, trusted)}
 
 
 def clear_reason(target):
@@ -283,7 +303,8 @@ def clear_reason(target):
             return f'merged {merged_at}'
         return None
     if target.get('kind') == 'issue':
-        if target.get('state') == 'closed' and target.get('state_reason') == 'completed':
+        if (target.get('state') == 'closed' and target.get('state_reason') == 'completed'
+                and target.get('trusted_close') is True):
             return f"completed {target.get('closed_at')}"
         return None
     return None
@@ -291,6 +312,14 @@ def clear_reason(target):
 
 def clears(target):
     return clear_reason(target) is not None
+
+
+def closed_by_another(target):
+    """True for an issue that is closed as completed and does not clear, since no trusted account
+    closed it."""
+    return (isinstance(target, dict) and target.get('kind') == 'issue'
+            and target.get('state') == 'closed' and target.get('state_reason') == 'completed'
+            and not clears(target))
 
 
 def split_graph(all_items, repo, state):
@@ -332,7 +361,7 @@ def edges_and_withheld(repo, settings=None, trusted=None, reads=None):
 
     def state(ref):
         if ref not in cache:
-            cache[ref] = target_state(ref)
+            cache[ref] = target_state(ref, trusted)
         return cache[ref]
 
     return (graph_from(all_items, repo, state),
@@ -391,7 +420,7 @@ def migrate(repo, settings, dry_run=False):
 
     def state(ref):
         if ref not in cache:
-            cache[ref] = target_state(ref)
+            cache[ref] = target_state(ref, trusted)
         return cache[ref]
 
     def cleared_record(target):
@@ -594,18 +623,24 @@ def refused_by(pull, repo, number):
     return None
 
 
-def read_refusals(repo, number, run=None):
-    """What refuses issue `number` of `repo` a new lane, as `(line, merged_at)` pairs; `merged_at`
-    is the `mergedAt` of a merged lane pull request, else None."""
-    owner, _, name = repo.partition('/')
-    out = (run or gh)('api', 'graphql', '-f', f'owner={owner}', '-f', f'name={name}',
-                      '-F', f'number={number}', '-f', f'query={REFUSALS_QUERY}')
+def refusals_query(numbers):
+    """One GraphQL query of test 4 for `numbers`, each an alias `i<N>`."""
+    aliases = ' '.join(f'i{int(number)}:issue(number:{int(number)}){{...refusals}}'
+                       for number in numbers)
+    return ('query($owner:String!,$name:String!){repository(owner:$owner,name:$name){'
+            + aliases + '}} fragment refusals on Issue{' + REFUSALS_FIELDS + '}')
+
+
+def refusals_from(issue, repo, number):
+    """What refuses issue `number` of `repo` a new lane from the `issue` object of a test 4
+    answer, as `(line, merged_at)` pairs; `Failure` when it is malformed."""
     malformed = f'{repo}#{number}: the read of test 4 is malformed'
+    if not isinstance(issue, dict):
+        raise Failure(malformed)
     try:
-        issue = json.loads(out)['data']['repository']['issue']
         lists = [issue[key]['nodes'] for key in
                  ('blockedBy', 'closedByPullRequestsReferences', 'timelineItems')]
-    except (ValueError, KeyError, TypeError):
+    except (KeyError, TypeError):
         raise Failure(malformed)
     if not all(isinstance(nodes, list) for nodes in lists):
         raise Failure(malformed)
@@ -626,6 +661,52 @@ def read_refusals(repo, number, run=None):
                     merged_at = None
                 lanes.append((line, merged_at))
     return found + lanes
+
+
+def read_refusals(repo, number, run=None):
+    """What refuses issue `number` of `repo` a new lane, as `(line, merged_at)` pairs; `merged_at`
+    is the `mergedAt` of a merged lane pull request, else None."""
+    owner, _, name = repo.partition('/')
+    out = (run or gh)('api', 'graphql', '-f', f'owner={owner}', '-f', f'name={name}',
+                      '-F', f'number={number}', '-f', f'query={REFUSALS_QUERY}')
+    try:
+        issue = json.loads(out)['data']['repository']['issue']
+    except (ValueError, KeyError, TypeError):
+        raise Failure(f'{repo}#{number}: the read of test 4 is malformed')
+    return refusals_from(issue, repo, number)
+
+
+def read_refusals_of(repo, numbers, run=None):
+    """What refuses each of `numbers` of `repo`, as a dict from each number to the pairs
+    `read_refusals` gives; `REFUSALS_TOGETHER` in one call, cut in halves when a call raises."""
+    found = {}
+    numbers = list(numbers)
+    for start in range(0, len(numbers), REFUSALS_TOGETHER):
+        found.update(read_refusals_slice(repo, numbers[start:start + REFUSALS_TOGETHER], run))
+    return found
+
+
+def read_refusals_slice(repo, numbers, run=None):
+    """`read_refusals_of` for one slice of at most `REFUSALS_TOGETHER` numbers."""
+    if len(numbers) == 1:
+        return {numbers[0]: read_refusals(repo, numbers[0], run)}
+    try:
+        owner, _, name = repo.partition('/')
+        out = (run or gh)('api', 'graphql', '-f', f'owner={owner}', '-f', f'name={name}',
+                          '-f', f'query={refusals_query(numbers)}')
+        try:
+            repository = json.loads(out)['data']['repository']
+        except (ValueError, KeyError, TypeError):
+            raise Failure(f'{repo}#{numbers[0]}: the read of test 4 is malformed')
+        if not isinstance(repository, dict):
+            raise Failure(f'{repo}#{numbers[0]}: the read of test 4 is malformed')
+        return {number: refusals_from(repository.get(f'i{int(number)}'), repo, number)
+                for number in numbers}
+    except Failure:
+        middle = len(numbers) // 2
+        found = read_refusals_slice(repo, numbers[:middle], run)
+        found.update(read_refusals_slice(repo, numbers[middle:], run))
+        return found
 
 
 def refusals(repo, number, run=None):
@@ -670,13 +751,14 @@ def main(argv):
             found = refusals(issue_ref.group(1), int(issue_ref.group(2)))
             print('\n'.join(found) if found else f'{args.repo} clear')
             return 0
-        all_items = items(args.repo, settings)
+        trusted = trust.load_trust(settings, run=gh)
+        all_items = items(args.repo, settings, trusted)
         withheld = [item['ref'] for item in all_items if not item['accepted']]
         cache = {}
 
         def state(ref):
             if ref not in cache:
-                cache[ref] = target_state(ref)
+                cache[ref] = target_state(ref, trusted)
             return cache[ref]
 
         edges, cleared = split_graph(all_items, args.repo, state)
@@ -708,6 +790,9 @@ def main(argv):
             print(f'external: {ref} (not checked)')
         for line in cleared:
             print(line)
+        for blocker, blocked in edges:
+            if closed_by_another(state(blocker)):
+                print(f'closed by another account: {blocker} -> {blocked}')
         for problem in sorted(set(problems)):
             print(problem)
         if problems:
@@ -769,7 +854,7 @@ def selftest_body():
         'claim': {
             'command': 'script/claim',
         },
-        'triage': {'budget': 10, 'age_hours': 24},
+        'triage': {'budget': 10, 'age_hours': 24, 'host_days': 7},
         'governance': {
             'decision_maker': 'calef',
         },
@@ -865,7 +950,7 @@ def selftest_body():
     merged_reply = ('{"number": 4, "state": "closed", "closed_at": "2026-12-21T00:31:40Z", '
                     '"pull_request": {"merged_at": "2026-12-21T00:31:39Z"}}')
     completed_reply = ('{"number": 5, "state": "closed", "state_reason": "completed", '
-                       '"closed_at": "2026-12-21T00:01:02Z"}')
+                       '"closed_at": "2026-12-21T00:01:02Z", "closed_by": "calef"}')
     native_reply = ('[{"number": 2, "body": "", "author": {"login": "calef", "is_bot": false}, '
                     '"labels": [], "blockedBy": {"nodes": [{"id": "I_kwDOAAAA", '
                     '"number": 3, "state": "OPEN", "title": "a target", "url": '
@@ -883,6 +968,15 @@ def selftest_body():
         state_calls.append(args)
         return ('{"state": "open", "state_reason": null, "closed_at": null, '
                 '"pull_request": null}')
+
+    def closed_reply(login):
+        return json.dumps({'state': 'closed', 'state_reason': 'completed',
+                           'closed_at': '2026-12-21T00:01:02Z', 'closed_by': login})
+
+    def trusted_close(ref, login):
+        found = error_of(lambda: with_gh(lambda *args: closed_reply(login),
+                                         lambda: target_state(ref, trusted)))
+        return found['trusted_close'] if isinstance(found, dict) else found
 
     def issue(number, body='', author='calef', labels=(), blocked_by=()):
         return {'number': number, 'body': body,
@@ -937,11 +1031,11 @@ def selftest_body():
             return json.dumps({'number': 2, 'state': 'open'})
         raise Failure(f'unexpected gh call: {args}')
 
-    def run_main(argv):
+    def run_main(argv, fake=untrusted_gh):
         out = io.StringIO()
         err = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = with_gh(untrusted_gh, lambda: main(argv))
+            code = with_gh(fake, lambda: main(argv))
         return code, out.getvalue().splitlines(), err.getvalue().splitlines()
 
     cases = [
@@ -962,7 +1056,7 @@ def selftest_body():
                  'merged_at': '2026-12-21T00:31:39Z'}), True),
         ('clears: completed issue clears',
          clears({'kind': 'issue', 'state': 'closed', 'state_reason': 'completed',
-                 'closed_at': '2026-12-21T00:01:02Z'}), True),
+                 'closed_at': '2026-12-21T00:01:02Z', 'trusted_close': True}), True),
         ('clears: not-planned issue blocks',
          clears({'kind': 'issue', 'state': 'closed', 'state_reason': 'not_planned',
                  'closed_at': '2026-12-20T00:00:00Z'}), False),
@@ -971,10 +1065,11 @@ def selftest_body():
         ('clear reason merged pull request',
          clear_reason({'kind': 'pull-request', 'merged_at': '2026-12-21T00:31:39Z'}),
          'merged 2026-12-21T00:31:39Z'),
-        ('clear reason completed issue',
-         clear_reason({'kind': 'issue', 'state': 'closed', 'state_reason': 'completed',
-                       'closed_at': '2026-12-21T00:01:02Z'}),
-         'completed 2026-12-21T00:01:02Z'),
+        ('clear reason completed issue, by whether a trusted account closed it',
+         [clear_reason({'kind': 'issue', 'state': 'closed', 'state_reason': 'completed',
+                        'closed_at': '2026-12-21T00:01:02Z', **close})
+          for close in ({'trusted_close': True}, {'trusted_close': False}, {})],
+         ['completed 2026-12-21T00:01:02Z', None, None]),
         ('graph reads native edges',
          graph_from([{'ref': 'o/r#2', 'kind': 'issue', 'accepted': True, 'body': '',
                       'blocked_by': ['o/r#3']}], 'o/r',
@@ -998,25 +1093,32 @@ def selftest_body():
                                   'merged_at': '2026-12-21T00:31:39Z'}),
          ([], ['cleared: o/r#2 -> o/r#1 (merged 2026-12-21T00:31:39Z)'])),
         ('target state reads merged pull request',
-         safe(lambda: with_gh(lambda *args: merged_reply, lambda: target_state('o/r#4'))),
+         safe(lambda: with_gh(lambda *args: merged_reply, lambda: target_state('o/r#4', trusted))),
          {'kind': 'pull-request', 'state': 'closed', 'merged_at': '2026-12-21T00:31:39Z',
           'closed_at': '2026-12-21T00:31:40Z'}),
         ('target state reads completed issue',
-         safe(lambda: with_gh(lambda *args: completed_reply, lambda: target_state('o/r#5'))),
+         safe(lambda: with_gh(lambda *args: completed_reply,
+                              lambda: target_state('o/r#5', trusted))),
          {'kind': 'issue', 'state': 'closed', 'state_reason': 'completed',
-          'closed_at': '2026-12-21T00:01:02Z', 'merged_at': None}),
+          'closed_at': '2026-12-21T00:01:02Z', 'merged_at': None, 'trusted_close': True}),
         ('target state reads an issue whose pull_request is null',
-         safe(lambda: with_gh(fake_state_gh, lambda: target_state('o/r#8'))),
+         safe(lambda: with_gh(fake_state_gh, lambda: target_state('o/r#8', trusted))),
          {'kind': 'issue', 'state': 'open', 'state_reason': None, 'closed_at': None,
-          'merged_at': None}),
+          'merged_at': None, 'trusted_close': False}),
         ('target state reads with a filter', state_calls,
          [('api', 'repos/o/r/issues/8', '--jq',
-           '{state, state_reason, closed_at, pull_request}')]),
+           '{state, state_reason, closed_at, closed_by: .closed_by.login, pull_request}')]),
+        ('target state trusts a close by who closed it',
+         [trusted_close(ref, login) for ref, login in (
+             ('o/r#9', 'calef'), ('o/r#9', 'nifeos-agents[bot]'),
+             ('nifeos/r#9', 'nife-smelter[bot]'), ('o/r#9', 'stranger'), ('o/r#9', None),
+             ('o/r#9', ['calef']))],
+         [True, True, True, False, False, 'o/r#9: issue read is malformed']),
         ('target state treats 404 as missing',
-         safe(lambda: with_gh(not_found, lambda: target_state('o/r#6'))),
+         safe(lambda: with_gh(not_found, lambda: target_state('o/r#6', trusted))),
          {'kind': 'missing'}),
         ('target state refuses malformed reply',
-         error_of(lambda: with_gh(lambda *args: '[1]', lambda: target_state('o/r#7'))),
+         error_of(lambda: with_gh(lambda *args: '[1]', lambda: target_state('o/r#7', trusted))),
          'o/r#7: issue read is malformed'),
         ('items reads native edge nodes',
          safe(lambda: with_gh(fake_issue_list, lambda: items('o/r', settings, trusted,
@@ -1162,6 +1264,36 @@ def selftest_body():
                   ([('o/r#2', 'o/r#1')], len(settings['trust']['organizations']),
                    [('o/r#2', 'o/r#1')], 0)))
 
+    def closed_gh(body):
+        """Issue 1 of `o/r` waits for `body`: `#3` was closed by a member, any other by a
+        stranger."""
+        def fake(*args, input_text=None):
+            if args[:2] == ('api', '--paginate'):
+                return 'calef\n'
+            if args[:2] == ('issue', 'list'):
+                return json.dumps([issue(1, body)])
+            if args[:2] == ('pr', 'list'):
+                return '[]'
+            if args[:1] == ('api',):
+                return closed_reply('calef' if args[1].endswith('/3') else 'stranger')
+            raise Failure(f'unexpected gh call: {args}')
+
+        return fake
+
+    cases.append(('deps graph keeps the edge of a close by a stranger',
+                  run_main(['graph', 'o/r'], closed_gh('Blocked-by: #2, #3')),
+                  (0, ['o/r#2 -> o/r#1'], [])))
+    cases.append(('deps check names a close by another account in this repository',
+                  run_main(['check', 'o/r'], closed_gh('Blocked-by: #2, #3')),
+                  (1, ['cleared: o/r#3 -> o/r#1 (completed 2026-12-21T00:01:02Z)',
+                       'closed by another account: o/r#2 -> o/r#1',
+                       'dangling: o/r#2 is not open'], [])))
+    cases.append(('deps check names a close by another account elsewhere',
+                  run_main(['check', 'o/r'], closed_gh('Blocked-by: x/y#5')),
+                  (0, ['external: x/y#5 (not checked)',
+                       'closed by another account: x/y#5 -> o/r#1',
+                       'deps: 1 edges, no dangling target in o/r'], [])))
+
     with tempfile.TemporaryDirectory() as tmp:
         override_path = os.path.join(tmp, 'override.toml')
         with open(override_path, 'w', encoding='utf-8') as f:
@@ -1234,6 +1366,7 @@ def selftest_body():
         42: 'Blocked-by: #2\n',
         43: 'Blocked-by: O/r#43\n',
         44: 'Blocked-by: #45\n',
+        46: 'Blocked on: o/r#47\n',
     }
     migration_native = {7: 'https://github.com/o/r/issues/2',
                         25: 'https://github.com/o/r/issues/11'}
@@ -1258,7 +1391,7 @@ def selftest_body():
         'o/r#14': {'number': 14, 'state': 'closed', 'state_reason': 'not_planned',
                    'closed_at': '2026-12-20T00:00:00Z'},
         'o/r#15': {'number': 15, 'state': 'closed', 'state_reason': 'completed',
-                   'closed_at': '2026-12-21T00:01:02Z'},
+                   'closed_at': '2026-12-21T00:01:02Z', 'closed_by': 'calef'},
         'o/r#17': {'number': 17, 'state': 'closed',
                    'closed_at': '2026-12-21T00:01:02Z',
                    'pull_request': {'merged_at': '2026-12-21T00:01:01Z'}},
@@ -1276,9 +1409,11 @@ def selftest_body():
         'o/r#41': {'number': 41, 'state': 'open'},
         'O/r#43': {'number': 43, 'state': 'open'},
         'o/r#45': {'number': 45, 'state': 'open', 'pull_request': {}},
+        'o/r#47': {'number': 47, 'state': 'closed', 'state_reason': 'completed',
+                   'closed_at': '2026-12-21T00:01:02Z', 'closed_by': 'stranger'},
         'x/y#20': {'number': 20, 'state': 'open'},
         'x/y#5': {'number': 5, 'state': 'closed', 'state_reason': 'completed',
-                  'closed_at': '2026-12-21T00:01:02Z'},
+                  'closed_at': '2026-12-21T00:01:02Z', 'closed_by': 'calef'},
     }
     closing_replies = {10: ['https://github.com/o/r/issues/11'],
                        17: ['https://github.com/x/y/issues/20'],
@@ -1381,7 +1516,8 @@ def selftest_body():
         'o/r#42 untrusted intake',
         'o/r#43 kept O/r#43',
         'o/r#44 kept o/r#45',
-        'migrate: 10 native, 7 cleared, 10 kept',
+        'o/r#46 kept o/r#47',
+        'migrate: 10 native, 7 cleared, 11 kept',
     ]
     migration_adds = [
         (1, 'https://github.com/o/r/issues/2'),
@@ -1505,7 +1641,8 @@ def selftest_body():
         'o/r#42 untrusted intake',
         'o/r#43 kept O/r#43',
         'o/r#44 kept o/r#45',
-        'migrate: 16 native, 4 cleared, 7 kept',
+        'o/r#46 kept o/r#47',
+        'migrate: 16 native, 4 cleared, 8 kept',
     ]))
     cases.append(('migrate dry run re-reads the same items', dry_rereads,
                   [1, 3, 4, 6, 7, 9, 16, 18, 19, 21, 25, 26, 27, 28, 29, 32, 33, 36, 38]))
@@ -1629,6 +1766,115 @@ def selftest_body():
     cases.append(('merged_parts: stranger/x beside a trusted one',
                   parts(merged(), merged(5, repo='stranger/x')), []))
     cases.append(('merged_parts: no mergedAt', parts(merged(stamp=None)), []))
+    refusal_issues = {
+        1: answer([cross('Part of o/r#1', branch='lane/40-y', number=38)]),
+        2: answer(blockers=('OPEN',)),
+        3: answer(),
+    }
+    a_calls = []
+
+    def fake_a(*args, input_text=None):
+        a_calls.append(args)
+        if any(a.startswith('number=') for a in args):
+            number = int(next(a for a in args if a.startswith('number='))[7:])
+            return json.dumps({'data': {'repository': {'issue': refusal_issues[number]}}})
+        return json.dumps({'data': {'repository': {
+            f'i{n}': refusal_issues[n] for n in (1, 2, 3)}}})
+
+    got = read_refusals_of('o/r', [1, 2, 3], run=fake_a)
+    want = {n: read_refusals('o/r', n, run=lambda *a, n=n: json.dumps(
+        {'data': {'repository': {'issue': refusal_issues[n]}}})) for n in (1, 2, 3)}
+    cases.append((
+        'read_refusals_of reads three issues in one call', (got, list(a_calls)),
+        (want, [('api', 'graphql', '-f', 'owner=o', '-f', 'name=r', '-f',
+                 'query=' + refusals_query([1, 2, 3]))])))
+
+    b_calls = []
+
+    def fake_b(*args, input_text=None):
+        b_calls.append(args)
+        if any(a.startswith('number=') for a in args):
+            return json.dumps({'data': {'repository': {'issue': answer()}}})
+        query = next(a for a in args if a.startswith('query='))[6:]
+        numbers = [int(n) for n in re.findall(
+            r'i(\d+):issue\(number:\1\)\{\.\.\.refusals\}', query)]
+        return json.dumps({'data': {'repository': {
+            f'i{n}': answer() for n in numbers}}})
+
+    got = read_refusals_of('o/r', list(range(1, 22)), run=fake_b)
+    cases.append((
+        'read_refusals_of reads 21 in a batch and a single query',
+        (len(got), all(pairs == [] for pairs in got.values()), list(b_calls)),
+        (21, True,
+         [('api', 'graphql', '-f', 'owner=o', '-f', 'name=r', '-f',
+           'query=' + refusals_query(range(1, 21))),
+          ('api', 'graphql', '-f', 'owner=o', '-f', 'name=r', '-F', 'number=21',
+           '-f', 'query=' + REFUSALS_QUERY)])))
+
+    c_calls = []
+    got = read_refusals_of('o/r', [], run=lambda *a: c_calls.append(a))
+    cases.append(('read_refusals_of with no numbers makes no call',
+                  (got, c_calls), ({}, [])))
+
+    d_issues = {
+        1: answer(blockers=('OPEN',)),
+        2: answer(),
+        3: answer([cross('Part of o/r#3', branch='lane/40-y', number=38)]),
+        4: answer(closers=('MERGED',)),
+    }
+    d_calls = []
+
+    def fake_d(*args, input_text=None):
+        d_calls.append(args)
+        if not any(a.startswith('number=') for a in args):
+            raise Failure('gh exited 1')
+        number = int(next(a for a in args if a.startswith('number='))[7:])
+        return json.dumps({'data': {'repository': {'issue': d_issues[number]}}})
+
+    got = read_refusals_of('o/r', [1, 2, 3, 4], run=fake_d)
+    want = {n: read_refusals('o/r', n, run=lambda *a, n=n: json.dumps(
+        {'data': {'repository': {'issue': d_issues[n]}}})) for n in (1, 2, 3, 4)}
+    batches = [c for c in d_calls if not any(a.startswith('number=') for a in c)]
+    cases.append(('read_refusals_of halves a failed batch down to single reads',
+                  (got, len(batches)), (want, 3)))
+
+    e_calls = []
+
+    def fake_e(*args, input_text=None):
+        e_calls.append(args)
+        if any(a.startswith('number=') for a in args):
+            number = int(next(a for a in args if a.startswith('number='))[7:])
+            issue = None if number == 1 else answer()
+            return json.dumps({'data': {'repository': {'issue': issue}}})
+        return json.dumps({'data': {'repository': {'i1': None, 'i2': answer()}}})
+
+    got = error_of(lambda: read_refusals_of('o/r', [1, 2], run=fake_e))
+    single = error_of(lambda: read_refusals(
+        'o/r', 1, run=lambda *a: json.dumps(
+            {'data': {'repository': {'issue': None}}})))
+    cases.append(('read_refusals_of and read_refusals refuse a null issue',
+                  (got, single), ('o/r#1: the read of test 4 is malformed',) * 2))
+
+    def fake_f(*args, input_text=None):
+        if any(a.startswith('number=') for a in args):
+            number = int(next(a for a in args if a.startswith('number='))[7:])
+            issue = answer(blockers=('OPEN',)) if number == 2 else answer()
+            return json.dumps({'data': {'repository': {'issue': issue}}})
+        return json.dumps({'data': {'repository': {'i1': answer()}}})
+
+    got = read_refusals_of('o/r', [1, 2], run=fake_f)
+    cases.append(('read_refusals_of reads a missing alias alone',
+                  got, {1: [], 2: [('blockedBy', None)]}))
+
+    reads_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                              '..', '..', '..', 'script', 'gh_reads.py')
+    spec = importlib.util.spec_from_file_location('gh_reads', reads_path)
+    gh_reads = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gh_reads)
+    batch_call = ('api', 'graphql', '-f', 'owner=o', '-f', 'name=r', '-f',
+                  'query=' + refusals_query([1, 2]))
+    cases.append(('the batch query stays off the App token',
+                  gh_reads.moves(list(batch_call)), False))
     cases.append(('refusals: bad usage',
                   [run_refusals(answer(), argv=argv)[0] for argv in (
                       ('refusals', 'o/r'), ('refusals', 'o/r#37', '--json'),

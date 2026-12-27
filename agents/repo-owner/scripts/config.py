@@ -14,14 +14,17 @@ The sections and keys are: `[lease]` (`repository`, `label`, `title`, `ttl_minut
 `request_description`, `ready_description`); `[claim]` (`command`; empty when the
 organization has no claim command); `[triage]`
 (`budget`, the most untriaged issues one owner run acts on; `age_hours`, the age past which an
-untriaged issue is stale for `triage.py stale`); `[governance]`
+untriaged issue is stale for `triage.py stale`; `host_days`, the age in days of a host-account
+issue's oldest trusted `Triage: missing` comment after which it is fleet-agent-filed);
+`[governance]`
 (`decision_maker`, a non-empty string, a GitHub login or an `org/team` slug); `[trust]`
 (`organizations`, the organizations whose members are trusted; `bots`, the bot logins trusted as
 authors; `review_bots`, the bot logins whose review counts as a lane's review, trusted for
 nothing else; `wait_bots`, the bot logins whose `WAITING` line counts as a lane's wait and whose
 own pull request is read as a lane, and who also counts as an author whose pull request or issue
-states its security class and as the account that sets the label `security` on an issue
-(`script/security_senior.py`), trusted for nothing else;
+states its security class, as the account that sets the label `security` on an issue
+(`script/security_senior.py`) and as an account whose closing of an issue counts
+(`closer_trusted`), trusted for nothing else;
 `accepted_label`, the label a human
 member applies to accept an outside issue; `acceptance_not_before`, the UTC time after which an
 accepting label event can count, empty when none counts; `untrusted_role`, the role untrusted
@@ -34,8 +37,8 @@ taking precedence over the build read from the model id, or `none` for a router 
 build).
 
 `load(env=None)` returns the sections as nested dicts, with `decision_maker` at
-`values['governance']['decision_maker']`. `ttl_minutes`, `budget` and `age_hours` are integers at
-least 1; a value below 1 or of a non-integer type is refused. `ready`, `holds`,
+`values['governance']['decision_maker']`. `ttl_minutes`, `budget`, `age_hours` and `host_days` are
+integers at least 1; a value below 1 or of a non-integer type is refused. `ready`, `holds`,
 `closed` and `ignore` are tuples of strings. `config.py --selftest` checks the loader against fixed
 configurations.
 The string keys in `NONEMPTY_KEYS`, and every member of a label tuple, must not be empty or
@@ -101,6 +104,7 @@ DEFAULTS = {
     'triage': {
         'budget': 10,
         'age_hours': 24,
+        'host_days': 7,
     },
     'governance': {
         'decision_maker': 'calef',
@@ -159,7 +163,7 @@ SECTIONS = {
         'ledger_description', 'request', 'request_description', 'ready_description',
     ),
     'claim': ('command',),
-    'triage': ('budget', 'age_hours'),
+    'triage': ('budget', 'age_hours', 'host_days'),
     'governance': ('decision_maker',),
     'trust': ('organizations', 'bots', 'review_bots', 'wait_bots', 'accepted_label',
               'acceptance_not_before', 'untrusted_role', 'untrusted_label', 'label_writes_per_run',
@@ -173,6 +177,7 @@ LIST_KEYS = {
 INT_KEYS = {
     ('lease', 'ttl_minutes'), ('trust', 'label_writes_per_run'),
     ('trust', 'pull_request_reads_per_run'), ('triage', 'budget'), ('triage', 'age_hours'),
+    ('triage', 'host_days'),
 }
 NONEMPTY_KEYS = {
     ('lease', 'repository'),
@@ -391,15 +396,17 @@ def selftest():
     cases = [
         ('shipped config has no ledger section', 'ledger' in shipped, False),
         ('shipped decision maker', shipped['governance']['decision_maker'], 'calef'),
+        ('shipped triage host days', shipped['triage']['host_days'], 7),
     ]
     with tempfile.TemporaryDirectory() as tmp:
         override_path = os.path.join(tmp, 'override.toml')
         with open(override_path, 'w', encoding='utf-8') as f:
-            f.write('[triage]\nbudget = 7\nage_hours = 12\n')
+            f.write('[triage]\nbudget = 7\nage_hours = 12\nhost_days = 5\n')
         alt = load(env={ENV: override_path})
         cases += [
             ('override triage budget', alt['triage']['budget'], 7),
             ('override triage age', alt['triage']['age_hours'], 12),
+            ('override triage host days', alt['triage']['host_days'], 5),
         ]
 
         def refusal(name, text):
@@ -415,12 +422,15 @@ def selftest():
 
         retired_path, retired_text = refusal('retired.toml', '[ledger]\nwip_limit = 4\n')
         zero_path, zero_text = refusal('zero.toml', '[triage]\nbudget = 0\n')
+        host_path, host_text = refusal('host-zero.toml', '[triage]\nhost_days = 0\n')
         cases += [
             ('retired ledger section refused',
              retired_path in retired_text and 'unknown section [ledger]' in retired_text, True),
             ('non-positive triage budget refused',
              zero_path in zero_text and 'budget in [triage]' in zero_text
              and 'must be an integer at least 1' in zero_text, True),
+            ('non-positive host days refused',
+             host_path in host_text and 'host_days' in host_text, True),
         ]
 
     bad = 0

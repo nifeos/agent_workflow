@@ -31,14 +31,14 @@ architect gave elsewhere. It reads all of its proof at the moment of the release
 review at the current head says to merge and lists each change that needs the architect with the
 comment that rules it, and no other; each comment is a ruling by the decision maker, not
 provisional, not in an `Ask:`, not edited last by another account, and linked in the body of the
-pull request; `github-actions[bot]` put the label on; no ask waits; and each ask that claims a
-category of the two-way test has a later ruling that is not provisional. It then posts a comment
-that names the review and the rulings and removes the label. When the head moves meanwhile, it puts
-the label back. It never adds `architect-ruled`, which makes the labelers stand down for every
-later commit: without it the labeler judges the next push again, so the release ends with the head
-it was given at. It refuses nifeos/nife, whose merge drain puts the label back (nifeos/nife#5372),
-and a new correction of error in nifeos/record. With `--dry-run` it prints that it would remove the
-label, and changes nothing. A refusal is on standard error, and the label stays on.
+pull request; `github-actions[bot]` or `nife-smelter[bot]` put the label on; no ask waits; and
+each ask that claims a category of the two-way test has a later ruling that is not provisional. It
+then posts a comment that names the review and the rulings and removes the label. When the head
+moves meanwhile, it puts the label back. It never adds `architect-ruled`, which makes the labelers
+stand down for every later commit: without it the labeler judges the next push again, so the
+release ends with the head it was given at. It refuses a new correction of error in nifeos/record.
+With `--dry-run` it prints that it would remove the label, and changes nothing. A refusal is on
+standard error, and the label stays on.
 
 `asks` prints `<owner>/<repo>#<N> <verdict> <URL>` for each open item whose newest trusted `Ask:`
 has no trusted ruling after it, and changes nothing. It reads the open items carrying
@@ -119,7 +119,7 @@ asked.
 Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#613: `STANDING`, `standing`,
 `lacks`, `earlier_ruling` and the form `Standing rulings:`. Provisional, minted 2026-12-25 (UTC) by
 lane/242-edited-comments (#242): `own_comments` and `LACKS_OWN_WORDS`. Provisional, minted
-2026-12-25 (UTC) by lane/683-ruled-hold-release: `release`, `LANE_HOLD`, `LABELERS`, `DRAINED`,
+2026-12-25 (UTC) by lane/683-ruled-hold-release: `release`, `LANE_HOLD`, `LABELERS`,
 `RECORD`, `CORRECTION`, `COMMENT_URL`, `COVERED`, `UNCOVERED`, `LOOSE`, `MERGES`, `pull_request`,
 `labeler_hold`, `clean_review`, `named_ruling`, `release_cases`, and the line forms
 `Covered by a ruling:` and `Not covered by a ruling:`.
@@ -162,8 +162,7 @@ REFUSED = ('`needs-architect` was replaced with `blocked`: this item lacks {lack
 CHECK_FIRST = "it is the repository owner's to check first"
 RULE_FIRST = "the decision is the repository owner's to rule provisionally"
 LANE_HOLD = 'held-by-lane'
-LABELERS = ('github-actions[bot]',)
-DRAINED = 'nifeos/nife'
+LABELERS = ('github-actions[bot]', 'nife-smelter[bot]')
 RECORD = 'nifeos/record'
 CORRECTION = re.compile(r'notes/(?:coes|corrections)/[0-9]{4}-[0-9]{2}-[0-9]{2}[^/]*\.md')
 COMMENT_URL = (r'https://github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)/(?:issues|pull)/[1-9][0-9]*'
@@ -774,9 +773,6 @@ def release(target, settings, dry_run):
     organizations = [org.lower() for org in settings['trust']['organizations']]
     if repo.partition('/')[0].lower() not in organizations:
         raise config.Failure(f'{reference}: not a repository of the trusted organizations')
-    if repo.lower() == DRAINED:
-        raise config.Failure(f'{reference}: the merge drain of nifeos/nife puts the label back, '
-                             'so a release does not last there (nifeos/nife#5372)')
     trusted = trust.load_trust(settings, run=gh)
     pull = pull_request(repo, number)
     held_since = labeler_hold(repo, number, pull, trusted)
@@ -1200,6 +1196,13 @@ def release_cases():
          put('comments', [claimed,
                           said(902, f'Ask withdrawn: {ask_url}', '2027-01-02T01:00:00Z')]),
          done())
+    theirs = said(904, claimed['body'], '2027-01-01T12:00:00Z')
+    theirs['user'] = user('stranger')
+    case('an ask of the architect by a stranger', put('comments', [theirs]), done())
+    undated = dict(claimed, created_at=None)
+    case('an ask of the architect with no time',
+         put('comments', [undated, said(902, 'Ask: and this?', '2027-01-02T01:00:00Z'),
+                          said(903, 'Ruling: B', '2027-01-02T02:00:00Z')]), unruled)
     case('a label that a person put on again',
          put('events', [labeled(), labeled(actor='calef', at='2027-01-02T00:00:00Z')]),
          refused('calef put needs-architect on, not a labeler'))
@@ -1212,15 +1215,13 @@ def release_cases():
     loose('an uncovered line bold up to covered', '**Not covered** by a ruling: y')
     loose('an uncovered line in a task list', '- [ ] Not covered by a ruling: y')
 
-    for name, other, message in (
-            ('nifeos/nife', 'nifeos/nife#7',
-             'the merge drain of nifeos/nife puts the label back, so a release does not last '
-             'there (nifeos/nife#5372)'),
-            ('a repository outside the organizations', 'other/crate#7',
-             'not a repository of the trusted organizations')):
-        got, calls = run(change(put('target', other)))
-        cases.append((f'release: {name}', (got, calls),
-                      (refused(message, reference=other), [])))
+    case('nifeos/nife', put('target', 'nifeos/nife#7'), done('nifeos/nife#7', 'nifeos/nife'))
+    got, calls = run(change(put('target', 'other/crate#7')))
+    cases.append(('release: a repository outside the organizations', (got, calls),
+                  (refused('not a repository of the trusted organizations',
+                           reference='other/crate#7'), [])))
+    case('a hold that nife-smelter[bot] put on',
+         put('events', [labeled(actor='nife-smelter[bot]')]), done())
 
     record = put('target', 'nifeos/record#7')
     case('nifeos/record, decision edit', record, done('nifeos/record#7', 'nifeos/record'))

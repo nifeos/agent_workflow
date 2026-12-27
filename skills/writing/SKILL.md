@@ -88,6 +88,24 @@ A finding is small when no result, permission or merge is wrong because of it: a
 wording, an untested branch, a message that could be clearer. When you cannot tell, it is not small.
 New work, such as a feature or a design, is not a finding: it gets its own issue.
 
+A check that a release of partsfoundry/crate-workflows adds or tightens, and that needs a change
+in more than one repository, is tracked in one checklist issue in partsfoundry/crate-workflows,
+which the lane that adds or tightens the check files before its pull request merges, not in an issue
+in each repository: it runs the caller census there with `--file-issue`
+(`helpers/check_census.py`), which opens or updates the checklist issue. Its title begins
+`Checklist:`, and a lane finds the open ones with
+`gh issue list -R partsfoundry/crate-workflows --state open --search 'Checklist in:title'`. The
+checklist issue has one checklist line for each affected repository, saying which file and change
+it needs, and no issue is filed in those repositories. The checklist issue carries the label
+`blocked` while a line is unticked, so no lane takes it, and the owner of
+partsfoundry/crate-workflows closes it when every line is ticked. The lane that moves a
+repository's `crate-workflows` pin does its line's change in the same pull request; the lane
+comments `<owner>/<repo>: <pull request URL>` on the checklist issue when it arms, and the owner of
+partsfoundry/crate-workflows ticks the line once that pull request has merged
+(`agents/repo-owner.md`, "Delegation"). A repository gets its own issue when its fix needs a
+design, a decision or more than the pin move, for example whether the crate supports 32-bit
+targets.
+
 File an issue with the repository's issue form; the body is that form's `### <label>` sections, in
 order. The repository's owner triages on the fields the form asks for (`agents/repo-owner.md`,
 "Triage"): an issue that carries every field gets the ready label, and one that lacks any gets a
@@ -126,11 +144,11 @@ narrows work that a person asked for.
    it. The rule hook (`script/hooks/refuse-rule-breaks`) is not one, because it catches mistakes. A
    finding that shows no harm is handled as a small one, even when its result is wrong.
 2. **Limit the rounds.** The first final review of a pull request reads the whole change. A later
-   one is short: it reads only the commits since the last one and what those commits broke, and
-   gives its verdict for the current head. A new finding elsewhere in the change blocks only when it
-   is a security matter, or gives a wrong result and shows the harm by rule 1. In
-   nifeos/agent_workflow and partsfoundry/crate-workflows every later one is short. In every other
-   repository a later one is short only when the last verdict was
+   one is short: it reads only the commits since the last one, what those commits broke and what a
+   review that was cut short left, and gives its verdict for the current head. A new finding
+   elsewhere in the change blocks only when it is a security matter, or gives a wrong result and
+   shows the harm by rule 1. In nifeos/agent_workflow and partsfoundry/crate-workflows every later
+   one is short. In every other repository a later one is short only when the last verdict was
    `merge after the should-fix items`, and it reads the whole change when one of these holds:
    - the pull request is a security lane, or the change since makes it one;
    - an earlier final review had a blocking finding or the verdict `needs the architect`;
@@ -183,8 +201,8 @@ it, and it is not moved to the next cleanup issue.
 
 One lane clears the list in a batch. It takes every other such line there is when it writes its
 specification, says in its pull request what it did with each, and closes the issue. A line added
-after that is moved by the owner to the next cleanup issue, which the owner opens when this one
-closes. The owner decides when the batch is worth a lane (`agents/repo-owner.md`, "Triage").
+after that is moved by the owner to the next cleanup issue, which the owner opens for it when there
+is none. The owner decides when the batch is worth a lane (`agents/repo-owner.md`, "Triage").
 
 ## Asking for a ruling
 
@@ -221,8 +239,9 @@ ask existed does not count. A fresh `pull-request-reviewer` reviews an ask the o
 
 A crate's review package has its own test, [clearing a
 package](https://github.com/nifeos/record/blob/main/notes/crate-reviews.md#clearing-a-package). A
-package it clears, and the repository for a move already ruled, are not asked again, although
-creating a repository is an outward step.
+package it clears is not asked again. Creating a repository is an outward step, so the repository
+for a move already ruled is still confirmed
+([ruled on #758](https://github.com/nifeos/agent_workflow/pull/758#issuecomment-8114821987)).
 
 The ask comment stands alone on the item in one of two fixed forms and opens with `Ask:`:
 
@@ -264,9 +283,21 @@ An option that a standing rule forbids is not an option. Leave it out, or name i
 `Background`, and apply the two-way test to the options that are left, also when only one is left.
 
 Write no ask when a ruling of the architect names the exact change
-([ruled on #555](https://github.com/nifeos/agent_workflow/issues/555#issuecomment-8073528188)). An
-edit to a decision of the record is such a change when it only brings the text level with what he
-has ruled, or with what has landed under his ruling, and decides nothing new
+([ruled on #555](https://github.com/nifeos/agent_workflow/issues/555#issuecomment-8073528188)). A
+ruling names the change also where the same item is re-exported with `pub use`, and where a consumer
+follows the rename by moving its pin; it names that item only, and every other break that the pin
+move brings needs its own ruling. A ruling with a condition decides the question once the condition
+holds: check that the work has landed, since a closed issue is not proof. That releases no outward
+step by itself: confirm every outward step first, creating a repository included, also when a ruling
+already sent the work there. Do each other step that an agent can do. What is left for the architect
+is a step, not a second question: post the confirmation form below with those steps in order in its
+`Ask:` line, so that it reaches his queue. The `Fails the two-way test:` line of a confirmation
+about a step names that step's category, `outward step` or `security and trust`, in place of
+`one-way door`. Neither that confirmation nor one for an outward step is withdrawn for naming the
+change while its step is neither ruled nor done (`agents/repo-owner.md`, "Rulings that name the
+change", has the worked examples). An edit to a decision of the record also needs no ask when it
+only brings the text level with what he has ruled, or with what has landed under his ruling, and
+decides nothing new
 ([ruled on nifeos/record#898](https://github.com/nifeos/record/issues/898#issuecomment-8074013311)).
 An edit that changes what was decided, drops a condition or has no ruling to link is not one. The
 pull request links the ruling in its body, and its final review confirms that the ruling names the
@@ -277,8 +308,8 @@ is for these, and it stands alone in the form below, with no background and no o
 
 - a change that a general rule only implies, and a part of a change that the ruling does not name;
 - an outward step;
-- a hold that `ruling.py release` does not take: a `needs-architect` that a person's login put on, a
-  labeler's hold in nifeos/nife, whose merge drain puts a released label back (nifeos/nife#5372),
+- a step that only the architect can do, left after a ruling's condition holds;
+- a hold that `ruling.py release` does not take: a `needs-architect` that a person's login put on,
   and the hold on a new correction of error in nifeos/record, about which the ask is the full one
   unless a ruling decides it.
 
