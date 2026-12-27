@@ -52,6 +52,14 @@ colors. An entry that matches nothing, also because its file is gone, is itself 
 table cannot go stale. `check_label_colors`, `COLOR_EXCEPTIONS`, `LABEL_CREATORS`, `label_problems`
 and `palette_copy_problems` are provisional, minted in nifeos/agent_workflow#620 part 1 and #672.
 
+`check_role_names` refuses the old name of the orchestrator's role in the forms `ROLE_FORMS` lists:
+a `WAITING` line that waits on the maintainer, the old label name `needs-maintainer`, and a route
+or other quoted use such as `'maintainer'`. `role_name_problems` runs it over the text files under
+`agents/`, `opencode/`, `.opencode/`, `script/`, `skills/` and `.github/`, and `README.md`,
+skipping `script/lint` itself. The ordinary word for a person who maintains a project passes.
+`ROLE_FORMS`, `check_role_names`, `role_name_problems` and `text_files` are provisional names,
+minted in this pull request.
+
 `main` runs `agents/repo-owner/scripts/palette.py check-copy` after `scan` and adds its lines to the
 problems. That check clones partsfoundry/crate-workflows, so a full lint reads GitHub once; when the
 palette cannot be read, lint fails and says so. `palette_copy_problems` is the run of that command,
@@ -94,7 +102,8 @@ without creating the label first (`ruling.py`, `trust.py`, `script/app_installat
 `script/orchestrator_asks.py`): if GitHub creates a missing label there, GitHub picks its color.
 Whether it does was not tested. Three more forms are not seen: the creation command with a global
 option before `label`, the command continued over two lines with a backslash, and the call that
-unpacks a list.
+unpacks a list. The role-name check sees only the forms `ROLE_FORMS` lists; a role written in plain
+words ("ask the maintainer") is not seen.
 """
 
 import ast
@@ -123,6 +132,12 @@ COLOR = re.compile(r"#?[0-9a-fA-F]{6}\Z")
 COLOR_IN_STRING = re.compile(r"(?:color=|--color )([0-9a-fA-F]{6})(?![0-9a-fA-F])")
 TEXT_LABEL_CREATE = re.compile(r"gh\s+label\s+create", re.I)
 TEXT_COLOR = re.compile(r"""colou?r["'\]\=:,\s]+#?([0-9a-fA-F]{6})(?![0-9a-fA-F])""", re.I)
+ROLE_FORMS = (
+    (re.compile(r"\bWAITING (?:\S+ on )?(?:the )?maintainer\b"),
+     "a WAITING line names the orchestrator, the principal or the architect"),
+    (re.compile(r"\bneeds-maintainer\b"), "the label is needs-orchestrator (nifeos/nife#5188)"),
+    (re.compile(r"([`'\"])maintainer\1"), "the route is orchestrator"),
+)
 COLOR_EXCEPTIONS = (
     ("script/permission_probe", "ededed",
      "throwaway probe-* labels in the probe's own repository, deleted by the same run; they are "
@@ -217,12 +232,10 @@ def check_label_colors(path, text):
     return problems
 
 
-def label_problems(root):
-    """The label-color problems under `root`, including stale COLOR_EXCEPTIONS entries."""
-    USED_EXCEPTIONS.clear()
-    problems = []
+def text_files(root, directories):
+    """Yield `(relative path, text)` for the readable files under `directories` and README.md."""
     files = []
-    for directory in ("agents", "opencode", "script", "skills", ".github"):
+    for directory in directories:
         base = os.path.join(root, directory)
         if not os.path.isdir(base):
             continue
@@ -234,17 +247,49 @@ def label_problems(root):
     if os.path.isfile(readme):
         files.append("README.md")
     for relative in sorted(set(files)):
-        if relative in SKIPPED:
-            continue
         try:
             with open(os.path.join(root, relative), encoding="utf-8") as handle:
                 text = handle.read()
         except (OSError, UnicodeDecodeError):
             continue
+        yield relative, text
+
+
+def check_role_names(path, text):
+    """The problems of one text file that names a role by the old role name."""
+    problems = []
+    for lineno, line in enumerate(text.split("\n"), 1):
+        for pattern, what in ROLE_FORMS:
+            match = pattern.search(line)
+            if match:
+                problems.append(
+                    f"{path}:{lineno}: the old role name {match.group(0)}; {what}")
+    return problems
+
+
+def label_problems(root):
+    """The label-color problems under `root`, including stale COLOR_EXCEPTIONS entries."""
+    USED_EXCEPTIONS.clear()
+    problems = []
+    for relative, text in text_files(
+            root, ("agents", "opencode", "script", "skills", ".github")):
+        if relative in SKIPPED:
+            continue
         problems += check_label_colors(relative, text)
     for path, literal, reason in COLOR_EXCEPTIONS:
         if (path, literal) not in USED_EXCEPTIONS:
             problems.append(f"{path}: exception {literal} ({reason}) matches nothing; remove it")
+    return problems
+
+
+def role_name_problems(root):
+    """The old-role-name problems under `root`, without `script/lint`."""
+    problems = []
+    for relative, text in text_files(
+            root, ("agents", "opencode", ".opencode", "script", "skills", ".github")):
+        if relative == "script/lint":
+            continue
+        problems += check_role_names(relative, text)
     return problems
 
 
@@ -494,6 +539,7 @@ def check_problems(name, argument, result):
 def scan(root, jobs=None):
     problems = []
     problems += label_problems(root)
+    problems += role_name_problems(root)
     for alias, definition in SAME_AGENT:
         a, d = os.path.join(root, alias), os.path.join(root, definition)
         if os.path.isfile(a) and os.path.isfile(d):
@@ -845,6 +891,24 @@ def selftest():
          check_label_colors("skills/q/SKILL.md", "color: '#123456'\n"), 1),
         ("a Python syntax error fails",
          check_label_colors("agents/x.py", "x = (\n"), 1),
+        ("WAITING maintainer fails",
+         check_role_names("agents/x.md", "WAITING maintainer\n"), 1),
+        ("WAITING with target on the maintainer fails",
+         check_role_names("agents/x.md", "WAITING o/r#1 on the maintainer\n"), 1),
+        ("needs-maintainer fails",
+         check_role_names("agents/x.md", "needs-maintainer\n"), 1),
+        ("a quoted route fails",
+         check_role_names("agents/x.md", "return ('maintainer', 'owner unknown')\n"), 1),
+        ("the route in a code span fails",
+         check_role_names("agents/x.md", "the route `maintainer`\n"), 1),
+        ("the ordinary word passes",
+         check_role_names("agents/x.md", "A maintainer decides what happens next.\n"), 0),
+        ("the maintainers possessive passes",
+         check_role_names("agents/x.md", "The maintainers' private log.\n"), 0),
+        ("the crate-maintainers team passes",
+         check_role_names("agents/x.md", "nifeos/crate-maintainers\n"), 0),
+        ("WAITING orchestrator passes",
+         check_role_names("agents/x.md", "WAITING orchestrator\n"), 0),
     ]
     bad = 0
     for label, problems, want in cases:
@@ -878,6 +942,7 @@ def selftest():
 
     with tempfile.TemporaryDirectory() as tmp:
         os.makedirs(os.path.join(tmp, ".github", "workflows"))
+        os.makedirs(os.path.join(tmp, ".opencode", "agents"))
         os.makedirs(os.path.join(tmp, "script"))
         os.makedirs(os.path.join(tmp, "agents", "repo-owner"))
         with open(os.path.join(tmp, ".github", "workflows", "bad.yml"), "w",
@@ -885,10 +950,13 @@ def selftest():
             handle.write("gh label create x -R o/r\n")
         with open(os.path.join(tmp, ".github", "binary.dat"), "wb") as handle:
             handle.write(b"\xff\xfe\x00")
+        with open(os.path.join(tmp, ".opencode", "agents", "bad.md"), "w",
+                  encoding="utf-8") as handle:
+            handle.write("WAITING maintainer\n")
         with open(os.path.join(tmp, "README.md"), "w", encoding="utf-8") as handle:
-            handle.write("clean text\n")
+            handle.write("the route `maintainer`\n")
         with open(os.path.join(tmp, "script", "lint"), "w", encoding="utf-8") as handle:
-            handle.write("#!/usr/bin/env python3\n")
+            handle.write("#!/usr/bin/env python3\nreturn ('maintainer', 'owner unknown')\n")
         with open(os.path.join(tmp, "script", "permission_probe"), "w",
                   encoding="utf-8") as handle:
             handle.write("#!/usr/bin/env python3\nx = 'ededed'\n")
@@ -896,6 +964,7 @@ def selftest():
                   encoding="utf-8") as handle:
             handle.write("{}\n")
         found = label_problems(tmp)
+        role_found = role_name_problems(tmp)
         temp_details = [
             ("label_problems sees a bad file under .github",
              any(".github/workflows/bad.yml" in line
@@ -908,6 +977,14 @@ def selftest():
              any(line.startswith("script/permission_probe: exception") for line in found), False),
             ("label_problems reports a stale exception",
              any(line.startswith("script/lane_measures: exception") for line in found), True),
+            ("role_name_problems sees a bad file under .opencode/agents",
+             any(line.startswith(".opencode/agents/bad.md:")
+                 and "the old role name" in line for line in role_found), True),
+            ("role_name_problems sees a bad README.md",
+             any(line.startswith("README.md:") and "the old role name" in line
+                 for line in role_found), True),
+            ("role_name_problems does not read script/lint",
+             any(line.startswith("script/lint:") for line in role_found), False),
         ]
         for label, got, want in temp_details:
             if got != want:

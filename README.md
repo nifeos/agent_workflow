@@ -34,6 +34,9 @@ text file under `agents/`, `opencode/`, `script/`, `skills/` and `.github/` and 
 only `agents/repo-owner/scripts/palette.py` may hold a call that creates a label
 (`label_repair.py` beside it runs the shared repair of partsfoundry/crate-workflows), and every
 script takes its color from the checked copy `agents/repo-owner/label_palette.json`.
+It also refuses the old name of the orchestrator's role as a route, in a `WAITING` line and in the
+old label name, in the same files and under `.opencode/`. The ordinary word for a person who
+maintains a project passes.
 `script/lint` runs
 `agents/repo-owner/scripts/palette.py check-copy`, which clones partsfoundry/crate-workflows, so a
 full lint reads GitHub once; when the palette cannot be read, lint fails and says that the palette
