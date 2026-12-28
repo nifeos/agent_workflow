@@ -1440,7 +1440,7 @@ again in the same cycle to retry the count.
 ## The standing lanes
 
 Each cycle, after the report line, the orchestrator runs `script/orchestrator status`. Its last
-lines give the pull requests that stand still, oldest first, each with the reason.
+lines give the pull requests that stand still, oldest first, each with the reason. A `task ses_` line is a run with no output.
 
 Act on each `task` line in that cycle: do the step of its row in "Routing" or "Arming, per
 repository", or give it to the role named there. The line lifts no hold, gate or live owner line.
