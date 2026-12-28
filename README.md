@@ -1339,7 +1339,8 @@ owner first (`script/orchestrator_pass.py`, "THE RETURNS"). It starts the Sonnet
 with `STOP sonnet-fallback` on the STOP, after an answered review, after its junior's end and after
 the end of a named wait (`script/orchestrator_sonnets.py`, "THE SONNET SENIORS"), and, over a
 `claude_seniors` of 0, the Opus senior of a security lane after an answered review, after its
-junior's end and after the end of a named wait ("THE OPUS SENIORS" there).
+junior's end and after the end of a named wait ("THE OPUS SENIORS" there). Before it starts either,
+it can put a clean worktree that is on no branch back on the branch of the lane.
 It starts the first Opus senior of a security issue from the issue, once a trusted
 account has labelled it `security` (`script/orchestrator_opus_issues.py`). Where only a person or
 another agent can clear what stops the start of a Claude senior, Sonnet or Opus, it asks on the pull
