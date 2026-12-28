@@ -48,10 +48,11 @@ a whole policy file that holds it (`unknown key`), so a person adds it only once
 the host that starts runs has this code, and takes it out before one goes back behind it. The name
 `flash_host`, its values and `FLASH_HOSTS` are provisional, minted by lane/429-provider-setting.
 
-`[pass]` `starts_per_day` is read by `script/orchestrator pass` alone, is an integer at least 0
-(0 means that a pass starts nothing) and is 200 when absent, from `PASS_DEFAULTS`. It counts the
-starts that passes make in the last 24 hours. It does not count what a started run starts in turn,
-nor a start that a person makes, so it stops a loop that runs away and is not a budget. Passes seat
+`[pass]` `starts_per_day` is read by `script/orchestrator pass` and `chain`, is an integer at least 0
+(0 means that neither starts anything) and is 200 when absent, from `PASS_DEFAULTS`. It counts the
+starts that passes and chains made in the last 24 hours. It does not count what a started run starts
+in turn itself, nor a start that a person makes, so it stops a loop that runs away and is not a
+budget. Passes seat
 no owner once 80 percent of it is used ("THE SEATS" in script/orchestrator_pass.py). It is 200
 because the 24 hours before it was chosen had 99 senior runs and 65 owner seats on one host, about
 165 starts that passes would make. A launcher from a checkout older than the one that added

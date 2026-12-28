@@ -299,6 +299,14 @@ requested=<time> worktree=<path>`, each taken one that has not finished as `hand
 ...`, and each one set aside as `hand-off-aside ... reason=<JSON string>`: its lane needs a new
 hand-off.
 
+When a detached senior has ended with exit 0, its launcher goes on with the step that the senior
+waits for (#772). It writes the state, lets go of the slot and, when the last line of the last
+message that begins `WAITING ` or `STOP ` is, whole, `WAITING junior-start <session> on
+<owner>/<repo>#<N>` or `WAITING plan-review|final-review on <owner>/<repo>#<N>`, it becomes
+`script/orchestrator chain <session>` by `exec` (`step_line`, `follow_on`), which starts that step
+or leaves it to a pass (`script/orchestrator_pass.py`, "THE CHAIN"). Its output goes to
+`<session>.launcher`. A senior that a seat runs is left to a pass.
+
 A shepherd that this launcher started may start a standard lane's senior with
 `start --agent senior-engineer --parent <the shepherd's own agent> --detach --pull-request
 <owner>/<repo>#<N>` (or `lane`), and with no `--model` or `--session`: that is the
@@ -1475,6 +1483,11 @@ OPENED_QUERY = (
     '{pullRequest(number:$number){state createdAt isCrossRepository headRefName body '
     'userContentEdits(first:100){totalCount nodes{editedAt diff}}}}}')
 PASSED_PREFIXES = ('WAITING ', 'STOP ', 'ORCHESTRATOR ')
+# The wait that a senior's own launcher answers once the senior has ended (`follow_on`): the step,
+# the junior's session or None, and the pull request. Names: provisional, minted 2026-12-28 (UTC) by
+# lane/772-chain-steps, with `step_line` and `follow_on`.
+STEP_LINE = re.compile(r'WAITING (plan-review|final-review|junior-start(?= ses_))'
+                       r'(?: (ses_[0-9a-f]{26}))? on (' + PULL_REQUEST_FORM + ')')
 SEAT_ROLE = 'repo-owner'
 SWEEP_ROLE = 'shepherd'
 SEAT_OWNER = 'repo-owner:{repository}'
@@ -3522,6 +3535,32 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout):
     return text, exit_code, exit_code
 
 
+def step_line(state):
+    """`(step, session, pull request)` of the wait that the last message of `state` ends with, when
+    a launcher answers it, else None: the step is `junior-start`, `plan-review` or `final-review`,
+    and the session is that of the junior, None for a review. Only the last line that begins
+    `WAITING ` or `STOP ` counts, and it must match `STEP_LINE` whole."""
+    lines = [line.strip(' \t*`-') for line in last_message(state).splitlines()]
+    waits = [line for line in lines if line.startswith(('WAITING ', 'STOP '))]
+    found = STEP_LINE.fullmatch(waits[-1]) if waits else None
+    if found is None or (found[1] == 'junior-start') != (found[2] is not None):
+        return None
+    return found[1], found[2], found[3]
+
+
+def follow_on(state):
+    """Become `script/orchestrator chain <session>` when the senior of `state` ended well and waits
+    for a step that a launcher starts; else return. The `exec` lets go of the session's lock and of
+    a Claude senior's, which no descriptor carries across it, and leaves no launcher among the
+    ancestors of what the chain starts. A seat's lane is left to a pass: its launcher runs inside
+    the seat's session, where nothing may start a run that outlives it."""
+    if (state.get('agent') not in LANE_ROLES or state.get('exit') != 0
+            or state.get('seat_session') is not None or step_line(state) is None):
+        return
+    os.execv(sys.executable, [sys.executable, '-I', os.path.join(ROOT, 'script', 'orchestrator'),
+                              'chain', state['session']])
+
+
 def detach(path, state, work):
     sys.stdout.flush()
     sys.stderr.flush()
@@ -3557,6 +3596,7 @@ def detach(path, state, work):
             code = 0
         else:
             code = launch(path, state, work, writer)
+            follow_on(state)
     except BaseException:
         pass
     finally:

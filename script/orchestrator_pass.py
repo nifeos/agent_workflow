@@ -55,7 +55,8 @@ new work waits until one that says it starts, hold the time of the first read of
 of the newest ("NEW WORK"); a pass that would ask and has no `new_work_status` removes both, so that
 a key added again starts the hours afresh. It
 is written through a temporary file and `os.replace`.
-`pass.log` has one line for each pass. A `pass.json` that cannot be parsed refuses the pass, because
+`pass.log` has one line for each pass, and `chain.log` one for each chain ("THE CHAIN"). A
+`pass.json` that cannot be parsed refuses the pass, because
 the count of starts is unknown. A pass that holds the lock and fails writes `<time> pass: failed
 <error>` there and exits 1. The folder `pass-briefs/` (0700) holds one brief for each repository a
 pass seated, `<owner>--<repository>.md` (0600), `sweep.md` (0600) for the sweeps,
@@ -539,7 +540,42 @@ start opus <pull request>`, `would release <pull request>` or `skip opus <pull r
 `would hold <repository> (<session> <session>)`, `would seat <repository> (<reference>)` and, for
 each repository it drops, `skip <repository> <reason>`.
 
-BUGS. While one role is still on `vercel/`, a hold there stops the pass for every role, those on a
+THE CHAIN. `chain` is `script/orchestrator chain <session>`, which the launcher of a senior becomes
+when that senior has ended (`follow_on` in `script/opencode_junior`), so that a step does not wait
+for a pass. It starts one step, the one that the senior's last message waits for: the junior of
+`WAITING junior-start`, only from the record that this senior's `hand-off` wrote, or the review of
+`WAITING plan-review` or `WAITING final-review`, only when the same line stands on the pull request
+by "THE REVIEWS" of `script/orchestrator_idle.py`, whose ten minutes it does not wait, posted since
+the senior started. It queues that review with `review_wait add` and then runs `review_wait next`,
+which also starts the other waiting reviews that fit.
+
+One lock decides between a chain and a pass, and it is `pass.lock`: a chain waits for it up to
+`CHAIN_SECONDS`, and then finds the record or the wait gone when the pass has started the step. A
+pass that finds the lock held by a chain ends as it does beside another pass. Every limit is that of
+a pass: the gate, a checkout on a branch, `starts_per_day`, where a chain's starts count too,
+GitHub's allowance, the slots, the credit for a junior, and the refusals of `junior-start`. A chain
+starts nothing while fewer slots are free than the work that waits needs, since what waited before
+it goes first. It moves no checkout, asks no held provider and keeps no slots. The pass that it
+waits for can move the checkout, and this process then has the old code. So a chain reads the commit
+of the checkout before it waits and again when it holds the lock, and starts nothing when the two
+differ or one cannot be read.
+
+What it does not start it leaves as it is, for a pass: the hand-off still waits, and so does the
+line on the pull request or the review on the list. Its line in `chain.log` is `<time> chain:
+<session> <step> [<junior>] <pull request>`, what it started and counted, and last, when it did not
+start the step, `left to a pass: <why>`. The reasons are those that end a pass, with
+`checkout-moved` alone for a checkout that another moved, `no-hand-off`, `another-lane`,
+`no-ledger-row`, `review-not-due`, `review-not-asked`, `slots-short`, `a pass is running` and
+`not-started`, for which the parts before it say more. A failure is `failed <error>` there, exit 1.
+
+BUGS. A pass that begins while a chain holds the lock does nothing, and the next one comes five
+minutes later. A chain that is killed between the note of a review in `review_asks` and `review_wait
+add` leaves that review to the sweep, as a killed pass does. A lane that a seat runs is not chained,
+since its launcher runs inside the seat's session. Where work that no pass can start waits for long,
+as on a host with no timer, it can hold the chains back as `slots-short`. While the host follows
+`stable`, a chain starts its step from the commit that its senior ran on, also when another has been
+promoted or rolled back since. The step after it follows `stable` again.
+While one role is still on `vercel/`, a hold there stops the pass for every role, those on a
 gateway of the host included.
 A queued start with its own `--model vercel/…` stops
 `drain` under such a hold, and that ends the pass, even when every role has moved.
@@ -739,7 +775,10 @@ provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#388; `Round.waitin
 provisional, minted 2026-12-27 (UTC) in nifeos/agent_workflow#757; `holds` and `claims`, the keys of
 an entry of `untriaged`, are provisional, minted 2026-12-27 (UTC) in nifeos/agent_workflow#790;
 `Round.review_trust`, `Round.item_state` and `standing.json` are provisional, minted 2026-12-28
-(UTC) in nifeos/agent_workflow#689.
+(UTC) in nifeos/agent_workflow#689;
+`chain`, `CHAIN_SECONDS`, `wait_for_lock`, `checkout_commit`, `Round.chain`, `Round.credit`,
+`Round.github_word`, `chain.log` and its words are provisional, minted 2026-12-28 (UTC) by
+lane/772-chain-steps.
 """
 
 import contextlib
@@ -806,6 +845,8 @@ SINCE = re.compile(r'\A since ([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]+Z)')
 MINUTE_FORMAT = '%Y-%m-%dT%H:%MZ'
 # how long `take` waits for the pass that holds the lock
 TAKE_SECONDS = 60
+# how long a chain waits for it: of 576 passes in two days the longest took 441 seconds
+CHAIN_SECONDS = 600
 # the steps of a record of `returns` whose lane the pass has released, or is about to: they stay
 # candidates whatever their age
 FOLLOWED = ('releasing', 'started')
@@ -1103,6 +1144,18 @@ def checkout_word(checkout, moves=False):
                                 and head.stdout == b'refs/heads/main\n'):
         return None
     return 'on-branch' if head.returncode == 0 else 'checkout-unread'
+
+
+def checkout_commit(checkout):
+    """The commit that the checkout's HEAD names, or None when it cannot be read."""
+    env = {name: value for name, value in os.environ.items() if not name.startswith('GIT_')}
+    try:
+        head = subprocess.run(['git', '-C', checkout, 'rev-parse', '--verify', '-q',
+                               'HEAD^{commit}'], env=env, stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return head.stdout.strip() or None if head.returncode == 0 else None
 
 
 # ---- the credit --------------------------------------------------------------------------------
@@ -2417,23 +2470,12 @@ class Round:
         limit = policy['starts_per_day']
         if len(self.memory['starts']) >= limit:
             return self.end(records, 'daily-limit', free)
-        hold = self.junior.load_provider_hold()
-        self.flash = self.junior.flash_host_of(self.junior.resolve_models()[0],
-                                               policy['flash_host'])
-        self.word, self.why = credit_word(
-            self.junior, policy['reserve_usd'], self.clock(), self.credit_state,
-            hold.read(hold.path(self.module.default_state_path())), self.flash)
-        allowed = ALLOWED.get(self.word, 0)
+        allowed = self.credit(policy)
         if allowed == 0 and not reviews:
             return self.end(records, f'credit-{self.word}', free)
-        try:
-            answer = json.loads(self.gh_read('api', 'rate_limit'))
-            low = any([answer['resources'][name]['remaining'] < GITHUB_FLOOR
-                       for name in ('graphql', 'core')])
-        except (self.junior.Failure, KeyError, TypeError, ValueError):
-            return self.end(records, 'github-failed', free)
-        if low:
-            return self.end(records, 'github-low', free)
+        word = self.github_word()
+        if word is not None:
+            return self.end(records, word, free)
         free, word = self.reviews(reviews, free, limit)
         if word is not None:
             return self.end(records, word, free)
@@ -2475,6 +2517,68 @@ class Round:
                 return self.finish()
         word = self.seats(free, limit, allowed)
         return self.finish(word or ('cheap-routes-busy' if self.new_work_waits else None))
+
+    def credit(self, policy):
+        """Read the credit word into `word`, `why` and `flash`: how many runs it allows, None for no
+        limit of its own."""
+        hold = self.junior.load_provider_hold()
+        self.flash = self.junior.flash_host_of(self.junior.resolve_models()[0],
+                                               policy['flash_host'])
+        self.word, self.why = credit_word(
+            self.junior, policy['reserve_usd'], self.clock(), self.credit_state,
+            hold.read(hold.path(self.module.default_state_path())), self.flash)
+        return ALLOWED.get(self.word, 0)
+
+    def github_word(self):
+        """`github-low` under `GITHUB_FLOOR`, `github-failed` when GitHub does not say, or None."""
+        try:
+            answer = json.loads(self.gh_read('api', 'rate_limit'))
+            low = any([answer['resources'][name]['remaining'] < GITHUB_FLOOR
+                       for name in ('graphql', 'core')])
+        except (self.junior.Failure, KeyError, TypeError, ValueError):
+            return 'github-failed'
+        return 'github-low' if low else None
+
+    def chain(self, state, step):
+        """Start `step`, what `step_line` gives for the ended senior of `state`, within the limits
+        of a pass: None, or why it is left to a pass ("THE CHAIN")."""
+        kind, session, pull_request = step
+        policy = self.policy = self.module.load_policy()
+        self.slots, limit = policy['slots'], policy['starts_per_day']
+        self.read_memory()
+        if self.module.gate(self.module.snapshot())[0] == self.module.PAUSED:
+            return 'paused'
+        # before anything is asked for: the canary, which starts each step itself, sets a limit of 0
+        if len(self.memory['starts']) >= limit:
+            return 'daily-limit'
+        word = checkout_word(self.checkout, moves=True)
+        if word is not None:
+            return word
+        records = [record for record in self.junior.hand_offs()
+                   if record.get('session') == session and record.get('by') == state['session']]
+        if session is not None and not records:
+            return 'no-hand-off'
+        word = self.github_word()
+        if word is not None:
+            return word
+        if session is None:
+            word = self.load_step('orchestrator_idle').ask_now(
+                self, self.passing_names(), self.load_step('orchestrator_sonnets'), state,
+                kind.removesuffix('-review'), pull_request)
+            if word is not None:
+                return word
+        board = self.module.snapshot()
+        free = self.slots - self.live(board)
+        # what waited before goes first, in the order of a pass
+        if self.waiting(board) > free:
+            return 'slots-short'
+        if session is None:
+            word = self.reviews(self.module.startable_reviews(board), free, limit)[1]
+        else:
+            self.starts(records, free, limit, self.credit(policy))
+        # `review_wait next` starts each waiting review that fits, so another's may be all it started
+        begun = self.started if session else f'review {pull_request}' in self.started
+        return word or (None if begun else 'not-started')
 
     def forget_new_work(self):
         """Drop the times of the status's `false`."""
@@ -4470,6 +4574,71 @@ def run_pass(junior, module, checkout, dry=False, clock=utc_clock, gh_read=None,
             os.close(lock)
 
 
+def wait_for_lock(module, seconds, sleep):
+    """The descriptor that holds `pass.lock`, or None when another held it for `seconds`."""
+    os.makedirs(folder(module), mode=0o700, exist_ok=True)
+    lock = os.open(os.path.join(folder(module), 'pass.lock'),
+                   os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    waited = 0
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return lock
+        except BlockingIOError:
+            if waited >= seconds:
+                os.close(lock)
+                return None
+        except BaseException:
+            os.close(lock)
+            raise
+        sleep(1)
+        waited += 1
+
+
+def chain(junior, module, checkout, session, clock=utc_clock, gh_read=None, command=None,
+          credit_state=None, seconds=CHAIN_SECONDS, sleep=time.sleep):
+    """Start the step that the ended senior `session` waits for, and write one line to `chain.log`
+    ("THE CHAIN"). The exit code is 0, or 1 when a file could not be read or written."""
+    state = (junior.read_state(junior.session_path(session, '.json'))
+             if re.fullmatch(junior.ANY_SESSION_FORM, session) else None)
+    if (state is None or state.get('agent') not in junior.LANE_ROLES
+            or state.get('status') != 'ended' or junior.launcher_running(session)):
+        raise junior.Failure(f'{session}: not the session of a senior that has ended')
+    step = junior.step_line(state)
+    if step is None:
+        raise junior.Failure(f'{session}: its last message waits for no step of a launcher')
+    round_ = Round(junior, module, checkout, False, clock, gh_read or junior.gh_read,
+                   command or run_command, None, credit_state or module.credit_state, None)
+    lock, code = None, 0
+    try:
+        before = checkout_commit(checkout)
+        lock = wait_for_lock(module, seconds, sleep)
+        if lock is None:
+            word = 'a pass is running'
+        else:
+            # this process has the code of `before`, and the pass it waited for may have moved it
+            after = checkout_commit(checkout)
+            word = ('checkout-unread' if None in (before, after) else
+                    'checkout-moved' if after != before else round_.chain(state, step))
+    except (junior.Failure, module.Error, OSError) as err:
+        word, code = 'failed ' + (str(err).splitlines() or [''])[0][:LINE_LIMIT], 1
+    finally:
+        if lock is not None:
+            os.close(lock)
+    said = [*round_.started, *round_.notes]
+    said += [reason + (f' ({detail})' if detail else '') for reason, detail in round_.tally]
+    if word is not None:
+        said.append(f'left to a pass: {word}')
+    waits = ' '.join(part for part in step if part is not None)
+    line = ' \u00b7 '.join([f'{stamp(clock())} chain: {session} {waits}', *said])
+    path = os.path.join(folder(module), 'chain.log')
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_CLOEXEC, 0o600)
+    with os.fdopen(fd, 'a', encoding='utf-8') as f:
+        f.write(line.replace('\r', ' ').replace('\n', ' ') + '\n')
+    print(line)
+    return code
+
+
 def take(junior, module, session, clock=utc_clock, caller=None, seconds=TAKE_SECONDS,
          sleep=time.sleep):
     """Claim the lane of the ended junior `session` for an agent that routes it itself, under the
@@ -4511,19 +4680,9 @@ def take(junior, module, session, clock=utc_clock, caller=None, seconds=TAKE_SEC
         found = read()
         if found is None:
             return untracked()
-        os.makedirs(folder(module), mode=0o700, exist_ok=True)
-        lock = os.open(os.path.join(folder(module), 'pass.lock'),
-                       os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
-        waited = 0
-        while True:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if waited >= seconds:
-                    return left(found, 'a pass is running')
-                sleep(1)
-                waited += 1
+        lock = wait_for_lock(module, seconds, sleep)
+        if lock is None:
+            return left(found, 'a pass is running')
         found = read()
         if found is None:
             return untracked()
@@ -13386,6 +13545,241 @@ def selftest(junior, module):
                 want.append(([ask_argv(agent, kind)], {sonnet_pr: ago(minutes=30)}, True,
                              [f'review-asked 1 ({sonnet_pr} {kind})'], True, [], []))
             expect('ask review', got, want)
+
+            # -- the chain --
+
+            def chain_cases():
+                """In a function, so that its names stay out of the other cases."""
+                class Chained(Board):
+                    """A `Board` that also names the branch of a pull request."""
+
+                    def __call__(self, *args):
+                        if args[0] == 'api' and args[1].startswith('repos/') and args[3:] == (
+                                '.head.ref',):
+                            self.calls.append(args)
+                            return self.lane_of()['headRefName'] + '\n'
+                        return super().__call__(*args)
+
+                def ended_senior(line, name='p', **fields):
+                    """A senior that ended just now, whose last message ends with `line`."""
+                    return idle_senior(name, minutes=0, began=20, summary=(
+                        f'session {sid(name)}\nexit 0\nlog /l\n\nIt is done.\n\n{line}\n'),
+                        **fields)
+
+                def queue_review(_argv):
+                    """What `review_wait add` leaves on the list."""
+                    state = module.snapshot()
+                    state['reviews'] = [{'pull_request': sonnet_pr, 'owner': 'p', 'accepted': True,
+                                         'requested': stamp(now), 'queued': stamp(now), 'pid': None,
+                                         'held': None, 'timeout': 60, 'failures': 0}]
+                    module.save_state(module.default_state_path(), state)
+                    return 4, '', '', False
+
+                def chaining(gh, commands=None, name='p', checkout=detached, **options):
+                    """`(exit code, calls, line)` of a chain after the senior `name`."""
+                    commands = commands or Commands({('add', sonnet_pr): queue_review})
+                    with contextlib.redirect_stdout(io.StringIO()) as out:
+                        code = chain(junior, module, checkout, sid(name), clock=lambda: now,
+                                     gh_read=gh, command=commands,
+                                     credit_state=lambda: (None, None), **options)
+                    line = out.getvalue().splitlines()[-1]
+                    assert read('chain.log').splitlines()[-1] == line
+                    return code, commands.calls, line.split(' \u00b7 ')[1:]
+
+                just_now = f'WAITING final-review on {sonnet_pr}'
+                chain_junior = f'WAITING junior-start {a} on {sonnet_pr}'
+
+                def chain_record(session=a, by=sid('p'), **fields):
+                    hand_off(session, by=by, pull_request=sonnet_pr, **fields)
+
+                start_a = [sys.executable, os.path.join(detached, 'script', 'opencode_junior'),
+                           'junior-start', a]
+                with lanes(seniors=False):
+                    ended_senior(chain_junior)
+                    chain_record()
+                    hand_off(b, minutes=60)
+                    got = chaining(Chained(), Commands({('junior-start', a): started}))
+                    expect('chain junior', (got, memory()['starts'], mode(os.path.join(
+                        folder(module), 'chain.log'))),
+                        ((0, [start_a], [f'junior {a} {sonnet_pr}']), [stamp(now)], 0o600))
+                    r = passing(Chained(), Commands({('junior-start', b): started}))
+                    expect('chain then pass', [call[3] for call in r.commands.calls
+                                               if call[2] == 'junior-start'], [b])
+
+                with lanes(seniors=False):
+                    ended_senior(chain_junior)
+                    chain_record()
+                    r = passing(Chained(), Commands({('junior-start', a): started}))
+                    expect('pass then chain',
+                           (len(r.commands.calls), chaining(Chained())),
+                           (1, (0, [], ['left to a pass: no-hand-off'])))
+
+                got, want = [], []
+                for kind in ('plan', 'final'):
+                    for issue in (False, True):
+                        with lanes(seniors=False):
+                            line = f'WAITING {kind}-review on {sonnet_pr}'
+                            # an older senior of the lane is not the parent
+                            idle_senior('q', minutes=300, began=320)
+                            agent, _owner = ended_senior(line, **(
+                                {'pull_request': None, 'issue': 'nifeos/r#9'} if issue else {}))
+                            got.append((chaining(Chained(waiting_lane(waited(line, 12, 0)))),
+                                        len(memory()['starts']), memory()['review_asks']))
+                        want.append(((0, [ask_argv(agent, kind),
+                                          [sys.executable, os.path.join(detached, 'script',
+                                                                        'review_wait'), 'next']],
+                                      [f'review {sonnet_pr}',
+                                       f'review-asked ({sonnet_pr} {kind})']),
+                                     1, {sonnet_pr: stamp(now)}))
+                expect('chain review', got, want)
+
+                other = 'nifeos/r#77'
+
+                def with_other(argv):
+                    """`add` finds another review on the list, for which a slot is free too."""
+                    answer = queue_review(argv)
+                    state = module.snapshot()
+                    state['reviews'].insert(0, dict(state['reviews'][0], pull_request=other))
+                    module.save_state(module.default_state_path(), state)
+                    return answer
+
+                got = []
+                for begun in ([other], [other, sonnet_pr]):
+                    with lanes(seniors=False):
+                        ended_senior(just_now)
+                        got.append(chaining(
+                            Chained(waiting_lane(waited(just_now, 12, 0))),
+                            Commands({('add', sonnet_pr): with_other,
+                                      ('next',): lambda _argv, begun=begun: (0, ''.join(
+                                          f'event {name} review-started\n' for name in begun),
+                                          '', False)}))[2])
+                asked = f'review-asked ({sonnet_pr} final)'
+                expect('chain other review', got, [
+                    [f'review {other}', asked, 'left to a pass: not-started'],
+                    [f'review {other}', f'review {sonnet_pr}', asked]])
+
+                def left(line=just_now, node=None, arrange=lambda: None, **options):
+                    """`(calls that start, why)` of a chain that leaves its step."""
+                    fields = options.pop('fields', {})
+                    with lanes(seniors=False, **options.pop('policy', {})):
+                        ended_senior(line, **fields)
+                        arrange()
+                        gh = options.pop('gh', None) or Chained(node or waiting_lane(
+                            waited(hour=12, minute=0)))
+                        code, calls, said_ = chaining(gh, **options)
+                        return code, [call[2] for call in calls], said_[-1], len(gh.calls) > 0
+
+                def limited(**options):
+                    return lambda: set_policy(**options)
+
+                def paused():
+                    module.set_gate(module.PAUSED)
+
+                def refused_answer(message):
+                    return Commands({('junior-start', a): refuse(message)})
+
+                why = 'left to a pass: '
+                got = {
+                    'limit': left(arrange=limited(limit=0)),
+                    'paused': left(arrange=paused),
+                    'branch': left(checkout=branch),
+                    'github': left(gh=Allowance(remaining=GITHUB_FLOOR - 1)),
+                    'another hand-off': left(chain_junior, arrange=lambda: chain_record(by=senior)),
+                    'no slot': left(chain_junior, arrange=lambda: (
+                        state_with(rows=4), chain_record())),
+                    'older work': left(chain_junior, arrange=lambda: (
+                        state_with(rows=3), hand_off(b, minutes=60), chain_record())),
+                    'review without a slot': left(arrange=lambda: state_with(rows=4)),
+                    'old line': left(node=waiting_lane(waited(hour=11, minute=0))),
+                    'answered': left(node=waiting_lane(waited(hour=11, minute=50),
+                                                       reviews=[reviewed(hour=12)])),
+                    'stranger': left(node=waiting_lane(waited(hour=12, minute=0, author=stranger))),
+                    'owner': left(node=waiting_lane(waited(hour=12, minute=0),
+                                                    owner='claude-code@h/y')),
+                    'label': left(node=waiting_lane(waited(hour=12, minute=0),
+                                                   labels=['needs-architect'])),
+                    'other kind': left(f'WAITING plan-review on {sonnet_pr}'),
+                    'other lane': left(fields={'pull_request': 'nifeos/r#4'}),
+                    'other repository': left(fields={'pull_request': None, 'issue': 'nifeos/s#4'}),
+                    'hold': left(chain_junior, arrange=lambda: (chain_record(), put_hold())),
+                    'refused': left(chain_junior, arrange=chain_record, commands=refused_answer(
+                        'remaining credit 0.10 USD is under reserve 1.00 USD')),
+                }
+                expect('chain leaves the step', got, {
+                    'limit': (0, [], why + 'daily-limit', False),
+                    'paused': (0, [], why + 'paused', False),
+                    'branch': (0, [], why + 'on-branch', False),
+                    'github': (0, [], why + 'github-low', True),
+                    'another hand-off': (0, [], why + 'no-hand-off', False),
+                    'no slot': (0, [], why + 'slots-short', True),
+                    'older work': (0, [], why + 'slots-short', True),
+                    'review without a slot': (0, ['add'], why + 'slots-short', True),
+                    **dict.fromkeys(('old line', 'answered', 'stranger', 'owner', 'label',
+                                     'other kind'), (0, [], why + 'review-not-due', True)),
+                    **dict.fromkeys(('other lane', 'other repository'),
+                                    (0, [], why + 'another-lane', True)),
+                    'refused': (0, ['junior-start'], why + 'not-started', True),
+                    'hold': (0, [], why + 'not-started', True)})
+
+                with lanes(seniors=False):
+                    ended_senior(chain_junior)
+                    chain_record()
+                    slept = []
+                    with held(os.path.join(folder(module), 'pass.lock')):
+                        got = chaining(Chained(), seconds=3, sleep=slept.append)
+                    expect('chain beside a pass', (got, slept, len(junior.hand_offs())),
+                           ((0, [], [why + 'a pass is running']), [1, 1, 1], 1))
+
+                with lanes(seniors=False), tempfile.TemporaryDirectory() as folder_:
+                    ended_senior(chain_junior)
+                    chain_record()
+                    moving_checkout = os.path.join(folder_, 'moving')
+                    git('clone', '-q', detached, moving_checkout)
+                    git('-C', moving_checkout, 'checkout', '-q', '--detach')
+
+                    def after_wait(change):
+                        """A chain that waits a second for a pass, which does `change` meanwhile."""
+                        with contextlib.ExitStack() as a_pass:
+                            a_pass.enter_context(held(os.path.join(folder(module), 'pass.lock')))
+
+                            def sleep(_seconds):
+                                change()
+                                a_pass.close()
+                            return chaining(Chained(), Commands({('junior-start', a): started}),
+                                            checkout=moving_checkout, sleep=sleep)
+
+                    def commit_there():
+                        git('-C', moving_checkout, '-c', 'user.name=t', '-c',
+                            'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit',
+                            '-q', '--allow-empty', '-m', 'y')
+
+                    def remove_it():
+                        os.rename(moving_checkout, moving_checkout + '-gone')
+
+                    got = [after_wait(commit_there), after_wait(lambda: None),
+                           after_wait(remove_it)]
+                    start_there = [sys.executable, os.path.join(moving_checkout, 'script',
+                                                                'opencode_junior'),
+                                   'junior-start', a]
+                    expect('chain after a move', got,
+                           [(0, [], [why + 'checkout-moved']),
+                            (0, [start_there], [f'junior {a} {sonnet_pr}']),
+                            (0, [], [why + 'checkout-unread'])])
+
+                def refused_chain(name='p', **fields):
+                    with lanes(seniors=False):
+                        ended_senior(just_now, **fields)
+                        try:
+                            chaining(Chained(), name=name)
+                        except junior.Failure as err:
+                            return str(err).partition(': ')[2]
+
+                no_senior = 'not the session of a senior that has ended'
+                expect('chain refused',
+                       [refused_chain('q'), refused_chain(agent='junior-engineer'),
+                        refused_chain(status='running')], [no_senior] * 3)
+
+            chain_cases()
 
             with lanes(seniors=False):
                 idle_senior(minutes=35)

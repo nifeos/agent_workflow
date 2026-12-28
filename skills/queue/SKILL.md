@@ -376,11 +376,11 @@ When that review has to wait, it releases the line as step 5 there says.
 A session started for one pull request may hand off on another that it, or an agent under it,
 opened, when the owner line was written at the claim, with the owner in backticks.
 
-The session outside starts it: the one running the orchestrator, a Claude Code session or a shell on
-that host. It finds the hand-off by any of three ways: the `WAITING junior-start` line in the report
-of a session it launched, a `hand-off <session> ...` line of `script/opencode_junior status`, or the
-`junior-start` route of `script/stale_lanes`, whose cause names the session. It runs, from a
-checkout of nifeos/agent_workflow:
+When the senior ends, its launcher starts the junior (README, "The chain"). What it leaves, a pass
+starts, or a Claude Code session or a shell on that host, which finds it in the report of a session
+it launched, in `script/opencode_junior status`, or by the `junior-start` route of
+`script/stale_lanes`, whose cause names the session. It runs, from a checkout of
+nifeos/agent_workflow:
 
 ```
 script/opencode_junior junior-start <session>
@@ -675,7 +675,8 @@ sweep stays the backstop for a session that died before it could act. A caller t
 takes the other way, `script/review_wait add <owner>/<repo>#<N> plan|final <worktree> --parent
 <uuid>`, which puts the review on the review queue and starts nothing. A pass runs it for a
 `plan-review` or `final-review` wait that is ten minutes old and that nobody queued
-(`script/orchestrator_idle.py`, `THE REVIEWS`).
+(`script/orchestrator_idle.py`, `THE REVIEWS`). A senior's launcher does so
+when the senior ends.
 
 ## Dependency reviews
 
