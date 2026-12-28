@@ -3,6 +3,9 @@
 
     script/lint            check the tree; exit 0 when clean, 1 with one line per problem
     script/lint --jobs N   the same, with at most N checks at once (N is 1 or more)
+    script/lint --only SCRIPT...
+                           the same, with the self-tests of the named scripts alone: for use while
+                           editing, and enough for a push that asks for no review yet
     script/lint --selftest check the checker against known good and bad texts
 
 An agent definition is `agents/<name>.md`; a skill is `skills/<name>/SKILL.md`. For each one:
@@ -86,6 +89,11 @@ It runs `--selftest` of every executable regular file directly under `agents/<ro
 role script's selftest cannot go unrun. Every executable regular file directly under `script/`,
 `script/hooks/` or `agents/<role>/scripts/` must start with `#!`. Without one, a shell runs a Python
 file as shell, and its docstring's backtick spans as commands.
+
+The self-test of `script/opencode_junior` is one check for each of its parts, whose names are those of
+the files in `JUNIOR_CASES`. `--only SCRIPT...` runs the text checks and the checks of the named
+scripts alone, reads no palette, and refuses a script that has no check. It does not find the
+scripts that a change reaches: the caller names them.
 
 `scan` runs those checks at the same time, at most 8 at once, or as many as there are processors
 when that is fewer; `--jobs N` sets the bound, and `--jobs 1` runs them one after another. Each
@@ -428,9 +436,17 @@ SELFTESTED = (
     "heavy", "reproduction", "rework_report", "standard_senior.py", "low_risk_review.py",
     "scratch_sweep")
 
-# The self-tests that take the longest, longest first. They start before the others, so that the
-# longest of all does not start last and add its whole time to the run.
-SLOWEST = ("script/opencode_junior", "script/orchestrator", "script/canary")
+# The self-tests that take the longest, longest first, each a (name, argument). They start before
+# the others, so that the longest of all does not start last and add its whole time to the run.
+SLOWEST = (("script/orchestrator", "--selftest"),
+           ("script/opencode_junior", "--selftest sonnet-senior"),
+           ("script/opencode_junior", "--selftest hand-off"),
+           ("script/canary", "--selftest"),
+           ("script/opencode_junior", "--selftest routes"))
+# The folder with one list of cases for each part of the self-test of `script/opencode_junior`.
+# Names: `JUNIOR_CASES`, `junior_selftests` and `only_checks` are provisional, minted 2026-12-28
+# (UTC) by lane/690-split-launcher-selftest.
+JUNIOR_CASES = "script/fixtures/opencode_junior/cases"
 # The checks that run by themselves, before the others. The self-test of `script/stale_lanes` fails
 # when a file in `script/__pycache__` changes while it runs, and other checks write there.
 ALONE = ("script/stale_lanes",)
@@ -452,13 +468,23 @@ def role_scripts(root):
     return sorted(paths)
 
 
+def junior_selftests(root):
+    """The self-test of `script/opencode_junior` as one check for each part, or whole when `root` has
+    no list of its cases."""
+    folder = os.path.join(root, JUNIOR_CASES)
+    names = sorted(os.listdir(folder)) if os.path.isdir(folder) else []
+    parts = [f"--selftest {name[:-4]}" for name in names if name.endswith(".txt")]
+    return [("script/opencode_junior", argument) for argument in parts or ["--selftest"]]
+
+
 def checks(root):
-    """The commands that `scan` runs under `root`, each a (name relative to `root`, argument)."""
+    """The commands that `scan` runs under `root`, each a (name relative to `root`, arguments); the
+    arguments are one string, split at spaces when the command runs."""
     commands = [("script/hooks/refuse-rule-breaks", "--selftest")]
     commands += [(f"script/{name}", "--selftest") for name in SELFTESTED]
     commands += [(os.path.relpath(path, root), "--selftest") for path in role_scripts(root)]
-    commands += [("script/owners", "check"), ("script/opencode_junior", "--selftest"),
-                 ("script/opencode_junior", "check")]
+    commands += [("script/owners", "check")] + junior_selftests(root)
+    commands += [("script/opencode_junior", "check")]
     return [(name, argument) for name, argument in commands
             if os.path.isfile(os.path.join(root, name))]
 
@@ -478,7 +504,7 @@ def run_check(root, name, argument):
     if name.startswith("agents/"):
         env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
     start = time.monotonic()
-    result = subprocess.run([sys.executable, os.path.join(root, name), argument],
+    result = subprocess.run([sys.executable, os.path.join(root, name), *argument.split()],
                             capture_output=True, text=True, env=env)
     return result, time.monotonic() - start
 
@@ -496,10 +522,7 @@ def report(command, outcome):
 
 def start_rank(command):
     """Where a check stands in the order of starting; the sort keeps the list order otherwise."""
-    name, argument = command
-    if argument == "--selftest" and name in SLOWEST:
-        return SLOWEST.index(name)
-    return len(SLOWEST)
+    return SLOWEST.index(command) if command in SLOWEST else len(SLOWEST)
 
 
 def run_checks(root, commands, jobs):
@@ -536,7 +559,14 @@ def check_problems(name, argument, result):
             + [f"  {line}" for line in output if line.strip()])
 
 
-def scan(root, jobs=None):
+def only_checks(commands, names):
+    """The commands of the scripts `names`, and the names that have no command."""
+    listed = {name for name, _argument in commands}
+    return ([command for command in commands if command[0] in names],
+            [name for name in names if name not in listed])
+
+
+def scan(root, jobs=None, only=None):
     problems = []
     problems += label_problems(root)
     problems += role_name_problems(root)
@@ -584,12 +614,15 @@ def scan(root, jobs=None):
                     head = handle.read(2)
                 problems += check_interpreter(os.path.relpath(path, root), head)
     commands = checks(root)
+    if only is not None:
+        commands, _unknown = only_checks(commands, only)
     results = run_checks(root, commands, jobs or default_jobs())
     for (name, argument), result in zip(commands, results):
         # The scripts of `agents/` are in the list only when they are executable.
-        if (name.startswith("script/") and argument == "--selftest"
-                and not os.access(os.path.join(root, name), os.X_OK)):
-            problems.append(f"{name}: not executable")
+        line = f"{name}: not executable"
+        if (name.startswith("script/") and argument.split()[0] == "--selftest"
+                and not os.access(os.path.join(root, name), os.X_OK) and line not in problems):
+            problems.append(line)
         problems += check_problems(name, argument, result)
     return problems
 
@@ -716,13 +749,14 @@ def alone_details():
         if saved_variable is not None:
             os.environ["PYTHONDONTWRITEBYTECODE"] = saved_variable
     with tempfile.TemporaryDirectory() as tmp:
-        names = ["script/other", "script/canary", "script/orchestrator", "script/opencode_junior"]
-        for name in names:
-            write_check(tmp, name, "mark('order', NAME + '\\n')\n")
+        commands = [("script/other", "--selftest"), ("script/opencode_junior", "--selftest base")]
+        commands += reversed(SLOWEST)
+        for name in {name for name, _argument in commands}:
+            write_check(tmp, name, "mark('order', ' '.join([NAME] + sys.argv[1:]) + '\\n')\n")
         with contextlib.redirect_stdout(io.StringIO()):
-            run_checks(tmp, [(name, "--selftest") for name in names], 1)
-        order = "".join(read_marks(tmp, "order")).split()
-    listed = {name for name, _argument in checks(ROOT)}
+            run_checks(tmp, commands, 1)
+        order = "".join(read_marks(tmp, "order")).splitlines()
+    listed = checks(ROOT)
     return [
         ("case 5: the others start after the one that runs alone has ended", saw,
          ["True", "True"]),
@@ -730,9 +764,11 @@ def alone_details():
          [["unset"], ["1"], ["unset"]]),
         ("case 5: script/stale_lanes runs alone", "script/stale_lanes" in ALONE, True),
         ("case 5: the names of ALONE and SLOWEST that are no check",
-         [name for name in ALONE + SLOWEST if name not in listed], []),
-        ("case 5: the slowest start first", order,
-         ["opencode_junior", "orchestrator", "canary", "other"]),
+         [name for name in ALONE if (name, "--selftest") not in listed]
+         + [command for command in SLOWEST if command not in listed], []),
+        ("case 5: the slowest start first, and a part gets its name", order,
+         [f"{os.path.basename(name)} {argument}" for name, argument in SLOWEST]
+         + ["other --selftest", "opencode_junior --selftest base"]),
     ]
 
 
@@ -740,26 +776,71 @@ def argument_details():
     """Case 6: the default bound, and what `main` does with its arguments."""
     global scan, palette_copy_problems
     details = [("case 6: default_jobs() is from 1 to 8", 1 <= default_jobs() <= 8, True)]
-    for arguments in (["--jobs", "0"], ["--jobs", "x"], ["--jobs"]):
+    for arguments in (["--jobs", "0"], ["--jobs", "x"], ["--jobs"], ["--only"],
+                      ["--only", "script/none"], ["--only", "script/canary", "script/none"]):
         with contextlib.redirect_stderr(io.StringIO()):
             code = main(["script/lint"] + arguments)
         details.append((f"case 6: {' '.join(arguments)} is a usage error", code, 1))
     passed_on = []
 
-    def record(_root, jobs=None):
-        passed_on.append(jobs)
+    def record(_root, jobs=None, only=None):
+        passed_on.append((jobs, only))
+        return []
+
+    def palette(_root):
+        passed_on.append("palette")
         return []
 
     saved = scan, palette_copy_problems
-    scan, palette_copy_problems = record, lambda _root: []
+    scan, palette_copy_problems = record, palette
+    printed = io.StringIO()
     try:
-        with contextlib.redirect_stdout(io.StringIO()):
+        with contextlib.redirect_stdout(printed):
             main(["script/lint", "--jobs", "1"])
             main(["script/lint"])
+            main(["script/lint", "--only", "script/canary"])
     finally:
         scan, palette_copy_problems = saved
-    details.append(("case 6: main passes the bound of --jobs on to scan", passed_on, [1, None]))
+    details += [
+        ("case 6: main passes --jobs and --only on to scan, and --only reads no palette",
+         passed_on, [(1, None), "palette", (None, None), "palette", (None, ["script/canary"])]),
+        ("case 6: a clean --only does not print the line of a clean lint",
+         [line.partition(",")[0] for line in printed.getvalue().splitlines()],
+         ["lint: agent definitions", "lint: agent definitions", "lint: clean"]),
+    ]
     return details
+
+
+def only_details():
+    """Case 8: the self-test of the launcher in parts, and `--only`."""
+    with tempfile.TemporaryDirectory() as tmp:
+        whole = junior_selftests(tmp)
+        for name in ("b.txt", "a.txt", "note.md"):
+            path = os.path.join(tmp, JUNIOR_CASES, name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            open(path, "w", encoding="utf-8").close()
+        parts = junior_selftests(tmp)
+        for name in ("script/canary", "script/opencode_junior"):
+            write_check(tmp, name, "mark('ran', ' '.join([NAME] + sys.argv[1:]) + '\\n')\n"
+                                   "if sys.argv[-1] == 'b':\n"
+                                   "    sys.exit('a case of b failed')\n")
+        os.chmod(os.path.join(tmp, "script/opencode_junior"), 0o644)
+        with contextlib.redirect_stdout(io.StringIO()):
+            found = scan(tmp, 1, ["script/opencode_junior"])
+        ran = "".join(read_marks(tmp, "ran")).splitlines()
+    return [
+        ("case 8: with no list of cases the self-test runs whole", whole,
+         [("script/opencode_junior", "--selftest")]),
+        ("case 8: each list of cases is a part", parts,
+         [("script/opencode_junior", "--selftest a"), ("script/opencode_junior", "--selftest b")]),
+        ("case 8: --only runs the checks of the named script alone", ran,
+         ["opencode_junior --selftest a", "opencode_junior --selftest b",
+          "opencode_junior check"]),
+        ("case 8: a part that fails fails the lint with its output, and a script that is not "
+         "executable is named once", found[-3:],
+         ["script/opencode_junior: not executable",
+          "script/opencode_junior --selftest b failed (exit 1)", "  a case of b failed"]),
+    ]
 
 
 def exception_details():
@@ -1022,7 +1103,7 @@ def selftest():
             bad += 1
 
     for group in (list_details, problem_details, bound_details, alone_details,
-                  argument_details, exception_details):
+                  argument_details, only_details, exception_details):
         for label, got, want in group():
             if got != want:
                 print(f"lint selftest: {label}: {got!r}, want {want!r}", file=sys.stderr)
@@ -1037,19 +1118,30 @@ def selftest():
 def main(argv):
     if argv[1:] == ["--selftest"]:
         return selftest()
-    jobs = None
+    jobs = only = None
     if len(argv) == 3 and argv[1] == "--jobs" and re.fullmatch(r"[0-9]+", argv[2]):
         jobs = int(argv[2])
-    if argv[1:] and not jobs:
+    elif len(argv) > 2 and argv[1] == "--only":
+        only = argv[2:]
+        _commands, unknown = only_checks(checks(ROOT), only)
+        if unknown:
+            print(f"lint: no self-test of its own: {', '.join(unknown)}", file=sys.stderr)
+            return 1
+    if argv[1:] and not jobs and not only:
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 1
-    problems = scan(ROOT, jobs)
-    problems += palette_copy_problems(ROOT)
+    problems = scan(ROOT, jobs, only)
+    if only is None:
+        problems += palette_copy_problems(ROOT)
     for p in problems:
         print(p)
     if problems:
         print(f"lint: {len(problems)} problems", file=sys.stderr)
         return 1
+    if only is not None:
+        print("lint: clean, with the named self-tests alone; the push that asks for a "
+              "review needs the full lint")
+        return 0
     print("lint: agent definitions, skills and prose clean")
     return 0
 

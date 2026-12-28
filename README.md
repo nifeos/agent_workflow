@@ -60,6 +60,15 @@ could not be read. CI runs it on every pull request, and a pull request merges o
 `script/heavy --selftest`, `script/reproduction --selftest`, `script/rework_report --selftest`,
 `script/scratch_sweep --selftest`, `script/low_risk_review.py --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
+The self-test of `script/opencode_junior` runs as one check for each of its parts, at the same time as
+the others: `script/opencode_junior --selftest <part>`. The parts are in
+`script/opencode_junior_selftest.py`, and `script/fixtures/opencode_junior/cases/<part>.txt` lists the
+cases that a part must run. With no part named, `--selftest` runs them all, one after another.
+While editing, `script/lint --only <script>...` runs the text checks and the self-tests of the named
+scripts alone: name each script with a self-test that you changed, or that loads or runs a file that
+you changed. A file with no self-test of its own, such as `script/orchestrator_pass.py`, is refused:
+name `script/orchestrator` for it. For `script/lint` itself, run `script/lint --selftest`. The push
+that asks for a review still needs the full `script/lint`, and CI always runs it.
 `script/lint` runs `script/owners check` too, so an action script with no registered owner, a
 duplicate action or a missing owner definition is a red run.
 CI also runs self-tests on macOS, in two jobs: `opencode-junior-macos` runs
