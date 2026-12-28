@@ -1,0 +1,7 @@
+reasoning status prints a line for each role and model
+reasoning steps counts every agent of the store
+reasoning steps skips a row of another shape
+reasoning steps is None on a row that is not JSON
+reasoning status prints no line for an empty window
+reasoning status prints unread without a store
+reasoning status --line does not read the store
