@@ -1534,7 +1534,8 @@ variable that only the pass may have, into a drop-in for its unit ("A gateway of
 files. `script/orchestrator pause` stops every new start at once, by hand or by a pass, and leaves
 the timer: each pass ends as `paused` until `start`. Without `loginctl enable-linger`, passes run
 only while the user is logged in, and the last logout ends every run that a pass started; `timer on`
-says so when it is off.
+says so when it is off. A chain still starts the next step of a senior that ends; `pause` stops that
+too.
 
 `script/orchestrator status` shows `timer on` or `timer off`, the last pass and, when passes have
 noted `not-moved` for more than 30 minutes, `checkout not moved since`; when the last pass ended
