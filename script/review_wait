@@ -207,6 +207,8 @@ slot, a pause, another refusal, an exception or too little time. `run` and `carr
 and its failures.
 
 `add` puts one review on the queue and starts nothing, so it works while the fleet is paused.
+A worktree in the scratch folder of a run (`script/run_scratch.py`) is refused with exit 1 and
+nothing is queued.
 `next` starts it, as it does one that found no slot. It takes no launcher arguments: the brief is
 `plan <pull request URL>` or `final <pull request URL>` and a newline, the model is what
 `chosen_model` gives once the caller and the parked row have been checked, and the timeout is
@@ -1324,7 +1326,12 @@ def add(pr, kind, worktree, parent):
     contract says."""
     owner, repo, number = PULL_REQUEST.fullmatch(pr).groups()
     url = f'https://github.com/{owner}/{repo}/pull/{number}'
-    entry = review_entry(pr, worktree, parent, load_launcher().CLAUDE_OPUS, ADD_TIMEOUT,
+    launcher = load_launcher()
+    try:
+        launcher.refuse_scratch(worktree)
+    except launcher.Failure as err:
+        raise Failure(f'review_wait: {err}')
+    entry = review_entry(pr, worktree, parent, launcher.CLAUDE_OPUS, ADD_TIMEOUT,
                          f'{kind} {url}\n')
     if entry is None:
         raise Failure('review_wait: this review cannot be queued')
@@ -2562,6 +2569,13 @@ def selftest_queue(check, home):
             code, out, err = call('add', *argv)
             wanted = 'usage:' if usage else 'this review cannot be queued'
             check(f'31: {label}', (code, out, wanted in err, entries()), (1, [], True, []))
+        fresh()
+        scratch_worktree = os.path.join(launcher.load_run_scratch().root(os.environ), 'ses_x',
+                                        'clone')
+        code, out, err = call('add', pr, 'plan', scratch_worktree, '--parent', parents[0])
+        check('31: a worktree in a scratch folder',
+              (code, out, 'is in the scratch folder of a run' in err, entries()),
+              (1, [], True, []))
         real_review_model = review_model
         globals()['review_model'] = lambda brief, pr=None: (launcher.CLAUDE_SONNET, None)
         try:
