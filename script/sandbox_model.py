@@ -68,9 +68,12 @@ and a login given only by `CLAUDE_CODE_OAUTH_TOKEN` or a macOS keychain is not f
 store is its own, and a new version can change it. Reading it can leave SQLite's `-wal` and `-shm`
 files beside it. A chunked request is refused, and so is an answer with neither a length nor chunks,
 which a gateway of a host might give. A client that leaves is noticed only when the provider next
-sends something. A request still running when the proxy ends may have no log line. A log grows and
-nothing trims it. `serve` takes the trust store from its environment (`SSL_CERT_FILE`), so a
-launcher that a session starts must give it one of its own. `serve` runs on Linux alone, because
+sends something. A session can make the proxy hold `CONNECTION_LIMIT` bodies of `BODY_LIMIT` at
+once, about 1 GiB and more while they are sent, outside the sandbox's memory limit. A provider that
+answers and closes before it has read the whole body can reach the client as a 502, without its
+status or `retry-after`. A request still running when the proxy ends may have no log line. A log
+grows and nothing trims it. `serve` takes the trust store from its environment (`SSL_CERT_FILE`), so
+a launcher that a session starts must give it one of its own. `serve` runs on Linux alone, because
 of `prctl`.
 
 Name: provisional, minted 2026-12-28 (UTC) by lane/773-model-proxy (#773).
@@ -915,6 +918,20 @@ def _case_routes(directory):
                               "/v1/messages/count_tokens?beta=true")}
     _expect((route.name, route.host, route.port, route.targets) ==
             ("claude", "api.anthropic.com", 443, targets), f"claude: {route}")
+    connection = _default_connection(route)
+    _expect(isinstance(connection, http.client.HTTPSConnection) and
+            (connection.host, connection.port) == ("api.anthropic.com", 443) and
+            connection._context.verify_mode == ssl.CERT_REQUIRED and
+            connection._context.check_hostname, "the default connection does not verify TLS")
+    saved = os.environ.get("HOME")
+    os.environ["HOME"] = directory
+    try:
+        _expect(_passwd_home() == pwd.getpwuid(os.getuid()).pw_dir, "HOME moved the home")
+    finally:
+        if saved is None:
+            del os.environ["HOME"]
+        else:
+            os.environ["HOME"] = saved
     good = (("https://gateway.example/v1", 443, "/v1/chat/completions"),
             ("https://gateway.example:8443/v1", 8443, "/v1/chat/completions"),
             ("https://gateway.example/v1/", 443, "/v1/chat/completions"),
@@ -1094,6 +1111,8 @@ def _case_malformed(directory):
          "refused malformed request"),
         (b"POST /v1/messages HTTP/1.1\nContent-Length: 0\r\n\r\n", 400,
          "refused malformed request"),
+        (head + b"Accept: a\nX-Test: b\r\nContent-Length: 0\r\n\r\n", 400,
+         "refused malformed request"),
         (head + b"Content-Length: 1\r\nContent-Length: 1\r\n\r\nx", 411, "refused length"),
         (head + b"Content-Length: +1\r\n\r\nx", 411, "refused length"),
         (head + b"Content-Length: -1\r\n\r\nx", 411, "refused length"),
@@ -1163,18 +1182,17 @@ def _exchange(rig, provider, responder, request):
 def _case_answers(directory):
     rig, provider = _rig_for(directory, vercel=_VERCEL_KEY)
     request = _post("/v1/messages", body=b"{}")
-    first_sent, release = threading.Event(), threading.Event()
+    release = threading.Event()
     def stream(connection, _request):
         connection.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n"
                            b"Content-Type: text/plain\r\n\r\n5\r\nfirst\r\n")
-        first_sent.set()
-        release.wait(WAIT)
+        # Longer than the client waits, so a proxy that holds the first piece back fails.
+        release.wait(2 * WAIT)
         connection.sendall(b"5\r\nlater\r\n0\r\n\r\n")
     provider.respond(stream)
     client = rig.open(request)
     try:
         partial = _read_until(client, b"5\r\nfirst\r\n")
-        _expect(first_sent.is_set() and not release.is_set(), "the first piece was not first")
         release.set()
         rest = _read_all(client)
     finally:
@@ -1204,6 +1222,9 @@ def _case_answers(directory):
             rig.lines()[-1].endswith(" forwarded 200 broken"),
             f"short answer {line!r} {headers} {body!r} {rig.lines()[-1]}")
     provider.respond(_send(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nbody"))
+    _expect_refusal(rig.ask(request), 502, "refused provider failed")
+    _expect(rig.lines()[-1].endswith(" refused provider failed"), f"log {rig.lines()[-1]}")
+    provider.respond(_send(b"HTTP/1.1 103 Early Hints\r\n\r\n"))
     _expect_refusal(rig.ask(request), 502, "refused provider failed")
     _expect(rig.lines()[-1].endswith(" refused provider failed"), f"log {rig.lines()[-1]}")
     for header in (b"", b"Transfer-Encoding: chunked\r\n"):
@@ -1344,6 +1365,8 @@ def _case_start_stop(directory):
     OPENED.append(proxy.stop)
     mode = stat.S_IMODE(os.lstat(proxy.socket_path).st_mode)
     _expect(mode == 0o600, f"the socket's mode is {mode:o}")
+    mode = stat.S_IMODE(os.lstat(log).st_mode)
+    _expect(mode == 0o600, f"the log's mode is {mode:o}")
     proxy.stop()
     _expect(not os.path.lexists(proxy.socket_path), "stop did not remove the socket")
     empty_home, _config = _make_home(directory, "empty")
