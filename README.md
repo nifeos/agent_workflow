@@ -1339,10 +1339,10 @@ its owner line yet. An agent that routes
 an ended junior itself runs `script/orchestrator take <session>` first. A pass also puts on the
 review queue a plan or final review that a lane waits for and that nobody queued, and the next pass
 starts it. While the provider refuses calls a pass starts no run on it, reports that once and asks
-again once an hour ("When the provider refuses"). Once an hour a pass keeps one comment on the
-ledger issue of nifeos/agent_workflow that lists each open draft that nothing works on and that no
-pass starts, with the reason (`script/orchestrator_unstarted.py`), and after an ended sweep its line
-has `orchestrator <n> (<session>)`, the count of that sweep's `ORCHESTRATOR` lines. A pass calls no
+again once an hour ("When the provider refuses"). Every pass that reads the board writes to
+`standing.json` on the host the list of standing lanes, with the reason
+(`script/orchestrator_unstarted.py`), and after an ended sweep its line has `orchestrator <n>
+(<session>)`, the count of that sweep's `ORCHESTRATOR` lines. A pass calls no
 model, except in the small run that asks a held provider, and it waits for no other run. A person
 runs it, or the timer below, once a person has turned that on.
 Like `pause` and `start`, it is refused inside a session the launcher started. `script/orchestrator
@@ -1353,7 +1353,8 @@ than 30 minutes. That line does not say that the checkout is behind main. When t
 `on-branch` it prints `checkout on a branch since <time>: no pass starts anything`. When the last
 two passes or more all ended `checkout-changed`, it prints `checkout changed since <time>: <files>;
 no pass starts anything until these are put back`, and the second of them wrote the same to
-`pass.log` as an `ORCHESTRATOR` line.
+`pass.log` as an `ORCHESTRATOR` line. Last it prints the `standing` line of the standing lanes and
+then one `task` or `waits` line for each, oldest first, with its reason.
 
 A pass that leaves work waiting with no slot free keeps the slots that this work needs: for 10
 minutes the launcher refuses new work those slots, so that a new lane does not take one before the
