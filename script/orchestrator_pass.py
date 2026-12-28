@@ -13943,11 +13943,11 @@ def selftest(junior, module):
                 gh = Board(idle_lane_of(labels=['held-by-lane'], edited=two_hours))
                 passing(gh)
                 path = os.path.join(folder(module), unstarted_step.FILE_NAME)
-                mode = os.stat(path).st_mode & 0o777
+                file_mode = os.stat(path).st_mode & 0o777
                 first = rows_of()
                 gh.world.members_fail = True
                 r = passing(gh, at=later(1))
-                got = (mode, rows_of() == first, standing_parts(r))
+                got = (file_mode, rows_of() == first, standing_parts(r))
             want = (0o600, True, ['standing-failed 1 (the trusted reviewers could not be read: '
                                   'gh: no members)'])
             expect('standing file', got, want)
