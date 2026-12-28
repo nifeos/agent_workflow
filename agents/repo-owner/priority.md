@@ -1,9 +1,10 @@
 # Priority levels
 
-An issue's Priority says what happens if the work waits. Take the higher level when two fit.
+An issue's Priority says what happens if the work waits. When in doubt, take the lower one.
 
-- `urgent`: something that worked is broken for users or stops the fleet.
-- `high`: a milestone or a release that is being worked on now cannot finish without it, or a
-  security matter.
-- `medium`: it improves the product or the factory, and nothing waits for it now.
+- `urgent`: it stopped the whole fleet, or broke something that worked for users, and it can
+  happen again.
+- `high`: it holds up work in another repository, a milestone or a release that is being worked on
+  now, or it wastes much of what is short: the Claude allowance, or time that work spends waiting.
+- `medium`: everything else, security work included, unless somebody could use the hole today.
 - `low`: nobody would notice for a month.
