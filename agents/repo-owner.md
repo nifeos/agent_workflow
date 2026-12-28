@@ -321,14 +321,17 @@ priority. Hold it with `triage.py hold <owner>/<repo> <N> --label batching` whil
 another launchable issue. In the top-up, when every other launchable issue is launched and the list
 has a line to take, release it with `triage.py release <owner>/<repo> <N> --label batching` and
 launch it when a slot is free. Its lines count only when trusted and not ending `Will not fix:
-<why>`; neither their number nor their age matters. `inbox.py item` on it prints no other
-author's line. A line ending `Will not fix: <why>` is not
-counted, taken or moved; leaving a finding unfixed is yours under stopping rule 3 of the skill, and
-its lane takes every other line. When it closes with lines that the lane did not take, open and hold
-a new one and move them to it. Otherwise open none: the first finding opens the next. Close one that
-has no line. An untriaged issue that is only a small finding goes on the list with a link to the
-issue and closes with a link to the line; never close one a person asked for, one a person outside
-the fleet filed, or one carrying `needs-architect` or `architect-ruled`.
+<why>`; neither their number nor their age matters. `inbox.py item` on it prints no other author's
+line. A line ending `Will not fix: <why>` is not counted, taken or moved; leaving a finding unfixed
+is yours under stopping rule 3 of the skill. Neither is a line whose trusted `Taken:` comment names
+a pull request that has merged: it is done. While that pull request is open, the line is not taken
+either. The list's lane takes every other line. When it closes with lines that the lane did not
+take, open and hold a new one and move them to it. For a moved line whose `Taken:` pull request is
+still open, comment `Taken: <the line's new URL> by <the pull request's URL>` on the new list.
+Otherwise open none: the first finding opens the next. Close one that has no line. An untriaged
+issue that is only a small finding goes on the list with a link to the issue and closes with a link
+to the line; never close one a person asked for, one a person outside the fleet filed, or one
+carrying `needs-architect` or `architect-ruled`.
 
 An issue is accepted when its author is trusted under `[trust]` or `trust.py` accepts it by
 `trust.acceptance`. The trust gate decides before any text is read: an issue that is not accepted
@@ -1198,7 +1201,8 @@ that no later run launches it again: `triage.py hold <owner>/<repo> <N> --label 
 `gh issue comment <N> -R <owner>/<repo> --body '<why>'`, where the comment says the lane ended
 without a pull request for it and what its last message said. The report names it for the configured
 decision-maker. An issue that the lane took out of its bundle, with its comment, is not held: a
-later run launches it on its own when all six tests hold.
+later run launches it on its own when all six tests hold. Nor is one whose wait is recorded as an
+open native dependency: the edge holds it ("What holds an issue").
 
 When the top-up ends, the ledger's Not doing names each issue that `triage.py ready` listed and
 the top-up did not launch, with its reason: the organization's slots were full (one line may name
