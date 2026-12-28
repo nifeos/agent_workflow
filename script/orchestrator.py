@@ -172,10 +172,11 @@ An entry is a dict: `pull_request` (`<owner>/<repo>#<N>`, unique in the list), `
 UTF-8), `requested` (when this review was last asked for), `queued` (when the pull request first
 entered the list, which sets the order), `accepted` (true once a start that found no slot (the
 launcher answered `not admitted`) or `add` has put it there), `pid` and `held` (the process that
-runs it and since when, both null while it waits), `failures` and, after a failed run, `failed_at`
-(when it failed). An entry is held while its `pid` is alive and `held` is less than its `timeout`
-plus `REVIEW_GRACE_SECONDS` ago, the time bound so that a reused pid cannot hold it for ever. One
-that is not held and is accepted waits.
+runs it and since when, both null while it waits), `failures`, `failed_at` (when it failed) and
+`rest_until` (a UTC time string (`%Y-%m-%dT%H:%M:%SZ`) that a review holds after a GitHub rate-limit
+refusal instead of counting a failure). An entry is held while its `pid` is alive and `held` is less
+than its `timeout` plus `REVIEW_GRACE_SECONDS` ago, the time bound so that a reused pid cannot hold
+it for ever. One that is not held and is accepted waits.
 `hold_review` takes an entry for a direct run, `return_review` puts it back and `drop_review`
 removes it. `start_reviews` removes the damaged and the never accepted, counts a failure for a
 holder that is gone, and starts the waiting entries, oldest first, while `slots` and `per_owner`
@@ -183,13 +184,17 @@ allow, counting the live rows and what it has started. An entry is removed at `R
 failures.
 
 A failed review rests `REVIEW_REST_MINUTES` before its next try (`review_rests`), so that a Claude
-limit or a GitHub outage does not use all its tries in minutes. `startable_reviews` gives those
+limit or another failure does not use all its tries in minutes. A failure that `script/review_wait`
+reads as GitHub's rate limit does not count and sets `rest_until`; a later ordinary failure clears
+`rest_until`. `review_rests` rests while now is before a parseable `rest_until`, and otherwise
+rests under `REVIEW_REST_MINUTES` from `failed_at`. `startable_reviews` gives those
 that wait and do not rest, and `start_reviews` starts only these. A holder that is gone sets no
 `failed_at`, so a review that a reboot cut short starts again at once, and `hold_review` does not
 look at the rest, so a direct run may start a resting review.
 
 Name: provisional, `REVIEW_REST_MINUTES`, `review_rests`, `startable_reviews` and `failed_at`,
-minted 2026-12-22 (UTC) by lane/451-pass-order.
+minted 2026-12-22 (UTC) by lane/451-pass-order; `rest_until`, minted 2026-12-28 (UTC) by
+lane/797-rate-limit-rest.
 
 THE DISK. `disk_free_gb` measures the state file's directory. Below `disk_floor_gb`, a configured
 `prune_command` runs once and the disk is measured again. If it is now above the floor, admission
@@ -1046,15 +1051,23 @@ def waiting_reviews(state):
 
 
 def review_rests(entry, now=None):
-    """Whether `entry` failed under `REVIEW_REST_MINUTES` before `now`, an aware time that is the
-    present one when None. A `failed_at` that does not parse or is in the future does not rest."""
+    """Whether `entry` rests at `now`, an aware time that is the present one when None: while now
+    is before a parseable `rest_until`, and otherwise for `REVIEW_REST_MINUTES` after a
+    `failed_at` that parses and is not in the future."""
+    if now is None:
+        now = datetime.datetime.now(datetime.timezone.utc)
+    try:
+        until = datetime.datetime.strptime(entry.get('rest_until'), '%Y-%m-%dT%H:%M:%SZ').replace(
+            tzinfo=datetime.timezone.utc)
+    except (TypeError, ValueError):
+        until = None
+    if until is not None:
+        return now < until
     try:
         failed = datetime.datetime.strptime(entry.get('failed_at'), '%Y-%m-%dT%H:%M:%SZ').replace(
             tzinfo=datetime.timezone.utc)
     except (TypeError, ValueError):
         return False
-    if now is None:
-        now = datetime.datetime.now(datetime.timezone.utc)
     rest = datetime.timedelta(minutes=REVIEW_REST_MINUTES)
     return datetime.timedelta() <= now - failed < rest
 
@@ -1096,9 +1109,10 @@ def hold_review(entry, pid, path=None):
         return word
 
 
-def return_review(pull_request, pid, failed=False, entry=None, path=None):
+def return_review(pull_request, pid, failed=False, entry=None, path=None, rest_until=None):
     """Make the review that `pid` holds wait again, and give its position among those that wait,
-    or None when it is gone. `entry` replaces it as an accepted one that keeps its place."""
+    or None when it is gone. `entry` replaces it as an accepted one that keeps its place. A
+    `rest_until` time with no `failed` sets `rest_until` and `failed_at` and counts no failure."""
     path = default_state_path() if path is None else path
     with locked(path):
         state = load_state(path)
@@ -1116,13 +1130,19 @@ def return_review(pull_request, pid, failed=False, entry=None, path=None):
                 new['failures'] = held['failures']
             if isinstance(held.get('failed_at'), str):
                 new['failed_at'] = held['failed_at']
+            if isinstance(held.get('rest_until'), str) and 'rest_until' not in new:
+                new['rest_until'] = held['rest_until']
             held = entries[index] = new
         held.update(pid=None, held=None)
         if failed:
             held['failures'] = _failures(held) + 1
             held['failed_at'] = utc_now()
+            held.pop('rest_until', None)
             if held['failures'] >= REVIEW_TRIES:
                 del entries[index]
+        elif rest_until is not None:
+            held['failed_at'] = utc_now()
+            held['rest_until'] = rest_until
         state['reviews'] = entries
         save_state(path, state)
         for position, waiting in enumerate(waiting_reviews(state), 1):
