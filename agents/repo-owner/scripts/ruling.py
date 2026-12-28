@@ -42,7 +42,8 @@ standard error, and the label stays on.
 
 `asks` prints `<owner>/<repo>#<N> <verdict> <URL>` for each open item whose newest trusted `Ask:`
 has no trusted ruling after it, and changes nothing. It reads the open items carrying
-`needs-architect`, those carrying `blocked`, and every open pull request, because a stale pull
+`needs-architect`, those carrying `needs-owner`, those carrying `blocked`, and every open pull
+request, because a stale pull
 requests workflow that labels with `blocked` also removes it from a pull request that still has an
 ask. The verdict is `owner` for an ask the owner rules provisionally or has to check before it goes
 on, `review` for an ask that claims a category, has both lines (`Fails the two-way test:` and
@@ -60,10 +61,11 @@ author who can write to the repository carries a valid `Fails the two-way test:`
 `Standing rulings:` line; when there is no ask, the item's own body counts only for an author who
 can write, and needs both lines. A line that says `none found in` is not valid on an item that has
 an earlier ruling by such an author: a comment older than the ask, or any comment when there is no
-ask. Otherwise it adds `blocked`, removes `needs-architect`, and says in a comment what the item
-lacks, in that order, so the item is never without a hold. When the item carries `architect-ruled`,
+ask. Otherwise it adds `needs-owner` to an issue and `blocked` to a pull request, removes
+`needs-architect`, and says in a comment what the item lacks, in that order, so the item is never
+without a hold. When the item carries `architect-ruled`,
 a new `needs-architect` label removes it in the same call, in both the kept branch and the branch
-that replaces the label with `blocked`, so an older ruling cannot release the new hold. It changes
+that replaces the label with the hold, so an older ruling cannot release the new hold. It changes
 nothing when the label is absent. Write permission is what it reads, not organization membership:
 the workflow's token sees only public organization members, so an organization read would refuse
 every private member's ask, and an outsider never holds write permission. A withdrawn ask is not
@@ -77,7 +79,8 @@ author's comment is not decided here, since an older ask or ruling must not spea
 `pending` leaves it out, `apply` prints `<owner>/<repo>#<N> unchanged: another account edited a
 comment`, and `asks` prints it as `owner` with the comment's URL. The owner reads what was edited; a
 member then deletes the comment, or vouches for its text by an edit that changes it. `gate` replaces
-the label with `blocked` on such an item, so the owner reads it; there the authors and the editors
+the label with `needs-owner` on an issue and `blocked` on a pull request on such an item, so the
+owner reads it; there the authors and the editors
 that count are instead those who can write to the repository, member or not, and an editor is a
 person.
 
@@ -122,7 +125,8 @@ lane/242-edited-comments (#242): `own_comments` and `LACKS_OWN_WORDS`. Provision
 2026-12-25 (UTC) by lane/683-ruled-hold-release: `release`, `LANE_HOLD`, `LABELERS`,
 `RECORD`, `CORRECTION`, `COMMENT_URL`, `COVERED`, `UNCOVERED`, `LOOSE`, `MERGES`, `pull_request`,
 `labeler_hold`, `clean_review`, `named_ruling`, `release_cases`, and the line forms
-`Covered by a ruling:` and `Not covered by a ruling:`.
+`Covered by a ruling:` and `Not covered by a ruling:`. `OWNER_HOLD` and `ask_hold` are
+provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#808.
 """
 
 import contextlib
@@ -139,7 +143,8 @@ import config  # noqa: E402
 import trust  # noqa: E402
 
 LABEL = 'needs-architect'
-HOLD = 'blocked'
+HOLD = 'blocked'  # holds an ask on a pull request; holds.py reads it on an issue until #810
+OWNER_HOLD = 'needs-owner'  # holds an ask on an issue until its owner has reviewed it
 RULED = 'architect-ruled'
 RULING = re.compile(r'^Ruling:[ \t]*(.+?)[ \t]*$', re.M)
 ASK_RULED = re.compile(r'^(?:Ruling:[ \t]*\S|#+[ \t]+Ruling\b)', re.M)
@@ -157,7 +162,7 @@ LACKS_STANDING = 'a valid `Standing rulings:` line'
 LACKS_OWN_WORDS = "its authors' own words, since another account edited a comment"
 LACKS_CHANGE = ('a `Standing rulings:` line that says why the earlier ruling on this item no '
                 'longer decides')
-REFUSED = ('`needs-architect` was replaced with `blocked`: this item lacks {lacking}, so {step} '
+REFUSED = ('`needs-architect` was replaced with `{hold}`: this item lacks {lacking}, so {step} '
            '(`skills/writing/SKILL.md` in nifeos/agent_workflow, "Asking for a ruling").')
 CHECK_FIRST = "it is the repository owner's to check first"
 RULE_FIRST = "the decision is the repository owner's to rule provisionally"
@@ -445,11 +450,16 @@ def item_names(found, reference):
             if isinstance(label, dict) and isinstance(label.get('name'), str)}
 
 
+def ask_hold(found):
+    """The label that holds an ask on this item, as the issues API gives it."""
+    return HOLD if found.get('pull_request') is not None else OWNER_HOLD
+
+
 def asks(repo, settings):
     """Print each open item whose newest trusted ask waits on a ruling, and change nothing."""
     trusted = trust.load_trust(settings, run=gh)
     items = {}
-    for label in (LABEL, HOLD):
+    for label in (LABEL, OWNER_HOLD, HOLD):
         for found in labelled(repo, label):
             items.setdefault(found['number'], found)
     for found in pages(f'repos/{repo}/pulls?state=open&per_page=100'):
@@ -511,7 +521,8 @@ def writes(repo, user, bots):
 
 
 def gate(target, settings):
-    """Keep the architect hold on a valid one-way ask, or replace it with `blocked`.
+    """Keep the architect hold on a valid one-way ask, or replace it with `needs-owner` on an
+    issue and `blocked` on a pull request.
 
     Both branches remove a stale `architect-ruled`, so an older ruling cannot release the new
     hold."""
@@ -556,17 +567,18 @@ def gate(target, settings):
             print(f'{reference} removed architect-ruled')
         print(f'{reference} kept needs-architect: {fails_category(text)}')
         return 0
+    hold = ask_hold(found)
     gh('api', '--method', 'POST', f'repos/{repo}/issues/{number}/labels',
-       '-f', f'labels[]={HOLD}')
+       '-f', f'labels[]={hold}')
     gh('api', '-X', 'DELETE', f'repos/{repo}/issues/{number}/labels/{LABEL}')
     if RULED in labels:
         gh('api', '-X', 'DELETE', f'repos/{repo}/issues/{number}/labels/{RULED}')
         print(f'{reference} removed architect-ruled')
     gh('api', '--method', 'POST', f'repos/{repo}/issues/{number}/comments',
        '-f', 'body=' + REFUSED.format(
-           lacking=' and '.join(missing),
+           hold=hold, lacking=' and '.join(missing),
            step=RULE_FIRST if LACKS_FAILS in missing else CHECK_FIRST))
-    print(f'{reference} replaced needs-architect with blocked')
+    print(f'{reference} replaced needs-architect with {hold}')
     return 0
 
 
@@ -1276,12 +1288,14 @@ def selftest():
     pull_lists = {}
     permissions = {}
 
-    def add(repo, number, labels=(), body='', user=stranger, events=(), comments=()):
+    def add(repo, number, labels=(), body='', user=stranger, events=(), comments=(),
+            pull_request=None):
         found_items[(repo, number)] = {
             'number': number, 'labels': list(labels), 'body': body, 'user': user,
             'events': [list(page) for page in events],
             'comments': [list(page) for page in comments],
             'html_url': f'https://github.com/{repo}/issues/{number}',
+            **({} if pull_request is None else {'pull_request': pull_request}),
         }
 
     def listing(repo, label, numbers):
@@ -1307,7 +1321,9 @@ def selftest():
         return {'number': number,
                 'labels': [{'name': name} for name in found['labels']],
                 'body': found['body'], 'user': found['user'],
-                'html_url': found['html_url']}
+                'html_url': found['html_url'],
+                **({} if 'pull_request' not in found
+                   else {'pull_request': found['pull_request']})}
 
     def edits(ids):
         found = [one for item in found_items.values() for page in item['comments'] for one in page
@@ -1544,6 +1560,9 @@ def selftest():
         comment(800, '2027-02-01T09:00:00Z', failing_line)]])
     add('o/gatesecond', 81, [LABEL, RULED], comments=[[
         comment(810, '2027-02-01T09:00:00Z', 'Ask: which option?\n\nNo line.')]])
+    add('o/gatepull', 82, [LABEL], comments=[[
+        comment(820, '2027-02-01T09:00:00Z', 'Ask: which option?\n\nNo line.')]],
+        pull_request={'url': 'https://github.com/o/gatepull/pull/82'})
     two_way = 'Fails the two-way test: money; it costs.'
     named = 'Standing rulings: #1; it is silent.'
     none_found = 'Standing rulings: none found in design/decisions/'
@@ -1578,13 +1597,15 @@ def selftest():
     can('o/lines', 'stranger', 'read')
 
     for number, labels, lines in ((330, [HOLD], [two_way]), (331, [HOLD], [two_way, named]),
-                                  (332, [LABEL], [two_way])):
+                                  (332, [LABEL], [two_way]),
+                                  (333, [OWNER_HOLD], [two_way, named])):
         add('o/verdicts', number, labels, comments=[[
             comment(number, '2027-02-01T09:00:00Z',
                     '\n\n'.join(['Ask: which option?', *lines]),
                     url=f'https://github.com/o/verdicts/issues/{number}')]])
     listing('o/verdicts', HOLD, [330, 331])
     listing('o/verdicts', LABEL, [332])
+    listing('o/verdicts', OWNER_HOLD, [333])
 
     report = trust.HOSTILE_REPORT
     add('o/report', 1, comments=[[comment(970, asked, report, bot),
@@ -1606,6 +1627,7 @@ def selftest():
     listing('o/gatelabel', LABEL, [])
     listing('o/gatebot', LABEL, [76, 77])
     listing('o/gatefail', LABEL, [78])
+    listing('o/gatepull', LABEL, [82])
     can('o/gatekeep', 'member', 'admin')
     can('o/gategone', 'member', 'admin')
     can('o/gatenoask', 'member', 'admin')
@@ -1613,6 +1635,7 @@ def selftest():
     can('o/gateoutside', 'stranger', 'read')
     can('o/gatelabel', 'member', 'admin')
     can('o/gatesecond', 'member', 'admin')
+    can('o/gatepull', 'member', 'admin')
     can('o/gatefail', 'broken', config.Failure('permission read failed'))
 
     saved_gh = gh
@@ -1654,13 +1677,14 @@ def selftest():
         provisionally = "the decision is the repository owner's to rule provisionally"
         check_first = "it is the repository owner's to check first"
 
-        def replaced_writes(repo, number, lacking=both_lines, step=provisionally):
-            body = ('`needs-architect` was replaced with `blocked`: this item lacks '
+        def replaced_writes(repo, number, lacking=both_lines, step=provisionally,
+                            label=OWNER_HOLD):
+            body = (f'`needs-architect` was replaced with `{label}`: this item lacks '
                     f'{lacking}, so {step} (`skills/writing/SKILL.md` in nifeos/agent_workflow, '
                     '"Asking for a ruling").')
             return (
                 ('api', '--method', 'POST', f'repos/{repo}/issues/{number}/labels',
-                 '-f', f'labels[]={HOLD}'),
+                 '-f', f'labels[]={label}'),
                 ('api', '-X', 'DELETE', f'repos/{repo}/issues/{number}/labels/{LABEL}'),
                 ('api', '--method', 'POST', f'repos/{repo}/issues/{number}/comments',
                  '-f', f'body={body}'),
@@ -1808,10 +1832,10 @@ def selftest():
              (0, 'o/edited#1 owner u902\no/edited#2 owner u903\no/edited#3 owner no-ask\n'
                  'o/edited#5 architect https://github.com/o/r/issues/0#issuecomment-907\n', ''),
              *((0, f'o/edited#{number} {said}\n', '') for number, said in (
-                 (2, 'replaced needs-architect with blocked'),
-                 (4, 'replaced needs-architect with blocked'),
+                 (2, 'replaced needs-architect with needs-owner'),
+                 (4, 'replaced needs-architect with needs-owner'),
                  (5, 'kept needs-architect: money'), (6, 'kept needs-architect: money'),
-                 (7, 'replaced needs-architect with blocked'),
+                 (7, 'replaced needs-architect with needs-owner'),
                  (8, 'kept needs-architect: money')))]))
 
         asked, gate_kept = run_main(['asks', 'o/mixed']), run_main(['gate', 'o/mixed#50'])
@@ -1832,14 +1856,14 @@ def selftest():
         cases.append((
             'gate replaces the label without the line',
             (rc, out, made_writes),
-            (0, 'o/gategone#71 replaced needs-architect with blocked\n',
+            (0, 'o/gategone#71 replaced needs-architect with needs-owner\n',
              replaced_writes('o/gategone', 71))))
 
         rc, out, err, made_calls, made_writes = run_main(['gate', 'o/gatenoask#72'])
         cases.append((
             'gate replaces the label on an item with no ask',
             (rc, out, made_writes),
-            (0, 'o/gatenoask#72 replaced needs-architect with blocked\n',
+            (0, 'o/gatenoask#72 replaced needs-architect with needs-owner\n',
              replaced_writes('o/gatenoask', 72))))
 
         scripted, outside = (run_main(['gate', 'o/gatescript#73']),
@@ -1851,8 +1875,15 @@ def selftest():
         cases.append((
             'gate ignores the body of an outside author',
             (outside[0], outside[1], outside[4]),
-            (0, 'o/gateoutside#74 replaced needs-architect with blocked\n',
+            (0, 'o/gateoutside#74 replaced needs-architect with needs-owner\n',
              replaced_writes('o/gateoutside', 74))))
+
+        rc, out, err, made_calls, made_writes = run_main(['gate', 'o/gatepull#82'])
+        cases.append((
+            'gate replaces the label with blocked on a pull request',
+            (rc, out, made_writes),
+            (0, 'o/gatepull#82 replaced needs-architect with blocked\n',
+             replaced_writes('o/gatepull', 82, label=HOLD))))
 
         rc, out, err, made_calls, made_writes = run_main(['gate', 'o/gatelabel#75'])
         cases.append((
@@ -1874,9 +1905,9 @@ def selftest():
             'gate removes an old architect-ruled when it replaces the hold',
             (rc, out, made_writes),
             (0, 'o/gatesecond#81 removed architect-ruled\n'
-                'o/gatesecond#81 replaced needs-architect with blocked\n',
+                'o/gatesecond#81 replaced needs-architect with needs-owner\n',
              (('api', '--method', 'POST', 'repos/o/gatesecond/issues/81/labels',
-               '-f', 'labels[]=blocked'),
+               '-f', 'labels[]=needs-owner'),
               ('api', '-X', 'DELETE', 'repos/o/gatesecond/issues/81/labels/needs-architect'),
               ('api', '-X', 'DELETE', 'repos/o/gatesecond/issues/81/labels/architect-ruled'),
               replaced_writes('o/gatesecond', 81)[2]))))
@@ -1894,7 +1925,7 @@ def selftest():
             ((kept_bot[0], kept_bot[1], kept_bot[4], called[0]),
              (gone_bot[0], gone_bot[1], gone_bot[4], called[1])),
             ((0, 'o/gatebot#76 kept needs-architect: money\n', (), False),
-             (0, 'o/gatebot#77 replaced needs-architect with blocked\n',
+             (0, 'o/gatebot#77 replaced needs-architect with needs-owner\n',
               replaced_writes('o/gatebot', 77), False))))
 
         rc, out, err, made_calls, made_writes = run_main(['gate', 'o/gatefail#78'])
@@ -1935,7 +1966,7 @@ def selftest():
         cases.append((
             'gate replaces the label when the only ask is withdrawn',
             (rc, out, made_writes),
-            (0, 'o/gatewithdrawn#96 replaced needs-architect with blocked\n',
+            (0, 'o/gatewithdrawn#96 replaced needs-architect with needs-owner\n',
              replaced_writes('o/gatewithdrawn', 96))))
 
         for name, text, want_line in (
@@ -1974,7 +2005,7 @@ def selftest():
             return (0, f'o/lines#{number} kept needs-architect: money\n', ())
 
         def refused(number, lacking, step):
-            return (0, f'o/lines#{number} replaced needs-architect with blocked\n',
+            return (0, f'o/lines#{number} replaced needs-architect with needs-owner\n',
                     replaced_writes('o/lines', number, lacking, step))
 
         only_standing = 'a valid `Standing rulings:` line'
@@ -2025,7 +2056,7 @@ def selftest():
             (0, ''.join(f'o/verdicts#{number} {verdict} '
                         f'https://github.com/o/verdicts/issues/{number}\n'
                         for number, verdict in ((330, 'owner'), (331, 'review'),
-                                                (332, 'architect'))), ())))
+                                                (332, 'architect'), (333, 'review'))), ())))
 
         skill = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..',
                              'skills', 'writing', 'SKILL.md')

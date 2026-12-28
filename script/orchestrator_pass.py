@@ -3601,7 +3601,7 @@ class Round:
 
     def probe(self, scripts, names):
         ready = scripts.settings['labels']['ready']
-        held = (scripts.ruling.LABEL, scripts.ruling.HOLD)
+        held = (scripts.ruling.LABEL, scripts.ruling.OWNER_HOLD, scripts.ruling.HOLD)
         found = {}
         # as in `work`: no seat can start a lane for a security issue there
         left_out = ()
@@ -4980,6 +4980,7 @@ def selftest(junior, module):
                     ReadBudget=shipped.trust.ReadBudget, TRUSTED=shipped.trust.TRUSTED,
                     ACCEPTED=shipped.trust.ACCEPTED),
                 ruling=types.SimpleNamespace(asks=self.asks, LABEL=shipped.ruling.LABEL,
+                                             OWNER_HOLD=shipped.ruling.OWNER_HOLD,
                                              HOLD=shipped.ruling.HOLD))
 
     class Result:
@@ -5972,6 +5973,14 @@ def selftest(junior, module):
                        ([call[-1].count(':repository(') for call in gh.probes()],
                         f'no-work {PROBE_SIZE + 1}' in r.parts),
                        ([PROBE_SIZE, 1], True))
+
+            with scratch():
+                gh = Allowance(world=World('o/r'))
+                once(gh=gh)
+                expect('pass probe query counts needs-owner among the held labels',
+                       [('needs-owner' in json.loads(re.search(
+                           r'held:issues\\(states:OPEN,labels:(\\[[^\\]]*\\])\\)', call[-1])[1]))
+                        for call in gh.probes()], [True])
 
             def failing_graph():
                 raise ValueError('graph broke\nand more')
@@ -8165,7 +8174,7 @@ def selftest(junior, module):
                        ('deps', ('graph', 'refs', 'read_refusals', 'merged_parts')),
                        ('trust', ('load_trust', 'item', 'acceptance', 'TRUSTED', 'ACCEPTED',
                                   'author_trusted', 'wait_trust')),
-                       ('ruling', ('asks', 'LABEL', 'HOLD')),
+                       ('ruling', ('asks', 'LABEL', 'OWNER_HOLD', 'HOLD')),
                        ('holds', ('held_issues', 'Graph', 'look')))
                     for function in functions
                     if not hasattr(getattr(loaded, name), function)]
