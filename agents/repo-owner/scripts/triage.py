@@ -21,12 +21,12 @@
 
 The configured ready label (default `triaged`) means the repo owner has assessed the issue, placed
 it in the roadmap with a priority, and made it claimable. The configured hold labels (default
-`needs-architect`, `needs-bench`, `needs-owner`, `needs-settings`, `batching` and `blocked`) keep
-it out of the ready list; `hold` refuses `blocked`, which is retired on issues and still keeps an
-issue out of the ready list. An assignee means a lane has claimed it. `list` and `untriaged` exclude a claimed issue, the issue labeled with the
-configured ledger label (default `repo-ledger`), and any issue carrying a label in the configured
-ignore list (default `repo-owners`, `outbound-pending` and `outbound-sent`, plus the configured
-`[lease] label` and `[outbox]` pending and sent labels).
+`needs-architect`, `needs-bench`, `needs-owner`, `needs-settings`, `batching` and `blocked`) keep it
+out of the ready list; `hold` refuses `blocked`, which is retired on issues and still keeps an issue
+out of the ready list. An assignee means a lane has claimed it. `list` and `untriaged` exclude a
+claimed issue, the issue labeled with the configured ledger label (default `repo-ledger`), and any
+issue carrying a label in the configured ignore list (default `repo-owners`, `outbound-pending` and
+`outbound-sent`, plus the configured `[lease] label` and `[outbox]` pending and sent labels).
 
 The configured transition ready label (default `agent-ready`) is accepted during the transition
 and is removed when `label` runs. The claim itself belongs to the repository claim command from the

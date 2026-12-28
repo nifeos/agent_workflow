@@ -777,8 +777,8 @@ You own the graph between issues and pull requests, and the record of it:
 - repository to repository: native issue dependencies work across organizations, and the blocked
   side records the dependency and names the other repository's issue or pull request.
 
-An edge holds an issue by itself and stops when the blocker lands; what else holds one is in
-("What holds an issue" below).
+An edge holds an issue by itself and stops when the blocker lands. Every other hold names its
+reason ("What holds an issue" below).
 
 `deps.py graph` and `deps.py check` withhold an item that `trust.py` does not accept; it has no
 edges from its body or native dependencies and prints as `<ref> untrusted intake`, before the
