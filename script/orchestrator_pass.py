@@ -1222,7 +1222,8 @@ def classify(message, record):
     refusal, or a hold on the provider unless no role runs on `vercel/` (THE HAND-OFFS), stops it
     and rests nothing (`host-refused`), a senior that runs (`senior-runs`) and a
     record already taken (`taken`) wait, a pull request that is closed, merged or owned by another
-    is `withdrawn`, and anything else is `failed`.
+    is `withdrawn`, one that does not exist is `set-aside`, since the launcher keeps the record
+    where no pass starts it, and anything else is `failed`.
     """
     if message is None:
         return 'failed'
@@ -1242,6 +1243,8 @@ def classify(message, record):
                   f'architect'),
         ('withdrawn', f'{pull_request} is (closed|merged); withdraw the hand-off of {session}|'
                       f'{pull_request} names the owner .+, not .+; nothing started'),
+        ('set-aside', f'{pull_request} is not a pull request: .*; the hand-off of {session} is set '
+                      f'aside: .*'),
         ('host-refused', r'gh timed out after .*|gh cannot run: .*|error connecting to .*|'
                          f'{pull_request}: gh gave no state and body|.*rate limit.*|'
                          r'opencode not found|OPENCODE_CONFIG: .*'),
@@ -2651,6 +2654,8 @@ class Round:
             return reason, message
         if reason == 'withdrawn':
             return self.withdraw(session)
+        if reason == 'set-aside':
+            return reason, record['pull_request']
         if reason == 'failed':
             self.rest(session)
             return reason, (message or '')[:LINE_LIMIT]
@@ -5250,6 +5255,11 @@ def selftest(junior, module):
                      'o/r#3 names the owner claude-code@h/x, not opencode@h/j; nothing started')):
                 two(refuse(message), label, [only_a[0], ('withdraw', a), both[1]],
                     [f'skip {a} withdrawn'], starts=1, part='withdrawn 1')
+            aside = ('o/r#3 is not a pull request: the number is an issue, or nothing; the '
+                     f'hand-off of {a} is set aside: hand the lane off again with the number of '
+                     'its pull request')
+            two(refuse(aside), 'pass a number that is no pull request is set aside', both,
+                [f'skip {a} set-aside'], part='set-aside 1 (o/r#3)')
             quoted = f'o/r#4 is merged; withdraw the hand-off of {a}'
             two(refuse(quoted), 'pass quoted refusal is not withdrawn', both,
                 [f'skip {a} failed'], resting=[a], part=f'failed 1 ({quoted})')
