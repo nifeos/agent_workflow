@@ -44,7 +44,11 @@ checkout out at the recorded commit, or at `origin/main` while off. A checkout o
 like a detached one when `origin/main` has every commit of it, and the local `main` stays at its
 commit. `move` prints `not moved: <why>` and exits 1 when that checkout is one of the worktrees, is
 on another branch, is on a `main` with a commit that `origin/main` lacks or with a changed tracked
-file, has changes or has a live run in it. `status` prints the commit and each worktree. `on`, `off`,
+file, has changes or has a live run in it. For changes it names the files, at most `LEFT_NAMED` of
+them, and those whose content changed come first. When the changed tracked files differ from the
+commit in the executable bit alone, `move` first gives each its recorded mode, prints
+`modes-restored <count>` as its first line and goes on. It writes no content, and a change of mode
+that is staged counts as one of content. `status` prints the commit and each worktree. `on`, `off`,
 `move` and `make` are refused inside a session the launcher started. Exit 0 done, 1 an error or
 not moved, 2 bad usage or a refusal. `--selftest` runs over a scratch repository with a stand-in
 for `gh`.
@@ -76,7 +80,8 @@ Name: provisional, minted 2026-12-22 (UTC) by lane/446-stable-worktree, with its
 move and status; `make` and `MAKE_GUARD`, provisional, minted 2026-12-23 (UTC) by
 lane/388-pass-worktree. `canary.json` and the field `canary` are provisional, minted 2026-12-23
 (UTC) by lane/446-canary-evidence. `branch_of`, provisional, minted 2026-12-25 (UTC) by
-lane/691-detach-clean-main.
+lane/691-detach-clean-main. `restore_modes`, `changed_files`, `named`, `CHANGED` and the line
+`modes-restored`, provisional, minted 2026-12-28 (UTC) by lane/721-checkout-guard.
 """
 
 import contextlib
@@ -89,6 +94,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -118,7 +124,8 @@ COMMIT = re.compile(r'[0-9a-f]{40}')
 MAIN = 'refs/remotes/origin/main'
 TIME_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
 KEEP_SECONDS = 24 * 60 * 60
-LEFT_NAMED = 3  # the files that a warning names, of those that keep a worktree
+LEFT_NAMED = 3  # the files that a message names, of those that keep a worktree or the checkout
+CHANGED = ('it has changes', 'it is on branch main, with changes')  # what `staying` says of them
 REASON = 'the fleet runs it (script/stable_worktree)'
 
 _MODULES = {}
@@ -419,6 +426,12 @@ def clean(root, folder, env):
                 print(f'stable_worktree: {path} stays: {err}', file=sys.stderr)
 
 
+def named(files):
+    """The first `LEFT_NAMED` of `files` and how many more there are."""
+    more = f' and {len(files) - LEFT_NAMED} more' if len(files) > LEFT_NAMED else ''
+    return ', '.join(files[:LEFT_NAMED]) + more
+
+
 def remove_idle(folder, commit):
     """Remove the worktree of `commit` when nobody holds it and nobody took it for a day."""
     path = os.path.join(folder, commit)
@@ -439,8 +452,7 @@ def remove_idle(folder, commit):
             git(path, folder, there, 'worktree', 'lock', '--reason', REASON, path)
             left = git(path, path, 'status', '--porcelain').splitlines()
             if left:
-                more = f' and {len(left) - LEFT_NAMED} more' if len(left) > LEFT_NAMED else ''
-                raise Error(f'a person clears {", ".join(left[:LEFT_NAMED])}{more}')
+                raise Error(f'a person clears {named(left)}')
             raise Error(first_line(run.stderr))
         os.unlink(lock_path(folder, commit))
     finally:
@@ -578,6 +590,44 @@ def branch_of(root):
     return found.stdout.strip() if found.returncode == 0 else None
 
 
+def changed_files(root, *options):
+    """The changed tracked files of the checkout, each as `git status --porcelain` prints it."""
+    found = git(root, root, *options, 'status', '--porcelain', '--untracked-files=no')
+    return [' '.join(line.split(None, 1)) for line in found.splitlines()]
+
+
+def content_changes(root):
+    """The changed files, without those that differ in an unstaged executable bit alone."""
+    return changed_files(root, '-c', 'core.fileMode=false')
+
+
+def restore_modes(root):
+    """Give each changed tracked file its recorded executable bit, when nothing but that bit
+    differs; how many files got it. It changes modes and never content."""
+    if content_changes(root):
+        return 0
+    fields = git(root, root, 'diff-files', '--raw', '-z').split('\0')
+    flipped = {}
+    for record, name in zip(fields[::2], fields[1::2]):
+        words = record.lstrip(':').split()
+        mode, found = (int(word, 8) for word in words[:2])
+        if mode != found and stat.S_ISREG(mode) and stat.S_ISREG(found):
+            flipped[name] = mode, words[2]
+    # `status` trusts the size and the time of a file, which an edit can leave as they were
+    if not flipped or (git(root, root, 'hash-object', '--', *flipped).split()
+                       != [content for _mode, content in flipped.values()]):
+        return 0
+    for name, (recorded, _content) in flipped.items():
+        handle = os.open(os.path.join(root, name), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            mode = stat.S_IMODE(os.fstat(handle).st_mode)
+            os.fchmod(handle, mode | (mode & 0o444) >> 2 if recorded & 0o100
+                      else mode & ~0o111)
+        finally:
+            os.close(handle)
+    return len(flipped)
+
+
 def staying(root, folder, env):
     """Why the checkout at `root` must not move, or None."""
     if is_worktree(folder, root):
@@ -587,8 +637,9 @@ def staying(root, folder, env):
         return f'it is on branch {branch}'
     if branch and git(root, root, 'rev-list', '--max-count=1', f'{MAIN}..HEAD'):
         return 'it is on branch main, with a commit that origin/main lacks'
-    if git(root, root, 'status', '--porcelain', '--untracked-files=no'):
-        return 'it is on branch main, with changes' if branch else 'it has changes'
+    changed = changed_files(root)
+    if changed:
+        return f'{CHANGED[1] if branch else CHANGED[0]}: {named(content_changes(root) or changed)}'
     try:
         for session, directory in live_runs(env):
             if directory == root:
@@ -612,6 +663,11 @@ def command_move(env):
               else git(root, root, 'rev-parse', '--verify', f'{MAIN}^{{commit}}').strip())
     clean(root, folder, env)
     why = staying(root, folder, env)
+    if why is not None and why.startswith(CHANGED):
+        restored = restore_modes(root)
+        if restored:
+            print(f'modes-restored {restored}', flush=True)
+            why = staying(root, folder, env)
     if why is not None:
         print(f'not moved: {why}')
         return 1
@@ -1138,6 +1194,85 @@ def case_exec(w):
         process.communicate()
 
 
+def case_modes(w):
+    """A change of mode alone is put back and the checkout moves; one of content stops it."""
+    w.on()
+    release()
+    put(os.path.join(w.work, 'run'), b'run\n')
+    os.chmod(os.path.join(w.work, 'run'), 0o755)
+    w.commit('E', 'e', b'e\n')
+    w.git(w.work, 'push', '--quiet', 'origin', 'main')
+    paths = [os.path.join(w.clone, name) for name in ('script/opencode_junior', 'notes', 'run')]
+    launcher, notes, _ran = paths
+
+    def bits():
+        return [stat.S_IMODE(os.stat(path).st_mode) for path in paths]
+
+    def flip(*paths):
+        for path in paths:
+            mode = stat.S_IMODE(os.stat(path).st_mode)
+            os.chmod(path, mode & ~0o111 if mode & 0o100 else mode | (mode & 0o444) >> 2)
+
+    def fresh(*branch):
+        w.git(w.clone, 'fetch', '--quiet', 'origin')
+        w.git(w.clone, 'checkout', '--quiet', '--force', *(branch or ('--detach',)),
+              w.commits['E'])
+
+    def move(label, code, head, *lines):
+        got, out, err = w.run('move')
+        expect(f'{label} ({err.strip()})', (got, w.head(w.clone), out.split('\n')[:len(lines)]),
+               (code, w.commits[head], list(lines)))
+
+    def stays(label, files, path, data):
+        """The checkout stays as it is, with `data` in `path` and the executable bit of `notes`."""
+        move(label, 1, 'E', f'not moved: it has changes: {files}', '')
+        expect(f'{label}: untouched', (bits()[1] & 0o111 != 0, get(path)), (True, data))
+
+    fresh()
+    recorded, content = bits(), [get(path) for path in paths]
+    expect('the recorded modes', [mode & 0o111 != 0 for mode in recorded], [False, False, True])
+    for label, branch in (('detached', ()), ('main', ('-B', 'main'))):
+        fresh(*branch)
+        flip(*paths)
+        expect(f'modes, {label}', restore_modes(w.clone), 3)
+        expect(f'modes, {label}: restored', (bits(), [get(path) for path in paths]),
+               (recorded, content))
+        flip(notes)
+        move(f'modes, {label}: moved', 0, 'B', 'modes-restored 1',
+             f"moved {w.commits['E']} to {w.commits['B']}")
+    flip(notes)
+    move('modes at the target', 0, 'B', 'modes-restored 1', f"already at {w.commits['B']}")
+    move('modes: a second move finds none', 0, 'B', f"already at {w.commits['B']}")
+    fresh()
+    flip(notes)
+    put(launcher, b'changed\n')
+    stays('a mode and a content', 'M script/opencode_junior', launcher, b'changed\n')
+    fresh()
+    put(notes, b'changed\n')
+    flip(notes)
+    stays('one file with both kinds', 'M notes', notes, b'changed\n')
+    fresh()
+    w.git(w.clone, 'config', 'core.trustctime', 'false')
+    os.utime(notes, (10 ** 9, 10 ** 9))
+    w.git(w.clone, 'update-index', '--refresh')
+    put(notes, b'two\none\n')
+    os.utime(notes, (10 ** 9, 10 ** 9))
+    flip(notes)
+    expect('an edit that git does not see', content_changes(w.clone), [])
+    stays('an edit that git does not see', 'M notes', notes, b'two\none\n')
+    w.git(w.clone, 'config', '--unset', 'core.trustctime')
+    fresh()
+    flip(notes)
+    w.git(w.clone, 'add', '--all')
+    stays('a staged mode', 'M notes', notes, b'one\ntwo\n')
+    fresh('-B', 'lane/x')
+    flip(notes)
+    move('a mode on another branch', 1, 'E', 'not moved: it is on branch lane/x', '')
+    expect('a mode on another branch: untouched', bits()[1] & 0o111 != 0, True)
+    expect('named', [named(list('abcde')[:count]) for count in (1, 3, 5)],
+           ['a', 'a, b, c', 'a, b, c and 2 more'])
+
+
 def case_move(w):
     w.on()
     release()
@@ -1164,7 +1299,7 @@ def case_move(w):
     stays('on a branch', 'it is on branch lane/x')
     w.detach('A')
     put(os.path.join(w.clone, 'script', 'opencode_junior'), b'changed\n')
-    stays('changes', 'it has changes')
+    stays('changes', 'it has changes: M script/opencode_junior\n')
     w.git(w.clone, 'checkout', '--quiet', '--force', 'HEAD')
 
     def branch():
@@ -1184,7 +1319,8 @@ def case_move(w):
     os.unlink(untracked)
     on_main('A')
     put(os.path.join(w.clone, 'script', 'opencode_junior'), b'changed\n')
-    stays('main with a changed file', 'it is on branch main, with changes')
+    stays('main with a changed file',
+          'it is on branch main, with changes: M script/opencode_junior\n')
     w.git(w.clone, 'add', '--all')
     stays('main with a staged file', 'it is on branch main, with changes')
     w.git(w.clone, 'commit', '--quiet', '-m', 'own')
@@ -1561,7 +1697,8 @@ def case_canary(w):
 
 CASES = (case_off, case_on_refused, case_on, case_enter, case_promotion, case_nested,
          case_failed_reads, case_fetched, case_put_back, case_cleaning, case_exec, case_move,
-         case_refused, case_damaged, case_status, case_symlink, case_slow_read, case_keep,
+         case_modes, case_refused, case_damaged, case_status, case_symlink, case_slow_read,
+         case_keep,
          case_make_off, case_make_after_merge, case_make_on, case_enter_off,
          case_clean_after_make, case_canary)
 

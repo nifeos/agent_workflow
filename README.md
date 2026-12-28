@@ -140,6 +140,10 @@ is left behind. `script/rehearsal --list` prints its scenarios:
   ECONNREFUSED, `shutdown()` on a listening Unix socket raises ENOTCONN, `socket.timeout` is not
   `TimeoutError`, the interpreter adds an environment variable of its own, and a connect to
   127.0.0.2 waits before it times out. It fails when either fix is reverted.
+- `hand-off-number`: a senior hands its junior off with the number of the issue, then with that of
+  its pull request, and a record that names the issue is put in the place of the second
+  (nifeos/agent_workflow#554). It fails when the first is recorded, or when `junior-start` leaves
+  the other waiting for the next pass.
 
 A run prints `rehearsal <scenario>: pass (<seconds> s)` or `FAIL` with each failed expectation, and
 its exit status is 0 only when every scenario passes. `jq` must be on `PATH`.
@@ -165,7 +169,8 @@ Python 3.9 timeout answers and run the real scripts otherwise. Each of those she
 scenario fails before it runs when that text is no longer in the file.
 
 What it cannot show: whether a model follows its definition, or which issues it judges to belong
-together. No junior runs, so the hand-off is not rehearsed. Of `script/orchestrator pass` only the
+together. No junior runs: `hand-off-number` rehearses the request for one, and a start that is
+refused. Of `script/orchestrator pass` only the
 dry run is run, in `provider-refuses`, `local-fault` and `slots-kept`, since a real pass refuses
 to run inside a session the launcher started and a scenario must pass there; `reviewer-refused` runs
 `script/review_wait next` and `script/opencode_junior drain` in place of a pass. Its returning
@@ -1317,7 +1322,10 @@ pass --dry-run` prints what a pass would do, starts nothing and is allowed there
 `script/orchestrator status` also prints the
 last pass, and `checkout not moved since <time> (<why>)` when passes have noted `not-moved` for more
 than 30 minutes. That line does not say that the checkout is behind main. When the last pass ended
-`on-branch` it prints `checkout on a branch since <time>: no pass starts anything`.
+`on-branch` it prints `checkout on a branch since <time>: no pass starts anything`. When the last
+two passes or more all ended `checkout-changed`, it prints `checkout changed since <time>: <files>;
+no pass starts anything until these are put back`, and the second of them wrote the same to
+`pass.log` as an `ORCHESTRATOR` line.
 
 A pass that leaves work waiting with no slot free keeps the slots that this work needs: for 10
 minutes the launcher refuses new work those slots, so that a new lane does not take one before the
@@ -1381,7 +1389,9 @@ gets two seats and then none for 24 hours. A pass
 first runs `script/stable_worktree move`, and one that moved the checkout ends there, so the next
 runs the new code. `move` also detaches a checkout that is on `main` with no change and no commit of
 its own; any other branch, and a `main` with a change or a commit of its own, ends every pass as
-`on-branch` until the checkout is detached.
+`on-branch` until the checkout is detached. When the tracked files of the checkout differ from the
+commit in the executable bit alone, `move` puts the recorded modes back, and the line of the pass
+has `modes-restored <count>`. Nothing undoes a change of content.
 Where following `stable` is off, a pass starts its reviews, sweeps, watch runs
 and owners from a worktree of current main, which `script/stable_worktree make` makes, so a checkout
 that a session keeps behind holds none of them back; the pass itself, its hand-offs, its queued
@@ -1479,7 +1489,8 @@ says so when it is off.
 
 `script/orchestrator status` shows `timer on` or `timer off`, the last pass and, when passes have
 noted `not-moved` for more than 30 minutes, `checkout not moved since`; when the last pass ended
-`on-branch`, `checkout on a branch since`.
+`on-branch`, `checkout on a branch since`; when the last two or more ended `checkout-changed`,
+`checkout changed since`.
 `journalctl --user -u agent-workflow-pass.service` has what each pass printed. The line
 `Found left-over process` there is a run that outlived its pass, as it should.
 
@@ -1642,7 +1653,8 @@ out. `--repository <owner>/<repo>` reads that repository only.
 The route comes from the state of the owner, and of each owner string its `WAITING` reason names,
 as `script/owner_state show` gives it on this machine ("Owner state"): `leave` while one of them
 is running, `resume` for an owner idle in the caller's own session, `new-lane` for an owner that
-has ended with nothing it waits on still running, or for an owner `none` whose review wait is
+has ended with nothing it waits on still running, for a junior whose hand-off was set aside because
+its pull request does not exist, or for an owner `none` whose review wait is
 answered, `sonnet` for an owner `none` whose pull request proves a Sonnet senior due, `review` for
 an owner `none` whose newest wait is an unanswered `plan-review` or `final-review` wait,
 `junior-start` for an owner that is the junior of a hand-off waiting on this machine, `arm` for a
