@@ -1960,12 +1960,14 @@ def selftest():
          'Assessed, ordered and claimable unless a hold label says otherwise.'),
         ('default claim command', settings['claim']['command'], 'script/claim'),
     ]
+    held_labels = ('needs-architect', 'needs-bench', 'needs-owner', 'needs-settings',
+                   'batching', 'blocked')
     held_items = [{'number': 20 + index, 'title': f'held {name}', 'assignees': [],
                    'labels': [{'name': 'triaged'}, {'name': name}]}
-                  for index, name in enumerate(labels['holds'])]
+                  for index, name in enumerate(held_labels)]
     cases += [
         (f'ready leaves out {name}', [i['number'] for i in ready([item], labels)], [])
-        for item, name in zip(held_items, labels['holds'])
+        for item, name in zip(held_items, held_labels)
     ]
     elements = form_fields(WORK_FORM)
     form_values = {'Customer': 'a user', 'Driver': 'the scheduler', 'Scope': 'triage',
