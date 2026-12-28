@@ -51,7 +51,10 @@ ended is queued behind the second. `slots-kept` fails when a pass does not count
 new work takes a kept slot, or when a queued start does not get it. In `rework-report-macos`,
 `script/rework_report --selftest` runs with a stand-in `git` that answers a `grep -E` pattern with
 `\\b` as macOS git does, with no match. It fails when a milestone status pattern again relies on GNU
-`\\b`, or when the report stops matching the exact statuses.
+`\\b`, or when the report stops matching the exact statuses. In `hand-off-number`, a senior hands
+its junior off with the number of the issue and then with that of its pull request, and a record
+that names the issue is put in the place of the second (nifeos/agent_workflow#554). It fails when
+the first is recorded, or when `junior-start` leaves the other waiting for the next pass.
 
 Each scenario prints `rehearsal <name>: pass (<seconds> s)` or `rehearsal <name>: FAIL`, then one
 line for each failed expectation with what it got and wanted, then the output files of the role
@@ -68,7 +71,8 @@ is still in its file, with runs of white space in both made one space, and fails
 rehearsal instead of passing a command nobody runs.
 
 BUGS.
-- No junior runs in any scenario, so the hand-off is not rehearsed.
+- No junior runs in any scenario: `hand-off-number` rehearses the request and a start that is
+  refused, and not one that starts a junior.
 - Which issues belong together is a model's judgment and is not rehearsed: `issues-bundled` names
   them.
 - The refill comes from the next seat. A seat that has filled the pool does not launch again when
@@ -2108,6 +2112,94 @@ def rework_report_macos(scenario, tmp, out, env):
                     (0, 'rework_report selftest: 29 cases pass'))
 
 
+def hand_off_number(scenario, tmp, out, env):
+    """A hand-off that names an issue as its pull request, asked for and already recorded."""
+    repo = 'nifeos/example'
+    worktree, brief = os.path.join(tmp, 'worktree'), os.path.join(tmp, 'brief.md')
+    with open(brief, 'w', encoding='utf-8') as f:
+        f.write('Carry out the specification.\n')
+    for words in (['init', '--quiet', '-b', 'lane/2-example', worktree],
+                  ['-C', worktree, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
+                   'commit', '--quiet', '--allow-empty', '-m', 'one']):
+        made = run(['git', *words], env)
+        if made.returncode != 0:
+            scenario.failures.append(f'the worktree: got {made.stderr!r}, want a repository')
+            return
+    q = shlex.quote
+    launcher, agent_id = junior_of(env), os.path.join(ROOT, 'script', 'agent_id')
+
+    def offer(name, number):
+        at = q(os.path.join(out, name))
+        # from agents/senior-engineer.md: script/opencode_junior hand-off <worktree> <brief-file>
+        # --session <session> --pull-request
+        return (f'code=0; {q(launcher)} hand-off {q(worktree)} {q(brief)} --session "$SESSION" '
+                f'--pull-request {repo}#{number} > {at} 2>&1 || code=$?; echo "exit $code" >> {at}')
+
+    # rehearsal: the state of a seat lane, which names its issue and no pull request
+    seat_lane = ('import json, sys; path = sys.argv[1]; state = json.load(open(path)); '
+                 f'state.update(pull_request=None, issue="{repo}#2"); '
+                 'json.dump(state, open(path, "w"))')
+    sessions = os.path.join(env['XDG_CACHE_HOME'], 'agent_workflow', 'opencode', 'sessions')
+    senior = os.path.join(tmp, 'senior.sh')
+    done = os.path.join(tmp, 'senior.done')
+    with open(senior, 'w', encoding='utf-8') as f:
+        f.write('\n'.join((
+            f'AGENT=$({q(agent_id)} show "$FAKE_OPENCODE_SESSION" | '
+            "awk '$1 == \"agent\" { print $2; exit }')",
+            f'{q(sys.executable)} -I -c {q(seat_lane)} {q(sessions)}/"$FAKE_OPENCODE_SESSION".json',
+            f'gh pr create -R {repo} --draft --head lane/2-example --title Example '
+            f'--body-file {q(brief)} > {q(out)}/pr-create 2>&1',
+            # from agents/senior-engineer.md: script/opencode_junior mint --parent <uuid>
+            f'{q(launcher)} mint --parent "$AGENT" > {q(out)}/mint 2>&1',
+            f'SESSION=$(awk \'$1 == "session" {{ print $2 }}\' {q(out)}/mint)',
+            offer('offer-issue', 2), offer('offer-pull-request', 4), f'touch {q(done)}')) + '\n')
+    started = run([launcher, 'start', worktree, brief, '--agent', 'senior-engineer', '--parent',
+                   'none', '--detach', '--pull-request', f'{repo}#4'], env,
+                  extra={'FAKE_OPENCODE_RUN': f'sh {q(senior)}', 'FAKE_OPENCODE_RUN_DONE': done,
+                         'FAKE_OPENCODE_SAY': 'done'})
+    scenario.write(out, 'senior-start', started.stdout + started.stderr)
+    caller = session_of(started.stdout)
+    if caller is None:
+        scenario.failures.append('the senior starts: got no session, want a session')
+        return
+    waited = run([launcher, 'wait', caller, '--timeout', str(scenario.limit())], env)
+    scenario.write(out, 'senior-wait', waited.stdout + waited.stderr)
+    scenario.expect('the senior ends', waited.returncode, 0)
+    session = session_of(read_text(os.path.join(out, 'mint')))
+    if session is None:
+        scenario.failures.append('the senior mints a junior: got no session, want a session')
+        return
+    why = f'{repo}#2 is not a pull request: the number is an issue, or nothing'
+    asked = read_text(os.path.join(out, 'offer-issue')).splitlines()
+    scenario.expect('a hand-off that names the issue is refused', (asked[:1], asked[-1:]),
+                    ([f'opencode_junior: {why}; nothing is handed off: name the pull request of '
+                      f'the lane'], ['exit 1']))
+    scenario.expect('the one that names the pull request is recorded',
+                    read_text(os.path.join(out, 'offer-pull-request')).splitlines(),
+                    [f'WAITING junior-start {session} on {repo}#4', 'exit 0'])
+
+    # rehearsal: a record that was written before a request was checked
+    record = os.path.join(sessions, f'{session}.hand-off')
+    kept = load_json(record)
+    with open(record, 'w', encoding='utf-8') as f:
+        json.dump(dict(kept, pull_request=f'{repo}#2'), f)
+    before = Status(scenario, out, env, 'status-before')
+    # from skills/queue/SKILL.md: script/opencode_junior junior-start <session>
+    begun = run([launcher, 'junior-start', session], env)
+    scenario.write(out, 'junior-start', begun.stdout + begun.stderr)
+    scenario.expect('junior-start sets it aside', (begun.returncode, first_line(begun.stderr)),
+                    (1, f'opencode_junior: {why}; the hand-off of {session} is set aside: hand the '
+                        f'lane off again with the number of its pull request'))
+    after = Status(scenario, out, env, 'status-after')
+    scenario.expect('it waits before and not after',
+                    ('hand-offs waiting 1' in before.lines, 'hand-offs waiting 0' in after.lines),
+                    (True, True))
+    scenario.expect('status names it with the reason',
+                    [line.endswith(f' reason="{why}"') for line in after.lines
+                     if line.startswith(f'hand-off-aside {session} ')], [True])
+    scenario.expect('refused is empty', load_json(env['REHEARSAL_GITHUB'])['refused'], [])
+
+
 # name: (function, orchestrator policy, first GitHub state)
 SCENARIOS = {
     'slots-kept': (slots_kept, POLICY.format(slots=1), followed_state),
@@ -2126,6 +2218,7 @@ SCENARIOS = {
     'local-fault': (local_fault, POLICY.format(slots=3), one_example_state),
     'host-restarts': (host_restarts, POLICY.format(slots=2), followed_state),
     'rework-report-macos': (rework_report_macos, POLICY.format(slots=1), empty_state),
+    'hand-off-number': (hand_off_number, POLICY.format(slots=1), one_example_state),
 }
 
 

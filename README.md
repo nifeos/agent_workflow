@@ -135,6 +135,10 @@ is left behind. `script/rehearsal --list` prints its scenarios:
   `grep -E` pattern containing `\b` as macOS git does, with no match. It fails when the milestone
   status pattern again relies on GNU `\b`, as on macOS where a finished roadmap file would be
   reported as `None.` and self-test case 10 would fail.
+- `hand-off-number`: a senior hands its junior off with the number of the issue, then with that of
+  its pull request, and a record that names the issue is put in the place of the second
+  (nifeos/agent_workflow#554). It fails when the first is recorded, or when `junior-start` leaves
+  the other waiting for the next pass.
 
 A run prints `rehearsal <scenario>: pass (<seconds> s)` or `FAIL` with each failed expectation, and
 its exit status is 0 only when every scenario passes. `jq` must be on `PATH`.
@@ -159,7 +163,8 @@ command it takes from a definition with `# from <file>: <text>`, and a scenario 
 when that text is no longer in the file.
 
 What it cannot show: whether a model follows its definition, or which issues it judges to belong
-together. No junior runs, so the hand-off is not rehearsed. Of `script/orchestrator pass` only the
+together. No junior runs: `hand-off-number` rehearses the request for one, and a start that is
+refused. Of `script/orchestrator pass` only the
 dry run is run, in `provider-refuses`, `local-fault` and `slots-kept`, since a real pass refuses
 to run inside a session the launcher started and a scenario must pass there; `reviewer-refused` runs
 `script/review_wait next` and `script/opencode_junior drain` in place of a pass. Its returning
@@ -1633,7 +1638,8 @@ out. `--repository <owner>/<repo>` reads that repository only.
 The route comes from the state of the owner, and of each owner string its `WAITING` reason names,
 as `script/owner_state show` gives it on this machine ("Owner state"): `leave` while one of them
 is running, `resume` for an owner idle in the caller's own session, `new-lane` for an owner that
-has ended with nothing it waits on still running, or for an owner `none` whose review wait is
+has ended with nothing it waits on still running, for a junior whose hand-off was set aside because
+its pull request does not exist, or for an owner `none` whose review wait is
 answered, `sonnet` for an owner `none` whose pull request proves a Sonnet senior due, `review` for
 an owner `none` whose newest wait is an unanswered `plan-review` or `final-review` wait,
 `junior-start` for an owner that is the junior of a hand-off waiting on this machine, `arm` for a
