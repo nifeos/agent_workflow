@@ -77,7 +77,9 @@ it an environment of its own, as `script/sandbox` does. The broker cannot check 
 sandbox mounts. The host's clock decides expiry, so a clock set back can serve a dead token, and a
 clock set forward can leave a live token that `stop()` does not revoke and does not report. The
 role's row is read at each mint, so a change to `script/role_permissions.toml` in the broker's
-checkout reaches a running session at its next renewal. It has run on Linux alone. Python may add
+checkout reaches a running session at its next renewal. The broker has run on Linux alone. Its
+self-test has met the macOS answers only from stand-ins in `script/rehearsal`. On macOS `fetch`
+waits `FETCH_TIMEOUT` for a socket whose broker is gone. Python may add
 `LC_CTYPE` to the environment that COMMAND gets, when no locale is set. `run` gives COMMAND the
 token that lives when it starts, so a command that runs longer than that token fails then. The token
 is in the environment of COMMAND and of every process that it starts, and so in a core dump of one.
@@ -121,6 +123,8 @@ USAGE = """usage: script/sandbox_token.py --selftest
        script/sandbox_token.py run --socket PATH -- COMMAND [ARG]...
        script/sandbox_token.py serve --log PATH --socket PATH ROLE OWNER/NAME"""
 BLOCKED_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGQUIT)
+# What connect() raises for a full queue. macOS answers as for a socket with no listener.
+QUEUE_FULL = (BlockingIOError, ConnectionRefusedError) if sys.platform == "darwin" else BlockingIOError
 
 
 class TokenBroker:
@@ -169,6 +173,8 @@ class TokenBroker:
                 raise OSError("the broker was stopped")
             self._renew()
             listener.listen(64)
+            # This lets `stop()` wake `accept()` on macOS too.
+            listener.settimeout(0.1)
             self._listener = listener
             thread = threading.Thread(target=self._run, args=(listener,), daemon=True)
             # The thread inherits the blocked mask, so a signal reaches the main thread. The old
@@ -218,6 +224,10 @@ class TokenBroker:
             while True:
                 try:
                     client, _ = listener.accept()
+                except (TimeoutError, socket.timeout):
+                    if self._stopped:
+                        return
+                    continue
                 except OSError:
                     if self._stopped:
                         return
@@ -303,7 +313,7 @@ def fetch(path):
             try:
                 connection.connect(path)
                 break
-            except BlockingIOError:  # the queue is full
+            except QUEUE_FULL:  # the queue is full
                 if time.monotonic() >= deadline:
                     raise
                 time.sleep(0.1)
@@ -570,7 +580,7 @@ def _case_answer(directory):
         probe.setblocking(False)
         try:
             probe.connect(rig.path)
-        except BlockingIOError:
+        except QUEUE_FULL:
             return True
         return False
 
@@ -1039,7 +1049,14 @@ def _case_run(directory):
 
     done = run_it("env")
     found = sorted(done.stdout.decode().splitlines())
-    expected = sorted(f"{name}={value}" for name, value in {**env, "GH_TOKEN": "made-up-1"}.items())
+    control = _called(
+        directory,
+        [sys.executable, "-I", "-B", "-c",
+         "import os; print(chr(10).join(f'{k}={v}' for k, v in os.environ.items()))"],
+        env=env)
+    expected = sorted(
+        "GH_TOKEN=made-up-1" if line.startswith("GH_TOKEN=") else line
+        for line in control.stdout.decode().splitlines())
     _expect(done.returncode == 0 and found == expected, f"the environment: {done}")
 
     with subprocess.Popen(_script("run", "--socket", rig.path, "--", "sh", "-c", "echo $$"),
