@@ -5418,6 +5418,21 @@ def selftest():
                         (rc, out, err), (0, '', '')))
 
                 fake, _ = fake_inbox([date_issue(
+                    52, '\n~~~\nNot before: 2030-01-01; next weekly run\n~~~\n')])
+                rc, out, err = run_main(['ready', 'o/r'], fake)
+                cases.append((
+                    'ready ignores a Not before line inside a tilde code block',
+                    (rc, out, err),
+                    (0, '#52 issue 52 [high]\n', 'triage: #52: test 4 not read\n')))
+
+                fake, _ = fake_inbox([date_issue(
+                    53, '\n~~~\n~~~\nNot before: 2030-01-01; next weekly run\n')])
+                rc, out, err = run_main(['ready', 'o/r'], fake)
+                cases.append((
+                    'ready reads a Not before line after a tilde code fence',
+                    (rc, out, err), (0, '', '')))
+
+                fake, _ = fake_inbox([date_issue(
                     50, '\nNot before: not-a-date; SECRET-REASON\n',
                     title='SECRET-TITLE', author={'login': 'stranger'})])
                 rc, out, err = run_main(['ready', 'o/r'], fake)
