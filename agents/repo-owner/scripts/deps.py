@@ -62,7 +62,8 @@ reads it; comments are posted before the body edit; `--dry-run` prints the actio
 nothing; it ends with `migrate: <native> native, <cleared> cleared, <kept> kept` and returns 0.
 
 `refusals` prints what refuses issue N a new lane: `blockedBy` for each open blocker, `closedBy`
-for each open or merged pull request that closes it, then each lane pull request that holds it,
+for each open or merged pull request that closes it, except a merged pull request when the issue
+is open now and was reopened at or after that merge, then each lane pull request that holds it,
 once. A lane pull request, one whose body opens with the owner line, holds the issue when it is
 open or merged and its body says `Part of #N` or `Part of <owner>/<repo>#N`, the bare form counting
 only from the issue's own repository; it prints as `<owner>/<repo>#<M> OPEN` or `... MERGED`. It
@@ -125,9 +126,10 @@ acceptance gate and discards the result, spending up to `pull_request_reads_per_
 `migrate` compares a target with the item's native dependencies and with its other targets letter
 for letter, so it asks GitHub twice for one target written in two letter cases. If GitHub refuses
 the second request, the line of an open blocker stays.
-`refusals` reads the first 20 blockers, the first 20 closers and the last 100 cross-references. It
-misses a lane whose branch does not carry the number and that says only `Refs`, and a lane on
-`lane/N-` whose reference makes no cross-reference event, as one in a code span does not.
+`refusals` reads the first 20 blockers, the first 20 closers and the last 100 cross-reference and
+reopen events. It misses a lane whose branch does not carry the number and that says only `Refs`,
+and a lane on `lane/N-` whose reference makes no cross-reference event, as one in a code span does
+not.
 The waiting graph search reads at most 1000 open issues, since GitHub search returns no more, and
 an edge to or from a pull request is ignored, so a chain through a pull request is not followed.
 """
@@ -157,12 +159,15 @@ FULL = re.compile(r'(?:https?://github\.com/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+
 HASH = re.compile(r'#([0-9]+)')
 ISSUE_REF = re.compile(r'([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([0-9]+)')
 REFUSALS_FIELDS = '''
+    state
     blockedBy(first:20){nodes{state}}
-    closedByPullRequestsReferences(first:20,includeClosedPrs:true){nodes{state}}
-    timelineItems(last:100,itemTypes:[CROSS_REFERENCED_EVENT]){nodes{
+    closedByPullRequestsReferences(first:20,includeClosedPrs:true){nodes{state mergedAt}}
+    timelineItems(last:100,itemTypes:[CROSS_REFERENCED_EVENT,REOPENED_EVENT]){nodes{
+      __typename
       ... on CrossReferencedEvent{source{
         ... on PullRequest{number state body headRefName mergedAt
-          repository{nameWithOwner}}}}}}'''
+          repository{nameWithOwner}}}}
+      ... on ReopenedEvent{createdAt}}}'''
 REFUSALS_QUERY = '''
 query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){
   issue(number:$number){''' + REFUSALS_FIELDS + '''}}}
@@ -896,6 +901,8 @@ def refusals_from(issue, repo, number):
     malformed = f'{repo}#{number}: the read of test 4 is malformed'
     if not isinstance(issue, dict):
         raise Failure(malformed)
+    if 'state' in issue and not isinstance(issue['state'], str):
+        raise Failure(malformed)
     try:
         lists = [issue[key]['nodes'] for key in
                  ('blockedBy', 'closedByPullRequestsReferences', 'timelineItems')]
@@ -907,8 +914,25 @@ def refusals_from(issue, repo, number):
     if not all(isinstance(node, dict) and isinstance(node.get('state'), str)
                for node in (*blockers, *closers)):
         raise Failure(malformed)
+    reopened = []
+    for event in events:
+        if isinstance(event, dict) and event.get('__typename') == 'ReopenedEvent':
+            if not isinstance(event.get('createdAt'), str):
+                raise Failure(malformed)
+            reopened.append(event['createdAt'])
+    latest = max(reopened) if reopened else None
+
+    def closes(node):
+        if node['state'] == 'OPEN':
+            return True
+        if node['state'] != 'MERGED':
+            return False
+        merged_at = node.get('mergedAt')
+        return not (issue.get('state') == 'OPEN' and isinstance(merged_at, str)
+                    and latest is not None and latest >= merged_at)
+
     found = [('blockedBy', None) for node in blockers if node['state'] == 'OPEN']
-    found += [('closedBy', None) for node in closers if node['state'] in ('OPEN', 'MERGED')]
+    found += [('closedBy', None) for node in closers if closes(node)]
     return found + lane_refusals(repo, number, events)
 
 
@@ -1918,10 +1942,12 @@ def selftest_body():
         return {'source': {'number': number, 'state': state, 'body': opening + body,
                            'headRefName': branch, 'repository': {'nameWithOwner': repo}}}
 
-    def answer(events=(), blockers=(), closers=()):
-        return {'blockedBy': {'nodes': [{'state': state} for state in blockers]},
-                'closedByPullRequestsReferences': {'nodes': [{'state': state}
-                                                             for state in closers]},
+    def answer(events=(), blockers=(), closers=(), state='OPEN'):
+        return {'state': state,
+                'blockedBy': {'nodes': [{'state': s} for s in blockers]},
+                'closedByPullRequestsReferences': {'nodes': [
+                    node if isinstance(node, dict) else {'state': node}
+                    for node in closers]},
                 'timelineItems': {'nodes': list(events)}}
 
     refusal_calls = []
@@ -2145,6 +2171,48 @@ def selftest_body():
                   [run_refusals(answer(), argv=argv)[0] for argv in (
                       ('refusals', 'o/r'), ('refusals', 'o/r#37', '--json'),
                       ('refusals', 'o/r#37', '--dry-run'))], [2, 2, 2]))
+    before = '2026-12-19T00:00:00Z'
+    after = '2026-12-21T00:00:00Z'
+
+    def reopen(stamp=when):
+        return {'__typename': 'ReopenedEvent', 'createdAt': stamp}
+
+    def closer(state='MERGED', stamp=when):
+        node = {'state': state}
+        if stamp is not None:
+            node['mergedAt'] = stamp
+        return node
+
+    cases.append(('refusals: a merged closer before a reopen clears',
+                  printed(reopen(when), closers=(closer(stamp=before),)), clear))
+    cases.append(('refusals: a merged closer at the reopen time clears',
+                  printed(reopen(when), closers=(closer(stamp=when),)), clear))
+    cases.append(('refusals: a merged closer after the reopen refuses',
+                  printed(reopen(when), closers=(closer(stamp=after),)),
+                  (0, ['closedBy'])))
+    cases.append(('refusals: a merged closer without a reopen refuses',
+                  printed(closers=(closer(stamp=before),)), (0, ['closedBy'])))
+    cases.append(('refusals: an open closer still refuses after a reopen',
+                  printed(reopen(when), closers=(closer(state='OPEN', stamp=None),)),
+                  (0, ['closedBy'])))
+    cases.append(('refusals: a closed issue keeps its merged closer',
+                  printed(reopen(when), closers=(closer(stamp=before),), state='CLOSED'),
+                  (0, ['closedBy'])))
+    cases.append(('refusals: a merged closer without mergedAt refuses',
+                  printed(reopen(when), closers=(closer(stamp=None),)), (0, ['closedBy'])))
+    cases.append(('refusals: a malformed reopen event refuses',
+                  [printed({'__typename': 'ReopenedEvent'}),
+                   printed({'__typename': 'ReopenedEvent', 'createdAt': 7}),
+                   printed(state=5)], [(1, [])] * 3))
+    cases.append(('refusals query reads state, mergedAt and reopen events',
+                  [text in REFUSALS_QUERY for text in (
+                      'state', 'nodes{state mergedAt}',
+                      '[CROSS_REFERENCED_EVENT,REOPENED_EVENT]',
+                      '__typename', '... on ReopenedEvent{createdAt}')],
+                  [True] * 5))
+    cases.append(('refusals: the latest reopen counts',
+                  printed(reopen(before), reopen(after),
+                          closers=(closer(stamp=when),)), clear))
 
     def waiting_issue(number, priority=None, labels=(), title=None, body='',
                       ref=None, private=False, accepted=True):

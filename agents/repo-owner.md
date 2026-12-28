@@ -1101,7 +1101,8 @@ An issue is launchable when all six tests hold. The action scripts are in
    line for each thing that refuses the issue. An exit 1 is a read that failed, and refuses it too.
 
    - `blockedBy`: an open blocker that GitHub records.
-   - `closedBy`: an open or merged pull request that closes it.
+   - `closedBy`: an open pull request that closes it, or a merged pull request that closes it,
+     unless the issue was reopened after that merge and is open.
    - `<owner>/<repo>#<M> OPEN` or `<owner>/<repo>#<M> MERGED`: a lane pull request, in any
      repository, whose body says `Part of #<N>` or `Part of <owner>/<repo>#<N>`. The bare form counts
      only from the issue's own repository.
@@ -1268,10 +1269,11 @@ it:
 - `wait` prints an end: remove the line and treat the lane as one that returned.
 
 For a line of another host, launch nothing for its items and name it in the report. Remove it once
-each issue that it names is closed or has an open or merged pull request that closes it, or once the
-pull request that it names is merged or closed, or has an owner line whose time is later than that of
-the `requested` line. When it is older than a day, the report asks the orchestrator to run `status`
-and `wait` on that host.
+each issue that it names is closed, or has an open pull request that closes it or a merged one that
+closes it, unless the issue was reopened after that merge and is open, or once the pull request that
+it names is merged or closed, or has an owner line whose time is later than that of the `requested`
+line. When it is older than a day, the report asks the orchestrator to run `status` and `wait` on
+that host.
 
 Launch no lane for any item that a `requested` line names.
 
