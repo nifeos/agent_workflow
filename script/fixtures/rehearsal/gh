@@ -74,10 +74,10 @@ OPEN_BOARD_SEARCH = 'is:pr is:open is:public archived:false org:nifeos org:parts
 DELETE_LABEL_QUERY = 'a9d29a6652cdce610fe40dbf150b794e953b00054c1ec3a78a6620a0828f0735'
 # REFUSALS_QUERY, and the text of refusals_query with its issues replaced, in
 # agents/repo-owner/scripts/deps.py
-REFUSALS_QUERY = '751be4345c9e1123abaa0dcf61f6f04e5015b4ef3f181500b1e21d289df98ac1'
+REFUSALS_QUERY = '61563188cfa93c074505d3dd45800f4d1f2b39be70b82834a89faffcf3b07097'
 # WAITING_QUERY in agents/repo-owner/scripts/deps.py
 WAITING_QUERY = 'ddaaf029cda8c9c653e4b778d916f47c5321f8355464b4cfa8732c597aad4548'
-REFUSALS_OF_QUERY = '37291a7c2b29cc3d12ac5a7b265a0a1eb428076f95343686ed81e6a0b3ae4d05'
+REFUSALS_OF_QUERY = '8c6c4f9a2fff29d93f332eff0ac69d94919fd6199aa700032058fdf206b61824'
 
 # What each query's caller sends beside `query`: its `--paginate` and `--slurp`, and each input
 # with the flag it is passed by.

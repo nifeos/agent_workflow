@@ -180,8 +180,7 @@ while read -r N; do
         "$SCRIPTS/deps.py" refusals "$REPO#$N" > "$OUT/test4-$N" 2>&1
         # rehearsal: test 4 is checked, not only run
         [ "$(cat "$OUT/test4-$N")" = "$REPO#$N clear" ] ||
-            refuse 4 "it has an open blocker, an open or merged closing pull request or a lane \
-pull request that names it"
+            refuse 4 "deps.py refusals does not print it clear"
     done
     N=$FIRST
 

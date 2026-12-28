@@ -549,6 +549,29 @@ def main(argv):
 
 # ---- the self-test -----------------------------------------------------------------------------
 
+@contextlib.contextmanager
+def compiled_once():
+    """While it holds, a script that is loaded again, and whose file has not changed since, is run
+    again but not compiled again: the passes of the self-test load the same few scripts thousands
+    of times. Name: provisional, minted 2026-12-28 (UTC) by lane/690-split-launcher-selftest."""
+    loader = importlib.machinery.SourceFileLoader
+    kept = {}
+
+    def get_code(self, name):
+        path = self.get_filename(name)
+        now = os.stat(path)
+        key = (path, now.st_ino, now.st_size, now.st_mtime_ns)
+        if key not in kept:
+            kept[key] = super(loader, self).get_code(name)
+        return kept[key]
+
+    loader.get_code = get_code
+    try:
+        yield
+    finally:
+        del loader.get_code
+
+
 def selftest():
     """Every case, with the real `systemctl`, `loginctl` and `kill` out of reach for all of them:
     the one case that ends launchers of its own passes `os.kill`."""
@@ -566,7 +589,8 @@ def selftest():
     times.run_command = out_of_reach
     stopping.kill_process = unkillable
     try:
-        return selftest_cases()
+        with compiled_once():
+            return selftest_cases()
     finally:
         times.run_command = real
         stopping.kill_process = real_kill
@@ -587,6 +611,18 @@ def selftest_cases():
         cases += 1
         if got != want:
             failures.append(f'{label}: got {got!r}, want {want!r}')
+
+    with tempfile.TemporaryDirectory() as home:
+        path = os.path.join(home, 'twice')
+        loader = importlib.machinery.SourceFileLoader('twice', path)
+        made = []
+        for text in ('first = 1\n', None, 'second = 22\n'):
+            if text is not None:
+                with open(path, 'w', encoding='utf-8') as f:
+                    f.write(text)
+            made.append(loader.get_code('twice'))
+        expect('compiled_once keeps an unchanged script and compiles a changed one again',
+               (made[1] is made[0], made[2].co_names), (True, ('second',)))
 
     @contextlib.contextmanager
     def scratch():
