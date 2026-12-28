@@ -326,7 +326,9 @@ and may make a short review full (`agents/pull-request-reviewer.md`, "Method", s
 - The reset is read from `gh api rate_limit` for a `core` or `graphql` row whose `remaining` is 0,
   so a restriction whose reset GitHub names only in response headers, such as a secondary limit's
   `Retry-After`, a `rate_limit` read that fails, and a limit that has already reset when it is
-  read, rest `RATE_LIMIT_REST_MINUTES` (60 minutes).
+  read, rest `RATE_LIMIT_REST_MINUTES` (60 minutes). `rate_limit` can show another count than
+  the one GitHub enforces (`script/gh_reads`), most of all for `graphql`, so such a refusal can
+  rest `RATE_LIMIT_REST_MINUTES` although its reset is nearer.
 - The launcher's check of who may start a reviewer, which `add` makes too, goes by the process
   that asks. An agent that runs inside a senior's own process, such as its subagent, counts as
   that senior, as `script/opencode_junior` says of a seat.
