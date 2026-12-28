@@ -3693,7 +3693,7 @@ class Round:
 
     def probe(self, scripts, names):
         ready = scripts.settings['labels']['ready']
-        held = (scripts.ruling.LABEL, scripts.ruling.HOLD)
+        held = (scripts.ruling.LABEL, scripts.ruling.OWNER_HOLD, scripts.ruling.HOLD)
         found = {}
         # as in `work`: no seat can start a lane for a security issue there
         left_out = ()
@@ -5171,6 +5171,7 @@ def selftest(junior, module):
                     ReadBudget=shipped.trust.ReadBudget, TRUSTED=shipped.trust.TRUSTED,
                     ACCEPTED=shipped.trust.ACCEPTED),
                 ruling=types.SimpleNamespace(asks=self.asks, LABEL=shipped.ruling.LABEL,
+                                             OWNER_HOLD=shipped.ruling.OWNER_HOLD,
                                              HOLD=shipped.ruling.HOLD))
 
     class Result:
@@ -6168,6 +6169,14 @@ def selftest(junior, module):
                        ([call[-1].count(':repository(') for call in gh.probes()],
                         f'no-work {PROBE_SIZE + 1}' in r.parts),
                        ([PROBE_SIZE, 1], True))
+
+            with scratch():
+                gh = Allowance(world=World('o/r'))
+                once(gh=gh)
+                expect('pass probe query counts needs-owner among the held labels',
+                       [('needs-owner' in json.loads(re.search(
+                           r'held:issues\(states:OPEN,labels:(\[[^\]]*\])\)', call[-1])[1]))
+                        for call in gh.probes()], [True])
 
             def failing_graph():
                 raise ValueError('graph broke\nand more')
@@ -8550,7 +8559,7 @@ def selftest(junior, module):
                                  'waiting_graph')),
                        ('trust', ('load_trust', 'item', 'acceptance', 'TRUSTED', 'ACCEPTED',
                                   'author_trusted', 'wait_trust')),
-                       ('ruling', ('asks', 'LABEL', 'HOLD')),
+                       ('ruling', ('asks', 'LABEL', 'OWNER_HOLD', 'HOLD')),
                        ('holds', ('held_issues', 'Graph', 'look')))
                     for function in functions
                     if not hasattr(getattr(loaded, name), function)]
@@ -12027,10 +12036,10 @@ def selftest(junior, module):
                                 self.threads.setdefault(number, []).append(
                                     {'body': text, 'author': self.poster})
                                 return '{}'
-                            if what == 'labels' and args[5] == 'labels[]=blocked':
-                                self.posts.append(('label', name, 'blocked'))
+                            if what == 'labels' and args[5] == 'labels[]=needs-owner':
+                                self.posts.append(('label', name, 'needs-owner'))
                                 fields = self.world.repos['nifeos/s']['fields'][number]
-                                fields['labels'] = (*fields['labels'], 'blocked')
+                                fields['labels'] = (*fields['labels'], 'needs-owner')
                                 return '[]'
                         if what == 'comments' and args[5].startswith('body='):
                             if self.interrupt:
@@ -15008,8 +15017,12 @@ Recommendation: A, because the work so far stays and only this cause holds it.
                     'checkout of nifeos/agent_workflow. It is `Security: yes`, and the body of your '
                     'pull request says so on a line of its own with the reason.\n'
                     '- First read the state of each thing its Dependencies or Needs field names. '
-                    'When one is still open, run `agents/repo-owner/scripts/triage.py hold '
-                    'nifeos/s 1 --label blocked`, say why in a comment on the issue, and end.\n'
+                    'When one is still open, record it with `gh issue edit 1 -R nifeos/s '
+                    '--add-blocked-by <its URL>`, for a pull request with the URL of the issue '
+                    'that it closes, say so in a comment on the issue, and end. Where it closes '
+                    'none, run `agents/repo-owner/scripts/triage.py hold nifeos/s 1 --label '
+                    'needs-owner`, link the pull request in a comment on the issue, and end: the '
+                    "repository's owner files the issue that is missing.\n"
                     "- Claim as the repository's `AGENTS.md` says, on `lane/1-<slug>`, in a new "
                     'worktree of a clone of that repository on this host. The directory you start '
                     "in is the launcher's: write nothing there.\n"
@@ -15022,7 +15035,7 @@ Recommendation: A, because the work so far stays and only this cause holds it.
                     'that opens with the lane line.\n'
                     '- If something stops you before the draft exists, say why in a comment on the '
                     'issue, run `agents/repo-owner/scripts/triage.py hold nifeos/s 1 --label '
-                    'blocked`, and end.\n'
+                    'needs-owner`, and end.\n'
                     "- Mark the lane's pull request ready and arm it once its final review is clean "
                     'on the current head, or it needs none, as "Ready and arm" of '
                     'agents/senior-engineer.md says. Do neither while one of the reasons it lists '
@@ -15213,22 +15226,23 @@ Recommendation: A, because the work so far stays and only this cause holds it.
 
 Standing rulings: `skills/queue/SKILL.md` and any earlier ruling here; they do not say how this lane goes on after this event.
 
-Background: the issue carries the label `security`, so its lane takes a Claude Opus senior, and it has no pull request. The label `blocked` keeps it out of the ready list until this is ruled.
+Background: the issue carries the label `security`, so its lane takes a Claude Opus senior, and it has no pull request. The label `needs-owner` keeps it out of the ready list until this is ruled.
 
 Cause: two Opus seniors ended without moving the lane.
 
 Event: `label 2026-12-01T09:00:00Z`.
 
 Options:
-- A. Clear the cause. For two seniors that ended, read their last reports, and say on the issue what is left to do. For three refused starts, read the log of the pass on its host and remove the reason it gives. Then take the label `security` off and set it again, post the ruling, and remove `blocked`: a pass starts the Opus senior again. Cost to reverse: nothing outside this issue.
-- B. A person starts the lane with a Claude Opus senior, and leaves `blocked` on the issue until its draft is open. Cost to reverse: nothing outside this issue.
+- A. Clear the cause. For two seniors that ended, read their last reports, and say on the issue what is left to do. For three refused starts, read the log of the pass on its host and remove the reason it gives. Then take the label `security` off and set it again, post the ruling, and remove `needs-owner`: a pass starts the Opus senior again. Cost to reverse: nothing outside this issue.
+- B. A person starts the lane with a Claude Opus senior, and leaves `needs-owner` on the issue until its draft is open. Cost to reverse: nothing outside this issue.
 - C. Close the issue. Cost to reverse: reopening it.
 
 Recommendation: A, because the class of the issue stands and only this cause holds it.
 """
 
             def both_on_issue(text):
-                return [('comment', 'nifeos/s#1', text), ('label', 'nifeos/s#1', 'blocked')]
+                return [('comment', 'nifeos/s#1', text),
+                        ('label', 'nifeos/s#1', 'needs-owner')]
 
             def unblock(gh):
                 fields_of(gh)['labels'] = ('security',)

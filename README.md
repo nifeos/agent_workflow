@@ -2019,7 +2019,8 @@ Limits:
 `.github/workflows/needs-architect-gate.yml` runs `agents/repo-owner/scripts/ruling.py gate` on the
 item. It keeps the label when the newest `Ask:` by someone who can write to the repository carries a
 valid `Fails the two-way test:` line and a valid `Standing rulings:` line, and otherwise replaces it
-with `blocked` and says so in a comment. It also replaces the label while an account that is neither
+with `needs-owner` on an issue and `blocked` on a pull request, and says so in a comment. It also
+replaces the label while an account that is neither
 the author nor a person who can write to the repository was the last to edit a comment by someone
 who can write. In both cases it removes an `architect-ruled` left from an earlier ruling.
 `ruling.py asks <owner>/<repo>` lists the asks that wait on the repository's owner, and the labelled
@@ -2027,9 +2028,8 @@ items whose reason the owner audits.
 
 ## Landed holds
 
-`agents/repo-owner/scripts/holds.py hold <owner>/<repo> <N> --for <ref>` puts `blocked` on an issue
-and records in a comment what it waits for. On an issue that `blocked` holds already and whose
-blockers have all landed, `hold` records the new wait and leaves the label on.
+The label `blocked` is retired on issues (`agents/repo-owner.md`, "What holds an issue"). These
+commands read the issues that still carry it, until nifeos/agent_workflow#810.
 `holds.py release <owner>/<repo>` takes `blocked` off again when that record explains the whole hold
 and every blocker is a merged pull request. It takes off no other label, and it leaves a hold with
 any sign of a second reason alone.

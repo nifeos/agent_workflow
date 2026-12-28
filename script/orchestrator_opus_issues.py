@@ -20,7 +20,7 @@ claude-code/claude-opus-5.6 --detach --issue <issue>`, with the launcher of the 
 `run_root` gives, in it. The brief is `pass-briefs/opus-issue--<owner>--<repo>--<N>.md` and holds no
 text of GitHub. An issue with `ISSUE_RUNS` runs since its label was set, none of them `launcher
 error`, or with `START_TRIES` refused starts, is held, and the pass asks on the issue and adds
-`blocked` (`script/orchestrator_asks.py`). Setting the label anew frees it.
+`needs-owner` (`script/orchestrator_asks.py`). Setting the label anew frees it.
 
 THE MEMORY. `opus_issues` of `pass.json` holds per issue, in lower case, `at`, the time of the last
 try or refused proof, and once a proof gave no reason `since`, the time the label was set, with
@@ -80,8 +80,12 @@ def brief_text(issue, may_arm):
         'nifeos/agent_workflow. It is `Security: yes`, and the body of your pull request says so '
         'on a line of its own with the reason.',
         '- First read the state of each thing its Dependencies or Needs field names. When one is '
-        f'still open, run `agents/repo-owner/scripts/triage.py hold {reference} --label blocked`, '
-        'say why in a comment on the issue, and end.',
+        f'still open, record it with `gh issue edit {number} -R {repository} --add-blocked-by '
+        '<its URL>`, for a pull request with the URL of the issue that it closes, say so in a '
+        f'comment on the issue, and end. Where it closes none, run '
+        f'`agents/repo-owner/scripts/triage.py hold {reference} --label needs-owner`, link the '
+        'pull request in a comment on the issue, and end: the repository\'s owner files the issue '
+        'that is missing.',
         f"- Claim as the repository's `AGENTS.md` says, on `lane/{number}-<slug>`, in a new "
         'worktree of a clone of that repository on this host. The directory you start in is the '
         "launcher's: write nothing there.",
@@ -92,7 +96,7 @@ def brief_text(issue, may_arm):
         'every checkout. Where the repository has no `AGENTS.md`, claim with an empty `claim:` '
         'commit on the branch and a draft pull request that opens with the lane line.',
         '- If something stops you before the draft exists, say why in a comment on the issue, run '
-        f'`agents/repo-owner/scripts/triage.py hold {reference} --label blocked`, and end.',
+        f'`agents/repo-owner/scripts/triage.py hold {reference} --label needs-owner`, and end.',
         '- ' + may_arm.replace('this pull request', "the lane's pull request"),
         '- Take this lane until its pull request is armed. If something stops you after the draft '
         'exists, end as your definition says for it, with a WAITING or STOP line or an Ask: '
@@ -226,7 +230,7 @@ def opus_issues(round_, passing, sonnets_step, asks, scripts_of, free, limit, al
             round_.count('ask-failed', f'{issue} {err}')
             return
         round_.asks_posted += 1
-        if asks.post(round_, passing, issue, asks.text_of('issue', cause, event, True)):
+        if asks.post(round_, passing, issue, asks.text_of('issue', cause, event, True), 'issue'):
             entry['asked'] = cause
             round_.save()
             print(f'asked {issue} {cause}')
