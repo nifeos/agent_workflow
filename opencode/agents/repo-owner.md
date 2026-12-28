@@ -1195,11 +1195,12 @@ then either; the sweep serves that line.
 
 The command starts nothing and returns at once. It prints `orchestrator: queued <position>
 (<reason>)` and `requested <session>`. A later pass starts the senior when a slot is free, and it
-outlives your run, so do not wait for it. The launcher drops the start when its turn comes and
-another senior works on the issue that `--issue` names or on the pull request, or when that issue is
-closed, held, claimed or has a pull request. It does not read the other issues of a bundle again.
-It does not read the pull request again either, so the brief of such a start says to end at once
-when the pull request is merged or closed.
+outlives your run, so do not wait for it. It counts as waiting work, for a new issue too: a pass
+starts it after the reviews and hand-offs that wait, and before the seniors for ended juniors. The
+launcher drops the start when its turn comes and another senior works on the issue that `--issue`
+names or on the pull request, or when that issue is closed, held, claimed or has a pull request. It
+does not read the other issues of a bundle again. It does not read the pull request again either, so
+the brief of such a start says to end at once when the pull request is merged or closed.
 
 Put the line `requested <session> on <host> at <UTC time>:` and every issue of the lane, or its pull
 request, in the ledger's Not doing and in the report, each as `<owner>/<repo>#<N>`. `<host>` is the

@@ -222,35 +222,33 @@ starts. `continue` mints nothing; the junior keeps its ID.
 and returns once it is running; it prints `session <id>` and `state <path>`. The state file,
 `<cache>/agent_workflow/opencode/sessions/<session>.json`, holds the session, the owner string (by
 the junior's UUID), the worktree, its branch, the pull request, the model, the base commit (`HEAD`
-at the detached `start`), the run count, the status, the launcher's pid, the times, the exit and
-the summary text. Beside it, the launcher holds an exclusive `flock` on `<session>.lock` for its
-whole life, as FreeBSD's `pidfile(3)` does, and writes its own output to `<session>.launcher`. A
-lock that can be taken means the launcher is gone, whatever became of its pid. `start --detach`
-needs `--pull-request <owner>/<repo>#<N>`, `--repository <owner>/<repo>` or
-`--issue <owner>/<repo>#<N>`, except with `--agent shepherd`: a detached sweep names none of the
-three, and its state holds null for each. `continue --detach`
-needs a session that a detached `start` made and whose launcher is gone; the model it runs, by the
-rule above, is recorded. A session the launcher
-started cannot start another, nor run or detach one: `start`, `continue`, `drain`, `junior-start`
-and `--detach` are refused in any process that belongs to it, because the child would die with the
-tool call that ran it, and a detached launcher with that call's process namespace; launch the child
-from the session that started this one. The exceptions are a seat lane, a lane's reviewer, a
-shepherd's senior and a start that a seat requests (below). Any one of three signals refuses. `OPENCODE_JUNIOR_LAUNCHED=1`,
+at the detached `start`), the run count, the status, the launcher's pid, the times, the exit and the
+summary text. Beside it, the launcher holds an exclusive `flock` on `<session>.lock` for its whole
+life, as FreeBSD's `pidfile(3)` does, and writes its own output to `<session>.launcher`. A lock that
+can be taken means the launcher is gone, whatever became of its pid. `start --detach` needs
+`--pull-request <owner>/<repo>#<N>`, `--repository <owner>/<repo>` or `--issue <owner>/<repo>#<N>`,
+except with `--agent shepherd`: a detached sweep names none of the three, and its state holds null
+for each. `continue --detach` needs a session that a detached `start` made and whose launcher is
+gone; the model it runs, by the rule above, is recorded. A session the launcher started cannot start
+another, nor run or detach one: `start`, `continue`, `drain`, `junior-start` and `--detach` are
+refused in any process that belongs to it, because the child would die with the tool call that ran
+it, and a detached launcher with that call's process namespace; launch the child from the session
+that started this one. The exceptions are a seat lane, a lane's reviewer, a shepherd's senior and a
+start that a seat requests (below). Any one of three signals refuses. `OPENCODE_JUNIOR_LAUNCHED=1`,
 which the launcher writes into opencode's environment and its shells inherit, is the fast path.
 `OPENCODE_SESSION_ID` naming a handle with a launch row in the agent ledger is the second; a
 top-level session the harness started has no row. Both are the caller's environment, which the
-caller can edit, so the rule is the third, process ancestry: the launcher reads the process
-table (`ps -A -ww -o pid= -o ppid= -o args=`) and walks the parent chain from its own process,
-and an ancestor whose arguments are `opencode_junior` (as the first word, or after a `python`
-interpreter and its options) then `start`, `continue`, `drain`, `junior-start` or `probe` is a
-launcher. The
+caller can edit, so the rule is the third, process ancestry: the launcher reads the process table
+(`ps -A -ww -o pid= -o ppid= -o args=`) and walks the parent chain from its own process, and an
+ancestor whose arguments are `opencode_junior` (as the first word, or after a `python` interpreter
+and its options) then `start`, `continue`, `drain`, `junior-start` or `probe` is a launcher. The
 launcher reads the table with `/bin/ps` (else `/usr/bin/ps`), never through `PATH`, and before it
 reads its arguments it re-runs itself under `python3 -I`, which ignores `PYTHONPATH`, the other
-`PYTHON` variables, a `sitecustomize` module and the user's site directory. A caller that unsets both
-variables (`env -u OPENCODE_JUNIOR_LAUNCHED -u OPENCODE_SESSION_ID`) is still refused. A table
-that cannot be read, that does not list the calling process, that lists a pid twice, or whose
-parent for the calling process is not the one the system gives, refuses too. Ancestry is not
-consulted when `OPENCODE_BIN` is exactly the real path (symbolic links resolved) of this checkout's
+`PYTHON` variables, a `sitecustomize` module and the user's site directory. A caller that unsets
+both variables (`env -u OPENCODE_JUNIOR_LAUNCHED -u OPENCODE_SESSION_ID`) is still refused. A table
+that cannot be read, that does not list the calling process, that lists a pid twice, or whose parent
+for the calling process is not the one the system gives, refuses too. Ancestry is not consulted when
+`OPENCODE_BIN` is exactly the real path (symbolic links resolved) of this checkout's
 `script/fixtures/opencode_junior/fake_opencode`, the self-test's stand-in, which runs no model, so
 the self-test passes inside a junior's own session.
 
@@ -305,8 +303,8 @@ shepherd's owner string for `per_owner`. Names `swept_by`, `sweep_of_caller`,
 `refuse_second_senior`, `QUEUED_BRIEF` and `SWEPT_REASON` are provisional, minted 2026-12-26 (UTC)
 in nifeos/agent_workflow#727.
 
-`start --request`, run inside a repo-owner seat with `--agent senior-engineer|lane --parent <the seat's own agent> --detach`
-and `--issue` or `--pull-request`, queues that start and never runs it
+`start --request`, run inside a repo-owner seat with `--agent senior-engineer|lane --parent <the
+seat's own agent> --detach` and `--issue` or `--pull-request`, queues that start and never runs it
 inside the seat, so the senior outlives the seat (#166). The caller is held to the tests of a seat
 lane (`seat_of_caller`); every other caller is refused, and so are `--model` and `--session`. The
 brief is copied as for a shepherd's senior. It prints `orchestrator: queued <position> (<reason>)`
@@ -1140,22 +1138,24 @@ it, as `script/orchestrator_pass.py` says of a queued seat, and the request is t
 error in that `drain`; one GitHub outage drops each request on an issue that `drain` reaches; no
 command takes a request back, and a person removes it from the queue; a pull request is not read
 again when `drain` starts a request on it, so a senior can start on one that has merged or closed,
-as a shepherd's can; an opencode subagent inside a shepherd's own process counts as the
-shepherd, as it does for a seat; and a shepherd resumed with `continue` holds no row, so its start
-of a senior is refused. For a Claude Opus senior: a Sonnet start takes no slot, so one
-at the same moment can pass the bound by one; two Opus starts at one moment can both be refused; a
-queued Opus start waits behind the OpenRouter credit reserve in `drain`, though it spends none; and
-the bound is per host. `routes` cannot tell whether the gateway answers, nor whether it serves the
+as a shepherd's can; a requested start on a new issue counts as waiting work, as every queued start
+does, so it may take a kept slot, it goes before the seniors that a pass returns for ended juniors,
+and `new_work_status` does not hold it; an opencode subagent inside a shepherd's own process counts
+as the shepherd, as it does for a seat; and a shepherd resumed with `continue` holds no row, so its
+start of a senior is refused. For a Claude Opus senior: a Sonnet start takes no slot, so one at the
+same moment can pass the bound by one; two Opus starts at one moment can both be refused; a queued
+Opus start waits behind the OpenRouter credit reserve in `drain`, though it spends none; and the
+bound is per host. `routes` cannot tell whether the gateway answers, nor whether it serves the
 snapshot that the trailer names. It does not notice a changed trailer of a shipped model except by
-printing it, or a key file that holds only white space.
-The harness does not offer the folder's skills. When an opencode run reads a file or lists a
-folder, opencode adds each `AGENTS.md` between that place and the run's folder; Claude Code adds
-none, so there the agent opens such a file itself. The check for links is made once, at the start:
-it does not see a link that the run itself makes or checks out, nor an `AGENTS.md` that opencode
-finds behind a link to a folder. A run in a folder that is in no git worktree is not checked, so it
-can also meet such a link in a checkout below that folder. A Claude senior that is refused for a
-link counts as a launcher error, so it holds back the next Claude senior as any launcher error does,
-and it is refused again at each try until the link is gone.
+printing it, or a key file that holds only white space. The harness does not offer the folder's
+skills. When an opencode run reads a file or lists a folder, opencode adds each `AGENTS.md` between
+that place and the run's folder; Claude Code adds none, so there the agent opens such a file itself.
+The check for links is made once, at the start: it does not see a link that the run itself makes or
+checks out, nor an `AGENTS.md` that opencode finds behind a link to a folder. A run in a folder that
+is in no git worktree is not checked, so it can also meet such a link in a checkout below that
+folder. A Claude senior that is refused for a link counts as a launcher error, so it holds back the
+next Claude senior as any launcher error does, and it is refused again at each try until the link is
+gone.
 """
 
 import concurrent.futures
