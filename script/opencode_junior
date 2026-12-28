@@ -257,7 +257,10 @@ It refuses a worktree that is not on a branch, a brief that begins with an Agent
 that is not a `junior-engineer` minted under the caller, a junior that still runs or that worked on
 another worktree or pull request, and a pull request that is not the caller's. The caller's pull
 request is the one its state names, or, for a seat lane on an issue, whose state names no pull
-request, one in that issue's repository. A session may also hand off on another pull request that
+request, one in that issue's repository. It refuses too, before it writes anything, a number that
+GitHub says is no pull request, such as an issue's; when GitHub gives no answer it records the
+hand-off and says so on stderr, since `junior-start` asks again.
+A session may also hand off on another pull request that
 it opened: the pull request was created at or after the `start` of the caller's agent in the
 ledger, it is open with its
 head branch in the same repository and that branch is the worktree's current branch, and the first
@@ -276,8 +279,12 @@ admission, credit and disk limits of `start`, except that it is never queued; a 
 still runs, when no slot is free, when another writing run works in the worktree (exit 2, under "A
 start refuses a worktree" below), when the pull request cannot be read, is not open or no longer
 names the junior as its owner, and when the record is not one `hand-off` would have written for that
-session. A detached start that fails once its state file is written leaves its report to `wait`.
-`withdraw <session>` removes a record nobody wants started, a cut-short one included, and prints
+session. A record whose pull request GitHub says does not exist is set aside instead: it moves to
+`<session>.hand-off.aside` with the `reason`, nothing starts it again, `junior-start` of it says
+why, and the next `hand-off` of its session or worktree removes it.
+A detached start that fails once its state file is written leaves its report to `wait`.
+`withdraw <session>` removes a record nobody wants started, a cut-short or set-aside one included,
+and prints
 `withdrawn <session>`; a launched session withdraws only its own. It does not stop a `junior-start`
 that already runs, so withdraw a `hand-off-starting` record only when none runs for that session.
 Every refusal is exit 1, or 2 when `continue` does not find the session, the worktree is busy or the
@@ -286,8 +293,9 @@ the first line on stderr says why. The names `hand-off`, `junior-start`
 and `withdraw` are provisional, minted 2026-12-22 (UTC) by lane/178-junior-start. `status` prints
 `hand-offs waiting <n>`, the count of the waiting records (always, 0 included), and lists each
 one after the reviews, as `hand-off <session> owner=<owner> pull_request=<pr> kind=<start|continue>
-requested=<time> worktree=<path>`, and each taken one that has not finished as `hand-off-starting
-...`.
+requested=<time> worktree=<path>`, each taken one that has not finished as `hand-off-starting
+...`, and each one set aside as `hand-off-aside ... reason=<JSON string>`: its lane needs a new
+hand-off.
 
 A shepherd that this launcher started may start a standard lane's senior with
 `start --agent senior-engineer --parent <the shepherd's own agent> --detach --pull-request
@@ -1377,6 +1385,15 @@ RESULT_LIMIT = 200
 HAND_OFF = '.hand-off'
 HAND_OFF_TEXT = '.hand-off.md'
 HAND_OFF_STARTING = '.hand-off.starting'
+# A hand-off whose pull request does not exist: nothing starts it, and `status` names it until its
+# lane is handed off again. Names: provisional, minted 2026-12-28 (UTC) by
+# lane/554-hand-off-pull-request, with `UNRESOLVED`, `NoPullRequest`, `view_pull_request`,
+# `aside_story` and `clear_asides`.
+HAND_OFF_ASIDE = '.hand-off.aside'
+# What `gh pr view` says of a number that is an issue's or nobody's. What it says of a repository it
+# cannot find is left out, since a private one that the token cannot read may get the same answer.
+UNRESOLVED = ('GraphQL: Could not resolve to a PullRequest with the number of {number}. '
+              '(repository.pullRequest)')
 # The copied brief of a senior that a launched shepherd queues, beside the session's state.
 QUEUED_BRIEF = '.queued.md'
 SWEPT_REASON = "a shepherd's senior starts from the queue"
@@ -1499,6 +1516,10 @@ class SeniorRefused(Refusal):
 class ProviderHeld(Refusal):
     """A start or a continue on a host that a hold stands for. Name: provisional, minted 2026-12-24
     (UTC) in nifeos/agent_workflow#579."""
+
+
+class NoPullRequest(Failure):
+    """GitHub answered that the pull request of a hand-off does not exist."""
 
 
 class Busy(Refusal):
@@ -4054,11 +4075,13 @@ def senior_starts(lane, hours, model):
 
 
 def junior_state(session):
-    """`running`, `ended` or `unknown` (no state file) for the junior session `session`. Name:
+    """`running`, `ended` or `unknown` for the junior session `session`. One with no state file is
+    `ended` when its hand-off was set aside, since nothing will start it, and else `unknown`. Name:
     provisional, minted 2026-12-22 (UTC)."""
     state = read_state(session_path(session, '.json'))
     if state is None:
-        return 'unknown'
+        aside = os.path.exists(session_path(session, HAND_OFF_ASIDE))
+        return 'ended' if aside else 'unknown'
     if state.get('status') == 'ended' or not launcher_running(session):
         return 'ended'
     return 'running'
@@ -4969,12 +4992,15 @@ def run_status(args, count=None, now=None):
         print(f"review {entry.get('pull_request')} state={word} owner={entry.get('owner')} "
               f"requested={entry.get('requested')} failures={entry.get('failures')}")
     print(f'hand-offs waiting {len(hand_offs(HAND_OFF))}')
-    for word, ending in (('hand-off', HAND_OFF), ('hand-off-starting', HAND_OFF_STARTING)):
+    for word, ending in (('hand-off', HAND_OFF), ('hand-off-starting', HAND_OFF_STARTING),
+                         ('hand-off-aside', HAND_OFF_ASIDE)):
         for record in hand_offs(ending):
+            reason = (f" reason={json.dumps(record.get('reason'))}"
+                      if ending == HAND_OFF_ASIDE else '')
             print(f"{word} {record.get('session')} owner={record.get('owner')} "
                   f"pull_request={record.get('pull_request')} kind={record.get('kind')} "
                   f"requested={record.get('requested')} "
-                  f"worktree={record.get('worktree')}")
+                  f"worktree={record.get('worktree')}{reason}")
     print(f"policy {policy['source']} slots={policy['slots']} per_owner={policy['per_owner']} "
           f"disk_floor_gb={policy['disk_floor_gb']} reserve_usd={policy['reserve_usd']} "
           f"prune_command={json.dumps(policy['prune_command'])} order={policy['order']} "
@@ -5211,6 +5237,35 @@ def run_continue(args):
                                      override=override, host=host, ceiling=ceiling))
 
 
+def view_pull_request(pull_request, fields):
+    """What `gh pr view` prints of the JSON `fields` of `pull_request`. NoPullRequest when a whole
+    line of its error is `UNRESOLVED`; any other failure, such as the hourly limit, is
+    `gh_read`'s own Failure and says nothing about the pull request."""
+    repository, number = pull_request.split('#')
+    try:
+        return gh_read('pr', 'view', number, '--repo', repository, '--json', fields)
+    except Failure as err:
+        if UNRESOLVED.format(number=number) in str(err).split('\n'):
+            raise NoPullRequest(f'{pull_request} is not a pull request: the number is an issue, or '
+                                f'nothing')
+        raise
+
+
+def aside_story(session, reason):
+    """What `junior-start` says of a hand-off that is set aside for `reason`."""
+    return (f'{reason}; the hand-off of {session} is set aside: hand the lane off again with the '
+            f'number of its pull request')
+
+
+def clear_asides(session, worktree):
+    """Remove each hand-off that was set aside for `session` or in `worktree`: a new one takes its
+    place."""
+    for record in hand_offs(HAND_OFF_ASIDE):
+        if record.get('session') == session or record.get('worktree') == worktree:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(session_path(str(record.get('session')), HAND_OFF_ASIDE))
+
+
 def write_hand_off(session, record, text):
     """Write the hand-off record of `session`, with its text beside it. Raises Failure when one is
     already waiting: the link below fails on a name that exists, so two writers cannot both win."""
@@ -5232,7 +5287,8 @@ def write_hand_off(session, record, text):
 
 def hand_offs(ending=HAND_OFF):
     """Every hand-off record on this host that waits to be started, the oldest first; with
-    `HAND_OFF_STARTING`, those a `junior-start` has taken and not finished."""
+    `HAND_OFF_STARTING`, those a `junior-start` has taken and not finished, and with
+    `HAND_OFF_ASIDE`, those set aside."""
     directory = os.path.dirname(session_path('x', HAND_OFF))
     try:
         names = os.listdir(directory)
@@ -5390,6 +5446,13 @@ def run_hand_off(args, table=None, pid=None, state_path=None):
     junior = ids.by_handle(records, args.session)
     if junior is None or junior['agent_type'] != AGENT:
         raise Failure(f'session {args.session} is not a {AGENT} that mint wrote')
+    unread = None
+    try:
+        view_pull_request(args.pull_request, 'state')
+    except NoPullRequest as err:
+        raise Failure(f'{err}; nothing is handed off: name the pull request of the lane')
+    except Failure as err:
+        unread = collapse(str(err))
     own = read_state(session_path(caller[2], '.json')) or {}
     if own.get('pull_request') not in (None, args.pull_request):
         if not is_opened_by(ids, records, caller[2], args.pull_request, branch):
@@ -5418,13 +5481,18 @@ def run_hand_off(args, table=None, pid=None, state_path=None):
         'worktree': worktree, 'pull_request': args.pull_request, 'timeout': args.timeout,
         'text': session_path(args.session, HAND_OFF_TEXT), 'requested': utc_now(),
         'by': caller[2], 'role': caller[1]}, text)
+    clear_asides(args.session, worktree)
+    if unread is not None:
+        print(f'opencode_junior: {args.pull_request} was not read ({unread}); junior-start reads '
+              f'it again', file=sys.stderr)
     print(f'WAITING junior-start {args.session} on {args.pull_request}')
     return 0
 
 
 def check_hand_off(record, session):
     """Raise Failure unless `record` is one `hand-off` would have written for `session`, the session
-    that wrote it has ended, and its pull request is open and still names the junior as its owner."""
+    that wrote it has ended, and its pull request is open and still names the junior as its owner.
+    The Failure is NoPullRequest when that pull request does not exist."""
     ids = load_agent_id()
     records = ids.agents(ids.read_rows(ids.default_ledger()))
     junior = ids.by_handle(records, session)
@@ -5444,10 +5512,8 @@ def check_hand_off(record, session):
         raise Failure(f"the {record['role']} {record['by']} still runs; start its junior once it "
                       f"ends")
     pull_request = record['pull_request']
-    repository, number = pull_request.split('#')
     try:
-        found = json.loads(gh_read('pr', 'view', number, '--repo', repository, '--json',
-                                   'state,body'))
+        found = json.loads(view_pull_request(pull_request, 'state,body'))
         state, body = found['state'], found['body']
     except (KeyError, TypeError, ValueError):
         raise Failure(f'{pull_request}: gh gave no state and body')
@@ -5461,9 +5527,11 @@ def check_hand_off(record, session):
 
 def run_junior_start(args):
     """Start the junior a hand-off record names. The record is renamed first, so one of two
-    starters wins, and renamed back when nothing started. A start that finds no free slot is refused,
-    not queued, so nothing starts later without these checks."""
+    starters wins, and renamed back when nothing started. One whose pull request does not exist is
+    set aside instead, with the reason, since no later start could find it. A start that finds no
+    free slot is refused, not queued, so nothing starts later without these checks."""
     refuse_gate()
+    aside = session_path(args.session, HAND_OFF_ASIDE)
     path = session_path(args.session, HAND_OFF)
     claimed = session_path(args.session, HAND_OFF_STARTING)
     try:
@@ -5472,13 +5540,22 @@ def run_junior_start(args):
         if os.path.exists(claimed):
             raise Failure(f'another junior-start has taken the hand-off of {args.session}; when '
                           f'none runs, it was cut short: report it to the architect')
+        kept = read_state(aside)
+        if kept is not None:
+            raise Failure(aside_story(args.session, kept.get('reason')))
         raise Failure(f'no hand-off waits for session {args.session}')
     done = False
     try:
         record = read_state(claimed)
         if record is None:
             raise Failure(f'the hand-off of {args.session} cannot be read')
-        check_hand_off(record, args.session)
+        try:
+            check_hand_off(record, args.session)
+        except NoPullRequest as err:
+            write_state(claimed, dict(record, reason=str(err)))
+            os.rename(claimed, aside)
+            done = True
+            raise Failure(aside_story(args.session, err))
         values = {'worktree': record['worktree'], 'brief': record['text'],
                   'session': args.session, 'detach': True, 'timeout': record['timeout'],
                   'pull_request': record['pull_request']}
@@ -5507,14 +5584,14 @@ def run_junior_start(args):
 
 
 def run_withdraw(args, table=None, pid=None):
-    """Remove the hand-off of a session, waiting or cut short."""
+    """Remove the hand-off of a session, waiting, cut short or set aside."""
     inside = inside_lane_session(table=table, pid=pid)
     caller = None
     if inside:
         table = process_arguments() if table is None else table
         caller = launched_session(table, pid) or launched_claude(table, pid)
     found = False
-    for ending in (HAND_OFF, HAND_OFF_STARTING):
+    for ending in (HAND_OFF, HAND_OFF_STARTING, HAND_OFF_ASIDE):
         path = session_path(args.session, ending)
         record = read_state(path)
         if record is None:

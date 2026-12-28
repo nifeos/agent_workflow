@@ -876,6 +876,16 @@ def pr(state, words):
         save_state(state)
         print(f'https://github.com/{name}/pull/{number}')
         return 0
+    if words[:1] == ['view'] and words[2:3] == ['--repo']:
+        # `view_pull_request` of `script/opencode_junior`
+        if len(words) != 6 or words[4] != '--json' or words[5] not in ('state', 'state,body'):
+            raise Unmatched('pr view call')
+        found = [one for one in repository(state, words[3])['items']
+                 if one['number'] == int(words[1]) and one['kind'] == 'pull_request']
+        if not found:
+            raise GitHubError(f'GraphQL: Could not resolve to a PullRequest with the number of '
+                              f'{words[1]}. (repository.pullRequest)')
+        return emit({key: found[0][key] for key in words[5].split(',')})
     if words[:1] == ['view']:
         if (len(words) < 6 or words[2] != '-R'
                 or words[4:] not in (['--json', 'state'], ['--json', 'body', '--jq', '.body'])):

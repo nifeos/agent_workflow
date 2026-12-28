@@ -1724,6 +1724,7 @@ def selftest_hand_off(expect):
             env['FAKE_OPENCODE_PID_FILE'] = os.path.join(tmp, 'pid')
             answer = os.path.join(tmp, 'answer.json')
             opened = os.path.join(tmp, 'opened.json')
+            broken = os.path.join(tmp, 'broken')
             bindir = os.path.join(tmp, 'bin')
             os.mkdir(bindir)
             with open(os.path.join(bindir, 'gh'), 'w') as f:
@@ -1731,9 +1732,18 @@ def selftest_hand_off(expect):
                         f'if [ "$1 $2" = "api graphql" ]; then\n'
                         f'  if [ -f {q(opened)} ]; then exec cat {q(opened)}; else exit 1; fi\n'
                         f'fi\n'
+                        f'if [ -f {q(broken)} ]; then cat {q(broken)} >&2; exit 1; fi\n'
                         f'exec cat {q(answer)}\n')
             os.chmod(os.path.join(bindir, 'gh'), 0o755)
             env['PATH'] = bindir + os.pathsep + env['PATH']
+
+            def breaks(text):
+                """`gh pr view` fails with `text` until `breaks(None)`."""
+                if text is None:
+                    os.unlink(broken)
+                    return
+                with open(broken, 'w', encoding='utf-8') as f:
+                    f.write(text + '\n')
 
             def answers(owner, state='OPEN'):
                 with open(answer, 'w') as f:
@@ -1856,6 +1866,7 @@ def selftest_hand_off(expect):
             said = {'FAKE_OPENCODE_SAY': 'done'}
             mint = (f'J=$({q(script)} mint --parent $ME | awk \'$1=="session"{{print $2}}\'); '
                     f'echo $J > {q(tmp)}/junior')
+            answers('none')
             inside('senior-engineer', 'senior', [
                 mint, call('first', *offer('$J')), call('second', *offer('$J')),
                 call('status', 'status'), call('nested', 'junior-start', '$J'),
@@ -2083,6 +2094,80 @@ def selftest_hand_off(expect):
             run('wait', mine, '--timeout', '60')
             expect('hand-off 21 the same record, whole and in its own file, starts',
                    (r.returncode, session_of_text(r.stdout)), (0, mine))
+
+            # The number of a hand-off can be an issue's (#554).
+            limited = 'GraphQL: API rate limit already exceeded for user ID 1.'
+            absent = UNRESOLVED.format(number=3)
+            others = (limited, 'gh: Bad Gateway (HTTP 502)', absent.replace('of 3.', 'of 4.'),
+                      'x ' + absent,
+                      "GraphQL: Could not resolve to a Repository with the name 'o/r'. (repository)")
+            text = 'o/r#3 is not a pull request: the number is an issue, or nothing'
+
+            def asides():
+                return [record['session'] for record in hand_offs(HAND_OFF_ASIDE)]
+
+            breaks(absent)
+            inside('senior-engineer', 'absent', [
+                mint.replace('/junior', '/absent-j'), call('absent', *offer('$J'))])
+            expect('hand-off 29 a request for a number that is no pull request is refused',
+                   (result('absent'), hand_offs(),
+                    os.path.exists(session_path(read('absent-j'), HAND_OFF_TEXT))),
+                   (('1', f'opencode_junior: {text}; nothing is handed off: name the pull request '
+                          'of the lane'), [], False))
+            breaks(limited)
+            inside('senior-engineer', 'limited', [
+                mint.replace('/junior', '/limited-j'), call('limited', *offer('$J'))])
+            limited_junior = read('limited-j')
+            expect('hand-off 30 a request that GitHub does not answer is recorded, and says so',
+                   (read('limited.code'), read('limited.out'), read('limited.err'),
+                    [record['session'] for record in hand_offs()]),
+                   ('0', f'WAITING junior-start {limited_junior} on o/r#3',
+                    f'opencode_junior: o/r#3 was not read ({limited}); junior-start reads it again',
+                    [limited_junior]))
+            refused = []
+            for message in others:
+                breaks(message)
+                r = run('junior-start', limited_junior, **said)
+                refused.append((r.returncode, r.stderr.split('\n')[0],
+                                [record['session'] for record in hand_offs()], asides()))
+            expect('hand-off 31 a read that fails for another reason sets nothing aside', refused,
+                   [(1, f'opencode_junior: {message}', [limited_junior], [])
+                    for message in others])
+            waited_as = junior_state(limited_junior)
+            breaks(absent)
+            story = 'opencode_junior: ' + aside_story(limited_junior, text)
+            r = run('junior-start', limited_junior, **said)
+            again = run('junior-start', limited_junior, **said)
+            waiting = {'pull_request': 'o/r#3', 'session': limited_junior}
+            expect('hand-off 32 a hand-off whose pull request does not exist is set aside',
+                   (r.returncode, r.stderr.split('\n')[0], again.returncode,
+                    again.stderr.split('\n')[0], hand_offs(), hand_offs(HAND_OFF_STARTING),
+                    asides(), orchestrator_pass.classify(
+                        story.removeprefix('opencode_junior: '), waiting)),
+                   (1, story, 1, story, [], [], [limited_junior], 'set-aside'))
+            expect('hand-off 35 a junior reads as ended only once its hand-off is set aside',
+                   (waited_as, junior_state(limited_junior)), ('unknown', 'ended'))
+            shown = run('status').stdout.split('\n')
+            limited_owner = f"opencode@{local_host()}/{agent_of_session(limited_junior)}"
+            expect('hand-off 33 status names it with the reason, and counts it as not waiting',
+                   ('hand-offs waiting 0' in shown,
+                    [(line.startswith(f'hand-off-aside {limited_junior} owner={limited_owner} '
+                                      'pull_request=o/r#3 kind=start '),
+                      line.endswith(f' worktree={os.path.realpath(tree)} reason="{text}"'))
+                     for line in shown if line.startswith('hand-off-aside ')]),
+                   (True, [(True, True)]))
+            breaks(None)
+            far_aside = dict(hand_offs(HAND_OFF_ASIDE)[0], session=forged, worktree='/elsewhere')
+            write_state(session_path(forged, HAND_OFF_ASIDE), far_aside)
+            inside('senior-engineer', 'renewed', [
+                mint.replace('/junior', '/renewed-j'), call('renewed', *offer('$J'))])
+            renewed = read('renewed-j')
+            kept = asides()
+            left = [run('withdraw', session) for session in (forged, renewed)]
+            expect('hand-off 34 a new hand-off of the worktree replaces the one set aside, and '
+                   'withdraw removes one',
+                   (result('renewed'), kept, [r.returncode for r in left], asides(), hand_offs()),
+                   (('0', f'WAITING junior-start {renewed} on o/r#3'), [forged], [0, 0], [], []))
 
             # A seat starts a senior on an open pull request as a seat lane (#497): its hand-off
             # is accepted, junior-start starts its junior outside the seat, the seat's wait brief
@@ -9099,6 +9184,10 @@ if os.path.exists(os.path.join(ROOT, 'gh-fails')):
 if issue:
     with open(os.path.join(ROOT, args[1].replace('/', '-') + '.json')) as f:
         print(f.read())
+    sys.exit(0)
+if sys.argv[1:3] == ['pr', 'view']:
+    with open(os.path.join(ROOT, 'pr-%s.json' % sys.argv[3])) as f:
+        print(json.dumps({'state': json.load(f)['state']}))
     sys.exit(0)
 words = dict(word.split('=', 1) for word in args if '=' in word)
 tokens = re.findall(r'\w+|[{}()]|[^\s\w{}()]+', words['query'])
