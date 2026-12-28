@@ -137,9 +137,7 @@ def opus_issues(round_, passing, sonnets_step, asks, scripts_of, free, limit, al
     security = junior.load_beside('security_senior', junior.SECURITY_SENIOR_PATH)
     fallback = junior.load_sonnet_fallback()
     stale = junior.load_beside('stale_lanes', junior.STALE_LANES_PATH)
-    triage = junior.load_repo_script('triage')
-    stale.load_review_trust = lambda: (triage, triage.trust.load_review_trust(
-        triage.config.load(), run=round_.gh_read))
+    stale.load_review_trust = round_.review_trust
     step = sonnets_step.Step(round_, passing, None, None, None, None, asks)
     try:
         step.states = passing.session_states(junior)

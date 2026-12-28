@@ -531,9 +531,7 @@ def sonnets(round_, passing, free, limit, allowed):
     junior = round_.junior
     fallback = junior.load_sonnet_fallback()
     stale = junior.load_beside('stale_lanes', junior.STALE_LANES_PATH)
-    triage = junior.load_repo_script('triage')
-    stale.load_review_trust = lambda: (triage, triage.trust.load_review_trust(
-        triage.config.load(), run=round_.gh_read))
+    stale.load_review_trust = round_.review_trust
     seniors = round_.policy['claude_seniors']
     classes = security = None
     if seniors > 0:

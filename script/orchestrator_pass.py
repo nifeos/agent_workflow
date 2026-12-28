@@ -2148,8 +2148,11 @@ class Round:
         self.lines = {}
         # what `scripts` loads, once in a pass
         self.loaded = None
-        # per item of a wait that `item_end` has read in this pass, `(end, None)` or the failure
+        # per item of a wait that `item_state` has read in this pass, `((closed, end), None)` or
+        # the failure
         self.item_ends = {}
+        # the trusted reviewers, read once in a pass: `(triage, trusted)`
+        self.reviewers = None
         # the asks that this pass has posted, or in a dry run would
         self.asks_posted = 0
         # What the two security steps found in this pass. As they stand, nobody looked, and a
@@ -3359,20 +3362,25 @@ class Round:
 
     # -- the seats --
 
-    def item_end(self, item, wait_trusted):
-        """`item_end` of `script/sonnet_fallback.py` for `item`, read once in a pass; ReadFailed
+    def item_state(self, item, wait_trusted):
+        """`item_state` of `script/sonnet_fallback.py` for `item`, read once in a pass; ReadFailed
         when it cannot be read, and again for each later ask."""
         if item not in self.item_ends:
             fallback = self.junior.load_sonnet_fallback()
             try:
-                self.item_ends[item] = (self.read(fallback.item_end, self.gh_read, item,
+                self.item_ends[item] = (self.read(fallback.item_state, self.gh_read, item,
                                                   wait_trusted), None)
             except ReadFailed as err:
                 self.item_ends[item] = (None, err)
-        end, failed = self.item_ends[item]
+        state, failed = self.item_ends[item]
         if failed is not None:
             raise failed
-        return end
+        return state
+
+    def item_end(self, item, wait_trusted):
+        """`item_end` of `script/sonnet_fallback.py` for `item`, read once in a pass; ReadFailed
+        when it cannot be read, and again for each later ask."""
+        return self.item_state(item, wait_trusted)[1]
 
     def read(self, function, *args):
         """`function(*args)`, a read of GitHub, within `READ_SECONDS`; ReadFailed otherwise. A
@@ -3455,6 +3463,16 @@ class Round:
         if self.lists is None:
             self.lists = self.read(scripts.trust.load_trust, scripts.settings)
         return self.lists
+
+    def review_trust(self):
+        """The trusted reviewers, read once in a pass: `(triage, trusted)`. A read that raises
+        keeps nothing, so a later caller tries again."""
+        if self.reviewers is None:
+            triage = self.junior.load_repo_script('triage')
+            self.reviewers = (triage, self.read(
+                lambda: triage.trust.load_review_trust(triage.config.load(),
+                                                       run=self.gh_read)))
+        return self.reviewers
 
     def cap(self):
         """script/unfinished_cap.py, loaded once in a pass."""

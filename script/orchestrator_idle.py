@@ -531,9 +531,7 @@ def idle(round_, passing, sonnets, report, free, limit, allowed):
         return free, allowed, False
     fallback = junior.load_sonnet_fallback()
     stale = junior.load_beside('stale_lanes', junior.STALE_LANES_PATH)
-    triage = junior.load_repo_script('triage')
-    stale.load_review_trust = lambda: (triage, triage.trust.load_review_trust(
-        triage.config.load(), run=round_.gh_read))
+    stale.load_review_trust = round_.review_trust
     classes = junior.load_beside('senior_model', junior.SENIOR_MODEL_PATH)
     step = sonnets.Step(round_, passing, fallback, stale, classes, None, None)
     step.states, step.ids, step.records = states, ids, records
