@@ -14,8 +14,8 @@ the end of its junior or the end of a named wait. The comment holds the lane by 
 An ask can also be on an issue: a security issue with no pull request, whose Opus senior a pass
 cannot start (`script/orchestrator_opus_issues.py`). That is the third kind, `issue`, and its event
 is `label <time>`, the time the label `security` was set. On an issue the comment holds nothing: the
-label `blocked` does, and where that label was refused, the count of runs or of refused starts since
-the label was set.
+label `needs-owner` does, and where that label was refused, the count of runs or of refused starts
+since the label was set.
 
 What is published: the constants of this file, the event, and nothing else. No message of the
 launcher, no path and no text of the pull request, save that the event of an ended wait names its
@@ -27,7 +27,7 @@ The bounds. A pass posts at most ASKS comments, each with one label request. A l
 ask for one cause of one event, and none while an ask there has no ruling, so each further ask needs
 a ruling by a trusted author first. After an ask about a cause in SECURITY a lane gets no other ask
 about its Sonnet senior. The pass never adds `needs-architect`, and it never reads, repeats or
-removes `blocked`.
+removes `blocked` or `needs-owner`.
 
 GitHub is the memory of an ask. The comment carries its cause and its event on lines of their own,
 and `asked` reads them, so that a pass that dies after the post, a lost `pass.json`, a dropped entry
@@ -48,7 +48,9 @@ another that has one until the ask is ruled. An outage of GitHub, or another pas
 lasts over three tries, which is two hours or more, asks too. RUNS, FULL and REFUSED repeat the
 wording of `script/opencode_junior`, and no test compares them, so a change there must change them
 here. The count of refused starts and the cause of an entry do not name the kind of senior, so a
-Sonnet lane that gets the label `security` with no new event keeps them.
+Sonnet lane that gets the label `security` with no new event keeps them. Where the repository has
+no label `needs-owner`, the post relies on GitHub to create it, which was not tested; GitHub would
+then pick its color, and the owner's label repair corrects that.
 
 Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#526: this module, `ASKS`,
 `SONNET_ASK`, `REFUSED`, `CAUSES`, `SECURITY`, `RUNS`, `REASONS`, `EVENT`, `cause_of`, `event_of`,
@@ -58,7 +60,8 @@ Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#526: this mo
 `text_of` and the cause `list`. Provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495:
 `ISSUE_ASK`, `issue_text`, the kind `issue` and the event `label <time>`. Provisional, minted
 2026-12-24 (UTC) in nifeos/agent_workflow#613: `STANDING_LINE`. Provisional, minted 2026-12-26
-(UTC) in nifeos/agent_workflow#544: the event `wait <items> <time>`.
+(UTC) in nifeos/agent_workflow#544: the event `wait <items> <time>`. `HOLDS` is provisional,
+minted 2026-12-28 (UTC) in nifeos/agent_workflow#808.
 """
 
 import re
@@ -73,6 +76,8 @@ ISSUE_ASK = ('Ask: how does this issue go on, since an unattended pass cannot st
              'Opus senior?')
 ASKED_BY = {'sonnet': SONNET_ASK, 'opus': OPUS_ASK, 'issue': ISSUE_ASK}
 NAMES = {'sonnet': 'Sonnet', 'opus': 'Opus', 'issue': 'Opus'}
+# a pull request keeps `blocked`; an issue is held with `needs-owner`
+HOLDS = {'sonnet': 'blocked', 'opus': 'blocked', 'issue': 'needs-owner'}
 REFUSED = ('sonnet senior refused: ', 'opus senior refused: ')
 # per key the published text, where `{name}` stands for that of NAMES
 CAUSES = {
@@ -217,16 +222,16 @@ def issue_text(key, event):
                '- A. Clear the cause. For two seniors that ended, read their last reports, and say '
                'on the issue what is left to do. For three refused starts, read the log of the '
                'pass on its host and remove the reason it gives. Then take the label `security` '
-               'off and set it again, post the ruling, and remove `blocked`: a pass starts the '
+               'off and set it again, post the ruling, and remove `needs-owner`: a pass starts the '
                'Opus senior again. Cost to reverse: nothing outside this issue.',
-               '- B. A person starts the lane with a Claude Opus senior, and leaves `blocked` on '
-               'the issue until its draft is open. Cost to reverse: nothing outside this issue.',
+               '- B. A person starts the lane with a Claude Opus senior, and leaves `needs-owner` '
+               'on the issue until its draft is open. Cost to reverse: nothing outside this issue.',
                '- C. Close the issue. Cost to reverse: reopening it.')
     paragraphs = [ISSUE_ASK,
                   STANDING_LINE,
                   'Background: the issue carries the label `security`, so its lane takes a Claude '
-                  'Opus senior, and it has no pull request. The label `blocked` keeps it out of the '
-                  'ready list until this is ruled.',
+                  'Opus senior, and it has no pull request. The label `needs-owner` keeps it out '
+                  'of the ready list until this is ruled.',
                   f'Cause: {cause_text("issue", key)}.',
                   f'Event: `{event}`.',
                   '\n'.join(options),
@@ -260,9 +265,9 @@ def asked(node, kind, key, event, fallback, trusted):
     return False
 
 
-def post(round_, passing, pull_request, text):
-    """Comment `text` on `pull_request`, which may be an issue, and label it `blocked`; whether the
-    comment was posted."""
+def post(round_, passing, pull_request, text, kind):
+    """Comment `text` on `pull_request`, which may be an issue, and label it with the hold of
+    `kind`; whether the comment was posted."""
     repository, _, number = pull_request.partition('#')
     path = f'repos/{repository}/issues/{number}'
     try:
@@ -272,7 +277,7 @@ def post(round_, passing, pull_request, text):
         return False
     try:
         round_.read(round_.gh_read, 'api', '-X', 'POST', path + '/labels', '-f',
-                    'labels[]=blocked')
+                    'labels[]=' + HOLDS[kind])
     except passing.ReadFailed as err:
         # not tried again, since the comment holds the lane. On an issue it holds nothing: the
         # count of runs or of refused starts does
