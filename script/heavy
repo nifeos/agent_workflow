@@ -30,6 +30,12 @@ A call made inside a reservation runs its command there, with no second one. A c
 the head of the queue while it holds the lock, and the others block behind it, so a large request
 is not overtaken by small ones, and a small one can wait behind a large one.
 
+With `OPENCODE_JUNIOR_CALL_SECONDS` and `OPENCODE_JUNIOR_CALLS` set, on Linux the call is a short
+call: it returns with status 76 after that many seconds while its command goes on, and an identical
+call later returns to the same run, prints its whole output and exits with its status. The
+launcher that sets these variables, and the policy that governs them, are work of #763. `--wait`
+counts over all the calls of one run, and the run keeps its place in the queue between them.
+
 The command is started with `exec`, so the process ID, the terminal, the working directory, signals
 and the exit status are the command's own. `--started DESCRIPTOR` is internal: the script passes it
 to itself inside the new scope, where it closes the descriptor of the lock, which releases the lock
@@ -40,6 +46,7 @@ Exit statuses, apart from the command's own:
     2    a wrong call, a bad settings file, or `--memory` above the limit; nothing started
     69   no systemd user manager that can limit memory; nothing started
     75   no room in the time given; nothing started
+    76   short calls only: the command goes on, or its result was dropped; run the same call again
     126  the command cannot be executed
     127  the command was not found
 
@@ -48,7 +55,11 @@ BUGS.
   what that uses is not in the sum.
 - The reservation is what the command may use, not what it uses, so memory can stand idle while a
   call waits.
-- A call that gives up loses its place.
+- A call that gives up loses its place. Under short calls a call that returns 76 while its command
+  goes on keeps it.
+- Status 76 is lost when the shell call pipes this script or runs another command after it, so a
+  gate that still runs can be recorded with status 0. Under short calls, make it the last command,
+  with no pipe after it. A `timeout` before this script ends only the call: put it after the `--`.
 - What a command leaves on a tmpfs (`/tmp` on many hosts) stays in memory after it ends and is not
   in the sum. While it runs, those files count against its own `--memory`.
 - systemd only.
@@ -350,6 +361,37 @@ def selftest_offline(check):
         check("the sum of the populated scopes", reserved(slice_directory, 1000) == 1100)
 
 
+def selftest_short_offline(check):
+    """The short-call case that needs no systemd: a wrong call gives 2 at once and leaves no record."""
+    with tempfile.TemporaryDirectory() as directory:
+        folder = os.path.join(directory, "calls")
+        saved = {name: os.environ.get(name) for name in
+                 ("OPENCODE_JUNIOR_CALL_SECONDS", "OPENCODE_JUNIOR_CALLS")}
+        os.environ["OPENCODE_JUNIOR_CALL_SECONDS"] = "1"
+        os.environ["OPENCODE_JUNIOR_CALLS"] = folder
+        try:
+            printed = io.StringIO()
+            with contextlib.redirect_stderr(printed):
+                status = main([SCRIPT, "--bad"])
+            check("a wrong call under short calls exits 2", status == 2)
+            check("a wrong call under short calls leaves no record",
+                  not os.path.exists(folder) or not os.listdir(folder))
+        finally:
+            for name, value in saved.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+
+
+SHORT_HOLD = ("import os, sys, time\n"
+              "open(sys.argv[1], 'w').close()\n"
+              "end = time.monotonic() + 60\n"
+              "while not os.path.exists(sys.argv[2]) and time.monotonic() < end:\n"
+              "    time.sleep(0.05)\n"
+              "sys.exit(5)\n")
+
+
 class Live:
     """The processes and files of the live cases, all ended and removed by `close`."""
 
@@ -539,6 +581,96 @@ def case_arguments(live, check):
           and live.said(echo) == "".join(f"[{argument}]\n" for argument in arguments))
 
 
+def short_pids(folder):
+    found = []
+    if os.path.isdir(folder):
+        for directory, _subdirs, files in os.walk(folder):
+            if "pid" in files:
+                try:
+                    with open(os.path.join(directory, "pid"), encoding="utf-8") as handle:
+                        found.append(int(handle.read().strip()))
+                except (OSError, ValueError):
+                    pass
+    return found
+
+
+def end_short_runs(folder):
+    for pid in short_pids(folder):
+        with contextlib.suppress(OSError, ProcessLookupError, PermissionError):
+            os.killpg(pid, signal.SIGKILL)
+
+
+def case_short_calls(live, check):
+    folder = live.file("short-calls")
+    release_command = live.file("release-short-command")
+    first_holder = live.holder("first")
+    second_holder = live.holder("second")
+    variables = {"OPENCODE_JUNIOR_CALL_SECONDS": "1", "OPENCODE_JUNIOR_CALLS": folder}
+    saved = {name: live.environment.get(name) for name in variables}
+    command = [sys.executable, "-c", SHORT_HOLD, live.file("short-first"), release_command]
+
+    def waited_in_record():
+        if not os.path.isdir(folder):
+            return False
+        for directory, _subdirs, files in os.walk(folder):
+            if "out" in files:
+                try:
+                    with open(os.path.join(directory, "out"), encoding="utf-8") as handle:
+                        if "heavy: waiting for" in handle.read():
+                            return True
+                except OSError:
+                    pass
+        return False
+
+    def until(condition, message):
+        end = time.monotonic() + 30
+        while not condition():
+            if time.monotonic() > end:
+                raise AssertionError(message)
+            time.sleep(0.05)
+
+    try:
+        live.environment.update(variables)
+        first = live.start(command, wait=60)
+        for name, value in saved.items():
+            if value is None:
+                live.environment.pop(name, None)
+            else:
+                live.environment[name] = value
+        until(waited_in_record, "the detached heavy did not wait for room")
+        check("a short call whose command waits for room gives 76",
+              live.end(first) == 76
+              and "heavy: NOT FINISHED (exit 76): still running" in live.said(first))
+        later = live.marking("short-later", wait=60)
+        live.waiting(later)
+        live.release("first")
+        live.end(first_holder)
+        until(lambda: os.path.exists(live.file("short-first")),
+              "the detached heavy did not start its command after room was freed")
+        time.sleep(0.3)
+        check("the later call waits behind the short run",
+              later.poll() is None and not os.path.exists(live.file("short-later")))
+        open(release_command, "w").close()
+        check("the later call runs after the short run has its place",
+              live.end(later) == 0 and os.path.exists(live.file("short-later")))
+        live.environment.update(variables)
+        recovered = live.start(command, wait=60)
+        for name, value in saved.items():
+            if value is None:
+                live.environment.pop(name, None)
+            else:
+                live.environment[name] = value
+        check("the same short call later gives the command's own status",
+              live.end(recovered) == 5)
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                live.environment.pop(name, None)
+            else:
+                live.environment[name] = value
+        end_short_runs(folder)
+
+
 # A `systemd-run` that holds back the start of a scope: it writes a marker, waits for a release
 # file and then executes the real one. `--help` goes straight to the real one.
 SLOW_SYSTEMD_RUN = """#!{python}
@@ -613,8 +745,8 @@ def selftest_live(check):
         try:
             for case in (case_acceptance, case_gives_up, case_killed_holder, case_nested,
                          case_above_the_limit, case_killed_above_its_memory, case_queue,
-                         case_arguments, case_lock_until_scope, case_raised_limit,
-                         case_no_swap, case_signals):
+                         case_arguments, case_short_calls, case_lock_until_scope,
+                         case_raised_limit, case_no_swap, case_signals):
                 try:
                     case(live, check)
                 except (AssertionError, subprocess.TimeoutExpired) as error:
@@ -626,6 +758,8 @@ def selftest_live(check):
 
 
 def selftest():
+    for name in ("OPENCODE_JUNIOR_CALL_SECONDS", "OPENCODE_JUNIOR_CALLS"):
+        os.environ.pop(name, None)
     failed, passed = [], io.StringIO()
 
     def check(label, ok):
@@ -636,6 +770,7 @@ def selftest():
             print(f"heavy: selftest: FAILED: {label}", file=sys.stderr)
 
     selftest_offline(check)
+    selftest_short_offline(check)
     runtime = f"/run/user/{os.getuid()}"
     if not os.environ.get("XDG_RUNTIME_DIR") and os.path.isdir(runtime):
         os.environ["XDG_RUNTIME_DIR"] = runtime
@@ -659,6 +794,13 @@ def main(argv):
     if arguments == ["--selftest"]:
         return selftest()
     try:
+        if "OPENCODE_JUNIOR_CALL_SECONDS" in os.environ:
+            import short_wait
+            if (short_wait.call_seconds(os.environ) is not None
+                    and sys.platform.startswith("linux")):
+                _memory, _wait, command = parse_call(arguments)
+                return short_wait.run([sys.executable, SCRIPT, *arguments], "heavy",
+                                      shown(command))
         return call(arguments)
     except Refusal as refusal:
         print(refusal, file=sys.stderr)
