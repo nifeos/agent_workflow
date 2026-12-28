@@ -56,7 +56,10 @@ run's start time there. After those, `status` prints `interrupted <session> <why
 lane=<lane> started=<started>` for each run that was cut short in the last 7 days: `stopped` for one
 that `stop` ended, and `lost` for one whose state says `running` and that no launcher runs, as after
 a power loss. A line ends with ` (cannot be resumed: <reason>)` when this host's files already say
-that the fleet will not resume the run by itself (`script/orchestrator_resume.py`).
+that the fleet will not resume the run by itself (`script/orchestrator_resume.py`). Last, `status`
+prints the standing lines of `status_lines` of `script/orchestrator_unstarted.py`: `standing <n>,
+oldest <pull request> <m>m, read <at>` or `standing: no pass has read the lanes` or `standing:
+unread`, and then a `task` or a `waits` line for each lane, oldest first, with its reason.
 
 After the gate line, `status` also prints `last pass <the last line of pass.log>`, or `last pass
 none`, and then `timer <word>`: `off`, `on`, `unread`, or `<UnitFileState> and <ActiveState>` as
@@ -183,6 +186,7 @@ state key gate; `pass` is provisional, minted 2026-12-22 (UTC) by lane/388-orche
 Provisional, minted 2026-12-23 (UTC) by lane/387-stop: `stop`, `--now`, `--grace`, the state keys
 `stopped` and `interrupted`, `set_stopped`, `stopped_since` and `script/orchestrator_stop.py` with
 its names; and by lane/387-status-reasons: `script/orchestrator_resume.py` with its names.
+`load_unstarted`: provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#689.
 """
 
 import contextlib
@@ -216,6 +220,7 @@ JUNIOR_PATH = os.path.join(ROOT, 'script', 'opencode_junior')
 PASS_PATH = os.path.join(ROOT, 'script', 'orchestrator_pass.py')
 TIMER_PATH = os.path.join(ROOT, 'script', 'orchestrator_timer.py')
 RESUME_PATH = os.path.join(ROOT, 'script', 'orchestrator_resume.py')
+UNSTARTED_PATH = os.path.join(ROOT, 'script', 'orchestrator_unstarted.py')
 STOP_PATH = os.path.join(ROOT, 'script', 'orchestrator_stop.py')
 GUARD = ("orchestrator: only a person changes the fleet's state; this is a session the launcher "
          "started")
@@ -272,6 +277,13 @@ def load_stop():
     if 'stop' not in _MODULES:
         _MODULES['stop'] = load_file('orchestrator_stop', STOP_PATH)
     return _MODULES['stop']
+
+
+def load_unstarted():
+    """`script/orchestrator_unstarted.py` as a module, read once."""
+    if 'unstarted' not in _MODULES:
+        _MODULES['unstarted'] = load_file('orchestrator_unstarted', UNSTARTED_PATH)
+    return _MODULES['unstarted']
 
 
 def modules():
@@ -448,6 +460,8 @@ def command_status(junior, module, count=None, timer=None):
     for session, row in going(module, state):
         print(run_line(session, row))
     for line in load_resume().status_lines(junior, module, passes, load_stop(), state, now):
+        print(line)
+    for line in load_unstarted().status_lines(passes, module, now):
         print(line)
     return 0
 
@@ -1025,6 +1039,47 @@ def selftest_cases():
                    (0, 0, True,
                     'opencode_junior: launchable count not refreshed: '
                     'RuntimeError: no network'))
+
+        with scratch():
+            path = module.default_state_path()
+            write(path, empty())
+            entry = os.path.join(os.path.dirname(path), 'standing.json')
+
+            def standing_lines(told):
+                return [line for line in told[1].split('\n')
+                        if line.startswith(('standing', 'task ', 'waits '))]
+
+            def put(data):
+                os.makedirs(os.path.dirname(entry), exist_ok=True)
+                with open(entry, 'w', encoding='utf-8') as f:
+                    f.write(data if isinstance(data, str) else json.dumps(data))
+
+            def hl():
+                return standing_lines(say('status', count=lambda: 0, **person))
+
+            no_file = hl()
+            put('{')
+            damaged = hl()
+            put({'at': '2026-12-01T12:00:00Z', 'lanes': [
+                {'pull_request': 'nifeos/r#1', 'since': '2026-12-01T11:00:00Z',
+                 'reason': 'its reason\nwith a break', 'task': True}]})
+            broken = hl()
+            put({'at': '2026-12-01T12:00:00Z', 'lanes': []})
+            empty_list = hl()
+            first_since, second_since = minutes_ago(120), minutes_ago(90)
+            put({'at': '2026-12-01T12:00:00Z', 'lanes': [
+                {'pull_request': 'nifeos/r#1', 'since': first_since,
+                 'reason': 'a first reason', 'task': True},
+                {'pull_request': 'nifeos/r#2', 'since': second_since,
+                 'reason': 'a second reason', 'task': False}]})
+            two = hl()
+            expect('status standing',
+                   (no_file, damaged, broken, empty_list, two),
+                   (['standing: no pass has read the lanes'], ['standing: unread'],
+                    ['standing: unread'], ['standing 0, read 2026-12-01T12:00:00Z'],
+                    ['standing 2, oldest nifeos/r#1 120m, read 2026-12-01T12:00:00Z',
+                     'task nifeos/r#1 120m a first reason',
+                     'waits nifeos/r#2 90m a second reason']))
         # ---- the timer ----
 
         class Timer:
