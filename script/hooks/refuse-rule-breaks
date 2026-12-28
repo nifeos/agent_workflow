@@ -35,6 +35,10 @@
 #                 negative target is a process group, and `-1` is refused; `xargs kill`
 #   repo-owner-settings  from the repository owner's role only: `apply-settings`, `sync-labels`,
 #                 and `gh label` with `create`, `edit` or `clone`
+#   fleet-checkout  `git checkout`, `switch`, `pull`, `reset` and `merge` in the main worktree of
+#                 the repository that holds this hook, which is the orchestrator's checkout; and
+#                 there a `chmod`, a redirection to a file and a file that a program in `_WRITERS`
+#                 writes
 #
 # How matching works. Unlike refuse-ci-polling, which runs anchored regexes over the whole string,
 # this hook splits the command into simple commands and tokenizes each, so a flag is judged only
@@ -74,6 +78,16 @@
 # ledger of "Agent IDs" below, found by handle and harness. A settings program run through one of
 # `RUNNERS` is seen; `--help`, `-h`, `--selftest` and a call with no argument pass.
 #
+# Checkout rule. `fleet-checkout` (name provisional, minted 2026-12-28 (UTC)) needs no role:
+# `script/stable_worktree move` and the passes run git themselves, where no hook looks, and the
+# orchestrator runs without the plugin (README, "The orchestrator"). `changed_paths` follows `cd`,
+# subshells, `-C` and the variables that the command itself sets to a plain value. A path is in the
+# checkout when git says that the nearest folder that exists (for `script/*.py`, `script`) is in a
+# repository's main worktree, and that repository is the hook's own. So a lane's worktree, a scratch
+# clone and any other repository pass, whichever worktree the hook runs from. git is asked only for
+# a command that changes a path, and about a path only when it is under the checkout's folder. A
+# path that the hook cannot work out, or that git cannot read, passes.
+#
 # Owner check. After the rules above pass, a `git commit` or `git push` is compared with the
 # `**Owner:**` on the first line of its worktree's open pull request (skills/queue/SKILL.md, "The
 # owner line"). The hook knows who is calling from the event: under Claude Code, `agent_id` for a
@@ -81,10 +95,10 @@
 # "opencode"`), the `session_id` itself. A `junior-engineer` works under its senior's ownership on
 # the same host, whatever harness either runs on. The body is read with one `gh pr list`, cached per
 # worktree and branch for 300 seconds; a cached body is used only to allow, so a refusal is always
-# decided on a fresh read. Offline, no pull request, no owner, or no identity: allow. Commands that
-# are neither commit nor push never call git or gh. The command `: lane-owner` does nothing in a
-# shell; the hook answers it with the caller's owner string (`additionalContext`), so an agent can
-# learn its own id.
+# decided on a fresh read. Offline, no pull request, no owner, or no identity: allow. For this
+# check, commands that are neither commit nor push never call git or gh. The command `: lane-owner`
+# does nothing in a shell; the hook answers it with the caller's owner string
+# (`additionalContext`), so an agent can learn its own id.
 # The owner names its agent by its UUID in the ledger of "Agent IDs" below (#47). `ledger_view`
 # finds the caller there by its handle and harness, with its ancestors. An owner that names a UUID
 # allows that agent and a `junior-engineer` below it, so a junior works under its senior; it is
@@ -208,16 +222,27 @@
 #     (`time -p`, `/usr/bin/time`), behind a wrapper held in a variable or written in quotes (`$H
 #     --memory 2G -- ...`), behind a wrapper's option that takes a separate word and is not in its
 #     row, or behind a redirection written before it (the settings rule drops those);
-#   - a wrapper's folder is read for the owner check alone, and only from `-C`, `--chdir` and
-#     `--working-directory` as words of their own or before `=`; another spelling is judged in the
-#     event's `cwd`, and the `-C` of `sudo` or `systemd-run`, which names no folder, is read as one;
-#     and of two folders in one command only the last is read, from the event's `cwd`;
+#   - a wrapper's folder is read for the owner check and the checkout rule alone, and only from
+#     `-C`, `--chdir` and `--working-directory` as words of their own or before `=`; another
+#     spelling is judged in the event's `cwd`, and the `-C` of `sudo` or `systemd-run`, which names
+#     no folder, is read as one;
+#     and for the owner check, of two folders in one command only the last is read, from the
+#     event's `cwd`;
 #   - the settings rule does not see a command or a program path inside quotes, a renamed copy, a
 #     program held in a variable, a runner outside `RUNNERS` (`python3.12`), or a runner's option
 #     that takes its value as a separate word (`xargs -I X ...`); it does not judge a raw `gh api`
 #     write or `gh repo edit`; it does not judge a subagent, which has its own role; and it allows
 #     when the ledger cannot be read and the event names no role. The rule stops a mistake and is
 #     no sandbox;
+#   - the checkout rule does not see a path held in a variable that another call, a loop or a
+#     command substitution set, one with a space in it, one whose folder is itself a shell pattern,
+#     `--git-dir`, `--work-tree`, `GIT_DIR` or `pushd`. It does not see a file that another program
+#     changes (`rm`, `touch`, `sed -i`, `python3`, `xargs chmod`, `find -exec chmod`), one that `mv`
+#     takes away, or one that an edit tool writes, which is no Bash call. `git restore`, `commit`,
+#     `apply` and `stash` there are not its concern;
+#   - the checkout rule takes each `cd` as done, so after one that failed it judges the wrong
+#     folder; it reads the size of `truncate -s 1M` and the one operand of `ln -s <target>` as
+#     files; and it judges the redirection of a `{ ...; }` group by the last `cd` in the group;
 #   - `kill -0 <pid>` on a foreign PID is refused though it sends no signal; use `ps -p <pid>`;
 #   - the harness's own stop for a background task is not a Bash command and is not judged;
 #   - in auto mode, Claude Code can deny an Agent call whose input this hook changed, and a repeated
@@ -342,6 +367,15 @@ RULES = {
         "`palette.py create`; for any other drift open a `Settings request:` issue, which the "
         "session that runs the orchestrator applies (`skills/queue/SKILL.md`, \"Settings "
         "requests\"). The rule is in `agents/repo-owner.md`, \"Settings\""),
+    "fleet-checkout": (
+        "never `git checkout`, `git switch`, `git pull`, `git reset` or `git merge` in the "
+        "orchestrator's checkout, and never `chmod` or write a file there",
+        "where an orchestrator runs, every pass runs from it, and a branch or a changed file there "
+        "stops all of them (nifeos/agent_workflow#691, nifeos/agent_workflow#721)",
+        "read a file at main with `git fetch origin`, then `git show origin/main:<path>`; run a "
+        "script that is not executable through its interpreter (`python3 <path>`); work in a "
+        "worktree of your own, and write other files outside every repository. The rule "
+        "is in `README.md`, \"The rule hook\""),
 }
 
 HARNESS = "claude-code"
@@ -444,6 +478,12 @@ def drop_heredocs(command):
 
 def strip_noise(command):
     """The command with data (heredoc bodies, quoted spans, substitutions) taken out of it."""
+    return "\n".join(noise_free_parts(command))
+
+
+def noise_free_parts(command):
+    """What `strip_noise` joins: the command without its data, then the text of each command
+    substitution."""
     text = drop_heredocs(command)
     out, i, n = [], 0, len(text)
     while i < n:
@@ -474,7 +514,7 @@ def strip_noise(command):
             break
         extra.append(m.group(1))
         text = text[:m.start()] + "_q_" + text[m.end():]
-    return "\n".join([text] + extra)
+    return [text] + extra
 
 
 def simple_commands(command):
@@ -1480,6 +1520,112 @@ def repo_owner_settings_refusal(command, event, read_role=caller_role):
     return None
 
 
+_MOVES = ("checkout", "switch", "pull", "reset", "merge")
+_PLAIN_QUOTES = re.compile(r"""(["'])([\w./~${}@+*?-]+)\1""")
+_VARIABLE = re.compile(r"\$(?:\{(" + _NAME + r")\}|(" + _NAME + r"))")
+_NO_FILE = re.compile(r"-|\d+|/dev/.*")
+_ARITHMETIC = re.compile(r"\$?\(\([^()]*\)\)")
+_COMMENT = re.compile(r"(?m)(?:^|(?<=[\s;&|()]))#.*")
+_READ = re.compile(r"\d*<(?:<<|&)?\s*[^\s;&|<>()`]+")
+_CHECKOUT_WORDS = re.compile(r">|\b(?:chmod|" + "|".join(_MOVES + _WRITERS) + r")\b")
+
+
+def _files_changed(program, args):
+    """The arguments of `program` that name a file it writes, or whose mode it changes."""
+    if program != "chmod":
+        return _written_args(program, args) if program in _WRITERS else []
+    files = [a for a in args if not a.startswith("-")]
+    mode_is_option = any(re.match(r"--reference|-[rwxXst]", a) for a in args)
+    return files if mode_is_option else files[1:]
+
+
+def changed_paths(command, cwd):
+    """The directory of each git command in `command` that moves a checkout, and each file that the
+    command writes or changes the mode of, as far as the text tells; what it does not tell is left
+    out. A shell pattern (`script/*.py`) stays as it is written."""
+    values, found, here = {}, [], cwd
+
+    def path(base, word):
+        word = _VARIABLE.sub(lambda m: values.get(m[1] or m[2], m[0]), word)
+        word = os.path.expanduser(os.path.expandvars(word))
+        if "_q_" in word or "$" in word or len(word) > 4096:
+            return None
+        return word if os.path.isabs(word) else base and os.path.join(base, word)
+
+    def judge(tokens):
+        nonlocal here
+        line = " ".join(tokens)
+        words = _READ.sub(" ", _WRITE.sub(" ", line)).split()
+        program, rest = program_of(words)
+        values["PWD"] = here or "_q_"
+        files = [(here, m[1]) for m in _WRITE.finditer(line) if program != "[["]
+        if program is None or program in _DECLARE:
+            for name, _, value in (w.partition("=") for w in words if _ASSIGN.fullmatch(w)):
+                values[name] = path("", value) or value
+        elif program == "cd":
+            here = None if "-" in rest else path(
+                here, next((word for word in rest if not word.startswith("-")), "~"))
+        else:
+            base = here
+            wrapper = wrapper_directory(words[:len(words) - len(rest) - 1])
+            sub, args, _, cdirs = parse_git(rest) if program == "git" else (None, [], [], [])
+            for word in ([wrapper] if wrapper else []) + cdirs:
+                base = path(base, word)
+            if sub in _MOVES and not {"-h", "--help"} & set(args) and base and os.path.isdir(base):
+                found.append(base)
+            files += [(base, word) for word in _files_changed(program, rest)]
+        for base, word in files:
+            whole = None if _NO_FILE.fullmatch(word) else path(base, word)
+            if whole:
+                found.append(whole)
+
+    text, *substituted = noise_free_parts(_PLAIN_QUOTES.sub(r"\2", command))
+    text = "\n".join([text] + ["(" + part + ")" for part in substituted])
+    text = _ARITHMETIC.sub("0", _COMMENT.sub("", text))
+    start, outer = 0, []
+    for sep in [*_SPLIT.finditer(text), None]:
+        tokens = text[start:sep.start() if sep else len(text)].split()
+        if tokens:
+            judge(tokens)
+        if sep:
+            start = sep.end()
+            if sep[0] == "(":
+                outer.append(here)
+            elif sep[0] == ")" and outer:
+                here = outer.pop()
+    return found
+
+
+def main_worktree(directory, run=subprocess.run):
+    """The git directory of the repository whose main worktree holds `directory`, else None."""
+    try:
+        own, common = _git_out(directory, ["rev-parse", "--path-format=absolute", "--git-dir",
+                                           "--git-common-dir"], run).split("\n")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return own if own == common else None
+
+
+def fleet_checkout_refusal(command, cwd, hook=os.path.dirname(os.path.realpath(__file__))):
+    """The refusal message when `command` moves the main worktree of the hook's own repository, or
+    writes or changes the mode of a file in it."""
+    if not _CHECKOUT_WORDS.search(command):
+        return None
+    with contextlib.suppress(OSError, ValueError, subprocess.SubprocessError):
+        paths = changed_paths(command, cwd)
+        if not paths:
+            return None
+        fleet = _git_out(hook, ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+                         subprocess.run)
+        for folder in dict.fromkeys(map(os.path.realpath, paths)):
+            while not os.path.isdir(folder):
+                folder = os.path.dirname(folder)
+            if (os.path.join(folder, "").startswith(os.path.join(os.path.dirname(fleet), ""))
+                    and main_worktree(folder) == fleet):
+                return message("fleet-checkout")
+    return None
+
+
 def session_known(ids, ledger, event):
     """Whether the ledger has a root row for the event's session, which SessionStart writes."""
     session = _text(event.get("session_id"))
@@ -2117,6 +2263,100 @@ def repo_owner_settings_selftest():
 
 # A case that takes longer is a failure: the hook judges every Bash command, so a slow
 # pattern is a stall on every call.
+FLEET_CHECKOUT_MOVES = ("checkout main", "switch main", "pull --ff-only origin main", "reset HEAD",
+                        "merge origin/main")
+# (a command, the worktree it runs in, whether the checkout rule refuses it); {main} is the main
+# worktree of a repository, {lane} a second worktree of it, as `main/inner` is, and {other} a clone,
+# as `main/clone` is
+FLEET_CHECKOUT_CASES = [
+    *(case for move in FLEET_CHECKOUT_MOVES for case in (
+        ("git " + move, "main", True), ("git -C {main} " + move, "lane", True),
+        ("cd {main} && git " + move, "lane", True), ("env -C {main} git " + move, "lane", True),
+        ("git " + move, "lane", False), ("git -C {lane} " + move, "main", False),
+        ("cd {lane} && git " + move, "main", False), ("git " + move, "other", False))),
+    ('cd "{main}" && git pull', "lane", True), ("git -C '{main}' pull", "lane", True),
+    ("A={main}; git -C $A pull", "lane", True), ("export A={main}; git -C $A pull", "lane", True),
+    ('A={main}\ncd "${{A}}/sub" && git switch x', "lane", True),
+    ("git -C ../main pull", "lane", True), ("git -C .. -C main pull", "lane", True),
+    ("cd ../main; git pull", "lane", True), ("H=x timeout 9 git pull", "main", True),
+    ("git -c advice.detachedHead=false checkout main", "main", True),
+    ("(cd {main}; git pull)", "lane", True), ("cd {main}; x=$(git pull)", "lane", True),
+    ("(cd {main}; git log); git pull", "lane", False),
+    ("x=$(cd {main}; git log); y=$(git pull)", "lane", False),
+    ("git pull; ls > a", "main/inner", False), ("cd ..; git pull", "main/inner", True),
+    ("git fetch origin; git show origin/main:README.md", "main", False),
+    ("git merge-base HEAD main; git status; git log", "main", False),
+    ("git worktree add ../new origin/main", "main", False),
+    ("git checkout --help", "main", False), ("echo git checkout", "main", False),
+    ('git commit -m "git checkout main"', "main", False),
+    ('cd "$(mktemp -d)" && git checkout x', "main", False),
+    ("W=$(mktemp -d)/w; git clone -q . $W; cd $W; git checkout x", "main", False),
+    ("cd {main}; cd ../lane; git merge origin/main", "other", False),
+    ("cd {main}; cd -; git pull", "lane", False), ("cd {main}/missing; git pull", "lane", False),
+    # a mode or a file: refused in the main worktree alone
+    *(case for change in ("chmod +x sub/*.py 2>/dev/null", "chmod -x sub/a", "echo x > sub/a",
+                          "echo x >>new/a", "x 2>&1 | tee -a sub/a", "cp /etc/hosts sub",
+                          "mv /tmp/a a", "dd if=/dev/null of=a", "cat <<E > a\nx\nE")
+      for case in ((change, "main", True), ("cd {main}; " + change, "lane", True),
+                   (change, "lane", False), (change, "other", False))),
+    ("chmod +x {main}/sub/*", "lane", True), ("chmod 755 -- {main}/a", "lane", True),
+    ("chmod --reference=/etc/hosts {main}/a", "lane", True),
+    ('for f in a b; do chmod +x "{main}/$f"; done; chmod +x {main}/a', "lane", True),
+    ("env -C {main} chmod +x sub/a", "lane", True), ("cp a $PWD/b", "main", True),
+    ("chmod +x {lane}/a", "main", False), ("chmod +x /dev/null", "main", False),
+    ("cp sub/a {lane}/a; cat sub/a > {lane}/a", "main", False),
+    ("(cd {main}; ls sub) > a", "lane", False), ("cd {main}; ls > {lane}/a", "lane", False),
+    ("python3 sub/a 2>&1 >/dev/null | tee /dev/stderr; ls >&2", "main", False),
+    ("[[ $a > b ]] && echo $((2>1?2:1)) # a -> b", "main", False),
+    ('echo "x > a"; grep -n "chmod +x a" sub/a', "main", False),
+    ("tee {lane}/a < sub/a; tee {lane}/a <<< $x; chmod +x {lane}/a </dev/null", "main", False),
+    ("# a step (old -> new); b -> c\nls # (a > b)", "main", False),
+    ("git pull; ls > a", "main/clone", False),
+    ('O=$(mktemp); ls > $O; ls > "$O/a"', "main", False),
+    ("A=/x; " + "A=$A$A; " * 60 + "ls > $A", "main", False),
+]
+
+
+def fleet_checkout_selftest():
+    """(cases run, failures) for the checkout rule, on repositories in a temporary directory."""
+    run = failures = 0
+
+    def git(*args):
+        subprocess.run(["git", *args], check=True, capture_output=True)
+
+    def check(label, got, want):
+        nonlocal run, failures
+        run += 1
+        if got != want:
+            print(f"fleet-checkout {label}: expected {want}, got {got}", file=sys.stderr)
+            failures += 1
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = os.path.realpath(tmp)
+        at = {name: os.path.join(tmp, name)
+              for name in ("main", "lane", "other", "main/inner", "main/clone")}
+        git("init", "-q", "-b", "main", at["main"])
+        git("-C", at["main"], "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q",
+            "--allow-empty", "-m", "x")
+        for lane in ("lane", "main/inner"):
+            git("-C", at["main"], "worktree", "add", "-q", "--detach", at[lane])
+        for clone in ("other", "main/clone"):
+            git("clone", "-q", at["main"], at[clone])
+        os.mkdir(os.path.join(at["main"], "sub"))
+        for command, where, refused in FLEET_CHECKOUT_CASES:
+            for hook in ("main", "lane"):
+                got = fleet_checkout_refusal(command.format(**at), at[where], at[hook])
+                check(f"{command[:60]!r} in {where}, hook in {hook}", got is not None, refused)
+        program = shutil.copy(os.path.abspath(__file__), at["main"])
+        for where, want in (("main", 2), ("lane", 0)):
+            event = {"tool_name": "Bash", "cwd": at[where], "tool_input": {"command": "ls > a"}}
+            done = subprocess.run([sys.executable, program], input=json.dumps(event),
+                                  capture_output=True, text=True)
+            check(f"the hook run as a program in {where}",
+                  (done.returncode, "[fleet-checkout]" in done.stderr), (want, want == 2))
+    return run, failures
+
+
 def agent_id_selftest():
     """(cases run, failures) for the Agent ID work, in a temporary directory: never the real
     ledger."""
@@ -2535,9 +2775,11 @@ def selftest():
     ids_run, ids_failures = agent_id_selftest()
     heredoc_run, heredoc_failures = heredoc_selftest()
     settings_run, settings_failures = repo_owner_settings_selftest()
+    checkout_run, checkout_failures = fleet_checkout_selftest()
     total = len(CASES) + owner_run + uuid_run + ids_run + heredoc_run + settings_run
+    total += checkout_run
     failures += owner_failures + uuid_failures + ids_failures + heredoc_failures
-    failures += settings_failures
+    failures += settings_failures + checkout_failures
     if failures:
         print(f"refuse-rule-breaks --selftest: {failures} of {total} cases failed",
               file=sys.stderr)
@@ -2572,7 +2814,8 @@ def main():
     if hit:
         print(hit[1], file=sys.stderr)
         sys.exit(2)
-    msg = repo_owner_settings_refusal(command, event)
+    msg = (repo_owner_settings_refusal(command, event)
+           or fleet_checkout_refusal(command, cwd))
     if msg:
         print(msg, file=sys.stderr)
         sys.exit(2)
