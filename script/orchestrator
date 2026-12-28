@@ -1069,6 +1069,10 @@ def selftest_cases():
 
             def put(data):
                 os.makedirs(os.path.dirname(entry), exist_ok=True)
+                if isinstance(data, bytes):
+                    with open(entry, 'wb') as f:
+                        f.write(data)
+                    return
                 with open(entry, 'w', encoding='utf-8') as f:
                     f.write(data if isinstance(data, str) else json.dumps(data))
 
@@ -1091,13 +1095,22 @@ def selftest_cases():
                 {'pull_request': 'nifeos/r#2', 'since': second_since,
                  'reason': 'a second reason', 'task': False}]})
             two = hl()
+            put({'at': 'not a time', 'lanes': []})
+            bad_at = hl()
+            put({'at': '2026-12-01T12:00:00Z', 'lanes': [
+                {'pull_request': 'nifeos/r#1', 'since': 'not a time',
+                 'reason': 'a reason', 'task': True}]})
+            bad_since = hl()
+            put(b'\xff\xfe')
+            bad_utf8 = hl()
             expect('status standing',
-                   (no_file, damaged, broken, empty_list, two),
+                   (no_file, damaged, broken, empty_list, two, bad_at, bad_since, bad_utf8),
                    (['standing: no pass has read the lanes'], ['standing: unread'],
                     ['standing: unread'], ['standing 0, read 2026-12-01T12:00:00Z'],
                     ['standing 2, oldest nifeos/r#1 120m, read 2026-12-01T12:00:00Z',
                      'task nifeos/r#1 120m a first reason',
-                     'waits nifeos/r#2 90m a second reason']))
+                     'waits nifeos/r#2 90m a second reason'],
+                    ['standing: unread'], ['standing: unread'], ['standing: unread']))
         with scratch():
             path = module.default_state_path()
             write(path, empty())

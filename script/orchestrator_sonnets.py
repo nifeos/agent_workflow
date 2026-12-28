@@ -7,12 +7,12 @@ here only withholds one.
 
 THE SONNET SENIORS. With no slot, start of the day or credit left, the step reads nothing. Else it
 reads the draft pull requests of both organizations with the query of `script/stale_lanes` and
-`BOARD`, in pages, until there is no next one. A failed, malformed or too long answer, and a failed read of the
-trust, is noted as `github-failed <message>`; nothing starts, the memory stays and the pass goes on.
-It keeps a draft that is not from a fork, whose author is trusted and whose comments carry a trusted
-`STOP sonnet-fallback`, and each Opus lane (below), and drops the entry in `sonnets` of `pass.json`
-of every other pull request. A kept one labelled `needs-architect` or `needs-bench` is skipped, and
-its entry stays.
+`BOARD`, in pages, until there is no next one. A failed, malformed or too long answer, and a failed
+read of the trust, is noted as `github-failed <message>`; nothing starts, the memory stays and the
+pass goes on. It keeps a draft that is not from a fork, whose author is trusted and whose comments
+carry a trusted `STOP sonnet-fallback`, and each Opus lane (below), and drops the entry in `sonnets`
+of `pass.json` of every other pull request. A kept one labelled `needs-architect` or `needs-bench`
+is skipped, and its entry stays.
 
 A lane is due when `stop_refusal` of the launcher's proof gives no reason: on the STOP itself, after
 an answered plan or final review, after its junior's end and after the end of a named wait. The

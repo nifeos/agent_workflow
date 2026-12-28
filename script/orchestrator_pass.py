@@ -14155,9 +14155,9 @@ def selftest(junior, module):
                 forbidden = [word for word in words
                              if 'repo-ledger' in word or word in ('POST', 'PATCH')]
                 expect('standing reads',
-                       (trust, forbidden, gh.unexpected),
+                       (trust, forbidden, gh.unexpected, gh.posts),
                        (['orgs/nifeos/members?per_page=100',
-                         'orgs/partsfoundry/members?per_page=100'], [], []))
+                         'orgs/partsfoundry/members?per_page=100'], [], [], []))
 
             # -- standing three hours --
             under = '2026-12-01T09:01:00Z'

@@ -481,7 +481,7 @@ def status_lines(passes, module, now):
             text = f.read()
     except FileNotFoundError:
         return ['standing: no pass has read the lanes']
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return ['standing: unread']
     try:
         data = json.loads(text)
@@ -489,9 +489,7 @@ def status_lines(passes, module, now):
         return ['standing: unread']
     if not isinstance(data, dict) or not isinstance(data.get('lanes'), list):
         return ['standing: unread']
-    try:
-        passes.parse_time(data.get('at'))
-    except (TypeError, ValueError):
+    if passes.parse_time(data.get('at')) is None:
         return ['standing: unread']
     stored = []
     for lane in data['lanes']:
@@ -503,9 +501,8 @@ def status_lines(passes, module, now):
                 and isinstance(reason, str) and reason.isprintable()
                 and len(reason) <= 500):
             return ['standing: unread']
-        try:
-            since = passes.parse_time(lane.get('since'))
-        except (TypeError, ValueError):
+        since = passes.parse_time(lane.get('since'))
+        if since is None:
             return ['standing: unread']
         stored.append((pull_request, since, reason, lane['task']))
     at = data['at']
