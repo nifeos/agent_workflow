@@ -11,7 +11,8 @@ THE PROOF. An Opus senior starts only from what the pull request itself shows. `
 line that says why no senior starts, or None. The first rule that holds decides:
 
 1. rules 1 to 4 of `script/sonnet_fallback.py`: the pull request can be read, it is an open draft,
-   it is not from a fork, a trusted author wrote it, and no list of it is longer than one read;
+   it is not from a fork, a trusted author wrote it, and no list of it is longer than the nodes
+   read;
 2. `security_reason` of `script/senior_model` gives nothing:
    `it is not shown to be a security lane; apply the test in script/senior_model, then add a
    Security: yes line or start a senior on the default model`;
@@ -70,8 +71,9 @@ rule. `opencode_refusal` and `issue_opencode_refusal` read
 such a stranger's body, of a pull request or of an issue, as empty, so that a stranger's words
 cannot turn a lane away from its senior; the labels, issues and paths still count.
 
-BUGS. Only the first 100 files are read, so an opencode senior is not refused for a listed path past
-them, though an Opus senior is refused for the long list. The class is read at the start and not
+BUGS. Only the first 100 files are read of a pull request with more than `MAXIMUM_FILES` of
+`script/sonnet_fallback.py`, so an opencode senior is not refused for a listed path past them,
+though an Opus senior is refused for the long list. The class is read at the start and not
 again while the senior runs. `continue` of an opencode senior does not read it. A pull request that
 cannot be read refuses an opencode senior while the bound of the host is over 0, so a GitHub outage
 refuses such starts, and `drain` drops every queued one, a standard lane's too, until a sweep or a

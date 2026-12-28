@@ -1357,7 +1357,8 @@ a lane has a STOP or waits for a review of itself or, over a `claude_seniors` of
 is open, 2 REST requests for the member lists. Only while a senior ended here
 within a day, it reads the drafts once more for the
 idle lanes and the reviews, about 3 GraphQL points for each 50, with a sweep running too, and one
-GraphQL request for each review that it asks for. It also makes one REST request for each item that
+GraphQL request for each review that it asks for, with one more for each further 100 files of that
+pull request. It also makes one REST request for each item that
 a lane waits for, once in a pass: for an idle lane that is otherwise due, and for a lane of a Claude
 senior whose wait names items. Over a
 `claude_seniors` of 0, each pass that has a slot free makes one search
