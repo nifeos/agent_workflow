@@ -243,6 +243,9 @@
 #   - the checkout rule takes each `cd` as done, so after one that failed it judges the wrong
 #     folder; it reads the size of `truncate -s 1M` and the one operand of `ln -s <target>` as
 #     files; and it judges the redirection of a `{ ...; }` group by the last `cd` in the group;
+#   - the checkout rule judges a command substitution after the rest of the command, so in the
+#     folder of the last `cd` and not in the one where it runs, and it does not see one inside
+#     double quotes;
 #   - `kill -0 <pid>` on a foreign PID is refused though it sends no signal; use `ps -p <pid>`;
 #   - the harness's own stop for a background task is not a Bash command and is not judged;
 #   - in auto mode, Claude Code can deny an Agent call whose input this hook changed, and a repeated
