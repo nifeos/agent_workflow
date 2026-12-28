@@ -22,10 +22,14 @@ lane from it.
 The pass works only on a lane of this host. Its worktree is, by the first that gives one, the
 worktree of the pull request's branch, found by `git worktree list` in at most `CLONES` of the
 directories that session states of its repository name, newest first, whose `origin` names that
-repository; else the `worktree` of the newest session state of a lane role or a junior that names
-the pull request. A dry run runs these `git` commands too, since they only read. With neither a
-state nor a worktree the lane is `sonnet-elsewhere`; a lane that something else on this host moves
-is left.
+repository; else a clean worktree on no branch whose commit is one of the branch's own, found by
+`git rev-list` over the worktrees of those clones, which the pass puts back on the branch with one
+`git switch` just before the start and notes `put-back <pull request>` (a dry run prints `would
+put back <pull request>`); else the `worktree` of the newest session state of a lane role or a
+junior that names the pull request, or, when its first existing directory is on no branch, the
+lane is `left`: it is counted held and posts no ask, whatever it holds. A dry run runs these `git`
+commands too, since they only read. With neither a state nor a worktree the lane is
+`sonnet-elsewhere`; a lane that something else on this host moves is left.
 
 An event is the STOP, the answering review or the junior's end, with ` ruled <time>` added when a
 trusted author's comment or review later than the STOP rules on an ask, by the test of
@@ -121,7 +125,12 @@ it. A finished security draft that nobody marked ready, and whose newest wait is
 gets up to `SONNET_RUNS` runs when the key is first set. A wait that only the body states is not
 seen as answered once the body is edited after the review. A lane with a dead Opus senior on its
 owner line waits for the sweep. A wait that ends while the board is not read, because no slot, no
-start or no credit is left, is seen only by a later pass.
+start or no credit is left, is seen only by a later pass. A branch whose commits another branch
+also has is not put back. The own commits are as new as the clone's last fetch. A lane whose
+worktree could not be put back holds ordinary Claude work while it is due. A dry run says `would
+put back` also where the switch would refuse. A worktree in the middle of a bisect is put back
+too, since git only warns. The behavior in a paused rebase was not tested. The idle lanes do not
+put a worktree back until #847.
 
 Name: provisional, minted 2026-12-23 (UTC) by lane/388-pass-sonnet-senior: this module, `sonnets`,
 `SONNET_RUNS`, `PAGES`, `CLONES`, `pass-briefs/sonnet--<owner>--<repo>--<N>.md`, the key `sonnets`
@@ -135,7 +144,10 @@ of `pass.json` and the words `sonnet`, `sonnet-rests`, `sonnet-held`, `sonnet-el
 `START_TRIES`, `Step.ask`, `Step.asks`, `start_refusal` and the keys `failed` and
 `asked` of an entry. Provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544:
 `board_item_end`, the word `claude-wait-unread` and the event `wait <items> <time>`. `OPEN_BOARD`:
-provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#689.
+provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#689. Provisional, minted 2026-12-28
+(UTC) in nifeos/agent_workflow#820: `SCRATCH`, `Step.clones`, `Step.loose_worktree`,
+`Step.switch_words`, `Step.put_back`, `Step.on_no_branch`, `Step.lane_worktree`, `Step.settle`,
+and the notes `put-back <pull request>` and `would put back <pull request>`.
 """
 
 import datetime
@@ -154,6 +166,8 @@ PAGES = 10
 CLONES = 5
 # the label that makes a draft an Opus lane
 SECURITY_LABEL = 'security'
+# the folder of the scratch root that holds a reviewer's worktrees
+SCRATCH = 'pr-review'
 
 BOARD = 'is:pr is:open is:public draft:true archived:false org:nifeos org:partsfoundry'
 OPEN_BOARD = 'is:pr is:open is:public archived:false org:nifeos org:partsfoundry'
@@ -291,8 +305,10 @@ class Step:
         return url is not None and re.fullmatch(
             ORIGIN.format(re.escape(repository)), url.strip().lower()) is not None
 
-    def branch_worktree(self, repository, branch):
-        """The worktree of `branch` in a clone of `repository`, which is in lower case, or None."""
+    def clones(self, repository):
+        """A generator of `(directory, blocks)` for at most `CLONES` of the directories that
+        session states of `repository` name, newest first, whose `origin` names it. Each of
+        `blocks` is the lines of one worktree in `git worktree list --porcelain`."""
         def named(state):
             return (str(state.get('repository')).lower() == repository
                     or any(str(state.get(key)).lower().startswith(repository + '#')
@@ -302,22 +318,120 @@ class Step:
                         key=lambda state: str(state.get('started') or ''), reverse=True)
         directories = dict.fromkeys(state.get('worktree') for state in newest
                                     if isinstance(state.get('worktree'), str))
-        clones = 0
+        count = 0
         for directory in directories:
-            if clones >= CLONES:
+            if count >= CLONES:
                 break
             if not os.path.isdir(directory) or not self.of_repository(directory, repository):
                 continue
-            clones += 1
+            count += 1
             listed = self.git(directory, 'worktree', 'list', '--porcelain') or ''
-            for block in listed.split('\n\n'):
-                lines = block.split('\n')
+            yield directory, [block.split('\n') for block in listed.split('\n\n')]
+
+    def branch_worktree(self, repository, branch):
+        """The worktree of `branch` in a clone of `repository`, which is in lower case, or None."""
+        for _directory, blocks in self.clones(repository):
+            for lines in blocks:
                 if f'branch refs/heads/{branch}' not in lines:
                     continue
                 path = lines[0].removeprefix('worktree ')
                 if os.path.isdir(path) and self.of_repository(path, repository):
                     return path
         return None
+
+    def loose_worktree(self, repository, branch):
+        """The clean worktree on no branch whose commit is one of the branch's own, when there is
+        exactly one, in a clone of `repository`, or None."""
+        if branch.startswith('-'):
+            return None
+        candidates = set()
+        for directory, blocks in self.clones(repository):
+            own = (self.git(
+                directory, 'rev-list', '--ignore-missing', f'refs/heads/{branch}',
+                f'refs/remotes/origin/{branch}', '--not', f'--exclude={branch}', '--branches',
+                f'--exclude=origin/{branch}', '--remotes=origin') or '').split()
+            for lines in blocks:
+                if 'detached' not in lines:
+                    continue
+                if any(line.split()[:1] and line.split()[0] in ('locked', 'prunable')
+                       for line in lines):
+                    continue
+                path = lines[0].removeprefix('worktree ')
+                if SCRATCH in path.split(os.sep):
+                    continue
+                if not os.path.isdir(path) or not self.of_repository(path, repository):
+                    continue
+                if not any(line.startswith('HEAD ') and line[5:] in own for line in lines):
+                    continue
+                candidates.add(path)
+        if len(candidates) != 1:
+            return None
+        path = next(iter(candidates))
+        if self.git(path, '--no-optional-locks', 'status', '--porcelain') != '':
+            return None
+        return path if self.switch_words(path, branch) is not None else None
+
+    def switch_words(self, path, branch):
+        """The words of the `git switch` that puts the worktree `path` on `branch` and loses no
+        commit, or None."""
+        words = ['switch', '--no-guess', '--no-overwrite-ignore']
+        local = self.git(path, 'rev-parse', '--verify', '--quiet', f'refs/heads/{branch}')
+        if local is None:
+            if self.git(path, 'merge-base', '--is-ancestor', 'HEAD',
+                        f'refs/remotes/origin/{branch}') is not None:
+                return [*words, '--track', '-c', branch, f'origin/{branch}']
+        elif self.git(path, 'merge-base', '--is-ancestor', 'HEAD',
+                      f'refs/heads/{branch}') is not None:
+            return [*words, branch]
+        elif self.git(path, 'merge-base', '--is-ancestor', f'refs/heads/{branch}',
+                      'HEAD') is not None:
+            return [*words, '-C', branch]
+        return None
+
+    def put_back(self, path, repository, branch):
+        """Whether the worktree `path` is put back on `branch` with one `git switch`."""
+        words = None
+        if self.loose_worktree(repository, branch) == path:
+            words = self.switch_words(path, branch)
+        if words is None:
+            return False
+        self.git(path, *words)
+        ref = self.git(path, 'symbolic-ref', '-q', 'HEAD')
+        return ref is not None and ref.strip() == f'refs/heads/{branch}'
+
+    def on_no_branch(self, path):
+        """Whether the worktree `path` has a commit and no branch."""
+        return (self.git(path, 'rev-parse', '--verify', '--quiet', 'HEAD') is not None
+                and self.git(path, 'symbolic-ref', '-q', 'HEAD') is None)
+
+    def lane_worktree(self, repository, branch, directories):
+        """`(path, loose, left)` of the worktree of a lane, by the first that gives one: the
+        worktree of `branch`; a loose worktree; the first of `directories` that is a directory,
+        which is left when it is on no branch."""
+        path = self.branch_worktree(repository, branch)
+        if path is not None:
+            return path, False, False
+        path = self.loose_worktree(repository, branch)
+        if path is not None:
+            return path, True, False
+        for directory in directories:
+            if isinstance(directory, str) and os.path.isdir(directory):
+                if self.on_no_branch(directory):
+                    return None, False, True
+                return directory, False, False
+        return None, False, False
+
+    def settle(self, path, repository, node):
+        """Put the loose worktree `path` back on the branch of `node`; a dry run prints that it
+        would, and a put back adds the note."""
+        pull_request = pull_request_of(node)
+        if self.round.dry:
+            print(f'would put back {pull_request}')
+            return True
+        if not self.put_back(path, repository, node['headRefName']):
+            return False
+        self.round.notes.append(f'put-back {pull_request}')
+        return True
 
     def claude_ends(self):
         """`(ended, state)` of each ended session state of a Claude senior."""
@@ -527,7 +641,8 @@ def sonnets(round_, passing, free, limit, allowed):
     looked at every lane it keeps, started no senior and left behind no Opus lane that is due. An
     Opus lane that is not on a person's label is due when `opus_refusal` gives no reason. It is
     not left behind when this host cannot start it, somebody runs there, or its owner line names
-    an owner other than `none` of whom the lane has no ended junior."""
+    an owner other than `none` of whom the lane has no ended junior. A lane whose worktree is left
+    is not left behind."""
     if not round_.room(free, limit, allowed):
         return free, allowed, False
     junior = round_.junior
@@ -595,12 +710,11 @@ def sonnets(round_, passing, free, limit, allowed):
         known = [state for state in step.states
                  if state.get('agent') in (*junior.LANE_ROLES, junior.AGENT)
                  and str(state.get('pull_request')).lower() == key]
-        worktree = step.branch_worktree(key.partition('#')[0], node['headRefName'])
-        if worktree is None:
-            worktree = next((state['worktree'] for state in sorted(
-                known, key=lambda state: str(state.get('started') or ''), reverse=True)
-                if isinstance(state.get('worktree'), str)
-                and os.path.isdir(state['worktree'])), None)
+        repository = key.partition('#')[0]
+        directories = [state['worktree'] for state in sorted(
+            known, key=lambda state: str(state.get('started') or ''), reverse=True)
+            if isinstance(state.get('worktree'), str)]
+        worktree, loose, left = step.lane_worktree(repository, node['headRefName'], directories)
         if not known and worktree is None:
             round_.count(f'{kind}-elsewhere', pull_request)
             continue
@@ -613,7 +727,7 @@ def sonnets(round_, passing, free, limit, allowed):
         theirs = owner not in (None, 'none') and not any(
             state.get('agent') == junior.AGENT and state.get('owner') == owner
             and junior.junior_state(state.get('session')) != 'running' for state in known)
-        behind = behind or (kind == 'opus' and not theirs)
+        behind = behind or (kind == 'opus' and not theirs and not left)
 
         event, what = step.event(kind, node)
         entry = memory.get(key)
@@ -662,6 +776,10 @@ def sonnets(round_, passing, free, limit, allowed):
                 return free, allowed, True
         entry['at'] = passing.stamp(round_.clock())
         round_.save()
+        if left:
+            round_.count(f'{kind}-held',
+                         f'{pull_request} its worktree is on no branch and was not put back')
+            continue
         if worktree is None:
             round_.count(f'{kind}-held', f'{pull_request} no worktree')
             step.ask(kind, node, entry, 'worktree', event)
@@ -676,6 +794,9 @@ def sonnets(round_, passing, free, limit, allowed):
         if runs >= SONNET_RUNS:
             round_.count(f'{kind}-held', f'{pull_request} {SONNET_RUNS} runs did not move it')
             step.ask(kind, node, entry, 'runs', event)
+            continue
+        if loose and not step.settle(worktree, repository, node):
+            round_.count(f'{kind}-held', f'{pull_request} its worktree could not be put back')
             continue
         said = 'started'
         if round_.dry:
