@@ -131,14 +131,19 @@ is left behind. `script/rehearsal --list` prints its scenarios:
   are kept for it, and a third lane started when the first has ended is queued behind the second.
   It fails when a pass does not count waiting work, when new work takes a kept slot, or when a
   queued start does not get it.
+- `rework-report-macos`: `script/rework_report --selftest` runs with a stand-in `git` that answers a
+  `grep -E` pattern containing `\b` as macOS git does, with no match. It fails when the milestone
+  status pattern again relies on GNU `\b`, as on macOS where a finished roadmap file would be
+  reported as `None.` and self-test case 10 would fail.
 
 A run prints `rehearsal <scenario>: pass (<seconds> s)` or `FAIL` with each failed expectation, and
 its exit status is 0 only when every scenario passes. `jq` must be on `PATH`.
 
 What runs for real: `script/opencode_junior` with its orchestrator state and queue,
 `script/agent_id`, the repo-owner scripts `lease.py`, `triage.py`, `ledger.py`, `trust.py` and
-`deps.py`, `script/pr_wait`, `script/review_wait`, `script/orchestrator status` and
-`script/orchestrator pass --dry-run`. Each runs as a process under a scratch home, state folder and
+`deps.py`, `script/pr_wait`, `script/review_wait`, `script/rework_report`,
+`script/orchestrator status` and `script/orchestrator pass --dry-run`. Each runs as a process under
+a scratch home, state folder and
 cache, so no token or configuration of the host reaches it. The scenarios are in `script/rehearsal`
 and the role scripts are in `script/fixtures/rehearsal/`.
 
@@ -148,9 +153,10 @@ What is stood in for: opencode is `script/fixtures/opencode_junior/fake_opencode
 `gh` is `script/fixtures/rehearsal/gh`, which keeps one JSON file of state and answers only the
 calls the scenario makes. Any other call, any unknown GraphQL query and any unknown repository or
 number is refused and fails the scenario, so a new call in a script is never answered with an empty
-success. Each of those shell scripts, and `claude`, marks each command it takes from a definition
-with `# from <file>: <text>`, and a scenario fails before it runs when that text is no longer in the
-file.
+success. In `rework-report-macos`, a stand-in `git` gives macOS's answer to `\b` in a `grep -E`
+pattern and runs the real `git` otherwise. Each of those shell scripts, and `claude`, marks each
+command it takes from a definition with `# from <file>: <text>`, and a scenario fails before it runs
+when that text is no longer in the file.
 
 What it cannot show: whether a model follows its definition, or which issues it judges to belong
 together. No junior runs, so the hand-off is not rehearsed. Of `script/orchestrator pass` only the
@@ -1264,7 +1270,7 @@ junior that ended and that nobody took in ten minutes, or whose taker started no
 five, the Claude Sonnet senior of each lane that is
 due and, over a `claude_seniors` of 0, the Claude Opus senior of each security lane that is due, a
 senior for each lane whose senior ended with nothing to wait for, or with a wait whose named items
-have all merged or closed as completed (`script/orchestrator_idle.py`), the
+have all ended (`script/orchestrator_idle.py`; `script/sonnet_fallback.py`, "WHAT ENDS A WAIT"), the
 hourly sweep when it is due, the watch runs that an ended sweep, shepherd or senior asks for, over a
 `claude_seniors` of 0 the first Claude Opus senior of one security issue that has no pull request,
 and then a repository owner in each repository that passes the seating tests of
@@ -1295,7 +1301,8 @@ again once an hour ("When the provider refuses"). Once an hour a pass keeps one 
 ledger issue of nifeos/agent_workflow that lists each open draft that nothing works on and that no
 pass starts, with the reason (`script/orchestrator_unstarted.py`), and after an ended sweep its line
 has `orchestrator <n> (<session>)`, the count of that sweep's `ORCHESTRATOR` lines. A pass calls no
-model and waits for no run. A person runs it, or the timer below, once a person has turned that on.
+model, except in the small run that asks a held provider, and it waits for no other run. A person
+runs it, or the timer below, once a person has turned that on.
 Like `pause` and `start`, it is refused inside a session the launcher started. `script/orchestrator
 pass --dry-run` prints what a pass would do, starts nothing and is allowed there.
 `script/orchestrator status` also prints the
@@ -1343,7 +1350,10 @@ know one of those pull requests, it costs one more for each. The full check of a
 most once in 15 minutes, and once an hour when nothing changes there, save for a repository that the
 pass did not reach in its second round, which the next pass checks again, and costs a few requests
 for its issues and asks and more for each blocker, ready issue, held issue and open pull request it
-reads. An untriaged issue by an author who is not trusted costs the reads of its acceptance. A
+reads. A repository with an accepted assigned issue in its second round also costs one GraphQL read
+for its lapsed claims, and an assigned issue by an author who is not trusted costs the reads of its
+acceptance; one with no assigned issue costs none. An untriaged issue by an author who is not
+trusted costs the reads of its acceptance. A
 repository rests 30 minutes after a pass tried to seat it or its seat ended, and 120 minutes after a
 seat that failed or started no lane, because the seating tests do not see the whole launchable test.
 An open issue with the label `main-red` by a trusted author, which says that main is red there, lifts
@@ -1357,7 +1367,8 @@ count is at the limit. The cap does this once for a repository: while a second s
 recorded, which ends 2 hours after a pass last recorded it, the repository rests as usual. A pass
 seats owners for ready issues and asks first, and then, in the repositories where it found neither,
 for untriaged issues that an owner can act on and for issues whose hold looks over because every
-blocker has landed. The same such work, unchanged, gets two seats and then none for 24 hours. A pass
+blocker has landed and for assigned issues whose claim has lapsed. The same such work, unchanged,
+gets two seats and then none for 24 hours. A pass
 first runs `script/stable_worktree move`, and one that moved the checkout ends there, so the next
 runs the new code. `move` also detaches a checkout that is on `main` with no change and no commit of
 its own; any other branch, and a `main` with a change or a commit of its own, ends every pass as
@@ -1616,8 +1627,8 @@ One with a comment or review of a trusted author that another account edited is 
 the orchestrator, unless it already waits for the architect. Only a pull request by a trusted author
 is listed, and only a trusted author's `WAITING` line counts. The shepherd's hourly sweep runs it
 (`skills/queue/SKILL.md`), and acts on each line's route (`agents/shepherd.md`, "Stalled lanes");
-only a `new-lane` or `release` route releases an owner line. Private repositories are left out.
-`--repository <owner>/<repo>` reads that repository only.
+of these routes, only `new-lane` and `release` release an owner line. Private repositories are left
+out. `--repository <owner>/<repo>` reads that repository only.
 
 The route comes from the state of the owner, and of each owner string its `WAITING` reason names,
 as `script/owner_state show` gives it on this machine ("Owner state"): `leave` while one of them

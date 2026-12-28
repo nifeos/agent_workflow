@@ -248,7 +248,7 @@ def opus_refusal(node, fallback, stale, running):
     if reason is not None:
         return reason
     line, _answered = stale.waiting_state(stale.timed_events(node), node['body'], body_time)
-    return 'no answered review or ended junior' if line is None else None
+    return 'no answered review, ended junior or ended wait' if line is None else None
 
 
 def start_refusal(round_, kind, pull_request):

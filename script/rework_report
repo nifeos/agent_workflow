@@ -56,7 +56,7 @@ DAY = 86400
 WINDOW, REWORK, PUT_BACK, SHORTEST = 7 * DAY, 7 * DAY, 14 * DAY, 26
 DATA = ('.csv', '.tsv', '.lock', '.snap', '.svg')
 MARKED = r'^[^[:alnum:]]{0,6}(This (file|page) is )?generated (by|from) '
-FINISHED = r'^status: *(BUILT|DONE|COMPLETE)\b'
+FINISHED = r'^status: *(BUILT|DONE|COMPLETE)($|[^[:alnum:]_])'
 FACTORY = ('nifeos/agent_workflow', 'partsfoundry/crate-workflows',
            'partsfoundry/crate-workflows-test')
 USAGE = 'usage: script/rework_report [--until WHEN] <checkout>... | --selftest'
@@ -464,9 +464,11 @@ def selftest():
         road = 'design/roadmap/'
         ten = make('ten',
                    (12, {road + '1.md': block('PARTIAL'), road + '2.md': block('BUILT'),
-                         road + '3.md': block('PARTIAL'), road + '4.md': block('PARTIAL')}),
+                         road + '3.md': block('PARTIAL'), road + '4.md': block('PARTIAL'),
+                         road + '5.md': block('PARTIAL'), road + '6.md': block('PARTIAL')}),
                    (3, {road + '1.md': block('BUILT'), road + '3.md': block('REFUSED'),
-                        road + '4.md': block('BUILT', 30)}))
+                        road + '4.md': block('BUILT', 30), road + '5.md': block('BUILTISH'),
+                        road + '6.md': block('BUILT_OLD')}))
         check('10 milestones', section(read(ten), 'Milestones finished'),
               [f'- example/ten `{road}1.md`'])
 

@@ -9,9 +9,9 @@ variable is unset, the policy is `$XDG_CONFIG_HOME/agent_workflow/orchestrator.t
 `DEFAULTS` and says so once on stderr. A found file overlays `DEFAULTS` key by key; an unknown
 section or key, or a value of the wrong type or range, is refused. The keys are `slots`,
 `per_owner`, `disk_floor_gb`, `reserve_usd`, `unfinished_limit`, `unfinished_exempt`,
-`claude_seniors`, `flash_host`, `prune_command`, `order`, `minutes_per_rank`, `starts_per_day`,
-`seat_first`, `seat_skip`, `seats_max`, `new_work_status` and `session_tokens`; `load_policy` adds
-`source`, the path it read or `built-in-defaults`.
+`claude_seniors`, `claude_standard_until`, `flash_host`, `prune_command`, `order`,
+`minutes_per_rank`, `starts_per_day`, `seat_first`, `seat_skip`, `seats_max`, `new_work_status` and
+`session_tokens`; `load_policy` adds `source`, the path it read or `built-in-defaults`.
 
 `[host]` `unfinished_limit` and `unfinished_exempt` are read by the launcher's cap on unfinished
 pull requests (`script/unfinished_cap.py`). `unfinished_limit` is an integer at least 0 and is 24
@@ -31,6 +31,14 @@ bound refuses no Sonnet start. A checkout older than the key refuses a whole pol
 it (`unknown key`), so a person adds it only once every checkout on the host that starts runs has
 this code, and takes it out before one goes back behind it. The name `claude_seniors` is
 provisional, minted 2026-12-23 (UTC) in nifeos/agent_workflow#495.
+
+`[host]` `claude_standard_until` is the end time of standard Opus seniors: a UTC time of the form
+`2027-01-03T23:00:00Z`, and it is None when absent, from `CAP_DEFAULTS`. Absent is off, and a time
+in the past means off. It works inside `claude_seniors` and starts nothing at 0. Nothing reads it
+yet (nifeos/agent_workflow#556). A checkout older than the key refuses a whole policy file that
+holds it (`unknown key`), so a person adds it only once every checkout on the host that starts runs
+has this code, and takes it out before one goes back behind it. The name `claude_standard_until` is
+provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#556.
 
 `[host]` `flash_host` names what on the Vercel AI Gateway serves both Flash models: a key of
 `FLASH_HOSTS`, which gives the hosts it allows. It is `token-pass` when absent, from
@@ -256,14 +264,14 @@ PASS_DEFAULTS = {'starts_per_day': 200, 'seat_first': [], 'seat_skip': [], 'seat
                  'new_work_status': None}
 # The launcher's bounds, apart from DEFAULTS for the same reason.
 CAP_DEFAULTS = {'unfinished_limit': 24, 'unfinished_exempt': [], 'claude_seniors': 0,
-                'flash_host': 'token-pass'}
+                'claude_standard_until': None, 'flash_host': 'token-pass'}
 # The launcher's token ceiling, apart from DEFAULTS for the same reason.
 # Name: provisional, minted 2026-12-26 (UTC) by lane/375-spend-limits.
 BUDGET_DEFAULTS = {'session_tokens': 150000000}
 UNFINISHED_ENTRY = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(#[1-9][0-9]*)?')
 SECTIONS = {
     'host': ('slots', 'per_owner', 'disk_floor_gb', 'reserve_usd', 'unfinished_limit',
-             'unfinished_exempt', 'claude_seniors', 'flash_host'),
+             'unfinished_exempt', 'claude_seniors', 'claude_standard_until', 'flash_host'),
     'remediate': ('prune_command',),
     'queue': ('order', 'minutes_per_rank'),
     'pass': ('starts_per_day', 'seat_first', 'seat_skip', 'seats_max', 'new_work_status'),
@@ -389,6 +397,17 @@ def _check_value(path, key, value):
     elif key == 'claude_seniors':
         if not _is_int(value) or value < 0:
             raise Error(f'{path}: claude_seniors must be an integer at least 0')
+    elif key == 'claude_standard_until':
+        valid = isinstance(value, str) and bool(re.fullmatch(
+            r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z', value))
+        if valid:
+            try:
+                datetime.datetime.strptime(value, '%Y-%m-%dT%H:%M:%SZ')
+            except ValueError:
+                valid = False
+        if not valid:
+            raise Error(f'{path}: claude_standard_until must be a UTC time such as '
+                        '"2027-01-03T23:00:00Z"')
     elif key == 'flash_host':
         if not isinstance(value, str) or value not in FLASH_HOSTS:
             raise Error(f'{path}: flash_host must be one of '
