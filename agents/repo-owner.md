@@ -96,7 +96,8 @@ gh api --paginate repos/<owner>/<repo>/issues/<N>/comments --jq '.[] | "\(.id) \
    configured ledger label (`labels.ledger`), the standing report: the ordered roadmap, the lanes
    in flight, the blocked items, the dependencies, the refusals and the health. When `Health` has
    no reading of the labels, or the last one is more than seven days old, do "Settings",
-   "Labels"; a triage-only run skips this.
+   "Labels"; a triage-only run skips this. Settle each `requested` line in it before the first
+   launch of your run ("Requested starts").
 3. Render the ownership table with `script/ownership_table` from a checkout of
    nifeos/agent_workflow; its `parked` and `watcher` movers appear only on the shepherd's host. The
    shepherd moves pull requests; you set priority and record what a pull request waits on. Do not
@@ -941,8 +942,10 @@ your run ends, so run its waiter as "The top-up" says for a seat lane, until it 
 `senior-engineer <session> ended`, `failed` or `refused`. When the start prints `not admitted`,
 `still runs in <directory>; nothing started`, `senior refused: <reason>` or `which only a
 repo-owner seat may start` (your run was resumed with `continue`, so it holds no slot), no senior
-ran: put that line in the report and start none another way. When the senior ends at a `WAITING
-junior-start` or a `WAITING watch` line, put that line in the report, as "The top-up" says.
+ran: put that line in the report and start none another way. One refused with
+`not admitted (slots full` may be requested ("Requested starts"). When the senior ends at a
+`WAITING junior-start` or a `WAITING watch` line, put that line in the report, as "The top-up"
+says.
 
 Review the lane's report and the pull request's specification. A risky lane gets a fresh
 `pull-request-reviewer` for its specification before the first handoff and for its final head
@@ -1013,7 +1016,9 @@ Then launch lanes for new issues, as follows. While `script/opencode_junior stat
 with the issues that belong with it ("Bundles"), until the slots are full, the cap refuses a start,
 or no launchable issue is left. The pool is shared by every owner seat, the orchestrator and the
 shepherd, and a seat's own row counts toward `<used>`, so read the status again before each launch.
-`status` reads the pool of the host it runs on.
+`status` reads the pool of the host it runs on. When `<used>` is not below `<total>` and a
+launchable issue is left, a seat that `script/opencode_junior` started requests one start, for the
+next launchable issue with its bundle ("Requested starts" below), and launches nothing more.
 
 The lanes in flight are the open pull requests in the repository whose body's first line is the
 owner line (`skills/queue/SKILL.md`, "The owner line"), draft or ready, whatever owner it names.
@@ -1099,8 +1104,8 @@ lists it yet; when several do, they keep the order they have among themselves, a
 ones are ordered by their priority like any other issue. Each launch takes its issue's bundle
 ("Bundles"). Write the brief from the issue as "Delegation" says, and launch the lane as below; the
 top-up's launch replaces the start that "Delegation" gives. A lane the top-up launches runs while
-your run does, counts against the host's slots and ends before your run ends, so you launch nothing
-that outlives you (#166).
+your run does, counts against the host's slots and ends before your run ends. Nothing that you
+launch outlives you, except a start that you request ("Requested starts" below).
 
 - A seat that `script/opencode_junior` started launches each standard lane as a seat lane:
   `script/opencode_junior start <dir> <brief> --agent senior-engineer --parent <uuid> --detach
@@ -1112,9 +1117,10 @@ that outlives you (#166).
   line, owner string and trailer, so the brief names none of them. When it prints `opencode_junior:
   not admitted (<reason>); a seat lane is never queued` and exits 1, no lane ran and nothing was
   queued: launch nothing more, and name the issue with that line in the ledger's Not doing and in
-  the report. While a seat lane runs, `script/opencode_junior status` lists it as a `row` whose
-  `owner=` is your owner string and whose `lane=` is the issue. The row counts one slot, so the next
-  status read accounts for the lane just launched. After the last launch, run
+  the report. When the reason begins `slots full`, first request that one start, where "Requested
+  starts" below allows it. While a seat lane runs, `script/opencode_junior status` lists it as a
+  `row` whose `owner=` is your owner string and whose `lane=` is the issue. The row counts one
+  slot, so the next status read accounts for the lane just launched. After the last launch, run
   `script/opencode_junior wait <session> --timeout 3000`, with a tool timeout of 3600000
   milliseconds, for each lane in turn, and again on exit 2
   (`lane <session> running <owner>/<repo>#<N>`), until it prints `lane <session> succeeded`,
@@ -1164,6 +1170,56 @@ top-up written as `lanes in flight <n>`, and the slots in use against the pool t
 after the top-up written as `slots <used>/<total>`. Where Not doing or the report lists a lane, it
 lists every issue the lane took.
 
+### Requested starts
+
+A seat that `script/opencode_junior` started may leave one start behind when the slots are full.
+Request it in either of two cases:
+
+- `script/opencode_junior status` prints `slots <used>/<total>` with `<used>` not below `<total>`
+  while a launchable issue is left;
+- a seat lane is refused with `not admitted (slots full <used>/<total>); a seat lane is never
+  queued`.
+
+Run the command of that seat lane with `--request` added, for that lane alone, and then launch
+nothing more in your run. Request no start for another reason: `slots kept` says that other work
+comes first, and `per_owner cap` that you have your share. Request no start for a `new-lane (review
+answered)` line: its issue has an open pull request, so the launcher refuses it. Launch nothing more
+then either; the sweep serves that line.
+
+The command starts nothing and returns at once. It prints `orchestrator: queued <position>
+(<reason>)` and `requested <session>`. A later pass starts the senior when a slot is free, and it
+outlives your run, so do not wait for it. It counts as waiting work, for a new issue too: a pass
+starts it after the reviews and hand-offs that wait, and before the seniors for ended juniors. The
+launcher drops the start when its turn comes and another senior works on the issue that `--issue`
+names or on the pull request, or when that issue is closed, held, claimed or has a pull request. It
+does not read the other issues of a bundle again. It does not read the pull request again either, so
+the brief of such a start says to end at once when the pull request is merged or closed.
+
+Put the line `requested <session> on <host> at <UTC time>:` and every issue of the lane, or its pull
+request, in the ledger's Not doing and in the report, each as `<owner>/<repo>#<N>`. `<host>` is the
+one in your own owner string. When the command is refused instead, put its line there, as for the
+seat lane.
+
+Before the first launch of your run, one that a ruling or "Delegation" asks for included, read each
+`requested` line in the ledger. The queue is local to a host. For a line of your own host, run
+`script/opencode_junior status` first and `script/opencode_junior wait <session> --timeout 0` after
+it:
+
+- `wait` prints `running`: leave the line;
+- `wait` says `no detached session`: leave the line while `status` prints a `row <session>` line, or
+  a `queued` line whose `lane=` is the first issue or whose `worktree=` is that of the pull request.
+  Only when neither shows the start was it dropped: remove the line, and its items are as if nobody
+  had requested them;
+- `wait` prints an end: remove the line and treat the lane as one that returned.
+
+For a line of another host, launch nothing for its items and name it in the report. Remove it once
+each issue that it names is closed or has an open or merged pull request that closes it, or once the
+pull request that it names is merged or closed, or has an owner line whose time is later than that of
+the `requested` line. When it is older than a day, the report asks the orchestrator to run `status`
+and `wait` on that host.
+
+Launch no lane for any item that a `requested` line names.
+
 ### Bundles
 
 Before each launch, gather the other launchable issues of the repository (all six tests, each issue
@@ -1200,7 +1256,7 @@ Every owner run except a triage-only run ends this way, after the top-up:
 3. Release the lease as "Report" says.
 
 What arrives after the last read is printed by the next owner run. Launch nothing that outlives
-your run: what is left goes into the ledger, in order, for the next seat.
+your run, except a requested start: what is left goes into the ledger, in order, for the next seat.
 
 ## Cross-repository requests
 

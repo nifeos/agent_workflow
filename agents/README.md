@@ -104,7 +104,8 @@ subagent with opencode's `subagent` tool. A launcher-started seat starts a new s
 --issue <owner>/<repo>#<N>`, and a senior on an open lane pull request of its own repository with
 `--pull-request <owner>/<repo>#<N>` in place of `--issue`, never with the `subagent` tool, since the
 `hand-off` of such a senior is refused; a `new-lane (review answered)` line is the exception, which
-"The top-up" of `agents/repo-owner.md` starts with `--issue`; a senior starts its junior through
+"The top-up" of `agents/repo-owner.md` starts with `--issue`; at full slots it may queue one start
+with `--request` ("Requested starts" there); a senior starts its junior through
 `script/opencode_junior`, which supplies the owner ledger, the brief notes and the timeout, and its
 `pull-request-reviewer` through `script/review_wait run`.
 
