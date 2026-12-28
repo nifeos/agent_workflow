@@ -523,16 +523,18 @@ cut off is returned to after a hold of any length, and one that a pass was done 
 
 A DRY RUN does not fetch or move its checkout. It takes no lock, runs no `stable_worktree make`,
 `review_wait`, `junior-start`, `drain`, `wait` or `start`, runs no command for the Claude seniors
-but `git remote get-url origin` and `git worktree list --porcelain`, assumes that each start
-succeeds and writes no file of the pass; reading the state may create the launcher's own
-`orchestrator.json.lock`. It prints `would start review <pull request>`, `would start junior
-<session> <pull request>`, `would start queued <owner> <lane>`, `would return <pull request>` or
-`skip return <pull request> <why>` (after the one read; it runs no `wait` and edits nothing), `would
-sweep` or `skip sweep <word>`, `would watch <pull request>`, `would start sonnet <pull request>`,
-`would release <pull request>` or `skip sonnet <pull request> <reason>`, and for an Opus lane `would
-start opus <pull request>`, `would release <pull request>` or `skip opus <pull request> <reason>`,
-`would hold <repository> (<session> <session>)`, `would seat <repository> (<reference>)` and, for
-each repository it drops, `skip <repository> <reason>`.
+but `git remote get-url origin`, `git worktree list --porcelain` and the git commands that only
+read (`rev-list`, `--no-optional-locks status`, `merge-base`, `symbolic-ref`, `rev-parse`),
+assumes that each start succeeds and writes no file of the pass; reading the state may create the
+launcher's own `orchestrator.json.lock`. It prints `would start review <pull request>`, `would
+start junior <session> <pull request>`, `would start queued <owner> <lane>`, `would return <pull
+request>` or `skip return <pull request> <why>` (after the one read; it runs no `wait` and edits
+nothing), `would sweep` or `skip sweep <word>`, `would watch <pull request>`, `would put back
+<pull request>`, `would start sonnet <pull request>`, `would release <pull request>` or `skip
+sonnet <pull request> <reason>`, and for an Opus lane `would start opus <pull request>`, `would
+release <pull request>` or `skip opus <pull request> <reason>`, `would hold <repository> (<session>
+<session>)`, `would seat <repository> (<reference>)` and, for each repository it drops, `skip
+<repository> <reason>`.
 
 BUGS. While one role is still on `vercel/`, a hold there stops the pass for every role, those on a
 gateway of the host included.
@@ -15844,6 +15846,286 @@ Recommendation: A, because the class of the issue stands and only this cause hol
                 got['no owner line'] = lanes_word(Board(node))
             expect('security_lanes: a due lane whose owner does not hold it', got,
                    dict.fromkeys(got, False))
+
+            def loose(name, own=True, folder_of=None):
+                """A clone of nifeos/r and a detached worktree at the tip of lane/<name>, with two
+                own commits that change `f`, or none when `own` is False, and the remote refs."""
+                branch = f'lane/{name}'
+                clone, tree = repository_at(f'loose-{name}', 'https://github.com/nifeos/r.git',
+                                            branch)
+                if folder_of is not None:
+                    moved = os.path.join(checkouts_real, folder_of, f'{name}-tree')
+                    os.makedirs(os.path.dirname(moved), exist_ok=True)
+                    git('-C', clone, 'worktree', 'move', tree, moved)
+                    tree = moved
+
+                def commit(message):
+                    git('-C', tree, '-c', 'user.name=t', '-c', 'user.email=t@example.com',
+                        '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', message)
+
+                if own:
+                    with open(os.path.join(tree, '.gitignore'), 'w', encoding='utf-8') as fh:
+                        fh.write('ignored\n')
+                    with open(os.path.join(tree, 'f'), 'w', encoding='utf-8') as fh:
+                        fh.write('one\n')
+                    git('-C', tree, 'add', '.gitignore', 'f')
+                    commit('one')
+                    with open(os.path.join(tree, 'f'), 'w', encoding='utf-8') as fh:
+                        fh.write('two\n')
+                    with open(os.path.join(tree, 'ignored'), 'w', encoding='utf-8') as fh:
+                        fh.write('tracked\n')
+                    git('-C', tree, 'add', 'f')
+                    git('-C', tree, 'add', '-f', 'ignored')
+                    commit('two')
+                tip = git('-C', clone, 'rev-parse', f'refs/heads/{branch}')
+                main = git('-C', clone, 'rev-parse', 'refs/heads/main')
+                git('-C', clone, 'update-ref', 'refs/remotes/origin/main', main)
+                git('-C', clone, 'update-ref', f'refs/remotes/origin/{branch}', tip)
+                git('-C', tree, 'checkout', '-q', '--detach')
+                return clone, tree, branch
+
+            def loose_states(clone, last):
+                senior_ran('q', clone, pull_request='nifeos/r#9', minutes=200)
+                senior_ran('p', last, pull_request='nifeos/r#3', minutes=180)
+
+            def gone(name):
+                return os.path.join(checkouts_real, f'gone-{name}')
+
+            def git_state(tree):
+                env = {key: value for key, value in os.environ.items()
+                       if not key.startswith('GIT_')}
+
+                def one(*words):
+                    done = subprocess.run(['git', '-C', tree, *words], env=env,
+                                          capture_output=True, text=True)
+                    return done.returncode, done.stdout.strip()
+
+                return (one('rev-parse', 'HEAD'), one('symbolic-ref', '-q', 'HEAD'),
+                        one('status', '--porcelain'))
+
+            def branch_of(tree):
+                code, out = git_state(tree)[1]
+                return out if code == 0 else None
+
+            def ignored_text(tree):
+                try:
+                    with open(os.path.join(tree, 'ignored'), encoding='utf-8') as fh:
+                        return fh.read()
+                except FileNotFoundError:
+                    return None
+
+            def put_back_case(case, name):
+                clone, tree, branch = loose(name)
+                if case == 'the local branch one commit behind':
+                    first = git('-C', clone, 'rev-parse', f'{branch}~1')
+                    git('-C', clone, 'branch', '-f', branch, first)
+                elif case == 'HEAD one commit behind':
+                    git('-C', tree, 'checkout', '-q', '--detach', 'HEAD~1')
+                elif case == 'no local branch':
+                    git('-C', clone, 'branch', '-D', branch)
+                elif case == 'no local branch and HEAD one commit behind':
+                    git('-C', clone, 'branch', '-D', branch)
+                    git('-C', tree, 'checkout', '-q', '--detach', 'HEAD~1')
+                elif case == 'a worktree under pr-review beside the lane':
+                    reviewer = os.path.join(checkouts_real, 'pr-review', f'{name}-reviewer')
+                    os.makedirs(os.path.dirname(reviewer), exist_ok=True)
+                    tip = git('-C', clone, 'rev-parse', f'refs/remotes/origin/{branch}')
+                    git('-C', clone, 'worktree', 'add', '-q', '--detach', reviewer, tip)
+                return clone, tree, branch
+
+            got, want = {}, {}
+            for case, name in (
+                    ('everything at one commit', 'pb-one'),
+                    ('the local branch one commit behind', 'pb-behind-branch'),
+                    ('HEAD one commit behind', 'pb-behind-head'),
+                    ('no local branch', 'pb-no-branch'),
+                    ('no local branch and HEAD one commit behind', 'pb-no-branch-behind'),
+                    ('a worktree under pr-review beside the lane', 'pb-scratch')):
+                with lanes(seniors=False):
+                    clone, tree, branch = put_back_case(case, name)
+                    tip = git('-C', clone, 'rev-parse', f'refs/remotes/origin/{branch}')
+                    loose_states(clone, gone(name))
+                    gh = Board(lane(branch=branch))
+                    r = passing(gh)
+                    got[case] = (sonnet_starts_in(r), branch_of(tree),
+                                 git('-C', tree, 'rev-parse', 'HEAD') == tip,
+                                 f'put-back {sonnet_pr}' in r.parts)
+                    want[case] = ([sonnet_argv(worktree=tree)], f'refs/heads/{branch}', True,
+                                  True)
+            expect('loose worktree put back', got, want)
+
+            def left_clone(case, name):
+                folder = 'pr-review' if case == 'one under pr-review' else None
+                clone, tree, branch = loose(name, own=case != 'no commit of its own',
+                                             folder_of=folder)
+                tip = git('-C', clone, 'rev-parse', f'refs/remotes/origin/{branch}')
+                if case == 'a changed file':
+                    with open(os.path.join(tree, 'f'), 'w', encoding='utf-8') as fh:
+                        fh.write('changed\n')
+                elif case == 'an unpushed commit':
+                    with open(os.path.join(tree, 'f'), 'w', encoding='utf-8') as fh:
+                        fh.write('unpushed\n')
+                    git('-C', tree, 'add', 'f')
+                    git('-C', tree, '-c', 'user.name=t', '-c', 'user.email=t@example.com',
+                        '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'unpushed')
+                elif case == 'a diverged local branch':
+                    first = git('-C', clone, 'rev-parse', f'{branch}~1')
+                    git('-C', tree, 'checkout', '-q', '--detach', first)
+                    with open(os.path.join(tree, 'f'), 'w', encoding='utf-8') as fh:
+                        fh.write('diverged\n')
+                    git('-C', tree, 'add', 'f')
+                    git('-C', tree, '-c', 'user.name=t', '-c', 'user.email=t@example.com',
+                        '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'diverged')
+                    head = git('-C', tree, 'rev-parse', 'HEAD')
+                    git('-C', clone, 'update-ref', f'refs/remotes/origin/{branch}', head)
+                elif case == 'two candidates':
+                    other = os.path.join(checkouts_real, f'{name}-other')
+                    git('-C', clone, 'worktree', 'add', '-q', '--detach', other, tip)
+                elif case == 'a locked one':
+                    git('-C', clone, 'worktree', 'lock', tree)
+                elif case == 'one of another repository':
+                    copied = f'{clone}-copied'
+                    shutil.copytree(clone, copied)
+                    git('-C', copied, 'remote', 'set-url', 'origin',
+                        'https://github.com/nifeos/other.git')
+                    with open(os.path.join(tree, '.git'), encoding='utf-8') as fh:
+                        link = fh.read()
+                    with open(os.path.join(tree, '.git'), 'w', encoding='utf-8') as fh:
+                        fh.write(link.replace(f'{clone}/', f'{copied}/'))
+                elif case == 'an ignored file':
+                    git('-C', tree, 'checkout', '-q', '--detach', f'{tip}~1')
+                    with open(os.path.join(tree, 'ignored'), 'w', encoding='utf-8') as fh:
+                        fh.write('kept\n')
+                return clone, tree, branch
+
+            got, want = {}, {}
+            for case, name in (
+                    ('a changed file', 'left-changed'),
+                    ('an unpushed commit', 'left-unpushed'),
+                    ('no commit of its own', 'left-none'),
+                    ('a diverged local branch', 'left-diverged'),
+                    ('two candidates', 'left-two'),
+                    ('a locked one', 'left-locked'),
+                    ('one under pr-review', 'left-scratch'),
+                    ('one of another repository', 'left-other'),
+                    ('an ignored file', 'left-ignored')):
+                ignored = case == 'an ignored file'
+                for scenario in ('gone', 'loose'):
+                    clone, tree, branch = left_clone(case, f'{name}-{scenario}')
+                    before = (git_state(tree), ignored_text(tree))
+                    with lanes(seniors=False):
+                        loose_states(clone, gone(f'{name}-{scenario}')
+                                     if scenario == 'gone' else tree)
+                        gh = Board(lane(branch=branch))
+                        r = passing(gh)
+                        after = (git_state(tree), ignored_text(tree))
+                        if ignored:
+                            parts, posted = [
+                                f'sonnet-held 1 ({sonnet_pr} its worktree could not be put '
+                                'back)'], False
+                        elif scenario == 'gone':
+                            parts, posted = [
+                                f'sonnet-held 1 ({sonnet_pr} no worktree)',
+                                f'asked 1 ({sonnet_pr} worktree)'], True
+                        else:
+                            parts, posted = [
+                                f'sonnet-held 1 ({sonnet_pr} its worktree is on no branch and '
+                                'was not put back)'], False
+                        got[case, scenario] = (sonnet_starts_in(r), after == before,
+                                               sonnet_parts(r), bool(gh.posts))
+                        want[case, scenario] = ([], True, parts, posted)
+            expect('loose worktree left', got, want)
+
+            with lanes(seniors=False, claude_seniors=1):
+                clone, tree, branch = loose('opus-put-back')
+                tip = git('-C', clone, 'rev-parse', f'refs/remotes/origin/{branch}')
+                loose_states(clone, gone('opus-put-back'))
+                gh = Board(secure(branch=branch))
+                r = passing(gh)
+                expect('loose worktree, Claude senior',
+                       (opus_starts_in(r), branch_of(tree),
+                        git('-C', tree, 'rev-parse', 'HEAD') == tip,
+                        f'put-back {sonnet_pr}' in r.parts),
+                       ([opus_argv(worktree=tree)], f'refs/heads/{branch}', True, True))
+
+            with lanes(seniors=False, claude_seniors=1):
+                clone, tree, branch = loose('opus-held')
+                with open(os.path.join(tree, 'f'), 'w', encoding='utf-8') as fh:
+                    fh.write('changed\n')
+                before = git_state(tree)
+                loose_states(clone, tree)
+                gh = Board(secure(branch=branch))
+                r = passing(gh)
+                expect('loose worktree, Claude senior held',
+                       (opus_starts_in(r), sonnet_starts_in(r), opus_parts(r),
+                        git_state(tree) == before, gh.posts, gh.unexpected),
+                       ([], [], [f'opus-held 1 ({sonnet_pr} its worktree is on no branch and '
+                                 'was not put back)'], True, [], []))
+
+            with lanes(seniors=False, claude_seniors=1):
+                clone, tree, branch = loose('opus-holds')
+                with open(os.path.join(tree, 'f'), 'w', encoding='utf-8') as fh:
+                    fh.write('changed\n')
+                loose_states(clone, tree)
+                expect('loose worktree left holds no other work',
+                       lanes_word(Board(secure(branch=branch))), True)
+
+            with lanes(seniors=False):
+                clone, tree, branch = loose('dry-run')
+                before = (git_state(tree), read('pass.json'))
+                loose_states(clone, gone('dry-run'))
+                gh = Board(lane(branch=branch))
+                r = passing(gh, dry=True)
+                expect('loose worktree, dry run',
+                       ([line for line in r.lines
+                         if line.startswith(('would put back', 'would start sonnet'))],
+                        any('switch' in call for call in r.commands.gits),
+                        (git_state(tree), read('pass.json')) == before,
+                        os.path.exists(os.path.join(folder(module), 'pass-briefs'))),
+                       ([f'would put back {sonnet_pr}', f'would start sonnet {sonnet_pr}'],
+                        False, True, False))
+
+            class ChangedBetween(Commands):
+                """A file of `tree` changes after the pass chose it and before the switch."""
+
+                def __init__(self, tree):
+                    super().__init__()
+                    self.tree = tree
+
+                def __call__(self, argv, seconds, stop_seconds):
+                    if argv[3:4] == ['rev-list'] and any(
+                            'rev-list' in call for call in self.gits):
+                        with open(os.path.join(self.tree, 'f'), 'w', encoding='utf-8') as fh:
+                            fh.write('changed\n')
+                    return super().__call__(argv, seconds, stop_seconds)
+
+            with lanes(seniors=False):
+                clone, tree, branch = loose('changed-between')
+                loose_states(clone, gone('changed-between'))
+                r = passing(Board(lane(branch=branch)), ChangedBetween(tree))
+                expect('loose worktree changed before the switch',
+                       (sonnet_starts_in(r), branch_of(tree), sonnet_parts(r)),
+                       ([], None, [f'sonnet-held 1 ({sonnet_pr} its worktree could not be put '
+                                   'back)']))
+
+            with lanes(seniors=False):
+                clone, tree, branch = loose('dash')
+                loose_states(clone, gone('dash'))
+                r = passing(Board(lane(branch='-x')))
+                expect('loose worktree, a branch that git would read as an option',
+                       (sonnet_starts_in(r), any('rev-list' in call for call in r.commands.gits),
+                        sonnet_parts(r)),
+                       ([], False, [f'sonnet-held 1 ({sonnet_pr} no worktree)',
+                                    f'asked 1 ({sonnet_pr} worktree)']))
+
+            with lanes(seniors=False):
+                clone, tree, branch = loose('another-branch')
+                git('-C', tree, 'switch', '-q', branch)
+                loose_states(clone, tree)
+                r = passing(Board(lane(branch='lane/not-here')))
+                expect("the last run's directory on another branch",
+                       (sonnet_starts_in(r), branch_of(tree)),
+                       ([sonnet_argv(worktree=tree)], f'refs/heads/{branch}'))
 
             def issues_found(gh, commands=None, minutes=0):
                 return round_fields(gh, commands, minutes)[1]
