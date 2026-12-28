@@ -11,8 +11,8 @@ one nonempty line; the script posts one `Branch:`, `Done:`, `Left:` comment on e
 and then closes the pull request. With neither option, it reads every linked issue and its
 comments: a trusted author's issue body or comment, judged by `trust.py`'s `wait_trust`, must
 carry a matching `Branch:`, `Done:` and `Left:` block in one text. Any other text is refused.
-The branch stays: the script never passes `--delete-branch`. It changes no Dependabot pull
-request; it is for lane pull requests.
+The branch stays: the script never passes `--delete-branch`. A pull request whose author is
+`dependabot[bot]` is refused with exit 3 and not changed; it is for lane pull requests.
 
 Exit 0 when the pull request is closed, 1 for a failure (a failed `gh` call included), 2 for a
 usage error, and 3 for a refusal, when nothing was commented or closed. `--selftest` uses no
@@ -20,6 +20,7 @@ network and prints `close_pull_request selftest: <n> cases pass`, or one line pe
 stderr and exit 1. The name `close_pull_request` is provisional.
 
 BUGS: a passing "part of #N" in prose links N.
+BUGS: after exit 1 with `--done` and `--left`, some linked issues may already hold the comment.
 """
 import contextlib
 import importlib.machinery
@@ -141,13 +142,18 @@ def close_pull_request(target, issues=(), done=None, left=None, run=run_gh, trus
     try:
         pull = json.loads(run([
             'pr', 'view', number, '-R', full_repo, '--json',
-            'number,state,mergedAt,headRefName,body,closingIssuesReferences']) or '{}')
+            'number,state,mergedAt,headRefName,body,closingIssuesReferences,author']) or '{}')
     except (Failure, ValueError) as err:
         return 1, f'close_pull_request: {err}'
     if not isinstance(pull, dict):
         return 1, 'close_pull_request: the pull request read is malformed'
     if pull.get('state') != 'OPEN' or pull.get('mergedAt') is not None:
         return 3, f'close_pull_request: refused: {target} is not an open unmerged pull request'
+    author = pull.get('author')
+    login = author.get('login') if isinstance(author, dict) else None
+    if isinstance(login, str) and login.lower() == 'dependabot[bot]':
+        return 3, (f'close_pull_request: refused: {target} is a Dependabot pull request; '
+                   f'this closes lane pull requests only')
     linked = linked_issues(pull, full_repo, issues)
     if not linked:
         return 3, (f'close_pull_request: refused: {target} names no issue; add its branch, '
@@ -272,6 +278,8 @@ def selftest():
                 return json.dumps(self.pull)
             if args[:2] in (['pr', 'close'], ['issue', 'comment']):
                 return ''
+            if args[:1] == ['api'] and any('/members' in a for a in args):
+                return 'calef\n'
             ref = args[-1].replace('repos/', '').replace('/comments', '').replace('/issues/', '#')
             if args[:1] == ['api'] and ref in self.issues:
                 return json.dumps(self.comments.get(ref, []) if args[-1].endswith('/comments')
@@ -291,6 +299,9 @@ def selftest():
         f = Fake(pull(state=state, mergedAt=merged)); code, msg = close(f)
         statuses.append((code, 'is not an open unmerged' in msg, len(f.calls)))
     add('2: merged or closed refused', statuses, [(3, True, 1)] * 2)
+    f = Fake(pull(body='Part of #2', author={'login': 'dependabot[bot]'}), issues={'o/r#2': iss(block)})
+    code, msg = close(f)
+    add('2b: Dependabot pull request refused', (code, 'is a Dependabot pull request; this closes lane pull requests only' in msg, writes(f)), (3, True, []))
     f = Fake(pull()); add('3: no linked issue refused', (close(f)[0], len(f.calls)), (3, 1))
     bodies = ['Part of #5', 'Part of x/y#5', 'Part of [#5](u)', 'Part of [x/y#5](u)',
               '`Part of #5`', '```\nPart of #5\n```']
@@ -320,6 +331,10 @@ def selftest():
     bot = lambda login: trust_mod.author_trusted(login, trust_mod.wait_trust(fixed))
     f = Fake(pull(body='Part of #2'), issues={'o/r#2': {'body': '', 'user': None}}, comments={'o/r#2': [[{'body': block, 'user': {'login': 'nifeos-agents[bot]'}}]]})
     add('13: nifeos-agents[bot] closes', (close(f, trusted=bot)[0], bool(closes(f))), (0, True))
+    f = Fake(pull(body='Part of #2'), issues={'o/r#2': {'body': '', 'user': None}}, comments={'o/r#2': [[{'body': block, 'user': {'login': 'nifeos-agents[bot]'}}]]})
+    code, msg = close_pull_request(target, run=f, trusted=None)
+    member_reads = [c for c in f.calls if any('/members' in a for a in c)]
+    add('13b: trusted=None reads real config and closes on bot comment', (code, len(member_reads), bool(closes(f))), (0, 2, True))
     f = Fake(pull(body='Part of #2\nPart of o/r#3')); code, msg = close(f, done='did', left='left')
     comments = [c for c in f.calls if c[:2] == ['issue', 'comment']]
     add('14,19: comments before exact close', (code, msg, comments, [c[:2] for c in writes(f)], closes(f)),
@@ -327,13 +342,14 @@ def selftest():
          [['issue', 'comment', '2', '-R', 'o/r', '--body', rest_comment(branch, 'did', 'left')],
           ['issue', 'comment', '3', '-R', 'o/r', '--body', rest_comment(branch, 'did', 'left')]],
          [['issue', 'comment']] * 2 + [['pr', 'close']], [['pr', 'close', '1', '-R', 'o/r']]))
-    fails = [('pr view', ('pr view',), None, None),
-             ('issue read', ('repos/o/r/issues/2',), None, None),
-             ('comments read', ('repos/o/r/issues/2/comments',), None, None),
-             ('comment write', ('issue comment',), 'd', 'l'), ('close', ('pr close',), 'd', 'l')]
+    fails = [('pr view', ('pr view',), None, None, None),
+             ('issue read', ('repos/o/r/issues/2',), None, None, None),
+             ('comments read', ('repos/o/r/issues/2/comments',), None, None, {'o/r#2': iss(block)}),
+             ('comment write', ('issue comment',), 'd', 'l', None),
+             ('close', ('pr close',), 'd', 'l', None)]
     statuses = []
-    for label, fail, done, left in fails:
-        f = Fake(pull(body='Part of #2'), fail=fail)
+    for label, fail, done, left, issues in fails:
+        f = Fake(pull(body='Part of #2'), issues=issues, fail=fail)
         statuses.append((close(f, done=done, left=left)[0], bool(closes(f)) if label != 'close' else True))
     add('15: failed calls return 1 and never close', statuses, [(1, False)] * 4 + [(1, True)])
     bad = (['close_pull_request'], ['close_pull_request', 'o/r'], ['close_pull_request', 'o/r#1', '--unknown'],
