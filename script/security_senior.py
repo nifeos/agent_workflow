@@ -11,7 +11,8 @@ THE PROOF. An Opus senior starts only from what the pull request itself shows. `
 line that says why no senior starts, or None. The first rule that holds decides:
 
 1. rules 1 to 4 of `script/sonnet_fallback.py`: the pull request can be read, it is an open draft,
-   it is not from a fork, a trusted author wrote it, and no list of it is longer than one read;
+   it is not from a fork, a trusted author wrote it, and no list of it is longer than the nodes
+   read;
 2. `security_reason` of `script/senior_model` gives nothing:
    `it is not shown to be a security lane; apply the test in script/senior_model, then add a
    Security: yes line or start a senior on the default model`;

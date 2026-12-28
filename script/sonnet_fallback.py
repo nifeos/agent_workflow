@@ -88,7 +88,9 @@ such wait and reads nothing.
 
 BUGS. An issue that a workflow closed, as `github-actions[bot]`, ends no wait; a trusted account
 changes the line or closes the issue again. A new base branch that changes the list of files between
-two pages, but neither the head commit nor the count, is not seen.
+two pages, but neither the head commit nor the count, is not seen. A renamed file is read under its
+new path alone, so a listed file that a pull request renames to a path that is not listed is not
+seen.
 
 Name: provisional, minted 2026-12-22 (UTC) in nifeos/agent_workflow#418, with its functions `read`,
 `lines` and `refusal`. `newest_stop` and `stop_refusal`: provisional, minted 2026-12-23 (UTC) by
