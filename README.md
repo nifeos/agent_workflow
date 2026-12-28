@@ -37,6 +37,9 @@ script takes its color from the checked copy `agents/repo-owner/label_palette.js
 It also refuses the old name of the orchestrator's role as a route, in a `WAITING` line and in the
 old label name, in the same files and under `.opencode/`. The ordinary word for a person who
 maintains a project passes.
+It holds the size of each agent definition, task file and skill: 16,000 characters, or for a file
+that had more when the rule came its number in `OVER_LIMIT` of `script/lint`, which only falls. A
+change that would take a file over moves text to the file where it is needed, or cuts it.
 `script/lint` runs
 `agents/repo-owner/scripts/palette.py check-copy`, which clones partsfoundry/crate-workflows, so a
 full lint reads GitHub once; when the palette cannot be read, lint fails and says that the palette
