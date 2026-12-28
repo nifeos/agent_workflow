@@ -1,0 +1,366 @@
+#!/usr/bin/env python3
+"""Close an unmerged pull request once its issue names the branch and what is left.
+
+    script/close_pull_request <owner>/<repo>#<N> [--issue <owner>/<repo>#<M>]... [--done <text> --left <text>]
+    script/close_pull_request --selftest
+
+The pull request must be open and unmerged. It must name at least one issue through its closing
+references, a `Part of #N` or `Part of <owner>/<repo>#N` line in its body, or an `--issue` option;
+code spans and fenced blocks do not link an issue. With both `--done` and `--left`, each must be
+one nonempty line; the script posts one `Branch:`, `Done:`, `Left:` comment on every linked issue
+and then closes the pull request. With neither option, it reads every linked issue and its
+comments: a trusted author's issue body or comment, judged by `trust.py`'s `wait_trust`, must
+carry a matching `Branch:`, `Done:` and `Left:` block in one text. Any other text is refused.
+The branch stays: the script never passes `--delete-branch`. It changes no Dependabot pull
+request; it is for lane pull requests.
+
+Exit 0 when the pull request is closed, 1 for a failure (a failed `gh` call included), 2 for a
+usage error, and 3 for a refusal, when nothing was commented or closed. `--selftest` uses no
+network and prints `close_pull_request selftest: <n> cases pass`, or one line per failure on
+stderr and exit 1. The name `close_pull_request` is provisional.
+
+BUGS: a passing "part of #N" in prose links N.
+"""
+import contextlib
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+TARGET = re.compile(r'(?P<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(?P<number>[0-9]+)')
+PART_OF = re.compile(r'(?i)\bPart\s+of\s+\[?(?:(?P<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+))?#(?P<number>[0-9]+)\b')
+CODE = re.compile(r'(?s)```.*?```|`[^`\n]*`')
+HERE = os.path.dirname(os.path.realpath(__file__))
+class Failure(Exception):
+    """A GitHub call or a read failed."""
+def run_gh(args):
+    """Run `gh` with `args` and return stdout, or raise `Failure`."""
+    out = subprocess.run(['gh', *args], capture_output=True, text=True)
+    if out.returncode != 0:
+        raise Failure(out.stderr.strip() or f'gh: exit {out.returncode}')
+    return out.stdout
+def parse_target(text):
+    """`(owner, repo, number)` from `<owner>/<repo>#<N>`, or raise `Failure`."""
+    matched = TARGET.fullmatch(text) if isinstance(text, str) else None
+    if not matched:
+        raise Failure(f'not a pull request: {text}')
+    owner, repo = matched.group('repo').split('/', 1)
+    return owner, repo, matched.group('number')
+def linked_issues(pull, repository, extra=()):
+    """The ordered, distinct issue refs the pull request names, as `owner/repo#N`."""
+    refs = []
+    for node in pull.get('closingIssuesReferences') or []:
+        if not isinstance(node, dict):
+            continue
+        repo, found = None, node.get('repository')
+        if isinstance(found, dict):
+            name, owner = found.get('name'), found.get('owner')
+            login = owner.get('login') if isinstance(owner, dict) else None
+            if isinstance(name, str) and isinstance(login, str):
+                repo = f'{login}/{name}'
+        if node.get('number') is not None:
+            refs.append(f'{repo or repository}#{node["number"]}')
+    for matched in PART_OF.finditer(CODE.sub('', pull.get('body') or '')):
+        refs.append(f'{matched.group("repo") or repository}#{matched.group("number")}')
+    refs.extend(extra)
+    seen, out = set(), []
+    for ref in refs:
+        if ref not in seen:
+            seen.add(ref)
+            out.append(ref)
+    return out
+def _module(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(module)
+    return module
+def _load_trust():
+    """(config, trust) loaded from this repository without writing bytecode."""
+    root = os.path.normpath(os.path.join(HERE, '..', 'agents', 'repo-owner', 'scripts'))
+    saved_bytecode, saved_config = sys.dont_write_bytecode, sys.modules.pop('config', None)
+    sys.dont_write_bytecode = True
+    try:
+        return (_module('close_pull_request_config', os.path.join(root, 'config.py')),
+                _module('close_pull_request_trust', os.path.join(root, 'trust.py')))
+    finally:
+        sys.dont_write_bytecode = saved_bytecode
+        if saved_config is None:
+            sys.modules.pop('config', None)
+        else:
+            sys.modules['config'] = saved_config
+def trusted_authors(run):
+    """Predicate over trusted wait authors, from this repository's config and trust modules."""
+    try:
+        config, trust = _load_trust()
+        loaded = trust.load_trust(config.load(), run=lambda *args: run(args))
+        waiting = trust.wait_trust(loaded)
+        return lambda login: trust.author_trusted(login, waiting)
+    except Exception as err:
+        raise Failure(str(err) or type(err).__name__)
+def rest_lines(text):
+    """The `Branch:`, `Done:` and `Left:` values of one text."""
+    found = {}
+    for line in (text or '').splitlines():
+        line = line.strip()
+        if line.startswith('Branch:'):
+            found['Branch'] = line[len('Branch:'):].strip().strip('`').strip()
+        elif line.startswith('Done:'):
+            found['Done'] = line[len('Done:'):].strip()
+        elif line.startswith('Left:'):
+            found['Left'] = line[len('Left:'):].strip()
+    return found
+def rest_problem(texts, branch):
+    """The missing labels of the text that lacks the fewest, or None when one is complete."""
+    texts = list(texts)
+    if not texts:
+        return 'Branch, Done, Left'
+    best = None
+    for text in texts:
+        found = rest_lines(text)
+        missing = [label for label, value in (
+            ('Branch', found.get('Branch') if found.get('Branch') == branch else None),
+            ('Done', found.get('Done')), ('Left', found.get('Left'))) if not value]
+        if not missing:
+            return None
+        if best is None or len(missing) < len(best):
+            best = missing
+    return ', '.join(best)
+def rest_comment(branch, done, left):
+    """The three comment lines naming the branch, what is done and what is left."""
+    return f'Branch: `{branch}`\nDone: {done}\nLeft: {left}'
+def close_pull_request(target, issues=(), done=None, left=None, run=run_gh, trusted=None):
+    """Close `target` when its issue names the branch and what is left; see the docstring."""
+    try:
+        owner, repo, number = parse_target(target)
+    except Failure as err:
+        return 1, f'close_pull_request: {err}'
+    full_repo = f'{owner}/{repo}'
+    try:
+        pull = json.loads(run([
+            'pr', 'view', number, '-R', full_repo, '--json',
+            'number,state,mergedAt,headRefName,body,closingIssuesReferences']) or '{}')
+    except (Failure, ValueError) as err:
+        return 1, f'close_pull_request: {err}'
+    if not isinstance(pull, dict):
+        return 1, 'close_pull_request: the pull request read is malformed'
+    if pull.get('state') != 'OPEN' or pull.get('mergedAt') is not None:
+        return 3, f'close_pull_request: refused: {target} is not an open unmerged pull request'
+    linked = linked_issues(pull, full_repo, issues)
+    if not linked:
+        return 3, (f'close_pull_request: refused: {target} names no issue; add its branch, '
+                   f'what is done and what is left to the issue first')
+    head = pull.get('headRefName') or ''
+    if done is not None or left is not None:
+        done_text, left_text = '' if done is None else done, '' if left is None else left
+        if (not done_text.strip() or not left_text.strip()
+                or '\n' in done_text or '\r' in done_text
+                or '\n' in left_text or '\r' in left_text):
+            return 3, ('close_pull_request: refused: --done and --left must each be '
+                       'nonempty and hold no newline')
+        body = rest_comment(head, done_text.strip(), left_text.strip())
+        for ref in linked:
+            issue_repo, _, issue_number = ref.partition('#')
+            try:
+                run(['issue', 'comment', issue_number, '-R', issue_repo, '--body', body])
+            except Failure as err:
+                return 1, f'close_pull_request: {err}'
+    else:
+        if trusted is None:
+            try:
+                trusted = trusted_authors(run)
+            except Failure as err:
+                return 1, f'close_pull_request: {err}'
+        problems = []
+        for ref in linked:
+            issue_repo, _, issue_number = ref.partition('#')
+            try:
+                issue_data = json.loads(
+                    run(['api', f'repos/{issue_repo}/issues/{issue_number}']) or '{}')
+                pages = json.loads(run([
+                    'api', '--paginate', '--slurp',
+                    f'repos/{issue_repo}/issues/{issue_number}/comments']) or '[]')
+                if not isinstance(issue_data, dict) or not isinstance(pages, list):
+                    raise ValueError('the issue read is malformed')
+                comments = []
+                for page in pages:
+                    if not isinstance(page, list):
+                        raise ValueError('the comments read is malformed')
+                    comments.extend(page)
+            except (Failure, ValueError) as err:
+                return 1, f'close_pull_request: {err}'
+            texts = []
+            user = issue_data.get('user')
+            login = user.get('login') if isinstance(user, dict) else None
+            if trusted(login):
+                texts.append(issue_data.get('body') or '')
+            for comment in comments:
+                user = comment.get('user') if isinstance(comment, dict) else None
+                login = user.get('login') if isinstance(user, dict) else None
+                if trusted(login):
+                    texts.append(comment.get('body') or '')
+            missing = rest_problem(texts, head)
+            if missing:
+                problems.append(f'{ref}: {missing}')
+        if problems:
+            return 3, (f'close_pull_request: refused: {target} lacks the rest on '
+                       + '; '.join(problems))
+    try:
+        run(['pr', 'close', number, '-R', full_repo])
+    except Failure as err:
+        return 1, f'close_pull_request: {err}'
+    return 0, f'closed {target} branch {head}'
+def usage():
+    print(__doc__.split('\n\n')[1], file=sys.stderr)
+    return 2
+def main(argv):
+    """Run `script/close_pull_request`; the exit codes are in the docstring."""
+    args = argv[1:]
+    if args == ['--selftest']:
+        return selftest()
+    if not args:
+        return usage()
+    try:
+        parse_target(args[0])
+    except Failure:
+        return usage()
+    issues, done, left, index = [], None, None, 1
+    while index < len(args):
+        option = args[index]
+        if option == '--issue' and index + 1 < len(args):
+            if not TARGET.fullmatch(args[index + 1]):
+                return usage()
+            issues.append(args[index + 1])
+        elif option == '--done' and index + 1 < len(args) and done is None:
+            done = args[index + 1]
+        elif option == '--left' and index + 1 < len(args) and left is None:
+            left = args[index + 1]
+        else:
+            return usage()
+        index += 2
+    if (done is None) != (left is None):
+        return usage()
+    code, message = close_pull_request(args[0], issues=issues, done=done, left=left)
+    print(message, file=sys.stdout if code == 0 else sys.stderr)
+    return code
+def selftest():
+    """Exercise the checks and calls against fake GitHub answers; 0 when every case holds."""
+    checks = []
+    add = lambda name, got, want: checks.append((name, got, want))
+    target, branch = 'o/r#1', 'lane/855-x'
+    block = f'Branch: `{branch}`\nDone: did\nLeft: left'
+    calef = lambda login: login == 'calef'
+    def iss(body, login='calef'):
+        return {'body': body, 'user': {'login': login}}
+    def pull(**kw):
+        base = {'number': 1, 'state': 'OPEN', 'mergedAt': None, 'headRefName': branch,
+                'body': '', 'closingIssuesReferences': []}
+        base.update(kw)
+        return base
+    class Fake:
+        def __init__(self, p, issues=None, comments=None, fail=()):
+            self.pull, self.issues, self.comments = p, issues or {}, comments or {}
+            self.fail, self.calls = tuple(fail), []
+        def __call__(self, args):
+            args = list(args)
+            self.calls.append(args)
+            if any(s in ' '.join(args) for s in self.fail):
+                raise Failure('gh failed')
+            if args[:2] == ['pr', 'view']:
+                return json.dumps(self.pull)
+            if args[:2] in (['pr', 'close'], ['issue', 'comment']):
+                return ''
+            ref = args[-1].replace('repos/', '').replace('/comments', '').replace('/issues/', '#')
+            if args[:1] == ['api'] and ref in self.issues:
+                return json.dumps(self.comments.get(ref, []) if args[-1].endswith('/comments')
+                                  else self.issues[ref])
+            raise Failure(f'unexpected call: {" ".join(args)}')
+    def close(f, **kw):
+        kw.setdefault('trusted', calef)
+        return close_pull_request(target, run=f, **kw)
+    def writes(f):
+        return [c[:2] for c in f.calls if c[:2] in (['pr', 'close'], ['issue', 'comment'])]
+    def closes(f):
+        return [c for c in f.calls if c[:2] == ['pr', 'close']]
+    f = Fake(pull(body='Part of #2'), issues={'o/r#2': iss('nothing')}); code, msg = close(f)
+    add('1: lacking rest refused', (code, 'lacks the rest on o/r#2' in msg, writes(f)), (3, True, []))
+    statuses = []
+    for state, merged in (('MERGED', '2026-01-01T00:00:00Z'), ('CLOSED', None)):
+        f = Fake(pull(state=state, mergedAt=merged)); code, msg = close(f)
+        statuses.append((code, 'is not an open unmerged' in msg, len(f.calls)))
+    add('2: merged or closed refused', statuses, [(3, True, 1)] * 2)
+    f = Fake(pull()); add('3: no linked issue refused', (close(f)[0], len(f.calls)), (3, 1))
+    bodies = ['Part of #5', 'Part of x/y#5', 'Part of [#5](u)', 'Part of [x/y#5](u)',
+              '`Part of #5`', '```\nPart of #5\n```']
+    add('4-5: part of links', [linked_issues(
+        {'body': b, 'closingIssuesReferences': []}, 'o/r') for b in bodies],
+        [['o/r#5'], ['x/y#5'], ['o/r#5'], ['x/y#5'], [], []])
+    add('7: closing references', linked_issues({'body': '', 'closingIssuesReferences': [
+        {'number': 7, 'repository': {'name': 'other', 'owner': {'login': 'org'}}},
+        {'number': 8}]}, 'o/r'), ['org/other#7', 'o/r#8'])
+    f = Fake(pull(body='Part of #2'), issues={'o/r#2': iss('')}, comments={'o/r#2': [[iss('page one')], [iss(block)]]})
+    add('6: two pages read', (close(f)[0], any(c[:4] == ['api', '--paginate', '--slurp', 'repos/o/r/issues/2/comments'] for c in f.calls)), (0, True))
+    f = Fake(pull(), issues={'x/y#9': iss(block)})
+    add('8: --issue closes', (close(f, issues=['x/y#9'])[0], ['pr', 'close', '1', '-R', 'o/r'] in f.calls), (0, True))
+    f = Fake(pull(body='Part of #2'), issues={'o/r#2': iss(block)}); code, msg = close(f)
+    add('9: trusted body closes without comment', (code, writes(f), msg), (0, [['pr', 'close']], 'closed o/r#1 branch lane/855-x'))
+    f = Fake(pull(body='Part of #2'), issues={'o/r#2': iss(f'Branch: `lane/other`\nDone: d\nLeft: l')}); code, msg = close(f)
+    add('10: wrong branch', (code, msg.endswith('lacks the rest on o/r#2: Branch')), (3, True))
+    f = Fake(pull(body='Part of #2'), issues={'o/r#2': iss(f'Branch: `{branch}`\nDone: did')}, comments={'o/r#2': [[iss('Left: left')]]})
+    split = close(f)
+    f = Fake(pull(body='Part of #2'), issues={'o/r#2': iss('')}, comments={'o/r#2': [[iss(block)]]})
+    add('11: split refused, one comment closes', (split[0], split[1].endswith('lacks the rest on o/r#2: Left'), close(f)[0]), (3, True, 0))
+    f1 = Fake(pull(body='Part of #2'), issues={'o/r#2': iss(block, 'stranger')})
+    f2 = Fake(pull(body='Part of #2'), issues={'o/r#2': iss('')}, comments={'o/r#2': [[iss(block, 'stranger')]]})
+    add('12: untrusted refused', [(close(f1)[0], writes(f1)), (close(f2)[0], writes(f2))], [(3, []), (3, [])])
+    config, trust_mod = _load_trust()
+    fixed = trust_mod.Trust(members=frozenset(), bots=frozenset(), settings={'wait_bots': ('nifeos-agents[bot]',)})
+    bot = lambda login: trust_mod.author_trusted(login, trust_mod.wait_trust(fixed))
+    f = Fake(pull(body='Part of #2'), issues={'o/r#2': {'body': '', 'user': None}}, comments={'o/r#2': [[{'body': block, 'user': {'login': 'nifeos-agents[bot]'}}]]})
+    add('13: nifeos-agents[bot] closes', (close(f, trusted=bot)[0], bool(closes(f))), (0, True))
+    f = Fake(pull(body='Part of #2\nPart of o/r#3')); code, msg = close(f, done='did', left='left')
+    comments = [c for c in f.calls if c[:2] == ['issue', 'comment']]
+    add('14,19: comments before exact close', (code, msg, comments, [c[:2] for c in writes(f)], closes(f)),
+        (0, 'closed o/r#1 branch lane/855-x',
+         [['issue', 'comment', '2', '-R', 'o/r', '--body', rest_comment(branch, 'did', 'left')],
+          ['issue', 'comment', '3', '-R', 'o/r', '--body', rest_comment(branch, 'did', 'left')]],
+         [['issue', 'comment']] * 2 + [['pr', 'close']], [['pr', 'close', '1', '-R', 'o/r']]))
+    fails = [('pr view', ('pr view',), None, None),
+             ('issue read', ('repos/o/r/issues/2',), None, None),
+             ('comments read', ('repos/o/r/issues/2/comments',), None, None),
+             ('comment write', ('issue comment',), 'd', 'l'), ('close', ('pr close',), 'd', 'l')]
+    statuses = []
+    for label, fail, done, left in fails:
+        f = Fake(pull(body='Part of #2'), fail=fail)
+        statuses.append((close(f, done=done, left=left)[0], bool(closes(f)) if label != 'close' else True))
+    add('15: failed calls return 1 and never close', statuses, [(1, False)] * 4 + [(1, True)])
+    bad = (['close_pull_request'], ['close_pull_request', 'o/r'], ['close_pull_request', 'o/r#1', '--unknown'],
+           ['close_pull_request', 'o/r#1', '--issue'], ['close_pull_request', 'o/r#1', '--issue', 'bad'],
+           ['close_pull_request', 'o/r#1', '--done', 'd'], ['close_pull_request', 'o/r#1', '--left', 'l'],
+           ['close_pull_request', 'o/r#1', 'extra'])
+    seen = []
+    for argv in bad:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            seen.append((main(argv), bool(err.getvalue())))
+    add('16: bad usage is exit 2 with usage', seen, [(2, True)] * len(bad))
+    statuses = []
+    for done, left in (('', 'l'), ('   ', 'l'), ('d', ''), ('d\ne', 'l'), ('d', 'l\nm')):
+        f = Fake(pull(body='Part of #2')); statuses.append((close(f, done=done, left=left)[0], writes(f)))
+    add('17: empty or newline text refused', statuses, [(3, [])] * 5)
+    f = Fake(pull(body='Part of #2'), fail=('/members',))
+    add('18: failed member read', (close_pull_request(target, run=f, trusted=None)[0], bool(closes(f))), (1, False))
+    bad = 0
+    for label, got, want in checks:
+        if got != want:
+            print(f'close_pull_request selftest: {label}: got {got!r}, want {want!r}',
+                  file=sys.stderr)
+            bad += 1
+    if bad:
+        return 1
+    print(f'close_pull_request selftest: {len(checks)} cases pass')
+    return 0
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

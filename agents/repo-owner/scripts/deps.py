@@ -2185,6 +2185,8 @@ def selftest_body():
                   [run_refusals(answer(), argv=argv)[0] for argv in (
                       ('refusals', 'o/r'), ('refusals', 'o/r#37', '--json'),
                       ('refusals', 'o/r#37', '--dry-run'))], [2, 2, 2]))
+    cases.append(('refusals: an open native dependency refuses the lane',
+                  printed(blockers=('OPEN',)), (0, ['blockedBy'])))
     before = '2026-12-19T00:00:00Z'
     after = '2026-12-21T00:00:00Z'
 

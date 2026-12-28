@@ -290,6 +290,12 @@ issue or remove the assignee without the decision-maker.
 While you triage, record each wait as `## Dependencies` and "What holds an issue" below say: a
 native dependency.
 
+For a release, open the tag and the soak as issues of their own before the pull request that
+publishes or pins it. When a lane pull request cannot merge until a wait that its issue does not
+name, record the wait on the issue as a native dependency or a `Not before:` line and have the lane
+or a shepherd close the pull request with `script/close_pull_request <pr> --done <done> --left
+<left>`; its branch stays.
+
 An issue labelled `escaped-defect` with no Priority takes it from its Severity when that is `high`,
 `medium` or `low`, and a Severity of `high` gives `urgent`. A stated Priority may be higher than the
 Severity but not lower. `inbox` writes the level to the native `Priority` field, not to the body,
