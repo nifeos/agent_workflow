@@ -53,12 +53,12 @@ table cannot go stale. `check_label_colors`, `COLOR_EXCEPTIONS`, `LABEL_CREATORS
 and `palette_copy_problems` are provisional, minted in nifeos/agent_workflow#620 part 1 and #672.
 
 `check_role_names` refuses the old name of the orchestrator's role in the forms `ROLE_FORMS` lists:
-a `WAITING` line that waits on the maintainer, the old label name `needs-maintainer`, and a route
-or other quoted use such as `'maintainer'`. `role_name_problems` runs it over the text files under
-`agents/`, `opencode/`, `.opencode/`, `script/`, `skills/` and `.github/`, and `README.md`,
-skipping `script/lint` itself. The ordinary word for a person who maintains a project passes.
-`ROLE_FORMS`, `check_role_names`, `role_name_problems` and `text_files` are provisional names,
-minted in this pull request.
+a `WAITING` line that waits on the maintainer, the old label name `needs-maintainer`, the old report
+prefix `MAINTAINER ` before `<` or a URL, and a route or other quoted use such as `'maintainer'`.
+`role_name_problems` runs it over the text files under `agents/`, `opencode/`, `.opencode/`,
+`script/`, `skills/` and `.github/`, and `README.md`, skipping `script/lint` itself. The ordinary
+word for a person who maintains a project passes. `ROLE_FORMS`, `check_role_names`,
+`role_name_problems` and `text_files` are provisional names, minted in nifeos/agent_workflow#777.
 
 `main` runs `agents/repo-owner/scripts/palette.py check-copy` after `scan` and adds its lines to the
 problems. That check clones partsfoundry/crate-workflows, so a full lint reads GitHub once; when the
@@ -132,10 +132,11 @@ COLOR_IN_STRING = re.compile(r"(?:color=|--color )([0-9a-fA-F]{6})(?![0-9a-fA-F]
 TEXT_LABEL_CREATE = re.compile(r"gh\s+label\s+create", re.I)
 TEXT_COLOR = re.compile(r"""colou?r["'\]\=:,\s]+#?([0-9a-fA-F]{6})(?![0-9a-fA-F])""", re.I)
 ROLE_FORMS = (
-    (re.compile(r"\bWAITING (?:\S+ on )?(?:the )?maintainer\b"),
+    (re.compile(r"\bWAITING (?:(?:\S+ )?on )?(?:the )?maintainer\b"),
      "name the orchestrator, the principal or the architect, and only where a step answers the "
      "wait (agents/senior-engineer.md, step 9)"),
     (re.compile(r"\bneeds-maintainer\b"), "the label is needs-orchestrator (nifeos/nife#5188)"),
+    (re.compile(r"\bMAINTAINER (?=<|https?://)"), "the report prefix is ORCHESTRATOR"),
     (re.compile(r"([`'\"])maintainer\1"), "the route is orchestrator"),
 )
 COLOR_EXCEPTIONS = (
@@ -895,6 +896,10 @@ def selftest():
          check_role_names("agents/x.md", "WAITING maintainer\n"), 1),
         ("WAITING with target on the maintainer fails",
          check_role_names("agents/x.md", "WAITING o/r#1 on the maintainer\n"), 1),
+        ("WAITING on the maintainer with no target fails",
+         check_role_names("agents/x.md", "WAITING on the maintainer\n"), 1),
+        ("the old report prefix fails",
+         check_role_names("agents/x.md", "MAINTAINER <url>\nMAINTAINER https://x.y/1\n"), 2),
         ("needs-maintainer fails",
          check_role_names("agents/x.md", "needs-maintainer\n"), 1),
         ("a quoted route fails",

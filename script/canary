@@ -111,7 +111,6 @@ BUGS.
 - A senior that ends with `STOP sonnet-fallback` ends the run as `no pull request merged`: nothing
   in a canary starts a Sonnet senior.
 - The sessions read GitHub with the same login as the fleet, and use its hourly allowance.
-- The canary repository has no `blocked` label, so an owner that tries to hold an issue there fails.
 - It trusts the files in its own folder, which any process of the same user can write.
 
 Name: provisional, minted 2026-12-22 (UTC) by lane/446-canary, with its subcommands,
