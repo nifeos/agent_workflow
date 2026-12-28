@@ -142,7 +142,7 @@ done < "$OUT/revisit-numbers"
 # from agents/repo-owner.md: triage.py ready <owner>/<repo>
 "$SCRIPTS/triage.py" ready "$REPO" > "$OUT/triage-ready" 2>&1
 # rehearsal: a model reads the numbers off the list; a script has to cut them out
-awk '{ sub(/^#/, "", $1); print $1 }' "$OUT/triage-ready" > "$OUT/ready-numbers"
+awk '/^#/ { sub(/^#/, "", $1); print $1 }' "$OUT/triage-ready" > "$OUT/ready-numbers"
 : > "$OUT/launched-numbers"
 : > "$OUT/claimed"
 
@@ -192,7 +192,8 @@ pull request that names it"
     # issue
     if ! awk 'NR == 1 { split($2, slots, "/"); exit !(slots[1] + 0 < slots[2] + 0) }' \
             "$OUT/status-before-$N"; then
-        # rehearsal: the numbers left are written down; a model names them in its ledger
+        # rehearsal: the numbers left are written down; a model names them in its ledger, and
+        # also requests one start first, which selftest_seat_requests covers
         { echo "$N"; cat; } > "$OUT/not-done"
         break
     fi

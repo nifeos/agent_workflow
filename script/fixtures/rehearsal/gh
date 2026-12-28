@@ -63,7 +63,7 @@ UNFINISHED_QUERY = 'f6a1472d9d3fd58b0fc832b808d753df81ebe11e5a42cb302a210514db4a
 # SEARCH in script/unfinished_cap.py
 UNFINISHED_SEARCH = 'org:nifeos org:partsfoundry is:pr is:open'
 # QUERY in script/sonnet_fallback.py
-LANE_QUERY = '9346a76f39f963d4f79e168ec9718d1fe7b5ca463afd7641afed69f08a512585'
+LANE_QUERY = '4aa4a8ce5b6113a997072038a7115b18b4af5b784d24b13db22efe0a9f5375a6'
 # SEARCH_QUERY in script/stale_lanes
 BOARD_QUERY = 'ca14ab907598c2ec0eddc63989f8298ad44c9335f959e555e73e5dd0164b19cf'
 # BOARD and OPEN_BOARD in script/orchestrator_sonnets.py
@@ -75,6 +75,8 @@ DELETE_LABEL_QUERY = 'a9d29a6652cdce610fe40dbf150b794e953b00054c1ec3a78a6620a082
 # REFUSALS_QUERY, and the text of refusals_query with its issues replaced, in
 # agents/repo-owner/scripts/deps.py
 REFUSALS_QUERY = '751be4345c9e1123abaa0dcf61f6f04e5015b4ef3f181500b1e21d289df98ac1'
+# WAITING_QUERY in agents/repo-owner/scripts/deps.py
+WAITING_QUERY = 'ddaaf029cda8c9c653e4b778d916f47c5321f8355464b4cfa8732c597aad4548'
 REFUSALS_OF_QUERY = '37291a7c2b29cc3d12ac5a7b265a0a1eb428076f95343686ed81e6a0b3ae4d05'
 
 # What each query's caller sends beside `query`: its `--paginate` and `--slurp`, and each input
@@ -84,6 +86,7 @@ NATIVE_CALL = ([], {'owner': '-f', 'name': '-f', 'number': '-F'})  # triage.read
 SET_PRIORITY_CALL = ([], {'issue': '-f', 'field': '-f', 'option': '-f'})  # triage.set_priority
 SET_TYPE_CALL = ([], {'issue': '-f', 'type': '-f'})  # triage.set_type
 REFUSALS_CALL = ([], {'owner': '-f', 'name': '-f', 'number': '-F'})  # deps.refusals
+WAITING_CALL = (['--paginate', '--slurp'], {'search': '-f'})  # deps.waiting_graph
 REFUSALS_OF_CALL = ([], {'owner': '-f', 'name': '-f'})  # deps.read_refusals_of
 PR_WAIT_CALL = ([], {'owner': '-F', 'name': '-F', 'n': '-F'})  # snapshot; no page follows here
 DELETE_LABEL_CALL = ([], {'id': '-f'})  # drop_lock
@@ -387,8 +390,8 @@ def unfinished(state, name, number):
 
 
 def lane(state, name, number):
-    """The pull request as `QUERY` of `script/sonnet_fallback.py` asks. The state keeps no files,
-    so it names none, and an entry that nobody edited has no editor."""
+    """The pull request as `QUERY` of `script/sonnet_fallback.py` asks. The state keeps no files
+    and no head commit, so it names none, and an entry that nobody edited has no editor."""
     repo = repository(state, name)
     found = pull_request_item(state, name, number)
 
@@ -410,7 +413,9 @@ def lane(state, name, number):
     return {'data': {'repository': {'pullRequest': {
         'state': found['state'], 'isDraft': found['is_draft'], 'isCrossRepository': False,
         'body': found['body'], 'lastEditedAt': None, 'createdAt': found['created_at'],
-        'author': author(found['author']), 'labels': labels(found), 'files': many([]),
+        'author': author(found['author']), 'labels': labels(found),
+        'headRefOid': None, 'changedFiles': 0,
+        'files': {**many([]), 'pageInfo': {'hasNextPage': False, 'endCursor': None}},
         'closingIssuesReferences': many([
             {'number': one['number'], 'repository': {'nameWithOwner': name},
              'labels': labels(one)}
@@ -490,6 +495,7 @@ def graphql(state, words, jq):
              PR_WAIT_QUERY: PR_WAIT_CALL, DELETE_LABEL_QUERY: DELETE_LABEL_CALL,
              UNFINISHED_QUERY: UNFINISHED_CALL, BOARD_QUERY: BOARD_CALL, LANE_QUERY: LANE_CALL,
              REFUSALS_QUERY: REFUSALS_CALL, REFUSALS_OF_QUERY: REFUSALS_OF_CALL,
+             WAITING_QUERY: WAITING_CALL,
              NATIVE_QUERY: NATIVE_CALL,
              SET_PRIORITY_MUTATION: SET_PRIORITY_CALL, SET_TYPE_MUTATION: SET_TYPE_CALL}
     wanted = calls.get(known)
@@ -507,6 +513,30 @@ def graphql(state, words, jq):
         if values['q'] not in (BOARD_SEARCH, OPEN_BOARD_SEARCH):
             raise Unmatched('graphql search')
         return board(state, values['q'] == BOARD_SEARCH)
+    if known == WAITING_QUERY:
+        if values['search'] != 'is:issue is:open org:nifeos org:partsfoundry':
+            raise Unmatched('graphql search')
+        nodes = []
+        for repo_name, repo in state['repositories'].items():
+            if repo_name.split('/')[0] not in ('nifeos', 'partsfoundry'):
+                continue
+            for one in repo['items']:
+                if one['kind'] != 'issue' or not is_open(one):
+                    continue
+                blockers = []
+                for ref in one.get('blocked_by', []):
+                    blocker_name, _, blocker_number = ref.rpartition('#')
+                    _repo, blocker = item(state, blocker_name, int(blocker_number))
+                    blockers.append({'number': blocker['number'],
+                                     'state': 'OPEN' if is_open(blocker) else 'CLOSED',
+                                     'repository': {'nameWithOwner': blocker_name}})
+                nodes.append({**graphql_node(one), 'state': 'OPEN',
+                              'repository': {'nameWithOwner': repo_name, 'isPrivate': False},
+                              'issueFieldValues': {'nodes': []},
+                              'blockedBy': {'totalCount': len(blockers), 'nodes': blockers}})
+        return [{'data': {'search': {
+            'issueCount': len(nodes), 'pageInfo': {'hasNextPage': False, 'endCursor': None},
+            'nodes': nodes}}}]
     if known == SET_PRIORITY_MUTATION:
         return set_priority(state, values['issue'], values['field'], values['option'])
     if known == SET_TYPE_MUTATION:

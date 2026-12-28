@@ -468,7 +468,7 @@ class Step:
             return
         round_.asks_posted += 1
         text = asks.text_of(kind, key, event, self.classes is not None)
-        if asks.post(round_, self.passing, pull_request, text):
+        if asks.post(round_, self.passing, pull_request, text, kind):
             entry['asked'] = key
             round_.save()
             print(f'asked {pull_request} {key}')

@@ -610,6 +610,13 @@ The hook refuses the repository owner's role the settings commands wider than
 or cloning a label with `gh`. It takes the role from the event, or from this machine's ledger. Other
 roles are not judged by this rule.
 
+The hook refuses everybody `git checkout`, `git switch`, `git pull`, `git reset` and `git merge` in
+the main worktree of the repository that holds it, the orchestrator's checkout, and there also
+`chmod`, a redirection to a file, and a file written by `cp`, `mv`, `tee` and the like. A branch or
+a changed file there stops every pass (#691, #721). `git show origin/main:<path>` reads a file at
+main, and `script/stable_worktree move` moves the checkout. The rule holds on every machine that
+wires the hook, also one with no orchestrator.
+
 It matches only where a command can start, so a heredoc, an `echo` or a `grep` that mentions these
 words passes. Its header lists what it does not catch (`BUGS`).
 
@@ -652,7 +659,8 @@ checkout and every agent. Merge this block into an existing `hooks` key, never r
 ```
 
 `/path/to/agent_workflow` is a checkout of this repository on `main` that you keep current, not a
-lane worktree (a worktree's path disappears when the lane ends).
+lane worktree (a worktree's path disappears when the lane ends). The hook refuses an agent a
+`git pull` there, so a person updates that checkout from their own shell.
 
 `"onFailure": "block"` needs Claude Code v2.1.295 or later. With it, Claude Code refuses the call
 when the hook cannot start, ends with an exit code other than 0 or 2, prints JSON that Claude Code
@@ -724,7 +732,8 @@ The `github-reads` row belongs to a program, not to an agent, and holds `read` a
 row's token, so that they spend the `agents` App's hourly allowance, and everything else with the
 login. A read that fails with the token is run again with the login. `script/gh_reads allowances`
 prints what each has used. The launcher puts that program first on the `PATH` of each session it
-starts; the orchestrator's own session, which a person starts, is not covered.
+starts, `script/orchestrator pass` puts it first on its own, and the command that starts the
+orchestrator's own session does it there ("The orchestrator").
 
 `script/permission_probe` measures each row on `calef/agent-workflow-permission-canary` with
 Actions tokens narrowed by each job's `permissions:` block. `script/permission_probe workflow`
@@ -1200,7 +1209,7 @@ this repository that nothing else works in, since each check for a due sweep mov
 the commit the fleet runs:
 
 ```
-config=$(script/opencode_junior session-config) && OPENCODE_CONFIG_CONTENT=$config opencode --standalone
+config=$(script/opencode_junior session-config) && PATH=$PWD/script/session_path:$PATH OPENCODE_CONFIG_CONTENT=$config opencode --standalone
 ```
 
 Run it from inside that checkout, and check that the line under the input box names Orchestrator
@@ -1211,7 +1220,9 @@ makes. The bare `opencode` command opens the full interface and takes no `--agen
 names the default agent. It also carries the pins of `flash_host` ("What serves the Flash routes"),
 which `session-config` reads from the host's policy file. A policy file that cannot be read stops
 the command there, with the reason on the first line that it prints, which is what the `&&` is for.
-The launcher drops the variable from every run it starts. `--standalone` gives the session a private
+The launcher drops the variable from every run it starts. The `PATH` puts the `gh` of
+`script/session_path` first, so that the session's reads spend the App's allowance and not the
+login's ("Role permissions"). `--standalone` gives the session a private
 server, so it does not depend on the environment a background service started with. The definition
 is written by hand, outside `ROLES` and `ROUTES`, so `script/opencode_junior check` does not read
 it. The definition names DeepSeek V4.1 Flash 1214, the architect's choice for this session.
@@ -1221,7 +1232,7 @@ it. The definition names DeepSeek V4.1 Flash 1214, the architect's choice for th
 On a host with a gateway ("A gateway of the host"), start it with the files:
 
 ```
-(set -a; . <folder>/environment && config=$(script/opencode_junior session-config) && OPENCODE_CONFIG_CONTENT=$config opencode --standalone)
+(set -a; . <folder>/environment && config=$(script/opencode_junior session-config) && PATH=$PWD/script/session_path:$PATH OPENCODE_CONFIG_CONTENT=$config opencode --standalone)
 ```
 
 Each run that the session starts then uses the host's files too. Ask the session to run
@@ -1333,10 +1344,11 @@ minutes the launcher refuses new work those slots, so that a new lane does not t
 next pass. Kept slots are for the plan and final reviews that wait, the junior hand-offs that could
 start, the queued starts and the seniors for ended juniors; a reviewer, a handed-off junior and a
 seat's senior on an open pull request may still take one, and every other start is new work, which
-is queued as for full slots, or, for a seat lane on an issue, refused. The line of the pass has
-`kept <n>` then. With passes every 5 minutes the slots
-stay kept while the work waits, and where no pass runs they are free again after 10 minutes
-(`script/orchestrator_pass.py`, "THE KEPT SLOTS").
+is queued as for full slots, or, for a seat lane on an issue, refused. A start that a seat requests
+with `--request` is a queued start, for a new issue too: it may take a kept slot, it starts before
+the seniors for ended juniors, and `new_work_status` does not hold it. The line of the pass has
+`kept <n>` then. With passes every 5 minutes the slots stay kept while the work waits, and where no
+pass runs they are free again after 10 minutes (`script/orchestrator_pass.py`, "THE KEPT SLOTS").
 
 A pass ends without a start when the fleet is paused, when the checkout that holds the launcher is
 on a branch that `script/stable_worktree move` does not detach, when it moved the checkout, when its
@@ -1357,7 +1369,8 @@ a lane has a STOP or waits for a review of itself or, over a `claude_seniors` of
 is open, 2 REST requests for the member lists. Only while a senior ended here
 within a day, it reads the drafts once more for the
 idle lanes and the reviews, about 3 GraphQL points for each 50, with a sweep running too, and one
-GraphQL request for each review that it asks for. It also makes one REST request for each item that
+GraphQL request for each review that it asks for, with one more for each further 100 files of that
+pull request. It also makes one REST request for each item that
 a lane waits for, once in a pass: for an idle lane that is otherwise due, and for a lane of a Claude
 senior whose wait names items. Over a
 `claude_seniors` of 0, each pass that has a slot free makes one search
@@ -1491,7 +1504,9 @@ says so when it is off.
 `script/orchestrator status` shows `timer on` or `timer off`, the last pass and, when passes have
 noted `not-moved` for more than 30 minutes, `checkout not moved since`; when the last pass ended
 `on-branch`, `checkout on a branch since`; when the last two or more ended `checkout-changed`,
-`checkout changed since`.
+`checkout changed since`. Its launchable count is the last one that was kept, with its age;
+`script/orchestrator status --refresh` reads it again when it is over 5 minutes old, which costs the
+login GraphQL points.
 `journalctl --user -u agent-workflow-pass.service` has what each pass printed. The line
 `Found left-over process` there is a run that outlived its pass, as it should.
 
@@ -2018,7 +2033,8 @@ Limits:
 `.github/workflows/needs-architect-gate.yml` runs `agents/repo-owner/scripts/ruling.py gate` on the
 item. It keeps the label when the newest `Ask:` by someone who can write to the repository carries a
 valid `Fails the two-way test:` line and a valid `Standing rulings:` line, and otherwise replaces it
-with `blocked` and says so in a comment. It also replaces the label while an account that is neither
+with `needs-owner` on an issue and `blocked` on a pull request, and says so in a comment. It also
+replaces the label while an account that is neither
 the author nor a person who can write to the repository was the last to edit a comment by someone
 who can write. In both cases it removes an `architect-ruled` left from an earlier ruling.
 `ruling.py asks <owner>/<repo>` lists the asks that wait on the repository's owner, and the labelled
@@ -2026,9 +2042,8 @@ items whose reason the owner audits.
 
 ## Landed holds
 
-`agents/repo-owner/scripts/holds.py hold <owner>/<repo> <N> --for <ref>` puts `blocked` on an issue
-and records in a comment what it waits for. On an issue that `blocked` holds already and whose
-blockers have all landed, `hold` records the new wait and leaves the label on.
+The label `blocked` is retired on issues (`agents/repo-owner.md`, "What holds an issue"). These
+commands read the issues that still carry it, until nifeos/agent_workflow#810.
 `holds.py release <owner>/<repo>` takes `blocked` off again when that record explains the whole hold
 and every blocker is a merged pull request. It takes off no other label, and it leaves a hold with
 any sign of a second reason alone.

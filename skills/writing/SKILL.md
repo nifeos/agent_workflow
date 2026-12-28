@@ -97,7 +97,7 @@ in each repository: it runs the caller census there with `--file-issue`
 `gh issue list -R partsfoundry/crate-workflows --state open --search 'Checklist in:title'`. The
 checklist issue has one checklist line for each affected repository, saying which file and change
 it needs, and no issue is filed in those repositories. The checklist issue carries the label
-`blocked` while a line is unticked, so no lane takes it, and the owner of
+`needs-owner` while a line is unticked, so no lane takes it, and the owner of
 partsfoundry/crate-workflows closes it when every line is ticked. The lane that moves a
 repository's `crate-workflows` pin does its line's change in the same pull request; the lane
 comments `<owner>/<repo>: <pull request URL>` on the checklist issue when it arms, and the owner of
@@ -123,8 +123,9 @@ order. The repository's owner triages on the fields the form asks for (`agents/r
   for an issue in the same repository) when filing, or the owner adds it while triaging. Write no
   `Blocked-by:` line for an issue it waits on, except a `Blocked-by: <owner>/<repo>#<N>` line when
   GitHub refuses a cross-repository native add. An issue that waits on a pull request is blocked
-  natively by the issue that pull request closes; it keeps a `Blocked-by: <owner>/<repo>#<N>` line
-  only when the pull request closes no other issue. A pull request that waits on anything carries a
+  natively by the issue that pull request closes; when the pull request closes no other issue, file
+  one that it closes and depend on that (`agents/repo-owner.md`, "What holds an issue"). A pull
+  request that waits on anything carries a
   `Blocked-by: <owner>/<repo>#<N>` line in its body (`deps.py` also reads `Blocked on:`), since
   GitHub has no native form (nifeos/record §201 (one roadmap until a citation has to cross, and the
   blocked side declares the dependency)).
@@ -210,7 +211,11 @@ it, and it is not moved to the next cleanup issue.
 One lane clears the list in a batch. It takes every other such line there is when it writes its
 specification, says in its pull request what it did with each, and closes the issue. A line added
 after that is moved by the owner to the next cleanup issue, which the owner opens for it when there
-is none. The owner decides when the batch is worth a lane (`agents/repo-owner.md`, "Triage").
+is none. The owner takes the list when its repository has nothing else ready
+(`agents/repo-owner.md`, "Triage"). A lane that already changes a file named on a line takes that
+line too, and comments `Taken: <the line's URL> by <the pull request's URL>` on the list. The batch
+leaves out a line with such a trusted comment while that pull request is open or once it has
+merged.
 
 ## Asking for a ruling
 
@@ -228,15 +233,18 @@ given releases it when it names the exact change ("Release a hold under a ruling
 the owner posts its reading as a recommendation (the same section, "A labeler hold is the
 architect's alone").
 
-1. The ask's author posts the `Ask:` comment in the form below, then adds `blocked`, which keeps the
-   item out of every lane while the ask waits. On a ready pull request the author also makes it a
+1. The ask's author posts the `Ask:` comment in the form below, then holds the item, which keeps it
+   out of every lane while the ask waits: an issue with
+   `agents/repo-owner/scripts/triage.py hold <owner>/<repo> <N> --label needs-owner`, from a
+   checkout of nifeos/agent_workflow, which creates the label where the repository lacks it, and a
+   pull request with the label `blocked`. On a ready pull request the author also makes it a
    draft (`gh pr ready <N> --undo`), which is what holds it. The author never adds
    `needs-architect`. When a labeler hold is on already, the author leaves every label as it is.
 2. The repository owner reviews the ask at its next turn. It checks the `Standing rulings:` line
    first: it opens each link, and leaves out an option that a standing rule forbids. Then it checks
    the `Fails the two-way test:` line against the options that are left. When the line is missing or
    its reason does not hold, the owner rules the ask, unless it is about a labeler hold. When the
-   reason holds, the owner replaces `blocked` with `needs-architect`, and removes any
+   reason holds, the owner replaces that label with `needs-architect`, and removes any
    `architect-ruled` left from an earlier ruling so it cannot release the new hold. A full ask about
    a one-way door that a standing ruling decides is posted again as the confirmation below, or
    withdrawn when a ruling of the architect names the exact change and no hold is on that
@@ -272,9 +280,9 @@ Recommendation: <option>, because <reason>.
 `<category>` is exactly one of `one-way door`, `security and trust`, `money`, `outward step`,
 `public name` and `standing approval`. An ask about a two-way door leaves the line out, and an ask
 without the line is never the architect's. In nifeos/agent_workflow a workflow
-(`.github/workflows/needs-architect-gate.yml`) replaces `needs-architect` with `blocked` on an item
-whose newest ask lacks either line, or that has a comment that another account edited (README, "The
-needs-architect gate"). An issue that a script files for the architect carries both lines in its
+(`.github/workflows/needs-architect-gate.yml`) replaces `needs-architect` with `needs-owner` on an
+issue, or `blocked` on a pull request, on an item whose newest ask lacks either line, or that has a
+comment that another account edited (README, "The needs-architect gate"). An issue that a script files for the architect carries both lines in its
 body and needs no ask.
 
 Every ask has the `Standing rulings:` line. It is `Standing rulings: <links>; <why they do not
