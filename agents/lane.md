@@ -81,9 +81,11 @@ yourself otherwise is a pull request's body or a comment.
    finding, or say on the pull request why not, then record the review.
    For a Flash lane, or a Sonnet senior that took one over, both reviews are due, whatever the
    scope, unless the work is mechanical (the last paragraph of this step) and is not a security
-   lane. Name no `--model`: `script/review_wait` picks it, Claude Sonnet for a plan review of a
-   lane that is not security work and Claude Opus for every other review, both under Claude Code.
-   A reviewer on its routed model, Flash 1214, is not a plan or final review. You start the reviewer
+   lane. Name no `--model`: `script/review_wait` picks it. It gives Claude Sonnet for a plan review
+   of a lane that is not security work, DeepSeek V4.1 Flash 1214 for the final review of a low-risk
+   pull request (`script/review_wait class <owner>/<repo>#<N>` says whether it is one), and Claude
+   Opus for every other review. The Claude models run under Claude Code. Any other reviewer on
+   Flash 1214 is not a plan or final review. You start the reviewer
    yourself through the launcher, the one way an agent starts a session: from a checkout of
    nifeos/agent_workflow, in one foreground shell call whose tool timeout is 3600000 ms, run
    `script/review_wait run <owner>/<repo>#<N> -- start <worktree> <brief-file> --agent
@@ -91,11 +93,14 @@ yourself otherwise is a pull request's body or a comment.
    with a waiter on the reviewer's exit. It prints `review-landed <url>` when a review is on the
    pull request, `review-missing` when the reviewer ended and left no review that counts (a failure:
    report it and start no second reviewer for that wait), `review-queued` when no slot is free, or
-   when a Sonnet run ended without a review and too little time is left for the run on Opus (in both
+   when a Sonnet or Flash run left no review that counts and too little time is left for the run on
+   Opus (in both
    cases the review starts without you: post the wait, release the owner line and end, as below),
    and `review-refused` when the launcher started none for another reason. A review that Opus 5.6
-   declines it starts once more itself, on Opus 5.5, and a Sonnet run that ends without a review
-   runs once more on Opus. The review of such a second run says so; when `review_wait` prints that
+   declines it starts once more itself, on Opus 5.5, and a Sonnet or Flash run that ends without a
+   review runs once more on Opus. So does a Flash review of a pull request that stopped being
+   low-risk while the review ran, since that review does not count.
+   The review of such a second run says so; when `review_wait` prints that
    it does not say so, put the line it prints on the pull request yourself. The brief is one line,
    `plan` or `final` and the pull request's URL, and nothing else, also for a repeat; a longer plan
    brief runs on Opus. The launcher counts the reviewer in `status` under your owner string, never
@@ -116,8 +121,8 @@ yourself otherwise is a pull request's body or a comment.
    - The code review reads the head before the pull request is marked ready (later commits: "Ready
      and arm") (step 8), when the work touches the kernel, a wire format, a published crate's
      interface or a trust, permission or acceptance boundary, or is not mechanical and spans more than about five files.
-     Launch the reviewer with the pull request's URL, and answer with a commit, the junior's or
-     your own on a lane you make yourself. Run it
+     Launch the reviewer with `final` and the pull request's URL, and answer with a commit, the
+     junior's or your own on a lane you make yourself. Run it
      again only when an answer changed a file, whatever the file holds, unless the change only
      applies the review's own suggested text for findings that are not Blocking ("Ready and arm",
      "Clean on the current head"), or when the review says that it was cut short: its Blocking
@@ -133,14 +138,15 @@ yourself otherwise is a pull request's body or a comment.
 
    A senior whose reviewer start the launcher refuses (Claude Code did not start it, which
    `start` names), or whose `review_wait` prints `review-queued`, which it does when no slot is
-   free, or when a Sonnet run ended without a review and too little time is left for the run on
-   Opus (in both cases the review starts without it), posts a comment whose last line is
+   free, or when a Sonnet or Flash run left no review that counts and too little time is left for
+   the run on Opus (in both cases the review starts without it), posts a comment whose last line is
    `WAITING plan-review on <owner>/<repo>#<N>`
    or `WAITING final-review on <owner>/<repo>#<N>`, releases the owner line (`none`, with the
    time) and ends its turn, reporting it to whoever launched you. A Claude senior that the launcher
    started starts no reviewer: it posts the wait, releases the owner line and ends. While the
    Claude subscription's
-   limit is reached, the wait stands (`skills/queue/SKILL.md`, "Routing"). A plan review whose verdict is `hand off after the
+   limit is reached, the wait stands, save that for the final review of a low-risk pull request
+   (`skills/queue/SKILL.md`, "Routing"). A plan review whose verdict is `hand off after the
    blocking items` is a send-back; `needs the architect` is not one. The senior answering a
    send-back posts `Plan send-back <n>: <review URL>` on the pull request, where `n` is the
    lane's count of send-backs across its whole life, starting at 1; on `n = 2` a Flash senior also
@@ -249,8 +255,9 @@ yourself otherwise is a pull request's body or a comment.
    `needs-architect`, compare each finding that the labeler printed with the rulings that the pull
    request or its issue links, as `agents/repo-owner.md`, "Rulings that name the change", says. Link
    in the body each ruling that names one, and leave the label on. For a Flash lane, or a Sonnet
-   senior that took one over, unless step 5 makes the work mechanical, a Claude Opus
-   `pull-request-reviewer` reads the head before the pull request is marked ready (later commits:
+   senior that took one over, unless step 5 makes the work mechanical, a `pull-request-reviewer`
+   on the model that step 5 gives reads the head before the pull request is marked ready (later
+   commits:
    "Ready and arm"); start it through the launcher as step 5 says, and post the final-review wait
    there when the launcher refuses. Otherwise run the code review when step 5's scope calls for it.
    The final code review of a lane handed off under the rule in step 5 for `n = 3` or more checks
@@ -390,6 +397,11 @@ every commit after the one it read is one of these three:
   changes. Reworded, shortened, extended or corrected text is not this, nor is a change that the
   review describes without giving its text, nor any other edit in the same commit, however trivial.
   When you cannot tell, it is not this.
+
+A final review on DeepSeek V4.1 Flash 1214 says so in a line under its heading, `This pull request
+is low-risk, and DeepSeek V4.1 Flash 1214 reviewed it.`, or in a comment that you put there. It is
+clean only while `script/review_wait class <owner>/<repo>#<N>` prints `low-risk` at the current
+head. When that prints anything else, the final review runs again first, whatever the commits are.
 
 After any other commit, a merge with a resolved conflict included, the final review runs again
 first. `ruling.py release` still needs a review at the current head (`skills/writing/SKILL.md`,

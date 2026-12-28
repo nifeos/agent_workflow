@@ -76,8 +76,10 @@ as `agents/senior-engineer.md` ("The bracket") says.
 
 When the Claude subscription's limit is reached (the docstring of
 `script/opencode_junior`, "THE CLAUDE LIMIT", states the test), a Flash lane's plan and final review
-waits stand and no reviewer is launched, and a security lane waits whole, senior and reviewer, until
-the limit resets. The other roles run under opencode on the models in the table
+waits stand and no reviewer is launched on Claude, and a security lane waits whole, senior and
+reviewer, until the limit resets. The final review of a low-risk pull request
+(`script/review_wait`, "THE CLASS") does not wait: it runs on DeepSeek V4.1 Flash 1214.
+The other roles run under opencode on the models in the table
 above, the junior included. The generated definitions in `opencode/agents/` take their
 model from `ROUTES`, and `script/opencode_junior agent` rewrites them from the sources here;
 `script/opencode_junior check`, which `script/lint` runs, fails when one is stale or its route is

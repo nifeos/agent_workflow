@@ -37,6 +37,9 @@ script takes its color from the checked copy `agents/repo-owner/label_palette.js
 It also refuses the old name of the orchestrator's role as a route, in a `WAITING` line and in the
 old label name, in the same files and under `.opencode/`. The ordinary word for a person who
 maintains a project passes.
+It holds the size of each agent definition, task file and skill: 16,000 characters, or for a file
+that had more when the rule came its number in `OVER_LIMIT` of `script/lint`, which only falls. A
+change that would take a file over moves text to the file where it is needed, or cuts it.
 `script/lint` runs
 `agents/repo-owner/scripts/palette.py check-copy`, which clones partsfoundry/crate-workflows, so a
 full lint reads GitHub once; when the palette cannot be read, lint fails and says that the palette
@@ -1177,8 +1180,11 @@ Some work stays on Claude:
   due (`skills/queue/SKILL.md`, "The Sonnet senior"); a security lane is always refused.
 - The Claude plan and final reviews of a Flash lane, and the senior and reviews of a security
   lane. They run under Claude Code on the subscription, never through a gateway. A plan review runs
-  on Claude Sonnet 5.6 unless the lane is security work, and every other review on Claude Opus 5.6;
-  `script/review_wait` picks the model. The launcher runs a reviewer on Claude Opus and refuses
+  on Claude Sonnet 5.6 unless the lane is security work, and every other review on Claude Opus 5.6,
+  save the final review of a low-risk pull request (documents, issue forms and pins of our own
+  repositories), which runs on DeepSeek V4.1 Flash 1214 (#750). `script/review_wait` picks the
+  model, and reads the class from the pull request at its head.
+  The launcher runs a reviewer on Claude Opus and refuses
   every other role on it save the senior of a security lane, or of a security issue that has no
   pull request, within the host's `claude_seniors`, 0 when absent. At 0 the principal starts that
   senior; over 0 a pass does, from the pull request of the lane or, where it has none, from the
@@ -1312,7 +1318,9 @@ and then a repository owner in each repository that passes the seating tests of
 began an hour ago or longer and none runs or is queued, and it needs one slot. The two free slots
 are for the owner and its first lane. A running owner that has no lane keeps the second one, in
 later passes too, and only new owners are held back by it. Reviews run on the Claude subscription,
-so they start whatever the credit word of the fleet's provider is. Under `order =
+so they start whatever the credit word of the fleet's provider is, save the final review of a
+low-risk pull request, which runs on DeepSeek V4.1 Flash 1214: the launcher refuses it while that
+provider holds its starts. Under `order =
 "earliest-deadline-first"` a hand-off behind an earlier queued deadline waits for a later pass. For
 an ended junior, a pass returns a senior only where a Flash senior specified the lane, and it releases the junior's
 owner first (`script/orchestrator_pass.py`, "THE RETURNS"). It starts the Sonnet senior of a lane
@@ -1390,9 +1398,10 @@ most once in 15 minutes, and once an hour when nothing changes there, save for a
 pass did not reach in its second round, which the next pass checks again, and costs a few requests
 for its issues and asks and more for each blocker, ready issue, held issue and open pull request it
 reads. A repository with an accepted assigned issue in its second round also costs one GraphQL read
-for its lapsed claims, and an assigned issue by an author who is not trusted costs the reads of its
-acceptance; one with no assigned issue costs none. An untriaged issue by an author who is not
-trusted costs the reads of its acceptance. A
+for its lapsed claims, and up to two more for each such issue when GitHub refuses that read. An
+assigned issue by an author who is not trusted costs the reads of its acceptance; one with no
+assigned issue costs none. An untriaged issue by an author who is not trusted costs the reads of its
+acceptance. A
 repository rests 30 minutes after a pass tried to seat it or its seat ended, and 120 minutes after a
 seat that failed or started no lane, because the seating tests do not see the whole launchable test.
 An open issue with the label `main-red` by a trusted author, which says that main is red there, lifts

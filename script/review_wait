@@ -44,16 +44,21 @@ lane/735-review-kind-line (#735).
 Name: provisional, `class`, `class_refusal`, `class_left`, `refuse_odd_start` and `SENIOR_MADE`,
 minted 2026-12-28 (UTC) by lane/760-low-risk-reviewer (#760).
 
+Name: provisional, `FINAL_BRIEF`, `LEFT_LINE`, `LEFT_NOTE`, `LOW_RISK_LINE`, `LOW_RISK_NOTE`,
+`BARE_OPTIONS`, `flash_models`, `first_models`, `noted_brief`, `low_risk_args` and `next_second`,
+minted 2026-12-28 (UTC) by lane/815-choose-by-class (#815).
+
 # THE CONTRACT
 
 1. It takes the time `T` before it starts the launcher, runs the launcher with the arguments after
    `--` (which must start with `start` and name `--agent pull-request-reviewer`), and waits.
    Arguments that name no `--model` get `--model` and the model that `chosen_model` gives for the
    brief (THE MODEL), before the review may be queued, and it prints `review_wait: <model>`, with
-   `: <why>` when there is one, on stderr. Arguments that name a model stay as they are. A
-   reviewer's `start` is refused with exit 1 when an option stands before the worktree or the
-   brief, or when it names a model twice: the launcher would then run it on a model that this script
-   did not see.
+   `: <why>` when there is one, on stderr. A named model does not choose the review of a low-risk
+   pull request (THE MODEL). A reviewer's `start` is refused with exit 1 when an option stands
+   before the worktree or the brief, when an option stands where the value of another belongs, or
+   when it names a model twice: the launcher would then run it on a model that this script did not
+   see.
 
    When the first word of the brief is `final`, the launcher gets a copy of it that ends, after a
    blank line, with `Review kind: <line>`: the line that `kind` gives (THE KIND OF A FINAL REVIEW)
@@ -62,6 +67,10 @@ minted 2026-12-28 (UTC) by lane/760-low-risk-reviewer (#760).
    or raises, and a review that goes on the queue keeps the caller's own brief, so its line is read
    when it starts. The line is a help and not the decision: commits can land after it was read, so
    the reviewer runs `kind` itself. Any other brief goes to the launcher as it is.
+
+   The brief of a first run on DeepSeek also ends with `LOW_RISK_NOTE`: the first line of the review
+   is `# Review of <owner>/<repo>#<N>`, and under it stands `LOW_RISK_LINE`. The sample of
+   nifeos/agent_workflow#750 finds these reviews by that line.
 2. When the launcher returns it reads the pull request once: its comments with `gh api --paginate
    --slurp repos/<owner>/<repo>/issues/<N>/comments`, since a comment from `gh pr view --json
    comments` does not say whether its author is a bot, and its reviews with `gh api --paginate
@@ -76,37 +85,43 @@ minted 2026-12-28 (UTC) by lane/760-low-risk-reviewer (#760).
    - a run whose result line ends ` · declined by <model>; fallback <model>`, both ids
      `claude-code/` ones, and that exited other than 0, on that fallback, when the line names the
      model that has just run and the launcher's `CLAUDE_FALLBACKS` gives it that fallback;
-   - a run on `CLAUDE_SONNET`, on `CLAUDE_OPUS`, whether it declined, failed, timed out or ended
-     well.
+   - a run on `CLAUDE_SONNET` or on DeepSeek, on `CLAUDE_OPUS`, whether it declined, failed, timed
+     out or ended well.
 
-   So each model runs at most once, and an Opus 5.6 run that declines, first or after Sonnet, runs
+   A review that a DeepSeek run left counts only while the pull request is low-risk (THE CLASS),
+   which is read again after the run. Once it is not, or that cannot be read, stderr says that the
+   review does not count, and the review runs on `CLAUDE_OPUS` as after a run that left none. From
+   then on only a review dated after that one counts, here and for the entry on the queue.
+
+   So each model runs at most once, and an Opus 5.6 run that declines, first or after another, runs
    once more on Opus 5.5. Each next run is built from the first run's arguments: its `--model` is
    the fallback of the model that has just run, its brief is the original brief with a note about
    the run that has just ended only, and its timeout is the first timeout less the time since the
-   first run began. The note follows a blank line. It is `DECLINED_NOTE` for a decline and
-   `ENDED_NOTE` for any other end: the model that ran, the one that runs now, and the line,
-   `DECLINED_LINE` or `ENDED_LINE`, that the review must hold under its heading, which says which
-   model reviewed and is not the attribution the reviewer's definition forbids. The copy of the
-   brief is removed when the run returns or raises. A review that landed without the line of the
-   last run is still `review-landed`, and this script says on stderr `review_wait: the review does
-   not say: <the line>`, so whoever started the wait puts it on the pull request. The brief of item
-   5 then has that message as a second line. The line counts only from an author whose review
-   counts, and in that author's own text.
+   first run began. The note follows a blank line. It is `DECLINED_NOTE` for a decline, `LEFT_NOTE`
+   for a pull request that is not low-risk now and `ENDED_NOTE` for any other end: the model that
+   ran, the one that runs now, and the line, `DECLINED_LINE`, `LEFT_LINE` or `ENDED_LINE`, that the
+   review must hold under its heading, which says which model reviewed and is not the attribution
+   the reviewer's definition forbids. The copy of the brief is removed when the run returns or
+   raises. A review that landed without the line of the last run is still `review-landed`, and this
+   script says on stderr `review_wait: the review does not say: <the line>`, so whoever started the
+   wait puts it on the pull request. The brief of item 5 then has that message as a second line. The
+   line counts only from an author whose review counts, and in that author's own text.
 
    A run after Opus starts with at least `LEAST_SECONDS` of the timeout left. The run after Sonnet
-   needs `REVIEW_SECONDS`: with less it does not start here, and the review goes on the queue. A
-   start that has no entry there, because its form cannot be queued, is `review-missing`.
+   or DeepSeek needs `REVIEW_SECONDS`: with less it does not start here, and the review goes on the
+   queue. A start that has no entry there, because its form cannot be queued, is `review-missing`.
 4. It prints one line and exits:
 
 | exit | line | meaning |
 |---|---|---|
 | 0 | `event <pr> review-landed <url>` | the reviewer ended and a review is on the pull request: the lane's `new-lane` route applies now, with no sweep between |
-| 2 | `event <pr> review-missing <launcher result line>` | the reviewer ran and ended and left no review that counts: it posted none, or another account edited it last; routed as a failure, never as an answered wait |
+| 2 | `event <pr> review-missing <launcher result line>` | the reviewer ran and ended and left no review that counts: it posted none, another account edited it last, or the pull request stopped being low-risk during a review on DeepSeek and no run on Opus followed; routed as a failure, never as an answered wait |
 | 3 | `event <pr> review-refused <launcher message>` | the launcher did not start a reviewer (Claude Code did not start it, a refused form, a refusal that is not queued), or a run left no review and the launcher refused the next (stderr names that run's model): the wait stays standing |
 | 3 | `event <pr> review-refused parked: sweep (review missing)` | from `add` only: a reviewer of this pull request ended without a review under `PARKED_HOURS` hours ago, so nothing is queued |
 | 4 | `event <pr> review-queued <position> (<reason>)` or `event <pr> review-queued running` | no slot was free, so the review waits on this host and `next` starts it, or a process runs it already: the wait stays standing |
 | 4 | `event <pr> review-queued <position> (added)` | from `add`: the review waits on this host and `next` starts it |
-| 4 | `event <pr> review-queued <position> (<model> ended without a review)` | a Sonnet run left no review and under `REVIEW_SECONDS` of the timeout is left: the review waits on Opus and `next` starts it; no failure, and no shepherd |
+| 4 | `event <pr> review-queued <position> (<model> ended without a review)` | a Sonnet or DeepSeek run left no review and under `REVIEW_SECONDS` of the timeout is left: the review waits on Opus and `next` starts it; no failure, and no shepherd |
+| 4 | `event <pr> review-queued <position> (the pull request is not low-risk now)` | the same, for a review on DeepSeek that does not count |
 | 1 | a message on stderr | bad usage, GitHub did not answer, or the state could not be read, or the trusted reviewers or the edit record could not be read; from `add`, also a review that cannot be queued or a caller that may not add it |
 
 5. With `--wake <checkout> --parent <uuid>`, exit 0 and exit 2 also start one shepherd run for that
@@ -127,9 +142,19 @@ review_bots`); any other author's is ignored, and so is one whose text is not it
 
 # THE MODEL
 
-`review_model(brief, run=None)` gives `(model, why)`, the model that a review of `brief` may start
-on. It is the launcher's `CLAUDE_SONNET`, with `why` None, only when all of these hold, and
-otherwise `CLAUDE_OPUS`, with the first that fails as `why`:
+`review_model(brief, run=None, pr=None)` gives `(model, why)`, the model that a review of `brief`
+may start on. `pr` is the pull request that the caller waits on; a brief that names another one is
+`CLAUDE_OPUS`.
+
+With `pr`, and a brief that is exactly `final https://github.com/<owner>/<repo>/pull/<N>`, with or
+without one newline at its end, it is DeepSeek V4.1 Flash 1214 while the pull request is low-risk
+(THE CLASS), and otherwise `CLAUDE_OPUS` with the reason. So neither a brief nor a senior chooses
+the class (the ruling of nifeos/agent_workflow#750). DeepSeek is the model that this host routes
+`pull-request-reviewer` to when its trailer names the same snapshot as the launcher's `FLASH`
+(`README.md`, "A gateway of the host"), and `FLASH` otherwise.
+
+For any other brief it is the launcher's `CLAUDE_SONNET`, with `why` None, only when all of these
+hold, and otherwise `CLAUDE_OPUS`, with the first that fails as `why`:
 
 1. The brief is exactly `plan https://github.com/<owner>/<repo>/pull/<N>`, with or without one
    newline at its end.
@@ -140,14 +165,20 @@ otherwise `CLAUDE_OPUS`, with the first that fails as `why`:
 
 Any exception in 2 or 3 is Opus. `run` stands in for `trust.gh`, as in `kind`. The files of a pull
 request are usually not there yet at its first plan review, so 3 rests on the label, the issues and
-the body's `Security:` line. The launcher asks it before it starts a reviewer on Sonnet.
+the body's `Security:` line. The launcher asks it, without `pr`, before it starts a reviewer on
+Sonnet.
 
 `chosen_model(pr, brief)` gives `(model, why)` for `run` without `--model` and for `add`. It is
 `CLAUDE_OPUS`, with `a review with this brief waits on Claude Opus` as `why` and GitHub not read,
 when the review queue holds an entry of `pr` with the same brief, one newline at the end aside, on a
-model other than `CLAUDE_SONNET`; without this the next sweep would put a review back on Sonnet
-after a Sonnet run had ended without one. Otherwise it is what `review_model` gives. A brief file
-that `run` cannot read is `CLAUDE_OPUS`.
+model other than `CLAUDE_SONNET` and DeepSeek; without this the next sweep would put a review back
+on the model whose run had ended without one. Otherwise it is what `review_model` gives. A brief
+file that `run` cannot read is `CLAUDE_OPUS`.
+
+When the arguments of `run` name a model, `chosen_model` decides all the same for a brief that is
+one `final` line. DeepSeek then wins over the named model; when it gives a Claude model, a named
+Claude model stays and any other becomes what it gives. For another brief a named Claude model
+stays, and any other becomes `CLAUDE_OPUS`.
 
 # THE QUEUE
 
@@ -164,10 +195,12 @@ pull-request-reviewer --parent <parent> --model <model> --line --timeout <timeou
 arguments are not of that form is not kept: it exits 3 when refused. An entry a process of the same
 user wrote is checked field by field before use.
 
-The entry's model becomes `CLAUDE_OPUS` as soon as the result line shows that a Sonnet run has
-ended, before the pull request is read; a review that landed drops the entry as any does. It stays,
-on Opus, whatever stops the next run: a failed read of the pull request, no slot, a pause, another
-refusal, an exception or too little time. `run` and `carry` keep its place and its failures.
+The entry's model becomes `CLAUDE_OPUS` as soon as the result line shows that a Sonnet or DeepSeek
+run has ended, before the pull request is read; a review that landed and counts drops the entry as
+any does. After DeepSeek its `requested` becomes that time too, so that a review whose class was not
+read again does not answer the entry. It stays, on Opus, whatever stops the next run: a failed read of the pull request, no
+slot, a pause, another refusal, an exception or too little time. `run` and `carry` keep its place
+and its failures.
 
 `add` puts one review on the queue and starts nothing, so it works while the fleet is paused.
 `next` starts it, as it does one that found no slot. It takes no launcher arguments: the brief is
@@ -186,10 +219,12 @@ once: `event <pr> review-dropped <cause>`, `event <pr> review-started`, then `re
 with `(<reason>)` when one did not start. It exits 1 when it could not start a process and 2 when
 the fleet is paused. Each process it starts is `carry`, which drops an entry that is bad, whose
 pull request is not open or that already has a review dated after the request (and then wakes the
-shepherd), and otherwise runs the reviewer as `run` does. For an entry on `CLAUDE_SONNET` it asks
-`review_model` again first, since hours may have passed, and logs a change; an entry on another
-model keeps it, so `carry` never moves a review to Sonnet. Its output is `reviews.log` beside the
-state file. A refusal for a slot or a paused fleet puts the entry back; any other failure counts,
+shepherd), and otherwise runs the reviewer as `run` does. An entry still on DeepSeek can hold the
+review of a run that was killed: that one counts only while the pull request is low-risk. For an entry on `CLAUDE_SONNET` or
+DeepSeek it asks `review_model` again first, since hours may have passed, and logs a change; an
+entry on another model keeps it, so `carry` never moves a review from Opus to another. Its output is
+`reviews.log` beside the state file.
+A refusal for a slot or a paused fleet puts the entry back; any other failure counts,
 and `REVIEW_TRIES` of them remove it. A failed review rests `REVIEW_REST_MINUTES`
 (`script/orchestrator.py`) before `next` starts it again; a direct `run` may start it at once.
 `next` and `carry` refuse inside a launched session.
@@ -208,8 +243,8 @@ does not:
 5. `refusal` of `script/low_risk_review.py` gives None for its files.
 
 A read that fails is `not low-risk: the class cannot be read: <error>`: in doubt the change gets the
-stronger review (the ruling of nifeos/agent_workflow#750). The class changes the kind of a later
-review (below) and no model yet: nifeos/agent_workflow#815 chooses the reviewer's model by it.
+stronger review (the ruling of nifeos/agent_workflow#750). The class chooses the model of a final
+review (THE MODEL) and changes the kind of a later one (below).
 
 # THE KIND OF A FINAL REVIEW
 
@@ -252,6 +287,13 @@ and may make a short review full (`agents/pull-request-reviewer.md`, "Method", s
   commit that was low-risk under the old ones counts as a review of the whole change.
 - While a pull request has low-risk files and is not low-risk for another reason, such as a senior
   that made the change, each later final review is full, also when Claude did the earlier ones.
+- The class is read before and after a review on DeepSeek, not while it is armed: a later push that
+  leaves the class is caught by the senior, who runs `class` before the arming
+  (`agents/senior-engineer.md`, "Ready and arm").
+- While the provider holds its starts, a low-risk review waits as one on Claude does at the
+  subscription's limit, and does not go to Opus.
+- An entry on the model of a host's own gateway is dropped as `bad model` by a `carry` that runs
+  without the host's configuration, and the wait is then the sweep's.
 - A lane that says `Security: no` wrongly gets Sonnet for each of its plan reviews, and Opus at
   its first code review.
 - `next` runs at a pass or at the orchestrator's check, not when a slot frees.
@@ -267,7 +309,10 @@ and may make a short review full (`agents/pull-request-reviewer.md`, "Method", s
 - Where a harness gives each shell call its own process namespace, `carry` dies with the call, and
   the next `next` finds the dead pid and tries again.
 - A `run` or `carry` that is killed leaves its launcher child running, and the next `next` can
-  start a second reviewer beside it.
+  start a second reviewer beside it. When the child is on DeepSeek and posts after the entry went to
+  Opus, its review answers the wait, and its class is not read again. So does one whose read after
+  the run failed, on a host whose clock is behind GitHub's. The senior's `class` before the arming
+  catches both.
 - A `next` that runs before the last one's reviewers hold rows can start one too many, which the
   launcher refuses and `carry` returns without a failure.
 - While the subscription's limit is reached, three tries drop the entry, which takes five hours
@@ -301,11 +346,14 @@ DECLINED = re.compile(r' · declined by (claude-code/[^;]+); fallback (claude-co
 LEAST_SECONDS = 60
 # The time, in seconds, that `gh` has for one read of a pull request.
 GH_SECONDS = 60
-# The least time, in seconds, left of the timeout for the run after a Sonnet run to start here.
+# The least time, in seconds, left of the timeout for the run after a Sonnet or DeepSeek run to
+# start here.
 REVIEW_SECONDS = 900
 # The one brief that may start a review on Claude Sonnet.
 PLAN_BRIEF = re.compile(r'plan https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)'
                         r'/pull/([1-9][0-9]*)\n?')
+# The one brief that may start a review on DeepSeek.
+FINAL_BRIEF = re.compile(PLAN_BRIEF.pattern.replace('plan', 'final', 1))
 # A body that says so keeps Claude's final review (nifeos/agent_workflow#768).
 SENIOR_MADE = re.compile(r'Senior\s+made\s+the\s+change\W*:\W*yes', re.IGNORECASE)
 # The launcher's refusal for want of a slot, the one refusal that is queued.
@@ -314,6 +362,8 @@ PAUSED_TEXT = 'the fleet is paused since'
 # The options `review_request` accepts, each with a value, and the least and most `--timeout`.
 START_OPTIONS = ('--agent', '--parent', '--model', '--timeout')
 TIMEOUTS = (60, 7200)
+# The options of the launcher's `start` that take no value.
+BARE_OPTIONS = ('--detach', '--line', '--request')
 # The timeout of a review that `add` queues, in seconds.
 ADD_TIMEOUT = 3000
 # The repositories, in lower case, where every later final review is short.
@@ -341,6 +391,9 @@ KIND_LINE = 'Review kind: {}'
 KIND_UNREAD = 'full: it could not be read'
 DECLINED_LINE = '{model} declined this review; it ran on {fallback}.'
 ENDED_LINE = '{model} ended without a review; this one ran on {fallback}.'
+LEFT_LINE = ('The pull request left the low-risk class during a review on {model}; this one ran on '
+             '{fallback}.')
+LOW_RISK_LINE = 'This pull request is low-risk, and DeepSeek V4.1 Flash 1214 reviewed it.'
 _LINE_PURPOSE = ('The line records which model reviewed, and is not the attribution the '
                  'reviewer\'s definition forbids.')
 DECLINED_NOTE = (
@@ -351,6 +404,15 @@ ENDED_NOTE = (
     'Launcher note (script/review_wait): {model} ended without a review, so this review runs on '
     '{fallback}. The review must hold this line under its heading: `' + ENDED_LINE + '` '
     + _LINE_PURPOSE)
+
+LEFT_NOTE = (
+    'Launcher note (script/review_wait): the pull request left the low-risk class while {model} '
+    'reviewed it, so that review does not count and this one runs on {fallback}. The `Review '
+    'kind:` line above was read before that: go by what `script/review_wait kind` prints now. The '
+    'review must hold this line under its heading: `' + LEFT_LINE + '` ' + _LINE_PURPOSE)
+LOW_RISK_NOTE = (
+    'Launcher note (script/review_wait): the first line of the review is `# Review of {pr}`, and '
+    'the line under it is: `' + LOW_RISK_LINE + '` ' + _LINE_PURPOSE)
 
 
 class Failure(Exception):
@@ -558,6 +620,28 @@ def earlier_review(data):
     return None
 
 
+def flash_models():
+    """The models that a low-risk final review may run on, the one that it starts on first: the
+    model that this host routes a reviewer to, where that is the snapshot of the launcher's
+    `FLASH`, and `FLASH` itself."""
+    launcher = load_launcher()
+    try:
+        if 'routes' not in _loaded:
+            launcher.configure_models()
+            _loaded['routes'] = True
+        routed = launcher.role_model('pull-request-reviewer')
+        same = routed != launcher.FLASH \
+            and launcher.trailer(routed) == launcher.trailer(launcher.FLASH)
+    except launcher.Failure:
+        same = False
+    return (routed, launcher.FLASH) if same else (launcher.FLASH,)
+
+
+def first_models():
+    """The models whose run that left no review goes once more on Claude Opus."""
+    return load_launcher().CLAUDE_SONNET, *flash_models()
+
+
 def class_refusal(pr, run=None):
     """Why `pr` is not low-risk at its head now, in one line, or None. A read that fails is a
     reason, and nothing is raised. `run` stands in for `trust.gh`."""
@@ -582,19 +666,25 @@ def class_refusal(pr, run=None):
         return 'the class cannot be read: ' + one_line(str(error) or type(error).__name__)
 
 
-def review_model(brief, run=None):
+def review_model(brief, run=None, pr=None):
     """`(model, why)` as "THE MODEL" says. `run` stands in for `trust.gh`."""
     launcher = load_launcher()
     opus = launcher.CLAUDE_OPUS
-    found = PLAN_BRIEF.fullmatch(brief)
-    if found is None:
+    final = pr is not None and FINAL_BRIEF.fullmatch(brief)
+    found = final or PLAN_BRIEF.fullmatch(brief)
+    if not found:
         return opus, 'the brief is not one plan line'
-    pr = '{}/{}#{}'.format(*found.groups())
+    named = '{}/{}#{}'.format(*found.groups())
+    if pr is not None and named.lower() != pr.lower():
+        return opus, f'the brief names {named}'
+    if final:
+        why = class_refusal(named, run)
+        return (flash_models()[0], 'it is low-risk') if why is None else (opus, why)
     try:
-        url = earlier_review(fetch_pull_request(pr))
+        url = earlier_review(fetch_pull_request(named))
         if url is not None:
             return opus, f'{url} reviewed it already'
-        why = security_shown(pr, run or load_stale_lanes().trusted_authors()[0].trust.gh)
+        why = security_shown(named, run or load_stale_lanes().trusted_authors()[0].trust.gh)
     except Exception as error:
         return opus, ('the review history or the security test cannot be read: '
                       + one_line(str(error)))
@@ -610,11 +700,11 @@ def chosen_model(pr, brief):
     orchestrator = load_orchestrator()
     for other in orchestrator.reviews(orchestrator.snapshot()):
         waits = other.get('brief')
-        if other.get('pull_request') == pr and other.get('model') != launcher.CLAUDE_SONNET \
+        if other.get('pull_request') == pr and other.get('model') not in first_models() \
                 and isinstance(waits, str) \
                 and waits.removesuffix('\n') == brief.removesuffix('\n'):
             return launcher.CLAUDE_OPUS, 'a review with this brief waits on Claude Opus'
-    return review_model(brief)
+    return review_model(brief, pr=pr)
 
 
 def refuse_odd_start(args):
@@ -622,29 +712,44 @@ def refuse_odd_start(args):
     script does. The launcher itself refuses `--model=<model>` and a shortened option."""
     if len(args) < 3 or args[1].startswith('--') or args[2].startswith('--'):
         raise Failure('review_wait: the worktree and the brief come right after `start`')
+    for option, value in zip(args[3:], args[4:]):
+        if option.startswith('--') and option not in BARE_OPTIONS and value.startswith('--'):
+            raise Failure(f'review_wait: {option} has {value} where its value belongs')
     if args.count('--model') > 1:
         raise Failure('review_wait: --model is given more than once')
 
 
 def with_model(pr, launcher_args):
-    """`launcher_args`, with `--model` and a model appended when they are a reviewer's `start` that
-    names none; the choice is printed on stderr. A `Failure` for a start whose model could be
-    misread."""
+    """`launcher_args` with the model that "THE MODEL" gives a reviewer's `start`; the choice is
+    printed on stderr. A `Failure` for a start whose model could be misread."""
     if launcher_args[:1] != ['start'] \
             or option_value(launcher_args, '--agent') != 'pull-request-reviewer':
         return launcher_args
     refuse_odd_start(launcher_args)
-    if '--model' in launcher_args:
-        return launcher_args
+    launcher = load_launcher()
+    named = option_value(launcher_args, '--model')
+    claude = named in launcher.CLAUDE_CODE_MODELS
+    brief = None
     try:
         with open(launcher_args[2], encoding='utf-8') as f:
             brief = f.read()
     except (OSError, UnicodeError):
-        model, why = load_launcher().CLAUDE_OPUS, 'the brief cannot be read'
+        model, why = launcher.CLAUDE_OPUS, 'the brief cannot be read'
+    if brief is None or (named is not None and not FINAL_BRIEF.fullmatch(brief)):
+        if claude:
+            return launcher_args
+        if brief is not None:
+            model, why = launcher.CLAUDE_OPUS, f'only a low-risk final review runs on {named}'
     else:
         model, why = chosen_model(pr, brief)
+        if claude and model not in flash_models():
+            model, why = named, f'it was named, and {why}'
     print(f'review_wait: {model}' + (f': {why}' if why else ''), file=sys.stderr)
-    return [*launcher_args, '--model', model]
+    if named is None:
+        return [*launcher_args, '--model', model]
+    chosen = list(launcher_args)
+    chosen[chosen.index('--model') + 1] = model
+    return chosen
 
 
 def review_kind(repository, reviews, left, security, status):
@@ -785,46 +890,80 @@ def seconds_left(args, elapsed):
         return None
 
 
-def fallback_args(launcher_args, model, code, line, elapsed):
+def noted_brief(path, note):
+    """The path of a copy of the brief at `path` that ends with `note`, which its caller removes,
+    or None when the brief cannot be read."""
+    try:
+        with open(path, encoding='utf-8') as f:
+            text = f.read()
+    except (OSError, UnicodeError):
+        return None
+    with tempfile.NamedTemporaryFile('w', encoding='utf-8', suffix='.md', delete=False) as copy:
+        copy.write(text + ('' if text.endswith('\n') else '\n') + '\n' + note + '\n')
+    return copy.name
+
+
+def low_risk_args(pr, launcher_args):
+    """`(args, line)` of a first run on DeepSeek: `launcher_args` with a copy of the brief that ends
+    with `LOW_RISK_NOTE`, and the line that its review must hold; None when the brief cannot be
+    read."""
+    copy = noted_brief(launcher_args[2], LOW_RISK_NOTE.format(pr=pr))
+    if copy is None:
+        return None
+    return [*launcher_args[:2], copy, *launcher_args[3:]], LOW_RISK_LINE
+
+
+def next_second(data, url):
+    """The later of now and the second after the time of the comment or review of `data` at `url`,
+    so that a review looked for from then on is another one, whatever this host's clock says."""
+    at = max(item.get(stamp) or ''
+             for field, stamp in (('comments', 'created_at'), ('reviews', 'submitted_at'))
+             for item in data.get(field) or [] if (item.get('html_url') or '-') == url)
+    after = datetime.datetime.strptime(at, '%Y-%m-%dT%H:%M:%SZ') + datetime.timedelta(seconds=1)
+    return max(utc_now(), after.strftime('%Y-%m-%dT%H:%M:%SZ'))
+
+
+def fallback_args(launcher_args, model, code, line, elapsed, left_class=False):
     """`(args, line)` of the run after one on `model`, or None.
 
     `launcher_args` are the first run's, `code` and `line` the exit and result line of the run on
     `model`, and `elapsed` the seconds since the first run began. `args` are the next run's
-    launcher arguments and `line` what its review must hold. None when the run is no decline and
-    `model` is not the launcher's `CLAUDE_SONNET`, when the arguments name no `--model` or
-    `--timeout`, when an option is where the worktree or the brief must be, when the launcher's
-    `CLAUDE_FALLBACKS` gives `model` no fallback, when the brief cannot be read, or when less than
-    `LEAST_SECONDS` of the timeout is left. A decline is an exit other than 0 and a line that names
-    `model` and its fallback (a reviewer's last message can hold any text). The next run gets a
-    copy of the brief ending with `DECLINED_NOTE` or `ENDED_NOTE`; its caller removes the copy."""
+    launcher arguments and `line` what its review must hold. `left_class` says that the run left a
+    review and the pull request is not low-risk now. None when the run is no decline and `model` is
+    none of `first_models`, when the arguments name no `--model` or `--timeout`, when an option is
+    where the worktree or the brief must be, when `model` has no fallback (`CLAUDE_OPUS` after
+    DeepSeek, else the launcher's `CLAUDE_FALLBACKS`), when the brief cannot be read, or when less
+    than `LEAST_SECONDS` of the timeout is left. A decline is an exit other than 0 and a line that
+    names `model` and its fallback (a reviewer's last message can hold any text). The next run gets
+    a copy of the brief ending with `LEFT_NOTE`, `DECLINED_NOTE` or `ENDED_NOTE`; its caller removes
+    the copy."""
     if len(launcher_args) < 3 or launcher_args[1].startswith('--') \
             or launcher_args[2].startswith('--'):
         return None
     launcher = load_launcher()
-    fallback = launcher.CLAUDE_FALLBACKS.get(model)
+    fallback = (launcher.CLAUDE_OPUS if model in flash_models()
+                else launcher.CLAUDE_FALLBACKS.get(model))
     found = DECLINED.search(line)
     declined = found is not None and code != 0 and found.groups() == (model, fallback)
-    if fallback is None or not (declined or model == launcher.CLAUDE_SONNET):
+    if fallback is None or not (declined or model in first_models()):
         return None
     left = seconds_left(launcher_args, elapsed)
     if option_value(launcher_args, '--model') is None or left is None or left < LEAST_SECONDS:
         return None
-    try:
-        with open(launcher_args[2], encoding='utf-8') as f:
-            text = f.read()
-    except OSError:
+    note, said, what = ENDED_NOTE, ENDED_LINE, 'ended without a review of'
+    if left_class:
+        note, said, what = LEFT_NOTE, LEFT_LINE, 'does not count for'
+    elif declined:
+        note, said, what = DECLINED_NOTE, DECLINED_LINE, 'declined'
+    copy = noted_brief(launcher_args[2], note.format(model=model, fallback=fallback))
+    if copy is None:
         return None
-    note, said = (DECLINED_NOTE, DECLINED_LINE) if declined else (ENDED_NOTE, ENDED_LINE)
-    note = note.format(model=model, fallback=fallback)
-    with tempfile.NamedTemporaryFile('w', suffix='.md', delete=False) as copy:
-        copy.write(text + ('' if text.endswith('\n') else '\n') + '\n' + note + '\n')
-    what = 'declined' if declined else 'ended without a review of'
     print(f'review_wait: {model} {what} {launcher_args[1]}; once more on {fallback}',
           file=sys.stderr)
     second = list(launcher_args)
     second[launcher_args.index('--model') + 1] = fallback
     second[launcher_args.index('--timeout') + 1] = str(left)
-    second[2] = copy.name
+    second[2] = copy
     return second, said.format(model=model, fallback=fallback)
 
 
@@ -842,7 +981,7 @@ def check_entry(entry):
     if not isinstance(parent, str) or not launcher.load_agent_id().UUID_FORM.fullmatch(parent):
         return 'bad parent'
     model = entry.get('model')
-    if not isinstance(model, str) or model not in launcher.CLAUDE_CODE_MODELS:
+    if not isinstance(model, str) or model not in (*launcher.CLAUDE_CODE_MODELS, *flash_models()):
         return 'bad model'
     timeout = entry.get('timeout')
     if not isinstance(timeout, int) or isinstance(timeout, bool) \
@@ -908,15 +1047,18 @@ def run_reviewer(pr, launcher_args, entry=None):
     Gives `(code, line, lines, brief, later)`: for a refused start, exit 3, its line, the
     launcher's output lines and None; else the exit, the line and the shepherd's brief. That brief
     is one line, and has a second, `review_wait: the review does not say: <line>`, when the review
-    ran on a fallback and does not say so. `later` is the Sonnet model when its run left no review,
-    too little time is left for the next and there is an entry to queue, and None otherwise; the
-    rest is then what `review-missing` gives. `entry` is this run's queue entry or None; its model
-    becomes `CLAUDE_OPUS` as soon as the result line shows that a Sonnet run has ended.
+    ran on a fallback or on DeepSeek and does not say so. `later` says why the review goes on the
+    queue, when a run on one of `first_models` left no review that counts, too little time is left
+    for the next and there is an entry to queue, and is None otherwise; the rest is then what
+    `review-missing` gives. `entry` is this run's queue entry or None; its model becomes
+    `CLAUDE_OPUS` as soon as the result line shows that such a run has ended.
     """
     launcher = load_launcher()
     since = utc_now()
     began = time.monotonic()
     second, said_line, later = None, None, None
+    if option_value(launcher_args, '--model') in flash_models():
+        second, said_line = low_risk_args(pr, launcher_args) or (None, None)
     while True:
         args = launcher_args if second is None else second
         try:
@@ -930,20 +1072,32 @@ def run_reviewer(pr, launcher_args, entry=None):
             message = one_line(lines[0] if lines else 'no output')
             return 3, f'event {pr} review-refused {message}', lines, None, None
         model = option_value(args, '--model')
-        # Before the read, which can raise: the entry then waits on Opus, not on Sonnet again.
-        if model == launcher.CLAUDE_SONNET and entry is not None:
+        # Before the read, which can raise: the entry then waits on Opus, not on this model again.
+        if model in first_models() and entry is not None:
             entry['model'] = launcher.CLAUDE_OPUS
+            # A review on DeepSeek answers no later wait unless the class is read again below.
+            if model in flash_models():
+                entry['requested'] = utc_now()
         data = fetch_pull_request(pr)
         url = newest_review(data, since)
-        if url is not None:
+        why = class_refusal(pr) if url is not None and model in flash_models() else None
+        if url is not None and why is None:
             break
+        if why is not None:
+            print(f'review_wait: {url} does not count, the pull request is not low-risk now: '
+                  f'{why}', file=sys.stderr)
+            since, url = next_second(data, url), None
+            if entry is not None:
+                entry['requested'] = since
         elapsed = time.monotonic() - began
-        if model == launcher.CLAUDE_SONNET:
+        if model in first_models():
             left = seconds_left(launcher_args, elapsed)
             if left is not None and left < REVIEW_SECONDS:
-                later = model if entry is not None else None
+                if entry is not None:
+                    later = (f'{model} ended without a review' if why is None
+                             else 'the pull request is not low-risk now')
                 break
-        again = fallback_args(launcher_args, model, code, lines[0], elapsed)
+        again = fallback_args(launcher_args, model, code, lines[0], elapsed, why is not None)
         if again is None:
             break
         second, said_line = again
@@ -961,7 +1115,7 @@ def run_reviewer(pr, launcher_args, entry=None):
 def settle_refusal(pr, line, lines, entry, held, moved):
     """`(code, line)` for a refused start, after the queue has been told. `held` is what
     `hold_review` said, `carried` for `carry`, or None when this run has no entry. `moved` is true
-    when a Sonnet run ended before the refusal: `entry` then stays, on its new model."""
+    when a Sonnet or DeepSeek run ended before the refusal: `entry` then stays, on its new model."""
     if held is None:
         return 3, line
     orchestrator = load_orchestrator()
@@ -1024,7 +1178,7 @@ def review(pr, launcher_args, wake=None, carried=None):
         elif later is not None and (position := orchestrator.return_review(
                 pr, pid, entry=entry)) is not None:
             code, brief = 4, None
-            line = f'event {pr} review-queued {position} ({later} ended without a review)'
+            line = f'event {pr} review-queued {position} ({later})'
         else:
             orchestrator.drop_review(pr, pid)
         settled = True
@@ -1179,14 +1333,19 @@ def carry(pr):
         if state != 'OPEN':
             drop(state.lower())
             return 0
-        url = newest_review(fetch_pull_request(pr), entry['requested'])
+        data = fetch_pull_request(pr)
+        url = newest_review(data, entry['requested'])
+        # The run that left this review ended before it read the class again.
+        if url is not None and entry['model'] in flash_models() and class_refusal(pr) is not None:
+            log_line(f'review_wait: {url} does not count, {pr} is not low-risk now')
+            entry['requested'], url = next_second(data, url), None
         if url is not None:
             drop(f'answered {url}')
             rest = wake_shepherd(wake, pr, f'review-ended {pr} landed {url}')
             log_line(rest.lstrip())
             return 0
-        if entry['model'] == load_launcher().CLAUDE_SONNET:
-            chosen, why = review_model(entry['brief'])
+        if entry['model'] in first_models():
+            chosen, why = review_model(entry['brief'], pr=pr)
             if chosen != entry['model']:
                 log_line(f'review_wait: {pr} runs on {chosen}: {why}')
                 entry['model'] = chosen
@@ -2062,12 +2221,13 @@ def selftest_queue(check, home):
             wanted = 'usage:' if usage else 'this review cannot be queued'
             check(f'31: {label}', (code, out, wanted in err, entries()), (1, [], True, []))
         real_review_model = review_model
-        globals()['review_model'] = lambda brief: (launcher.CLAUDE_SONNET, None)
+        globals()['review_model'] = lambda brief, pr=None: (launcher.CLAUDE_SONNET, None)
         try:
             selftest_sonnet(check, locals())
         finally:
             globals()['review_model'] = real_review_model
         selftest_choice(check, locals())
+        selftest_flash(check, locals())
     finally:
         trust.gh = real_gh
         globals()['kind'] = real_kind
@@ -2248,6 +2408,231 @@ def selftest_sonnet(check, queue):
           (1, [sonnet], [(opus, None, True, 2, True)]))
 
 
+def selftest_flash(check, queue):
+    """The final review of a low-risk pull request: the model that `run`, `add` and `carry` choose
+    and the run after, with the fakes and helpers of `selftest_queue`, whose locals are `queue`,
+    and `class_refusal` replaced."""
+    global class_refusal
+    (launcher, pr, pr2, member, future, old, full, done, ran, shepherds, replies, states_of_review,
+     fresh, save, entry, entries, arguments, run, call, queue_one, add, events) = (
+         queue[name] for name in (
+             'launcher', 'pr', 'pr2', 'member', 'future', 'old', 'full', 'done', 'ran', 'shepherds',
+             'replies', 'states_of_review', 'fresh', 'save', 'entry', 'entries', 'arguments', 'run',
+             'call', 'queue_one', 'add', 'events'))
+    flash, sonnet, opus = launcher.FLASH, launcher.CLAUDE_SONNET, launcher.CLAUDE_OPUS
+    final = 'final https://github.com/o/r/pull/1\n'
+    # What the launcher reads: the brief and the line of `with_kind`, then the note of a run.
+    told = final + '\n' + KIND_LINE.format('full: a stand-in') + '\n'
+    low_note = '\n' + LOW_RISK_NOTE.format(pr=pr) + '\n'
+    later = '2999-01-01T00:00:01Z'
+    classes, asked = [], []
+
+    def fake_class(name, run=None):
+        asked.append(name)
+        return classes.pop(0)
+
+    def models():
+        return [args[args.index('--model') + 1] for args, _text in ran]
+
+    def posted(line=LOW_RISK_LINE, at=future, url='https://r/1'):
+        return {'comments': [{'created_at': at, 'body': f'# Review of {pr}\n{line}',
+                              'html_url': url, 'user': member}]}
+
+    def start(*answers, text=final, **changed):
+        """Arguments of a start, after a fresh state in which the class answers `answers`."""
+        fresh()
+        asked.clear()
+        classes[:] = answers
+        args = arguments(text=text, **changed)
+        if 'model' not in changed:
+            at = args.index('--model')
+            del args[at:at + 2]
+        return args
+
+    def waiting():
+        return [(e['model'], e['pid'], e['accepted'], e['failures'], e['requested'])
+                for e in entries()]
+
+    real = class_refusal
+    class_refusal = fake_class
+    try:
+        # 1 and 2: the choice, whatever the arguments name.
+        for label, changed in (('no model', {}), ('Opus', {'model': opus}),
+                               ('Sonnet', {'model': sonnet}), ('DeepSeek', {'model': flash}),
+                               ('another', {'model': 'x/y'})):
+            args = start(None, None, **changed)
+            replies.append(done)
+            states_of_review.append(posted())
+            code, out, err = run(args)
+            check(f'low-risk, {label} named',
+                  (code, out, models(), entries(), asked, classes, 'does not say' in err),
+                  (0, [f'event {pr} review-landed https://r/1'], [flash], [], [pr, pr], [], False))
+            check(f'low-risk, {label} named: the note and its copy',
+                  (ran[0][1], os.path.exists(ran[0][0][2])), (told + low_note, False))
+        for label, changed, want in (('no model', {}, opus), ('Opus', {'model': opus}, opus),
+                                     ('Opus 5.5', {'model': launcher.CLAUDE_OPUS_FALLBACK},
+                                      launcher.CLAUDE_OPUS_FALLBACK),
+                                     ('DeepSeek', {'model': flash}, opus),
+                                     ('another', {'model': 'x/y'}, opus)):
+            args = start('no', **changed)
+            replies.append(done)
+            states_of_review.append(posted())
+            code, _out, _err = run(args)
+            check(f'not low-risk, {label} named', (code, models(), ran[0][1], asked),
+                  (0, [want], told, [pr]))
+        for label, text in (('a plan', 'plan https://github.com/o/r/pull/1\n'),
+                            ('a longer final brief', final + 'and more\n')):
+            args = start(text=text, model=flash)
+            replies.append(done)
+            states_of_review.append(posted())
+            code, _out, err = run(args)
+            check(f'DeepSeek named for {label}',
+                  (code, models(), asked,
+                   f'{opus}: only a low-risk final review runs on {flash}' in err),
+                  (0, [opus], [], True))
+        args = start(text=final.replace('/1', '/2'))
+        replies.append(done)
+        states_of_review.append(posted())
+        code, _out, err = run(args)
+        check('the brief of another pull request',
+              (code, models(), asked, f'{opus}: the brief names {pr2}' in err),
+              (0, [opus], [], True))
+        # the line that the sample is found by
+        args = start(None, None)
+        replies.append(done)
+        states_of_review.append(posted(line='text'))
+        _code, _out, err = run(args)
+        check('a low-risk review lacks its line',
+              f'review_wait: the review does not say: {LOW_RISK_LINE}\n' in err, True)
+
+        # 4: the queue
+        args = start(None)
+        replies.append(full)
+        code, _out, _err = run(args)
+        check('no slot', (code, [(e['model'], e['brief']) for e in entries()]),
+              (4, [(flash, final)]))
+        for label, waits, answers, want in (('DeepSeek', flash, (None,), flash),
+                                            ('Opus', opus, (), opus)):
+            start(*answers)
+            save(reviews=[entry(model=waits, brief=final)])
+            code, _out, _err = add(kind='final')
+            check(f'`add` over an entry on {label}', (code, [e['model'] for e in entries()], asked),
+                  (4, [want], [pr] if answers else []))
+        for label, waits, answers, want in (
+                ('DeepSeek, low-risk', flash, (None, None), flash),
+                ('DeepSeek, not low-risk now', flash, ('no',), opus), ('Opus', opus, (), opus)):
+            queue_one(model=waits, brief=final)
+            asked.clear()
+            classes[:] = answers
+            replies.append(done)
+            states_of_review.extend([{}, posted()])
+            code, _out, _err = call('carry', pr)
+            check(f'`carry` of an entry on {label}', (code, models(), len(asked), entries()),
+                  (0, [want], len(answers), []))
+
+        # 5: a run that left no review
+        failed = (1, done[1].replace('done', 'failed').replace('exit=0', 'exit=1'))
+        said = ENDED_LINE.format(model=flash, fallback=opus)
+        for label, first in (('ends', done), ('fails', failed)):
+            args = start(None)
+            replies.extend([first, done])
+            states_of_review.extend([{}, posted(said)])
+            code, _out, err = run(args)
+            check(f'a DeepSeek run {label} with no review',
+                  (code, models(), ran[1][1], 'does not say' in err, entries()),
+                  (0, [flash, opus],
+                   f'{told}\n{ENDED_NOTE.format(model=flash, fallback=opus)}\n', False, []))
+        args = start(None, timeout='899')
+        replies.append(done)
+        states_of_review.append({})
+        code, out, _err = run(args)
+        check('too little time after a DeepSeek run', (code, out, [e[0] for e in waiting()]),
+              (4, [f'event {pr} review-queued 1 ({flash} ended without a review)'], [opus]))
+
+        # 6: a push during the review
+        left = LEFT_LINE.format(model=flash, fallback=opus)
+        args = start(None, 'it changes x')
+        replies.extend([done, done])
+        states_of_review.extend([posted(), posted(left, later, 'https://r/2')])
+        code, out, err = run(args)
+        check('the class is left during the review',
+              (code, out, models(), ran[1][1], 'does not say' in err,
+               'https://r/1 does not count' in err, entries()),
+              (0, [f'event {pr} review-landed https://r/2'], [flash, opus],
+               f'{told}\n{LEFT_NOTE.format(model=flash, fallback=opus)}\n', False, True, []))
+        args = start(None, 'it changes x')
+        replies.extend([done, done])
+        states_of_review.extend([posted(), posted()])
+        code, out, _err = run(args)
+        check('the first review does not answer the second wait',
+              (code, out[0].split(' pull-request-reviewer')[0], models()),
+              (2, f'event {pr} review-missing', [flash, opus]))
+        args = start(None, 'it changes x')
+        replies.extend([done, full])
+        states_of_review.append(posted())
+        code, _out, _err = run(args)
+        check('the class is left and no slot is free', (code, waiting()),
+              (4, [(opus, None, True, 0, later)]))
+        queue_one(model=flash, brief=final, timeout=899)
+        classes[:] = [None, 'it changes x']
+        replies.append(done)
+        states_of_review.extend([{}, posted()])
+        code, out, _err = call('carry', pr)
+        check('the class is left with too little time, carry',
+              (code, events(out), models(), shepherds, waiting()),
+              (4, [f'event {pr} review-queued 1 (the pull request is not low-risk now)'], [flash],
+               [], [(opus, None, True, 0, later)]))
+        entry_now = entries()[0]
+        check('the first review does not answer the entry',
+              newest_review(posted(), entry_now['requested']), None)
+        # a read after the run fails, before the class is read again
+        real_now, real_newest = utc_now, newest_review
+
+        def no_reviewers(data, since):
+            raise Failure('review_wait: no reviewers')
+
+        for label, answer, newest in (
+                ('pull request', Failure('review_wait: gh no'), real_newest),
+                ('reviewers', posted(at='2030-01-01T00:08:00Z'), no_reviewers)):
+            args = start(None)
+            replies.append(done)
+            states_of_review.append(answer)
+            times = ['2030-01-01T00:00:00Z', '2030-01-01T00:09:00Z']
+            globals()['utc_now'] = lambda: times.pop(0) if len(times) > 1 else times[0]
+            globals()['newest_review'] = newest
+            try:
+                code, _out, _err = run(args)
+            finally:
+                globals().update(utc_now=real_now, newest_review=real_newest)
+            check(f'the {label} cannot be read after a DeepSeek run', (code, waiting()),
+                  (1, [(opus, None, True, 0, '2030-01-01T00:09:00Z')]))
+            call('next')
+            ran.clear()
+            replies.append(done)
+            states_of_review.extend([posted(at='2030-01-01T00:08:00Z'), posted(url='https://r/2')])
+            code, out, _err = call('carry', pr)
+            check(f'the {label} cannot be read after a DeepSeek run, carry',
+                  (code, events(out), models()),
+                  (0, [f'event {pr} review-landed https://r/2'], [opus]))
+        # a run that was killed: its entry still names DeepSeek
+        queue_one(model=flash, brief=final)
+        classes[:] = ['it changes x', 'it changes x']
+        replies.append(done)
+        states_of_review.extend([posted(), posted(at=later, url='https://r/2')])
+        code, out, _err = call('carry', pr)
+        check('a review of a killed DeepSeek run, not low-risk now',
+              (code, events(out)[-1:], models()),
+              (0, [f'event {pr} review-landed https://r/2'], [opus]))
+        queue_one(model=flash, brief=final)
+        classes[:] = [None]
+        states_of_review.append(posted())
+        code, out, _err = call('carry', pr)
+        check('a review of a killed DeepSeek run, low-risk', (code, events(out)[:1], models()),
+              (0, [f'event {pr} review-dropped answered https://r/1'], []))
+    finally:
+        class_refusal = real
+
+
 def selftest_choice(check, queue):
     """The model of a review that names none, and the one that `carry` runs, with the fakes and
     helpers of `selftest_queue`, whose locals are `queue`, and the real `review_model`."""
@@ -2296,7 +2681,8 @@ def selftest_choice(check, queue):
     already = 'c/1 reviewed it already'
     unread = 'the review history or the security test cannot be read: review_wait: gh no'
     for label, text, data, labels, why in (
-            ('a final brief', final, {}, (), 'the brief is not one plan line'),
+            ('a final brief of a security lane', final, {}, ('security',),
+             'it carries the security label'),
             ('the security label', plan, {}, ('security',), 'it carries the security label'),
             ('an earlier final review, a comment', plan, earlier('# Review of o/r#1'), (),
              already),
@@ -2316,7 +2702,7 @@ def selftest_choice(check, queue):
     asked = []
     try:
         for label, named, other in (('Opus', opus, sonnet), ('Sonnet', sonnet, opus)):
-            def answer(brief, other=other):
+            def answer(brief, pr=None, other=other):
                 asked.append(brief)
                 return other, 'x'
 
@@ -2351,12 +2737,16 @@ def selftest_choice(check, queue):
           (code, started, f'review_wait: {opus}: the brief cannot be read\n' in err, reads),
           (3, [[*args, '--model', opus]], True, []))
 
-    for label, more, moved in (
-            ('two models', ('--model', opus, '--model', opus), False),
-            ('options first', (), True)):
+    start, tree, brief, *options = unnamed(final)
+    for label, args in (
+            ('two models', (start, tree, brief, *options, '--model', opus, '--model', opus)),
+            ('options first', (start, *options, tree, brief)),
+            ('options before the brief', (start, tree, *options, brief)),
+            ('--model as a value', (start, tree, brief, *options, '--title', '--model')),
+            ('--model as a value, with a model',
+             (start, tree, brief, *options, '--title', '--model', opus)),
+            ('an option as the model', (start, tree, brief, '--model', *options))):
         fresh()
-        args = unnamed(final)
-        args = ['start', *args[3:], *args[1:3]] if moved else [*args, *more]
         code, out, err = run(args)
         check(f'refused: {label}', (code, out, ran, reads, err.startswith('review_wait: ')),
               (1, [], [], [], True))
@@ -2425,7 +2815,7 @@ def selftest_choice(check, queue):
         check(f'`carry` of a Sonnet entry, {label}', (code, models(), logged),
               (0, [want], [f'review_wait: {pr} runs on {want}: {why}'] if why else []))
 
-    def answer_sonnet(brief):
+    def answer_sonnet(brief, pr=None):
         asked.append(brief)
         return sonnet, None
 
@@ -2516,8 +2906,9 @@ def selftest_model(check, posted, member, stranger):
 
 
 def selftest_class(check):
-    """`class_refusal` with a stand-in `run`, and the command `class`."""
+    """`class_refusal` with a stand-in `run`, the command `class`, and `flash_models`."""
     global class_refusal
+    launcher = load_launcher()
     pr, head = 'nifeos/basalt#9', 'f' * 40
     state = {}
 
@@ -2562,6 +2953,13 @@ def selftest_class(check):
                       'path': 'README.md', **changes})
         check(f'class_refusal: {label}', class_refusal(pr, run), want)
 
+    brief = 'final https://github.com/nifeos/basalt/pull/9'
+    state.update(body='Security: no', path='README.md')
+    check('review_model: a low-risk final review', review_model(brief, run, pr),
+          (launcher.FLASH, 'it is low-risk'))
+    check('review_model: a final brief from a caller that names no pull request',
+          review_model(brief, run), (launcher.CLAUDE_OPUS, 'the brief is not one plan line'))
+
     real = class_refusal
     try:
         for why, want in ((None, 'low-risk\n'), ('x', 'not low-risk: x\n')):
@@ -2576,6 +2974,24 @@ def selftest_class(check):
         check('class: a bad pull request', (code, err.getvalue()), (1, USAGE + '\n'))
     finally:
         class_refusal = real
+
+    check('the line names the model',
+          launcher.trailer(launcher.FLASH).split(': ')[1].split(' <')[0] in LOW_RISK_LINE, True)
+    host = 'gateway/deepseek-v4.1-flash'
+    row = {'name': 'DeepSeek V4.1 Flash', 'address': 'noreply@deepseek.com'}
+    check('flash_models: the shipped route', flash_models(), (launcher.FLASH,))
+    routes, trailers = dict(launcher.ROUTES), dict(launcher.TRAILERS)
+    try:
+        launcher.ROUTES['pull-request-reviewer'] = host
+        for label, snapshot, want in (('the same snapshot', '1214', (host, launcher.FLASH)),
+                                      ('another snapshot', '1017', (launcher.FLASH,)),
+                                      ('no snapshot', None, (launcher.FLASH,))):
+            launcher.TRAILERS[host] = {**row, 'snapshot': snapshot} if snapshot else row
+            check(f'flash_models: a host route, {label}', flash_models(), want)
+    finally:
+        launcher.ROUTES.update(routes)
+        launcher.TRAILERS.clear()
+        launcher.TRAILERS.update(trailers)
 
 
 def selftest_kind(check, posted, member, stranger):
@@ -2899,7 +3315,7 @@ def selftest():
     """The self-test, with the agent ledger, the orchestrator state and policy, the config and the
     cache in a scratch directory."""
     names = ('AGENT_WORKFLOW_LEDGER', 'OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
-             'XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME',
+             'XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'REPO_OWNER_CONFIG',
              'AGENT_WORKFLOW_ORCHESTRATOR', 'OPENCODE_BIN')
     saved = {name: os.environ.get(name) for name in names}
     with tempfile.TemporaryDirectory() as home:
@@ -2910,6 +3326,7 @@ def selftest():
         os.environ['OPENCODE_BIN'] = load_launcher().STAND_IN
         os.environ.pop('OPENCODE_JUNIOR_LAUNCHED', None)
         os.environ.pop('OPENCODE_SESSION_ID', None)
+        os.environ.pop('REPO_OWNER_CONFIG', None)
         os.environ['XDG_STATE_HOME'] = os.path.join(home, 'state')
         os.environ['XDG_CONFIG_HOME'] = os.path.join(home, 'config')
         os.environ['XDG_CACHE_HOME'] = os.path.join(home, 'cache')

@@ -100,8 +100,9 @@ on its line when starts come back, after `credit <word>` and `kept <n>`: `starts
 <time>` at the limit, `starts <n>/<limit>, seats back <time>` from the share at which seats stop
 ("THE SEATS"), and `starts <n>/0`, with no time, under a limit of 0. The time is the earliest one,
 since starts made in the meantime move it back. End on `credit-<word>` when the word allows nothing
-and no review waits: reviews run on the Claude subscription, so the word of the fleet's provider
-does not stop them. End when GitHub's hourly GraphQL or REST allowance is under `GITHUB_FLOOR`
+and no review waits: reviews run on the Claude subscription, save the final review of a low-risk
+pull request (`script/review_wait`, "THE CLASS"), so the word of the fleet's provider does not stop
+the others. End when GitHub's hourly GraphQL or REST allowance is under `GITHUB_FLOOR`
 (`github-low`) or cannot be read (`github-failed`).
 
 THE REVIEWS. When a review waits and does not rest after a failure, run `script/review_wait next`
@@ -300,7 +301,10 @@ own, `READY_PAGE` at a time (`ready_query`), so that all of them are read. Such 
 startable when it has no assignee, no label of `[labels]` `holds`, `closed` or `ignore`, no open
 issue that blocks it and, over a `claude_seniors` of 0, not the label `security`; it has been
 startable since the newest of its creation, its labellings with a `ready` label, the removals of a
-`holds` label, its unassignments and the closings of its blockers (`startable_since`). The probe
+`holds` label, its unassignments and the closings of its blockers (`startable_since`). A
+`Not before:` line in its body outside fenced code holds it from being startable until that day
+begins in UTC, and a line with no valid date holds it too; on the day and after it, the startable
+time counts from the day's beginning in UTC. The probe
 also reads its body and its Priority field, and its level is the
 Priority in force (`triage.priority_for`). The pass drops a repository that has a
 seat running or queued (`seated`), has a live lease (`leased`), rests (`resting`: `REST_MINUTES`
@@ -308,19 +312,20 @@ after an attempt or a seat, and `IDLE_REST_MINUTES` after a seat that failed or 
 save one that the cap stopped), has not changed since the full check found no work (`nothing-new`:
 `RECHECK_MINUTES`, or `CHANGED_MINUTES` whatever changed), or has nothing counted (`no-work`); save
 a repository with a due `main-red` issue, which is never dropped for `resting`, `nothing-new` or
-`no-work`. The others are taken one at a time, by their best startable issue (`best_startable`): the Priority
-of an issue in `best_startable` is its effective Priority from `deps.waiting_graph`, the highest
-Priority of itself and every open issue behind it through the chain and across the trusted
+`no-work`. The others are taken one at a time, by their best startable issue (`best_startable`): the
+Priority of an issue in `best_startable` is its effective Priority from `deps.waiting_graph`, the
+highest Priority of itself and every open issue behind it through the chain and across the trusted
 organizations, the field on GitHub unchanged; an issue behind that carries `needs-bench` or
 `needs-architect`, or is the cleanup issue, does not count and is not walked through. The highest
-rank comes first, where the rank is that of its level in `triage.LEVELS`, or below all of them
-with no Priority, and each full 24 hours that it has been startable raises a rank below `high` by
-one, up to `high`. Among equals, more
+rank comes first, where the rank is that of its level in `triage.LEVELS`, or below all of them with
+no Priority, and each full 24 hours that it has been startable raises a rank below `high` by one, up
+to `high`. Among equals, more
 issues behind come first, then the earliest `since`. The graph is read once in a pass and cached,
 and its read is the one cached read of the graph the order costs; a failed read does not end the
 step: the pass notes `waiting-unread <message>` and orders by each issue's own Priority. Each cycle
-of `waiting_graph` is added once to the pass's notes as `circle <ref> -> <ref> -> <ref>`.
-Repositories with no
+of `waiting_graph` is added once to the pass's notes as `circle <ref> -> <ref> -> <ref>`, with
+`a private repository` in place of the ref of a private issue; `triage.py ready` for that repository
+has the refs. Repositories with no
 startable issue come after all of these: one never tried first, then by the newest of the attempt
 and the seat, the longest ago first. A seat that the second round below started writes `triage` in
 its entry of `seats`: the repository's place before it, which is the `triage` of the entry that it
@@ -336,11 +341,12 @@ issue that passes tests 1 to 4 of the launchable test, for an ask that waits on 
 it has neither, for an untriaged issue that an owner can act on (`triage.for_owner`) or a landed
 hold, a held issue whose blockers have all landed and whose hold the owner has to decide (an `owner`
 row of `holds.py landed`). A repository also qualifies for a lapsed claim: an accepted assigned
-issue whose standing claim has lapsed (`triage.lapsed_claims`), read from the issues the second
-round already read in one GraphQL read when one of them has an assignee and no read when none has;
-on a refused read the pass counts `lapsed-unread` with the repository or per unread number and
-loses no other seating of that repository; a lapsed claim joins the `untriaged` digest and the
-`UNTRIAGED_SEATS` rest as landed holds do, and the seat's brief names no lapsed claim. Over a
+issue whose standing claim has lapsed (`triage.lapsed_claims`), read from the issues that the second
+round or the step of the security issues already read, in one GraphQL read when one of them has an
+assignee and no read when none has; on a refused read the pass counts `lapsed-unread` with the
+repository or per unread number and loses no other seating of that repository; a lapsed claim joins
+the `untriaged` digest and the `UNTRIAGED_SEATS` rest as landed holds do, and the seat's brief names
+no lapsed claim. Over a
 `claude_seniors` of 0, a ready issue with the label `security`
 gives no work, since no seat can start a senior for it.
 
@@ -379,7 +385,9 @@ live row and no queue entry has it as its lane; no attempt to seat the repositor
 opened is under `REST_MINUTES` old and no seat that started since then ended under `REST_MINUTES`
 ago; fewer than `MAIN_RED_SEATS` seats that started since then have ended (a seat whose start cannot
 be read counts in both); its author is trusted; the launcher would start its lane; and nothing
-refuses it (`github_clear`). A repository with a due issue is seated before any other, `seat_first`
+refuses it (`github_clear`). A due `main-red` issue that a `Not before:` line holds is not due, and
+one held by a line with no valid date is not due either, with no warning printed. A repository with
+a due issue is seated before any other, `seat_first`
 included, whatever rest or `nothing-new` stands, and its brief has `MAIN_RED_BRIEF` after the usual
 lines; the line of the pass has `main-red <reference>`. `seat_skip`, a hold, `seats_max`, the slots,
 the daily limit, the seats' share of it and the cap still apply, and a repository with no due issue
@@ -644,7 +652,7 @@ does not follow the line of the directions file. The two rounds of seats stand, 
 ready work comes before a listed one that has only untriaged issues.
 
 Name: provisional, minted 2026-12-28 (UTC) by lane/721-checkout-guard: `checkout_changed`,
-`CHANGED_TEXT` and the word `modes-restored`.
+`CHANGED_TEXT`, `Round.report_changed` and the word `modes-restored`.
 
 Name: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544: `Round.item_end` and
 `item_ends`.
@@ -1405,12 +1413,16 @@ def probe_query(names, ready, held):
     return 'query{' + ' '.join(parts) + '}'
 
 
-def startable_since(node, labels, left_out):
+def startable_since(node, labels, left_out, triage, current=None):
     """The time since when the issue `node` of the probe could be started, or None when it has an
-    assignee, a label of `holds`, `closed` or `ignore` of `labels` or one of `left_out`, or an open
-    blocker. The time is the newest of its creation, each labelling with a `ready` label, each
-    removal of a `holds` label, each unassignment and each closing of a blocker. A malformed node
-    raises KeyError, TypeError or ValueError."""
+    assignee, a label of `holds`, `closed` or `ignore` of `labels` or one of `left_out`, an open
+    blocker, or a `Not before:` line that `triage.not_before` holds at `current` (or `utc_clock()`
+    when None). The time is the newest of its creation, each labelling with a `ready` label, each
+    removal of a `holds` label, each unassignment, each closing of a blocker and the beginning of
+    the day a valid `Not before:` line names. A malformed node raises KeyError, TypeError or
+    ValueError."""
+    if current is None:
+        current = utc_clock()
     times = [parse_time(node['createdAt'])]
     assigned = node['assignees']['totalCount']
     found = {label['name'] for label in node['labels']['nodes']}
@@ -1435,13 +1447,19 @@ def startable_since(node, labels, left_out):
     refused = {*labels['holds'], *labels['closed'], *labels.get('ignore', ()), *left_out}
     if assigned or blocked or found & refused:
         return None
+    held, day, _bad = triage.not_before(node.get('body') or '', current)
+    if held:
+        return None
+    if day is not None:
+        times.append(datetime.datetime.combine(day, datetime.time.min, datetime.timezone.utc))
     return max(times)
 
 
-def read_ready(connection, label_settings, left_out, triage):
+def read_ready(connection, label_settings, left_out, triage, current=None):
     """`(startable, cursor)` of a `ready` of an answer: `(since, number, level)` of each issue that
-    `startable_since` gives a time, and the cursor after which there are more, or None. A malformed
-    answer raises KeyError, TypeError or ValueError."""
+    `startable_since` gives a time at `triage` and `current` (or `utc_clock()` when None), and the
+    cursor after which there are more, or None. A malformed answer raises KeyError, TypeError or
+    ValueError."""
     if not isinstance(connection['nodes'], list):
         raise TypeError('ready')
     startable = []
@@ -1450,7 +1468,7 @@ def read_ready(connection, label_settings, left_out, triage):
                 and (node['body'] is None or isinstance(node['body'], str))
                 and isinstance(node['issueFieldValues']['nodes'], list)):
             raise TypeError('ready')
-        since = startable_since(node, label_settings, left_out)
+        since = startable_since(node, label_settings, left_out, triage, current)
         if since is not None:
             level = triage.priority_for(triage._issue_from_node(node))
             startable.append((since, node['number'], level))
@@ -1461,16 +1479,17 @@ def read_ready(connection, label_settings, left_out, triage):
     return startable, cursor if more else None
 
 
-def parse_probe(out, names, label_settings, left_out, triage):
+def parse_probe(out, names, label_settings, left_out, triage, current=None):
     """`(found, more)`. `found` has per name `((ready, held, open, others), activity, red,
     startable)`, where `others` is the
     open issues less one for the ledger, at least 0, and `red` lists the `main-red` issues, newest
     first, each as `number`, `created` (a time), `body`, `author` (may be None), `assigned` (a
     count) and `labels` (`[{'name': ...}]`), and `startable` lists `(since, number, level)` of each
-    ready issue of the answer that `startable_since` gives a time, with `label_settings` and
-    `left_out`, oldest first, where `level` is its Priority in force, as `triage`, the repo-owner
-    script, gives it, or None; `more` has, per name whose answer has not all its ready issues, the
-    cursor after which they are. ReadFailed when the answer is not whole."""
+    ready issue of the answer that `startable_since` gives a time, with `label_settings`,
+    `left_out`, `triage` and `current`, oldest first, where `level` is its Priority in force, as
+    `triage`, the repo-owner script, gives it, or None; `more` has, per name whose answer has not
+    all its ready issues, the cursor after which they are. ReadFailed when the answer is not
+    whole."""
     try:
         data = json.loads(out)['data']
         found, more = {}, {}
@@ -1499,7 +1518,8 @@ def parse_probe(out, names, label_settings, left_out, triage):
                     raise TypeError('labels')
                 red.append({'number': number, 'created': created, 'body': node['body'],
                             'author': node['author'], 'assigned': assigned, 'labels': labels})
-            startable, cursor = read_ready(entry['ready'], label_settings, left_out, triage)
+            startable, cursor = read_ready(entry['ready'], label_settings, left_out, triage,
+                                           current)
             if cursor is not None:
                 more[name] = cursor
             found[name] = ((*counts[:3], max(counts[3] - 1, 0)), ' '.join(times), red,
@@ -2151,7 +2171,8 @@ class Round:
         self.lists = None
         self.capped = None
         self.cap_module = None
-        # per repository, the issues that `work` or `untriaged` read in this pass
+        # per repository, the issues that `work`, `untriaged` or the step of the security issues
+        # (`Reads` in script/orchestrator_opus_issues.py) read in this pass
         self.issues = {}
         # per repository that `candidates` gave, its place before a seat of this pass, or None
         self.places = {}
@@ -3484,7 +3505,8 @@ class Round:
             else:
                 self.waiting_map = found
                 for cycle in found['cycles']:
-                    self.notes.append(f"circle {' -> '.join(cycle)}")
+                    self.notes.append(
+                        f"circle {scripts.deps.circle_text(cycle, found['issues'])}")
         return self.waiting_map
 
     def cap(self):
@@ -3706,7 +3728,7 @@ class Round:
                 out = self.read(self.gh_read, 'api', 'graphql', '-f',
                                 'query=' + probe_query(part, ready, held))
                 answered, more = parse_probe(out, part, scripts.settings['labels'], left_out,
-                                             scripts.triage)
+                                             scripts.triage, self.clock())
                 for name, cursor in more.items():
                     startable = answered[name][3] + self.rest_of_ready(scripts, name, cursor,
                                                                        left_out)
@@ -3721,7 +3743,8 @@ class Round:
 
     def rest_of_ready(self, scripts, name, cursor, left_out):
         """The startable issues among the ready ones of `name` after `cursor`, as `read_ready` gives
-        them; ReadFailed when a page fails or is malformed, a cursor given twice included."""
+        them at the pass clock; ReadFailed when a page fails or is malformed, a cursor given twice
+        included."""
         labels = scripts.settings['labels']
         found, seen = [], set()
         while cursor is not None:
@@ -3730,7 +3753,7 @@ class Round:
                             'query=' + ready_query(name, labels['ready'], cursor))
             try:
                 startable, cursor = read_ready(json.loads(out)['data']['repository']['ready'],
-                                               labels, left_out, scripts.triage)
+                                               labels, left_out, scripts.triage, self.clock())
                 if cursor in seen:
                     raise ValueError('endCursor')
             except (KeyError, TypeError, ValueError):
@@ -3948,7 +3971,8 @@ class Round:
         """The reference of the newest due `main-red` issue of `repository`, or None. `red` is what
         the probe gives, `state` the snapshot, `tried` the last attempt or None and `seats` the
         ended owner seats as `(ended, started or None)`. The docstring above says when an issue is
-        due; the tests that cost a request come last."""
+        due, including that a `Not before:` line holds it out; the tests that cost a request come
+        last."""
         now = self.clock()
         rest = datetime.timedelta(minutes=REST_MINUTES)
         holds = set(scripts.settings['labels']['holds'])
@@ -3975,6 +3999,9 @@ class Round:
                 lists = self.trust(scripts)
                 login = scripts.triage.author_login(issue['author'])
                 if not scripts.trust.author_trusted(login, lists):
+                    continue
+                held, _day, _bad = scripts.triage.not_before(issue.get('body') or '', now)
+                if held:
                     continue
                 if not self.lane_starts(scripts, reference, issue):
                     continue
@@ -4068,7 +4095,8 @@ class Round:
 
     def work(self, scripts, repository, counts):
         """`(reference, capped)`: the reference that gives the repository work, or None, and
-        whether the cap dropped a ready issue."""
+        whether the cap dropped a ready issue. `triage.ready` reads the date hold at the pass
+        clock."""
         ready, held, pulls, _others = counts
         settings = scripts.settings
         capped = False
@@ -4077,7 +4105,7 @@ class Round:
             issues = self.issues.get(repository)
             if issues is None:
                 issues = self.issues[repository] = self.read(scripts.triage.issues, repository)
-            found = scripts.triage.ready(issues, settings['labels'])
+            found = scripts.triage.ready(issues, settings['labels'], current=self.clock())
             # no seat can start a lane for a security issue where the host runs Claude seniors
             if self.policy['claude_seniors'] > 0:
                 label = self.junior.load_beside(
@@ -4172,8 +4200,8 @@ class Round:
 
     def lapsed_claims(self, scripts, repository):
         """The `(lines, unread)` of the repository's lapsed claims as
-        `o/r#N claim lapsed: <detail>`, in issue number order, from the issues that the second
-        round already read; one read when one of them has an assignee, and none otherwise.
+        `o/r#N claim lapsed: <detail>`, in issue number order, from the issues that this pass
+        already read; one read when one of them has an assignee, and none otherwise.
         `unread` is true when the read fails or any issue cannot be read."""
         issues = self.issues.get(repository) or []
         if not any(issue.get('assignees') for issue in issues):
@@ -5074,7 +5102,8 @@ def selftest(junior, module):
             return self.repos[name]['edges']
 
         def waiting_issue(self, name, number, fields, labels):
-            return {'ref': f'{name}#{number}', 'repository': name, 'private': False,
+            return {'ref': f'{name}#{number}', 'repository': name,
+                    'private': fields.get('private', False),
                     'number': number, 'accepted': number not in self.repos[name]['untrusted'],
                     'title': fields.get('title') or '', 'body': fields.get('body') or '',
                     'labels': [{'name': label} for label in labels],
@@ -5098,7 +5127,8 @@ def selftest(junior, module):
                     issues.append(self.waiting_issue(name, number, fields, labels))
                 edges.extend(repo.get('edges', ()))
             order, cycles = shipped.deps.waiting_order(issues, edges)
-            return {'order': order, 'cycles': cycles}
+            return {'issues': {issue['ref'].lower(): issue for issue in issues},
+                    'order': order, 'cycles': cycles}
 
         def item(self, name, number, run=None):
             self.items.append(f'{name}#{number}')
@@ -5173,6 +5203,7 @@ def selftest(junior, module):
                     priority_for=shipped.triage.priority_for,
                     CLEANUP_TITLE=shipped.triage.CLEANUP_TITLE,
                     lapsed_claims=shipped.triage.lapsed_claims,
+                    not_before=shipped.triage.not_before,
                     _issue_from_node=shipped.triage._issue_from_node),
                 deps=types.SimpleNamespace(
                     graph=self.graph, refs=shipped.deps.refs, refusals=self.refusals,
@@ -5180,7 +5211,7 @@ def selftest(junior, module):
                     read_refusals_of=self.read_refusals_of, Failure=shipped.deps.Failure,
                     read_refusals=shipped.deps.read_refusals,
                     merged_parts=shipped.deps.merged_parts,
-                    waiting_graph=self.waiting_graph),
+                    waiting_graph=self.waiting_graph, circle_text=shipped.deps.circle_text),
                 trust=types.SimpleNamespace(
                     load_trust=self.load_trust, item=self.item,
                     wait_trust=shipped.trust.wait_trust,
@@ -6857,6 +6888,13 @@ def selftest(junior, module):
 
             expect('pass main red needs the label', red_seats(issue={'labels': []}), resting)
 
+            expect('pass main red respects a Not before line',
+                   [red_seats(issue={'body': body}) for body in (
+                       'Not before: 2026-12-02; next weekly run',
+                       'Not before: no date; next weekly run',
+                       'Not before: 2026-12-01; next weekly run')],
+                   [resting, resting, seated])
+
             holding = shipped.settings['labels']['holds']
             expect('pass main red held',
                    [red_seats(issue={'labels': ['main-red', label]}) for label in holding]
@@ -7974,7 +8012,7 @@ def selftest(junior, module):
 
             def since_of(left_out=(), **fields):
                 at = startable_since(ready_node(1, **fields), shipped.settings['labels'],
-                                     left_out)
+                                     left_out, shipped.triage, now)
                 return None if at is None else stamp(at)
 
             born, moved = ago(days=3), ago(hours=1)
@@ -7997,6 +8035,23 @@ def selftest(junior, module):
                        {'labels': ('triaged', 'security'), 'left_out': ('security',)},
                        {'blockers': [None]})],
                    [None] * 6)
+            expect('startable since Not before',
+                   [since_of(created=born,
+                             body='Not before: 2026-12-02; next weekly run'),
+                    since_of(created=born,
+                             body='Not before: 2026-12-01; next weekly run'),
+                    since_of(created=born,
+                             body='Not before: no date; next weekly run'),
+                    since_of(created=born,
+                             body='```\nNot before: 2026-12-02; next weekly run\n```'),
+                    since_of(created=born,
+                             body='Not before: 2026-12-01; first\n'
+                                  'Not before: 2026-12-02; later'),
+                    since_of(created=born,
+                             body='Not before: 2026-12-01; first\n'
+                                  'Not before: 2026-11-30; earlier')],
+                   [None, '2026-12-01T00:00:00Z', None, born, None,
+                    '2026-12-01T00:00:00Z'])
 
             def waits(**repos):
                 """A world of `o/<name>`, each with the issues that its value lists as `(hours
@@ -8027,6 +8082,18 @@ def selftest(junior, module):
 
             expect('pass high before an older medium', ordered(a=(3, medium), b=(2, high)),
                    ['o/b', 'o/a'])
+            with scratch():
+                world = waits(a=(1, medium))
+                world.repos['o/a']['fields'][1]['body'] = (
+                    'Not before: 2026-12-02; next weekly run')
+                expect('pass seats no owner before a Not before day',
+                       seated_in(seat_pass(world)), [])
+            with scratch():
+                world = waits(a=(1, medium))
+                world.repos['o/a']['fields'][1]['body'] = (
+                    'Not before: 2026-12-01; next weekly run')
+                expect('pass seats an owner on a Not before day',
+                       seated_in(seat_pass(world)), ['o/a'])
             expect('pass a day raises a medium to high', ordered(a=(2, high), b=(25, medium)),
                    ['o/b', 'o/a'])
             expect('pass a day raises a low to medium',
@@ -8189,6 +8256,15 @@ def selftest(junior, module):
                        (seated_in(r),
                         [part for part in r.parts if part.startswith('circle ')]),
                        ([], ['circle o/a#1 -> o/a#2 -> o/a#1']))
+
+            with scratch():
+                world = waits(a=(1, medium))
+                world.repos['o/a']['ready'] = [1, 2]
+                world.repos['o/a']['fields'][2] = {'created': ago(hours=1), 'private': True}
+                world.repos['o/a']['edges'] = [('o/a#1', 'o/a#2'), ('o/a#2', 'o/a#1')]
+                expect('pass masks a private issue in the note of a circle',
+                       [part for part in seat_pass(world).parts if part.startswith('circle ')],
+                       ['circle o/a#1 -> a private repository -> o/a#1'])
 
             with scratch():
                 world = World().add('o/a', ready=[1], red={5: {}})
@@ -8571,7 +8647,7 @@ def selftest(junior, module):
                    [f'{name}.{function}' for name, functions in (
                        ('lease', ('find_issue', 'parse_table', 'live')),
                        ('triage', ('issues', 'ready', 'untriaged', 'for_owner', 'author_login',
-                                   'severity_word', 'LEVELS', 'priority_for',
+                                   'severity_word', 'LEVELS', 'priority_for', 'not_before',
                                    '_issue_from_node', 'CLEANUP_TITLE')),
                        ('deps', ('graph', 'refs', 'read_refusals', 'merged_parts', 'refusals',
                                  'read_refusals_of', 'edges_and_withheld', 'Failure',
@@ -11360,7 +11436,7 @@ def selftest(junior, module):
                        (len(seniors(r)), recorded()), (1, ('started', 0)))
 
             with scratch(answered=False):
-                put_hold(minutes=30, until=ago(minutes=5), ended_by='answer')
+                put_hold(minutes=180, until=ago(minutes=5), ended_by='answer')
                 parts = passed().parts
                 expect('provider a hold that an answer ended counts as an answered run',
                        ('credit answers' in parts, 'credit unproven' in parts), (True, False))

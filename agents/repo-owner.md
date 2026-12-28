@@ -855,7 +855,7 @@ The label `blocked` is retired on issues ([ruled on #712](https://github.com/nif
 | you: a missing fact, an unclear scope, a lane that returned with no pull request, a checklist that you tick | `needs-owner`, with a comment that says what you decide or do |
 | a repository setting that somebody must apply | `needs-settings` |
 | a cleanup list, while other work of the repository is ready | `batching` |
-| a date, where time itself is the reason, such as the next weekly run or a credential that expires | `needs-owner`, with a comment that gives the date and the reason, until nifeos/agent_workflow#809 lands |
+| a date, where time itself is the reason, such as the next weekly run or a credential that expires | a line `Not before: <YYYY-MM-DD>; <why time itself is the reason>` in the issue's body, outside a code block, with no label and nothing to take off: the issue is held until that day begins in UTC. On an accepted issue by an outside author, whose body is not edited, `needs-owner` stays, with a comment that gives the date and the reason. The form is provisional |
 
 Put a label on with `triage.py hold <owner>/<repo> <N> --label <label>`, which creates it where the
 repository lacks it; `gh issue edit --add-label` refuses a label that the repository does not have.
@@ -1089,7 +1089,7 @@ An issue is launchable when all six tests hold. The action scripts are in
 1. `triage.py ready <owner>/<repo>` lists it: it carries a ready label, no hold label
    (`labels.holds`, which holds `needs-architect`, `needs-bench`, `needs-owner`, `needs-settings`,
    `batching` and `blocked` in the shipped configuration), no assignee, and no closed or ignored
-   label.
+   label, and no `Not before:` line that holds it ("What holds an issue").
 2. `trust.py check <owner>/<repo>#<N>` prints `trusted author` or `accepted`.
 3. `deps.py graph <owner>/<repo>` prints no edge into it (`<blocker> -> <owner>/<repo>#<N>`): native
    and text edges, with an edge whose blocker is a merged pull request, or an issue that a trusted
@@ -1101,7 +1101,8 @@ An issue is launchable when all six tests hold. The action scripts are in
    line for each thing that refuses the issue. An exit 1 is a read that failed, and refuses it too.
 
    - `blockedBy`: an open blocker that GitHub records.
-   - `closedBy`: an open or merged pull request that closes it.
+   - `closedBy`: an open pull request that closes it, or a merged pull request that closes it,
+     unless the issue was reopened after that merge and is open.
    - `<owner>/<repo>#<M> OPEN` or `<owner>/<repo>#<M> MERGED`: a lane pull request, in any
      repository, whose body says `Part of #<N>` or `Part of <owner>/<repo>#<N>`. The bare form counts
      only from the issue's own repository.
@@ -1207,8 +1208,9 @@ It starts the junior once the senior has ended (`skills/queue/SKILL.md`, "The ju
 cannot, since the launcher refuses it inside a session it started. Put a `WAITING watch
 <owner>/<repo>#<N>` line there the same way: that session starts the watch run.
 
-When a lane returns, hold each issue it was given that no open or merged pull request closes, so
-that no later run launches it again: `triage.py hold <owner>/<repo> <N> --label needs-owner`, then
+When a lane returns, hold each issue it was given that no open pull request closes and no merged one
+closes, not counting one that merged before the issue was last reopened, so that no later run
+launches it again: `triage.py hold <owner>/<repo> <N> --label needs-owner`, then
 `gh issue comment <N> -R <owner>/<repo> --body '<why>'`, where the comment says the lane ended
 without a pull request for it and what its last message said. The report names it for the configured
 decision-maker. An issue that the lane took out of its bundle, with its comment, is not held: a
@@ -1268,10 +1270,11 @@ it:
 - `wait` prints an end: remove the line and treat the lane as one that returned.
 
 For a line of another host, launch nothing for its items and name it in the report. Remove it once
-each issue that it names is closed or has an open or merged pull request that closes it, or once the
-pull request that it names is merged or closed, or has an owner line whose time is later than that of
-the `requested` line. When it is older than a day, the report asks the orchestrator to run `status`
-and `wait` on that host.
+each issue that it names is closed, or has an open pull request that closes it or a merged one that
+closes it, unless the issue was reopened after that merge and is open, or once the pull request that
+it names is merged or closed, or has an owner line whose time is later than that of the `requested`
+line. When it is older than a day, the report asks the orchestrator to run `status` and `wait` on
+that host.
 
 Launch no lane for any item that a `requested` line names.
 
@@ -1437,7 +1440,8 @@ use (`slots <used>/<total>`), settings drift, weekly reds closed, escaped defect
 the configured decision-maker's attention per week. The last one should fall.
 
 `triage.py blockers <owner>/<repo>` lists the blockers with the most open issues behind them that
-cannot start, each with its reason: `deps.py refusals`, a hold label, a claim or not triaged.
+cannot start, each with its reason: a Not before line, `deps.py refusals`, a hold label, a claim or
+not triaged.
 
 ## Hard limits
 

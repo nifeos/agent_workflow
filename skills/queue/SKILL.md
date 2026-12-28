@@ -619,8 +619,8 @@ threads-open row instead of arming it. List the threads with the first query in
 | the junior waiter exits 0 (`junior <session> done`, `stopped`, `failed` or `refused`) | run `script/orchestrator take <session>` ("The junior waiter"), and only when "The junior waiter" lets you go on: release the junior's owner (`none`, with the time), then launch a fresh `senior-engineer` on the lane's arm (`sonnet` when the pull request carries a `STOP sonnet-fallback` line, `opus` for a security lane, else `flash`) with the waiter's whole output as its brief, and nothing about marking ready or arming (below the table); a `sonnet` arm starts as "The Sonnet senior" says, where no timer runs, since a pass starts it otherwise; a shepherd under opencode reports a security lane's senior, or an `opus` arm, to the orchestrator as a step of the principal instead of launching it; or a pass does it, for an end that nobody took in ten minutes, or whose taker started no senior within five, and starts the `sonnet` arm, or the `flash` arm on a lane that a Flash senior specified, the latter with a brief that says when that senior may mark ready and arm ("The junior waiter"); a returning Flash senior's start that is queued or finds its worktree busy waits for the next sweep, as "The junior waiter" says |
 | the junior waiter exits 2 (`running`) | not an event; start the waiter again |
 | `script/review_wait` prints `review-landed <url>` (exit 0), or a shepherd's brief opens `review-ended <owner>/<repo>#<N> landed <url>` | the reviewer ended and its review is on the pull request: take the `new-lane` route for that one pull request in the same turn, without waiting for the sweep or for the lane to read as idle, and read no other pull request |
-| `script/review_wait` prints `review-missing <result line>` (exit 2), or a brief opens `review-ended <owner>/<repo>#<N> missing` | the reviewer ended and left no review that counts: it posted none, or another account edited it last. It is a failure, never an answered wait. A review that Opus 5.6 declined has already run once more on Opus 5.5 when its time allowed, and a Sonnet run that left no review has already run once more on Opus, or waits for it as `review-queued`, so start no second reviewer for this wait; record `parked: sweep (review missing)` and report the result line to the orchestrator |
-| `script/review_wait` prints `review-refused <message>` (exit 3) | the launcher started no reviewer, or a run left no review and the launcher refused the next one: the run on Opus 5.5 after a decline, or the run on Opus after Sonnet (stderr names the run that ended). A Sonnet run whose Opus run was not refused has already run once more on Opus, or waits for it as `review-queued`. Leave the wait standing for the sweep, which starts the review again on the model that `review_wait` picks. A message that begins `parked:` comes from `add`: a reviewer ended without posting a review under 24 hours ago and nothing was queued, so leave the row as it is, with its time, and report the line |
+| `script/review_wait` prints `review-missing <result line>` (exit 2), or a brief opens `review-ended <owner>/<repo>#<N> missing` | the reviewer ended and left no review that counts: it posted none, or another account edited it last. It is a failure, never an answered wait. A review that Opus 5.6 declined has already run once more on Opus 5.5 when its time allowed, and a Sonnet or DeepSeek run that left no review that counts has already run once more on Opus, or waits for it as `review-queued`, so start no second reviewer for this wait; record `parked: sweep (review missing)` and report the result line to the orchestrator |
+| `script/review_wait` prints `review-refused <message>` (exit 3) | the launcher started no reviewer, or a run left no review and the launcher refused the next one: the run on Opus 5.5 after a decline, or the run on Opus after Sonnet or DeepSeek (stderr names the run that ended). A Sonnet or DeepSeek run whose Opus run was not refused has already run once more on Opus, or waits for it as `review-queued`. Leave the wait standing for the sweep, which starts the review again on the model that `review_wait` picks. A message that begins `parked:` comes from `add`: a reviewer ended without posting a review under 24 hours ago and nothing was queued, so leave the row as it is, with its time, and report the line |
 | `script/review_wait` prints `review-queued <position> (<reason>)` or `review-queued running` (exit 4) | the review waits on this host, or runs already, and starts without you. A shepherd wakes when a queued one ends; one that already runs in someone's own foreground run is acted on by its starter. Start no other reviewer, and leave the wait standing |
 | a `junior-start` route, or a `hand-off` line in `script/opencode_junior status` | "The junior hand-off" |
 | a `review` or `sonnet` route, or `new-lane` on an answered review wait | as `agents/shepherd.md` ("Stalled lanes") says |
@@ -638,7 +638,9 @@ the senior reads them, and a copied line would outlive them.
 The brief that `script/orchestrator pass` writes is the one exception: its last line repeats this
 rule, or names the hold label that forbids both ("The junior waiter").
 
-When the Claude subscription's limit is reached, no reviewer runs and no Sonnet senior: a review
+When the Claude subscription's limit is reached, no reviewer runs on Claude and no Sonnet senior.
+The final review of a low-risk pull request goes on, since `script/review_wait` runs it on DeepSeek
+V4.1 Flash 1214 ("THE CLASS" there). Any other review
 wait stays on the line and the sweep leaves it standing until the limit resets, and a Sonnet senior
 waits and is tried again as a review is. The docstring of `script/opencode_junior`
 ("THE CLAUDE LIMIT") states the test.
@@ -1244,10 +1246,9 @@ nifeos/agent_workflow. Step 0 comes first, once for each check and before that c
    admission and does not count.
 3. The organization has a free launcher slot: `script/opencode_junior status` prints
    `slots <used>/<total>` with `<used>` below `<total>`.
-4. At least one issue passes tests 1 to 4 of that section's launchable test, including test 4's
-   refusal of an issue that an open or merged pull request closes or an open or merged lane pull
-   request names as part of its work; stop at the first that does. Tests 5 and 6 need reading,
-   and they are the owner's.
+4. At least one issue passes tests 1 to 4 of that section's launchable test, test 4 being
+   `deps.py refusals <owner>/<repo>#<N>` printing `<owner>/<repo>#<N> clear`; stop at the first
+   that does. Tests 5 and 6 need reading, and they are the owner's.
 
 `script/orchestrator pass` seats no repository that it holds: after two failed seats in a row it
 opens an issue there whose title begins "Unattended passes hold this repository", and it goes on
