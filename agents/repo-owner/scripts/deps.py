@@ -96,14 +96,15 @@ The waiting graph is every open issue of the trusted organizations, read with on
 `WAITING_QUERY`. `waiting_graph` reads it once with `gh api graphql --paginate --slurp` and returns
 `issues`, `order` and `cycles`; `waiting_order` is the pure computation over accepted issue dicts
 and `(blocker, blocked)` edges. An accepted open issue waits on each accepted open issue it is
-blocked by through its native `blockedBy` nodes whose state is `OPEN` and its `Blocked-by:` line,
-as `edge` maps it. In `order`, an issue's `level` is the highest Priority of itself and every
-accepted open issue behind it, `behind` counts those issues, and `source` names the highest-Priority
-one behind it when that raises the issue's own Priority. An issue carrying `needs-bench` or
-`needs-architect`, or whose title is the cleanup title, does not count and is not walked through.
-`cycles` holds one tuple of display refs for each strongly connected group of two or more accepted
-open issues and one for each self edge. `WAITING_QUERY`, `waiting_graph` and `waiting_order` are
-provisional, minted 2026-12-26 (UTC) by lane/706-waiting-issues.
+blocked by through its native `blockedBy` nodes whose state is `OPEN` and the `Blocked-by:` and
+`Blocks:` text lines, as `refs` and `edge` map them. In `order`, an issue's `level` is the highest
+Priority of itself and every accepted open issue behind it, `behind` counts those issues, and
+`source` names the highest-Priority one behind it when that raises the issue's own Priority. An
+issue carrying `needs-bench` or `needs-architect`, or whose title is the cleanup title, does not
+count and is not walked through. `cycles` holds one tuple of display refs for each strongly
+connected group of two or more accepted open issues and one for each self edge. `WAITING_QUERY`,
+`waiting_graph` and `waiting_order` are provisional, minted 2026-12-26 (UTC) by
+lane/706-waiting-issues.
 
 Every command but `refusals` reads at most 1000 open issues and 1000 open pull requests of the
 repository.

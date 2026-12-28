@@ -3162,6 +3162,21 @@ def selftest():
                 (rc, out.splitlines(), err),
                 (0, ['#20 issue 20 [medium] 1 behind: deps.py refusals unread'], '')))
 
+            skipped_fixture = [
+                issue(number, '2026-12-18T00:00:00Z', '', priority='high',
+                      label_names=('triaged', label), assignees=('calef',))
+                for number, label in ((10, 'wontfix'), (11, 'repo-owners'),
+                                      (12, 'repo-ledger'))]
+            skipped_fixture += [
+                issue(number, '2026-12-18T00:00:00Z', f'Blocked-by: #{blocker}',
+                      priority='high', label_names=('triaged',))
+                for number, blocker in ((101, 10), (102, 11), (103, 12))]
+            fake, recorded = ready_fixture(skipped_fixture)
+            rc, out, err = run_main(['blockers', 'o/r'], fake)
+            cases.append((
+                'blockers skips closed, ignored and ledger blockers',
+                (rc, out, err), (0, '', '')))
+
             blockers_usage_got = []
             for argv in (['blockers'], ['blockers', 'o/r', '4'],
                          ['blockers', 'o/r', '--label', 'blocked'],
