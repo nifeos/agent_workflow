@@ -4,9 +4,9 @@ has room for one.
 
     script/standard_senior.py --selftest
 
-NOTHING CALLS IT until part 2c of nifeos/agent_workflow#556. No setting turns it on and no start
-behaves differently. The caller passes the modules that a function reads; it loads none by itself
-outside its selftest.
+The launcher calls it, through `issue_proof` and `standard_room` of `script/opencode_junior`; no
+pass calls it yet (nifeos/agent_workflow#556). The caller passes the modules that a function reads;
+it loads none by itself outside its selftest.
 
 THE PROOF OF AN ISSUE. `issue_refusal` returns `(reason, issue)`: why no Opus senior starts on the
 issue, or None with the issue as `triage.issues` gives it. The first rule that holds decides:
@@ -41,7 +41,8 @@ means no start. The first rule that holds decides:
    limit looks like that, and other failures that look the same withhold a start too;
 10. `START_LIMIT` standard Opus seniors started in the last `START_HOURS` hours.
 
-The place that stays free for a security lane is not here: the launcher's slots decide it.
+The place that stays free for a security lane is not here: at a bound of 1 no place stays free,
+and at 2 or more one does, as `standard_place` of the launcher decides.
 
 WHAT IT DOES NOT SEE. Use since the last Claude run on this host got its last reading, and a review
 that was refused and is in no queue. The reading is of the whole subscription, so a person's own

@@ -34,11 +34,11 @@ provisional, minted 2026-12-23 (UTC) in nifeos/agent_workflow#495.
 
 `[host]` `claude_standard_until` is the end time of standard Opus seniors: a UTC time of the form
 `2027-01-03T23:00:00Z`, and it is None when absent, from `CAP_DEFAULTS`. Absent is off, and a time
-in the past means off. It works inside `claude_seniors` and starts nothing at 0. Nothing reads it
-yet (nifeos/agent_workflow#556). A checkout older than the key refuses a whole policy file that
-holds it (`unknown key`), so a person adds it only once every checkout on the host that starts runs
-has this code, and takes it out before one goes back behind it. The name `claude_standard_until` is
-provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#556.
+in the past means off. It works inside `claude_seniors` and starts nothing at 0. A start by hand
+uses it, and no pass does yet (nifeos/agent_workflow#556). A checkout older than the key refuses a
+whole policy file that holds it (`unknown key`), so a person adds it only once every checkout on
+the host that starts runs has this code, and takes it out before one goes back behind it. The name
+`claude_standard_until` is provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#556.
 
 `[host]` `flash_host` names what on the Vercel AI Gateway serves both Flash models: a key of
 `FLASH_HOSTS`, which gives the hosts it allows. It is `token-pass` when absent, from
@@ -65,6 +65,7 @@ repository owners it seats, from `PASS_DEFAULTS`. `seat_first` and `seat_skip` a
 repositories of `seat_first` before the others, in that order, save a repository with a due
 `main-red` issue, which comes before them, and seats none of `seat_skip`, which wins over
 `seat_first`. `seat_skip` also keeps a pass from starting a lane from an issue there.
+The launcher does not read it, so a start by hand of a standard Opus senior is not refused for it.
 `script/opencode_junior status --line` leaves the repositories of `seat_skip` out of its launchable
 count.
 `seats_max` is an integer at least 0 (0 seats nobody) and is no limit when absent: a pass starts no

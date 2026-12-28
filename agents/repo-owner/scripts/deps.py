@@ -100,12 +100,15 @@ and `(blocker, blocked)` edges. An accepted open issue waits on each accepted op
 blocked by through its native `blockedBy` nodes whose state is `OPEN` and the `Blocked-by:` and
 `Blocks:` text lines, as `refs` and `edge` map them. In `order`, an issue's `level` is the highest
 Priority of itself and every accepted open issue behind it, `behind` counts those issues, and
-`source` names the highest-Priority one behind it when that raises the issue's own Priority. An
-issue carrying `needs-bench` or `needs-architect`, or whose title is the cleanup title, does not
-count and is not walked through. `cycles` holds one tuple of display refs for each strongly
-connected group of two or more accepted open issues and one for each self edge. `WAITING_QUERY`,
-`waiting_graph` and `waiting_order` are provisional, minted 2026-12-26 (UTC) by
-lane/706-waiting-issues.
+`source` names the highest-Priority one behind it when that raises the issue's own Priority.
+`a private repository` stands in place of the ref when the issue behind is private and this one is
+public. An issue carrying `needs-bench` or `needs-architect`, or whose title is the cleanup title,
+does not count and is not walked through. `cycles` holds one tuple of display refs for each strongly
+connected group of two or more accepted open issues and one for each self edge. It holds the refs of
+private issues too, so a caller prints a cycle with `circle_text`, which puts `a private repository`
+in place of each. `WAITING_QUERY`, `waiting_graph` and `waiting_order` are provisional, minted
+2026-12-26 (UTC) by lane/706-waiting-issues. `circle_text` and `PRIVATE_REF` are provisional, minted
+2026-12-28 (UTC) by lane/475-cleanup-third-batch.
 
 Every command but `refusals` reads at most 1000 open issues and 1000 open pull requests of the
 repository.
@@ -192,6 +195,7 @@ query($search: String!, $endCursor: String) {
 }
 '''
 REFUSALS_TOGETHER = 20
+PRIVATE_REF = 'a private repository'  # what stands in place of the ref of a private issue
 
 Failure = config.Failure
 
@@ -413,6 +417,15 @@ def graph(repo, settings=None, trusted=None, reads=None):
     return edges_and_withheld(repo, settings, trusted, reads)[0]
 
 
+def circle_text(cycle, issues, private=False):
+    """A cycle of `waiting_graph` as `<ref> -> <ref> -> <ref>`. `issues` is the graph's `issues`.
+    `PRIVATE_REF` stands in place of the ref of a private issue, and of one that `issues` does not
+    hold, unless `private` says that the text is for a private repository."""
+    return ' -> '.join(
+        ref if private or issues.get(ref.lower(), {}).get('private') is False else PRIVATE_REF
+        for ref in cycle)
+
+
 def waiting_order(issues, edges):
     """The waiting order and the circles of accepted issue dicts and `(blocker, blocked)` edges.
 
@@ -467,7 +480,7 @@ def waiting_order(issues, edges):
                                                      by_key[key]['number']))
             issue = by_key[chosen]
             if issue.get('private') and not root.get('private'):
-                source = 'a private repository'
+                source = PRIVATE_REF
             else:
                 source = issue['ref']
         order[root_key] = {'own': own, 'level': winner, 'behind': len(reachable),
@@ -518,7 +531,8 @@ def waiting_order(issues, edges):
             path = queue.pop(0)
             node = path[-1]
             for nxt in adjacency[node]:
-                if nxt not in group:
+                # a self edge is a cycle of its own, reported below
+                if nxt not in group or nxt == node:
                     continue
                 if nxt == start:
                     return path + [start]
@@ -2280,6 +2294,18 @@ def selftest_body():
         [waiting_issue(70, 'low')], [('o/r#70', 'o/r#70')])
     cases.append(('waiting order: a self edge reports one cycle', self_edge[1],
                   [('o/r#70', 'o/r#70')]))
+    self_in_circle = waiting_order(
+        [waiting_issue(71), waiting_issue(72)],
+        [('o/r#71', 'o/r#71'), ('o/r#71', 'o/r#72'), ('o/r#72', 'o/r#71')])
+    cases.append(('waiting order: a self edge in a circle hides neither', self_in_circle[1],
+                  [('o/r#71', 'o/r#71'), ('o/r#71', 'o/r#72', 'o/r#71')]))
+    shown = {'o/r#1': {'private': False}, 'o/p#2': {'private': True}}
+    cases.append(('circle text: a private ref is masked, save for a private repository',
+                  [circle_text(('o/R#1', 'o/P#2', 'o/R#1'), shown),
+                   circle_text(('o/R#1', 'o/P#2', 'o/R#1'), shown, private=True),
+                   circle_text(('o/r#1', 'o/r#3', 'o/r#1'), shown)],
+                  ['o/R#1 -> a private repository -> o/R#1', 'o/R#1 -> o/P#2 -> o/R#1',
+                   'o/r#1 -> a private repository -> o/r#1']))
     old_out = waiting_order(
         [waiting_issue(610), waiting_issue(611), waiting_issue(612)],
         [('o/r#610', 'o/r#611'), ('o/r#611', 'o/r#610'),

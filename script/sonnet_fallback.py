@@ -100,7 +100,8 @@ provisional, minted 2026-12-23 (UTC) in nifeos/agent_workflow#495. `open_ask`: p
 `named_items`, `body_items` and `wait_end`: provisional, minted 2026-12-26 (UTC) in
 nifeos/agent_workflow#544, in `script/orchestrator_idle.py`. `item_end`, `ended_wait` and the keys
 `item_end` and `pull_request` of a node: provisional, minted 2026-12-26 (UTC) in
-nifeos/agent_workflow#544. `MAXIMUM_FILES`, `FILES_MOVED`, `FILES_QUERY`, `pull_request_node` and
+nifeos/agent_workflow#544. `item_state`: provisional, minted 2026-12-28 (UTC) in
+nifeos/agent_workflow#689. `MAXIMUM_FILES`, `FILES_MOVED`, `FILES_QUERY`, `pull_request_node` and
 `add_files`: provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#789.
 """
 
@@ -229,21 +230,31 @@ def body_items(body, repository, key, stale):
     return tuple(sorted(items))
 
 
-def item_end(run, item, wait_trusted):
-    """The aware time at which `item`, `<owner>/<repo>#<N>`, ended, or None while it holds, from
-    one REST request ("WHAT ENDS A WAIT"). It raises what `run` and `wait_trusted` raise, and
-    KeyError, TypeError or ValueError on an answer of another shape."""
+def item_state(run, item, wait_trusted):
+    """`(closed, end)` for `item`, `<owner>/<repo>#<N>`, from one REST request ("WHAT ENDS A
+    WAIT"): `closed` is whether its state is `closed`, and `end` is the aware time at which it
+    ended, or None while it holds or when it closed without ending its wait. It raises what `run`
+    and `wait_trusted` raise, and KeyError, TypeError or ValueError on an answer of another
+    shape."""
     repository, _, number = item.partition('#')
     answer = json.loads(run('api', f'repos/{repository}/issues/{number}'))
-    if answer['state'] != 'closed':
-        return None
+    closed = answer['state'] == 'closed'
+    if not closed:
+        return False, None
     if 'pull_request' in answer:
         at = answer['pull_request']['merged_at']
     elif answer['state_reason'] == 'completed' and wait_trusted(answer['closed_by']):
         at = answer['closed_at']
     else:
-        return None
-    return None if at is None else datetime.datetime.fromisoformat(at.replace('Z', '+00:00'))
+        return True, None
+    return True, None if at is None else datetime.datetime.fromisoformat(at.replace('Z', '+00:00'))
+
+
+def item_end(run, item, wait_trusted):
+    """The aware time at which `item`, `<owner>/<repo>#<N>`, ended, or None while it holds, from
+    one REST request ("WHAT ENDS A WAIT"). It raises what `run` and `wait_trusted` raise, and
+    KeyError, TypeError or ValueError on an answer of another shape."""
+    return item_state(run, item, wait_trusted)[1]
 
 
 def wait_end(items, item_end, wait_trusted):

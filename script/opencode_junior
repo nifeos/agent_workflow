@@ -566,9 +566,12 @@ through `script/sandbox` and mints no role token for any role; a reviewer gets w
 session gets. Every session it starts finds `script/session_path/gh` before the real `gh`: it sends
 the reads that `script/gh_reads.py` names with a read-only App token, and the rest with the login.
 
-THE CLAUDE LIMIT. No start reads how much of the Claude subscription is left: a start is the test.
-Each Claude run keeps the last `rate_limit_event` of its log as `claude-usage.json` beside the
-orchestrator's state, with three fields: `read`, `status` and `week`; nothing reads that file yet.
+THE CLAUDE LIMIT. Only the start of a standard Opus senior reads how much of the Claude
+subscription is left; for every other one, a start is the test. Each Claude run keeps the last
+`rate_limit_event` of its log as `claude-usage.json` beside the orchestrator's state, with three
+fields: `read`, `status` and `week`. The start of a standard Opus senior reads it through
+`standard_room`, and each later Claude run reads it to keep the higher reading of two overlapping
+runs.
 `week` comes from `unifiedWindows` and `usageScopes`, which are not documented and may go. The names
 `claude-usage.json`, `read`, `week`, `claude_log`, `claude_reading`, `keep_claude_reading`,
 `claude_week_path`, `read_claude_week`, `claude_share`, `claude_week` and `CLAUDE_STATUSES` are
@@ -629,15 +632,30 @@ is refused as it is for any other role, and no start reads GitHub for this. A pa
 A security lane with no pull request yet is started from its issue: `start --agent
 senior-engineer|lane --model claude-code/claude-opus-5.6 --detach --issue <owner>/<repo>#<N>`.
 There the positive reason is the label `security`, set by a trusted account, with the rest of
-`issue_refusal` in `script/security_senior.py`. Over 0, the start needs `--detach` and one of
-`--pull-request` and `--issue`: `a Claude Opus senior needs --detach, and --pull-request or
---issue`. No senior runs on Opus 5.5.
+`issue_refusal` in `script/security_senior.py`. An ordinary issue, one without the label
+`security`, is a standard issue while `claude_standard_until` is set and its time is not past, and
+its first senior may be a Claude Opus one: its proof is `issue_refusal` of
+`script/standard_senior.py`, and the label is read there, so a start asked for as security work is
+judged as standard once its label is gone. The bounds are three: at 0 no standard start; at 1 a
+standard senior may take the one place, and security work that becomes ready meanwhile waits for
+the end of that run, at most two hours by the default of `--timeout`, though a start by hand can
+name a longer one; at 2 or more one place stays free for security work after the start. The
+launcher cannot see whether
+security work waits, so such a start is on the person's word. A standard start holds
+`claude-standard.senior-lock` through `standard_place`, which refuses while another standard Opus
+senior runs and tests the host's room with `standard_room`, and at 2 or more takes a slot again
+to keep one place free for a security lane (`no place stays free for a security lane`). Its
+session state carries `lane_class` `standard`; no other state has the field. The name `lane_class`
+is provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#556. Over 0, the start needs
+`--detach` and one of `--pull-request` and `--issue`: `a Claude Opus senior needs --detach, and
+--pull-request or --issue`. No senior runs on Opus 5.5.
 
-The class, in both directions. An Opus start needs a positive reason that the lane is security work.
-Over a bound of 0, an opencode start of a lane role with `--pull-request` is refused with `senior
-refused: <reason>; a security lane takes a Claude Opus senior` when the pull request gives such a
-reason; an unstated class does not refuse it. An opencode start of a lane role with `--issue` is
-refused in the same way when the issue gives such a reason, and the message is the same.
+The class, in both directions. An Opus start needs a positive reason that the lane is security
+work, save on a standard issue (above). Over a bound of 0, an opencode start of a lane role with
+`--pull-request` is refused with `senior refused: <reason>; a security lane takes a Claude Opus
+senior` when the pull request gives such a reason; an unstated class does not refuse it. An
+opencode start of a lane role with `--issue` is refused in the same way when the issue gives such
+a reason, and the message is the same.
 `script/security_senior.py` holds both rules, the proof and who is trusted. Over a bound of 0, an
 opencode start of a lane role with `--issue` is also refused, `senior refused: a Claude senior runs
 or waits on <issue>`, while a Claude senior runs on the issue or its start waits in the queue; it
@@ -650,11 +668,14 @@ the bound, an exclusive `flock` on `claude-senior-<k>.opus-slot` beside the sess
 the launcher holds as long as it lives, and counts the live Sonnet seniors against the bound too.
 It then does what `refuse_sonnet_start` does, with the Opus proof: the lock of the pull request or
 the issue, the one file of a Sonnet senior's, so that two Claude seniors never hold one; no other
-senior; and at most 10 starts of Opus seniors on it in 24 hours. The proof of an issue is read
-again when `drain` starts a queued entry, as that of a pull request is. A refusal is exit 2 and one
-line, `opencode_junior: opus senior refused: <reason>`, and leaves no session, row, queue entry or
-ledger row. `drain` drops a queued entry that is refused, one queued before the bound went to 0
-among them, and goes on to the next.
+senior; and at most 10 starts of Opus seniors on it in 24 hours. For a standard issue it also
+holds `claude-standard.senior-lock` from `standard_place`. The proof of an issue is read again
+when `drain` starts a queued entry, as that of a pull request is. At a bound of 1 a queued
+standard start is dropped there with `a queued start does not take the only place`, and a start
+by hand that printed `queued` must be given again; at 2 or more a queued standard start runs and
+one place stays free. A refusal is exit 2 and one line, `opencode_junior: opus senior refused:
+<reason>`, and leaves no session, row, queue entry or ledger row. `drain` drops a queued entry
+that is refused, one queued before the bound went to 0 among them, and goes on to the next.
 
 The session is the Sonnet senior's: the same session id, ledger row, owner string, tools,
 permissions, settings and note, which differs only in the model's name. A declined run has no
@@ -754,8 +775,9 @@ the specification, a junior carries it out and a fresh senior judges the result.
 
 `ROUTES` names no Claude model. Work that runs on Claude runs under Claude Code, and its start names
 the model with `--model`. The class of a lane (`script/senior_model`) decides its senior: a lane
-that is not security work has a senior on DeepSeek V4.1 Flash 1214 under opencode, and a security
-lane has one on Claude Opus ("THE OPUS SENIOR"). A Flash senior whose plan is sent back twice gives
+that is not security work has a senior on DeepSeek V4.1 Flash 1214 under opencode, save the first
+senior of a standard issue ("THE OPUS SENIOR"), and a security lane has one on Claude Opus ("THE
+OPUS SENIOR"). A Flash senior whose plan is sent back twice gives
 the lane to a Claude Sonnet senior ("THE SONNET SENIOR"). A plan or final review is by a
 `pull-request-reviewer` on Claude Opus, whatever the senior, save that a plan review of a
 lane that is not security work may be on Claude Sonnet. "THE CLAUDE LIMIT" says what happens
@@ -1229,6 +1251,8 @@ STALE_LANES_PATH = os.path.join(ROOT, 'script', 'stale_lanes')
 SENIOR_MODEL_PATH = os.path.join(ROOT, 'script', 'senior_model')
 # Name: provisional, minted 2026-12-23 (UTC).
 SECURITY_SENIOR_PATH = os.path.join(ROOT, 'script', 'security_senior.py')
+# Name: provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#556.
+STANDARD_SENIOR_PATH = os.path.join(ROOT, 'script', 'standard_senior.py')
 # The commands that start or continue a run, so that they follow the promoted commit.
 FOLLOWS = ('start', 'continue', 'drain', 'junior-start', 'probe')
 # The commands that refuse a bad route file, the file that `OPENCODE_CONFIG` names, before they
@@ -1583,6 +1607,22 @@ def senior_bound(orchestrator):
         return orchestrator.load_policy(announce=False)['claude_seniors']
     except orchestrator.Error as err:
         raise Failure(str(err))
+
+
+def standard_until(orchestrator):
+    """The policy's `claude_standard_until` as an aware time, or None when the key is None or its
+    text is no time. A policy error is a Failure. Name: provisional, minted 2026-12-25 (UTC) in
+    nifeos/agent_workflow#556."""
+    try:
+        text = orchestrator.load_policy(announce=False)['claude_standard_until']
+    except orchestrator.Error as err:
+        raise Failure(str(err))
+    if text is None:
+        return None
+    try:
+        return parse_utc(text)
+    except (TypeError, ValueError):
+        return None
 
 
 def refuse_model(model, role, seniors=0):
@@ -4198,10 +4238,17 @@ def proof_modules():
     return stale, classes, security
 
 
-def issue_proof(lane):
-    """One line that says why no Opus senior starts on the issue `lane`, or None, by
-    `issue_refusal` of `script/security_senior.py`. Name: provisional, minted 2026-12-24 (UTC) in
-    nifeos/agent_workflow#495."""
+def issue_proof(lane, standard=False):
+    """`(reason, lane_class)`: why no Opus senior starts on the issue `lane`, or None with the
+    class of the proof. With `standard` false it is `issue_refusal` of
+    `script/security_senior.py`, and the class is None. With `standard` true the issues are read
+    once and shared with whichever proof is taken: an issue with no `security` label is judged by
+    `issue_refusal` of `script/standard_senior.py` and its class is `STANDARD`; one with the
+    label takes the security proof alone, with class None. The label is read here and not from
+    the caller, so with the key set a start that was asked for as security work is judged as a
+    standard one once its label is gone. Name: provisional, minted 2026-12-24 (UTC) in
+    nifeos/agent_workflow#495; the standard proof is provisional, minted 2026-12-25 (UTC) in
+    nifeos/agent_workflow#556."""
     triage = load_repo_script('triage')
     deps = load_repo_script('deps')
     trust = load_repo_script('trust')
@@ -4209,16 +4256,34 @@ def issue_proof(lane):
     settings = triage.config.load()
     lists = trust.load_trust(settings, run=gh_read)
     repository, _, number = lane.rpartition('#')
-    return security.issue_refusal(repository, int(number), triage, deps, trust, settings, lists,
-                                  run=gh_read)[0]
+    number = int(number)
+    if not standard:
+        return security.issue_refusal(repository, number, triage, deps, trust, settings, lists,
+                                      run=gh_read)[0], None
+    issues = triage.issues(repository)
+    view = types.SimpleNamespace(issues=lambda _repository: issues, ready=triage.ready)
+    found = next((one for one in issues if one['number'] == number), None)
+    if found is not None and any(label['name'] == security.SECURITY_LABEL
+                                 for label in found['labels']):
+        return security.issue_refusal(repository, number, view, deps, trust, settings, lists,
+                                      run=gh_read)[0], None
+    standard_senior = load_beside('standard_senior', STANDARD_SENIOR_PATH)
+    classes = load_beside('senior_model', SENIOR_MODEL_PATH)
+    fallback = load_sonnet_fallback()
+    reason = standard_senior.issue_refusal(repository, number, view, deps, trust, settings,
+                                           lists, classes, fallback, security, gh_read)[0]
+    return reason, standard_senior.STANDARD
 
 
-def refuse_claude_start(model, lane, session, issue=False):
+def refuse_claude_start(model, lane, session, issue=False, standard=False, proved=None):
     """The lock of the Claude senior `session` on `lane`, once no other senior runs or waits there
     and the lane proves a senior on `model` due; SeniorRefused otherwise. `lane` is a pull request,
     or with `issue` an issue, which only an Opus senior starts from. `script/sonnet_fallback.py`
-    holds the rules for Sonnet and `script/security_senior.py` those for Opus. Name: provisional,
-    minted 2026-12-23 (UTC)."""
+    holds the rules for Sonnet, `script/security_senior.py` those for Opus and
+    `script/standard_senior.py` those of a standard issue. `standard` passes the proof of a
+    standard issue to `issue_proof`, and the class it returns is appended to `proved` when that
+    list is given. Name: provisional, minted 2026-12-23 (UTC); `standard` and `proved`,
+    provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#556."""
     name = CLAUDE_SENIORS[model]
     refused = f'{name.lower()} senior refused: '
     fallback = load_sonnet_fallback()
@@ -4233,9 +4298,10 @@ def refuse_claude_start(model, lane, session, issue=False):
         if senior_starts(lane, fallback.START_HOURS, model) >= fallback.START_LIMIT:
             raise SeniorRefused(f'{refused}{fallback.START_LIMIT} {name} seniors started on '
                                 f'{lane} in {fallback.START_HOURS} hours')
+        lane_class = None
         try:
             if issue:
-                reason = issue_proof(lane)
+                reason, lane_class = issue_proof(lane, standard)
             else:
                 stale, classes, security = proof_modules()
                 node = fallback.read(lane, gh_read)
@@ -4247,6 +4313,8 @@ def refuse_claude_start(model, lane, session, issue=False):
                                               classes.security_refusal, junior_state)
         except Exception as err:
             reason = ' '.join(str(err).split())[:200]
+        if proved is not None:
+            proved.append(lane_class)
         if reason is not None:
             raise SeniorRefused(refused + reason)
     except BaseException:
@@ -4259,6 +4327,87 @@ def refuse_sonnet_start(lane, session):
     """`refuse_claude_start` for a Claude Sonnet senior. Name: provisional, minted 2026-12-22
     (UTC)."""
     return refuse_claude_start(CLAUDE_SONNET, lane, session)
+
+
+def lane_states():
+    """`(session, state)` for each session state of a lane role, `*.json` in the session states
+    directory, with None for a file that cannot be read. A file that can be read whose `agent` is
+    not in `LANE_ROLES` is left out. One file that cannot be read, of any role, refuses every
+    standard start until a person removes it, since its role is not known. An absent session
+    states directory gives an empty list. Name: provisional, minted 2026-12-25 (UTC) in
+    nifeos/agent_workflow#556."""
+    directory = os.path.dirname(session_path('x', '.json'))
+    try:
+        names = os.listdir(directory)
+    except FileNotFoundError:
+        return []
+    states = []
+    for name in sorted(names):
+        if not name.endswith('.json'):
+            continue
+        session = name[:-len('.json')]
+        state = read_state(os.path.join(directory, name))
+        if state is None:
+            states.append((session, None))
+        elif state.get('agent') in LANE_ROLES:
+            states.append((session, state))
+    return states
+
+
+def standard_room(orchestrator, clock):
+    """Why a standard Opus senior has no room on this host at the aware time `clock`, or None, by
+    `room_refusal` of `script/standard_senior.py`. It reads local files only, and takes none of
+    the locks of a start: no slot, no lane lock and not the standard lock. `snapshot` holds the
+    state's own lock for the read. Name: provisional, minted 2026-12-25 (UTC) in
+    nifeos/agent_workflow#556."""
+    try:
+        reviews = len(orchestrator.waiting_reviews(
+            orchestrator.snapshot(orchestrator.default_state_path())))
+    except Exception:
+        reviews = None
+    try:
+        usage = read_claude_week(claude_week_path(orchestrator))
+    except Exception:
+        usage = None
+    standard_senior = load_beside('standard_senior', STANDARD_SENIOR_PATH)
+    return standard_senior.room_refusal(standard_until(orchestrator), clock, reviews,
+                                        lane_states(), CLAUDE_SENIORS, launcher_running, usage)
+
+
+def standard_place(seniors, orchestrator, drained=False):
+    """The descriptor of the standard Opus senior's lock, an exclusive `flock` on
+    `claude-standard.senior-lock` beside the session states, once the host has room and, at a
+    bound of 2 or more, another place stays free for a security lane. SeniorRefused otherwise;
+    the descriptor is closed when a later step raises. At a bound of 1 with `drained` true a
+    queued start is refused, after the lock and before the room test: the look at the security
+    work that allowed it is over. At a bound of 2 or more the start's own slot counts in a second
+    `opus_slot`, so it fails when no other place is free; while it holds the last free slot, a
+    security start is refused as on a full host, and a pass tries that again at its next turn.
+    Name: provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#556; so is the file
+    `claude-standard.senior-lock`."""
+    path = session_path('claude-standard', '.senior-lock')
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SeniorRefused('opus senior refused: a standard Opus senior already runs')
+        if drained and seniors == 1:
+            raise SeniorRefused('opus senior refused: a queued start does not take the only place')
+        reason = standard_room(orchestrator, utc_clock())
+        if reason is not None:
+            raise SeniorRefused(f'opus senior refused: {reason}')
+        if seniors >= 2:
+            try:
+                extra = opus_slot(seniors)
+            except SeniorRefused:
+                raise SeniorRefused('opus senior refused: no place stays free for a security lane')
+            os.close(extra)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
 
 
 def opus_slot(seniors):
@@ -4307,16 +4456,35 @@ def opus_slot(seniors):
     return kept
 
 
-def refuse_opus_start(lane, session, seniors, issue=False):
-    """The descriptors a Claude Opus senior holds, its slot of the bound `seniors` and its lane's
-    lock; SeniorRefused otherwise. The slot is taken first, so that a full host reads
-    nothing from GitHub. Name: provisional, minted 2026-12-23 (UTC)."""
+def refuse_opus_start(lane, session, seniors, issue=False, drained=False):
+    """`(descriptors, lane_class)` for a Claude Opus senior: the slot of the bound `seniors`, the
+    lock of its lane and, for a standard issue, the lock of `standard_place`. SeniorRefused
+    otherwise; every refusal begins `opus senior refused: `, and any exception is a refusal.
+    The slot is taken first, so that a full host reads nothing from GitHub. `standard_place` is
+    called only after `refuse_claude_start` has returned, and only when the class from the proof
+    is `STANDARD`. Every descriptor held is closed when a later step raises. Name: provisional,
+    minted 2026-12-23 (UTC); standard issue and `drained`, provisional, minted 2026-12-25 (UTC) in
+    nifeos/agent_workflow#556."""
     slot = opus_slot(seniors)
+    held = [slot]
+    lane_class = None
     try:
-        return [slot, refuse_claude_start(CLAUDE_OPUS, lane, session, issue)]
-    except BaseException:
-        os.close(slot)
-        raise
+        orchestrator = load_orchestrator()
+        until = standard_until(orchestrator) if issue else None
+        standard = until is not None and utc_clock() < until
+        proved = []
+        held.append(refuse_claude_start(CLAUDE_OPUS, lane, session, issue=issue,
+                                        standard=standard, proved=proved))
+        lane_class = proved[-1] if proved else None
+        if lane_class == 'standard':
+            held.append(standard_place(seniors, orchestrator, drained=drained))
+        return held, lane_class
+    except BaseException as err:
+        for fd in held:
+            os.close(fd)
+        if isinstance(err, SeniorRefused) or not isinstance(err, Exception):
+            raise
+        raise SeniorRefused('opus senior refused: ' + ' '.join(str(err).split())[:200])
 
 
 def refuse_security_lane(pull_request):
@@ -4450,11 +4618,14 @@ def start_run(args, admitted, held):
         refuse_second_senior(args.pull_request or issue, session)
     if requested_by is not None and issue is not None:
         refuse_taken_issue(issue)
+    lane_class = None
     if model == CLAUDE_SONNET and claude_senior(model, role):
         held.append(refuse_sonnet_start(args.pull_request, session))
     elif model == CLAUDE_OPUS and claude_senior(model, role):
-        held.extend(refuse_opus_start(args.pull_request or issue, session, seniors,
-                                      issue=args.pull_request is None))
+        descriptors, lane_class = refuse_opus_start(
+            args.pull_request or issue, session, seniors, issue=args.pull_request is None,
+            drained=admitted is not None)
+        held.extend(descriptors)
     elif (model not in CLAUDE_CODE_MODELS and role in LANE_ROLES
           and args.pull_request is not None and seniors > 0):
         refuse_security_lane(args.pull_request)
@@ -4604,6 +4775,8 @@ def start_run(args, admitted, held):
              'base': git_out(args.worktree, 'rev-parse', 'HEAD'),
              'runs': 1, 'status': 'running', 'launcher_pid': None,
              'started': utc_now(), 'ended': None, 'exit': None, 'summary': None}
+    if lane_class == 'standard':
+        state['lane_class'] = lane_class
     def work():
         if model in CLAUDE_CODE_MODELS:
             return run_claude(binary, args.worktree, session, model, role, prompt, args.timeout)
