@@ -4412,10 +4412,31 @@ def selftest_token_ceiling(expect):
 
             globals().update(WATCH_SECONDS=0.1, WAIT_SLICE=0.1)
 
-            code, out, err, free, taken, session = foreground(
-                lambda s: [(s, None, {'input': 1000, 'output': 1})], seconds=60)
-            pid_file = env['FAKE_OPENCODE_PID_FILE']
-            pid = int(open(pid_file, encoding='utf-8').read()) if os.path.exists(pid_file) else None
+            def written_pid():
+                """The pid that the stand-in wrote to its pid file, or None before it did."""
+                try:
+                    with open(env['FAKE_OPENCODE_PID_FILE'], encoding='utf-8') as f:
+                        return int(f.read() or 0) or None
+                except FileNotFoundError:
+                    return None
+
+            class OnceStarted:
+                """The real count, but 0 until the stand-in has written its pid file."""
+                def tree_total(self, store, session):
+                    return 0 if written_pid() is None else real_tokens().tree_total(store, session)
+
+            # The stand-in waits 0.5 s before it starts its grandchild, as on a busy host. A stop
+            # before it has written the pid would leave no grandchild to look for (#776).
+            globals()['load_session_tokens'] = OnceStarted
+            os.environ.update(FAKE_OPENCODE_RUN='sleep 0.5', FAKE_OPENCODE_RUN_DONE=brief)
+            try:
+                code, out, err, free, taken, session = foreground(
+                    lambda s: [(s, None, {'input': 1000, 'output': 1})], seconds=60)
+            finally:
+                globals()['load_session_tokens'] = real_tokens
+                os.environ.pop('FAKE_OPENCODE_RUN', None)
+                os.environ.pop('FAKE_OPENCODE_RUN_DONE', None)
+            pid = written_pid()
             lines = out.split('\n')
             expect('token ceiling a foreground start is stopped',
                    (code, 'exit stopped: token ceiling' in lines,
