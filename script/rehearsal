@@ -8,7 +8,8 @@ A scenario builds one temporary directory, from nothing: a home, a cache, a stat
 configuration folder, a data folder, a scratch orchestrator policy and the stand-in for `gh`. It
 then runs the real `script/opencode_junior`, its orchestrator state and queue, `script/agent_id`,
 `lease.py`, `triage.py`, `ledger.py`, `trust.py`, `deps.py`, `script/pr_wait`, `script/review_wait`,
-`script/orchestrator status` and `script/orchestrator pass --dry-run`, each as a process, with
+`script/rework_report`, `script/orchestrator status` and `script/orchestrator pass --dry-run`, each
+as a process, with
 `script/fixtures/opencode_junior/fake_opencode` in place of opencode,
 `script/fixtures/rehearsal/claude` in place of Claude Code and `script/fixtures/rehearsal/gh` in
 place of GitHub. The role scripts in `script/fixtures/rehearsal/` are what a model would run:
@@ -47,7 +48,10 @@ seat. `host-restarts` fails when an interrupted run is counted as going, is not 
 slot, or when a queued start is lost. In `slots-kept` a lane holds the only slot and a second is
 queued, a dry pass counts it, the slots are kept for it, and a third lane started when the first has
 ended is queued behind the second. `slots-kept` fails when a pass does not count waiting work, when
-new work takes a kept slot, or when a queued start does not get it.
+new work takes a kept slot, or when a queued start does not get it. In `rework-report-macos`,
+`script/rework_report --selftest` runs with a stand-in `git` that answers a `grep -E` pattern with
+`\\b` as macOS git does, with no match. It fails when a milestone status pattern again relies on GNU
+`\\b`, or when the report stops matching the exact statuses.
 
 Each scenario prints `rehearsal <name>: pass (<seconds> s)` or `rehearsal <name>: FAIL`, then one
 line for each failed expectation with what it got and wanted, then the output files of the role
@@ -242,6 +246,10 @@ def refilled_state():
 
 def one_example_state():
     return github_state({'nifeos/example': triaged_repository('nifeos/example')})
+
+
+def empty_state():
+    return github_state({})
 
 
 def bundled_state():
@@ -2071,6 +2079,35 @@ def host_restarts(scenario, tmp, out, env):
     scenario.expect('step 8: refused is empty', state['refused'], [])
 
 
+def rework_report_macos(scenario, tmp, out, env):
+    """`script/rework_report --selftest` with a `git` that answers `\\b` as macOS does."""
+    bin_dir = os.path.join(tmp, 'bin')
+    os.makedirs(bin_dir, exist_ok=True)
+    real_git = shutil.which('git', path=env['PATH'])
+    if real_git is None:
+        scenario.failures.append('git is on PATH: got None, want a git binary')
+        return
+    stand_in = os.path.join(bin_dir, 'git')
+    with open(stand_in, 'w', encoding='utf-8') as f:
+        f.write('#!/bin/sh\n'
+                'after_grep=0\n'
+                'for arg in "$@"; do\n'
+                '    if [ "$after_grep" = 1 ]; then\n'
+                "        case \"$arg\" in *'\\b'*) exit 1 ;; esac\n"
+                '    fi\n'
+                '    [ "$arg" = grep ] && after_grep=1\n'
+                'done\n'
+                f'exec {shlex.quote(real_git)} "$@"\n')
+    os.chmod(stand_in, 0o755)
+    result = run([sys.executable, os.path.join(env['REHEARSAL_ROOT'], 'script',
+                                               'rework_report'), '--selftest'],
+                 env, extra={'PATH': bin_dir + os.pathsep + env['PATH']})
+    scenario.write(out, 'rework-report-selftest', result.stdout + result.stderr)
+    scenario.expect('rework_report selftest passes under a git grep with no \\b boundary',
+                    (result.returncode, first_line(result.stdout)),
+                    (0, 'rework_report selftest: 29 cases pass'))
+
+
 # name: (function, orchestrator policy, first GitHub state)
 SCENARIOS = {
     'slots-kept': (slots_kept, POLICY.format(slots=1), followed_state),
@@ -2088,6 +2125,7 @@ SCENARIOS = {
                          one_example_state),
     'local-fault': (local_fault, POLICY.format(slots=3), one_example_state),
     'host-restarts': (host_restarts, POLICY.format(slots=2), followed_state),
+    'rework-report-macos': (rework_report_macos, POLICY.format(slots=1), empty_state),
 }
 
 
