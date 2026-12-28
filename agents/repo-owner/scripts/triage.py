@@ -4793,9 +4793,9 @@ def selftest():
                 (wrote('urgent', 'unset'), [record_call(word='urgent')])))
             cases.append((
                 'set-priority: an escaped defect without Severity high is not set urgent',
-                set_priority_run('urgent', target(severe('medium'),
-                                                  label_names=defect))[:4],
-                only_urgent))
+                [set_priority_run('urgent', target(body, label_names=defect))[:4]
+                 for body in (severe('medium'), all_fields)],
+                [only_urgent] * 2))
             got = set_priority_run('urgent', target(severe('high', 'high'), 'high', defect))
             cases.append((
                 'set-priority: an escaped defect of Severity high is set urgent',
