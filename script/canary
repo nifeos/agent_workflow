@@ -40,7 +40,9 @@ since the whole is no smaller.
 Between the seat and the merge the canary does the host's part, one session at a time: it starts the
 junior that a senior handed off; after a junior it releases the pull request's owner line and starts
 the returning senior; and it starts a senior for a plan or final review that an ended senior waits
-for. It also ends the run when one of those cannot be done, or a seat or senior fails.
+for. It also ends the run when one of those cannot be done, or a seat or senior fails. Its
+`policy.toml` sets `starts_per_day = 0`, so that no launcher starts such a step itself
+(`script/orchestrator_pass.py`, "THE CHAIN"): `stop` ends only what the canary started.
 
 THE SEED. Before a run a person closes every open issue of the repository but the lease issue (label
 `repo-owners`) and the ledger issue (label `repo-ledger`), so that the seed is the only work, and
@@ -444,7 +446,9 @@ class Canary:
         slots = self.limits['sessions'] + 1
         return (f'[host]\nslots = {slots}\nper_owner = {slots}\n'
                 f'disk_floor_gb = {self.disk_floor}\n'
-                f'unfinished_exempt = [{json.dumps(self.repository)}]\n')
+                f'unfinished_exempt = [{json.dumps(self.repository)}]\n'
+                # no launcher starts the next step itself: this run counts and stops its own starts
+                '\n[pass]\nstarts_per_day = 0\n')
 
     def prepare(self):
         """Make the run folder, write its settings files and its first `run.json`."""

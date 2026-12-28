@@ -81,7 +81,8 @@ THE REVIEWS. A review is asked for when every line below holds.
    without a trailing `.`, `,`, `;` or `:`, is this pull request in any case of letters. The body is
    not read for the line, as in line 8 of "THE RULE".
 5. The comment or review that holds the line is at least `RETURN_MINUTES` (10) old, so a shepherd,
-   or a senior that asks for its own review, goes first.
+   or a senior that asks for its own review, goes first. A chain (`ask_now`) does not wait: the
+   launcher of the senior that wrote the line asks.
 6. No comment or review that another account edited last (`edited_comment` of
    `script/stale_lanes`), no trusted `STOP sonnet-fallback` line newer than that comment, and
    `fallback.open_ask` is false.
@@ -139,7 +140,8 @@ and `none-due`: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#54
 `idle-wait-unread`: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544.
 `ended_subagents`: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544. `newest_run`,
 `last_touch` and the reasons that `idle_lane` returns: provisional, minted 2026-12-26 (UTC) in
-nifeos/agent_workflow#544.
+nifeos/agent_workflow#544. `ask_now` and `make_step`: provisional, minted 2026-12-28 (UTC) by
+lane/772-chain-steps.
 """
 
 import datetime
@@ -345,10 +347,10 @@ def idle_lane(node, passing, sonnets, step, age_of, state):
     return last, worktree, items
 
 
-def review_due(node, passing, sonnets, step, state):
+def review_due(node, passing, sonnets, step, state, now=False):
     """`(kind, at)` when lines 1 to 8 of "THE REVIEWS" hold for `node`, else None: `kind` is `plan`
     or `final`, and `at` the time of the event that holds the line. `state` is the orchestrator's
-    state."""
+    state. With `now`, line 5 is not asked."""
     fallback, stale = step.fallback, step.stale
     if (node['isDraft'] is not True or node['isCrossRepository'] is not False
             or any(label['name'] in REVIEW_HOLDS for label in node['labels']['nodes'])
@@ -374,7 +376,7 @@ def review_due(node, passing, sonnets, step, state):
                and stale.waiting_line(text) is not None), None)
     moment = passing.parse_time(at)
     wait = datetime.timedelta(minutes=passing.RETURN_MINUTES)
-    if moment is None or step.round.clock() - moment < wait:
+    if moment is None or not now and step.round.clock() - moment < wait:
         return None
     stopped = fallback.newest_stop(node, stale.wait_author_trusted)
     if ((stopped is not None and stopped > at)
@@ -410,12 +412,14 @@ def review_from(node, step):
     return parent, worktree
 
 
-def ask_review(round_, passing, sonnets, step, node, kind, at):
+def ask_review(round_, passing, sonnets, step, node, kind, at, senior=None):
     """Put the `kind` review of `node` on the review queue, unless lines 9 to 11 or a fresh read
-    say otherwise. `at` is the time of the line that asks for it. True when the review is on the
+    say otherwise. `at` is the time of the line that asks for it, and `senior`, for a chain, the
+    agent that wrote it: it is the parent, and line 5 is not asked. True when the review is on the
     list, or in a dry run when its line is printed, else False."""
     pull_request = sonnets.pull_request_of(node)
     parent, worktree = review_from(node, step)
+    parent = senior or parent
     if worktree is None:
         return False
     if parent is None:
@@ -430,7 +434,8 @@ def ask_review(round_, passing, sonnets, step, node, kind, at):
         round_.count('review-ask-failed', f'{pull_request} {err}')
         return False
     if (now['state'] != 'OPEN'
-            or review_due(now, passing, sonnets, step, round_.module.snapshot()) != (kind, at)):
+            or review_due(now, passing, sonnets, step, round_.module.snapshot(),
+                          now=senior is not None) != (kind, at)):
         return False
     if round_.dry:
         print(f'would ask review {pull_request} {kind}')
@@ -492,6 +497,51 @@ def prune(round_, passing):
         round_.memory['idle'] = kept
 
 
+def make_step(round_, passing, sonnets, states, ids, records):
+    """The `Step` of `script/orchestrator_sonnets.py` that the functions here take, over the session
+    states and the ledger."""
+    junior = round_.junior
+    stale = junior.load_beside('stale_lanes', junior.STALE_LANES_PATH)
+    stale.load_review_trust = round_.review_trust
+    classes = junior.load_beside('senior_model', junior.SENIOR_MODEL_PATH)
+    step = sonnets.Step(round_, passing, junior.load_sonnet_fallback(), stale, classes, None, None)
+    step.states, step.ids, step.records = states, ids, records
+    return step
+
+
+def ask_now(round_, passing, sonnets, state, kind, pull_request):
+    """Queue the `kind` review of `pull_request` that the ended senior of the session state `state`
+    waits for, by "THE REVIEWS" without line 5: None once it is on the list, else why it is not. The
+    line must stand on the pull request, posted since the senior started."""
+    lane = state.get('pull_request')
+    repository, _, number = pull_request.partition('#')
+    if (pull_request.lower() != lane.lower() if lane
+            else repository.lower() != str(state.get('issue')).partition('#')[0].lower()):
+        return 'another-lane'
+    junior = round_.junior
+    ids, records = passing.ledger_agents(junior)
+    senior = junior.ledger_record(ids, state['session'], records)
+    if senior is None:
+        return 'no-ledger-row'
+    step = make_step(round_, passing, sonnets, passing.session_states(junior), ids, records)
+
+    def read():
+        head = round_.gh_read('api', f'repos/{repository}/pulls/{number}', '--jq', '.head.ref')
+        node = dict(step.fallback.read(pull_request, round_.gh_read), number=int(number),
+                    headRefName=head.strip(), repository={'nameWithOwner': repository})
+        return node, review_due(node, passing, sonnets, step, round_.module.snapshot(), now=True)
+
+    try:
+        node, due = round_.read(read)
+    except passing.ReadFailed as err:
+        return f'github-failed {err}'
+    if node['state'] != 'OPEN' or due is None or due[0] != kind or due[1] < state['started']:
+        return 'review-not-due'
+    if not ask_review(round_, passing, sonnets, step, node, *due, senior=senior['agent']):
+        return 'review-not-asked'
+    return None
+
+
 def idle(round_, passing, sonnets, report, free, limit, allowed):
     """Ask for each review that is due, and start a senior for each idle lane that is due:
     `(free, allowed, stop)`, where `stop` ends the pass's new starts. `sonnets` is
@@ -531,12 +581,8 @@ def idle(round_, passing, sonnets, report, free, limit, allowed):
     if not senior_ended():
         round_.count('idle-skipped', 'no-ended-senior')
         return free, allowed, False
-    fallback = junior.load_sonnet_fallback()
-    stale = junior.load_beside('stale_lanes', junior.STALE_LANES_PATH)
-    stale.load_review_trust = round_.review_trust
-    classes = junior.load_beside('senior_model', junior.SENIOR_MODEL_PATH)
-    step = sonnets.Step(round_, passing, fallback, stale, classes, None, None)
-    step.states, step.ids, step.records = states, ids, records
+    step = make_step(round_, passing, sonnets, states, ids, records)
+    fallback, stale = step.fallback, step.stale
     fresh = fresh_subagent(junior, passing, records, states, round_.clock())
 
     def judge(nodes):
