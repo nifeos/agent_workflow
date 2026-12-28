@@ -201,7 +201,7 @@ def _read_head(client):
         client.settimeout(left)
         try:
             piece = client.recv(HEAD_LIMIT - len(data))
-        except TimeoutError:
+        except (TimeoutError, socket.timeout):
             return None, b""
         except OSError:
             piece = b""
@@ -249,6 +249,8 @@ class EgressProxy:
             bound = True
             os.chmod(self.socket_path, 0o600)
             listener.listen(64)
+            # This lets `stop()` wake `accept()` on macOS too.
+            listener.settimeout(0.1)
             self._log_descriptor = log
             self._listener = listener
             self._acceptor = threading.Thread(target=self._accept, args=(listener,), daemon=True)
@@ -282,6 +284,10 @@ class EgressProxy:
         while True:
             try:
                 client, _ = listener.accept()
+            except (TimeoutError, socket.timeout):
+                if self._stopped or listener.fileno() < 0:
+                    return
+                continue
             except OSError:
                 if self._stopped or listener.fileno() < 0:
                     return
@@ -962,7 +968,7 @@ def _case_loopback(directory):
     listener.settimeout(0.3)
     try:
         listener.accept()[0].close()
-    except TimeoutError:
+    except (TimeoutError, socket.timeout):
         pass
     else:
         raise AssertionError("the listener accepted a connection")
@@ -1121,8 +1127,9 @@ second = connect("example.net:443")
 while piece := second.recv(65536):
     sys.stdout.buffer.write(piece)
 try:
-    socket.create_connection(("127.0.0.2", port), timeout=5)
-except ConnectionRefusedError:
+    with socket.create_connection(("127.0.0.2", port), timeout=1):
+        pass
+except OSError:
     pass
 else:
     sys.exit("127.0.0.2 answered")
