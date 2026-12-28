@@ -699,7 +699,7 @@ judge from a dependency's name whether it is ours, and never arm on this table:
 | `wait` | the arm workflow is still judging this head: launch no review; the row is `parked: sweep (arm run)` |
 | `held` | every change is ours, and a draft or a label holds it. For each trusted `Ask:` about a flagged review or a stalled command that has no ruling, comment `Ask withdrawn: <the ask's URL> is about a dependency review or an older head; every change is ours by <the arm run's URL>`, with both URLs exactly as printed. When the newest such ask about a flagged review has its ruling: on one that says to close, close the pull request and stop; on one that says neither to accept nor to close, change nothing and stop, since it is the repository owner's to carry out; on one that accepts, go on. Then, when no other ask waits, remove `needs-architect` unless it is a labeler hold (`agents/repo-owner.md`, "Asks"), remove `blocked` when no other hold in "Arming" explains it (a failed check, a conflict, a branch that is behind, or a draft that this row marks ready does not explain it here, since `arm-run` names each of the first three once the label is off), mark the pull request ready if it is a draft and nothing else holds it, and nothing more in this turn when you marked it ready: the arm workflow judges it again, the row is `parked: sweep (arm run)`, and the next sweep runs `arm-run`. Otherwise run `arm-run` again now. A hold in the body (`body`), `held-by-lane` or `held-for-red-trunk` stands, and you never edit or remove it: report it to the orchestrator, and the row is `parked: sweep (held)`. Any other hold stands too: route it as "a decision" or by its own row in "Routing" |
 | `rebase` | comment `@dependabot rebase`; the row is `parked: sweep (dependabot command)` |
-| `check` | read the failed checks' logs. A flake or an infrastructure failure is re-run once, by its row in "Routing". A check that fails on the default branch too is a bug that has already merged. When an open `main-red` issue by a trusted author (by the test in "Seating owners") names the failure, start nothing and push nothing; the row is `parked: sweep (main red)`, and this row, not the `main-red` row in "Routing", decides at the next sweep. Otherwise, when a trusted comment on the pull request opens `Escaped defect:` and names the check, start nothing; when, besides, no open `escaped-defect` issue names the check and `script/owner_state show <the owner string in that comment>` prints neither `running` nor `idle`, report it to the orchestrator. When no such comment is there, route it as an escaped defect and, only once the senior has started, comment `Escaped defect: <the failed checks> in <the arm run's URL>, with <the senior's owner string>`. When the start is refused, post no comment, and the next sweep tries again. The row is `parked: sweep (escaped defect)`. When the default branch has the fix and this head does not contain it, comment `@dependabot rebase`; the row is `parked: sweep (dependabot command)`. Any other failure is work for a lane: file the issue and the `Dependency lane:` comment as the `needs-lane` row below says, with the arm run's URL as printed in place of the review's in the `Dependency lane:` comment, with the failed runs linked in the issue, and with a lane ordered to make the bump and to fix what fails. The row is `parked: sweep (lane issue)` |
+| `check` | read the failed checks' logs. A flake or an infrastructure failure is re-run once, by its row in "Routing". A check that fails on the default branch too is a bug that has already merged. When an open `main-red` issue by a trusted author (by the test in "Seating owners") names the failure, start nothing and push nothing; the row is `parked: sweep (main red)`, and this row, not the `main-red` row in "Routing", decides at the next sweep. Otherwise, when a trusted comment on the pull request opens `Escaped defect:` and names the check, start nothing; when, besides, no open `escaped-defect` issue names the check and `script/owner_state show <the owner string in that comment>` prints neither `running` nor `idle`, report it to the orchestrator. When no such comment is there, route it as an escaped defect and, only once the senior has started, comment `Escaped defect: <the failed checks> in <the arm run's URL>, with <the senior's owner string>`. When the start is refused, post no comment, and the next sweep tries again. The row is `parked: sweep (escaped defect)`. When the default branch has the fix and this head does not contain it, comment `@dependabot rebase`; the row is `parked: sweep (dependabot command)`. For any other failure, look for this repository's unticked lines in the open checklist issues of partsfoundry/crate-workflows, read as `agents/repo-owner.md`, "Delegation", says (a trusted author's only). When a read fails, file nothing and report it. A line names a failure when its issue names the check and its change clears what the log shows. When such lines name every failure and no trusted `Dependency lane:` comment names an issue other than theirs, file no issue and post none: this repository's owner briefs the lane. With no trusted `Dependency lane:` comment at all, report the pull request and their issues to the orchestrator ("Seating owners"). The row is `parked: sweep (checklist line)`, also on a failed read. Otherwise one lane does all: file the issue and the `Dependency lane:` comment as the `needs-lane` row says (a comment naming a checklist issue does not count), with the arm run's URL as printed in place of the review's in the comment, the failed runs linked in the issue, and a lane ordered to make the bump and fix what fails. The row is `parked: sweep (lane issue)` |
 | `armed` | the mover is `queue` |
 | `setting` | the arm workflow arms only where the repository allows auto-merge and exactly one merge method. When no trusted comment on the pull request opens `Arming setting:`, file an issue in the repository with the Work form, titled `Settings request: auto-merge and one merge method`, then hold it with `agents/repo-owner/scripts/triage.py hold <owner>/<repo> <M> --label needs-settings`. It links the pull request and the arm run and gives what the line prints as allowed ("Settings requests"). Then comment `Arming setting: <the issue's URL>`. The row is `parked: sweep (setting issue)`. When the issue in that comment is closed and the word is still `setting`, report it to the orchestrator |
 | `label` | the label is left from an older head or an older judgment, and the arm workflow does not arm while it is on: remove `dependency-review`, then `gh run rerun <run id> -R <owner>/<repo>`; the row is `parked: sweep (arm run)` |
@@ -774,16 +774,6 @@ on the first word it prints:
 | `asked` | when no trusted `Ruling:` is newer than the ask, route it as "a decision" in "Routing". When one is, remove `blocked` when no other hold in "Arming" explains it, and carry the ruling out: close the pull request, after filing the lane's issue where the `ask` row requires one; or, when it stays open, mark it ready if it is a draft and comment `@dependabot rebase`, and the test runs again from the start |
 | `closed`, `refused`, or no line with exit 1 or 2 | as the table above says. Exit 1 is also the answer when another account edited last a comment by your login that is newer than the head; the error line names it |
 
-The cause of a stall is a command that never reached Dependabot. It puts a thumbs-up on a command
-within seconds of receiving it. In 18 commands on 12 pull requests (2026-11-25 to 2026-12-21), each
-of the 11 with a thumbs-up got a new head or a reply, and none of the 7 without one did. The account
-and the text were the same: on 2026-12-20 a command at 18:16:46Z on
-[extensible_host_controller_interface#72](https://github.com/partsfoundry/extensible_host_controller_interface/pull/72)
-got no reaction, and one a second later on
-[generational_table#57](https://github.com/partsfoundry/generational_table/pull/57) did. A branch
-that someone else changed is not the cause: Dependabot answers that with a thumbs-up and a comment.
-So the same command, posted again, can work.
-
 ## The ownership table
 
 Every open pull request in the two organizations has one row, so that nothing depends on a
@@ -833,9 +823,6 @@ The file is written atomically, 0600 in a directory created 0700, with no GitHub
 state file is empty state, and a malformed state file is a named error, with a non-zero exit and no
 table. A repository that cannot be read is printed `unreachable <owner>/<repo> (<reason>)` and the
 run exits 1, and no table is printed when nothing could be read (exit 2).
-
-`script/ownership_table` is print-only and has no `--write`. Issue #86 is closed and is no longer
-the table.
 
 ## The records a merge leaves
 
@@ -976,28 +963,27 @@ resolves no thread.
 
 ## The hourly sweep
 
-The session that runs the orchestrator starts the sweeps, from its own session, for as long as it
-runs. `script/orchestrator pass` starts a due sweep too, as the orchestrator's session does and by
-the same two records below. A person turns on the timer that runs passes with `script/orchestrator
-timer on`; no agent does. While `script/orchestrator status` says `timer on`, the orchestrator's
-session starts no sweep, no seat, no queued start, no watch run and no Claude senior that a pass
-starts, since the passes do. It still writes the report line, and it runs the waiter for each sweep
-that `script/orchestrator status` lists, to read its `ORCHESTRATOR` lines. Each sweep is one
-shepherd session, started from a checkout of nifeos/agent_workflow with `script/opencode_junior
-start <checkout> <brief> --agent shepherd --parent <uuid|none> --detach`, whose brief says `sweep
-the board`. A `watch` run is the other kind of shepherd session ("The watch run"). Both start
-detached; a watch run names its pull request with `--pull-request <owner>/<repo>#<N>` and its brief
-says `watch <owner>/<repo>#<N>`, and a sweep names none. Anything else the orchestrator has for a
-sweep (an arm, a route) goes into that brief, so every shepherd session the orchestrator starts
-without `--pull-request` is a sweep.
+The session that runs the orchestrator starts the sweeps for as long as it runs.
+`script/orchestrator pass` starts a due sweep too, as the orchestrator's session does and by the
+same two records below. A person turns on the timer that runs passes with `script/orchestrator timer
+on`; no agent does. While `script/orchestrator status` says `timer on`, the orchestrator's session
+starts no sweep, no seat (save for a checklist failure), no queued start, no watch run and no Claude
+senior that a pass starts, since the passes do. It still writes the report line, and it runs the
+waiter for each sweep that `script/orchestrator status` lists, to read its `ORCHESTRATOR` lines.
+Each sweep is one shepherd session, started from a checkout of nifeos/agent_workflow with
+`script/opencode_junior start <checkout> <brief> --agent shepherd --parent <uuid|none> --detach`,
+whose brief says `sweep the board`. A `watch` run is the other kind of shepherd session ("The watch
+run"). Both start detached; a watch run names its pull request with `--pull-request
+<owner>/<repo>#<N>` and its brief says `watch <owner>/<repo>#<N>`, and a sweep names none. Anything
+else the orchestrator has for a sweep (an arm, a route) goes into that brief, so every shepherd
+session the orchestrator starts without `--pull-request` is a sweep.
 
 A sweep is due one hour after the previous sweep began. The orchestrator checks at that time, or,
 when it is not acting then, the next time it acts. Each check is one cycle, and begins with step 0
 of "Seating owners". After step 0, before it seats or sweeps and before any `start` or `wait`, it
 writes the report line as assistant text ("The report line"). When the previous sweep has ended,
-it starts the next sweep. When the previous sweep is still running, that slot is skipped, no
-second sweep starts, and the next check falls one hour later. Two records the orchestrator's host
-already keeps answer both questions, and the cadence keeps no state of its own:
+it starts the next sweep. When the previous sweep is still running, that slot is skipped, and
+the next check falls one hour later. Two records on its host answer both questions:
 
 - The previous sweep began at the `start` of the newest opencode `shepherd` launch row in the
   host's agent ledger whose session state names no `pull_request` (README, "Agent IDs"; the ledger
@@ -1113,16 +1099,13 @@ Each sweep runs these steps:
    when its named work landed, or comment why it stays open (a hardware run, a later release, a
    condition the pull request did not meet). Closing the issue, commenting or any edit moves its
    update time past the merge, so the row leaves the next sweep. A comment never ends a hold. Leave
-   a hold label to the repository's owner. Until nifeos/agent_workflow#810, a pass seats the owner,
-   where it may, for an issue that still carries `blocked`, once every blocker of it that a script
-   can read has landed ("Seating owners").
+   a hold label to the repository's owner.
 8. Open `weekly-failure` issues in both organizations each need a lane. Which crate repositories are
    behind the newest crate-workflows tag is read from the open `pin-drift` issue in
    nifeos/agent_workflow, not remembered: the weekly pin drift workflow maintains it. List the open
    settings requests with
-   `gh search issues --owner nifeos --owner partsfoundry --state open --label needs-settings "Settings request" in:title`,
-   and once more with `--label blocked` for a request from before that label, and report each as
-   `ORCHESTRATOR <issue URL> settings request` ("Settings requests").
+   `gh search issues --owner nifeos --owner partsfoundry --state open --label needs-settings "Settings request" in:title`
+   and report each as `ORCHESTRATOR <issue URL> settings request` ("Settings requests").
 9. Any row without a mover gets one in the same turn, by the routing table. A pull request
    `script/stale_lanes` listed is such a row. When the routing table gives a mover GitHub does not
    record (`parked: ...` or `watcher on ...`), record it in the local state with
@@ -1135,9 +1118,8 @@ Each sweep runs these steps:
    `queued` line whose `owner=` is its launcher's owner string keeps its row and gets no line.
    Nothing waits for the next sweep. A review on the review queue is a mover that needs no row.
 10. Update the local state for every annotation the sweep changed, run `script/ownership_table` to
-    render the table (the table is not written to any issue), and report one line: open, armed,
-    with a lane, parked, and what moved. Under opencode, end the report with the `WAITING watch`
-    lines "The watch run" gives, one per line.
+    render the table, and report one line: open, armed, with a lane, parked, and what moved. Under
+    opencode, end the report with the `WAITING watch` lines "The watch run" gives, one per line.
 
 ### Waiting
 
@@ -1330,7 +1312,13 @@ The orchestrator's session, where it seats, does the same.
 
 A repository also gets its owner when tests 1 and 2 hold and `agents/repo-owner/scripts/ruling.py
 asks <owner>/<repo>` prints a line whose second word is `owner` or `review`, whatever test 4
-says: an ask waits on the owner.
+says: an ask waits on the owner. So does a checklist failure that a sweep reports by the `check` row
+of `arm-run`, when tests 1 and 2 hold. No pass seats it: the orchestrator's session does, with the
+timer on or off, and the brief adds:
+
+```
+Do this too: what "Delegation" says for <pull request> and <checklist issue>.
+```
 
 A repository also gets its owner for an issue that only merged parts hold: a ready issue, not the
 cleanup issue, that test 4 refuses for nothing but merged lane pull requests of the trusted
@@ -1347,9 +1335,7 @@ test says: close it, or file the work that is left.
 
 When tests 1 and 2 hold and a repository has none of these,
 `script/orchestrator pass` also seats an owner there when an untriaged issue does not wait on its
-author (`agents/repo-owner/scripts/triage.py`, `for_owner`) or when
-`agents/repo-owner/scripts/holds.py landed <owner>/<repo>` prints a line whose second word is
-`owner`, after every repository that has one of these.
+author (`agents/repo-owner/scripts/triage.py`, `for_owner`).
 
 It seats one owner at a time, save as this paragraph says below, and only while
 `script/opencode_junior status` prints `slots <used>/<total>` with `<used>` below `<total>`; when
@@ -1361,8 +1347,8 @@ Only when `wait` prints `repo-owner <session> succeeded`, `failed` or `refused` 
 next repository. With a `seats_max` over 1 in the host's policy, the orchestrator's session does not wait
 for that: it may check and seat the next repository while fewer than `seats_max` owner seats run or
 are queued, and it runs `wait` for each seat that it started. The seat's brief names no item, save
-that of a repository with a due `main-red` issue, those of the directions file and those that only
-merged parts hold:
+that of a repository with a due `main-red` issue, those of the directions file, those that only
+merged parts hold and those of the `check` row:
 
 ```
 Take the seat for <owner>/<repo> and run one turn as agents/repo-owner.md says: the start of
@@ -1440,7 +1426,7 @@ again in the same cycle to retry the count.
 ## The standing lanes
 
 Each cycle, after the report line, the orchestrator runs `script/orchestrator status`. Its last
-lines give the pull requests that stand still, oldest first, each with the reason.
+lines give the pull requests that stand still, oldest first, each with the reason. A `task ses_` line is a run with no output.
 
 Act on each `task` line in that cycle: do the step of its row in "Routing" or "Arming, per
 repository", or give it to the role named there. The line lifts no hold, gate or live owner line.

@@ -97,7 +97,7 @@ When `script/hooks/refuse-rule-breaks` exists, it must be executable and pass it
 `script/sandbox_egress.py`, `script/sandbox_token.py`, `script/visible_text`,
 `script/orchestrator`, `script/gh_reads`, `script/stable`,
 `script/stable_worktree`, `script/canary`, `script/pull_request_body`, `script/heavy`,
-`script/reproduction`, `script/rework_report`, `script/standard_senior.py`,
+`script/short_wait.py`, `script/reproduction`, `script/rework_report`, `script/standard_senior.py`,
 `script/low_risk_review.py`, `script/review_wait` or `script/scratch_sweep` exists, it must be
 executable and `--selftest` must exit 0, and likewise for `script/opencode_junior`'s `check` and
 `script/owners`'s `check`.
@@ -181,7 +181,7 @@ SIZE_STEP = 1000
 OVER_LIMIT = {
     "agents/lane.md": 58000,
     "agents/pull-request-reviewer.md": 45000,
-    "agents/repo-owner.md": 110000,
+    "agents/repo-owner.md": 108000,
     "agents/senior-engineer.md": 58000,
     "agents/shepherd.md": 31000,
     "skills/queue/SKILL.md": 129000,
@@ -511,8 +511,8 @@ SELFTESTED = (
     "pin_drift", "permission_probe", "ownership_table", "installation_token", "app_installations",
     "sandbox", "sandbox_egress.py", "sandbox_token.py", "visible_text", "owners", "review_wait",
     "orchestrator", "gh_reads", "stable", "stable_worktree", "canary", "pull_request_body",
-    "heavy", "reproduction", "rework_report", "standard_senior.py", "low_risk_review.py",
-    "scratch_sweep")
+    "heavy", "short_wait.py", "reproduction", "rework_report", "standard_senior.py",
+    "low_risk_review.py", "scratch_sweep")
 
 # The self-tests that take the longest, longest first, each a (name, argument). They start before
 # the others, so that the longest of all does not start last and add its whole time to the run.

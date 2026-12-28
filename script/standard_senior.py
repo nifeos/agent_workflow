@@ -214,7 +214,7 @@ def selftest():
             item=lambda _repository, _number, run: {},
             acceptance=lambda _repository, _item, _lists, run:
                 types.SimpleNamespace(reason=verdict))
-        return issue_refusal('o/r', 1, triage, deps, trust, {'labels': {'holds': ['blocked']}},
+        return issue_refusal('o/r', 1, triage, deps, trust, {'labels': {'holds': ['needs-bench']}},
                              None, classes, fallback, security, None)
 
     sound = issue()
@@ -231,8 +231,8 @@ def selftest():
     no = issue(body='Security: no\n')
     check('rule 2 a body with Security: no passes', proved(no), (None, no))
     check('rule 2 comes before rule 3',
-          proved(issue(labels=['security', 'blocked'])), shows)
-    check('rule 3 not ready', proved(issue(labels=['triaged', 'blocked'])), not_ready)
+          proved(issue(labels=['security', 'needs-bench'])), shows)
+    check('rule 3 not ready', proved(issue(labels=['triaged', 'needs-bench'])), not_ready)
     check('rule 4 not accepted', proved(sound, verdict='unaccepted'),
           ('its author is not trusted and nobody has accepted it', None))
     check('rule 4 test 4', proved(sound, found=['o/r#9 OPEN']),

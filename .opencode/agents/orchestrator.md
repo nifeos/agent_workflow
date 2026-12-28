@@ -33,7 +33,10 @@ differ, the skill wins.
   once more when a sweep ends, so that the reviews the sweep added do not wait for the next check
   where no timer runs the pass.
 - At each check, after step 0 and the report line, run `script/orchestrator status` and act on
-  each `task` line at its end, as "The standing lanes" says.
+  each `task` line at its end, as "The standing lanes" says. A `task` line whose item is a
+  session (`ses_...`) names a live run that has given no output for an hour, with its lane and
+  age, computed from host files; report it to the architect, since ending such a run is
+  nifeos/agent_workflow#817.
 - Where no timer runs `script/orchestrator pass`, after that and still before you seat or sweep,
   run `script/opencode_junior drain` again and again until it prints `orchestrator: queue empty` or
   `orchestrator: queued`, or fails, and run the waiter for each `session` it prints. It drains

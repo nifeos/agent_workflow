@@ -35,11 +35,6 @@
     "owner": "repo-owner",
     "description": "Find trusted Ruling: lines on items labelled needs-architect, swap that label for architect-ruled, and print the ruling to record; release a labeler's hold on a pull request whose final review finds each change named by a ruling; list the asks that wait on the owner, and refuse the label without its two lines."
   },
-  "holds": {
-    "script": "agents/repo-owner/scripts/holds.py",
-    "owner": "repo-owner",
-    "description": "Record what a hold waits for, list the held issues whose blockers have all landed, and release a hold that its record explains."
-  },
   "read": {
     "script": "agents/repo-owner/scripts/read.py",
     "owner": "repo-owner",
@@ -289,6 +284,11 @@
     "script": "script/heavy",
     "owner": "senior-engineer",
     "description": "Start a heavy command inside the host's one memory limit, or wait for room."
+  },
+  "short_wait": {
+    "script": "script/short_wait.py",
+    "owner": "senior-engineer",
+    "description": "Return 76 from a call while its command goes on, and deliver its result on a later call."
   },
   "scratch_sweep": {
     "script": "script/scratch_sweep",

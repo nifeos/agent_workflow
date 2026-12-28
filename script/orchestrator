@@ -61,7 +61,10 @@ a power loss. A line ends with ` (cannot be resumed: <reason>)` when this host's
 that the fleet will not resume the run by itself (`script/orchestrator_resume.py`). Last, `status`
 prints the standing lines of `status_lines` of `script/orchestrator_unstarted.py`: `standing <n>,
 oldest <pull request> <m>m, read <at>` or `standing: no pass has read the lanes` or `standing:
-unread`, and then a `task` or a `waits` line for each lane, oldest first, with its reason.
+unread`, and then a `task` or a `waits` line for each lane, oldest first, with its reason. After
+the standing lines it prints one `task <session> <m>m lane=<lane> has given no output` line for
+each live run that has given no output for `SILENT_MINUTES` minutes, oldest first, computed from
+the host's files on every call (`script/orchestrator_silent.py`).
 
 After the gate line, `status` also prints `last pass <the last line of pass.log>`, or `last pass
 none`, and then `timer <word>`: `off`, `on`, `unread`, or `<UnitFileState> and <ActiveState>` as
@@ -192,6 +195,7 @@ Provisional, minted 2026-12-23 (UTC) by lane/387-stop: `stop`, `--now`, `--grace
 `stopped` and `interrupted`, `set_stopped`, `stopped_since` and `script/orchestrator_stop.py` with
 its names; and by lane/387-status-reasons: `script/orchestrator_resume.py` with its names.
 `load_unstarted`: provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#689.
+`load_silent`: provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#819.
 Provisional, minted 2026-12-28 (UTC) by lane/774-app-reads: `status --refresh` and
 `use_session_gh`.
 """
@@ -228,6 +232,7 @@ PASS_PATH = os.path.join(ROOT, 'script', 'orchestrator_pass.py')
 TIMER_PATH = os.path.join(ROOT, 'script', 'orchestrator_timer.py')
 RESUME_PATH = os.path.join(ROOT, 'script', 'orchestrator_resume.py')
 UNSTARTED_PATH = os.path.join(ROOT, 'script', 'orchestrator_unstarted.py')
+SILENT_PATH = os.path.join(ROOT, 'script', 'orchestrator_silent.py')
 STOP_PATH = os.path.join(ROOT, 'script', 'orchestrator_stop.py')
 GUARD = ("orchestrator: only a person changes the fleet's state; this is a session the launcher "
          "started")
@@ -293,6 +298,13 @@ def load_unstarted():
     return _MODULES['unstarted']
 
 
+def load_silent():
+    """`script/orchestrator_silent.py` as a module, read once."""
+    if 'silent' not in _MODULES:
+        _MODULES['silent'] = load_file('orchestrator_silent', SILENT_PATH)
+    return _MODULES['silent']
+
+
 def modules():
     """The launcher module and the orchestrator module it loads, read once."""
     if 'junior' not in _MODULES:
@@ -333,21 +345,8 @@ def going(module, state=None):
     live row names that session: a foreground `continue` holds the lock and writes no row.
     """
     junior, _module = modules()
-    state = module.snapshot() if state is None else state
-    live = [row for row in state['rows'] if module.is_alive(row.get('pid'))]
-    found = [(row.get('session'), row) for row in live]
-    named = {row.get('session') for row in live}
-    try:
-        names = sorted(os.listdir(sessions_folder()))
-    except OSError:
-        names = []
-    for name in names:
-        if not name.endswith(LOCK_SUFFIX):
-            continue
-        session = name[:-len(LOCK_SUFFIX)]
-        if session not in named and junior.launcher_running(session):
-            found.append((session, None))
-    return found
+    return load_silent().live_runs(junior, module,
+                                   module.snapshot() if state is None else state)
 
 
 def run_line(session, row, now=None):
@@ -476,6 +475,8 @@ def command_status(junior, module, count=None, timer=None, refresh=False):
         print(line)
     for line in load_unstarted().status_lines(passes, module, now):
         print(line)
+    for line in load_silent().status_lines(junior, module, state, now):
+        print(line)
     return 0
 
 
@@ -598,9 +599,11 @@ def selftest():
 
 def selftest_cases():
     """The command over a scratch state, cache and policy directory, with no network."""
+    import sqlite3
+
     names = ('XDG_STATE_HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME', 'AGENT_WORKFLOW_ORCHESTRATOR',
              'OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID', 'OPENCODE_BIN',
-             'AGENT_WORKFLOW_LEDGER', 'PATH')
+             'AGENT_WORKFLOW_LEDGER', 'OPENCODE_DB', 'PATH')
     saved = {name: os.environ.get(name) for name in names}
     _junior, module = modules()
     failures = []
@@ -637,6 +640,7 @@ def selftest_cases():
             os.environ['XDG_CACHE_HOME'] = os.path.join(home, 'cache')
             os.environ['XDG_CONFIG_HOME'] = os.path.join(home, 'config')
             os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy
+            os.environ['OPENCODE_DB'] = os.path.join(home, 'store.db')
             for name in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID', 'OPENCODE_BIN',
                          'AGENT_WORKFLOW_LEDGER'):
                 os.environ.pop(name, None)
@@ -665,6 +669,33 @@ def selftest_cases():
         """A UTC time `minutes` whole minutes before now."""
         return (datetime.datetime.now(datetime.timezone.utc)
                 - datetime.timedelta(minutes=minutes)).strftime(TIME_FORMAT)
+
+    def task_lines(told):
+        return [line for line in told[1].split('\n') if line.startswith('task ')]
+
+    def log_file(at, pid, suffix='.jsonl'):
+        directory = _junior.cache_dir()
+        os.makedirs(directory, exist_ok=True)
+        return os.path.join(directory, at.strftime('%Y%m%dT%H%M%SZ') + f'-{pid}{suffix}')
+
+    def put_log(at, pid, when, text='', suffix='.jsonl'):
+        path = log_file(at, pid, suffix)
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(text)
+        stamp = when.timestamp()
+        os.utime(path, (stamp, stamp))
+        return path
+
+    def make_store(sessions, messages):
+        path = os.environ['OPENCODE_DB']
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with contextlib.closing(sqlite3.connect(path)) as db:
+            db.execute('create table session_v2 (id text, parent_id text)')
+            db.execute('create table session_message (id text, session_id text, type text, '
+                       'seq integer, time_created integer, data text)')
+            db.executemany('insert into session_v2 values (?, ?)', sessions)
+            db.executemany('insert into session_message values (?, ?, ?, ?, ?, ?)', messages)
+            db.commit()
 
     # A table with no launcher in it, and the same table under a launcher; pid 50 is the caller,
     # and `launcher_ancestor` reads only the rows, so no real process is needed.
@@ -1153,6 +1184,266 @@ def selftest_cases():
                      'waits nifeos/r#2 90m a second reason'],
                     ['standing: unread'], ['standing: unread'], ['standing: unread'],
                     ['standing: unread'], ['standing: unread']))
+
+        # -- status silent --
+        session = 'ses_' + '1' * 26
+        with scratch():
+            now = datetime.datetime.now(datetime.timezone.utc)
+            started_at = (now - datetime.timedelta(minutes=61)).replace(microsecond=0)
+            write(module.default_state_path(), empty(rows=[row(
+                session, os.getpid(), 'opencode@h/a', 'nifeos/r#1',
+                started=started_at.strftime(TIME_FORMAT))]))
+
+            def reset(*logs):
+                for suffix in ('.jsonl', '.err'):
+                    with contextlib.suppress(FileNotFoundError):
+                        os.unlink(log_file(started_at, os.getpid(), suffix))
+                for suffix, minutes in logs:
+                    put_log(started_at, os.getpid(),
+                            now - datetime.timedelta(minutes=minutes), suffix=suffix)
+
+            reset(('.jsonl', 61))
+            sixty_one = say('status', count=lambda: 0, **person)
+            reset(('.jsonl', 59))
+            fifty_nine = say('status', count=lambda: 0, **person)
+            reset(('.jsonl', 90), ('.err', 59))
+            err_new = say('status', count=lambda: 0, **person)
+            reset(('.jsonl', 59), ('.err', 90))
+            err_old = say('status', count=lambda: 0, **person)
+            reset()
+            no_log = say('status', count=lambda: 0, **person)
+            row_result = (sixty_one[0], task_lines(sixty_one), task_lines(fifty_nine),
+                          task_lines(err_new), task_lines(err_old), task_lines(no_log))
+
+        lock_session = 'ses_' + '2' * 26
+        with scratch():
+            folder = sessions_folder()
+            os.makedirs(folder, exist_ok=True)
+            now = datetime.datetime.now(datetime.timezone.utc)
+            started_at = (now - datetime.timedelta(minutes=61)).replace(microsecond=0)
+            handle = os.open(os.path.join(folder, lock_session + LOCK_SUFFIX),
+                             os.O_RDWR | os.O_CREAT, 0o600)
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX)
+                _junior.write_state(_junior.session_path(lock_session, '.json'),
+                                    {'session': lock_session, 'status': 'running',
+                                     'started': started_at.strftime(TIME_FORMAT),
+                                     'launcher_pid': os.getpid(),
+                                     'pull_request': 'nifeos/r#1'})
+                put_log(started_at, os.getpid(),
+                        now - datetime.timedelta(minutes=61))
+                told = say('status', count=lambda: 0, **person)
+            finally:
+                os.close(handle)
+            lock_result = (told[0], task_lines(told))
+
+        with scratch():
+            folder = sessions_folder()
+            os.makedirs(folder, exist_ok=True)
+            now = datetime.datetime.now(datetime.timezone.utc)
+            started_at = (now - datetime.timedelta(minutes=1)).replace(microsecond=0)
+            handle = os.open(os.path.join(folder, lock_session + LOCK_SUFFIX),
+                             os.O_RDWR | os.O_CREAT, 0o600)
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX)
+                _junior.write_state(_junior.session_path(lock_session, '.json'),
+                                    {'session': lock_session, 'status': 'running',
+                                     'started': started_at.strftime(TIME_FORMAT),
+                                     'launcher_pid': os.getpid(),
+                                     'pull_request': 'nifeos/r#1'})
+                when = now - datetime.timedelta(minutes=120)
+                make_store([(lock_session, None)],
+                           [('m1', lock_session, 'user', 1,
+                             int(when.timestamp() * 1000), None)])
+                told = say('status', count=lambda: 0, **person)
+            finally:
+                os.close(handle)
+            started_result = (told[0], task_lines(told))
+
+        expect('status silent',
+               (row_result, lock_result, started_result),
+               ((0, [f'task {session} 61m lane=nifeos/r#1 has given no output'],
+                 [], [], [], []),
+                (0, [f'task {lock_session} 61m lane=nifeos/r#1 has given no output']),
+                (0, [])))
+
+        # -- status silent opencode --
+        opencode_session = 'ses_' + '3' * 26
+        child_session = 'ses_' + '4' * 26
+
+        def ms(at):
+            return int(at.timestamp() * 1000)
+
+        def store_case(started_minutes, log_minutes, build):
+            with scratch():
+                now = datetime.datetime.now(datetime.timezone.utc)
+                started_at = (now - datetime.timedelta(minutes=started_minutes)).replace(
+                    microsecond=0)
+                write(module.default_state_path(), empty(rows=[row(
+                    opencode_session, os.getpid(), 'opencode@h/a', 'nifeos/r#1',
+                    started=started_at.strftime(TIME_FORMAT))]))
+                put_log(started_at, os.getpid(),
+                        now - datetime.timedelta(minutes=log_minutes))
+                sessions, messages = build(now)
+                make_store(sessions, messages)
+                told = say('status', count=lambda: 0, **person)
+                return told[0], task_lines(told)
+
+        def build_child(child_minutes):
+            def build(now):
+                return ([(opencode_session, None), (child_session, opencode_session)],
+                        [('m1', opencode_session, 'user', 1,
+                          ms(now - datetime.timedelta(minutes=61)), None),
+                         ('m2', child_session, 'user', 1,
+                          ms(now - datetime.timedelta(minutes=child_minutes)), None)])
+            return build
+
+        def build_tool(timeout_minutes, ran=True, timeout=True):
+            def build(now):
+                state = {'status': 'running', 'input': {}}
+                if timeout:
+                    state['input']['timeout'] = timeout_minutes * 60 * 1000
+                entry = {'type': 'tool', 'state': state, 'time': {}}
+                if ran:
+                    entry['time']['ran'] = ms(now - datetime.timedelta(minutes=61))
+                data = json.dumps({'content': [entry]})
+                return ([(opencode_session, None)],
+                        [('m1', opencode_session, 'assistant', 1,
+                          ms(now - datetime.timedelta(minutes=61)), data)])
+            return build
+
+        child_active = store_case(90, 90, build_child(1))
+        child_silent = store_case(90, 90, build_child(61))
+        tool_within = store_case(90, 90, build_tool(90))
+        tool_over = store_case(90, 90, build_tool(60))
+        tool_no_ran = store_case(90, 90, build_tool(90, ran=False))
+        tool_no_timeout = store_case(90, 90, build_tool(90, timeout=False))
+        opencode_line = f'task {opencode_session} 61m lane=nifeos/r#1 has given no output'
+        expect('status silent opencode',
+               (child_active, child_silent, tool_within, tool_over, tool_no_ran,
+                tool_no_timeout),
+               ((0, []), (0, [opencode_line]), (0, []), (0, [opencode_line]),
+                (0, [opencode_line]), (0, [opencode_line])))
+
+        # -- status silent claude --
+        def claude_case(started_minutes, mtime_minutes, build):
+            with scratch():
+                now = datetime.datetime.now(datetime.timezone.utc)
+                started_at = (now - datetime.timedelta(minutes=started_minutes)).replace(
+                    microsecond=0)
+                write(module.default_state_path(), empty(rows=[row(
+                    opencode_session, os.getpid(), 'opencode@h/a', 'nifeos/r#1',
+                    started=started_at.strftime(TIME_FORMAT))]))
+                text = ''.join(json.dumps(record) + '\n' for record in build(now))
+                put_log(started_at, os.getpid(),
+                        now - datetime.timedelta(minutes=mtime_minutes), text=text)
+                told = say('status', count=lambda: 0, **person)
+                return told[0], task_lines(told)
+
+        def claude_build(written_minutes, timeout=True, notify_minutes=None):
+            def build(now):
+                given = {'timeout': 90 * 60 * 1000} if timeout else {}
+                written = (now - datetime.timedelta(minutes=written_minutes)).strftime(
+                    TIME_FORMAT)
+                records = [
+                    {'type': 'assistant',
+                     'message': {'content': [
+                         {'type': 'tool_use', 'id': 'toolu_1', 'input': given}]}},
+                    {'type': 'system', 'subtype': 'task_started',
+                     'tool_use_id': 'toolu_1', 'task_id': 't1', 'written_at': written}]
+                if notify_minutes is not None:
+                    records.append({
+                        'type': 'system', 'subtype': 'task_notification',
+                        'tool_use_id': 'toolu_1', 'task_id': 't1',
+                        'written_at': (now - datetime.timedelta(
+                            minutes=notify_minutes)).strftime(TIME_FORMAT)})
+                return records
+            return build
+
+        claude_active = claude_case(61, 61, claude_build(61))
+        claude_expired = claude_case(91, 91, claude_build(91))
+        claude_notified = claude_case(61, 61, claude_build(62, notify_minutes=61))
+        claude_no_timeout = claude_case(61, 61, claude_build(61, timeout=False))
+        line61 = f'task {opencode_session} 61m lane=nifeos/r#1 has given no output'
+        line91 = f'task {opencode_session} 91m lane=nifeos/r#1 has given no output'
+        expect('status silent claude',
+               (claude_active, claude_expired, claude_notified, claude_no_timeout),
+               ((0, []), (0, [line91]), (0, [line61]), (0, [line61])))
+
+        # -- status silent errors --
+        error_session = 'ses_' + '6' * 26
+        with scratch():
+            now = datetime.datetime.now(datetime.timezone.utc)
+            started_at = (now - datetime.timedelta(minutes=61)).replace(microsecond=0)
+            write(module.default_state_path(), empty(rows=[row(
+                error_session, os.getpid(), 'opencode@h/a', 'nifeos/r#1',
+                started=started_at.strftime(TIME_FORMAT))]))
+            with open(os.environ['OPENCODE_DB'], 'w', encoding='utf-8') as f:
+                f.write('not a database\n')
+            put_log(started_at, os.getpid(),
+                    now - datetime.timedelta(minutes=61), text='not json\n')
+            try:
+                bad = say('status', count=lambda: 0, **person)
+            except Exception as err:
+                bad = (f'raised {type(err).__name__}', '', str(err))
+            bad_result = (bad[0], task_lines(bad))
+
+        with scratch():
+            now = datetime.datetime.now(datetime.timezone.utc)
+            started_at = (now - datetime.timedelta(minutes=61)).replace(microsecond=0)
+            write(module.default_state_path(), empty(rows=[row(
+                error_session, os.getpid(), 'opencode@h/a', 'nifeos/r#1',
+                started=started_at.strftime(TIME_FORMAT))]))
+            os.makedirs(log_file(started_at, os.getpid()))
+            try:
+                directory = say('status', count=lambda: 0, **person)
+            except Exception as err:
+                directory = (f'raised {type(err).__name__}', '', str(err))
+
+        with scratch():
+            now = datetime.datetime.now(datetime.timezone.utc)
+            started_at = (now - datetime.timedelta(minutes=61)).replace(microsecond=0)
+            write(module.default_state_path(), empty(rows=[row(
+                error_session, os.getpid(), 'opencode@h/a', 'nifeos/r#1',
+                started=started_at.strftime(TIME_FORMAT))]))
+            log = put_log(started_at, os.getpid(),
+                          now - datetime.timedelta(minutes=61), text='{}\n')
+            os.chmod(log, 0)
+            try:
+                try:
+                    unreadable = say('status', count=lambda: 0, **person)
+                except Exception as err:
+                    unreadable = (f'raised {type(err).__name__}', '', str(err))
+            finally:
+                os.chmod(log, 0o600)
+        expect('status silent errors',
+               (bad_result, directory[0], unreadable[0]),
+               ((0, [f'task {error_session} 61m lane=nifeos/r#1 has given no output']),
+                0, 0))
+
+        # -- status silent order --
+        parent = os.getppid()
+        if parent != os.getpid() and module.is_alive(parent):
+            with scratch():
+                now = datetime.datetime.now(datetime.timezone.utc)
+                first_session = 'ses_' + '7' * 26
+                second_session = 'ses_' + '8' * 26
+                first_start = (now - datetime.timedelta(minutes=70)).replace(microsecond=0)
+                second_start = (now - datetime.timedelta(minutes=65)).replace(microsecond=0)
+                write(module.default_state_path(), empty(rows=[
+                    row(first_session, os.getpid(), 'opencode@h/a', 'nifeos/r#1',
+                        started=first_start.strftime(TIME_FORMAT)),
+                    row(second_session, parent, 'opencode@h/b', 'nifeos/r#2',
+                        started=second_start.strftime(TIME_FORMAT))]))
+                put_log(first_start, os.getpid(),
+                        now - datetime.timedelta(minutes=70))
+                put_log(second_start, parent,
+                        now - datetime.timedelta(minutes=65))
+                told = say('status', count=lambda: 0, **person)
+                expect('status silent order', (told[0], task_lines(told)),
+                       (0, [f'task {first_session} 70m lane=nifeos/r#1 has given no output',
+                            f'task {second_session} 65m lane=nifeos/r#2 has given no output']))
+
         with scratch():
             path = module.default_state_path()
             write(path, empty())

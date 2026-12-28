@@ -22,9 +22,9 @@
 
 The configured ready label (default `triaged`) means the repo owner has assessed the issue, placed
 it in the roadmap with a priority, and made it claimable. The configured hold labels (default
-`needs-architect`, `needs-bench`, `needs-owner`, `needs-settings`, `batching` and `blocked`) keep it
-out of the ready list; `hold` refuses `blocked`, which is retired on issues and still keeps an issue
-out of the ready list. An assignee means a lane has claimed it. `list` and `untriaged` exclude a
+`needs-architect`, `needs-bench`, `needs-owner`, `needs-settings` and `batching`) keep it out of
+the ready list; `hold` refuses `blocked`, which is retired on issues and stays in use on pull
+requests. An assignee means a lane has claimed it. `list` and `untriaged` exclude a
 claimed issue, the issue labeled with the configured ledger label (default `repo-ledger`), and any
 issue carrying a label in the configured ignore list (default `repo-owners`, `outbound-pending` and
 `outbound-sent`, plus the configured `[lease] label` and `[outbox]` pending and sent labels).
@@ -2175,8 +2175,7 @@ def selftest():
         ('default ready labels', labels['ready'], ('triaged', 'agent-ready')),
         ('default primary ready', labels['primary_ready'], 'triaged'),
         ('default holds', labels['holds'],
-         ('needs-architect', 'needs-bench', 'needs-owner', 'needs-settings', 'batching',
-          'blocked')),
+         ('needs-architect', 'needs-bench', 'needs-owner', 'needs-settings', 'batching')),
         ('default closed', labels['closed'], ('wontfix', 'duplicate', 'invalid')),
         ('default ignore labels', labels['ignore'],
          ('repo-owners', 'outbound-pending', 'outbound-sent')),
@@ -2185,8 +2184,15 @@ def selftest():
          'Assessed, ordered and claimable unless a hold label says otherwise.'),
         ('default claim command', settings['claim']['command'], 'script/claim'),
     ]
+    old_blocked = {'number': 12, 'title': 'old blocked',
+                   'labels': [{'name': 'triaged'}, {'name': 'blocked'}], 'assignees': []}
+    cases += [
+        ('blocked no longer holds an issue',
+         (classify(old_blocked, labels)['holds'],
+          [i['number'] for i in ready([old_blocked], labels)]), ([], [12])),
+    ]
     held_labels = ('needs-architect', 'needs-bench', 'needs-owner', 'needs-settings',
-                   'batching', 'blocked')
+                   'batching')
     held_items = [{'number': 20 + index, 'title': f'held {name}', 'assignees': [],
                    'labels': [{'name': 'triaged'}, {'name': name}]}
                   for index, name in enumerate(held_labels)]
@@ -3494,7 +3500,7 @@ def selftest():
                     [issue(number, '2026-12-01T00:00:00Z', '', assignees=('calef',),
                            label_names=(label_name,))
                      for number, label_name in enumerate(
-                         ('repo-owners', 'blocked', 'needs-bench', 'wontfix',
+                         ('repo-owners', 'needs-architect', 'needs-bench', 'wontfix',
                           'repo-ledger'), start=21)],
                     {})
                 cases.append((
@@ -4486,7 +4492,7 @@ def selftest():
                  [('type', 1, 'Task')])))
 
             chosen = fake_migrate([
-                old(1, label_names=('triaged', 'blocked')),
+                old(1, label_names=('triaged', 'needs-bench')),
                 old(2, assignees=('calef',)),
                 old(3, label_names=()),
                 old(4, label_names=('triaged', 'repo-ledger')),
@@ -5097,7 +5103,7 @@ def selftest():
                 'o/held': [held_fixture],
                 'o/heldcomplete': [
                     issue(105, '2026-12-17T00:00:00Z', all_fields,
-                          author={'login': 'member'}, label_names=('blocked',)),
+                          author={'login': 'member'}, label_names=('needs-bench',)),
                 ],
                 'o/fleet': [
                     issue(103, '2026-12-17T00:00:00Z', fleet_body,
@@ -5106,7 +5112,7 @@ def selftest():
                 'o/fieldheld': [
                     issue(106, '2026-12-17T00:00:00Z',
                           all_fields.replace('**Priority:** high\n', ''),
-                          label_names=('blocked',), priority='high'),
+                          label_names=('needs-bench',), priority='high'),
                 ],
                 'o/fieldasked': [
                     issue(107, '2026-12-17T00:00:00Z',
@@ -5140,7 +5146,7 @@ def selftest():
                 ],
                 'o/revisit-held': [
                     issue(73, '2026-12-01T00:00:00Z', '', title='held old',
-                          updated='2026-12-05T00:00:00Z', label_names=('blocked',)),
+                          updated='2026-12-05T00:00:00Z', label_names=('needs-bench',)),
                     issue(74, '2026-12-01T01:00:00Z', '', title='claimed old',
                           updated='2026-12-05T00:00:00Z', assignees=('calef',)),
                 ],
