@@ -134,7 +134,8 @@ reason (`slots full`, `per_owner cap`, `slots kept` or `queued behind deadline <
 launcher prints that line and exits 0. With `queue` false, a refusal records nothing and returns
 the same reason with no position; the launcher uses it for a seat lane, which is never queued.
 `enqueue` records a request without trying to admit it; the launcher uses it for a senior that a
-launched shepherd starts. `drain` starts the request `next_index` names when a slot frees, or
+launched shepherd starts and for one that a seat requests, whose owner's live rows and queued
+requests it bounds with `most`. `drain` starts the request `next_index` names when a slot frees, or
 reports the same refusal with
 the queue unchanged. Under `order = "oldest-waiting-first"` (the
 default) that is the oldest request. Under `"earliest-deadline-first"` a request's deadline is
@@ -913,11 +914,19 @@ def _admit(policy, path, request, session, owner, lane, pid, out, queue, check_d
         return {'admitted': True}
 
 
-def enqueue(path, request, owner, lane, reason):
-    """Queue `request` without trying to admit it, under `reason`."""
+def enqueue(path, request, owner, lane, reason, most=None):
+    """Queue `request` without trying to admit it, under `reason`. With `most`, a request of an
+    `owner` whose live rows and queued requests are `most` or more is refused and not recorded:
+    its answer has no position."""
     with locked(path):
         state = load_state(path)
         refuse_closed(state)
+        if most is not None:
+            reclaim_stale(state)
+            count = _count_owner(state['rows'], owner) + _count_owner(state['queue'], owner)
+            if count >= most:
+                return _refuse(state, path, False, owner, lane, request,
+                               f'per_owner cap {count}/{most} for {owner}, queued starts included')
         return _refuse(state, path, True, owner, lane, request, reason)
 
 
