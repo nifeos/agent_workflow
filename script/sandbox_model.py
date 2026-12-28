@@ -69,33 +69,34 @@ store is its own, and a new version can change it. Reading it can leave SQLite's
 files beside it. A chunked request is refused, and so is an answer with neither a length nor chunks,
 which a gateway of a host might give. A client that leaves is noticed only when the provider next
 sends something. A request still running when the proxy ends may have no log line. A log grows and
-trims it. `serve` takes the trust store from its environment (`SSL_CERT_FILE`), so a launcher that a
-session starts must give it one of its own. `serve` runs on Linux alone, because of `prctl`.
+nothing trims it. `serve` takes the trust store from its environment (`SSL_CERT_FILE`), so a
+launcher that a session starts must give it one of its own. `serve` runs on Linux alone, because
+of `prctl`.
 
 Name: provisional, minted 2026-12-28 (UTC) by lane/773-model-proxy (#773).
 """
 
-import collections, \
-    contextlib, \
-    dataclasses, \
-    http.client, \
-    json, \
-    math
-import os, \
-    pwd, \
-    re, \
-    select, \
-    shutil, \
-    socket, \
-    sqlite3, \
-    ssl, \
-    stat
-import subprocess, \
-    sys, \
-    tempfile, \
-    threading, \
-    time, \
-    urllib.parse
+import collections
+import contextlib
+import dataclasses
+import http.client
+import json
+import math
+import os
+import pwd
+import re
+import select
+import shutil
+import socket
+import sqlite3
+import ssl
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.parse
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -304,19 +305,19 @@ class ModelProxy:
     """A model proxy on a Unix socket for one `Route`. See THE REQUEST, THE ANSWER and THE LOG."""
 
     def __init__(self, socket_path, log_path, route, connect=None):
-        (self.socket_path,
-         self.log_path,
-         self.route) = socket_path, log_path, route
+        self.socket_path = socket_path
+        self.log_path = log_path
+        self.route = route
         self.connect = connect if connect is not None else lambda: _default_connection(route)
         # The lock covers the log descriptor, the stopped flag, the live
         # sockets and the count of live connections.
         self._lock = threading.Lock()
-        (self._log_descriptor,
-         self._stopped,
-         self._connections) = None, False, 0
-        (self._live,
-         self._listener,
-         self._acceptor) = set(), None, None
+        self._log_descriptor = None
+        self._stopped = False
+        self._connections = 0
+        self._live = set()
+        self._listener = None
+        self._acceptor = None
 
     def start(self):
         if self._listener is not None or self._stopped:
@@ -775,8 +776,11 @@ class _Provider:
         self.listener.settimeout(0.2)
         self.port = self.listener.getsockname()[1]
         self.lock = threading.Lock()
-        self.requests, self.responders, self.active = [], collections.deque(), []
-        self.connects = self.connections = 0
+        self.requests = []
+        self.responders = collections.deque()
+        self.active = []
+        self.connects = 0
+        self.connections = 0
         self.running = True
         threading.Thread(target=self._accept, daemon=True).start()
         OPENED.append(self.stop)
@@ -864,8 +868,8 @@ class _Rig:
 
     def __init__(self, directory, route, provider=None):
         os.mkdir(directory, 0o700)
-        self.socket_path, self.log = os.path.join(directory, "model.sock"), \
-            os.path.join(directory, "model.log")
+        self.socket_path = os.path.join(directory, "model.sock")
+        self.log = os.path.join(directory, "model.log")
         self.provider = provider if provider is not None else _Provider()
         self.proxy = ModelProxy(self.socket_path, self.log, route,
                                 connect=self.provider.connect)
