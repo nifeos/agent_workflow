@@ -1155,7 +1155,10 @@ Some work stays on Claude:
   senior; over 0 a pass does, from the pull request of the lane or, where it has none, from the
   issue (`skills/queue/SKILL.md`, "The Opus senior"). The launcher also accepts Claude Sonnet 5.6
   for a plan review of a lane that is not security work, and refuses it for every other review. A
-  review that Opus 5.6 declines runs once more on Opus 5.5 (`script/review_wait`). A launched senior
+  review that Opus 5.6 declines runs once more on Opus 5.5 (`script/review_wait`). The brief of a
+  final review gets a last line, `Review kind: <line>`, that says whether the review is short or
+  full and, for a short one, the commit that the last review read; the reviewer still runs
+  `script/review_wait kind` itself, since commits can land in between. A launched senior
   starts its own reviewer in the foreground (`start --agent pull-request-reviewer --parent <its
   agent>`), counted in `status`; a refused one waits in the host's review list
   (`script/review_wait`), and the rule hook refuses a bare `claude -p` or `opencode run`
