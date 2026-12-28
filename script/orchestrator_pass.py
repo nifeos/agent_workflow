@@ -3961,7 +3961,10 @@ class Round:
         settings = scripts.settings
         capped = False
         if ready > 0:
-            issues = self.issues[repository] = self.read(scripts.triage.issues, repository)
+            # the step of the security issues may have read them in this pass
+            issues = self.issues.get(repository)
+            if issues is None:
+                issues = self.issues[repository] = self.read(scripts.triage.issues, repository)
             found = scripts.triage.ready(issues, settings['labels'])
             # no seat can start a lane for a security issue where the host runs Claude seniors
             if self.policy['claude_seniors'] > 0:
@@ -4839,6 +4842,10 @@ def selftest(junior, module):
             # the repositories whose issues were read, and the reads of the lease issue
             self.read_issues = []
             self.lease_reads = 0
+            # the numbers of each read of test 4, and the repositories whose edges were read
+            # for the security issues
+            self.test_4 = []
+            self.edge_reads = []
             for name in names:
                 self.add(name)
 
@@ -4915,11 +4922,21 @@ def selftest(junior, module):
                      'actor': {'login': 'm', 'type': 'User'}, 'app': False}]
 
         def refusals(self, name, number, _run):
+            self.test_4.append([number])
             if number in self.repos[name].get('broken', ()):
-                raise ValueError('boom')
+                raise shipped.deps.Failure('boom')
             return self.repos[name].get('refused', {}).get(number, [])
 
+        def read_refusals_of(self, name, numbers, _run):
+            self.test_4.append(list(numbers))
+            if set(numbers) & set(self.repos[name].get('broken', ())):
+                raise shipped.deps.Failure('boom')
+            return {number: [(line, None) for line in
+                             self.repos[name].get('refused', {}).get(number, [])]
+                    for number in numbers}
+
         def edges_and_withheld(self, name, _settings, _lists, _reads):
+            self.edge_reads.append(name)
             return self.repos[name]['edges'], []
 
         def acceptance(self, name, item, _trust, run=None):
@@ -4970,6 +4987,7 @@ def selftest(junior, module):
                 deps=types.SimpleNamespace(
                     graph=self.graph, refs=shipped.deps.refs, refusals=self.refusals,
                     edges_and_withheld=self.edges_and_withheld,
+                    read_refusals_of=self.read_refusals_of, Failure=shipped.deps.Failure,
                     read_refusals=shipped.deps.read_refusals,
                     merged_parts=shipped.deps.merged_parts),
                 trust=types.SimpleNamespace(
@@ -8162,7 +8180,8 @@ def selftest(junior, module):
                        ('triage', ('issues', 'ready', 'untriaged', 'for_owner', 'author_login',
                                    'severity_word', 'LEVELS', 'priority_for',
                                    '_issue_from_node', 'CLEANUP_TITLE')),
-                       ('deps', ('graph', 'refs', 'read_refusals', 'merged_parts')),
+                       ('deps', ('graph', 'refs', 'read_refusals', 'merged_parts', 'refusals',
+                                 'read_refusals_of', 'edges_and_withheld', 'Failure')),
                        ('trust', ('load_trust', 'item', 'acceptance', 'TRUSTED', 'ACCEPTED',
                                   'author_trusted', 'wait_trust')),
                        ('ruling', ('asks', 'LABEL', 'HOLD')),
@@ -14645,6 +14664,28 @@ Recommendation: A, because the work so far stays and only this cause holds it.
                        (issue_parts(r), issue_starts_in(r), sorted(issue_entries())),
                        ([f'opus {seat_session} nifeos/s#2', 'opus-failed 1 (nifeos/s#1 boom)'],
                         [issue_argv(2)], ['nifeos/s#1', 'nifeos/s#2']))
+
+            got = {}
+            for case, of_repository, listed in (
+                    ('blocked', {'edges': [('o/x#9', f'nifeos/s#{number}')
+                                           for number in range(1, 7)]}, range(1, 7)),
+                    ('refused', {'refused': {number: ['closedBy'] for number in range(1, 7)}},
+                     range(1, 7)),
+                    ('one', {'edges': [('o/x#9', 'nifeos/s#1')]}, (1,)),
+                    ('broken', {'broken': (2,), 'edges': [('o/x#9', 'nifeos/s#1'),
+                                                          ('o/x#9', 'nifeos/s#3')]}, (1, 2, 3))):
+                with lanes(claude_seniors=1):
+                    set_policy(per_owner=3, claude_seniors=1)
+                    gh = issue_board(*listed)
+                    gh.world.repos['nifeos/s'].update(of_repository)
+                    r = passing(gh)
+                    got[case] = (len(gh.world.timelines), gh.world.read_issues,
+                                 gh.world.edge_reads, gh.world.test_4, issue_starts_in(r))
+            expect('opus issue proofs read a repository once', got, {
+                'blocked': (5, ['nifeos/s'], ['nifeos/s'], [[1, 2, 3, 4, 5]], []),
+                'refused': (5, ['nifeos/s'], [], [[1, 2, 3, 4, 5]], []),
+                'one': (1, ['nifeos/s'], ['nifeos/s'], [[1]], []),
+                'broken': (3, ['nifeos/s'], ['nifeos/s'], [[1, 2, 3], [1], [2], [3]], [])})
 
             with lanes(claude_seniors=1):
                 gh = issue_board(1)

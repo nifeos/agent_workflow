@@ -114,12 +114,16 @@ def label_time(repository, number, trust, lists, run):
     return None, found[-1]['created_at']
 
 
-def issue_refusal(repository, number, triage, deps, trust, settings, lists, run):
+def issue_refusal(repository, number, triage, deps, trust, settings, lists, run, reads=None):
     """`(reason, time, issue)`: why no Opus senior starts on issue `number` of `repository`, or
     None with the time of the label `security` and the issue as `triage.issues` gives it; the
     last two are None when there is a reason. `triage`, `deps` and `trust` are the repo-owner
-    modules, `settings` their configuration, `lists` the trust lists and `run` runs `gh`."""
-    issue = next((one for one in triage.issues(repository) if one['number'] == number), None)
+    modules, `settings` their configuration, `lists` the trust lists and `run` runs `gh`. `reads`,
+    when it is given, answers `issues(repository)`, `edges(repository)` and `refusals(repository,
+    number)` as `triage.issues`, `deps.edges_and_withheld` and `deps.refusals` do, so that a caller
+    that proves several issues reads a repository once."""
+    issues = triage.issues if reads is None else reads.issues
+    issue = next((one for one in issues(repository) if one['number'] == number), None)
     if issue is None:
         return 'it is not an open issue', None, None
     if SECURITY_LABEL not in [label['name'] for label in issue['labels']]:
@@ -129,23 +133,26 @@ def issue_refusal(repository, number, triage, deps, trust, settings, lists, run)
     reason, time = label_time(repository, number, trust, lists, run)
     if reason is not None:
         return reason, None, None
-    reason = work_refusal(repository, number, deps, trust, settings, lists, run)
+    reason = work_refusal(repository, number, deps, trust, settings, lists, run, reads)
     if reason is not None:
         return reason, None, None
     return None, time, issue
 
 
-def work_refusal(repository, number, deps, trust, settings, lists, run):
+def work_refusal(repository, number, deps, trust, settings, lists, run, reads=None):
     """Why issue `number` of `repository` cannot be worked on, or None: its author is trusted or
     it was accepted, test 4 of the launchable test does not refuse it, and no issue blocks it.
     The arguments are as `issue_refusal` takes them."""
     verdict = trust.acceptance(repository, trust.item(repository, number, run=run), lists, run=run)
     if verdict.reason not in (trust.TRUSTED, trust.ACCEPTED):
         return 'its author is not trusted and nobody has accepted it'
-    found = deps.refusals(repository, number, run)
+    found = (deps.refusals(repository, number, run) if reads is None
+             else reads.refusals(repository, number))
     if found:
         return f"test 4 refuses it: {', '.join(found)[:200]}"
-    edges, withheld = deps.edges_and_withheld(repository, settings, lists, trust.ReadBudget(lists))
+    edges, withheld = (
+        deps.edges_and_withheld(repository, settings, lists, trust.ReadBudget(lists))
+        if reads is None else reads.edges(repository))
     name = f'{repository}#{number}'.lower()
     if any(blocked.lower() == name for _blocker, blocked in edges):
         return 'another issue blocks it'
