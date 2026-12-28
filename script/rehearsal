@@ -8,8 +8,8 @@ A scenario builds one temporary directory, from nothing: a home, a cache, a stat
 configuration folder, a data folder, a scratch orchestrator policy and the stand-in for `gh`. It
 then runs the real `script/opencode_junior`, its orchestrator state and queue, `script/agent_id`,
 `lease.py`, `triage.py`, `ledger.py`, `trust.py`, `deps.py`, `script/pr_wait`, `script/review_wait`,
-`script/rework_report`, `script/orchestrator status` and `script/orchestrator pass --dry-run`, each
-as a process, with
+`script/rework_report`, `script/sandbox_token.py`, `script/sandbox_egress.py`,
+`script/orchestrator status` and `script/orchestrator pass --dry-run`, each as a process, with
 `script/fixtures/opencode_junior/fake_opencode` in place of opencode,
 `script/fixtures/rehearsal/claude` in place of Claude Code and `script/fixtures/rehearsal/gh` in
 place of GitHub. The role scripts in `script/fixtures/rehearsal/` are what a model would run:
@@ -51,7 +51,15 @@ ended is queued behind the second. `slots-kept` fails when a pass does not count
 new work takes a kept slot, or when a queued start does not get it. In `rework-report-macos`,
 `script/rework_report --selftest` runs with a stand-in `git` that answers a `grep -E` pattern with
 `\\b` as macOS git does, with no match. It fails when a milestone status pattern again relies on GNU
-`\\b`, or when the report stops matching the exact statuses.
+`\\b`, or when the report stops matching the exact statuses. In `sandbox-macos`, the self-tests of
+`script/sandbox_token.py` and `script/sandbox_egress.py` run with stand-ins for the macOS socket
+answers and Python 3.9 timeouts: a full backlog refuses with ECONNREFUSED, `shutdown()` on a
+listening Unix socket raises ENOTCONN, `socket.timeout` is not `TimeoutError`, the interpreter adds
+an environment variable of its own, and a connect to 127.0.0.2 waits before it times out. It fails
+when either fix is reverted. In `hand-off-number`, a senior hands its junior off with the number of
+the issue and then with that of its pull request, and a record that names the issue is put in the
+place of the second (nifeos/agent_workflow#554). It fails when the first is recorded, or when
+`junior-start` leaves the other waiting for the next pass.
 
 Each scenario prints `rehearsal <name>: pass (<seconds> s)` or `rehearsal <name>: FAIL`, then one
 line for each failed expectation with what it got and wanted, then the output files of the role
@@ -68,7 +76,8 @@ is still in its file, with runs of white space in both made one space, and fails
 rehearsal instead of passing a command nobody runs.
 
 BUGS.
-- No junior runs in any scenario, so the hand-off is not rehearsed.
+- No junior runs in any scenario: `hand-off-number` rehearses the request and a start that is
+  refused, and not one that starts a junior.
 - Which issues belong together is a model's judgment and is not rehearsed: `issues-bundled` names
   them.
 - The refill comes from the next seat. A seat that has filled the pool does not launch again when
@@ -1464,6 +1473,11 @@ def reviewer_refused(scenario, tmp, out, env):
                     (status.used, 'queue 1' in status.lines,
                      [row.get('owner') for row in reviewers]),
                     ('slots 2/2', True, [owner]))
+    prompt = read_text(os.path.join(folder, 'reviewer-prompt'))
+    scenario.expect('step 5: the brief of the reviewer ends with the kind of the review',
+                    prompt.split('\n')[-4:],
+                    [f'final https://github.com/{lane_repo}/pull/3', '',
+                     'Review kind: full: no final review that counts is on it', ''])
 
     scenario.expect('step 6: the review has the slot that the seat waits for',
                     drain(scenario, out, env, 'step-6-drain'),
@@ -2079,6 +2093,133 @@ def host_restarts(scenario, tmp, out, env):
     scenario.expect('step 8: refused is empty', state['refused'], [])
 
 
+_TOKEN_MACOS = r'''import errno, importlib.util, os, shlex, socket, sys
+
+class MacSocket(socket.socket):
+    def connect(self, *args, **kwargs):
+        try:
+            return super().connect(*args, **kwargs)
+        except BlockingIOError:
+            raise ConnectionRefusedError(
+                errno.ECONNREFUSED, os.strerror(errno.ECONNREFUSED)) from None
+
+    def shutdown(self, how):
+        if (self.family == socket.AF_UNIX
+                and self.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN)):
+            raise OSError(errno.ENOTCONN, os.strerror(errno.ENOTCONN))
+        return super().shutdown(how)
+
+socket.socket = MacSocket
+here = os.path.dirname(os.path.abspath(__file__))
+python_cf = os.path.join(here, "python-cf")
+with open(python_cf, "w", encoding="ascii") as handle:
+    handle.write("#!/bin/sh\nexport __CF_USER_TEXT_ENCODING=made-up\n"
+                 "exec " + shlex.quote(sys.executable) + ' "$@"\n')
+os.chmod(python_cf, 0o755)
+spec = importlib.util.spec_from_file_location("sandbox_token", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = module
+platform = sys.platform
+sys.platform = "darwin"
+try:
+    spec.loader.exec_module(module)
+finally:
+    sys.platform = platform
+module.STOP_TIMEOUT = 2
+sys.executable = python_cf
+sys.exit(module.main(["--selftest"]))
+'''
+
+_EGRESS_MACOS = r'''import errno, importlib.util, os, socket, sys, tempfile
+
+class SocketTimeout(OSError):
+    pass
+
+original_timeout = socket.timeout
+socket.timeout = SocketTimeout
+
+class Python39Socket(socket.socket):
+    def recv(self, *args, **kwargs):
+        try:
+            return super().recv(*args, **kwargs)
+        except (TimeoutError, original_timeout):
+            raise SocketTimeout("timed out") from None
+
+    def recv_into(self, *args, **kwargs):
+        try:
+            return super().recv_into(*args, **kwargs)
+        except (TimeoutError, original_timeout):
+            raise SocketTimeout("timed out") from None
+
+    def accept(self):
+        try:
+            return super().accept()
+        except (TimeoutError, original_timeout):
+            raise SocketTimeout("timed out") from None
+
+    def shutdown(self, how):
+        if (self.family == socket.AF_UNIX
+                and self.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN)):
+            raise OSError(errno.ENOTCONN, os.strerror(errno.ENOTCONN))
+        return super().shutdown(how)
+
+socket.socket = Python39Socket
+here = os.path.dirname(os.path.abspath(__file__))
+python_mac = os.path.join(here, "python-mac")
+patch = (
+    "import socket, time\n"
+    "_create = socket.create_connection\n"
+    "def create_connection(address, *args, **kwargs):\n"
+    "    if address[0] == '127.0.0.2':\n"
+    "        time.sleep(kwargs.get('timeout', 5) + 0.5)\n"
+    "        raise TimeoutError('timed out')\n"
+    "    return _create(address, *args, **kwargs)\n"
+    "socket.create_connection = create_connection")
+with open(python_mac, "w", encoding="ascii") as handle:
+    handle.write(
+        "#!/usr/bin/env python3\n"
+        "import os, sys\n"
+        f"REAL = {sys.executable!r}\n"
+        f"PATCH = {patch!r}\n"
+        "args = sys.argv[1:]\n"
+        "if '-c' in args:\n"
+        "    index = args.index('-c') + 1\n"
+        "    if index < len(args):\n"
+        "        args[index] = PATCH + '\\n' + args[index]\n"
+        "os.execv(REAL, [REAL] + args)\n")
+os.chmod(python_mac, 0o755)
+spec = importlib.util.spec_from_file_location("sandbox_egress", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = module
+spec.loader.exec_module(module)
+sys.executable = python_mac
+sys.exit(module.main(["--selftest"]))
+'''
+
+
+def sandbox_macos(scenario, tmp, out, env):
+    """The sandbox scripts' self-tests under stand-ins for the macOS socket answers."""
+    token_sim = os.path.join(tmp, 'token-mac-sim.py')
+    egress_sim = os.path.join(tmp, 'egress-mac-sim.py')
+    with open(token_sim, 'w', encoding='utf-8') as f:
+        f.write(_TOKEN_MACOS)
+    with open(egress_sim, 'w', encoding='utf-8') as f:
+        f.write(_EGRESS_MACOS)
+    script_dir = os.path.join(env['REHEARSAL_ROOT'], 'script')
+    result = run([sys.executable, token_sim, os.path.join(script_dir, 'sandbox_token.py')],
+                 env, timeout=180)
+    scenario.write(out, 'sandbox-token-macos', result.stdout + result.stderr)
+    scenario.expect('sandbox_token selftest passes under macOS socket semantics',
+                    (result.returncode, first_line(result.stdout)),
+                    (0, 'sandbox_token selftest: 12 cases pass'))
+    result = run([sys.executable, egress_sim, os.path.join(script_dir, 'sandbox_egress.py')],
+                 env, timeout=180)
+    scenario.write(out, 'sandbox-egress-macos', result.stdout + result.stderr)
+    scenario.expect('sandbox_egress selftest passes under macOS socket and Python 3.9 timeout semantics',
+                    (result.returncode, first_line(result.stdout)),
+                    (0, 'sandbox_egress selftest: 19 cases pass'))
+
+
 def rework_report_macos(scenario, tmp, out, env):
     """`script/rework_report --selftest` with a `git` that answers `\\b` as macOS does."""
     bin_dir = os.path.join(tmp, 'bin')
@@ -2108,6 +2249,94 @@ def rework_report_macos(scenario, tmp, out, env):
                     (0, 'rework_report selftest: 29 cases pass'))
 
 
+def hand_off_number(scenario, tmp, out, env):
+    """A hand-off that names an issue as its pull request, asked for and already recorded."""
+    repo = 'nifeos/example'
+    worktree, brief = os.path.join(tmp, 'worktree'), os.path.join(tmp, 'brief.md')
+    with open(brief, 'w', encoding='utf-8') as f:
+        f.write('Carry out the specification.\n')
+    for words in (['init', '--quiet', '-b', 'lane/2-example', worktree],
+                  ['-C', worktree, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
+                   'commit', '--quiet', '--allow-empty', '-m', 'one']):
+        made = run(['git', *words], env)
+        if made.returncode != 0:
+            scenario.failures.append(f'the worktree: got {made.stderr!r}, want a repository')
+            return
+    q = shlex.quote
+    launcher, agent_id = junior_of(env), os.path.join(ROOT, 'script', 'agent_id')
+
+    def offer(name, number):
+        at = q(os.path.join(out, name))
+        # from agents/senior-engineer.md: script/opencode_junior hand-off <worktree> <brief-file>
+        # --session <session> --pull-request
+        return (f'code=0; {q(launcher)} hand-off {q(worktree)} {q(brief)} --session "$SESSION" '
+                f'--pull-request {repo}#{number} > {at} 2>&1 || code=$?; echo "exit $code" >> {at}')
+
+    # rehearsal: the state of a seat lane, which names its issue and no pull request
+    seat_lane = ('import json, sys; path = sys.argv[1]; state = json.load(open(path)); '
+                 f'state.update(pull_request=None, issue="{repo}#2"); '
+                 'json.dump(state, open(path, "w"))')
+    sessions = os.path.join(env['XDG_CACHE_HOME'], 'agent_workflow', 'opencode', 'sessions')
+    senior = os.path.join(tmp, 'senior.sh')
+    done = os.path.join(tmp, 'senior.done')
+    with open(senior, 'w', encoding='utf-8') as f:
+        f.write('\n'.join((
+            f'AGENT=$({q(agent_id)} show "$FAKE_OPENCODE_SESSION" | '
+            "awk '$1 == \"agent\" { print $2; exit }')",
+            f'{q(sys.executable)} -I -c {q(seat_lane)} {q(sessions)}/"$FAKE_OPENCODE_SESSION".json',
+            f'gh pr create -R {repo} --draft --head lane/2-example --title Example '
+            f'--body-file {q(brief)} > {q(out)}/pr-create 2>&1',
+            # from agents/senior-engineer.md: script/opencode_junior mint --parent <uuid>
+            f'{q(launcher)} mint --parent "$AGENT" > {q(out)}/mint 2>&1',
+            f'SESSION=$(awk \'$1 == "session" {{ print $2 }}\' {q(out)}/mint)',
+            offer('offer-issue', 2), offer('offer-pull-request', 4), f'touch {q(done)}')) + '\n')
+    started = run([launcher, 'start', worktree, brief, '--agent', 'senior-engineer', '--parent',
+                   'none', '--detach', '--pull-request', f'{repo}#4'], env,
+                  extra={'FAKE_OPENCODE_RUN': f'sh {q(senior)}', 'FAKE_OPENCODE_RUN_DONE': done,
+                         'FAKE_OPENCODE_SAY': 'done'})
+    scenario.write(out, 'senior-start', started.stdout + started.stderr)
+    caller = session_of(started.stdout)
+    if caller is None:
+        scenario.failures.append('the senior starts: got no session, want a session')
+        return
+    waited = run([launcher, 'wait', caller, '--timeout', str(scenario.limit())], env)
+    scenario.write(out, 'senior-wait', waited.stdout + waited.stderr)
+    scenario.expect('the senior ends', waited.returncode, 0)
+    session = session_of(read_text(os.path.join(out, 'mint')))
+    if session is None:
+        scenario.failures.append('the senior mints a junior: got no session, want a session')
+        return
+    why = f'{repo}#2 is not a pull request: the number is an issue, or nothing'
+    asked = read_text(os.path.join(out, 'offer-issue')).splitlines()
+    scenario.expect('a hand-off that names the issue is refused', (asked[:1], asked[-1:]),
+                    ([f'opencode_junior: {why}; nothing is handed off: name the pull request of '
+                      f'the lane'], ['exit 1']))
+    scenario.expect('the one that names the pull request is recorded',
+                    read_text(os.path.join(out, 'offer-pull-request')).splitlines(),
+                    [f'WAITING junior-start {session} on {repo}#4', 'exit 0'])
+
+    # rehearsal: a record that was written before a request was checked
+    record = os.path.join(sessions, f'{session}.hand-off')
+    kept = load_json(record)
+    with open(record, 'w', encoding='utf-8') as f:
+        json.dump(dict(kept, pull_request=f'{repo}#2'), f)
+    before = Status(scenario, out, env, 'status-before')
+    # from skills/queue/SKILL.md: script/opencode_junior junior-start <session>
+    begun = run([launcher, 'junior-start', session], env)
+    scenario.write(out, 'junior-start', begun.stdout + begun.stderr)
+    scenario.expect('junior-start sets it aside', (begun.returncode, first_line(begun.stderr)),
+                    (1, f'opencode_junior: {why}; the hand-off of {session} is set aside: hand the '
+                        f'lane off again with the number of its pull request'))
+    after = Status(scenario, out, env, 'status-after')
+    scenario.expect('it waits before and not after',
+                    ('hand-offs waiting 1' in before.lines, 'hand-offs waiting 0' in after.lines),
+                    (True, True))
+    scenario.expect('status names it with the reason',
+                    [line.endswith(f' reason="{why}"') for line in after.lines
+                     if line.startswith(f'hand-off-aside {session} ')], [True])
+    scenario.expect('refused is empty', load_json(env['REHEARSAL_GITHUB'])['refused'], [])
+
+
 # name: (function, orchestrator policy, first GitHub state)
 SCENARIOS = {
     'slots-kept': (slots_kept, POLICY.format(slots=1), followed_state),
@@ -2126,6 +2355,8 @@ SCENARIOS = {
     'local-fault': (local_fault, POLICY.format(slots=3), one_example_state),
     'host-restarts': (host_restarts, POLICY.format(slots=2), followed_state),
     'rework-report-macos': (rework_report_macos, POLICY.format(slots=1), empty_state),
+    'sandbox-macos': (sandbox_macos, POLICY.format(slots=1), empty_state),
+    'hand-off-number': (hand_off_number, POLICY.format(slots=1), one_example_state),
 }
 
 

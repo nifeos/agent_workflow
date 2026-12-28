@@ -150,7 +150,9 @@ You are the shepherd. You route; you do not fix.
   `junior-engineer`. Mint the junior, take the lane for it and hand it off with
   `script/opencode_junior hand-off <worktree> <brief-file> --session <session> --pull-request
   <owner>/<repo>#<N>` (`skills/queue/SKILL.md`, "The junior hand-off"), and report the line it
-  prints. If `hand-off` is refused, release the owner line (`none`, with the time) and report it.
+  prints. If `hand-off` says that the number `is not a pull request`, run it again with the number
+  of the lane's pull request. If it is refused for another reason, release the owner line (`none`,
+  with the time) and report it.
   A session started for one pull request may hand off on another that it, or an agent under it,
   opened, when the owner line was written at the claim, with the owner in backticks.
 - Every agent you launch is your child in the agent ledger (README of nifeos/agent_workflow,
@@ -261,14 +263,20 @@ session, since `here` means that session. Act on each line by its route:
   section says, whether or not a comment holds that line. The owner line already names the junior:
   leave it.
 - `new-lane`: the owner's session has ended and nothing it waits on is running, or the owner is
-  `none` and its review wait is answered. First run `script/opencode_junior status`, and go no
+  `none` and its review wait is answered, or the owner is a junior whose hand-off was set aside
+  because the pull request it named does not exist (`hand-off <session> set aside`).
+  First run `script/opencode_junior status`, and go no
   further on this route while it prints a `row` with `agent=senior-engineer` whose `target=` is this
   pull request, or whose `target=` or `lane=` is an issue it closes, or a `queued` line whose
   `worktree=` is this pull request's worktree: an earlier start runs or waits there. Then, when the
   owner is a junior of this host's launcher, run `script/orchestrator take <session>`, with the
   session that `script/agent_id show <its UUID>` prints, and act on its answer as "The junior
   waiter" (`skills/queue/SKILL.md`) says: on `taken`, read the body again, and release the owner and
-  start the senior only when its owner line still names the junior. In one turn, release the owner
+  start the senior only when its owner line still names the junior. When the cause is `hand-off
+  <session> set aside`, that junior was not started: run no `take`, read the body again, and
+  release the owner and start a fresh senior on the lane's arm only when its owner line still names
+  the junior. Its brief says that the lane needs a new hand-off with the number of this pull
+  request, and gives the `hand-off-aside` line of `status`. In one turn, release the owner
   line when it names an owner (`none`, with the time), and start the next agent by the routing
   table, with a brief that names the previous owner, when there was one, and says to take the line
   first. When the owner line already says `none`, do not edit the body, whether a `stale_lanes`

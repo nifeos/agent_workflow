@@ -135,6 +135,15 @@ is left behind. `script/rehearsal --list` prints its scenarios:
   `grep -E` pattern containing `\b` as macOS git does, with no match. It fails when the milestone
   status pattern again relies on GNU `\b`, as on macOS where a finished roadmap file would be
   reported as `None.` and self-test case 10 would fail.
+- `sandbox-macos`: the self-tests of `script/sandbox_token.py` and `script/sandbox_egress.py` run
+  with stand-ins for the macOS socket answers and Python 3.9 timeouts: a full backlog refuses with
+  ECONNREFUSED, `shutdown()` on a listening Unix socket raises ENOTCONN, `socket.timeout` is not
+  `TimeoutError`, the interpreter adds an environment variable of its own, and a connect to
+  127.0.0.2 waits before it times out. It fails when either fix is reverted.
+- `hand-off-number`: a senior hands its junior off with the number of the issue, then with that of
+  its pull request, and a record that names the issue is put in the place of the second
+  (nifeos/agent_workflow#554). It fails when the first is recorded, or when `junior-start` leaves
+  the other waiting for the next pass.
 
 A run prints `rehearsal <scenario>: pass (<seconds> s)` or `FAIL` with each failed expectation, and
 its exit status is 0 only when every scenario passes. `jq` must be on `PATH`.
@@ -142,8 +151,8 @@ its exit status is 0 only when every scenario passes. `jq` must be on `PATH`.
 What runs for real: `script/opencode_junior` with its orchestrator state and queue,
 `script/agent_id`, the repo-owner scripts `lease.py`, `triage.py`, `ledger.py`, `trust.py` and
 `deps.py`, `script/pr_wait`, `script/review_wait`, `script/rework_report`,
-`script/orchestrator status` and `script/orchestrator pass --dry-run`. Each runs as a process under
-a scratch home, state folder and
+`script/sandbox_token.py`, `script/sandbox_egress.py`, `script/orchestrator status` and
+`script/orchestrator pass --dry-run`. Each runs as a process under a scratch home, state folder and
 cache, so no token or configuration of the host reaches it. The scenarios are in `script/rehearsal`
 and the role scripts are in `script/fixtures/rehearsal/`.
 
@@ -154,12 +163,14 @@ What is stood in for: opencode is `script/fixtures/opencode_junior/fake_opencode
 calls the scenario makes. Any other call, any unknown GraphQL query and any unknown repository or
 number is refused and fails the scenario, so a new call in a script is never answered with an empty
 success. In `rework-report-macos`, a stand-in `git` gives macOS's answer to `\b` in a `grep -E`
-pattern and runs the real `git` otherwise. Each of those shell scripts, and `claude`, marks each
-command it takes from a definition with `# from <file>: <text>`, and a scenario fails before it runs
-when that text is no longer in the file.
+pattern and runs the real `git` otherwise. In `sandbox-macos`, stand-ins give the macOS socket and
+Python 3.9 timeout answers and run the real scripts otherwise. Each of those shell scripts, and
+`claude`, marks each command it takes from a definition with `# from <file>: <text>`, and a
+scenario fails before it runs when that text is no longer in the file.
 
 What it cannot show: whether a model follows its definition, or which issues it judges to belong
-together. No junior runs, so the hand-off is not rehearsed. Of `script/orchestrator pass` only the
+together. No junior runs: `hand-off-number` rehearses the request for one, and a start that is
+refused. Of `script/orchestrator pass` only the
 dry run is run, in `provider-refuses`, `local-fault` and `slots-kept`, since a real pass refuses
 to run inside a session the launcher started and a scenario must pass there; `reviewer-refused` runs
 `script/review_wait next` and `script/opencode_junior drain` in place of a pass. Its returning
@@ -1156,7 +1167,10 @@ Some work stays on Claude:
   senior; over 0 a pass does, from the pull request of the lane or, where it has none, from the
   issue (`skills/queue/SKILL.md`, "The Opus senior"). The launcher also accepts Claude Sonnet 5.6
   for a plan review of a lane that is not security work, and refuses it for every other review. A
-  review that Opus 5.6 declines runs once more on Opus 5.5 (`script/review_wait`). A launched senior
+  review that Opus 5.6 declines runs once more on Opus 5.5 (`script/review_wait`). The brief of a
+  final review gets a last line, `Review kind: <line>`, that says whether the review is short or
+  full and, for a short one, the commit that the last review read; the reviewer still runs
+  `script/review_wait kind` itself, since commits can land in between. A launched senior
   starts its own reviewer in the foreground (`start --agent pull-request-reviewer --parent <its
   agent>`), counted in `status`; a refused one waits in the host's review list
   (`script/review_wait`), and the rule hook refuses a bare `claude -p` or `opencode run`
@@ -1311,17 +1325,21 @@ pass --dry-run` prints what a pass would do, starts nothing and is allowed there
 `script/orchestrator status` also prints the
 last pass, and `checkout not moved since <time> (<why>)` when passes have noted `not-moved` for more
 than 30 minutes. That line does not say that the checkout is behind main. When the last pass ended
-`on-branch` it prints `checkout on a branch since <time>: no pass starts anything`.
+`on-branch` it prints `checkout on a branch since <time>: no pass starts anything`. When the last
+two passes or more all ended `checkout-changed`, it prints `checkout changed since <time>: <files>;
+no pass starts anything until these are put back`, and the second of them wrote the same to
+`pass.log` as an `ORCHESTRATOR` line.
 
 A pass that leaves work waiting with no slot free keeps the slots that this work needs: for 10
 minutes the launcher refuses new work those slots, so that a new lane does not take one before the
 next pass. Kept slots are for the plan and final reviews that wait, the junior hand-offs that could
 start, the queued starts and the seniors for ended juniors; a reviewer, a handed-off junior and a
 seat's senior on an open pull request may still take one, and every other start is new work, which
-is queued as for full slots, or, for a seat lane on an issue, refused. The line of the pass has
-`kept <n>` then. With passes every 5 minutes the slots
-stay kept while the work waits, and where no pass runs they are free again after 10 minutes
-(`script/orchestrator_pass.py`, "THE KEPT SLOTS").
+is queued as for full slots, or, for a seat lane on an issue, refused. A start that a seat requests
+with `--request` is a queued start, for a new issue too: it may take a kept slot, it starts before
+the seniors for ended juniors, and `new_work_status` does not hold it. The line of the pass has
+`kept <n>` then. With passes every 5 minutes the slots stay kept while the work waits, and where no
+pass runs they are free again after 10 minutes (`script/orchestrator_pass.py`, "THE KEPT SLOTS").
 
 A pass ends without a start when the fleet is paused, when the checkout that holds the launcher is
 on a branch that `script/stable_worktree move` does not detach, when it moved the checkout, when its
@@ -1375,7 +1393,9 @@ gets two seats and then none for 24 hours. A pass
 first runs `script/stable_worktree move`, and one that moved the checkout ends there, so the next
 runs the new code. `move` also detaches a checkout that is on `main` with no change and no commit of
 its own; any other branch, and a `main` with a change or a commit of its own, ends every pass as
-`on-branch` until the checkout is detached.
+`on-branch` until the checkout is detached. When the tracked files of the checkout differ from the
+commit in the executable bit alone, `move` puts the recorded modes back, and the line of the pass
+has `modes-restored <count>`. Nothing undoes a change of content.
 Where following `stable` is off, a pass starts its reviews, sweeps, watch runs
 and owners from a worktree of current main, which `script/stable_worktree make` makes, so a checkout
 that a session keeps behind holds none of them back; the pass itself, its hand-offs, its queued
@@ -1473,9 +1493,10 @@ says so when it is off.
 
 `script/orchestrator status` shows `timer on` or `timer off`, the last pass and, when passes have
 noted `not-moved` for more than 30 minutes, `checkout not moved since`; when the last pass ended
-`on-branch`, `checkout on a branch since`. Its launchable count is the last one that was kept, with
-its age; `script/orchestrator status --refresh` reads it again when it is over 5 minutes old, which
-costs the login GraphQL points.
+`on-branch`, `checkout on a branch since`; when the last two or more ended `checkout-changed`,
+`checkout changed since`. Its launchable count is the last one that was kept, with its age;
+`script/orchestrator status --refresh` reads it again when it is over 5 minutes old, which costs the
+login GraphQL points.
 `journalctl --user -u agent-workflow-pass.service` has what each pass printed. The line
 `Found left-over process` there is a run that outlived its pass, as it should.
 
@@ -1638,7 +1659,8 @@ out. `--repository <owner>/<repo>` reads that repository only.
 The route comes from the state of the owner, and of each owner string its `WAITING` reason names,
 as `script/owner_state show` gives it on this machine ("Owner state"): `leave` while one of them
 is running, `resume` for an owner idle in the caller's own session, `new-lane` for an owner that
-has ended with nothing it waits on still running, or for an owner `none` whose review wait is
+has ended with nothing it waits on still running, for a junior whose hand-off was set aside because
+its pull request does not exist, or for an owner `none` whose review wait is
 answered, `sonnet` for an owner `none` whose pull request proves a Sonnet senior due, `review` for
 an owner `none` whose newest wait is an unanswered `plan-review` or `final-review` wait,
 `junior-start` for an owner that is the junior of a hand-off waiting on this machine, `arm` for a

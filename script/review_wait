@@ -8,6 +8,7 @@
     script/review_wait next
     script/review_wait carry <owner>/<repo>#<N>        (started by `next` only)
     script/review_wait kind <owner>/<repo>#<N>
+    script/review_wait class <owner>/<repo>#<N>
     script/review_wait --selftest
 
 Name: provisional, minted 2026-12-21 (UTC) by lane/298-start-on-reviewer-exit
@@ -37,13 +38,30 @@ lane/699-sonnet-first-plan-review (#699).
 Name: provisional, `chosen_model` and `with_model`, minted 2026-12-26 (UTC) by
 lane/699-choose-review-model (#699).
 
+Name: provisional, `with_kind`, `KIND_LINE` and `KIND_UNREAD`, minted 2026-12-28 (UTC) by
+lane/735-review-kind-line (#735).
+
+Name: provisional, `class`, `class_refusal`, `class_left`, `refuse_odd_start` and `SENIOR_MADE`,
+minted 2026-12-28 (UTC) by lane/760-low-risk-reviewer (#760).
+
 # THE CONTRACT
 
 1. It takes the time `T` before it starts the launcher, runs the launcher with the arguments after
    `--` (which must start with `start` and name `--agent pull-request-reviewer`), and waits.
    Arguments that name no `--model` get `--model` and the model that `chosen_model` gives for the
    brief (THE MODEL), before the review may be queued, and it prints `review_wait: <model>`, with
-   `: <why>` when there is one, on stderr. Arguments that name a model stay as they are.
+   `: <why>` when there is one, on stderr. Arguments that name a model stay as they are. A
+   reviewer's `start` is refused with exit 1 when an option stands before the worktree or the
+   brief, or when it names a model twice: the launcher would then run it on a model that this script
+   did not see.
+
+   When the first word of the brief is `final`, the launcher gets a copy of it that ends, after a
+   blank line, with `Review kind: <line>`: the line that `kind` gives (THE KIND OF A FINAL REVIEW)
+   just before the first start, or `full: it could not be read`, with the cause on stderr, when
+   `kind` fails. A next run (item 3) keeps the line. The copy is removed when the last run returns
+   or raises, and a review that goes on the queue keeps the caller's own brief, so its line is read
+   when it starts. The line is a help and not the decision: commits can land after it was read, so
+   the reviewer runs `kind` itself. Any other brief goes to the launcher as it is.
 2. When the launcher returns it reads the pull request once: its comments with `gh api --paginate
    --slurp repos/<owner>/<repo>/issues/<N>/comments`, since a comment from `gh pr view --json
    comments` does not say whether its author is a bot, and its reviews with `gh api --paginate
@@ -176,18 +194,42 @@ and `REVIEW_TRIES` of them remove it. A failed review rests `REVIEW_REST_MINUTES
 (`script/orchestrator.py`) before `next` starts it again; a direct `run` may start it at once.
 `next` and `carry` refuse inside a launched session.
 
+# THE CLASS
+
+`class <owner>/<repo>#<N>` prints `low-risk`, or `not low-risk: <why>`, and exits 0. It only reads.
+A pull request is low-risk when all of these hold at its head now, and `<why>` is the first that
+does not:
+
+1. `security_shown` gives None: it is no security lane, its body says `Security: no`, its branch and
+   author are ours, and one read shows all of its files, labels and issues.
+2. GitHub gives its repository the name that was asked for, since the rules for files go by name.
+3. Its base is the default branch.
+4. Its body does not say `Senior made the change: yes` (nifeos/agent_workflow#768).
+5. `refusal` of `script/low_risk_review.py` gives None for its files.
+
+A read that fails is `not low-risk: the class cannot be read: <error>`: in doubt the change gets the
+stronger review (the ruling of nifeos/agent_workflow#750). The class changes the kind of a later
+review (below) and no model yet: nifeos/agent_workflow#815 chooses the reviewer's model by it.
+
 # THE KIND OF A FINAL REVIEW
 
 `kind <owner>/<repo>#<N>` says whether the next final review is short or full
 (`skills/writing/SKILL.md`, "The stopping rules", rule 2). It only reads, prints one line and exits
 0. A final review counts when its time is set, one of the first three lines of its body opens with
-`# Review of`, and its author is one whose review counts; it may be a comment or a review. The
-first line below that holds is printed:
+`# Review of`, and its author is one whose review counts; it may be a comment or a review.
+
+A final review of a low-risk change can be a lighter one, so it does not stand for a change that is
+not low-risk. While the pull request is not low-risk (THE CLASS), a review is passed over when the
+files of the commit that it read were low-risk against the default branch, or when that cannot be
+read. This goes by the commit and not by what the review says of itself. "The last one" below is the
+last that is not passed over; 1, 2 and 4.2 look at every final review. The first line below that
+holds is printed:
 
 1. `full: no final review that counts is on it`.
 2. `full: another account edited <url>`, for any final review whose text is not its author's own
    (`own_text`).
-3. Outside `ALWAYS_SHORT` only:
+3. `full: each final review on it read a low-risk change, and it is not low-risk now`.
+4. Outside `ALWAYS_SHORT` only:
    1. `full: <why>` when the pull request is reviewed as a security lane: it has more files,
       labels or issues than one read shows; its branch or its author is not ours; `security_reason`
       of `script/senior_model` gives a reason; or its body has no `Security: no` line outside
@@ -195,10 +237,10 @@ first line below that holds is printed:
    2. For each final review, oldest first: `full: <url> has a blocking finding`, then `full: the
       verdict of <url> is neither "merge after the should-fix items" nor "merge as is"`.
    3. `full: the verdict of <url> is not "merge after the should-fix items"`, for the last one.
-4. `full: the commit that <url> read is not in the history of the head`, for the last one, when it
+5. `full: the commit that <url> read is not in the history of the head`, for the last one, when it
    names no commit or GitHub's comparison of that commit with the head is not `ahead` or
    `identical`, a failed comparison included.
-5. `short: since <commit> (<url>)`, for the last one.
+6. `short: since <commit> (<url>)`, for the last one.
 
 Any other failed read is exit 1 with a message on stderr and nothing on stdout, and the reviewer
 then reads the whole change. `kind` does not judge what the later commits do: the reviewer does,
@@ -206,6 +248,10 @@ and may make a short review full (`agents/pull-request-reviewer.md`, "Method", s
 
 # BUGS
 
+- `kind` tests an old commit with today's rules for files. When those become narrower, a review of a
+  commit that was low-risk under the old ones counts as a review of the whole change.
+- While a pull request has low-risk files and is not low-risk for another reason, such as a senior
+  that made the change, each later final review is full, also when Claude did the earlier ones.
 - A lane that says `Security: no` wrongly gets Sonnet for each of its plan reviews, and Opus at
   its first code review.
 - `next` runs at a pass or at the orchestrator's check, not when a slot frees.
@@ -216,6 +262,8 @@ and may make a short review full (`agents/pull-request-reviewer.md`, "Method", s
   a landed review the next sweep finds the lane by `script/stale_lanes`, so its next step is late
   and not lost.
 - `carry` runs from the checkout `next` ran in, which can move under it.
+- The kind of a final review is read before the launcher looks for a slot, so a start that it
+  refuses has read GitHub for nothing.
 - Where a harness gives each shell call its own process namespace, `carry` dies with the call, and
   the next `next` finds the dead pid and tries again.
 - A `run` or `carry` that is killed leaves its launcher child running, and the next `next` can
@@ -258,6 +306,8 @@ REVIEW_SECONDS = 900
 # The one brief that may start a review on Claude Sonnet.
 PLAN_BRIEF = re.compile(r'plan https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)'
                         r'/pull/([1-9][0-9]*)\n?')
+# A body that says so keeps Claude's final review (nifeos/agent_workflow#768).
+SENIOR_MADE = re.compile(r'Senior\s+made\s+the\s+change\W*:\W*yes', re.IGNORECASE)
 # The launcher's refusal for want of a slot, the one refusal that is queued.
 NOT_ADMITTED = re.compile(r'^opencode_junior: not admitted \((.*)\); ')
 PAUSED_TEXT = 'the fleet is paused since'
@@ -284,7 +334,11 @@ USAGE = (
     'start <dir> <brief> --agent pull-request-reviewer [--model <model>] ...\n'
     '       script/review_wait add <owner>/<repo>#<N> plan|final <worktree> --parent <uuid>\n'
     '       script/review_wait next\n'
-    '       script/review_wait kind <owner>/<repo>#<N>')
+    '       script/review_wait kind <owner>/<repo>#<N>\n'
+    '       script/review_wait class <owner>/<repo>#<N>')
+# The last line of a final review's brief, and what it says when `kind` fails.
+KIND_LINE = 'Review kind: {}'
+KIND_UNREAD = 'full: it could not be read'
 DECLINED_LINE = '{model} declined this review; it ran on {fallback}.'
 ENDED_LINE = '{model} ended without a review; this one ran on {fallback}.'
 _LINE_PURPOSE = ('The line records which model reviewed, and is not the attribution the '
@@ -504,6 +558,30 @@ def earlier_review(data):
     return None
 
 
+def class_refusal(pr, run=None):
+    """Why `pr` is not low-risk at its head now, in one line, or None. A read that fails is a
+    reason, and nothing is raised. `run` stands in for `trust.gh`."""
+    try:
+        run = run or load_stale_lanes().trusted_authors()[0].trust.gh
+        why = security_shown(pr, run)
+        if why is not None:
+            return why
+        repository, _, number = pr.partition('#')
+        pull = json.loads(run('api', f'repos/{repository}/pulls/{number}'))
+        base = pull['base']
+        if base['repo']['full_name'].lower() != repository.lower():
+            return 'its repository has another name now'
+        if base['ref'] != base['repo']['default_branch']:
+            return 'its base is not the default branch'
+        if SENIOR_MADE.search(pull['body'] or ''):
+            return 'its body says that the senior made the change'
+        why = load_script('low_risk_review.py').refusal(repository, base['ref'],
+                                                        pull['head']['sha'], run)
+        return None if why is None else one_line(why)
+    except Exception as error:
+        return 'the class cannot be read: ' + one_line(str(error) or type(error).__name__)
+
+
 def review_model(brief, run=None):
     """`(model, why)` as "THE MODEL" says. `run` stands in for `trust.gh`."""
     launcher = load_launcher()
@@ -539,12 +617,24 @@ def chosen_model(pr, brief):
     return review_model(brief)
 
 
+def refuse_odd_start(args):
+    """Raise `Failure` for a reviewer's `start` that the launcher would read otherwise than this
+    script does. The launcher itself refuses `--model=<model>` and a shortened option."""
+    if len(args) < 3 or args[1].startswith('--') or args[2].startswith('--'):
+        raise Failure('review_wait: the worktree and the brief come right after `start`')
+    if args.count('--model') > 1:
+        raise Failure('review_wait: --model is given more than once')
+
+
 def with_model(pr, launcher_args):
     """`launcher_args`, with `--model` and a model appended when they are a reviewer's `start` that
-    names none; the choice is printed on stderr."""
-    if '--model' in launcher_args or launcher_args[:1] != ['start'] or len(launcher_args) < 3 \
-            or launcher_args[1].startswith('--') or launcher_args[2].startswith('--') \
+    names none; the choice is printed on stderr. A `Failure` for a start whose model could be
+    misread."""
+    if launcher_args[:1] != ['start'] \
             or option_value(launcher_args, '--agent') != 'pull-request-reviewer':
+        return launcher_args
+    refuse_odd_start(launcher_args)
+    if '--model' in launcher_args:
         return launcher_args
     try:
         with open(launcher_args[2], encoding='utf-8') as f:
@@ -557,15 +647,18 @@ def with_model(pr, launcher_args):
     return [*launcher_args, '--model', model]
 
 
-def review_kind(repository, reviews, security, status):
+def review_kind(repository, reviews, left, security, status):
     """The line of "THE KIND OF A FINAL REVIEW" for `repository`, from what `final_reviews` and
-    `security_shown` give and the status of GitHub's comparison, or None."""
+    `security_shown` give, the reviews of `reviews` that `class_left` leaves, and the status of
+    GitHub's comparison for the last of these, or None."""
     if not reviews:
         return 'full: no final review that counts is on it'
     for review in reviews:
         if not review['own']:
             return f'full: another account edited {review["url"]}'
-    last = reviews[-1]
+    if not left:
+        return 'full: each final review on it read a low-risk change, and it is not low-risk now'
+    last = left[-1]
     if repository.lower() not in ALWAYS_SHORT:
         if security is not None:
             return f'full: {security}'
@@ -582,6 +675,26 @@ def review_kind(repository, reviews, security, status):
     return f'short: since {last["commit"]} ({last["url"]})'
 
 
+def class_left(pr, reviews, base, run):
+    """The final reviews of `reviews` that still count for the kind of the next one: all of them
+    while `pr` is low-risk, and otherwise those whose commit was not low-risk against `base`, its
+    default branch. A commit whose class cannot be read counts as low-risk."""
+    refusal = load_script('low_risk_review.py').refusal
+
+    def low(review):
+        if review['commit'] is None:
+            return False
+        try:
+            return refusal(pr.partition('#')[0], base, review['commit'], run) is None
+        except Exception:
+            return True
+
+    left = [review for review in reviews if not low(review)]
+    if len(left) == len(reviews) or class_refusal(pr, run) is None:
+        return reviews
+    return left
+
+
 def kind(pr, run=None):
     """The line that `review_kind` gives for `pr`; a `Failure` when a read fails, other than the
     comparison's. `run` stands in for `trust.gh` in the self-test."""
@@ -594,17 +707,20 @@ def kind(pr, run=None):
     run = run or trust.gh
     try:
         reviews = final_reviews(fetch_pull_request(pr))
-        security, status = None, None
+        left, security, status = [], None, None
         if repository.lower() not in ALWAYS_SHORT:
             security = security_shown(pr, run)
-        if reviews and reviews[-1]['commit'] is not None:
-            head = run('api', f'repos/{repository}/pulls/{number}', '--jq', '.head.sha').strip()
+        if reviews:
+            pull = json.loads(run('api', f'repos/{repository}/pulls/{number}'))
+            head, base = pull['head']['sha'], pull['base']['repo']['default_branch']
+            left = class_left(pr, reviews, base, run)
+        if left and left[-1]['commit'] is not None:
             try:
-                status = run('api', f'repos/{repository}/compare/{reviews[-1]["commit"]}...{head}',
+                status = run('api', f'repos/{repository}/compare/{left[-1]["commit"]}...{head}',
                              '--jq', '.status').strip()
             except trust.Failure:
                 status = None
-        return review_kind(repository, reviews, security, status)
+        return review_kind(repository, reviews, left, security, status)
     except (trust.Failure, KeyError, TypeError, ValueError, RuntimeError) as error:
         raise Failure(f'review_wait: the kind of the next review of {pr} cannot be read: {error}')
 
@@ -612,6 +728,35 @@ def kind(pr, run=None):
 def one_line(text, limit=300):
     text = ' '.join(text.split())
     return text if len(text) <= limit else text[:limit - 3] + '...'
+
+
+@contextlib.contextmanager
+def with_kind(pr, launcher_args):
+    """Gives `launcher_args`, for a brief whose first word is `final` with a copy of the brief that
+    ends with `KIND_LINE`, holding what `kind` says of `pr`, or `KIND_UNREAD` when it fails. The
+    copy is removed at the end. Arguments whose brief cannot be read are given as they are."""
+    try:
+        with open(launcher_args[2], encoding='utf-8') as f:
+            text = f.read()
+    except (IndexError, OSError, UnicodeError):
+        text = ''
+    if text.split()[:1] != ['final']:
+        yield launcher_args
+        return
+    try:
+        line = one_line(kind(pr))
+    except Exception as error:
+        # The line is a help, so no failure to read it may stop the review.
+        print(f'review_wait: no kind for the brief: {one_line(str(error))}', file=sys.stderr)
+        line = KIND_UNREAD
+    with tempfile.NamedTemporaryFile('w', encoding='utf-8', suffix='.md', delete=False) as copy:
+        copy.write(text + ('' if text.endswith('\n') else '\n') + '\n' + KIND_LINE.format(line)
+                   + '\n')
+    try:
+        yield [*launcher_args[:2], copy.name, *launcher_args[3:]]
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(copy.name)
 
 
 def says_declined(data, since, line):
@@ -872,7 +1017,8 @@ def review(pr, launcher_args, wake=None, carried=None):
 
     settled = False
     try:
-        code, line, lines, brief, later = run_reviewer(pr, launcher_args, entry)
+        with with_kind(pr, launcher_args) as args:
+            code, line, lines, brief, later = run_reviewer(pr, args, entry)
         if brief is None:
             code, line = settle_refusal(pr, line, lines, entry, held, moved())
         elif later is not None and (position := orchestrator.return_review(
@@ -1096,6 +1242,13 @@ def main(argv):
             return 0
 
         return run_command(say)
+    if argv[1:2] == ['class']:
+        if len(argv) != 3 or not PULL_REQUEST.fullmatch(argv[2]):
+            print(USAGE, file=sys.stderr)
+            return 1
+        why = class_refusal(argv[2])
+        print('low-risk' if why is None else f'not low-risk: {why}')
+        return 0
     if len(argv) < 5 or argv[1] != 'run' or '--' not in argv:
         print(USAGE, file=sys.stderr)
         return 1
@@ -1290,6 +1443,8 @@ def selftest_queue(check, home):
     sleeper = subprocess.Popen(['sleep', '600'])
     trust = load_stale_lanes().trusted_authors()[0].trust
     real_gh, trust.gh = trust.gh, fake_gh
+    real_kind = globals()['kind']
+    globals()['kind'] = lambda _pr: 'full: a stand-in'
     try:
         # 1: a refusal for a slot is kept, with the brief's text.
         fresh()
@@ -1915,6 +2070,7 @@ def selftest_queue(check, home):
         selftest_choice(check, locals())
     finally:
         trust.gh = real_gh
+        globals()['kind'] = real_kind
         sleeper.kill()
         sleeper.wait()
         run_launcher, fetch_pull_request, fetch_state, spawn, own_text = real
@@ -2195,6 +2351,16 @@ def selftest_choice(check, queue):
           (code, started, f'review_wait: {opus}: the brief cannot be read\n' in err, reads),
           (3, [[*args, '--model', opus]], True, []))
 
+    for label, more, moved in (
+            ('two models', ('--model', opus, '--model', opus), False),
+            ('options first', (), True)):
+        fresh()
+        args = unnamed(final)
+        args = ['start', *args[3:], *args[1:3]] if moved else [*args, *more]
+        code, out, err = run(args)
+        check(f'refused: {label}', (code, out, ran, reads, err.startswith('review_wait: ')),
+              (1, [], [], [], True))
+
     for text, want in ((plan, sonnet), (final, opus)):
         fresh()
         replies.append(full)
@@ -2349,6 +2515,69 @@ def selftest_model(check, posted, member, stranger):
         globals()['fetch_pull_request'] = real_fetch
 
 
+def selftest_class(check):
+    """`class_refusal` with a stand-in `run`, and the command `class`."""
+    global class_refusal
+    pr, head = 'nifeos/basalt#9', 'f' * 40
+    state = {}
+
+    def run(*args):
+        many = {'totalCount': 0, 'nodes': []}
+        if args[1] == 'graphql':
+            return json.dumps({'data': {'repository': {'pullRequest': {
+                'state': 'OPEN', 'isDraft': True, 'isCrossRepository': False,
+                'body': state['body'], 'lastEditedAt': None, 'createdAt': '',
+                'author': {'__typename': 'User', 'login': 'calef'},
+                'labels': many, 'files': many, 'closingIssuesReferences': many,
+                'comments': {'nodes': []}, 'reviews': {'nodes': []}}}}})
+        if args[1] == 'repos/nifeos/basalt/pulls/9':
+            return json.dumps({'body': state['body'], 'head': {'sha': head}, 'base': {
+                'ref': state['ref'],
+                'repo': {'default_branch': 'main', 'full_name': state['name']}}})
+        if args[1] != f'repos/nifeos/basalt/compare/main...{head}' or state['path'] is None:
+            raise ValueError('no answer\nat all')
+        return json.dumps({'files': [{'filename': state['path'], 'status': 'modified',
+                                      'changes': 1}]})
+
+    for label, want, changes in (
+            ('a document', None, {}),
+            ('a skill', 'it changes skills/x/SKILL.md, which is no document, form or pin',
+             {'path': 'skills/x/SKILL.md'}),
+            ('Security: yes', 'its body says Security: yes', {'body': 'Security: yes'}),
+            ('no class line', 'its body has no Security: no line', {'body': 'text'}),
+            ('another base', 'its base is not the default branch', {'ref': 'release'}),
+            ('a renamed repository', 'its repository has another name now', {'name': 'nifeos/x'}),
+            ('the letter case of the name', None, {'name': 'NifeOS/Basalt'}),
+            ('the senior made the change', 'its body says that the senior made the change',
+             {'body': 'Security: no\nSenior made the change: yes, without a junior (#768).'}),
+            ('the same in bold', 'its body says that the senior made the change',
+             {'body': 'Security: no\n**Senior made the change:** Yes'}),
+            ('the bold ends before the colon', 'its body says that the senior made the change',
+             {'body': 'Security: no\n**Senior made the change**: yes'}),
+            ('the senior handed off', None,
+             {'body': 'Security: no\nSenior made the change: no, handed off (#768).'}),
+            ('the files cannot be read', 'the class cannot be read: no answer at all',
+             {'path': None})):
+        state.update({'body': 'Security: no', 'ref': 'main', 'name': 'nifeos/basalt',
+                      'path': 'README.md', **changes})
+        check(f'class_refusal: {label}', class_refusal(pr, run), want)
+
+    real = class_refusal
+    try:
+        for why, want in ((None, 'low-risk\n'), ('x', 'not low-risk: x\n')):
+            class_refusal = lambda _pr, why=why: why  # noqa: E731
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = main(['review_wait', 'class', pr])
+            check(f'class: {why}', (code, out.getvalue()), (0, want))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = main(['review_wait', 'class', 'basalt#9'])
+        check('class: a bad pull request', (code, err.getvalue()), (1, USAGE + '\n'))
+    finally:
+        class_refusal = real
+
+
 def selftest_kind(check, posted, member, stranger):
     """The cases of `kind`, each through `kind` with a stand-in `run`, so that the reads are tested
     with the choice; then the command line, with `kind` replaced. `fetch_pull_request` and
@@ -2367,9 +2596,19 @@ def selftest_kind(check, posted, member, stranger):
                 raise state['node']
             return json.dumps({'data': {'repository': {'pullRequest': state['node']}}})
         if args[1] == f'repos/{state["repository"]}/pulls/9':
-            return head + '\n'
+            return json.dumps({'body': 'Security: no', 'head': {'sha': head}, 'base': {
+                'ref': 'main', 'repo': {'default_branch': 'main',
+                                        'full_name': state['repository']}}})
+        found = re.fullmatch(r'repos/[^/]+/[^/]+/compare/main\.\.\.(\w+)', args[1])
+        if found:
+            path = state['paths'].get(found.group(1)[0], 'src/a.rs')
+            if path is None:
+                raise trust.Failure('no comparison')
+            return json.dumps({'files': [{'filename': path, 'status': 'modified',
+                                          'changes': 1}]})
         if not args[1].endswith('...' + head) or state['status'] is None:
             raise trust.Failure('no comparison')
+        state['compared'] = args[1].rsplit('/', 1)[1].split('...')[0]
         return state['status'] + '\n'
 
     def many(*nodes, total=None):
@@ -2395,8 +2634,9 @@ def selftest_kind(check, posted, member, stranger):
     def short(n):
         return f'short: since {str(n) * 40} (r/{n})'
 
-    def ask(label, want, reviews=None, comments=(), repository=nife, status='ahead', **changes):
-        state.update(repository=repository, status=status,
+    def ask(label, want, reviews=None, comments=(), repository=nife, status='ahead', paths=None,
+            **changes):
+        state.update(repository=repository, status=status, paths=paths or {},
                      node=changes['read'] if 'read' in changes else node(**changes))
         posted['data'] = {'reviews': [final(1)] if reviews is None else reviews,
                           'comments': list(comments)}
@@ -2471,9 +2711,29 @@ def selftest_kind(check, posted, member, stranger):
     ask('behind', gone, status='behind')
     ask('a failed comparison', gone, status=None)
     ask('no commit', gone, [final(1, commit_id=None)])
-    check('kind: no commit, direct', review_kind(nife, [
-        {'url': 'r/1', 'commit': None, 'own': True, 'body': final(1)['body']}], None, 'ahead'),
-        gone)
+    bare = [{'url': 'r/1', 'commit': None, 'own': True, 'body': final(1)['body']}]
+    check('kind: no commit, direct', review_kind(nife, bare, bare, None, 'ahead'), gone)
+
+    # A review of a low-risk commit (1 and 2 name one, `f` is the head) counts only while the pull
+    # request is low-risk.
+    doc = 'README.md'
+    passed = 'full: each final review on it read a low-risk change, and it is not low-risk now'
+    for repository in (nife, 'nifeos/basalt', 'nifeos/agent_workflow'):
+        text = '.github/ISSUE_TEMPLATE/work.yml'
+        ask(f'{repository}: low-risk then and now', short(1), repository=repository,
+            paths={'1': text, 'f': text})
+        ask(f'{repository}: low-risk then, not now', passed, repository=repository,
+            paths={'1': text})
+        ask(f'{repository}: the newest review left', short(1), [final(1), final(2)],
+            repository=repository, paths={'2': text})
+        check(f'kind: {repository}: the commit compared', state['compared'], '1' * 40)
+        ask(f'{repository}: a commit that cannot be read', passed, repository=repository,
+            paths={'1': None})
+    ask('low-risk then, and the class now cannot be read', passed, paths={'1': doc, 'f': None})
+    ask('low-risk files, now a security lane', passed, paths={'1': doc, 'f': doc},
+        body='Security: yes')
+    ask('a passed review with a blocking finding', 'full: r/2 has a blocking finding',
+        [final(1), final(2, extra=finding)], paths={'2': doc})
 
     failed = trust.Failure('no answer')
     ask('a failed read', 'Failure', read=failed)
@@ -2525,6 +2785,95 @@ def selftest_kind(check, posted, member, stranger):
         check('kind: a failure', said('kind', pr), (1, '', 'no read\n'))
     finally:
         kind = real
+
+
+def selftest_kind_line(check, planned, starts, ran, session, pr):
+    """The cases of `with_kind`, each through `review`, with `kind` replaced and the launcher and
+    the reads faked by `planned` of `selftest_cases`, whose `starts` and `ran` these are."""
+    global kind
+    launcher = load_launcher()
+    opus, opus_55 = launcher.CLAUDE_OPUS, launcher.CLAUDE_OPUS_FALLBACK
+    done = (0, f'pull-request-reviewer {session} done {pr} exit=0 · reviewed\n')
+    declined = (1, f'pull-request-reviewer {session} failed {pr} exit=1 · declined by {opus}; '
+                   f'fallback {opus_55}\n')
+    refused = (1, 'opencode_junior: not admitted (no slot); a reviewer is never queued\n')
+    short = f'short: since {"1" * 40} (r/1)'
+    none = 'full: no final review that counts is on it'
+    final = 'final https://github.com/nifeos/nife/pull/9\n'
+    asked = []
+    real = kind
+    with tempfile.TemporaryDirectory() as tmp:
+        brief = os.path.join(tmp, 'brief.md')
+        args = ['start', tmp, brief, '--agent', 'pull-request-reviewer', '--model', opus,
+                '--line', '--timeout', '3000']
+
+        def ask(answer, text, runs, reads):
+            """The exit, or the name of what it raised, the briefs that the launcher got, and
+            stderr, of a review of `text` where `kind` gives or raises `answer`."""
+            global kind
+
+            def fake_kind(name):
+                asked.append((name, len(starts())))
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+
+            with open(brief, 'w', encoding='utf-8') as f:
+                f.write(text)
+            asked.clear()
+            kind = fake_kind
+            said = ''
+            try:
+                (code, _line), said = planned(runs, reads, args)
+            except AssertionError:
+                code = 'raised'
+            with open(brief, encoding='utf-8') as f:
+                check(f'the caller\'s brief is kept: {text!r}', f.read(), text)
+            return code, [step[2] for step in ran if step[0] == 'launcher'], said
+
+        def copies():
+            """For each start, whether its brief is a copy and whether that copy is still there."""
+            return [(a[2] != brief, a[2] != brief and os.path.exists(a[2])) for a in starts()]
+
+        try:
+            for label, answer, text, want in (
+                    ('short', short, final, f'{final}\nReview kind: {short}\n'),
+                    ('full', none, final, f'{final}\nReview kind: {none}\n'),
+                    ('no newline at the end', none, final.rstrip('\n'),
+                     f'{final}\nReview kind: {none}\n'),
+                    ('another word after final', none, final.replace('final', 'final post'),
+                     f'{final.replace("final", "final post")}\nReview kind: {none}\n'),
+                    ('two lines', 'full: a\nb', final, f'{final}\nReview kind: full: a b\n')):
+                code, briefs, _said = ask(answer, text, [done], [{}])
+                check(f'the kind line: {label}', (code, briefs, asked, copies()),
+                      (2, [want], [(pr, 0)], [(True, False)]))
+
+            for error in (Failure('review_wait: gh said no'), RuntimeError('gh said no')):
+                code, briefs, said = ask(error, final, [done], [{}])
+                check(f'the kind line: a {type(error).__name__}',
+                      (code, briefs, 'gh said no' in said, copies()),
+                      (2, [f'{final}\nReview kind: full: it could not be read\n'], True,
+                       [(True, False)]))
+
+            for text in (final.replace('final', 'plan'), 'finally ' + final, 'review o/r#1', ''):
+                code, briefs, _said = ask(short, text, [done], [{}])
+                check(f'no kind line: {text!r}', (code, briefs, asked, copies()),
+                      (2, [text], [], [(False, False)]))
+
+            code, briefs, _said = ask(short, final, [declined, done], [{}, {}])
+            first = f'{final}\nReview kind: {short}\n'
+            note = DECLINED_NOTE.format(model=opus, fallback=opus_55)
+            check('the kind line: a fallback keeps it', (code, briefs, asked, copies()),
+                  (2, [first, f'{first}\n{note}\n'], [(pr, 0)], [(True, False)] * 2))
+
+            check('the kind line: a refused start', (ask(short, final, [refused], [])[0],
+                                                     copies()), (3, [(True, False)]))
+            check('the kind line: the launcher raises', (ask(short, final, [], [])[0], copies()),
+                  ('raised', [(True, False)]))
+            check('the kind line: the read raises', (ask(short, final, [done], [])[0], copies()),
+                  ('raised', [(True, False)]))
+        finally:
+            kind = real
 
 
 def selftest():
@@ -2691,6 +3040,7 @@ def selftest_cases(home):
 
         selftest_kind(check, posted, member, stranger)
         selftest_model(check, posted, member, stranger)
+        selftest_class(check)
 
         # A failed reviewer run that still posted a review has landed.
         reply['launcher'] = (1, f'pull-request-reviewer {session} failed {pr} exit=1 · error\n')
@@ -2822,6 +3172,8 @@ def selftest_cases(home):
             copy_path = ran[2][1][2]
             check('a queued second run', code, 3)
             check('a queued second run: the copy is gone', os.path.exists(copy_path), False)
+
+        selftest_kind_line(check, planned, starts, ran, session, pr)
 
         # The saved real read: comments and reviews from the two REST endpoints, whose pages are
         # joined; a failed or odd answer of either is a Failure.

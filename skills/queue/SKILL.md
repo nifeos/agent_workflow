@@ -398,6 +398,13 @@ owner line keeps the lane from the hand-off on. By what it prints:
 - `is closed`, `is merged`, or `names the owner <other>`: nobody wants the start any more. Remove the
   record with `script/opencode_junior withdraw <session>`. When the lane is open with owner `none`
   or another live owner, that owner or the routing table takes it from there.
+- `is set aside`: the pull request that the record names does not exist, as when the number is that
+  of an issue. Nothing starts that junior any more, and `status` lists the record as `hand-off-aside
+  <session> ... reason=<why>`. Its lane, the pull request whose owner line names that junior, needs
+  a new hand-off: `script/stale_lanes` gives it the route `new-lane`. A new hand-off in the lane's
+  worktree removes the record. Leave it while the lane is open, since the start of a Claude senior
+  reads there that the junior has ended. When that lane is closed or merged, remove the record with
+  `script/opencode_junior withdraw <session>`.
 - Anything else: the hand-off waits as before, unless `status` no longer lists it, in which case its
   junior waiter tells what happened. Report the message to the architect, or to the orchestrator
   when you are not the orchestrator. Report also a `hand-off-starting <session>` line of `status`
@@ -654,6 +661,9 @@ line, ignore any other author's, and take the newest trusted one.
 Whoever starts a plan or final reviewer starts it under `script/review_wait run <owner>/<repo>#<N>
 -- start ...`, which is the waiter on its exit: the launcher's foreground `start` returns when the
 reviewer ends, and `review_wait` then reads the pull request for a review dated after the start.
+It gives the reviewer a `final` brief with one line more, `Review kind: <line>`: whether the review
+is short or full, and for a short one the commit that the last review read. Never write that line
+yourself. It is a help, and the reviewer still runs `script/review_wait kind`.
 The exit is the event, so the lane's next step starts when the review lands, and no sweep is the
 mover between them. A starter that is not the shepherd (a top-level session) adds `--wake
 <checkout> --parent <uuid>`, which starts one detached shepherd run for that pull request with the
@@ -1196,7 +1206,9 @@ lanes at once, the same value that bounds seats per repository; a host whose `pe
 the free slots fills a seat's lanes only that far. A seat's lane can also be refused while
 `status` shows free slots, when a pass keeps those slots for the work that waits
 (`slots kept <n> for waiting work, <m> free`). The seat then launches nothing more, as at
-`slots full`.
+`slots full`. At `slots full` a seat may queue one start with `--request`. It is then no seat lane:
+it starts from the queue, outlives the seat, and counts under the seat's owner string for
+`per_owner` (`agents/repo-owner.md`, "Requested starts").
 
 A seating pass reads the repositories that have a ledger issue, in name order:
 
@@ -1215,6 +1227,8 @@ nifeos/agent_workflow. Step 0 comes first, once for each check and before that c
    checkout stays where it is, and the report gives that line and the `commit` line of
    `script/opencode_junior status`, which says how far behind main the runs are. When it exits 1
    with only a line that begins `stable_worktree:`, the report gives that line for the architect.
+   When `script/orchestrator status` prints `checkout changed since <time>: <files>`, no pass starts
+   anything. The report gives that line for the principal, and nobody puts a file back unread.
    The pass goes on, and a start that is refused for the same reason ends it.
    `script/orchestrator pass` runs `move` itself: it ends when it moved the checkout, and it starts
    its reviews, seats and sweeps in a worktree of current main, so a checkout that stays behind
@@ -1241,7 +1255,9 @@ once that issue is closed. The orchestrator's session leaves such a repository a
 section of the host's policy, and at the cap on unfinished pull requests it seats an owner for a
 ready or an untriaged issue only when the launcher would start its lane
 (`script/orchestrator_pass.py`, "THE SEATS"). The orchestrator's session keeps to the same values
-when it seats.
+when it seats. A repository's best startable issue takes the effective Priority from the issues
+behind it, and more issues behind break the tie before waiting time (`script/orchestrator_pass.py`,
+"THE SEATS").
 While the gateway's status that `[pass] new_work_status` names says to start no new work, a pass
 seats only for a red `main` and starts no first senior of a security issue ("NEW WORK" there).
 
