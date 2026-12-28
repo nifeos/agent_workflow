@@ -1196,7 +1196,9 @@ lanes at once, the same value that bounds seats per repository; a host whose `pe
 the free slots fills a seat's lanes only that far. A seat's lane can also be refused while
 `status` shows free slots, when a pass keeps those slots for the work that waits
 (`slots kept <n> for waiting work, <m> free`). The seat then launches nothing more, as at
-`slots full`.
+`slots full`. At `slots full` a seat may queue one start with `--request`. It is then no seat lane:
+it starts from the queue, outlives the seat, and counts under the seat's owner string for
+`per_owner` (`agents/repo-owner.md`, "Requested starts").
 
 A seating pass reads the repositories that have a ledger issue, in name order:
 
