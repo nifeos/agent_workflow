@@ -143,7 +143,7 @@ import config  # noqa: E402
 import trust  # noqa: E402
 
 LABEL = 'needs-architect'
-HOLD = 'blocked'  # holds an ask on a pull request; holds.py reads it on an issue until #810
+HOLD = 'blocked'  # holds an ask on a pull request
 OWNER_HOLD = 'needs-owner'  # holds an ask on an issue until its owner has reviewed it
 RULED = 'architect-ruled'
 RULING = re.compile(r'^Ruling:[ \t]*(.+?)[ \t]*$', re.M)

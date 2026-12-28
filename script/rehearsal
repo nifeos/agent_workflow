@@ -91,7 +91,7 @@ BUGS.
   the self-test of the pass and not here.
 - The returning senior in `reviewer-refused` is a child process of the shepherd's script: the
   shepherd's queued start is not rehearsed, and `selftest_shepherd_seniors` covers it.
-- `inbox.py`, `read.py`, `ruling.py`, `holds.py` and `deps.py migrate`, which an owner also runs,
+- `inbox.py`, `read.py`, `ruling.py` and `deps.py migrate`, which an owner also runs,
   are not run.
 - The stand-in for GitHub knows only what is written in it: a change in GitHub's own answers is not
   seen.

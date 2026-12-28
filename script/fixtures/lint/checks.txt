@@ -39,7 +39,6 @@ agents/intake/scripts/intake_sessions.py --selftest
 agents/intake/scripts/intake_write.py --selftest
 agents/repo-owner/scripts/config.py --selftest
 agents/repo-owner/scripts/deps.py --selftest
-agents/repo-owner/scripts/holds.py --selftest
 agents/repo-owner/scripts/inbox.py --selftest
 agents/repo-owner/scripts/lease.py --selftest
 agents/repo-owner/scripts/ledger.py --selftest
