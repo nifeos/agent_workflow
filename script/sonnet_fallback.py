@@ -4,8 +4,8 @@
 It loads nothing and runs nothing by itself: the caller passes `run` (its `gh_read`) and the
 functions of the other scripts.
 
-THE PROOF. A Sonnet senior starts only from what the pull request itself shows. `read` makes one
-GraphQL request for it, and `refusal` returns one line that says why no senior starts, or None.
+THE PROOF. A Sonnet senior starts only from what the pull request itself shows. `read` reads it
+("THE FILES"), and `refusal` returns one line that says why no senior starts, or None.
 The first rule that holds decides:
 
 1. the node is null, or a field is missing: `the pull request cannot be read`;
@@ -25,6 +25,14 @@ The first rule that holds decides:
 10. the newest trusted comment that starts `Ask:` is newer than every trusted line that starts
    `Ruling:` and every trusted heading whose first word is `Ruling`: `an Ask: waits for its ruling`;
 11. the state after the newest STOP is not one that starts: `it waits on <the line>`.
+
+THE FILES. `read` makes one GraphQL request, and one more for each further page of 100 files, up to
+MAXIMUM_FILES files, the most that GitHub lists for one pull request. The count is `changedFiles`,
+since `totalCount` of the list stops at MAXIMUM_FILES too: `read` puts the larger of the two in
+`totalCount`, so rule 4 refuses every list that is not whole. Over MAXIMUM_FILES it reads no further
+page. A page with another head commit or another count than the first raises FILES_MOVED, and a page
+that cannot be read raises what `run` raises; the callers refuse the start for both. The labels and
+the closing issues are read once, and a longer list of them is refused by rule 4.
 
 `script/stale_lanes` calls `stop_refusal`, rules 8 to 11, so that the sweep and the launcher read
 one rule.
@@ -78,7 +86,8 @@ on each node of the board. A node with no `item_end`, as `script/stale_lanes` ha
 such wait and reads nothing.
 
 BUGS. An issue that a workflow closed, as `github-actions[bot]`, ends no wait; a trusted account
-changes the line or closes the issue again.
+changes the line or closes the issue again. A new base branch that changes the list of files between
+two pages, but neither the head commit nor the count, is not seen.
 
 Name: provisional, minted 2026-12-22 (UTC) in nifeos/agent_workflow#418, with its functions `read`,
 `lines` and `refusal`. `newest_stop` and `stop_refusal`: provisional, minted 2026-12-23 (UTC) by
@@ -88,7 +97,8 @@ provisional, minted 2026-12-23 (UTC) in nifeos/agent_workflow#495. `open_ask`: p
 `named_items`, `body_items` and `wait_end`: provisional, minted 2026-12-26 (UTC) in
 nifeos/agent_workflow#544, in `script/orchestrator_idle.py`. `item_end`, `ended_wait` and the keys
 `item_end` and `pull_request` of a node: provisional, minted 2026-12-26 (UTC) in
-nifeos/agent_workflow#544.
+nifeos/agent_workflow#544. `MAXIMUM_FILES`, `FILES_MOVED`, `FILES_QUERY`, `pull_request_node` and
+`add_files`: provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#789.
 """
 
 import datetime
@@ -105,13 +115,22 @@ QUERY = (
     'query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name)'
     '{pullRequest(number:$number){state isDraft isCrossRepository body lastEditedAt createdAt '
     'author{__typename login} labels(first:100){totalCount nodes{name}} '
-    'files(first:100){totalCount nodes{path}} '
+    'headRefOid changedFiles '
+    'files(first:100){totalCount pageInfo{hasNextPage endCursor} nodes{path}} '
     'closingIssuesReferences(first:20){totalCount nodes{number repository{nameWithOwner} '
     'labels(first:100){totalCount nodes{name}}}} '
     'comments(last:100){nodes{createdAt body author{__typename login} '
     'lastEditedAt editor{__typename login}}} '
     'reviews(last:100){nodes{submittedAt body author{__typename login} '
     'lastEditedAt editor{__typename login}}}}}}')
+# one further page of the files
+FILES_QUERY = (
+    'query($owner:String!,$name:String!,$number:Int!,$after:String!)'
+    '{repository(owner:$owner,name:$name){pullRequest(number:$number){headRefOid changedFiles '
+    'files(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{path}}}}}')
+# the most files that GitHub lists for one pull request
+MAXIMUM_FILES = 3000
+FILES_MOVED = 'its head commit or its count of files changed while its files were read'
 UNREADABLE = 'the pull request cannot be read'
 WAITS_ON_A_PERSON = ('needs-architect', 'needs-bench')
 JUNIOR_WAIT = re.compile(r'junior(?:-start)? (ses_[0-9a-f]{26})(?: on \S+)?')
@@ -127,18 +146,46 @@ WAIT_WORDS = frozenset(
 
 
 def read(pull_request, run):
-    """The pull request node of `<owner>/<repo>#<N>`, from one GraphQL request, with `item_end`
-    and `pull_request` ("WHAT ENDS A WAIT"). It raises what `run` raises, and KeyError, TypeError
-    or ValueError on an answer of another shape."""
-    repository, _, number = pull_request.partition('#')
-    owner, _, name = repository.partition('/')
-    out = run('api', 'graphql', '-f', 'owner=' + owner, '-f', 'name=' + name,
-              '-F', 'number=' + number, '-f', 'query=' + QUERY)
-    node = json.loads(out)['data']['repository']['pullRequest']
+    """The pull request node of `<owner>/<repo>#<N>`, with every page of its files ("THE FILES"),
+    and with `item_end` and `pull_request` ("WHAT ENDS A WAIT"). It raises what `run` raises, and
+    KeyError, TypeError or ValueError on an answer of another shape, or with FILES_MOVED."""
+    node = pull_request_node(pull_request, run, QUERY)
     if isinstance(node, dict):
+        if isinstance(node.get('files'), dict):
+            add_files(node, lambda after: pull_request_node(pull_request, run, FILES_QUERY, after))
         node['item_end'] = functools.partial(item_end, run)
         node['pull_request'] = pull_request
     return node
+
+
+def pull_request_node(pull_request, run, query, after=None):
+    """The pull request node that `query` gives for `<owner>/<repo>#<N>`, of the page after the
+    cursor `after` when it is given."""
+    repository, _, number = pull_request.partition('#')
+    owner, _, name = repository.partition('/')
+    page = [] if after is None else ['-f', 'after=' + after]
+    out = run('api', 'graphql', '-f', 'owner=' + owner, '-f', 'name=' + name,
+              '-F', 'number=' + number, *page, '-f', 'query=' + query)
+    return json.loads(out)['data']['repository']['pullRequest']
+
+
+def add_files(node, page_after):
+    """Put the files of every further page on `node`, and their count in `totalCount` ("THE
+    FILES"). `page_after(cursor)` gives the node of one page."""
+    files = node['files']
+    files['totalCount'] = count = max(files['totalCount'], node.get('changedFiles') or 0)
+    info = files.get('pageInfo') or {}
+    while info.get('hasNextPage') and count <= MAXIMUM_FILES:
+        page = page_after(info['endCursor'])
+        found = page['files']['nodes']
+        if any(page[key] != node[key] for key in ('headRefOid', 'changedFiles')) \
+                or len(files['nodes']) + len(found) > count:
+            raise ValueError(FILES_MOVED)
+        if not found:
+            # rule 4 refuses the short list
+            return
+        files['nodes'] += found
+        info = page['files']['pageInfo']
 
 
 def named_items(text, repository, key, stale):

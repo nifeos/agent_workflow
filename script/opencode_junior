@@ -15561,8 +15561,12 @@ def prune(value, tree):
     return value
 
 
+with open(os.path.join(ROOT, 'pr-calls'), 'a') as f:
+    f.write(words.get('after', 'first') + '\n')
 with open(os.path.join(ROOT, 'pr-%s.json' % words['number'])) as f:
     node = json.load(f)
+if 'after' in words:
+    node = node['later'].get(words['after']) or sys.exit('gh: no page')
 tree = selection(past(tokens.index('(')))[0]
 print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
 '''
@@ -16038,6 +16042,53 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                    ('gh: no', 'it has more files than one read shows',
                     'the pull request cannot be read'))
 
+            # 10b: every page of the files
+            def paged(count, last='README.md', **later):
+                """What a pull request of `count` files changes in `pull`, `last` being the path of
+                the last one. `later` holds changes to the node of its last page."""
+                paths = [f'src/{n}' for n in range(count - 1)] + [last]
+                parts = [paths[at:at + 100] for at in range(0, count, 100)]
+                nodes = [{'headRefOid': 'a' * 40, 'changedFiles': count, 'files': dict(
+                    listed('path', part, total=min(count, 3000)),
+                    pageInfo={'hasNextPage': n < len(parts), 'endCursor': f'p{n}'})}
+                         for n, part in enumerate(parts, 1)]
+                nodes[-1].update(later)
+                return dict(nodes[0], later={f'p{n}': node for n, node in enumerate(nodes[1:], 1)})
+
+            def reads_of(thunk):
+                """What `thunk` gives, and the pages that it read."""
+                forget('pr-calls')
+                return thunk(), read('pr-calls').split()
+
+            expect('sonnet 10b every page is read, and one page costs one read',
+                   [reads_of(lambda count=count: proof(pull(**paged(count))))
+                    for count in (1, 100, 101, 250)],
+                   [(None, ['first']), (None, ['first']), (None, ['first', 'p1']),
+                    (None, ['first', 'p1', 'p2'])])
+            hook_last = pull(**paged(250, last='script/hooks/x'))
+            expect('sonnet 10b a listed path on the last page only',
+                   proof(hook_last, 'nifeos/agent_workflow#2'),
+                   'it changes script/hooks/x, which the security test lists')
+            moved = 'its head commit or its count of files changed while its files were read'
+            no_page = pull(**paged(250))
+            del no_page['later']['p2']
+            many = 'it has more files than one read shows'
+            expect('sonnet 10b a list that is not whole is refused',
+                   [proof(pull(**paged(250, headRefOid='b' * 40))),
+                    proof(pull(**paged(250, changedFiles=251))),
+                    proof(pull(**paged(250, files=dict(
+                        listed('path', ['x'] * 51), pageInfo={'hasNextPage': False})))),
+                    proof(no_page),
+                    proof(pull(**paged(250, files=dict(
+                        listed('path', ['x'] * 49), pageInfo={'hasNextPage': False})))),
+                    proof(pull(**paged(250, files=dict(
+                        listed('path', []), pageInfo={'hasNextPage': True, 'endCursor': 'p2'}))))],
+                   [moved, moved, moved, 'gh: no page', many, many])
+            expect('sonnet 10b the most files that GitHub lists',
+                   [(found, len(pages)) for found, pages in (
+                       reads_of(lambda count=count: proof(pull(**paged(count))))
+                       for count in (3000, 3001))], [(None, 30), (many, 1)])
+
             # 11: the usage limit. This process is the parent, so a lock it keeps shows.
             put(11, pull())
             forget('runs')
@@ -16445,6 +16496,17 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                         'totalCount': 1, 'nodes': [issue]})),
                     opus_proof(secured(body=body, files=hook), 'nifeos/agent_workflow#41')],
                    [None, None, None])
+
+            far = paged(250, last='script/hooks/x')
+            expect('opus 3 a listed path on the last page only',
+                   [opus_proof(secured(body=body, **far), 'nifeos/agent_workflow#41'),
+                    opus_proof(secured(body=body, **paged(250)), 'nifeos/agent_workflow#41')],
+                   [None, not_shown])
+            put(41, secured(body=body, **far))
+            expect('opus 3 an opencode senior is refused for a listed path on the last page',
+                   raises_failure(lambda: refuse_security_lane('nifeos/agent_workflow#41')),
+                   'senior refused: it changes script/hooks/x, which the security test lists; a '
+                   'security lane takes a Claude Opus senior')
 
             # opus 4: only trusted text
             reviewer = {'__typename': 'Bot', 'login': 'nifeos-reviewer'}
