@@ -308,19 +308,20 @@ after an attempt or a seat, and `IDLE_REST_MINUTES` after a seat that failed or 
 save one that the cap stopped), has not changed since the full check found no work (`nothing-new`:
 `RECHECK_MINUTES`, or `CHANGED_MINUTES` whatever changed), or has nothing counted (`no-work`); save
 a repository with a due `main-red` issue, which is never dropped for `resting`, `nothing-new` or
-`no-work`. The others are taken one at a time, by their best startable issue (`best_startable`): the Priority
-of an issue in `best_startable` is its effective Priority from `deps.waiting_graph`, the highest
-Priority of itself and every open issue behind it through the chain and across the trusted
+`no-work`. The others are taken one at a time, by their best startable issue (`best_startable`): the
+Priority of an issue in `best_startable` is its effective Priority from `deps.waiting_graph`, the
+highest Priority of itself and every open issue behind it through the chain and across the trusted
 organizations, the field on GitHub unchanged; an issue behind that carries `needs-bench` or
 `needs-architect`, or is the cleanup issue, does not count and is not walked through. The highest
-rank comes first, where the rank is that of its level in `triage.LEVELS`, or below all of them
-with no Priority, and each full 24 hours that it has been startable raises a rank below `high` by
-one, up to `high`. Among equals, more
+rank comes first, where the rank is that of its level in `triage.LEVELS`, or below all of them with
+no Priority, and each full 24 hours that it has been startable raises a rank below `high` by one, up
+to `high`. Among equals, more
 issues behind come first, then the earliest `since`. The graph is read once in a pass and cached,
 and its read is the one cached read of the graph the order costs; a failed read does not end the
 step: the pass notes `waiting-unread <message>` and orders by each issue's own Priority. Each cycle
-of `waiting_graph` is added once to the pass's notes as `circle <ref> -> <ref> -> <ref>`.
-Repositories with no
+of `waiting_graph` is added once to the pass's notes as `circle <ref> -> <ref> -> <ref>`, with
+`a private repository` in place of the ref of a private issue; `triage.py ready` for that repository
+has the refs. Repositories with no
 startable issue come after all of these: one never tried first, then by the newest of the attempt
 and the seat, the longest ago first. A seat that the second round below started writes `triage` in
 its entry of `seats`: the repository's place before it, which is the `triage` of the entry that it
@@ -336,11 +337,12 @@ issue that passes tests 1 to 4 of the launchable test, for an ask that waits on 
 it has neither, for an untriaged issue that an owner can act on (`triage.for_owner`) or a landed
 hold, a held issue whose blockers have all landed and whose hold the owner has to decide (an `owner`
 row of `holds.py landed`). A repository also qualifies for a lapsed claim: an accepted assigned
-issue whose standing claim has lapsed (`triage.lapsed_claims`), read from the issues the second
-round already read in one GraphQL read when one of them has an assignee and no read when none has;
-on a refused read the pass counts `lapsed-unread` with the repository or per unread number and
-loses no other seating of that repository; a lapsed claim joins the `untriaged` digest and the
-`UNTRIAGED_SEATS` rest as landed holds do, and the seat's brief names no lapsed claim. Over a
+issue whose standing claim has lapsed (`triage.lapsed_claims`), read from the issues that the second
+round or the step of the security issues already read, in one GraphQL read when one of them has an
+assignee and no read when none has; on a refused read the pass counts `lapsed-unread` with the
+repository or per unread number and loses no other seating of that repository; a lapsed claim joins
+the `untriaged` digest and the `UNTRIAGED_SEATS` rest as landed holds do, and the seat's brief names
+no lapsed claim. Over a
 `claude_seniors` of 0, a ready issue with the label `security`
 gives no work, since no seat can start a senior for it.
 
@@ -644,7 +646,7 @@ does not follow the line of the directions file. The two rounds of seats stand, 
 ready work comes before a listed one that has only untriaged issues.
 
 Name: provisional, minted 2026-12-28 (UTC) by lane/721-checkout-guard: `checkout_changed`,
-`CHANGED_TEXT` and the word `modes-restored`.
+`CHANGED_TEXT`, `Round.report_changed` and the word `modes-restored`.
 
 Name: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544: `Round.item_end` and
 `item_ends`.
@@ -2151,7 +2153,8 @@ class Round:
         self.lists = None
         self.capped = None
         self.cap_module = None
-        # per repository, the issues that `work` or `untriaged` read in this pass
+        # per repository, the issues that `work`, `untriaged` or the step of the security issues
+        # (`Reads` in script/orchestrator_opus_issues.py) read in this pass
         self.issues = {}
         # per repository that `candidates` gave, its place before a seat of this pass, or None
         self.places = {}
@@ -3484,7 +3487,8 @@ class Round:
             else:
                 self.waiting_map = found
                 for cycle in found['cycles']:
-                    self.notes.append(f"circle {' -> '.join(cycle)}")
+                    self.notes.append(
+                        f"circle {scripts.deps.circle_text(cycle, found['issues'])}")
         return self.waiting_map
 
     def cap(self):
@@ -4172,8 +4176,8 @@ class Round:
 
     def lapsed_claims(self, scripts, repository):
         """The `(lines, unread)` of the repository's lapsed claims as
-        `o/r#N claim lapsed: <detail>`, in issue number order, from the issues that the second
-        round already read; one read when one of them has an assignee, and none otherwise.
+        `o/r#N claim lapsed: <detail>`, in issue number order, from the issues that this pass
+        already read; one read when one of them has an assignee, and none otherwise.
         `unread` is true when the read fails or any issue cannot be read."""
         issues = self.issues.get(repository) or []
         if not any(issue.get('assignees') for issue in issues):
@@ -5074,7 +5078,8 @@ def selftest(junior, module):
             return self.repos[name]['edges']
 
         def waiting_issue(self, name, number, fields, labels):
-            return {'ref': f'{name}#{number}', 'repository': name, 'private': False,
+            return {'ref': f'{name}#{number}', 'repository': name,
+                    'private': fields.get('private', False),
                     'number': number, 'accepted': number not in self.repos[name]['untrusted'],
                     'title': fields.get('title') or '', 'body': fields.get('body') or '',
                     'labels': [{'name': label} for label in labels],
@@ -5098,7 +5103,8 @@ def selftest(junior, module):
                     issues.append(self.waiting_issue(name, number, fields, labels))
                 edges.extend(repo.get('edges', ()))
             order, cycles = shipped.deps.waiting_order(issues, edges)
-            return {'order': order, 'cycles': cycles}
+            return {'issues': {issue['ref'].lower(): issue for issue in issues},
+                    'order': order, 'cycles': cycles}
 
         def item(self, name, number, run=None):
             self.items.append(f'{name}#{number}')
@@ -5180,7 +5186,7 @@ def selftest(junior, module):
                     read_refusals_of=self.read_refusals_of, Failure=shipped.deps.Failure,
                     read_refusals=shipped.deps.read_refusals,
                     merged_parts=shipped.deps.merged_parts,
-                    waiting_graph=self.waiting_graph),
+                    waiting_graph=self.waiting_graph, circle_text=shipped.deps.circle_text),
                 trust=types.SimpleNamespace(
                     load_trust=self.load_trust, item=self.item,
                     wait_trust=shipped.trust.wait_trust,
@@ -8189,6 +8195,15 @@ def selftest(junior, module):
                        (seated_in(r),
                         [part for part in r.parts if part.startswith('circle ')]),
                        ([], ['circle o/a#1 -> o/a#2 -> o/a#1']))
+
+            with scratch():
+                world = waits(a=(1, medium))
+                world.repos['o/a']['ready'] = [1, 2]
+                world.repos['o/a']['fields'][2] = {'created': ago(hours=1), 'private': True}
+                world.repos['o/a']['edges'] = [('o/a#1', 'o/a#2'), ('o/a#2', 'o/a#1')]
+                expect('pass masks a private issue in the note of a circle',
+                       [part for part in seat_pass(world).parts if part.startswith('circle ')],
+                       ['circle o/a#1 -> a private repository -> o/a#1'])
 
             with scratch():
                 world = World().add('o/a', ready=[1], red={5: {}})
@@ -11360,7 +11375,7 @@ def selftest(junior, module):
                        (len(seniors(r)), recorded()), (1, ('started', 0)))
 
             with scratch(answered=False):
-                put_hold(minutes=30, until=ago(minutes=5), ended_by='answer')
+                put_hold(minutes=180, until=ago(minutes=5), ended_by='answer')
                 parts = passed().parts
                 expect('provider a hold that an answer ended counts as an answered run',
                        ('credit answers' in parts, 'credit unproven' in parts), (True, False))
