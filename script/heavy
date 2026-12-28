@@ -37,7 +37,9 @@ launcher that sets these variables, and the policy that governs them, are work o
 counts over all the calls of one run, and the run keeps its place in the queue between them.
 
 The command is started with `exec`, so the process ID, the terminal, the working directory, signals
-and the exit status are the command's own. `--started DESCRIPTOR` is internal: the script passes it
+and the exit status are the command's own. Under short calls this does not hold for the process ID,
+the terminal and signals: the command has another process ID and no controlling terminal, and a
+signal to the call does not reach it. `--started DESCRIPTOR` is internal: the script passes it
 to itself inside the new scope, where it closes the descriptor of the lock, which releases the lock
 only once the scope exists, and then executes the command.
 
@@ -61,6 +63,8 @@ BUGS.
 - Status 76 is lost when the shell call pipes this script or runs another command after it, so a
   gate that still runs can be recorded with status 0. Under short calls, make it the last command,
   with no pipe after it. A `timeout` before this script ends only the call: put it after the `--`.
+- Under short calls a command that itself exits 76 cannot be told from one that goes on, except by
+  the message, which only a call that has not finished prints.
 - What a command leaves on a tmpfs (`/tmp` on many hosts) stays in memory after it ends and is not
   in the sum. While it runs, those files count against its own `--memory`.
 - systemd only.
@@ -74,6 +78,7 @@ import contextlib
 import fcntl
 import io
 import os
+import pathlib
 import re
 import shlex
 import shutil
@@ -582,23 +587,10 @@ def case_arguments(live, check):
           and live.said(echo) == "".join(f"[{argument}]\n" for argument in arguments))
 
 
-def short_pids(folder):
-    found = []
-    if os.path.isdir(folder):
-        for directory, _subdirs, files in os.walk(folder):
-            if "pid" in files:
-                try:
-                    with open(os.path.join(directory, "pid"), encoding="utf-8") as handle:
-                        found.append(int(handle.read().strip()))
-                except (OSError, ValueError):
-                    pass
-    return found
-
-
 def end_short_runs(folder):
-    for pid in short_pids(folder):
-        with contextlib.suppress(OSError, ProcessLookupError, PermissionError):
-            os.killpg(pid, signal.SIGKILL)
+    for path in pathlib.Path(folder).glob("*/pid"):
+        with contextlib.suppress(OSError, ValueError):
+            os.killpg(int(path.read_text()), signal.SIGKILL)
 
 
 def case_short_calls(live, check):
@@ -607,21 +599,11 @@ def case_short_calls(live, check):
     first_holder = live.holder("first")
     second_holder = live.holder("second")
     variables = {"OPENCODE_JUNIOR_CALL_SECONDS": "1", "OPENCODE_JUNIOR_CALLS": folder}
-    saved = {name: live.environment.get(name) for name in variables}
     command = [sys.executable, "-c", SHORT_HOLD, live.file("short-first"), release_command]
 
     def waited_in_record():
-        if not os.path.isdir(folder):
-            return False
-        for directory, _subdirs, files in os.walk(folder):
-            if "out" in files:
-                try:
-                    with open(os.path.join(directory, "out"), encoding="utf-8") as handle:
-                        if "heavy: waiting for" in handle.read():
-                            return True
-                except OSError:
-                    pass
-        return False
+        return any("heavy: waiting for" in path.read_text()
+                   for path in pathlib.Path(folder).glob("*/out"))
 
     def until(condition, message):
         end = time.monotonic() + 30
@@ -633,11 +615,8 @@ def case_short_calls(live, check):
     try:
         live.environment.update(variables)
         first = live.start(command, wait=60)
-        for name, value in saved.items():
-            if value is None:
-                live.environment.pop(name, None)
-            else:
-                live.environment[name] = value
+        for name in variables:
+            live.environment.pop(name, None)
         until(waited_in_record, "the detached heavy did not wait for room")
         check("a short call whose command waits for room gives 76",
               live.end(first) == 76
@@ -656,19 +635,13 @@ def case_short_calls(live, check):
               live.end(later) == 0 and os.path.exists(live.file("short-later")))
         live.environment.update(variables)
         recovered = live.start(command, wait=60)
-        for name, value in saved.items():
-            if value is None:
-                live.environment.pop(name, None)
-            else:
-                live.environment[name] = value
+        for name in variables:
+            live.environment.pop(name, None)
         check("the same short call later gives the command's own status",
               live.end(recovered) == 5)
     finally:
-        for name, value in saved.items():
-            if value is None:
-                live.environment.pop(name, None)
-            else:
-                live.environment[name] = value
+        for name in variables:
+            live.environment.pop(name, None)
         end_short_runs(folder)
 
 

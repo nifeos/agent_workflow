@@ -26,13 +26,16 @@ FUNCTIONS.
   message and `label` is the command as shown.
 
 THE CONTRACT OF `run`.
-1. The record is the folder `<FOLDER>/<key>`, folders 0700, files 0600; `FOLDER` is made when it
-   is absent. When the folder, the record or `caller` cannot be made or opened, the call prints
-   `<name>: cannot make or open the record <path>: <error>; nothing started` and returns 2, and no
-   command starts. `key` is the first 32 hexadecimal digits of the SHA-256 of the JSON of
-   `[OPENCODE_SESSION_ID or null, the working directory, command, the environment as sorted
-   pairs]`. The environment leaves out `_`, `SHLVL`, `PWD`, `OLDPWD` and each name that begins
-   `OPENCODE`. So `CARGO_TARGET_DIR=a` and `CARGO_TARGET_DIR=b` before one command are two runs.
+1. The record is the folder `<FOLDER>/<key>`, folders 0700, files 0600; `FOLDER` is made when it is
+   absent. When the folder, the record or a file that rule 3 needs cannot be made, opened or
+   written, or the supervisor cannot be forked, the call prints `<name>: cannot make or open the
+   record <path>: <error>; nothing started`, leaves no `begun` and returns 2, and no command
+   starts. When the working directory is gone, it does the same with `<name>: cannot read the
+   working directory: <error>; nothing started`. `key` is the first 32 hexadecimal digits of the
+   SHA-256 of the JSON of `[OPENCODE_SESSION_ID or null, the working directory, command, the
+   environment as sorted pairs]`. The environment leaves out `_`, `SHLVL`, `PWD`, `OLDPWD` and each
+   name that begins `OPENCODE`. So `CARGO_TARGET_DIR=a` and `CARGO_TARGET_DIR=b` before one command
+   are two runs.
 2. One caller. A call takes an exclusive `flock` on `caller` without waiting. When another holds
    it, the call looks again every `POLL_SECONDS` seconds until its own limit, counted from its
    start, and only then says `another call waits for it` and returns 76. After taking it, the
@@ -56,7 +59,10 @@ THE CONTRACT OF `run`.
    supervisor closes its copy of `caller`. Neither calls `LOCK_UN`, which would release the lock
    for both, since they share it. The command inherits `lock` (`pass_fds`). So `lock` is free
    only once the supervisor and the command have both ended, and a supervisor that is killed
-   alone does not make the next call start the command a second time beside the first.
+   alone does not make the next call start the command a second time beside the first. The
+   command also inherits each descriptor above 2 that the call itself was given, such as the one
+   of `<(...)` or `3<file`: `run` lists them from `/proc/self/fd` before it opens a file, and
+   passes them beside `lock`.
 6. Wait: look for `exit` every `POLL_SECONDS` seconds. When `lock` can be taken and there still
    is no `exit`, looked for once more after taking it, the run is gone: remove the record, say
    `its run ended without a result`, and return 76. When the seconds since the start of this call
@@ -65,32 +71,31 @@ THE CONTRACT OF `run`.
    `; <what> changed since it began, so its result may be dropped. If you made that change, first
    end the run with: kill -- "-$(cat <the record>/pid)"`. That ends the command too, since it is
    in the group, and it is the form of `kill` that the rule hook allows.
-7. A result holds for the files it read. `snapshot()` also holds `folder`, the pair
-   `[st_dev, st_ino]` of the working directory, inside a repository or not. `changed` compares it
-   first, also when `top` is null, and returns `the working directory`. The comparison of `folder`
-   takes `born` with it: the text that `stat -c %w .` prints, the time the folder was made, or
-   null when that command fails or is absent, as on macOS. When either differs, the working
-   directory changed. The inode number alone is not enough: once the run has ended, ext4 can give
-   the number of the deleted folder to the new one. `top` is the folder that
-   `git rev-parse --show-toplevel` names. `head` is `git rev-parse HEAD`. `tree` is the SHA-256 of
-   `git diff HEAD --binary --no-ext-diff --no-textconv`. `stamps` is an object from absolute path
-   to `stamp(path)`, for each path that `git diff HEAD --name-only --no-renames --no-ext-diff -z`
-   lists at the start, and each that `git ls-files --others --exclude-standard -z` lists then. It
-   leaves out an untracked file that is descriptor 1 or 2 of the call itself (the same `st_dev`
-   and `st_ino`), since the output of a call is not an input of its command. A stamp differs
-   after any write, also when the content is the same again. A file that such a call deletes and
-   restores is caught by the stamp of its folder. Each git command runs with `git
-   --no-optional-locks` in `top`, since `ls-files` lists only what is below its working
-   directory. When one of them fails at the start (outside a repository, or before its first
-   commit), `top` is null and nothing but `folder` is compared. `changed` looks in this order and
-   returns the first that differs: `folder`, as above; `HEAD`; the path of a stamp; for `tree`,
-   the first path that `git diff HEAD --name-only` lists now and `stamps` does not hold, or `a
-   tracked file` when there is none. It returns `the repository` when git now fails. When a call
-   other than the one that started the run finds `exit`, and `changed` names something, it prints
-   none of the output, removes the record and returns 76 with the message for a dropped result
-   (below). A file that was clean at the start has no stamp, so a command that changes such a
-   file and restores it still delivers. A file that appeared since the start does not drop the
-   result, since a gate may write one.
+7. A result holds for the files it read. `snapshot()` also holds `folder`, the pair `[st_dev,
+   st_ino]` of the working directory, inside a repository or not. `changed` compares it first, also
+   when `top` is null, and returns `the working directory`. The comparison of `folder` takes `born`
+   with it: the text that `stat -c %w .` prints, the time the folder was made, or null when that
+   command fails or is absent, as on macOS. When either differs, the working directory changed. The
+   inode number alone is not enough: once the run has ended, ext4 can give the number of the
+   deleted folder to the new one. `top` is the folder that `git rev-parse --show-toplevel` names.
+   `head` is `git rev-parse HEAD`. `tree` is the SHA-256 of `git diff HEAD --binary --no-ext-diff
+   --no-textconv`. `stamps` is an object from absolute path to `stamp(path)`, for each path that
+   `git diff HEAD --name-only --no-renames --no-ext-diff -z` lists at the start, and each that `git
+   ls-files --others --exclude-standard -z` lists then. It leaves out an untracked file that is
+   descriptor 1 or 2 of the call itself (the same `st_dev` and `st_ino`), since the output of a
+   call is not an input of its command. A stamp differs after any write, also when the content is
+   the same again. A file that such a call deletes and restores is caught by the stamp of its
+   folder. Each git command runs with `git --no-optional-locks` in `top`, since `ls-files` lists
+   only what is below its working directory. When one of them fails at the start (outside a
+   repository, or before its first commit), `top` is null and nothing but `folder` is compared.
+   `changed` looks in this order and returns the first that differs: `folder`, as above; `HEAD`;
+   the path of a stamp; for `tree`, the first path that `git diff HEAD --name-only --no-renames
+   --no-ext-diff -z` lists now and `stamps` does not hold, or `a tracked file` when there is none.
+   It returns `the repository` when git now fails. When a call other than the one that started the
+   run finds `exit`, and `changed` names something, it prints none of the output, removes the
+   record and returns 76 with the message for a dropped result (below). A file that was clean at
+   the start has no stamp, so a command that changes such a file and restores it still delivers. A
+   file that appeared since the start does not drop the result, since a gate may write one.
 8. Deliver, when `exit` is there and rule 7 does not drop it: write `out` to standard output and
    `err` to standard error, byte for byte, ignoring a closed pipe; then remove the record (rename
    it, then delete it) and return the code. A negative code `-n` is returned as `128 + n`, which
@@ -134,11 +139,15 @@ BUGS.
 - The end of the shell call does not end the command, so a limit such as `timeout 900` bounds it
   only when it stands in the command, and not before the call.
 - A process that the command starts in a session of its own is not in the group.
-- Standard input is read by the call that starts the run and is not part of the key.
+- Standard input, and each other descriptor that the command inherits, is that of the call that
+  starts the run. None is part of the key, so a later call with other input gets the first result.
+- A command that itself exits 76 is delivered as 76 with no message, so a session that follows the
+  status alone runs it again without end.
 - The output comes at the end and not while the command runs.
 - The records are files of the same user, so a process of that user can write a false one.
 """
 
+import contextlib
 import datetime
 import errno
 import fcntl
@@ -146,6 +155,7 @@ import hashlib
 import io
 import json
 import os
+import resource
 import shutil
 import signal
 import subprocess
@@ -313,12 +323,11 @@ def changed(begun):
     if tree_run is None or tree_run.returncode != 0:
         return "the repository"
     if hashlib.sha256(tree_run.stdout).hexdigest() != begun.get("tree"):
-        names_run = _run_git(["diff", "HEAD", "--name-only"], top)
+        names_run = _run_git(
+            ["diff", "HEAD", "--name-only", "--no-renames", "--no-ext-diff", "-z"], top)
         if names_run is None or names_run.returncode != 0:
             return "the repository"
-        for relative in _text(names_run.stdout).splitlines():
-            if not relative:
-                continue
+        for relative in _split_nul(names_run.stdout):
             path = os.path.normpath(os.path.join(top, relative))
             if path not in stamps:
                 return path
@@ -326,11 +335,11 @@ def changed(begun):
     return None
 
 
-def _key(command):
+def _key(command, folder):
     environment = [
         [name, value] for name, value in sorted(os.environ.items())
         if name not in ("_", "SHLVL", "PWD", "OLDPWD") and not name.startswith("OPENCODE")]
-    data = [os.environ.get("OPENCODE_SESSION_ID") or None, os.getcwd(), list(command), environment]
+    data = [os.environ.get("OPENCODE_SESSION_ID") or None, folder, list(command), environment]
     return hashlib.sha256(json.dumps(data).encode("utf-8")).hexdigest()[:32]
 
 
@@ -481,8 +490,23 @@ def _probe_lock(record, exit_path):
         os.close(descriptor)
 
 
+def _inherited():
+    """The descriptors above 2 that a command started with `exec` would inherit."""
+    found = []
+    try:
+        names = os.listdir("/proc/self/fd")
+    except OSError:
+        return found
+    for descriptor in sorted(int(name) for name in names):
+        # The descriptor that the listing itself used is closed by now.
+        with contextlib.suppress(OSError):
+            if descriptor > 2 and os.get_inheritable(descriptor):
+                found.append(descriptor)
+    return found
+
+
 def _supervisor(command, name, record, lock_descriptor, caller_descriptor,
-                out_descriptor, err_descriptor):
+                out_descriptor, err_descriptor, inherited):
     status = 127
     try:
         os.setsid()
@@ -499,7 +523,7 @@ def _supervisor(command, name, record, lock_descriptor, caller_descriptor,
         try:
             process = subprocess.Popen(
                 command, env=bare(os.environ), stdin=None, stdout=None, stderr=None,
-                pass_fds=(lock_descriptor,))
+                pass_fds=(lock_descriptor, *inherited))
         except OSError as error:
             try:
                 os.write(2, f"{name}: {command[0]}: {error.strerror or error}\n".encode())
@@ -560,20 +584,57 @@ def _finish(record, out_path, err_path, exit_path, started, begun, name, label):
     return _deliver(record, out_path, err_path, exit_path)
 
 
+def _refused(name, record, error):
+    _say(f"{name}: cannot make or open the record {record}: {error.strerror or error}; "
+         "nothing started")
+    return 2
+
+
+def _begin(command, name, record, label, caller, inherited):
+    """Start the run of a new record, and return what `begun` holds."""
+    descriptors = []
+    try:
+        lock = _open_file(os.path.join(record, "lock"), os.O_RDWR | os.O_CREAT)
+        descriptors.append(lock)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+        out = err = _open_file(os.path.join(record, "out"), flags)
+        descriptors.append(out)
+        if not _same_output():
+            err = _open_file(os.path.join(record, "err"), flags)
+            descriptors.append(err)
+        begun = {"label": label, "at": _utc_now(), **snapshot()}
+        _write_json_new(os.path.join(record, "begun"), begun)
+        for stream in (sys.stdout, sys.stderr):
+            with contextlib.suppress(OSError):
+                stream.flush()
+        if os.fork() == 0:
+            _supervisor(command, name, record, lock, caller, out, err, inherited)
+        return begun
+    finally:
+        for descriptor in descriptors:
+            os.close(descriptor)
+
+
 def run(command, name, label):
     """Run `command` under the contract, and return its exit status."""
+    inherited = _inherited()
     command = list(command)
     start = time.monotonic()
     limit = call_seconds(os.environ) or 0
     folder = os.environ.get(FOLDER) or ""
-    record = os.path.join(folder, _key(command))
+    try:
+        here = os.getcwd()
+    except OSError as error:
+        _say(f"{name}: cannot read the working directory: {error.strerror or error}; "
+             "nothing started")
+        return 2
+    record = os.path.join(folder, _key(command, here))
     try:
         os.makedirs(folder, mode=0o700, exist_ok=True)
         caller = _acquire_caller(record, name, label, start)
     except OSError as error:
-        _say(f"{name}: cannot make or open the record {record}: {error.strerror or error}; "
-             "nothing started")
-        return 2
+        return _refused(name, record, error)
     if caller is None:
         return AGAIN
     begun_path = os.path.join(record, "begun")
@@ -584,42 +645,13 @@ def run(command, name, label):
     begun = None
     try:
         if not os.path.exists(begun_path):
-            lock_descriptor = _open_file(
-                os.path.join(record, "lock"), os.O_RDWR | os.O_CREAT)
             try:
-                fcntl.flock(lock_descriptor, fcntl.LOCK_EX)
-                out_descriptor = _open_file(
-                    out_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND)
-                if _same_output():
-                    err_descriptor = out_descriptor
-                else:
-                    err_descriptor = _open_file(
-                        err_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND)
-                begun = {"label": label, "at": _utc_now(), **snapshot()}
-                _write_json_new(begun_path, begun)
-                try:
-                    sys.stdout.flush()
-                except (BrokenPipeError, OSError):
-                    pass
-                try:
-                    sys.stderr.flush()
-                except (BrokenPipeError, OSError):
-                    pass
-                child = os.fork()
-                if child == 0:
-                    _supervisor(command, name, record, lock_descriptor, caller,
-                                out_descriptor, err_descriptor)
-                os.close(lock_descriptor)
-                if err_descriptor != out_descriptor:
-                    os.close(err_descriptor)
-                os.close(out_descriptor)
-                started = True
-            except BaseException:
-                try:
-                    os.close(lock_descriptor)
-                except OSError:
-                    pass
-                raise
+                begun = _begin(command, name, record, label, caller, inherited)
+            except OSError as error:
+                with contextlib.suppress(OSError):
+                    _remove_record(record)
+                return _refused(name, record, error)
+            started = True
         else:
             with open(begun_path, encoding="utf-8") as handle:
                 begun = json.load(handle)
@@ -736,7 +768,7 @@ WAIT_CLEAN_RESTORE = (
 class Call:
     def __init__(self, scene, command, name="short_wait", label=None, seconds=1,
                  folder=None, cwd=None, extra=None, session=None, stdout=subprocess.PIPE,
-                 stderr=subprocess.PIPE):
+                 stderr=subprocess.PIPE, **options):
         command = list(command)
         env = dict(scene.base)
         env[SECONDS] = str(seconds)
@@ -755,7 +787,7 @@ class Call:
             [sys.executable, "-c", SELFTEST_RUNNER, json.dumps(command), name, label,
              scene.module_dir],
             cwd=cwd or scene.root, env=env, stdin=subprocess.DEVNULL,
-            stdout=stdout, stderr=stderr, start_new_session=True)
+            stdout=stdout, stderr=stderr, start_new_session=True, **options)
         scene.processes.append(self.process)
 
     def wait(self, timeout=30):
@@ -1054,6 +1086,20 @@ def case_05_remove_untracked(scene):
     status2, out2, _err2 = scene.call(command, cwd=repo).wait()
     _require(status2 == 0 and out2 == b"RESULT\n", f"next call: {status2} {out2!r}")
     _require(_read(counter) == "run\nrun\n", f"counter was {_read(counter)!r}")
+
+
+def case_05_name_with_quotes(scene):
+    repo = _repo(scene, files={"a/\u00e9.txt": "good\n", "z.txt": "good\n"})
+    counter = os.path.join(scene.root, "counter")
+    release = os.path.join(scene.root, "release")
+    command = [sys.executable, "-c", WAIT_DONE, counter, release]
+    _write(os.path.join(repo, "a/\u00e9.txt"), "changed\n")
+    _waiting_call(scene, command, release, repo)
+    _write(os.path.join(repo, "z.txt"), "changed\n")
+    status, out, err = scene.call(command, cwd=repo).wait()
+    _require(status == 76 and out == b"", f"expected a drop, got {status} {out!r} {err!r}")
+    _require(b"/z.txt changed while it ran, so its result is dropped" in err,
+             f"message did not name z.txt: {err!r}")
 
 
 def case_05_break_restore_edit(scene):
@@ -1498,6 +1544,44 @@ def case_11_folder_refused(scene):
     _require(not os.path.exists(counter), "the command was started")
 
 
+def case_11_begun_refused(scene):
+    counter = os.path.join(scene.root, "counter")
+    os.mkdir(counter)
+    command = [sys.executable, "-c", "import os, sys; os.rmdir(sys.argv[1])", counter]
+    # With this limit a file can be made and not written, as on a full disk.
+    status, out, err = scene.call(
+        command, preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))).wait()
+    _require(status == 2 and out == b"", f"{status} {out!r} {err!r}")
+    _require(err.startswith(b"short_wait: cannot make or open the record ")
+             and err.endswith(b"; nothing started\n") and err.count(b"\n") == 1,
+             f"message was {err!r}")
+    _require(os.path.isdir(counter), "the command was started")
+    _require(not _records(scene.folder), "a record was left behind")
+
+
+def case_11_working_directory_gone(scene):
+    gone = os.path.join(scene.root, "gone")
+    os.mkdir(gone)
+    status, out, err = scene.call(
+        ["true"], cwd=gone, preexec_fn=lambda: os.rmdir(gone)).wait()
+    _require(status == 2 and out == b"", f"{status} {out!r} {err!r}")
+    _require(err.startswith(b"short_wait: cannot read the working directory: ")
+             and err.endswith(b"; nothing started\n") and err.count(b"\n") == 1,
+             f"message was {err!r}")
+
+
+def case_12_descriptors(scene):
+    reader, writer = os.pipe()
+    try:
+        os.write(writer, b"passed on\n")
+        os.close(writer)
+        status, out, err = scene.call(
+            ["cat", f"/dev/fd/{reader}"], seconds=30, pass_fds=(reader,)).wait()
+    finally:
+        os.close(reader)
+    _require(status == 0 and out == b"passed on\n", f"{status} {out!r} {err!r}")
+
+
 CASES = (
     case_01_quick,
     case_02_limit_pipe,
@@ -1507,6 +1591,7 @@ CASES = (
     case_05_edit_tracked,
     case_05_edit_untracked_above,
     case_05_remove_untracked,
+    case_05_name_with_quotes,
     case_05_break_restore_edit,
     case_05_break_restore_delete,
     case_05_break_restore_untracked,
@@ -1531,6 +1616,9 @@ CASES = (
     case_09_statuses,
     case_10_variables,
     case_11_folder_refused,
+    case_11_begun_refused,
+    case_11_working_directory_gone,
+    case_12_descriptors,
 )
 
 
