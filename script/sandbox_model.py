@@ -31,7 +31,8 @@ send out what a session can read.
 
 THE ANSWER. Only listed answer headers pass back, and the body passes unchanged, so
 `content-encoding` is listed: a provider can compress although it was asked not to. A status below
-200, a 3xx, or an answer with neither a length nor chunks is a 502. A chunked answer gets each piece
+200, a 3xx, or an answer with neither a length nor chunks is a 502. A 204 gets no length and no
+chunks, also when a provider names chunks, and no chunk is sent. A chunked answer gets each piece
 as one chunk and a closing chunk only when it ended whole; otherwise the outcome is
 `forwarded <status> broken`, so a client can tell a cut answer from a complete one.
 
@@ -67,13 +68,13 @@ and a login given only by `CLAUDE_CODE_OAUTH_TOKEN` or a macOS keychain is not f
 store is its own, and a new version can change it. Reading it can leave SQLite's `-wal` and `-shm`
 files beside it. A chunked request is refused, and so is an answer with neither a length nor chunks,
 which a gateway of a host might give. A client that leaves is noticed only when the provider next
-sends something. A request still running when the proxy ends has no log line. A log grows and nothing
+sends something. A request still running when the proxy ends may have no log line. A log grows and
 trims it. `serve` takes the trust store from its environment (`SSL_CERT_FILE`), so a launcher that a
 session starts must give it one of its own. `serve` runs on Linux alone, because of `prctl`.
 
 Name: provisional, minted 2026-12-28 (UTC) by lane/773-model-proxy (#773).
 """
-import collections, contextlib, dataclasses, http.client, json
+import collections, contextlib, dataclasses, http.client, json, math
 import os, pwd, re, select, shutil, socket, sqlite3, ssl, stat
 import subprocess, sys, tempfile, threading, time, urllib.parse
 
@@ -132,7 +133,8 @@ def _gateway_address(config):
     key_path = key_setting[len("{file:"):-1]
     if not os.path.isabs(key_path) or any(c in key_path for c in "\0\r\n"):
         raise ModelError("the gateway key is not a file reference")
-    if any(c in base for c in "?#@") or not base.startswith("https://"):
+    if not re.fullmatch(r"[!-~]+", base) or any(c in base for c in "?#@") or \
+            not base.startswith("https://"):
         raise ModelError("the gateway address is not valid")
     try:
         parts = urllib.parse.urlsplit(base)
@@ -210,7 +212,8 @@ def _claude_token(home):
         token, expires = oauth["accessToken"], oauth["expiresAt"]
     except (OSError, ValueError, TypeError, KeyError):
         raise ModelError("the login cannot be read") from None
-    if not isinstance(expires, (int, float)) or isinstance(expires, bool):
+    if not isinstance(expires, (int, float)) or isinstance(expires, bool) or \
+            (isinstance(expires, float) and math.isnan(expires)):
         raise ModelError("the login cannot be read")
     if expires <= time.time() * 1000:
         raise ModelError("the login has expired")
@@ -412,6 +415,8 @@ class ModelProxy:
                 connection.endheaders(bytes(body))
                 response = connection.getresponse()
                 status, answer_length, chunked = response.status, response.length, response.chunked
+                if status == 204:
+                    chunked = False
                 if status < 200 or 300 <= status < 400 or \
                         (answer_length is None and not chunked):
                     raise ValueError("answer cannot be passed on")
@@ -432,12 +437,14 @@ class ModelProxy:
                 elif status != 204:
                     lines.append(f"Content-Length: {answer_length}".encode("ascii"))
                 client.sendall(b"\r\n".join(lines) + b"\r\n\r\n")
-                while piece := response.read1(65536):
-                    if chunked:
-                        client.sendall(f"{len(piece):x}\r\n".encode("ascii") + piece + b"\r\n")
-                    else:
-                        client.sendall(piece)
-                if response.length in (None, 0):
+                if status != 204:
+                    while piece := response.read1(65536):
+                        if chunked:
+                            client.sendall(f"{len(piece):x}\r\n".encode("ascii") + piece +
+                                           b"\r\n")
+                        else:
+                            client.sendall(piece)
+                if status == 204 or response.length in (None, 0):
                     if chunked:
                         client.sendall(b"0\r\n\r\n")
                     whole = True
@@ -759,8 +766,8 @@ def _case_routes(directory):
                 f"{base}: {route}")
     bad = ("http://gateway.example/v1", "https://user@gateway.example/v1",
            "https://gateway.example/v1?x=1", "https://a..b/v1",
-           "https://gateway.example/v 1", "https://[::1]/v1",
-           "https://gateway.example:99999/v1")
+           "https://gateway.example/v 1", "https://gate\nway.example/v1",
+           "https://[::1]/v1", "https://gateway.example:99999/v1")
     for index, base in enumerate(bad):
         path = _gateway_config(directory, f"bad-{index}", base)
         _check_secret(_raised(lambda: make_route("gateway", directory, path)),
@@ -811,7 +818,9 @@ def _case_credentials(directory):
     _check_secret(error, claude, token)
     claude_path = os.path.join(claude, ".claude", ".credentials.json")
     for document in ({"claudeAiOauth": {"accessToken": token}},
-                     {"claudeAiOauth": {"accessToken": token, "expiresAt": str(future)}}):
+                     {"claudeAiOauth": {"accessToken": token, "expiresAt": str(future)}},
+                     {"claudeAiOauth": {"accessToken": token,
+                                        "expiresAt": float("nan")}}):
         _write_json(claude_path, document)
         _check_secret(_raised(lambda: _claude_token(claude)), claude, token)
     _write_claude(claude, token + "\n", future)
@@ -1020,12 +1029,14 @@ def _case_answers(directory):
     provider.respond(_send(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nbody"))
     _expect_refusal(rig.ask(request), 502, "refused provider failed")
     _expect(rig.lines()[-1].endswith(" refused provider failed"), f"log {rig.lines()[-1]}")
-    line, status, headers, body = _exchange(
-        rig, provider, _send(b"HTTP/1.1 204 No Content\r\n\r\n"), request)
-    _expect(status == 204 and body == b"" and _values(headers, "content-length") == [] and
-            _values(headers, "transfer-encoding") == [] and
-            rig.lines()[-1].endswith(" forwarded 204"),
-            f"204 answer {line!r} {headers} {body!r} {rig.lines()[-1]}")
+    for header in (b"", b"Transfer-Encoding: chunked\r\n"):
+        line, status, headers, body = _exchange(
+            rig, provider, _send(b"HTTP/1.1 204 No Content\r\n" + header + b"\r\n"), request)
+        _expect(status == 204 and body == b"" and
+                _values(headers, "content-length") == [] and
+                _values(headers, "transfer-encoding") == [] and
+                rig.lines()[-1].endswith(" forwarded 204"),
+                f"204 answer {line!r} {headers} {body!r} {rig.lines()[-1]}")
     line, status, headers, body = _exchange(
         rig, provider, _send(b"HTTP/1.1 529 Overloaded\r\nContent-Length: 0\r\n\r\n"), request)
     _expect(line == b"HTTP/1.1 529 " and status == 529 and body == b"" and
