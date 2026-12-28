@@ -69,6 +69,7 @@ script/opencode_junior --selftest routes-command
 script/opencode_junior --selftest routes
 script/opencode_junior --selftest run-configuration
 script/opencode_junior --selftest seat-lanes
+script/opencode_junior --selftest seat-requests
 script/opencode_junior --selftest shepherd-seniors
 script/opencode_junior --selftest signals
 script/opencode_junior --selftest sonnet-senior

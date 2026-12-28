@@ -19,7 +19,7 @@ sent_label = "outbound-sent"
 [labels]
 ready = ["triaged", "agent-ready"]
 primary_ready = "triaged"
-holds = ["needs-architect", "needs-bench", "blocked"]
+holds = ["needs-architect", "needs-bench", "needs-owner", "needs-settings", "batching", "blocked"]
 closed = ["wontfix", "duplicate", "invalid"]
 # The configured lease and outbox labels above are added to this list by the loader.
 ignore = ["repo-owners", "outbound-pending", "outbound-sent"]

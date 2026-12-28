@@ -2545,6 +2545,239 @@ def selftest_hand_off(expect):
                 os.environ[name] = value
 
 
+def selftest_seat_requests(expect):
+    """A launched repo-owner seat queues a senior's start that outlives it (`--request`, #166): it
+    is recorded and never run inside the seat, `drain` starts it after the seat has ended, the
+    item is read again then, and each refusal queues nothing. No model, no network."""
+    script = os.path.abspath(__file__)
+    agent_id = os.path.join(os.path.dirname(script), 'agent_id')
+    q = shlex.quote
+    names = ('XDG_CACHE_HOME', 'XDG_STATE_HOME', 'AGENT_WORKFLOW_ORCHESTRATOR',
+             'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG', 'OPENCODE_CONFIG')
+    previous = {n: os.environ.get(n) for n in names}
+    tmp = tempfile.mkdtemp()
+    mark = lambda n: os.path.join(tmp, n)
+    try:
+        os.environ.update(XDG_CACHE_HOME=tmp, XDG_STATE_HOME=mark('state'),
+                          AGENT_WORKFLOW_ORCHESTRATOR=mark('policy.toml'))
+        for n in names[3:]:
+            os.environ.pop(n, None)
+        with open(mark('policy.toml'), 'w', encoding='utf-8') as f:
+            f.write('[host]\nslots = 4\nper_owner = 2\ndisk_floor_gb = 0\nreserve_usd = 1.0\n'
+                    'unfinished_exempt = ["o/r"]\n\n[remediate]\nprune_command = ""\n\n'
+                    '[queue]\norder = "oldest-waiting-first"\n')
+        tree, brief, bindir = mark('tree'), mark('brief.md'), mark('bin')
+        os.mkdir(tree)
+        os.mkdir(bindir)
+        with open(os.path.join(bindir, 'gh'), 'w') as f:
+            f.write(f'#!/bin/sh\ncase "$*" in\n'
+                    f'*"issues(first"*) exec cat {q(mark("issues.json"))};;\n'
+                    f'*timelineItems*) exec cat {q(mark("test4.json"))};;\nesac\nexit 1\n')
+        os.chmod(os.path.join(bindir, 'gh'), 0o755)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(('FAKE_OPENCODE_', 'GIT_'))
+               and k not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID')}
+        env.update(OPENCODE_BIN=STAND_IN, PATH=bindir + os.pathsep + env['PATH'],
+                   FAKE_OPENCODE_PID_FILE=mark('pid'), GIT_CEILING_DIRECTORIES=tmp)
+
+        def put_issues(*numbers, labels=('triaged',)):
+            nodes = [{'number': n, 'labels': {'nodes': [{'name': one} for one in labels]}}
+                     for n in numbers]
+            with open(mark('issues.json'), 'w') as f:
+                json.dump([{'data': {'repository': {'issues': {'nodes': nodes}}}}], f)
+
+        def put_test4(*closers):
+            with open(mark('test4.json'), 'w') as f:
+                json.dump({'data': {'repository': {'issue': {
+                    'blockedBy': {'nodes': []}, 'timelineItems': {'nodes': []},
+                    'closedByPullRequestsReferences': {
+                        'nodes': [{'state': state} for state in closers]}}}}}, f)
+
+        def put_brief():
+            with open(brief, 'w') as f:
+                f.write('requested work')
+
+        def run(*args, **extra):
+            return subprocess.run([script, *args], env=dict(env, **extra), text=True,
+                                  stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+
+        def read(n):
+            try:
+                with open(mark(n)) as f:
+                    return f.read().strip()
+            except FileNotFoundError:
+                return ''
+
+        def result(n):
+            return read(n + '.code'), (read(n + '.err') or read(n + '.out')).split('\n')[0]
+
+        def call(n, *words):
+            at = q(mark(n))
+            return (f'env -u FAKE_OPENCODE_RUN {q(script)} {" ".join(words)} > {at}.out '
+                    f'2> {at}.err; echo $? > {at}.code')
+
+        def ask(*target, parent='"$ME"', role='senior-engineer', detach=True):
+            return ('start', q(tree), q(brief), '--agent', role, '--parent', parent,
+                    *(['--detach'] if detach else []), '--request', *target)
+
+        def inside(role, n, lines):
+            path, done = mark(n + '.sh'), mark(n + '.done')
+            who = (f"ME=$({q(agent_id)} show $FAKE_OPENCODE_SESSION | "
+                   f"awk '$1==\"agent\"{{print $2; exit}}')")
+            with open(path, 'w') as f:
+                f.write('\n'.join([who, f'echo "$ME" > {q(mark(n + "-me"))}', *lines,
+                                   f'touch {q(done)}']) + '\n')
+            target = (['--repository', 'o/r'] if role == SEAT_ROLE
+                      else ['--pull-request', 'o/r#3'])
+            r = run('start', tree, brief, '--agent', role, '--parent', 'none', '--detach',
+                    *target, FAKE_OPENCODE_SAY='done', FAKE_OPENCODE_RUN=f'sh {q(path)}',
+                    FAKE_OPENCODE_RUN_DONE=done)
+            session = session_of_text(r.stdout) or 'ses_missing'
+            run('wait', session, '--timeout', '60')
+            return session
+
+        orchestrator = load_orchestrator()
+        state_path = orchestrator.default_state_path()
+        queue = lambda: orchestrator.snapshot(state_path)['queue']
+        folder = os.path.dirname(session_path('x', '.json'))
+        copies = lambda: len([n for n in os.listdir(folder) if n.endswith(QUEUED_BRIEF)])
+        asked = lambda n: read(n + '.out').rpartition('\nrequested ')[2]
+        queued = lambda position: ('0', f'orchestrator: queued {position} ({REQUESTED_REASON})')
+
+        def empty():
+            with orchestrator.locked(state_path):
+                orchestrator.save_state(state_path, dict(orchestrator.load_state(state_path),
+                                                         queue=[]))
+
+        put_issues(7, 8, 9)
+        put_test4()
+        put_brief()
+        seat = inside(SEAT_ROLE, 'seat', [
+            call('first', *ask('--issue', 'o/r#7')), call('status', 'status'),
+            call('again', *ask('--issue', 'o/r#7')),
+            call('second', *ask('--pull-request', 'o/r#8')),
+            call('third', *ask('--issue', 'o/r#9')), f'rm {q(brief)}'])
+        owner = f'opencode@{local_host()}/{read("seat-me")}'
+        status = read('status.out').split('\n')
+        expect('seat request 1 a seat queues a start on a free slot, and none runs',
+               (result('first'), bool(re.fullmatch(SESSION_FORM, asked('first'))),
+                'slots 1/4' in status, 'queue 1' in status,
+                any(line.startswith(f'queued 1 owner={owner} lane=o/r#7 ') for line in status)),
+               (queued(1), True, True, True, True))
+        expect('seat request 2 a second start on the issue is refused, one on a pull request queued',
+               (result('again'), result('second')),
+               (('2', 'opencode_junior: senior refused: a senior already runs or waits on o/r#7'),
+                queued(2)))
+        expect('seat request 3 the bound of the seat counts what it queued, and leaves no copy',
+               (result('third'), len(queue()), copies()),
+               (('1', f'opencode_junior: not admitted (per_owner cap 2/2 for {owner}, queued '
+                      'starts included); nothing was queued'), 2, 2))
+        first = asked('first')
+        gate, prompt = mark('gate'), mark('prompt')
+        r = run('drain', FAKE_OPENCODE_SAY='done', FAKE_OPENCODE_RUN_DONE=gate,
+                FAKE_OPENCODE_RUN=f'printf %s "$FAKE_OPENCODE_PROMPT" > {q(prompt)}; '
+                                  f'while [ ! -f {q(gate)} ]; do sleep 0.05; done')
+        for _ in range(1200):
+            if os.path.exists(prompt):
+                break
+            time.sleep(0.05)
+        going = run('wait', first, '--timeout', '0')
+        rows = [(row['session'], row['owner'], row['lane'])
+                for row in orchestrator.snapshot(state_path)['rows']]
+        state = read_state(session_path(first, '.json')) or {}
+        open(gate, 'w').close()
+        ended = run('wait', first, '--timeout', '60')
+        expect('seat request 4 drain starts it once the seat has ended, with the copied brief',
+               (session_of_text(r.stdout), going.stdout.strip(), rows, state.get('issue'),
+                state.get('seat_session'), 'requested work' in read('prompt'),
+                read('prompt').split('\n')[0].endswith(f'Parent: {read("seat-me")}'),
+                ended.stdout.split('\n')[0]),
+               (first, f'lane {first} running o/r#7', [(first, owner, 'o/r#7')], 'o/r#7', None,
+                True, True, f'lane {first} succeeded o/r#7'))
+        empty()
+
+        def unreadable():
+            with open(mark('issues.json'), 'w') as f:
+                f.write('x')
+
+        dropped = []
+        for change in (lambda: put_issues(9), lambda: put_issues(7, labels=('triaged', 'blocked')),
+                       lambda: put_test4('OPEN'), unreadable):
+            put_issues(7)
+            put_test4()
+            put_brief()
+            inside(SEAT_ROLE, 'later', [call('later', *ask('--issue', 'o/r#7'))])
+            change()
+            r = run('drain')
+            dropped.append((result('later') == queued(1), r.returncode, r.stdout.strip(),
+                            r.stderr.split('\n')[0].removeprefix(
+                                'opencode_junior: dropped the queued start of o/r#7: senior '
+                                'refused: ')))
+        expect('seat request 5 drain drops an issue that no lane may start on any more', dropped,
+               [(True, 0, 'orchestrator: queue empty', said) for said in (
+                   'o/r#7 is not an open issue',
+                   'o/r#7 is not ready: it is not triaged, is held, or is claimed',
+                   'test 4 refuses o/r#7: closedBy', 'o/r: the issue list is not JSON')])
+        put_issues(7)
+        put_test4('MERGED')
+        inside(SEAT_ROLE, 'taken', [call('taken', *ask('--issue', 'o/r#7'))])
+        expect('seat request 6 the same reading refuses the request itself',
+               (result('taken'), queue()),
+               (('2', 'opencode_junior: senior refused: test 4 refuses o/r#7: closedBy'), []))
+        put_test4()
+
+        form = ('1', 'opencode_junior: --request needs --detach, --agent senior-engineer or '
+                     '--agent lane, and --issue or --pull-request, and no --model or --session')
+        issue = ('--issue', 'o/r#7')
+        inside(SEAT_ROLE, 'forms', [
+            call('no-detach', *ask(*issue, detach=False)), call('no-target', *ask()),
+            call('model', *ask(*issue, '--model', FLASH)),
+            call('opus', *ask(*issue, '--model', CLAUDE_OPUS)),
+            call('role', *ask(*issue, role='junior-engineer')),
+            call('other', *ask('--issue', 'o/other#7')),
+            call('other-pr', *ask('--pull-request', 'o/other#7')),
+            call('parent', *ask(*issue, parent='none')), call('drain', 'drain')])
+        me = read('forms-me')
+        expect('seat request 7 the form, the repository and the parent are held',
+               ([result(n) for n in ('no-detach', 'no-target', 'model', 'opus', 'role')],
+                result('other'), result('other-pr'), result('parent'), result('drain'), queue()),
+               ([form] * 5,
+                ('1', "opencode_junior: --issue o/other#7 is not this seat's repository o/r"),
+                ('1', "opencode_junior: --pull-request o/other#7 is not this seat's repository "
+                      'o/r'),
+                ('1', f"opencode_junior: a seat lane needs --parent {me}, the seat's own agent"),
+                ('1', 'opencode_junior: drain is refused inside a lane session: a session the '
+                      'launcher started cannot start another'), []))
+        for role in ('shepherd', 'senior-engineer', AGENT):
+            inside(role, role, [call(role + '-ask', *ask('--pull-request', 'o/r#7'))])
+        outside = run('start', tree, brief, '--agent', 'lane', '--parent', 'none', '--detach',
+                      '--request', *issue)
+        only = ('opencode_junior: --request queues a start for a repo-owner seat that the launcher '
+                'started, and only from inside it')
+        expect('seat request 8 no other role and no caller outside a seat may ask',
+               ([result(role + '-ask') for role in ('shepherd', 'senior-engineer', AGENT)],
+                (outside.returncode, outside.stderr.split('\n')[0]), queue()),
+               ([('1', only)] * 3, (1, only), []))
+
+        scratch = mark('most.json')
+        rows = [orchestrator._row(mint_session(), who, 'l', pid) for who, pid in (
+            ('o', os.getpid()), ('o', 0), ('p', os.getpid()))]
+        orchestrator.save_state(scratch, {'rows': rows, 'queue': [], 'last_prune': None})
+        answers = [orchestrator.enqueue(scratch, {}, 'o', 'l', 'why', most)
+                   for most in (1, 2, 2, None)]
+        expect('seat request 9 the bound counts live rows and queued starts of that owner alone',
+               ([(one['position'], one['reason']) for one in answers],
+                len(orchestrator.snapshot(scratch)['queue'])),
+               ([(None, 'per_owner cap 1/1 for o, queued starts included'), (1, 'why'),
+                 (None, 'per_owner cap 2/2 for o, queued starts included'), (2, 'why')], 2))
+    finally:
+        for name, value in previous.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def selftest_shepherd_seniors(expect):
     """A launched shepherd's start of a standard lane's senior is queued and never run inside
     it, its brief is copied, a second senior on the pull request is refused, and the other
@@ -9224,8 +9457,12 @@ def prune(value, tree):
     return value
 
 
+with open(os.path.join(ROOT, 'pr-calls'), 'a') as f:
+    f.write(words.get('after', 'first') + '\n')
 with open(os.path.join(ROOT, 'pr-%s.json' % words['number'])) as f:
     node = json.load(f)
+if 'after' in words:
+    node = node['later'].get(words['after']) or sys.exit('gh: no page')
 tree = selection(past(tokens.index('(')))[0]
 print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
 '''
@@ -9701,6 +9938,53 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                    ('gh: no', 'it has more files than one read shows',
                     'the pull request cannot be read'))
 
+            # 10b: every page of the files
+            def paged(count, last='README.md', **later):
+                """What a pull request of `count` files changes in `pull`, `last` being the path of
+                the last one. `later` holds changes to the node of its last page."""
+                paths = [f'src/{n}' for n in range(count - 1)] + [last]
+                parts = [paths[at:at + 100] for at in range(0, count, 100)]
+                nodes = [{'headRefOid': 'a' * 40, 'changedFiles': count, 'files': dict(
+                    listed('path', part, total=min(count, 3000)),
+                    pageInfo={'hasNextPage': n < len(parts), 'endCursor': f'p{n}'})}
+                         for n, part in enumerate(parts, 1)]
+                nodes[-1].update(later)
+                return dict(nodes[0], later={f'p{n}': node for n, node in enumerate(nodes[1:], 1)})
+
+            def reads_of(thunk):
+                """What `thunk` gives, and the pages that it read."""
+                forget('pr-calls')
+                return thunk(), read('pr-calls').split()
+
+            expect('sonnet 10b every page is read, and one page costs one read',
+                   [reads_of(lambda count=count: proof(pull(**paged(count))))
+                    for count in (1, 100, 101, 250)],
+                   [(None, ['first']), (None, ['first']), (None, ['first', 'p1']),
+                    (None, ['first', 'p1', 'p2'])])
+            hook_last = pull(**paged(250, last='script/hooks/x'))
+            expect('sonnet 10b a listed path on the last page only',
+                   proof(hook_last, 'nifeos/agent_workflow#2'),
+                   'it changes script/hooks/x, which the security test lists')
+            moved = 'its head commit or its count of files changed while its files were read'
+            no_page = pull(**paged(250))
+            del no_page['later']['p2']
+            many = 'it has more files than one read shows'
+            expect('sonnet 10b a list that is not whole is refused',
+                   [proof(pull(**paged(250, headRefOid='b' * 40))),
+                    proof(pull(**paged(250, changedFiles=251))),
+                    proof(pull(**paged(250, files=dict(
+                        listed('path', ['x'] * 51), pageInfo={'hasNextPage': False})))),
+                    proof(no_page),
+                    proof(pull(**paged(250, files=dict(
+                        listed('path', ['x'] * 49), pageInfo={'hasNextPage': False})))),
+                    proof(pull(**paged(250, files=dict(
+                        listed('path', []), pageInfo={'hasNextPage': True, 'endCursor': 'p2'}))))],
+                   [moved, moved, moved, 'gh: no page', many, many])
+            expect('sonnet 10b the most files that GitHub lists',
+                   [(found, len(pages)) for found, pages in (
+                       reads_of(lambda count=count: proof(pull(**paged(count))))
+                       for count in (3000, 3001))], [(None, 30), (many, 1)])
+
             # 11: the usage limit. This process is the parent, so a lock it keeps shows.
             put(11, pull())
             forget('runs')
@@ -10108,6 +10392,17 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                         'totalCount': 1, 'nodes': [issue]})),
                     opus_proof(secured(body=body, files=hook), 'nifeos/agent_workflow#41')],
                    [None, None, None])
+
+            far = paged(250, last='script/hooks/x')
+            expect('opus 3 a listed path on the last page only',
+                   [opus_proof(secured(body=body, **far), 'nifeos/agent_workflow#41'),
+                    opus_proof(secured(body=body, **paged(250)), 'nifeos/agent_workflow#41')],
+                   [None, not_shown])
+            put(41, secured(body=body, **far))
+            expect('opus 3 an opencode senior is refused for a listed path on the last page',
+                   raises_failure(lambda: refuse_security_lane('nifeos/agent_workflow#41')),
+                   'senior refused: it changes script/hooks/x, which the security test lists; a '
+                   'security lane takes a Claude Opus senior')
 
             # opus 4: only trusted text
             reviewer = {'__typename': 'Bot', 'login': 'nifeos-reviewer'}
@@ -12566,6 +12861,7 @@ SELFTEST_PARTS = (
     ('nested-reviewers', selftest_nested_reviewers),
     ('hand-off', selftest_hand_off),
     ('shepherd-seniors', selftest_shepherd_seniors),
+    ('seat-requests', selftest_seat_requests),
     ('busy', selftest_busy),
     ('routes', selftest_routes),
     ('routes-command', selftest_routes_command),

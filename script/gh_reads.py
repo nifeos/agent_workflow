@@ -10,7 +10,8 @@ The fleet's sessions share one login's hourly REST and GraphQL allowance, while 
 has an allowance of its own in each organization that nothing used (nifeos/agent_workflow#448). A
 read moves to the `github-reads` row's token, which holds `read` alone, so no mistake here lets a
 call change anything with it. A write never moves. The launcher puts the program first on the
-`PATH` of each session it starts.
+`PATH` of each session it starts, `script/orchestrator pass` and `status --refresh` put it first on
+their own, and the command in the README that starts the orchestrator's own session does it there.
 
 THE RULE. `moves` is True only when every test holds, and an argument it does not know means
 False. A call that stays runs exactly as it does today, so the safe answer is always False.
@@ -48,10 +49,11 @@ without its name passes the check on the answer. An answer that names a private 
 cross-reference in a timeline) or a team asked for review may leave it out when an App's token reads
 it. A read that fails for a true reason (`gh pr checks` with a failed check) runs twice. `gh search`
 stays with the login. A login shell that puts the real `gh` first again goes past the program (not
-measured on macOS), and so does a full path. The orchestrator's own session, which a person starts,
-is not covered. The session could always mint these tokens (`installation_tokens.py`, BUGS), so this
-adds no reach. The first read after a token runs out also mints one and takes longer (1.65 to
-2.15 s, against 0.54 to 0.59 s with the login), so a caller with a short limit may give up on it.
+measured on macOS), and so does a full path. A session that a person starts in another way than the
+README says is not covered. The session could always mint these tokens (`installation_tokens.py`,
+BUGS), so this adds no reach. The first read after a token runs out also mints one and takes longer
+(1.65 to 2.15 s, against 0.54 to 0.59 s with the login), so a caller with a short limit may give up
+on it.
 The names `gh_reads`, `session_path` and `github-reads` are provisional.
 """
 
