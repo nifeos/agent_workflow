@@ -88,8 +88,9 @@ A group of 20 whose every call fails costs five calls, one after the other, befo
 Name: `read_refusals_of`, `read_refusals_slice`, `refusals_from`, `refusals_query`,
 `REFUSALS_FIELDS` and `REFUSALS_TOGETHER` are provisional, minted 2026-12-26 (UTC) in
 nifeos/agent_workflow#448; `read_refusals` and `merged_parts` are provisional, minted 2026-12-26
-(UTC) in nifeos/agent_workflow#724. `trusted_close` and `closed_by_another` are provisional,
-minted 2026-12-26 (UTC) by lane/blocker-closed-by.
+(UTC) in nifeos/agent_workflow#724. `lane_refusals` is provisional, minted 2026-12-27 (UTC) in
+nifeos/agent_workflow#757. `trusted_close` and `closed_by_another` are provisional, minted
+2026-12-26 (UTC) by lane/blocker-closed-by.
 
 Every command but `refusals` reads at most 1000 open issues and 1000 open pull requests of the
 repository.
@@ -650,6 +651,12 @@ def refusals_from(issue, repo, number):
         raise Failure(malformed)
     found = [('blockedBy', None) for node in blockers if node['state'] == 'OPEN']
     found += [('closedBy', None) for node in closers if node['state'] in ('OPEN', 'MERGED')]
+    return found + lane_refusals(repo, number, events)
+
+
+def lane_refusals(repo, number, events):
+    """The `(line, merged_at)` pairs of the lane pull requests among the `events` of issue
+    `number` of `repo`, as `read_refusals` gives them, in event order; a line appears once."""
     lanes = []
     for event in events:
         pull = (event or {}).get('source')
@@ -660,7 +667,7 @@ def refusals_from(issue, repo, number):
                 if pull.get('state') != 'MERGED' or not isinstance(merged_at, str):
                     merged_at = None
                 lanes.append((line, merged_at))
-    return found + lanes
+    return lanes
 
 
 def read_refusals(repo, number, run=None):

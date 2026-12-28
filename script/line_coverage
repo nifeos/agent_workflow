@@ -9,7 +9,8 @@
 run and the lines that did. The scripts are the regular files directly under `script/`,
 `script/hooks/` and `agents/<role>/scripts/` that end in `.py` or whose first line names python. A
 script has a self-test when it is executable and `--selftest` is in its text, or in the text of the
-file of the same name with `.py` added beside it. The self-tests run two at a time. The slowest
+file of the same name with `.py` added beside it, except for a script named in `NO_SELF_TEST`. The
+self-tests run two at a time. The slowest
 start first, and those that must run by themselves run before the others. Each has the checkout as
 working directory, a limit of 1,500 seconds and an environment of `PATH`, a scratch `HOME` of its
 own and `LANG` alone. Each is run by the `python3` of a virtual environment made for the measure,
@@ -71,6 +72,8 @@ SLOWEST = ("script/opencode_junior", "script/orchestrator", "script/canary")
 # The self-tests that run by themselves, before the others. The self-test of `script/stale_lanes`
 # fails when a file in `script/__pycache__` changes while it runs, and other self-tests write there.
 ALONE = ("script/stale_lanes",)
+# Scripts that name `--selftest` only to run it on another script, and have none of their own.
+NO_SELF_TEST = ("script/rehearsal",)
 OUT_OF_TIME = "out of time"
 
 # The module the virtual environment imports. The two paths are written into it, so a child with an
@@ -134,6 +137,8 @@ def scripts_of(root):
 
 
 def has_self_test(root, script):
+    if script in NO_SELF_TEST:
+        return False
     path = os.path.join(root, script)
     if not os.access(path, os.X_OK):
         return False
@@ -413,6 +418,8 @@ SELFTEST_SCRIPTS = {
                    "        sys.exit(1)\n",
     "script/system": "#!/usr/bin/python3 -I\nimport sys\n"
                      "if sys.argv[1:] == ['--selftest']:\n    value = 1  # @ran\n",
+    "script/rehearsal": "#!/usr/bin/env python3\n"
+                        "# runs script/other --selftest\nvalue = 1  # @ran\n",
     "script/short": "#!/usr/bin/env python3\nimport short\nshort.main()  # @ran\n",
     "script/short.py": "import sys\n\n\ndef main():\n"
                        "    if sys.argv[1:] == ['--selftest']:\n        return 0\n",
@@ -509,6 +516,9 @@ def selftest_measure(top, cases):
         ("a script that names /usr/bin/python3 is recorded", ran("script/system", "ran"), result),
         ("a script whose self-test is in its .py file is run", ran("script/short", "ran"),
          result),
+        ("a script that names --selftest only to run another is not run",
+         not ran("script/rehearsal", "ran") and "script/rehearsal:" not in done.stdout,
+         (result["scripts"].get("script/rehearsal"), done.stdout)),
         ("two self-tests run at once",
          not {"script/meet_first", "script/meet_second"} & set(result["failed"]),
          (result["failed"], done.stdout)),
