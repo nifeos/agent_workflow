@@ -848,7 +848,8 @@ def selftest_body():
         'labels': {
             'ready': ('triaged', 'agent-ready'),
             'primary_ready': 'triaged',
-            'holds': ('needs-architect', 'needs-bench', 'blocked'),
+            'holds': ('needs-architect', 'needs-bench', 'needs-owner', 'needs-settings',
+                      'batching', 'blocked'),
             'closed': ('wontfix', 'duplicate', 'invalid'),
             'ledger': 'repo-ledger',
             'ledger_title': 'Repo ledger',
