@@ -505,7 +505,7 @@ repository owner sets (`agents/repo-owner.md`, test 6). Over a `claude_seniors` 
 refuses an opencode senior on it, and that label, set by a trusted account, is the proof for its
 first Opus senior. A pass alone starts it on such a host (`script/orchestrator_opus_issues.py`), one
 in a pass and at most two runs for one labelling. Then, as after three refused starts, the pass posts
-an `Ask:` on the issue and adds `blocked`. Setting the label again permits two more runs:
+an `Ask:` on the issue and adds `needs-owner`. Setting the label again permits two more runs:
 `triage.py release <owner>/<repo> <N> --label security`, then `triage.py security <owner>/<repo>
 <N>`, since GitHub records no event for a label that is already there. A lane that a pass started
 from an issue is counted `opus-elsewhere` after its first draft when no session state on the host
@@ -689,7 +689,7 @@ judge from a dependency's name whether it is ours, and never arm on this table:
 | `rebase` | comment `@dependabot rebase`; the row is `parked: sweep (dependabot command)` |
 | `check` | read the failed checks' logs. A flake or an infrastructure failure is re-run once, by its row in "Routing". A check that fails on the default branch too is a bug that has already merged. When an open `main-red` issue by a trusted author (by the test in "Seating owners") names the failure, start nothing and push nothing; the row is `parked: sweep (main red)`, and this row, not the `main-red` row in "Routing", decides at the next sweep. Otherwise, when a trusted comment on the pull request opens `Escaped defect:` and names the check, start nothing; when, besides, no open `escaped-defect` issue names the check and `script/owner_state show <the owner string in that comment>` prints neither `running` nor `idle`, report it to the orchestrator. When no such comment is there, route it as an escaped defect and, only once the senior has started, comment `Escaped defect: <the failed checks> in <the arm run's URL>, with <the senior's owner string>`. When the start is refused, post no comment, and the next sweep tries again. The row is `parked: sweep (escaped defect)`. When the default branch has the fix and this head does not contain it, comment `@dependabot rebase`; the row is `parked: sweep (dependabot command)`. Any other failure is work for a lane: file the issue and the `Dependency lane:` comment as the `needs-lane` row below says, with the arm run's URL as printed in place of the review's in the `Dependency lane:` comment, with the failed runs linked in the issue, and with a lane ordered to make the bump and to fix what fails. The row is `parked: sweep (lane issue)` |
 | `armed` | the mover is `queue` |
-| `setting` | the arm workflow arms only where the repository allows auto-merge and exactly one merge method. When no trusted comment on the pull request opens `Arming setting:`, file an issue in the repository with the Work form, titled `Settings request: auto-merge and one merge method`, with the label `blocked`. It links the pull request and the arm run and gives what the line prints as allowed ("Settings requests"). Then comment `Arming setting: <the issue's URL>`. The row is `parked: sweep (setting issue)`. When the issue in that comment is closed and the word is still `setting`, report it to the orchestrator |
+| `setting` | the arm workflow arms only where the repository allows auto-merge and exactly one merge method. When no trusted comment on the pull request opens `Arming setting:`, file an issue in the repository with the Work form, titled `Settings request: auto-merge and one merge method`, then hold it with `agents/repo-owner/scripts/triage.py hold <owner>/<repo> <M> --label needs-settings`. It links the pull request and the arm run and gives what the line prints as allowed ("Settings requests"). Then comment `Arming setting: <the issue's URL>`. The row is `parked: sweep (setting issue)`. When the issue in that comment is closed and the word is still `setting`, report it to the orchestrator |
 | `label` | the label is left from an older head or an older judgment, and the arm workflow does not arm while it is on: remove `dependency-review`, then `gh run rerun <run id> -R <owner>/<repo>`; the row is `parked: sweep (arm run)` |
 | `rerun` | `gh run rerun <run id> -R <owner>/<repo>`, without `--failed`, so that it judges the head again; the row is `parked: sweep (arm run)`. When GitHub refuses the re-run, report it to the orchestrator |
 | `stuck` | the arm workflow ran twice and did not arm it: report the run's URL to the orchestrator |
@@ -1101,14 +1101,16 @@ Each sweep runs these steps:
    when its named work landed, or comment why it stays open (a hardware run, a later release, a
    condition the pull request did not meet). Closing the issue, commenting or any edit moves its
    update time past the merge, so the row leaves the next sweep. A comment never ends a hold. Leave
-   the label `blocked` to the repository's owner, whom a pass seats, where it may, once every
-   blocker of the issue that a script can read has landed ("Seating owners").
+   a hold label to the repository's owner, whom a pass seats, where it may, once every blocker of
+   the issue that a script can read has landed ("Seating owners"), and `blocked` to the pass's seat
+   until #810.
 8. Open `weekly-failure` issues in both organizations each need a lane. Which crate repositories are
    behind the newest crate-workflows tag is read from the open `pin-drift` issue in
    nifeos/agent_workflow, not remembered: the weekly pin drift workflow maintains it. List the open
    settings requests with
-   `gh search issues --owner nifeos --owner partsfoundry --state open --label blocked "Settings request" in:title`,
-   and report each as `ORCHESTRATOR <issue URL> settings request` ("Settings requests").
+   `gh search issues --owner nifeos --owner partsfoundry --state open --label needs-settings "Settings request" in:title`,
+   and once more with `--label blocked` for a request from before that label, and report each as
+   `ORCHESTRATOR <issue URL> settings request` ("Settings requests").
 9. Any row without a mover gets one in the same turn, by the routing table. A pull request
    `script/stale_lanes` listed is such a row. When the routing table gives a mover GitHub does not
    record (`parked: ...` or `watcher on ...`), record it in the local state with
