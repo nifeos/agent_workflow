@@ -313,10 +313,10 @@ issue changes. Set the right one, higher or lower, with `triage.py set-priority 
 <N> --priority <word> --reason <why>`, which comments on the issue with the reason. It refuses
 to go below an escaped defect's Severity or below what an open issue that waits behind the issue
 needs; it leaves a level that a person set by hand, where the owner comments on the issue instead.
-`urgent` is set only on an escaped defect with Severity `high`. When other work meets the
-definition of `urgent`, set `high`; broken merged code is filed as an escaped defect. When the
-roadmap shows that an accepted issue's priority is too low, or an issue that waits on it has a
-higher one, set it higher the same way.
+`triage.py set-priority` accepts `urgent` for work that meets the definition and is not an
+escaped defect; an escaped defect takes `urgent` only with Severity `high`. Broken merged code
+is filed as an escaped defect. When the roadmap shows that an accepted issue's priority is too
+low, or an issue that waits on it has a higher one, set it higher the same way.
 
 You may run `triage.py migrate <owner>/<repo> --dry-run`, which lists what the triaged issues lack;
 report its last line. Never run it with `--write` unless the ask for the live run, on
