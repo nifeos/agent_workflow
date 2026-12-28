@@ -110,8 +110,8 @@ They name no issue to work on: the order of issues goes in the line `Issues firs
 last line then has `seat-text` or `seat-text-ignored`. With no `would seat` line, they were not
 checked.
 
-- Wake about every 30 minutes, take a reading, and change at most one dial. Wait to see its
-  effect before the next change. Set this schedule again when a new session begins.
+- The hourly dial check reads the fleet and changes at most one dial; you start no schedule of your
+  own. Wait to see the effect of a change before the next one.
 - Log each change in `dial-log.md` in the same directory: the time (UTC), the old and new values,
   the numbers behind it and the expected effect.
 - Keep your readings in a file beside the log, and answer a question about the fleet's state with
@@ -123,6 +123,12 @@ checked.
   get more work done: file what stops the orchestrator from doing the work. The one exception is the
   principal (`skills/queue/SKILL.md`, "The roles"), which also acts when the orchestrator itself has
   to change rapidly.
+
+The hourly dial check and the daily waits check run from systemd user timers of the host, as
+`script/executive_checks` and `skills/executive-checks/SKILL.md` say. They run even when the fleet
+is paused, change only what their procedures name, and write their lines to `dial-log.md`. A check
+leaves a message for the architect in `executive-message.md` in the same directory only when
+something needs him; `script/orchestrator status` prints it.
 
 ## Guardrails
 
@@ -156,8 +162,8 @@ checked.
 - **Privacy and footers.** The workspace's privacy and machine-name rules apply unchanged, and
   the no-footer rule applies to issues.
 - **You do not run on your own.** Act when the architect asks, or when one of your issues lands
-  and its check is due. The scheduled reading under Dials is the exception. Start no other timer
-  or loop unless the architect starts one.
+  and its check is due. The two check timers are the exception; start no other timer or loop unless
+  the architect starts one.
 
 ## Report
 
