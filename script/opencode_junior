@@ -306,6 +306,10 @@ prints `stopped <session>` when the run has ended. Only the agent that the ledge
 run's parent may: an ancestor further up is refused, and so is the agent of a session that only
 continued the run. Inside a session that the launcher started, `--parent` must be that session's own
 agent, read from the process table as `hand-off` reads it; outside one, nothing proves the name.
+So a reviewer that a senior run by opencode's `subagent` tool started (nifeos/agent_workflow#512)
+cannot be stopped from inside the launched session: the senior is not that session's agent, and the
+session's agent is not the run's parent. Stop it from outside, with the senior's agent as
+`--parent`.
 `--parent none` is refused, since a run with no parent was started by a person or a pass, and a
 person ends it. Refused too are a session the ledger does not know, a run that is not going (one
 that waits in the queue, is handed off or is only just admitted among them), a run whose launcher
@@ -492,8 +496,16 @@ does this start in any other launched session but a shepherd's, which is queued 
 allowed inside a launcher session (nifeos/agent_workflow#294): a lane's senior starts its plan or
 final reviewer in the foreground and waits for it. The launcher allows it only when its nearest
 launcher ancestor started a `senior-engineer`, `lane` or `shepherd` (`run --standalone --agent <role> --format
-json --session <S>`), holds that session's orchestrator row, and `--parent` is that senior's own
+json --session <S>`), holds that session's orchestrator row, and `--parent` is the calling
 agent (`reviewer_parent_of_caller`); otherwise it is refused, as with `--detach` or `--session`.
+The calling agent is the one of the session that `OPENCODE_SESSION_ID` names, which opencode sets
+in each shell call: the launched session itself, or a session under it that opencode's `subagent`
+tool started, whose agent must descend from the launched session's in the ledger and be a
+`senior-engineer`, `lane` or `shepherd` too (nifeos/agent_workflow#512). Without the variable it is
+the launched session's agent. The caller can edit the variable, so it only picks among the agents
+under the launched session, which the process table names: a forged one changes whose child the
+reviewer is and whose `per_owner` bounds it, never whether a session outside a launched senior or
+shepherd may start one.
 Its admission owner is the senior's owner string, so the reviewer is a row in `status` beside the
 senior and `per_owner` bounds it. No reviewer is put on the queue, whoever starts it, and one is
 admitted as under `order = "oldest-waiting-first"`, so a queued request never holds it back: a
@@ -6139,12 +6151,15 @@ def agent_of_session(session):
     return record['agent'] if record is not None else None
 
 
-def reviewer_parent_of_caller(parent, table=None, pid=None, state_path=None):
-    """The session of the senior this process runs under, which may start a pull-request-reviewer
-    in the foreground (#294): the nearest launcher ancestor started a `senior-engineer`, `lane` or `shepherd`
-    (`launched_session`), the launcher holds that session's orchestrator row, and `parent` is that
-    senior's agent. The reviewer is a child of the senior and counts in `status` like any run; it
-    can start nothing itself, since it is not a senior. Raises Failure otherwise."""
+def reviewer_parent_of_caller(parent, table=None, pid=None, state_path=None, env=None):
+    """The launched session this process runs under, which may start a pull-request-reviewer
+    in the foreground (#294): the nearest launcher ancestor started a `senior-engineer`, `lane` or
+    `shepherd` (`launched_session`), the launcher holds that session's orchestrator row, and
+    `parent` is the calling agent. That is the agent of the session `OPENCODE_SESSION_ID` names:
+    the launched session, also when the variable is unset, or one its `subagent` tool started, of
+    one of the same roles and under the launched session's agent in the ledger (#512). The
+    reviewer is a child of the calling agent and counts in `status` like any run; it can start
+    nothing itself, since it is not a senior. Raises Failure otherwise."""
     refusal = Failure(f'--agent {REVIEW_ROLE} inside a lane session is allowed only to the '
                       f'senior-engineer, lane or shepherd that the launcher started, which waits for it')
     table = process_arguments() if table is None else table
@@ -6154,7 +6169,15 @@ def reviewer_parent_of_caller(parent, table=None, pid=None, state_path=None):
     ancestor, _role, session = found
     if launched_row(ancestor, session, state_path) is None:
         raise refusal
-    senior = agent_of_session(session)
+    calling = (os.environ if env is None else env).get('OPENCODE_SESSION_ID') or session
+    senior = agent_of_session(calling)
+    if senior is not None and calling != session:
+        ids = load_agent_id()
+        records = ids.agents(ids.read_rows(ids.default_ledger()))
+        if not minted_under(ids, records, records[senior], session):
+            senior = None
+        elif records[senior]['agent_type'] not in REVIEW_PARENTS:
+            raise refusal
     if senior is None or parent != senior:
         raise Failure(f"a reviewer needs --parent {senior or 'unknown'}, the caller's own agent")
     return session
@@ -7640,10 +7663,33 @@ def selftest_nested_reviewers(expect):
                 f'{seat_call} > {mark("secure.out")} 2> {mark("secure.err")}; '
                 f'echo $? > {mark("secure.code")}', *bounded_calls, f'touch {q(seat_done)}'])
             shep_done = os.path.join(tmp, 'shep.done')
+            # sessions that opencode's `subagent` tool started: opencode names the calling one in
+            # OPENCODE_SESSION_ID, and the shell shares the launched session's process
+            outside = ids.mint(ledger, None, 'opencode', handle='ses_nestedoutside', model=FLASH,
+                               agent_type='senior-engineer')
+
+            def minted(variable, handle, role):
+                return (f'{variable}=$({q(agent_id)} new --parent "$ME" --harness opencode '
+                        f'--handle {handle} --agent-type {role})')
+
+            def calling(session):
+                return f'{quick} OPENCODE_SESSION_ID={session}'
+
             shep = write_script('shep.sh', [
                 self_line, f'echo "$ME" > {mark("shep.me")}',
                 reviewer_start('byshep', '"$ME"', quick),
                 reviewer_start('shepwrong', other, quick),
+                minted('SUB', 'ses_nestedsenior', 'senior-engineer'),
+                minted('SUBJUNIOR', 'ses_nestedjunior', AGENT),
+                f'echo "$SUB" > {mark("sub.me")}',
+                reviewer_start('subown', '"$SUB"', calling('ses_nestedsenior')),
+                reviewer_start('subshep', '"$ME"', calling('ses_nestedsenior')),
+                reviewer_start('shepown', '"$ME"', calling(who)),
+                reviewer_start('shepsub', '"$SUB"', calling(who)),
+                reviewer_start('juniorown', '"$SUBJUNIOR"', calling('ses_nestedjunior')),
+                reviewer_start('juniorshep', '"$ME"', calling('ses_nestedjunior')),
+                reviewer_start('outside', outside, calling('ses_nestedoutside')),
+                reviewer_start('unknown', '"$ME"', calling('ses_nestedunknown')),
                 f'touch {q(shep_done)}'])
             try:
                 r = run('start', tmp, brief, '--agent', 'senior-engineer', '--parent', 'none',
@@ -7725,16 +7771,38 @@ def selftest_nested_reviewers(expect):
                 shep_session = session_of_text(r.stdout)
                 watched.append(shep_session)
                 if shep_session:
-                    run('wait', shep_session, '--timeout', '30')
+                    run('wait', shep_session, '--timeout', '60')
                 expect('nested reviewer 10 a launched shepherd starts a reviewer for its own agent',
                        (first('byshep.code'), first('shepwrong.code'), first('shepwrong.err')),
                        ('0', '1', f"opencode_junior: a reviewer needs --parent {first('shep.me')}, "
                                   f"the caller's own agent"))
+                only_senior = (f'opencode_junior: --agent {REVIEW_ROLE} inside a lane session is '
+                               f'allowed only to the senior-engineer, lane or shepherd that the '
+                               f'launcher started, which waits for it')
                 expect('nested reviewer 8 a junior may not start a reviewer',
-                       (first('byjunior.code'), first('byjunior.err')),
-                       ('1', f'opencode_junior: --agent {REVIEW_ROLE} inside a lane session is '
-                             f'allowed only to the senior-engineer, lane or shepherd that the launcher '
-                             f'started, which waits for it'))
+                       (first('byjunior.code'), first('byjunior.err')), ('1', only_senior))
+
+                def needs(agent):
+                    return (f'opencode_junior: a reviewer needs --parent {agent}, '
+                            f"the caller's own agent")
+
+                def answer(name):
+                    return first(name + '.code'), first(name + '.err')
+
+                shep_me, sub_me = first('shep.me'), first('sub.me')
+                records = ids.agents(ids.read_rows(ledger))
+                expect('nested reviewer 11 a subagent senior starts a reviewer as its own child',
+                       (first('subown.code'), [r['agent_type'] for r in records.values()
+                                               if sub_me and r['parent'] == sub_me]),
+                       ('0', [REVIEW_ROLE]))
+                expect("nested reviewer 12 a subagent senior may not name the shepherd's agent",
+                       answer('subshep'), ('1', needs(sub_me)))
+                expect('nested reviewer 13 a shepherd names itself, not its subagent',
+                       (first('shepown.code'), answer('shepsub')), ('0', ('1', needs(shep_me))))
+                expect('nested reviewer 14 a subagent junior may not start a reviewer',
+                       (answer('juniorown'), answer('juniorshep')), (('1', only_senior),) * 2)
+                expect('nested reviewer 15 a session not under the launched one is refused',
+                       (answer('outside'), answer('unknown')), (('1', needs('unknown')),) * 2)
             finally:
                 for session in watched:
                     pid = launcher_of(session)
