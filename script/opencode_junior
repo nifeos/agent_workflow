@@ -632,21 +632,23 @@ is refused as it is for any other role, and no start reads GitHub for this. A pa
 A security lane with no pull request yet is started from its issue: `start --agent
 senior-engineer|lane --model claude-code/claude-opus-5.6 --detach --issue <owner>/<repo>#<N>`.
 There the positive reason is the label `security`, set by a trusted account, with the rest of
-`issue_refusal` in `script/security_senior.py`. An ordinary issue, without the label `security`,
-also takes the first senior of a standard issue on Claude Opus while `claude_standard_until` is
-set and its time is not past: its proof is `issue_refusal` of `script/standard_senior.py`, and
-the label is read there, so a start asked for as security work is judged as standard once its
-label is gone. The bounds are three: at 0 no standard start; at 1 a standard senior may take the
-one place, and security work that becomes ready meanwhile waits for the end of that run, at most
-two hours by the default of `--timeout`, though a start by hand can name a longer one; at 2 or
-more one place stays free for security work after the start. The launcher cannot see whether
+`issue_refusal` in `script/security_senior.py`. An ordinary issue, one without the label
+`security`, is a standard issue while `claude_standard_until` is set and its time is not past, and
+its first senior may be a Claude Opus one: its proof is `issue_refusal` of
+`script/standard_senior.py`, and the label is read there, so a start asked for as security work is
+judged as standard once its label is gone. The bounds are three: at 0 no standard start; at 1 a
+standard senior may take the one place, and security work that becomes ready meanwhile waits for
+the end of that run, at most two hours by the default of `--timeout`, though a start by hand can
+name a longer one; at 2 or more one place stays free for security work after the start. The
+launcher cannot see whether
 security work waits, so such a start is on the person's word. A standard start holds
 `claude-standard.senior-lock` through `standard_place`, which refuses while another standard Opus
 senior runs and tests the host's room with `standard_room`, and at 2 or more takes a slot again
 to keep one place free for a security lane (`no place stays free for a security lane`). Its
-session state carries `lane_class` `standard`; no other state has the field. Over 0, the start
-needs `--detach` and one of `--pull-request` and `--issue`: `a Claude Opus senior needs --detach,
-and --pull-request or --issue`. No senior runs on Opus 5.5.
+session state carries `lane_class` `standard`; no other state has the field. The name `lane_class`
+is provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#556. Over 0, the start needs
+`--detach` and one of `--pull-request` and `--issue`: `a Claude Opus senior needs --detach, and
+--pull-request or --issue`. No senior runs on Opus 5.5.
 
 The class, in both directions. An Opus start needs a positive reason that the lane is security
 work, save on a standard issue (above). Over a bound of 0, an opencode start of a lane role with
@@ -4477,18 +4479,12 @@ def refuse_opus_start(lane, session, seniors, issue=False, drained=False):
         if lane_class == 'standard':
             held.append(standard_place(seniors, orchestrator, drained=drained))
         return held, lane_class
-    except SeniorRefused:
+    except BaseException as err:
         for fd in held:
             os.close(fd)
-        raise
-    except Exception as err:
-        for fd in held:
-            os.close(fd)
+        if isinstance(err, SeniorRefused) or not isinstance(err, Exception):
+            raise
         raise SeniorRefused('opus senior refused: ' + ' '.join(str(err).split())[:200])
-    except BaseException:
-        for fd in held:
-            os.close(fd)
-        raise
 
 
 def refuse_security_lane(pull_request):

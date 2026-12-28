@@ -11548,7 +11548,7 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                 default_state_path=orchestrator.default_state_path,
                 waiting_reviews=orchestrator.waiting_reviews, snapshot=bad)
                 for bad in (bad_snapshot, not_list_snapshot)]
-            expect('standard 14 standard_room reads a failed or malformed snapshot as no review',
+            expect('standard 14 standard_room refuses on a failed or malformed snapshot',
                    [standard_room(stand_in, utc_clock()) for stand_in in stand_ins],
                    ['the review queue was not read'] * 2)
 
@@ -11705,6 +11705,45 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                    (ran_standard, after_run, refused_standard, after_refusal),
                    (started_well, True,
                     (*refused_by('opus senior refused: a review waits'), None), True))
+
+            clean_room()
+            key_in_host(time_at(3600))
+            bound(2)
+
+            def outcome(thunk):
+                try:
+                    return thunk()
+                except Exception as err:
+                    return (type(err).__name__, str(err))
+
+            def bad_policy(announce=False):
+                raise orchestrator.Error('bad policy')
+
+            bad_error = types.SimpleNamespace(Error=orchestrator.Error,
+                                              load_policy=bad_policy)
+            no_time = types.SimpleNamespace(
+                Error=orchestrator.Error,
+                load_policy=lambda announce=False: {'claude_standard_until': 'no time'})
+            no_text = types.SimpleNamespace(
+                Error=orchestrator.Error,
+                load_policy=lambda announce=False: {'claude_standard_until': 5})
+            real_week = globals()['read_claude_week']
+
+            def bad_week(path):
+                raise ValueError('bad week')
+
+            globals()['read_claude_week'] = bad_week
+            try:
+                week = outcome(lambda: standard_room(orchestrator, utc_clock()))
+            finally:
+                globals()['read_claude_week'] = real_week
+            expect('standard 18 a policy error is a Failure, and a time or a week that cannot be '
+                   'read gives none',
+                   [outcome(lambda: standard_until(bad_error)),
+                    outcome(lambda: standard_until(no_time)),
+                    outcome(lambda: standard_until(no_text)), week],
+                   [('Failure', 'bad policy'), None, None,
+                    'the use of the week was not read in the last 6 hours'])
 
             host_lines[0] = 'unfinished_exempt = ["o/r", "nifeos/agent_workflow"]\n'
             bound(1)
