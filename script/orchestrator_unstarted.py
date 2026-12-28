@@ -126,7 +126,8 @@ credit) or has `idle-skipped` for `no-room` or `no-ended-senior` reads no board;
 is on another host is left out for three hours, and the sweep's `release` route takes it once
 stale; one whose owner line is `none` after work on another host is listed, until #802; a lane
 whose owner works outside the launcher is listed after a quiet hour; a live run with no output is
-not listed for three hours (#819); any comment restarts the hour, and one that no bot wrote
+a task line of its own from `script/orchestrator_silent.py` (#819) and not on this list; any
+comment restarts the hour, and one that no bot wrote
 restarts the three hours too; a lane that this pass starts right after the list is written stays on
 it until the next pass that reads the board; review threads are not read, so `it is armed and has
 not merged` can mean an open one; a pull request of an author that is not trusted, Dependabot's

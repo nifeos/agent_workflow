@@ -2804,7 +2804,7 @@ def selftest_seat_requests(expect):
                 f.write('x')
 
         dropped = []
-        for change in (lambda: put_issues(9), lambda: put_issues(7, labels=('triaged', 'blocked')),
+        for change in (lambda: put_issues(9), lambda: put_issues(7, labels=('triaged', 'needs-bench')),
                        lambda: put_test4('OPEN'), unreadable):
             put_issues(7)
             put_test4()

@@ -60,7 +60,8 @@ could not be read. CI runs it on every pull request, and a pull request merges o
 `script/ownership_table --selftest`,
 `script/visible_text --selftest`, `script/owners --selftest`, `script/gh_reads --selftest`,
 `script/stable --selftest`, `script/stable_worktree --selftest`, `script/canary --selftest`,
-`script/heavy --selftest`, `script/reproduction --selftest`, `script/rework_report --selftest`,
+`script/heavy --selftest`, `script/short_wait.py --selftest`, `script/reproduction --selftest`,
+`script/rework_report --selftest`,
 `script/scratch_sweep --selftest`, `script/low_risk_review.py --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
 The self-test of `script/opencode_junior` runs as one check for each of its parts, at the same time as
@@ -187,7 +188,7 @@ dry run is run, in `provider-refuses`, `local-fault` and `slots-kept`, since a r
 to run inside a session the launcher started and a scenario must pass there; `reviewer-refused` runs
 `script/review_wait next` and `script/opencode_junior drain` in place of a pass. Its returning
 senior is a child process of the shepherd's script: the shepherd's queued start is not rehearsed,
-and `selftest_shepherd_seniors` covers it. `inbox.py`, `read.py`, `ruling.py`, `holds.py` and
+and `selftest_shepherd_seniors` covers it. `inbox.py`, `read.py`, `ruling.py` and
 `deps.py migrate` are not run;
 and the stand-in knows only what is written in it, so a change in GitHub's own answers is not seen.
 
@@ -1353,7 +1354,9 @@ starts it. While the provider refuses calls a pass starts no run on it, reports 
 again once an hour ("When the provider refuses"). Every pass that reads the board writes to
 `standing.json` on the host the list of standing lanes, with the reason
 (`script/orchestrator_unstarted.py`), and after an ended sweep its line has `orchestrator <n>
-(<session>)`, the count of that sweep's `ORCHESTRATOR` lines. A pass calls no
+(<session>)`, the count of that sweep's `ORCHESTRATOR` lines. Every pass, including one that ends
+early for slots, notes `no-output <n>` on its line when `n` live runs have given no output for an
+hour (`script/orchestrator_silent.py`), from host files only. A pass calls no
 model, except in the small run that asks a held provider, and it waits for no other run. A person
 runs it, or the timer below, once a person has turned that on.
 Like `pause` and `start`, it is refused inside a session the launcher started. `script/orchestrator
@@ -1365,7 +1368,9 @@ than 30 minutes. That line does not say that the checkout is behind main. When t
 two passes or more all ended `checkout-changed`, it prints `checkout changed since <time>: <files>;
 no pass starts anything until these are put back`, and the second of them wrote the same to
 `pass.log` as an `ORCHESTRATOR` line. Last it prints the `standing` line of the standing lanes and
-then one `task` or `waits` line for each, oldest first, with its reason.
+then one `task` or `waits` line for each, oldest first, with its reason. After those lines it
+prints one `task <session> <m>m lane=<lane> has given no output` line for each live run with no
+output for an hour, oldest first, computed afresh on each call.
 
 A pass that leaves work waiting with no slot free keeps the slots that this work needs: for 10
 minutes the launcher refuses new work those slots, so that a new lane does not take one before the
@@ -1408,7 +1413,7 @@ record. A pass that has a new junior end to read costs one GraphQL point more. W
 know one of those pull requests, it costs one more for each. The full check of a repository runs at
 most once in 15 minutes, and once an hour when nothing changes there, save for a repository that the
 pass did not reach in its second round, which the next pass checks again, and costs a few requests
-for its issues and asks and more for each blocker, ready issue, held issue and open pull request it
+for its issues and asks and more for each blocker, ready issue and open pull request it
 reads. A repository with an accepted assigned issue in its second round also costs one GraphQL read
 for its lapsed claims, and up to two more for each such issue when GitHub refuses that read. An
 assigned issue by an author who is not trusted costs the reads of its acceptance; one with no
@@ -1426,9 +1431,8 @@ the exception: its repository rests 10 minutes after the attempt, and after that
 count is at the limit. The cap does this once for a repository: while a second such seat is still
 recorded, which ends 2 hours after a pass last recorded it, the repository rests as usual. A pass
 seats owners for ready issues and asks first, and then, in the repositories where it found neither,
-for untriaged issues that an owner can act on and for issues whose hold looks over because every
-blocker has landed and for assigned issues whose claim has lapsed. The same such work, unchanged,
-gets two seats and then none for 24 hours. A pass
+for untriaged issues that an owner can act on and for assigned issues whose claim has lapsed. The
+same such work, unchanged, gets two seats and then none for 24 hours. A pass
 first runs `script/stable_worktree move`, and one that moved the checkout ends there, so the next
 runs the new code. `move` also detaches a checkout that is on `main` with no change and no commit of
 its own; any other branch, and a `main` with a change or a commit of its own, ends every pass as
@@ -2072,21 +2076,6 @@ the author nor a person who can write to the repository was the last to edit a c
 who can write. In both cases it removes an `architect-ruled` left from an earlier ruling.
 `ruling.py asks <owner>/<repo>` lists the asks that wait on the repository's owner, and the labelled
 items whose reason the owner audits.
-
-## Landed holds
-
-The label `blocked` is retired on issues (`agents/repo-owner.md`, "What holds an issue"). These
-commands read the issues that still carry it, until nifeos/agent_workflow#810.
-`holds.py release <owner>/<repo>` takes `blocked` off again when that record explains the whole hold
-and every blocker is a merged pull request. It takes off no other label, and it leaves a hold with
-any sign of a second reason alone.
-
-`holds.py landed <owner>/<repo>` lists the open issues labelled `blocked` whose blockers have all
-landed and that nothing else it reads holds, for the repository's owner to decide. It changes
-nothing on GitHub. All three read only the comments of trusted authors, so an
-outsider's comment neither lists an issue, nor releases one, nor takes one off the list. While an
-account that is neither the author nor a member was the last to edit one of them, the hold is the
-owner's: `release` names the issue with that reason, and `landed` does not list it.
 
 ## Dependency reviews
 
