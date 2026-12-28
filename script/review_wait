@@ -3010,7 +3010,9 @@ def selftest_kind(check, posted, member, stranger):
         if args[1] == 'graphql':
             if isinstance(state['node'], Exception):
                 raise state['node']
-            return json.dumps({'data': {'repository': {'pullRequest': state['node']}}})
+            later = any(word.startswith('after=') for word in args)
+            return json.dumps({'data': {'repository': {
+                'pullRequest': state['node']['later'] if later else state['node']}}})
         if args[1] == f'repos/{state["repository"]}/pulls/9':
             return json.dumps({'body': 'Security: no', 'head': {'sha': head}, 'base': {
                 'ref': 'main', 'repo': {'default_branch': 'main',
@@ -3110,6 +3112,23 @@ def selftest_kind(check, posted, member, stranger):
             ('no, with a full stop', short(1), {'body': 'Security: no.'}),
             ('a reason on two lines', short(1), {'body': 'Security: no (it reads\nonly)'})):
         ask(name, want, **changes)
+
+    def paged(*last, after=head):
+        """What a pull request of 101 files changes in `node`, `last` being the paths of its second
+        page and `after` the head commit that this page gives."""
+        first = [{'path': f'src/{n}'} for n in range(100)]
+        return {'headRefOid': head, 'changedFiles': 101,
+                'files': dict(many(*first, total=101),
+                              pageInfo={'hasNextPage': True, 'endCursor': 'p1'}),
+                'later': {'headRefOid': after, 'changedFiles': 101,
+                          'files': dict(many(*({'path': path} for path in last)),
+                                        pageInfo={'hasNextPage': False})}}
+
+    ask('101 files', short(1), **paged('src/100'))
+    ask('a listed path on the second page',
+        f'full: it changes {revoke}, which the security test lists', **paged(revoke))
+    ask('an empty second page', more, **paged())
+    ask('the head moved between two pages', 'Failure', **paged('src/100', after='0' * 40))
 
     neither = f'full: the verdict of r/1 is neither "{SHOULD_FIX}" nor "{AS_IS}"'
     for name, first in (('blocking verdict', final(1, blocked)),

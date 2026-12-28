@@ -14,13 +14,15 @@ organizations that carry the label `security`, the oldest first, without the rep
 turn is proved, at most `PROOFS` in one pass, and the pass starts at most one. An issue rests
 `HAND_OFF_MINUTES` after it was tried or refused by the proof, is left while a senior runs or waits
 on it, and is left while the cap on unfinished pull requests would refuse its lane.
+The proofs of one pass read the issues of a repository, its edges and test 4 of the issues they will
+come to once (`Reads`), so an answer can be as old as the pass; the launcher reads all of it again.
 
 The senior is started as `start <worktree> <brief> --agent senior-engineer --parent none --model
 claude-code/claude-opus-5.6 --detach --issue <issue>`, with the launcher of the checkout that
 `run_root` gives, in it. The brief is `pass-briefs/opus-issue--<owner>--<repo>--<N>.md` and holds no
 text of GitHub. An issue with `ISSUE_RUNS` runs since its label was set, none of them `launcher
 error`, or with `START_TRIES` refused starts, is held, and the pass asks on the issue and adds
-`blocked` (`script/orchestrator_asks.py`). Setting the label anew frees it.
+`needs-owner` (`script/orchestrator_asks.py`). Setting the label anew frees it.
 
 THE MEMORY. `opus_issues` of `pass.json` holds per issue, in lower case, `at`, the time of the last
 try or refused proof, and once a proof gave no reason `since`, the time the label was set, with
@@ -46,8 +48,10 @@ for another reason that lasts, is shown by a dry run only.
 Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495: this module,
 `opus_issues`, `ISSUE_RUNS`, `PROOFS`, `START_TRIES`, `SEARCH`, `COMMENTS_QUERY`, `brief_text`,
 `pass-briefs/opus-issue--<owner>--<repo>--<N>.md` and the key `opus_issues` of `pass.json`.
+`Reads`: provisional, minted 2026-12-28 (UTC) by lane/774-app-reads.
 """
 
+import contextlib
 import datetime
 import json
 import os
@@ -80,8 +84,12 @@ def brief_text(issue, may_arm):
         'nifeos/agent_workflow. It is `Security: yes`, and the body of your pull request says so '
         'on a line of its own with the reason.',
         '- First read the state of each thing its Dependencies or Needs field names. When one is '
-        f'still open, run `agents/repo-owner/scripts/triage.py hold {reference} --label blocked`, '
-        'say why in a comment on the issue, and end.',
+        f'still open, record it with `gh issue edit {number} -R {repository} --add-blocked-by '
+        '<its URL>`, for a pull request with the URL of the issue that it closes, say so in a '
+        f'comment on the issue, and end. Where it closes none, run '
+        f'`agents/repo-owner/scripts/triage.py hold {reference} --label needs-owner`, link the '
+        'pull request in a comment on the issue, and end: the repository\'s owner files the issue '
+        'that is missing.',
         f"- Claim as the repository's `AGENTS.md` says, on `lane/{number}-<slug>`, in a new "
         'worktree of a clone of that repository on this host. The directory you start in is the '
         "launcher's: write nothing there.",
@@ -92,7 +100,7 @@ def brief_text(issue, may_arm):
         'every checkout. Where the repository has no `AGENTS.md`, claim with an empty `claim:` '
         'commit on the branch and a draft pull request that opens with the lane line.',
         '- If something stops you before the draft exists, say why in a comment on the issue, run '
-        f'`agents/repo-owner/scripts/triage.py hold {reference} --label blocked`, and end.',
+        f'`agents/repo-owner/scripts/triage.py hold {reference} --label needs-owner`, and end.',
         '- ' + may_arm.replace('this pull request', "the lane's pull request"),
         '- Take this lane until its pull request is armed. If something stops you after the draft '
         'exists, end as your definition says for it, with a WAITING or STOP line or an Ask: '
@@ -118,6 +126,41 @@ def read_issues(round_):
         found.append((repository, number))
     total = answer.get('total_count')
     return found, type(total) is int and total == len(answer['items'])
+
+
+class Reads:
+    """What the proofs of one pass read of a repository, each read once: the `reads` of
+    `issue_refusal` in `script/security_senior.py`. A read that fails is not kept. `together` has
+    per repository the numbers whose test 4 is read in one call, once; when that call fails, and
+    for another number, each is read alone, so that one issue cannot fail the others."""
+
+    def __init__(self, round_, scripts, lists, together):
+        self.round_, self.scripts, self.lists, self.together = round_, scripts, lists, together
+        self.found_edges, self.found_refusals = {}, {}
+
+    def issues(self, repository):
+        kept = self.round_.issues
+        if repository not in kept:
+            kept[repository] = self.scripts.triage.issues(repository)
+        return kept[repository]
+
+    def edges(self, repository):
+        if repository not in self.found_edges:
+            self.found_edges[repository] = self.scripts.deps.edges_and_withheld(
+                repository, self.scripts.settings, self.lists,
+                self.scripts.trust.ReadBudget(self.lists))
+        return self.found_edges[repository]
+
+    def refusals(self, repository, number):
+        deps, run = self.scripts.deps, self.round_.gh_read
+        numbers = self.together.pop(repository, ())
+        if len(numbers) > 1:
+            with contextlib.suppress(deps.Failure, self.round_.junior.Failure):
+                for each, pairs in deps.read_refusals_of(repository, numbers, run).items():
+                    self.found_refusals[repository, each] = [line for line, _merged in pairs]
+        if (repository, number) not in self.found_refusals:
+            self.found_refusals[repository, number] = deps.refusals(repository, number, run)
+        return self.found_refusals[repository, number]
 
 
 def opus_issues(round_, passing, sonnets_step, asks, scripts_of, free, limit, allowed):
@@ -181,8 +224,14 @@ def opus_issues(round_, passing, sonnets_step, asks, scripts_of, free, limit, al
     rest = datetime.timedelta(minutes=passing.HAND_OFF_MINUTES)
     unowned = sum(1 for row in round_.module.snapshot()['rows']
                   if row.get('owner') == 'none' and round_.module.is_alive(row.get('pid')))
-    scripts = lists = None
+    scripts = lists = reads = None
     proofs = 0
+
+    def resting(pair):
+        """Whether the issue `pair`, `(repository, number)`, was tried or refused a moment ago."""
+        entry = memory.get('{}#{}'.format(*pair).lower())
+        return (entry is not None
+                and round_.clock() - passing.parse_time(entry['at']) < rest)
 
     def settle(key, entry):
         """Keep `entry`, with the time now as its last outcome."""
@@ -226,7 +275,7 @@ def opus_issues(round_, passing, sonnets_step, asks, scripts_of, free, limit, al
             round_.count('ask-failed', f'{issue} {err}')
             return
         round_.asks_posted += 1
-        if asks.post(round_, passing, issue, asks.text_of('issue', cause, event, True)):
+        if asks.post(round_, passing, issue, asks.text_of('issue', cause, event, True), 'issue'):
             entry['asked'] = cause
             round_.save()
             print(f'asked {issue} {cause}')
@@ -236,7 +285,7 @@ def opus_issues(round_, passing, sonnets_step, asks, scripts_of, free, limit, al
         issue = f'{repository}#{number}'
         key = issue.lower()
         entry = memory.get(key)
-        if entry is not None and round_.clock() - passing.parse_time(entry['at']) < rest:
+        if resting((repository, number)):
             round_.count('opus-rests', issue)
             continue
         if junior.senior_present(issue, ''):
@@ -254,13 +303,17 @@ def opus_issues(round_, passing, sonnets_step, asks, scripts_of, free, limit, al
             except passing.ReadFailed as err:
                 round_.notes.append(f'github-failed {err}')
                 break
+            together = {}
+            for each, one in [pair for pair in listed if not resting(pair)][:PROOFS]:
+                together.setdefault(each, []).append(one)
+            reads = Reads(round_, scripts, lists, together)
         if proofs >= PROOFS:
             break
         proofs += 1
         try:
             reason, since, ready = round_.read(
                 security.issue_refusal, repository, number, scripts.triage, scripts.deps,
-                scripts.trust, scripts.settings, lists, round_.gh_read)
+                scripts.trust, scripts.settings, lists, round_.gh_read, reads)
         except passing.ReadFailed as err:
             settle(key, entry or {})
             round_.count('opus-failed', f'{issue} {err}')

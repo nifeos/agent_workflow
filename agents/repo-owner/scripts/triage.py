@@ -22,11 +22,12 @@
 
 The configured ready label (default `triaged`) means the repo owner has assessed the issue, placed
 it in the roadmap with a priority, and made it claimable. The configured hold labels (default
-`needs-architect`, `needs-bench` and `blocked`) keep it out of the ready list. An assignee means a
-lane has claimed it. `list` and `untriaged` exclude a claimed issue, the issue labeled with the
-configured ledger label (default `repo-ledger`), and any issue carrying a label in the configured
-ignore list (default `repo-owners`, `outbound-pending` and `outbound-sent`, plus the configured
-`[lease] label` and `[outbox]` pending and sent labels).
+`needs-architect`, `needs-bench`, `needs-owner`, `needs-settings`, `batching` and `blocked`) keep it
+out of the ready list; `hold` refuses `blocked`, which is retired on issues and still keeps an issue
+out of the ready list. An assignee means a lane has claimed it. `list` and `untriaged` exclude a
+claimed issue, the issue labeled with the configured ledger label (default `repo-ledger`), and any
+issue carrying a label in the configured ignore list (default `repo-owners`, `outbound-pending` and
+`outbound-sent`, plus the configured `[lease] label` and `[outbox]` pending and sent labels).
 
 The configured transition ready label (default `agent-ready`) is accepted during the transition
 and is removed when `label` runs. The claim itself belongs to the repository claim command from the
@@ -345,7 +346,8 @@ provisional, minted 2026-12-27 (UTC) in nifeos/agent_workflow#757. The command r
 REVISIT_DAYS, REVISIT_LIMIT, updated_at and old_issues, is provisional, minted 2026-12-26 (UTC) in
 nifeos/agent_workflow#713. open_issues is provisional, minted 2026-12-26 (UTC) in
 nifeos/agent_workflow#448. priority_text, print_circles and the command blockers are provisional,
-minted 2026-12-26 (UTC) by lane/706-waiting-issues.
+minted 2026-12-26 (UTC) by lane/706-waiting-issues. `RETIRED_HOLD`, `RETIRED_ANSWER` and
+`HOLD_DESCRIPTIONS` are provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#808.
 """
 
 import argparse
@@ -377,6 +379,17 @@ FIELDS = (
     ('Priority', ('priority',)),
 )
 BLOCKED_NAMES = ('blocked-by', 'blocked by')
+# The label that no longer holds an issue, and what `hold` answers to it.
+RETIRED_HOLD = 'blocked'
+RETIRED_ANSWER = ('the label blocked is retired on issues: record the issue it waits for with '
+                  '`gh issue edit <N> --add-blocked-by <URL>`, or hold it with needs-owner, '
+                  'needs-settings, needs-bench or batching (agents/repo-owner.md, "What holds '
+                  'an issue")')
+HOLD_DESCRIPTIONS = {
+    'needs-owner': "Waits for the repository's owner to decide or review.",
+    'needs-settings': 'Waits for a repository setting that somebody must apply.',
+    'batching': 'A cleanup list that waits until its repository has nothing else ready.',
+}
 TRIAGE_MISSING_PREFIX = 'Triage: missing'
 FORM_HEADING = re.compile(r'###\s+(.*?)\s*$')
 ANY_HEADING = re.compile(r'#{1,6}\s')
@@ -1984,10 +1997,13 @@ def main(argv):
             print(f'{args.command} needs --label', file=sys.stderr)
             return 2
         if args.command == 'hold':
+            if args.label == RETIRED_HOLD:
+                raise Failure(RETIRED_ANSWER)
             color = palette.find(args.label)
             if color is not None:
                 ensure_label(args.repo, args.label, color,
-                             'Held: not claimable until the hold is cleared.')
+                             HOLD_DESCRIPTIONS.get(args.label,
+                                                   'Held: not claimable until the hold is cleared.'))
         action = '--add-label' if args.command == 'hold' else '--remove-label'
         gh('issue', 'edit', str(args.number), '-R', args.repo, action, args.label)
         print(f'#{args.number}: {args.command} {args.label}')
@@ -2048,7 +2064,8 @@ def selftest():
         ('default ready labels', labels['ready'], ('triaged', 'agent-ready')),
         ('default primary ready', labels['primary_ready'], 'triaged'),
         ('default holds', labels['holds'],
-         ('needs-architect', 'needs-bench', 'blocked')),
+         ('needs-architect', 'needs-bench', 'needs-owner', 'needs-settings', 'batching',
+          'blocked')),
         ('default closed', labels['closed'], ('wontfix', 'duplicate', 'invalid')),
         ('default ignore labels', labels['ignore'],
          ('repo-owners', 'outbound-pending', 'outbound-sent')),
@@ -2056,6 +2073,15 @@ def selftest():
         ('default ready description', labels['ready_description'],
          'Assessed, ordered and claimable unless a hold label says otherwise.'),
         ('default claim command', settings['claim']['command'], 'script/claim'),
+    ]
+    held_labels = ('needs-architect', 'needs-bench', 'needs-owner', 'needs-settings',
+                   'batching', 'blocked')
+    held_items = [{'number': 20 + index, 'title': f'held {name}', 'assignees': [],
+                   'labels': [{'name': 'triaged'}, {'name': name}]}
+                  for index, name in enumerate(held_labels)]
+    cases += [
+        (f'ready leaves out {name}', [i['number'] for i in ready([item], labels)], [])
+        for item, name in zip(held_items, held_labels)
     ]
     elements = form_fields(WORK_FORM)
     form_values = {'Customer': 'a user', 'Driver': 'the scheduler', 'Scope': 'triage',
@@ -2740,9 +2766,13 @@ def selftest():
                                      comment('Ask: whether the acceptance is the label.',
                                              login='calef')])
         fake, recorded = fake_inbox([held_issue])
-        hold_blocked_rc, _, _ = run_main(['hold', 'o/r', '102', '--label', 'blocked'], fake)
-        hold_blocked = called(recorded, 'issue', 'edit', '102', '-R', 'o/r',
-                              '--add-label', 'blocked')
+        hold_blocked_rc, hold_blocked_out, hold_blocked_err = run_main(
+            ['hold', 'o/r', '102', '--label', 'blocked'], fake)
+        hold_blocked_calls = list(recorded)
+        fake, recorded = fake_inbox([held_issue])
+        hold_owner_rc, hold_owner_out, hold_owner_err = run_main(
+            ['hold', 'o/r', '102', '--label', 'needs-owner'], fake)
+        hold_owner = list(recorded)
         fake, recorded = fake_inbox([held_issue])
         hold_architect_rc, _, _ = run_main(
             ['hold', 'o/r', '102', '--label', 'needs-architect'], fake)
@@ -2762,13 +2792,24 @@ def selftest():
         fake, recorded = fake_inbox([held_fixture])
         inbox_rc, inbox_out, _ = run_main(['inbox', 'o/r'], fake)
         cases.append(
+            ('hold refuses the retired blocked label',
+             (hold_blocked_rc, hold_blocked_out, hold_blocked_err, hold_blocked_calls),
+             (1, '', f'triage.py: {RETIRED_ANSWER}\n', [])))
+        cases.append(
+            ('hold needs-owner creates the label with its description',
+             (hold_owner_rc, hold_owner, hold_owner_err),
+             (0, [('label', 'create', 'needs-owner', '-R', 'o/r', '--color',
+                   palette.color('needs-owner'), '--description',
+                   HOLD_DESCRIPTIONS['needs-owner']),
+                  ('issue', 'edit', '102', '-R', 'o/r', '--add-label', 'needs-owner')], '')))
+        cases.append(
             ('agent-filed issue without Acceptance gets needs-architect',
-             (hold_blocked_rc, hold_blocked, hold_architect_rc, hold_architect,
+             (hold_architect_rc, hold_architect,
               release_rc, release_blocked, missing_rc, missing_out.splitlines(), inbox_rc,
               [call for call in recorded if call[2:3] == ('102',)
                and call[:2] in (('issue', 'edit'), ('issue', 'comment'))],
               inbox_out.splitlines()),
-             (0, True, 0, True, 0, True, 0, [], 0, [],
+             (0, True, 0, True, 0, [], 0, [],
               ['inbox: triaged 0, missing 0, untriaged remaining 1'])))
 
         fake, recorded = fake_inbox([

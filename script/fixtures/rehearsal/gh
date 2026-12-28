@@ -63,7 +63,7 @@ UNFINISHED_QUERY = 'f6a1472d9d3fd58b0fc832b808d753df81ebe11e5a42cb302a210514db4a
 # SEARCH in script/unfinished_cap.py
 UNFINISHED_SEARCH = 'org:nifeos org:partsfoundry is:pr is:open'
 # QUERY in script/sonnet_fallback.py
-LANE_QUERY = '9346a76f39f963d4f79e168ec9718d1fe7b5ca463afd7641afed69f08a512585'
+LANE_QUERY = '4aa4a8ce5b6113a997072038a7115b18b4af5b784d24b13db22efe0a9f5375a6'
 # SEARCH_QUERY in script/stale_lanes
 BOARD_QUERY = 'ca14ab907598c2ec0eddc63989f8298ad44c9335f959e555e73e5dd0164b19cf'
 # BOARD in script/orchestrator_sonnets.py
@@ -389,8 +389,8 @@ def unfinished(state, name, number):
 
 
 def lane(state, name, number):
-    """The pull request as `QUERY` of `script/sonnet_fallback.py` asks. The state keeps no files,
-    so it names none, and an entry that nobody edited has no editor."""
+    """The pull request as `QUERY` of `script/sonnet_fallback.py` asks. The state keeps no files
+    and no head commit, so it names none, and an entry that nobody edited has no editor."""
     repo = repository(state, name)
     found = pull_request_item(state, name, number)
 
@@ -412,7 +412,9 @@ def lane(state, name, number):
     return {'data': {'repository': {'pullRequest': {
         'state': found['state'], 'isDraft': found['is_draft'], 'isCrossRepository': False,
         'body': found['body'], 'lastEditedAt': None, 'createdAt': found['created_at'],
-        'author': author(found['author']), 'labels': labels(found), 'files': many([]),
+        'author': author(found['author']), 'labels': labels(found),
+        'headRefOid': None, 'changedFiles': 0,
+        'files': {**many([]), 'pageInfo': {'hasNextPage': False, 'endCursor': None}},
         'closingIssuesReferences': many([
             {'number': one['number'], 'repository': {'nameWithOwner': name},
              'labels': labels(one)}
