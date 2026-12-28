@@ -1177,8 +1177,11 @@ Some work stays on Claude:
   due (`skills/queue/SKILL.md`, "The Sonnet senior"); a security lane is always refused.
 - The Claude plan and final reviews of a Flash lane, and the senior and reviews of a security
   lane. They run under Claude Code on the subscription, never through a gateway. A plan review runs
-  on Claude Sonnet 5.6 unless the lane is security work, and every other review on Claude Opus 5.6;
-  `script/review_wait` picks the model. The launcher runs a reviewer on Claude Opus and refuses
+  on Claude Sonnet 5.6 unless the lane is security work, and every other review on Claude Opus 5.6,
+  save the final review of a low-risk pull request (documents, issue forms and pins of our own
+  repositories), which runs on DeepSeek V4.1 Flash 1214 (#750). `script/review_wait` picks the
+  model, and reads the class from the pull request at its head.
+  The launcher runs a reviewer on Claude Opus and refuses
   every other role on it save the senior of a security lane, or of a security issue that has no
   pull request, within the host's `claude_seniors`, 0 when absent. At 0 the principal starts that
   senior; over 0 a pass does, from the pull request of the lane or, where it has none, from the
@@ -1312,7 +1315,9 @@ and then a repository owner in each repository that passes the seating tests of
 began an hour ago or longer and none runs or is queued, and it needs one slot. The two free slots
 are for the owner and its first lane. A running owner that has no lane keeps the second one, in
 later passes too, and only new owners are held back by it. Reviews run on the Claude subscription,
-so they start whatever the credit word of the fleet's provider is. Under `order =
+so they start whatever the credit word of the fleet's provider is, save the final review of a
+low-risk pull request, which runs on DeepSeek V4.1 Flash 1214: the launcher refuses it while that
+provider holds its starts. Under `order =
 "earliest-deadline-first"` a hand-off behind an earlier queued deadline waits for a later pass. For
 an ended junior, a pass returns a senior only where a Flash senior specified the lane, and it releases the junior's
 owner first (`script/orchestrator_pass.py`, "THE RETURNS"). It starts the Sonnet senior of a lane

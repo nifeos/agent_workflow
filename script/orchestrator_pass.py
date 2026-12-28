@@ -100,8 +100,9 @@ on its line when starts come back, after `credit <word>` and `kept <n>`: `starts
 <time>` at the limit, `starts <n>/<limit>, seats back <time>` from the share at which seats stop
 ("THE SEATS"), and `starts <n>/0`, with no time, under a limit of 0. The time is the earliest one,
 since starts made in the meantime move it back. End on `credit-<word>` when the word allows nothing
-and no review waits: reviews run on the Claude subscription, so the word of the fleet's provider
-does not stop them. End when GitHub's hourly GraphQL or REST allowance is under `GITHUB_FLOOR`
+and no review waits: reviews run on the Claude subscription, save the final review of a low-risk
+pull request (`script/review_wait`, "THE CLASS"), so the word of the fleet's provider does not stop
+the others. End when GitHub's hourly GraphQL or REST allowance is under `GITHUB_FLOOR`
 (`github-low`) or cannot be read (`github-failed`).
 
 THE REVIEWS. When a review waits and does not rest after a failure, run `script/review_wait next`
