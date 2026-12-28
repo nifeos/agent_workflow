@@ -37,6 +37,9 @@ lane/699-sonnet-first-plan-review (#699).
 Name: provisional, `chosen_model` and `with_model`, minted 2026-12-26 (UTC) by
 lane/699-choose-review-model (#699).
 
+Name: provisional, `with_kind`, `KIND_LINE` and `KIND_UNREAD`, minted 2026-12-28 (UTC) by
+lane/735-review-kind-line (#735).
+
 # THE CONTRACT
 
 1. It takes the time `T` before it starts the launcher, runs the launcher with the arguments after
@@ -44,6 +47,14 @@ lane/699-choose-review-model (#699).
    Arguments that name no `--model` get `--model` and the model that `chosen_model` gives for the
    brief (THE MODEL), before the review may be queued, and it prints `review_wait: <model>`, with
    `: <why>` when there is one, on stderr. Arguments that name a model stay as they are.
+
+   When the first word of the brief is `final`, the launcher gets a copy of it that ends, after a
+   blank line, with `Review kind: <line>`: the line that `kind` gives (THE KIND OF A FINAL REVIEW)
+   just before the first start, or `full: it could not be read`, with the cause on stderr, when
+   `kind` fails. A next run (item 3) keeps the line. The copy is removed when the last run returns
+   or raises, and a review that goes on the queue keeps the caller's own brief, so its line is read
+   when it starts. The line is a help and not the decision: commits can land after it was read, so
+   the reviewer runs `kind` itself. Any other brief goes to the launcher as it is.
 2. When the launcher returns it reads the pull request once: its comments with `gh api --paginate
    --slurp repos/<owner>/<repo>/issues/<N>/comments`, since a comment from `gh pr view --json
    comments` does not say whether its author is a bot, and its reviews with `gh api --paginate
@@ -216,6 +227,8 @@ and may make a short review full (`agents/pull-request-reviewer.md`, "Method", s
   a landed review the next sweep finds the lane by `script/stale_lanes`, so its next step is late
   and not lost.
 - `carry` runs from the checkout `next` ran in, which can move under it.
+- The kind of a final review is read before the launcher looks for a slot, so a start that it
+  refuses has read GitHub for nothing.
 - Where a harness gives each shell call its own process namespace, `carry` dies with the call, and
   the next `next` finds the dead pid and tries again.
 - A `run` or `carry` that is killed leaves its launcher child running, and the next `next` can
@@ -285,6 +298,9 @@ USAGE = (
     '       script/review_wait add <owner>/<repo>#<N> plan|final <worktree> --parent <uuid>\n'
     '       script/review_wait next\n'
     '       script/review_wait kind <owner>/<repo>#<N>')
+# The last line of a final review's brief, and what it says when `kind` fails.
+KIND_LINE = 'Review kind: {}'
+KIND_UNREAD = 'full: it could not be read'
 DECLINED_LINE = '{model} declined this review; it ran on {fallback}.'
 ENDED_LINE = '{model} ended without a review; this one ran on {fallback}.'
 _LINE_PURPOSE = ('The line records which model reviewed, and is not the attribution the '
@@ -614,6 +630,35 @@ def one_line(text, limit=300):
     return text if len(text) <= limit else text[:limit - 3] + '...'
 
 
+@contextlib.contextmanager
+def with_kind(pr, launcher_args):
+    """Gives `launcher_args`, for a brief whose first word is `final` with a copy of the brief that
+    ends with `KIND_LINE`, holding what `kind` says of `pr`, or `KIND_UNREAD` when it fails. The
+    copy is removed at the end. Arguments whose brief cannot be read are given as they are."""
+    try:
+        with open(launcher_args[2], encoding='utf-8') as f:
+            text = f.read()
+    except (IndexError, OSError, UnicodeError):
+        text = ''
+    if text.split()[:1] != ['final']:
+        yield launcher_args
+        return
+    try:
+        line = one_line(kind(pr))
+    except Exception as error:
+        # The line is a help, so no failure to read it may stop the review.
+        print(f'review_wait: no kind for the brief: {one_line(str(error))}', file=sys.stderr)
+        line = KIND_UNREAD
+    with tempfile.NamedTemporaryFile('w', encoding='utf-8', suffix='.md', delete=False) as copy:
+        copy.write(text + ('' if text.endswith('\n') else '\n') + '\n' + KIND_LINE.format(line)
+                   + '\n')
+    try:
+        yield [*launcher_args[:2], copy.name, *launcher_args[3:]]
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(copy.name)
+
+
 def says_declined(data, since, line):
     """True when a comment or review dated `since` or later, by an author whose review counts
     (`author_counts`), holds `line` in its author's own text (`own_text`)."""
@@ -872,7 +917,8 @@ def review(pr, launcher_args, wake=None, carried=None):
 
     settled = False
     try:
-        code, line, lines, brief, later = run_reviewer(pr, launcher_args, entry)
+        with with_kind(pr, launcher_args) as args:
+            code, line, lines, brief, later = run_reviewer(pr, args, entry)
         if brief is None:
             code, line = settle_refusal(pr, line, lines, entry, held, moved())
         elif later is not None and (position := orchestrator.return_review(
@@ -1290,6 +1336,8 @@ def selftest_queue(check, home):
     sleeper = subprocess.Popen(['sleep', '600'])
     trust = load_stale_lanes().trusted_authors()[0].trust
     real_gh, trust.gh = trust.gh, fake_gh
+    real_kind = globals()['kind']
+    globals()['kind'] = lambda _pr: 'full: a stand-in'
     try:
         # 1: a refusal for a slot is kept, with the brief's text.
         fresh()
@@ -1915,6 +1963,7 @@ def selftest_queue(check, home):
         selftest_choice(check, locals())
     finally:
         trust.gh = real_gh
+        globals()['kind'] = real_kind
         sleeper.kill()
         sleeper.wait()
         run_launcher, fetch_pull_request, fetch_state, spawn, own_text = real
@@ -2527,6 +2576,95 @@ def selftest_kind(check, posted, member, stranger):
         kind = real
 
 
+def selftest_kind_line(check, planned, starts, ran, session, pr):
+    """The cases of `with_kind`, each through `review`, with `kind` replaced and the launcher and
+    the reads faked by `planned` of `selftest_cases`, whose `starts` and `ran` these are."""
+    global kind
+    launcher = load_launcher()
+    opus, opus_55 = launcher.CLAUDE_OPUS, launcher.CLAUDE_OPUS_FALLBACK
+    done = (0, f'pull-request-reviewer {session} done {pr} exit=0 · reviewed\n')
+    declined = (1, f'pull-request-reviewer {session} failed {pr} exit=1 · declined by {opus}; '
+                   f'fallback {opus_55}\n')
+    refused = (1, 'opencode_junior: not admitted (no slot); a reviewer is never queued\n')
+    short = f'short: since {"1" * 40} (r/1)'
+    none = 'full: no final review that counts is on it'
+    final = 'final https://github.com/nifeos/nife/pull/9\n'
+    asked = []
+    real = kind
+    with tempfile.TemporaryDirectory() as tmp:
+        brief = os.path.join(tmp, 'brief.md')
+        args = ['start', tmp, brief, '--agent', 'pull-request-reviewer', '--model', opus,
+                '--line', '--timeout', '3000']
+
+        def ask(answer, text, runs, reads):
+            """The exit, or the name of what it raised, the briefs that the launcher got, and
+            stderr, of a review of `text` where `kind` gives or raises `answer`."""
+            global kind
+
+            def fake_kind(name):
+                asked.append((name, len(starts())))
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+
+            with open(brief, 'w', encoding='utf-8') as f:
+                f.write(text)
+            asked.clear()
+            kind = fake_kind
+            said = ''
+            try:
+                (code, _line), said = planned(runs, reads, args)
+            except AssertionError:
+                code = 'raised'
+            with open(brief, encoding='utf-8') as f:
+                check(f'the caller\'s brief is kept: {text!r}', f.read(), text)
+            return code, [step[2] for step in ran if step[0] == 'launcher'], said
+
+        def copies():
+            """For each start, whether its brief is a copy and whether that copy is still there."""
+            return [(a[2] != brief, a[2] != brief and os.path.exists(a[2])) for a in starts()]
+
+        try:
+            for label, answer, text, want in (
+                    ('short', short, final, f'{final}\nReview kind: {short}\n'),
+                    ('full', none, final, f'{final}\nReview kind: {none}\n'),
+                    ('no newline at the end', none, final.rstrip('\n'),
+                     f'{final}\nReview kind: {none}\n'),
+                    ('another word after final', none, final.replace('final', 'final post'),
+                     f'{final.replace("final", "final post")}\nReview kind: {none}\n'),
+                    ('two lines', 'full: a\nb', final, f'{final}\nReview kind: full: a b\n')):
+                code, briefs, _said = ask(answer, text, [done], [{}])
+                check(f'the kind line: {label}', (code, briefs, asked, copies()),
+                      (2, [want], [(pr, 0)], [(True, False)]))
+
+            for error in (Failure('review_wait: gh said no'), RuntimeError('gh said no')):
+                code, briefs, said = ask(error, final, [done], [{}])
+                check(f'the kind line: a {type(error).__name__}',
+                      (code, briefs, 'gh said no' in said, copies()),
+                      (2, [f'{final}\nReview kind: full: it could not be read\n'], True,
+                       [(True, False)]))
+
+            for text in (final.replace('final', 'plan'), 'finally ' + final, 'review o/r#1', ''):
+                code, briefs, _said = ask(short, text, [done], [{}])
+                check(f'no kind line: {text!r}', (code, briefs, asked, copies()),
+                      (2, [text], [], [(False, False)]))
+
+            code, briefs, _said = ask(short, final, [declined, done], [{}, {}])
+            first = f'{final}\nReview kind: {short}\n'
+            note = DECLINED_NOTE.format(model=opus, fallback=opus_55)
+            check('the kind line: a fallback keeps it', (code, briefs, asked, copies()),
+                  (2, [first, f'{first}\n{note}\n'], [(pr, 0)], [(True, False)] * 2))
+
+            check('the kind line: a refused start', (ask(short, final, [refused], [])[0],
+                                                     copies()), (3, [(True, False)]))
+            check('the kind line: the launcher raises', (ask(short, final, [], [])[0], copies()),
+                  ('raised', [(True, False)]))
+            check('the kind line: the read raises', (ask(short, final, [done], [])[0], copies()),
+                  ('raised', [(True, False)]))
+        finally:
+            kind = real
+
+
 def selftest():
     """The self-test, with the agent ledger, the orchestrator state and policy, the config and the
     cache in a scratch directory."""
@@ -2822,6 +2960,8 @@ def selftest_cases(home):
             copy_path = ran[2][1][2]
             check('a queued second run', code, 3)
             check('a queued second run: the copy is gone', os.path.exists(copy_path), False)
+
+        selftest_kind_line(check, planned, starts, ran, session, pr)
 
         # The saved real read: comments and reviews from the two REST endpoints, whose pages are
         # joined; a failed or odd answer of either is a Failure.
