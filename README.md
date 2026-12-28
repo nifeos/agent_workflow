@@ -135,6 +135,11 @@ is left behind. `script/rehearsal --list` prints its scenarios:
   `grep -E` pattern containing `\b` as macOS git does, with no match. It fails when the milestone
   status pattern again relies on GNU `\b`, as on macOS where a finished roadmap file would be
   reported as `None.` and self-test case 10 would fail.
+- `sandbox-macos`: the self-tests of `script/sandbox_token.py` and `script/sandbox_egress.py` run
+  with stand-ins for the macOS socket answers and Python 3.9 timeouts: a full backlog refuses with
+  ECONNREFUSED, `shutdown()` on a listening Unix socket raises ENOTCONN, `socket.timeout` is not
+  `TimeoutError`, the interpreter adds an environment variable of its own, and a connect to
+  127.0.0.2 waits before it times out. It fails when either fix is reverted.
 
 A run prints `rehearsal <scenario>: pass (<seconds> s)` or `FAIL` with each failed expectation, and
 its exit status is 0 only when every scenario passes. `jq` must be on `PATH`.
@@ -142,8 +147,8 @@ its exit status is 0 only when every scenario passes. `jq` must be on `PATH`.
 What runs for real: `script/opencode_junior` with its orchestrator state and queue,
 `script/agent_id`, the repo-owner scripts `lease.py`, `triage.py`, `ledger.py`, `trust.py` and
 `deps.py`, `script/pr_wait`, `script/review_wait`, `script/rework_report`,
-`script/orchestrator status` and `script/orchestrator pass --dry-run`. Each runs as a process under
-a scratch home, state folder and
+`script/sandbox_token.py`, `script/sandbox_egress.py`, `script/orchestrator status` and
+`script/orchestrator pass --dry-run`. Each runs as a process under a scratch home, state folder and
 cache, so no token or configuration of the host reaches it. The scenarios are in `script/rehearsal`
 and the role scripts are in `script/fixtures/rehearsal/`.
 
@@ -154,9 +159,10 @@ What is stood in for: opencode is `script/fixtures/opencode_junior/fake_opencode
 calls the scenario makes. Any other call, any unknown GraphQL query and any unknown repository or
 number is refused and fails the scenario, so a new call in a script is never answered with an empty
 success. In `rework-report-macos`, a stand-in `git` gives macOS's answer to `\b` in a `grep -E`
-pattern and runs the real `git` otherwise. Each of those shell scripts, and `claude`, marks each
-command it takes from a definition with `# from <file>: <text>`, and a scenario fails before it runs
-when that text is no longer in the file.
+pattern and runs the real `git` otherwise. In `sandbox-macos`, stand-ins give the macOS socket and
+Python 3.9 timeout answers and run the real scripts otherwise. Each of those shell scripts, and
+`claude`, marks each command it takes from a definition with `# from <file>: <text>`, and a
+scenario fails before it runs when that text is no longer in the file.
 
 What it cannot show: whether a model follows its definition, or which issues it judges to belong
 together. No junior runs, so the hand-off is not rehearsed. Of `script/orchestrator pass` only the
