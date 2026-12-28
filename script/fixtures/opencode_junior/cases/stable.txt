@@ -1,0 +1,23 @@
+S1 enter is called for the commands that follow and no other
+S2 a paused fleet reads nothing
+S3 with no worktree the command runs here
+S4 execv of the worktree's launcher, the stand-in
+S4 execv of the worktree's launcher, another program
+S5 an Error of enter starts nothing
+S5 an OSError of execv starts nothing
+S6 repo-owner, in a worktree ()
+S6 shepherd, in a worktree ()
+S6 senior-engineer, in a worktree ()
+S6 repo-owner, outside a worktree ()
+S6 shepherd, outside a worktree ()
+S6 senior-engineer, outside a worktree ()
+S6 a queued start holds the directory named, in another worktree
+S6 drained in another worktree ()
+S6 a queued start holds the directory named, in a worktree, the directory named removed
+S6 drained in a worktree, the directory named removed ()
+S6 a queued start holds the directory named, outside one, the first worktree removed
+S6 drained outside one, the first worktree removed ()
+S7 continue keeps the directory first ()
+S7 junior-start of a fix keeps the directory first ()
+S8 status prints the line second ()
+S8 status says it cannot tell ()

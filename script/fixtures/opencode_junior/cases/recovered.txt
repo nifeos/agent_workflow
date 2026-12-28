@@ -1,0 +1,57 @@
+recovered: a stop made after the error
+recovered: the summary
+recovered: two idle succeeded
+recovered: an idle failed before the answer
+not recovered: nothing after the error
+not recovered: tool-calls
+not recovered: length
+not recovered: no finish
+not recovered: stop and an error
+not recovered: a refusal
+not recovered: idle failed
+not recovered: idle interrupted
+not recovered: no idle
+not recovered: the only idle before the answer
+not recovered: idle failed then succeeded
+not recovered: idle interrupted then succeeded
+not recovered: idle succeeded then failed
+not recovered: a second error after the stop
+not recovered: the first error after the stop, the second before
+not recovered: an older stop, a user message, an error
+not recovered: an older stop as the last turn
+not recovered: a user message after the stop
+not recovered: a synthetic message after the stop
+not recovered: no error event
+not recovered: an error with no timestamp
+not recovered: a text timestamp
+not recovered: a boolean timestamp
+not recovered: an answer made after the end
+not recovered: a message that is not an object
+not recovered: no time
+not recovered: a time that is a text
+not recovered: an error in the same millisecond
+not recovered: no export
+not recovered: no messages
+not recovered: messages that are not a list
+not recovered: code 0
+not recovered: code timeout
+not recovered: code 2
+not recovered: code -9
+not recovered: code signal SIGTERM
+not recovered: code 130
+recovered: a whole run
+not recovered, a whole run: nothing after the error
+not recovered, a whole run: tool-calls
+not recovered, a whole run: length
+not recovered, a whole run: no finish
+not recovered, a whole run: stop and an error
+not recovered, a whole run: a refusal
+not recovered, a whole run: idle failed
+not recovered, a whole run: idle interrupted
+not recovered, a whole run: no idle
+not recovered, a whole run: the only idle before the answer
+not recovered, a whole run: idle failed then succeeded
+not recovered, a whole run: idle interrupted then succeeded
+not recovered, a whole run: idle succeeded then failed
+not recovered, a whole run: an export with no messages
+not recovered: a turn another client adds while the seat's lanes stop

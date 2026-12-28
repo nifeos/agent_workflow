@@ -51,5 +51,31 @@ agents/repo-owner/scripts/ruling.py --selftest
 agents/repo-owner/scripts/triage.py --selftest
 agents/repo-owner/scripts/trust.py --selftest
 script/owners check
-script/opencode_junior --selftest
+script/opencode_junior --selftest base
+script/opencode_junior --selftest busy
+script/opencode_junior --selftest claude-run-configuration
+script/opencode_junior --selftest claude
+script/opencode_junior --selftest detach
+script/opencode_junior --selftest flash-host
+script/opencode_junior --selftest hand-off
+script/opencode_junior --selftest models
+script/opencode_junior --selftest nested-reviewers
+script/opencode_junior --selftest orchestrator
+script/opencode_junior --selftest provider
+script/opencode_junior --selftest reap
+script/opencode_junior --selftest recovered
+script/opencode_junior --selftest route-file
+script/opencode_junior --selftest routes-command
+script/opencode_junior --selftest routes
+script/opencode_junior --selftest run-configuration
+script/opencode_junior --selftest seat-lanes
+script/opencode_junior --selftest seat-requests
+script/opencode_junior --selftest shepherd-seniors
+script/opencode_junior --selftest signals
+script/opencode_junior --selftest sonnet-senior
+script/opencode_junior --selftest stable
+script/opencode_junior --selftest stop
+script/opencode_junior --selftest token-ceiling
+script/opencode_junior --selftest tree
+script/opencode_junior --selftest unfinished-cap
 script/opencode_junior check

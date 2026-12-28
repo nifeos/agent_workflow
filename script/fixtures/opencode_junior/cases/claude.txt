@@ -1,0 +1,51 @@
+claude reviewer is started
+claude fallback is started by name
+claude environment
+claude result line
+claude error after work
+claude declined
+claude never started
+claude never started without output
+claude exit 0 without a result object
+claude stream reads as one object
+claude stream: the last result decides
+claude stream: blank and foreign lines before a result
+claude stream: cut in the result line
+claude stream: cut before the result
+claude stream: an assistant line after a result
+claude stream: a user line after a result
+claude stream: half a line after a result
+claude stream: system and event after a result
+claude stream: an unknown type after a result
+claude stream: a subagent line after a result
+claude stream: a quoted result and event
+claude stream: a quoted result and event in an assistant line
+claude stream: killed
+claude stream: killed after a result
+claude stream: timed out
+claude stream: timed out after a result
+claude stream: declined
+claude stream: the limit before the first turn
+claude stream: the limit with no result
+claude stream: the limit after some turns
+claude stream: cut off with a code
+claude log and err are private
+claude reviewer holds a slot
+claude reviewer skips the credit reserve
+claude cost is not summed
+claude killed after work
+claude log gives the last event
+claude record is whole
+claude week: all weekly limits count
+claude record stays without a reading
+claude overlapping runs keep the higher reading
+claude record in the future or not JSON is replaced
+claude later run replaces the record
+claude runs of one second overlap
+claude overlapping runs keep a null week
+claude stored record that is not valid is replaced
+claude record with no orchestrator
+claude record has the start of the run
+claude refused run keeps its reading
+claude record that cannot be written changes nothing
+claude refusals

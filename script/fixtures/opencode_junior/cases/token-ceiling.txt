@@ -1,0 +1,25 @@
+token ceiling a foreground start is stopped
+token ceiling a child session is counted
+token ceiling a gateway run has the ceiling too
+token ceiling exactly the ceiling is not stopped
+token ceiling an unrelated session is not counted
+token ceiling no store is not stopped and says so once
+token ceiling a store without token columns is not stopped and says so once
+token ceiling a waiting run under the ceiling still ends as before
+token ceiling a signal during the watch keeps its own code
+token ceiling a detached stub records the exit and fails
+token ceiling continue over the ceiling is refused
+token ceiling continue at the ceiling passes
+token ceiling a continued run is stopped
+token ceiling a detached continued run is stopped
+token ceiling hand-off over the ceiling is refused
+token ceiling hand-off at the ceiling passes
+token ceiling policy defaults to 150000000
+token ceiling policy reads the value
+token ceiling policy refuses zero
+token ceiling policy refuses negative
+token ceiling policy refuses a bool
+token ceiling policy refuses a float
+token ceiling policy refuses text
+token ceiling policy refuses an unknown key
+token ceiling status ends its policy line with session_tokens
