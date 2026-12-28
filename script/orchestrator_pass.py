@@ -12013,7 +12013,8 @@ def selftest(junior, module):
                         {sonnet_key: {'event': 'stop 2026-12-01T10:00:00Z', 'since': stamp(now),
                                       'at': stamp(now)}},
                         [f'sonnet {seat_session} {sonnet_pr}',
-                         'unstarted 1 on nifeos/agent_workflow#9', 'idle-skipped 1 (none-due)'],
+                         'standing 1 (0 tasks, oldest nifeos/r#3 120m)',
+                         'idle-skipped 1 (none-due)'],
                         [stamp(now)], []))
                 with running('s', agent='senior-engineer', pull_request=sonnet_pr,
                              model=junior.CLAUDE_SONNET, started=stamp(now)):
@@ -12740,7 +12741,7 @@ def selftest(junior, module):
             expect('idle wait read once',
                    (both[0], both[1], last[0], last[1]),
                    (['nifeos/r#3', 'nifeos/r#4'], ['nifeos/r#2'], ['nifeos/r#3'],
-                    ['nifeos/r#2']))
+                    ['nifeos/r#2', 'nifeos/r#5']))
 
             def briefed(owned):
                 with lanes(seniors=False):
@@ -13817,19 +13818,24 @@ def selftest(junior, module):
                 fields.setdefault('comments', [stop_2h])
                 return idle_lane_of(**fields)
 
-            def claude_rows(nodes, claude_seniors, arrange=lambda: None, commands=None):
+            def claude_rows(nodes, claude_seniors, arrange=lambda: None, commands=None,
+                            refuse_comment=None):
                 with lanes(seniors=False, claude_seniors=claude_seniors):
                     arrange()
                     gh = Board(*nodes)
+                    gh.refuse_comment = refuse_comment
                     r = passing(gh, commands)
                     return rows_of(), r
 
             gone_path = os.path.join(checkouts_real, 'gone')
 
             def claude_held(node, claude_seniors):
+                # the ask about the worktree is refused, so that its comment does not restart
+                # the lane's hour
                 return claude_rows([node], claude_seniors,
                                    arrange=lambda: idle_senior(
-                                       'q', pull_request=sonnet_pr, worktree=gone_path))
+                                       'q', pull_request=sonnet_pr, worktree=gone_path),
+                                   refuse_comment='boom')
 
             def claude_elsewhere(node, claude_seniors):
                 return claude_rows([node], claude_seniors, arrange=other_senior)
@@ -13966,6 +13972,7 @@ def selftest(junior, module):
 
             # -- standing reads --
             with lanes(seniors=False, claude_seniors=1):
+                set_policy(slots=3, per_owner=3, claude_seniors=1)
                 idle_senior()
                 gh = Board(
                     idle_lane_of(number=3, labels=['held-by-lane'], edited=two_hours),
@@ -14148,22 +14155,25 @@ def selftest(junior, module):
                 r = passing(gh)
                 url = 'https://github.com/nifeos/r/pull/3#r9'
                 expect('opus answered review',
-                       (r.commands.calls, contents(opus_brief()), entries(), r.parts[-2:],
+                       (r.commands.calls, contents(opus_brief()), entries(), r.parts[-3:],
                         gh.edits),
                        ([opus_argv()], f'plan-review {url} {sonnet_pr}\n\n{may_arm}\n',
                         {sonnet_key: {'event': f'plan-review {url}', 'since': stamp(now),
                                       'at': stamp(now)}},
-                        [f'opus {seat_session} {sonnet_pr}', 'idle-skipped 1 (none-due)'], []))
+                        [f'opus {seat_session} {sonnet_pr}',
+                         'standing 1 (0 tasks, oldest nifeos/r#3 60m)',
+                         'idle-skipped 1 (none-due)'], []))
                 gh.put(secure(comments=[plan_wait, final_wait],
                               reviews=[reviewed(), reviewed(hour=13, number=8)]))
                 url = 'https://github.com/nifeos/r/pull/3#r8'
                 r = passing(gh, at=later(1))
                 expect('opus answered review',
                        (opus_starts_in(r), contents(opus_brief()),
-                        entries()[sonnet_key]['event'], r.parts[-2:]),
+                        entries()[sonnet_key]['event'], r.parts[-3:]),
                        ([opus_argv()], f'final-review {url} {sonnet_pr}\n\n{may_arm}\n',
                         f'final-review {url}',
-                        [f'opus {seat_session} {sonnet_pr}', 'idle-skipped 1 (none-due)']))
+                        [f'opus {seat_session} {sonnet_pr}', 'standing 0',
+                         'idle-skipped 1 (none-due)']))
 
             with lanes(claude_seniors=1):
                 r = passing(Board(labelled()))
@@ -14178,8 +14188,12 @@ def selftest(junior, module):
                     with lanes(claude_seniors=bound_of):
                         gh = Board(one)
                         r = passing(gh)
+                        def without_members(reads):
+                            return [args for args in reads
+                                    if args[:2] != ('api', '--paginate')]
                         got.append((r.commands.calls, entries(), opus_parts(r),
-                                    gh.reads == empty.reads, gh.posts))
+                                    without_members(gh.reads) == without_members(empty.reads),
+                                    gh.posts))
             expect('opus at a bound of 0', got, [([], {}, [], True, [])] * 4)
 
             got = {}
