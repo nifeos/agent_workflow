@@ -2545,6 +2545,110 @@ def selftest_hand_off(expect):
                 os.environ[name] = value
 
 
+def selftest_chain(expect):
+    """What an ended senior's launcher goes on with (#772): the wait lines it reads, the ends that
+    it leaves to a pass, and one real `exec` of `script/orchestrator chain`."""
+    junior = 'ses_' + '1' * 26
+
+    def ended(line, **fields):
+        return {'session': 'ses_' + '2' * 26, 'agent': 'senior-engineer', 'status': 'ended',
+                'exit': 0, 'seat_session': None,
+                'summary': f'session x\nexit 0\n\nResult: done\n\n{line}\n', **fields}
+
+    plan, final = 'WAITING plan-review on o/r#3', 'WAITING final-review on o/r#3'
+    handed = f'WAITING junior-start {junior} on o/r#3'
+    expect('chain 1 the waits that a launcher answers',
+           [step_line(ended(line)) for line in (
+               plan, final, handed, f'**{plan}**', f'- `{handed}`', f'{plan}\n{final}',
+               f'{final}\nIt is in the report.')],
+           [('plan-review', None, 'o/r#3'), ('final-review', None, 'o/r#3'),
+            ('junior-start', junior, 'o/r#3'), ('plan-review', None, 'o/r#3'),
+            ('junior-start', junior, 'o/r#3'), ('final-review', None, 'o/r#3'),
+            ('final-review', None, 'o/r#3')])
+    expect('chain 2 every other end',
+           [line for line in (
+               '', 'Done.', f'WAITING junior {junior} on o/r#3', 'WAITING watch o/r#3',
+               'WAITING junior-start on o/r#3', f'WAITING plan-review {junior} on o/r#3',
+               'WAITING junior-start ses_short on o/r#3', 'WAITING plan-review on o/r',
+               'WAITING plan-review on o/r#03', f'{plan}.', f'{plan} and a ruling',
+               f'{plan}\nSTOP sonnet-fallback', f'{plan}\nWAITING ruling', f'I post {plan}')
+            if step_line(ended(line)) is not None], [])
+
+    ran = []
+    real = os.execv
+    os.execv = lambda path, words: ran.append((path, words))
+    try:
+        follow_on(ended(plan, agent='lane'))
+        for fields in ({'agent': AGENT}, {'agent': SWEEP_ROLE}, {'exit': 1}, {'exit': 'timeout'},
+                       {'exit': 'launcher error'}, {'exit': None}, {'seat_session': junior},
+                       {'summary': None}, {'summary': 'session x\nexit 0\n\nDone.'}):
+            follow_on(ended(plan, **fields))
+    finally:
+        os.execv = real
+    expect('chain 3 only a senior that ended well outside a seat goes on', ran,
+           [(sys.executable, [sys.executable, '-I', os.path.join(ROOT, 'script', 'orchestrator'),
+                              'chain', 'ses_' + '2' * 26])])
+
+    names = ('XDG_CACHE_HOME', 'XDG_STATE_HOME', 'AGENT_WORKFLOW_ORCHESTRATOR')
+    previous = {name: os.environ.get(name) for name in names}
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            os.environ['XDG_CACHE_HOME'] = tmp
+            os.environ['XDG_STATE_HOME'] = os.path.join(tmp, 'state')
+            policy = os.path.join(tmp, 'policy.toml')
+            with open(policy, 'w', encoding='utf-8') as f:
+                # the limit ends the chain before it reads GitHub or the branch of this checkout
+                f.write('[host]\nslots = 9\nper_owner = 9\ndisk_floor_gb = 0\n'
+                        'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n\n'
+                        '[queue]\norder = "oldest-waiting-first"\n\n'
+                        '[pass]\nstarts_per_day = 0\n')
+            os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy
+            brief = os.path.join(tmp, 'brief.md')
+            with open(brief, 'w', encoding='utf-8') as f:
+                f.write('specify it')
+            env = {key: value for key, value in os.environ.items()
+                   if not key.startswith('FAKE_OPENCODE_')}
+            env.update(OPENCODE_BIN=STAND_IN, FAKE_OPENCODE_EXPORT='1',
+                       FAKE_OPENCODE_EXPORT_DIRECTORY=tmp, FAKE_OPENCODE_SAY=plan)
+
+            def end_of(role):
+                """`(session, whether its lock is held, what a chain said)` of a real run."""
+                r = subprocess.run([os.path.abspath(__file__), 'start', tmp, brief, '--agent',
+                                    role, '--parent', 'none', '--detach', '--pull-request',
+                                    'o/r#3'], env=env, text=True, stdin=subprocess.DEVNULL,
+                                   capture_output=True, timeout=120)
+                session = session_of_text(r.stdout)
+                subprocess.run([os.path.abspath(__file__), 'wait', session, '--timeout', '60'],
+                               env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+                pid = (read_state(session_path(session, '.json')) or {}).get('launcher_pid')
+                for _ in range(1200):
+                    if not alive(pid):
+                        break
+                    time.sleep(0.05)
+                with open(session_path(session, '.launcher'), encoding='utf-8') as f:
+                    said = [line for line in f.read().splitlines()
+                            if ' chain: ' in line or line.startswith('orchestrator: only ')]
+                return session, launcher_running(session), [
+                    line[line.index('chain: '):] if ' chain: ' in line else line for line in said]
+
+            junior_end = end_of(AGENT)
+            senior_end = end_of('senior-engineer')
+            # Inside a launched session, as in a junior's gate, the chain is that session's
+            # descendant and its guard refuses it, which shows the `exec` as well.
+            line = (f'chain: {senior_end[0]} plan-review o/r#3 \u00b7 left to a pass: daily-limit'
+                    if launcher_ancestor() is None else
+                    "orchestrator: only a person changes the fleet's state; this is a session the "
+                    'launcher started')
+            expect('chain 4 the launcher of an ended senior becomes the chain, and a junior\'s not',
+                   (junior_end[1:], senior_end[1:]), ((False, []), (False, [line])))
+    finally:
+        for name, value in previous.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
 def selftest_seat_requests(expect):
     """A launched repo-owner seat queues a senior's start that outlives it (`--request`, #166): it
     is recorded and never run inside the seat, `drain` starts it after the seat has ended, the
@@ -4412,10 +4516,31 @@ def selftest_token_ceiling(expect):
 
             globals().update(WATCH_SECONDS=0.1, WAIT_SLICE=0.1)
 
-            code, out, err, free, taken, session = foreground(
-                lambda s: [(s, None, {'input': 1000, 'output': 1})], seconds=60)
-            pid_file = env['FAKE_OPENCODE_PID_FILE']
-            pid = int(open(pid_file, encoding='utf-8').read()) if os.path.exists(pid_file) else None
+            def written_pid():
+                """The pid that the stand-in wrote to its pid file, or None before it did."""
+                try:
+                    with open(env['FAKE_OPENCODE_PID_FILE'], encoding='utf-8') as f:
+                        return int(f.read() or 0) or None
+                except FileNotFoundError:
+                    return None
+
+            class OnceStarted:
+                """The real count, but 0 until the stand-in has written its pid file."""
+                def tree_total(self, store, session):
+                    return 0 if written_pid() is None else real_tokens().tree_total(store, session)
+
+            # The stand-in waits 0.5 s before it starts its grandchild, as on a busy host. A stop
+            # before it has written the pid would leave no grandchild to look for (#776).
+            globals()['load_session_tokens'] = OnceStarted
+            os.environ.update(FAKE_OPENCODE_RUN='sleep 0.5', FAKE_OPENCODE_RUN_DONE=brief)
+            try:
+                code, out, err, free, taken, session = foreground(
+                    lambda s: [(s, None, {'input': 1000, 'output': 1})], seconds=60)
+            finally:
+                globals()['load_session_tokens'] = real_tokens
+                os.environ.pop('FAKE_OPENCODE_RUN', None)
+                os.environ.pop('FAKE_OPENCODE_RUN_DONE', None)
+            pid = written_pid()
             lines = out.split('\n')
             expect('token ceiling a foreground start is stopped',
                    (code, 'exit stopped: token ceiling' in lines,
@@ -4727,6 +4852,138 @@ def selftest_token_ceiling(expect):
         ROUTES.update(routes)
         os.environ.clear()
         os.environ.update(saved)
+
+
+def selftest_reasoning(expect):
+    """The reasoning lines of `status` (#737): the lines for each role and model, the shapes
+    `reasoning_steps` skips, a window with no step, a store that cannot be read, and
+    `status --line`, which does not read the store.
+    Name: provisional, minted 2026-12-28 (UTC) by lane/737-reasoning-per-step."""
+    moment = datetime.datetime(2026, 12, 28, 12, 0, 0, tzinfo=datetime.timezone.utc)
+    moment_ms = int(moment.timestamp() * 1000)
+
+    def said(agent, provider, model, reasoning, at_ms, kind='assistant'):
+        data = {'agent': agent, 'model': {'providerID': provider, 'id': model}}
+        if reasoning is not None:
+            data['tokens'] = {'reasoning': reasoning}
+        return (kind, json.dumps(data), moment_ms - at_ms)
+
+    store_a = [
+        said('senior-engineer', 'gateway', 'a', 10, 1000),
+        said('senior-engineer', 'gateway', 'a', 5, 86400000),
+        said('senior-engineer', 'openrouter', 'b/c', 7, 1000),
+        said('junior-engineer', 'gateway', 'a', 0, 1000),
+        said('junior-engineer', 'gateway', 'a', 1, 1000),
+        said('junior-engineer', 'gateway', 'a', 0, 1000),
+        said('junior-engineer', 'gateway', 'a', 900, 86400001),
+        said('junior-engineer', 'gateway', 'a', None, 1000),
+        said('junior-engineer', 'gateway', 'a', 700, 1000, 'user'),
+        said('build', 'gateway', 'a', 800, 1000),
+    ]
+    saved_store = os.environ.get('OPENCODE_DB')
+    orchestrator = load_orchestrator()
+    real_credit = orchestrator.credit_state
+    real_tokens = globals()['load_session_tokens']
+    try:
+        orchestrator.credit_state = lambda *a, **k: (None, 0.0)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'opencode.db')
+            os.environ['OPENCODE_DB'] = path
+
+            def build(rows):
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(path)
+                with contextlib.closing(sqlite3.connect(path)) as db, db:
+                    db.execute('create table session_message (id text primary key, session_id '
+                               'text, type text, seq integer, time_created integer, '
+                               'time_updated integer, data text)')
+                    for number, (kind, data, made) in enumerate(rows):
+                        db.execute('insert into session_message values '
+                                   '(?, ?, ?, ?, ?, ?, ?)',
+                                   (str(number), 'ses_reasoning', kind, number, made, made,
+                                    data))
+
+            def status():
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = run_status(None, now=lambda: moment)
+                return code, out.getvalue().split('\n')
+
+            def steps(store):
+                return load_session_tokens().reasoning_steps(
+                    store, moment_ms - REASONING_SECONDS * 1000)
+
+            build(store_a)
+            code, lines = status()
+            unfinished = next(line for line in lines if line.startswith('unfinished '))
+            budget = next(line for line in lines if line.startswith('budget '))
+            between = lines[lines.index(unfinished) + 1:lines.index(budget)]
+            expect('reasoning status prints a line for each role and model',
+                   (code, between),
+                   (0, [
+                       'reasoning junior-engineer model=gateway/a steps=3 tokens=1 '
+                       'per_step=0.3',
+                       'reasoning senior-engineer model=gateway/a steps=2 tokens=15 '
+                       'per_step=7.5',
+                       'reasoning senior-engineer model=openrouter/b/c steps=1 tokens=7 '
+                       'per_step=7.0',
+                   ]))
+            expect('reasoning steps counts every agent of the store',
+                   steps(path),
+                   {('junior-engineer', 'gateway/a'): [3, 1],
+                    ('senior-engineer', 'gateway/a'): [2, 15],
+                    ('senior-engineer', 'openrouter/b/c'): [1, 7],
+                    ('build', 'gateway/a'): [1, 800]})
+
+            build([
+                said('senior-engineer', 'gateway', 'a', True, 1000),
+                said('senior-engineer', 'gateway', 'a', 1.5, 1000),
+                said('senior-engineer', 'gateway', 'a', '3', 1000),
+                said(5, 'gateway', 'a', 10, 1000),
+                said('senior-engineer', 5, 'a', 10, 1000),
+                said('senior-engineer', 'gateway', 5, 10, 1000),
+            ])
+            expect('reasoning steps skips a row of another shape', steps(path), {})
+
+            build([('assistant', 'not json', moment_ms - 1000)])
+            expect('reasoning steps is None on a row that is not JSON', steps(path), None)
+
+            build([])
+            code, lines = status()
+            expect('reasoning status prints no line for an empty window',
+                   (code, [line for line in lines if line.startswith('reasoning')]),
+                   (0, []))
+
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(path)
+            code, lines = status()
+            expect('reasoning status prints unread without a store',
+                   (code, [line for line in lines if line.startswith('reasoning')],
+                    os.path.exists(path)),
+                   (0, ['reasoning unread'], False))
+
+            class StandIn:
+                def reasoning_steps(self, store, since):
+                    raise AssertionError('reasoning_steps read the store')
+
+            globals()['load_session_tokens'] = lambda: StandIn()
+            try:
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                    code = run_status(parse(['status', '--line'])[1], count=lambda: 0)
+            finally:
+                globals()['load_session_tokens'] = real_tokens
+            expect('reasoning status --line does not read the store',
+                   (code, [line for line in out.getvalue().split('\n')
+                           if line.startswith('reasoning')]),
+                   (0, []))
+    finally:
+        orchestrator.credit_state = real_credit
+        globals()['load_session_tokens'] = real_tokens
+        if saved_store is None:
+            os.environ.pop('OPENCODE_DB', None)
+        else:
+            os.environ['OPENCODE_DB'] = saved_store
 
 
 def readme_gateway(folder):
@@ -13487,6 +13744,7 @@ SELFTEST_PARTS = (
     ('seat-lanes', selftest_seat_lanes),
     ('nested-reviewers', selftest_nested_reviewers),
     ('hand-off', selftest_hand_off),
+    ('chain', selftest_chain),
     ('shepherd-seniors', selftest_shepherd_seniors),
     ('seat-requests', selftest_seat_requests),
     ('busy', selftest_busy),
@@ -13496,6 +13754,7 @@ SELFTEST_PARTS = (
     ('route-file', selftest_route_file),
     ('provider', selftest_provider),
     ('token-ceiling', selftest_token_ceiling),
+    ('reasoning', selftest_reasoning),
     ('stop', selftest_stop),
     ('claude', selftest_claude),
     ('sonnet-senior', selftest_sonnet_senior),

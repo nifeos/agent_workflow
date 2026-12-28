@@ -63,6 +63,7 @@ script/opencode_junior --selftest nested-reviewers
 script/opencode_junior --selftest orchestrator
 script/opencode_junior --selftest provider
 script/opencode_junior --selftest reap
+script/opencode_junior --selftest reasoning
 script/opencode_junior --selftest recovered
 script/opencode_junior --selftest route-file
 script/opencode_junior --selftest routes-command
