@@ -312,7 +312,7 @@ specification names at the base, and the code around it, and check each item:
    that will carry it, and a specification that moves the block names its status change and its
    delivery citation (`delivered_by`). When the specification moves a block and gives neither, and
    the diff does not change the block, the tool prints `advances`, so check that case yourself and
-   make it a Blocking finding.
+   make it Blocking.
 8. **Size.** Estimate the lines the specification will change, added and removed, and say how you
    made the estimate. Generated files, lock files, vendored code and falsification patches do not
    count. Over about 400 changed lines is a Blocking finding unless the specification already

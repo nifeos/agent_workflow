@@ -243,7 +243,7 @@
 #   - the checkout rule takes each `cd` as done, so after one that failed it judges the wrong
 #     folder; it reads the size of `truncate -s 1M` and the one operand of `ln -s <target>` as
 #     files; and it judges the redirection of a `{ ...; }` group by the last `cd` in the group;
-#   - the checkout rule reads the `>` of a comparison as a redirection where an operator or a
+#   - the checkout rule can read the `>` of a comparison as a redirection where an operator or a
 #     parenthesis stands before it (`[[ -n $x && $a > b ]]`, `echo $(( (a > b) ? 1 : 2 ))`), so it
 #     refuses those though they write nothing; and it does not see the write of `x >| log`;
 #   - the checkout rule judges a command substitution after the rest of the command, so in the
