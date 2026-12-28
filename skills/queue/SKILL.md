@@ -1255,7 +1255,9 @@ once that issue is closed. The orchestrator's session leaves such a repository a
 section of the host's policy, and at the cap on unfinished pull requests it seats an owner for a
 ready or an untriaged issue only when the launcher would start its lane
 (`script/orchestrator_pass.py`, "THE SEATS"). The orchestrator's session keeps to the same values
-when it seats.
+when it seats. A repository's best startable issue takes the effective Priority from the issues
+behind it, and more issues behind break the tie before waiting time (`script/orchestrator_pass.py`,
+"THE SEATS").
 While the gateway's status that `[pass] new_work_status` names says to start no new work, a pass
 seats only for a red `main` and starts no first senior of a security issue ("NEW WORK" there).
 
