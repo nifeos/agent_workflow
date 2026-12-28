@@ -13675,6 +13675,18 @@ def selftest(junior, module):
                 def paused():
                     module.set_gate(module.PAUSED)
 
+                def empty_ledger():
+                    with open(ids.default_ledger(), 'w', encoding='utf-8'):
+                        pass
+
+                class NoHead(Chained):
+                    """A `Chained` whose read of the branch of a pull request fails."""
+
+                    def __call__(self, *args):
+                        if args[3:] == ('.head.ref',):
+                            raise junior.Failure('gh: no head')
+                        return super().__call__(*args)
+
                 def refused_answer(message):
                     return Commands({('junior-start', a): refuse(message)})
 
@@ -13701,6 +13713,9 @@ def selftest(junior, module):
                     'other kind': left(f'WAITING plan-review on {sonnet_pr}'),
                     'other lane': left(fields={'pull_request': 'nifeos/r#4'}),
                     'other repository': left(fields={'pull_request': None, 'issue': 'nifeos/s#4'}),
+                    'no ledger row': left(arrange=empty_ledger),
+                    'no head': left(gh=NoHead(waiting_lane(waited(hour=12, minute=0)))),
+                    'not asked': left(commands=Commands({('add', sonnet_pr): refuse('no')})),
                     'hold': left(chain_junior, arrange=lambda: (chain_record(), put_hold())),
                     'refused': left(chain_junior, arrange=chain_record, commands=refused_answer(
                         'remaining credit 0.10 USD is under reserve 1.00 USD')),
@@ -13718,6 +13733,9 @@ def selftest(junior, module):
                                      'other kind'), (0, [], why + 'review-not-due', True)),
                     **dict.fromkeys(('other lane', 'other repository'),
                                     (0, [], why + 'another-lane', True)),
+                    'no ledger row': (0, [], why + 'no-ledger-row', True),
+                    'no head': (0, [], why + 'github-failed gh: no head', True),
+                    'not asked': (0, ['add'], why + 'review-not-asked', True),
                     'refused': (0, ['junior-start'], why + 'not-started', True),
                     'hold': (0, [], why + 'not-started', True)})
 
@@ -13766,9 +13784,35 @@ def selftest(junior, module):
                             (0, [start_there], [f'junior {a} {sonnet_pr}']),
                             (0, [], [why + 'checkout-unread'])])
 
-                def refused_chain(name='p', **fields):
+                with lanes(seniors=False):
+                    ended_senior(chain_junior)
+                    chain_record()
+                    lock_path = os.path.join(folder(module), 'pass.lock')
+                    real_flock = fcntl.flock
+
+                    def no_lock(fd, operation):
+                        """`fcntl.flock`, which fails on `pass.lock` alone."""
+                        if os.path.exists(lock_path) and os.path.samestat(
+                                os.fstat(fd), os.stat(lock_path)):
+                            raise OSError('no locks')
+                        return real_flock(fd, operation)
+
+                    fcntl.flock = no_lock
+                    try:
+                        got = [chaining(Chained())]
+                    finally:
+                        fcntl.flock = real_flock
+                    with open(os.path.join(folder(module), 'pass.json'), 'w',
+                              encoding='utf-8') as f:
+                        f.write('{')
+                    code, calls, said_ = chaining(Chained())
+                    got.append((code, calls, ['cannot parse' in part for part in said_]))
+                    expect('chain fails', (got, len(junior.hand_offs())),
+                           ([(1, [], [why + 'failed no locks']), (1, [], [True])], 1))
+
+                def refused_chain(name='p', line=just_now, **fields):
                     with lanes(seniors=False):
-                        ended_senior(just_now, **fields)
+                        ended_senior(line, **fields)
                         try:
                             chaining(Chained(), name=name)
                         except junior.Failure as err:
@@ -13777,7 +13821,8 @@ def selftest(junior, module):
                 no_senior = 'not the session of a senior that has ended'
                 expect('chain refused',
                        [refused_chain('q'), refused_chain(agent='junior-engineer'),
-                        refused_chain(status='running')], [no_senior] * 3)
+                        refused_chain(status='running'), refused_chain(line='Done.')],
+                       [no_senior] * 3 + ['its last message waits for no step of a launcher'])
 
             chain_cases()
 
