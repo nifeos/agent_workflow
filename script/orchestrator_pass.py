@@ -47,7 +47,10 @@ is not in a list that has names; the names under `holds` stay. `idle`, there onl
 the time of the wait line whose review a pass asked for. `remainders` holds, per issue that only
 merged pull requests hold, `merged`, its newest merge, and `seated`, the time of the start of its
 last seat, or null ("THE SEATS"). `standing.json` (0600) holds the standing lanes that
-`script/orchestrator_unstarted.py` writes and `script/orchestrator status` prints. `sweep_counted`,
+`script/orchestrator_unstarted.py` writes and `script/orchestrator status` prints. A pass notes
+`no-output <n>` when `n` live runs have given no output for `SILENT_MINUTES` minutes
+(`script/orchestrator_silent.py`), computed from host files before the gate and early ends; this
+adds no GitHub read. `sweep_counted`,
 there once a pass read the report of an ended sweep, holds the session of the last one.
 `new_work_held_since` and `new_work_held_at`, there from a read of the gateway's status that said
 new work waits until one that says it starts, hold the time of the first read of those in a row and
@@ -727,7 +730,8 @@ provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#388; `Round.waitin
 provisional, minted 2026-12-27 (UTC) in nifeos/agent_workflow#757; `holds` and `claims`, the keys of
 an entry of `untriaged`, are provisional, minted 2026-12-27 (UTC) in nifeos/agent_workflow#790;
 `Round.review_trust`, `Round.item_state` and `standing.json` are provisional, minted 2026-12-28
-(UTC) in nifeos/agent_workflow#689.
+(UTC) in nifeos/agent_workflow#689; `Round.note_silent` and the word `no-output` are provisional,
+minted 2026-12-28 (UTC) in nifeos/agent_workflow#819.
 """
 
 import contextlib
@@ -2356,6 +2360,7 @@ class Round:
         state = self.module.snapshot()
         # before every end of a pass, since a seat is seen only for a few passes
         self.record_capped(state)
+        self.note_silent(state)
         if self.module.gate(state)[0] == self.module.PAUSED:
             return self.finish('paused')
         word = checkout_word(self.checkout, moves=not self.dry)
@@ -2530,6 +2535,14 @@ class Round:
         if record is not None and record.get('ended_by') == 'answer':
             self.log(f'{stamp(self.clock())} provider {host} answers')
         return True
+
+    def note_silent(self, state):
+        """Note `no-output <n>` when `n` live runs have given no output for `SILENT_MINUTES`
+        (`script/orchestrator_silent.py`); it reads host files only."""
+        runs = self.load_step('orchestrator_silent').silent_runs(
+            self.junior, self.module, state, self.clock())
+        if runs:
+            self.notes.append(f'no-output {len(runs)}')
 
     def record_capped(self, state):
         """Keep in `capped_seats` each seat that runs, or ended a moment ago, when the kept count
@@ -4512,12 +4525,13 @@ def selftest(junior, module):
     import itertools
     import shlex
     import shutil
+    import sqlite3
     import textwrap
     import time
 
     names = ('XDG_STATE_HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME', 'AGENT_WORKFLOW_ORCHESTRATOR',
              'OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID', 'OPENCODE_BIN',
-             'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG', 'AGENT_WORKFLOW_LEDGER')
+             'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG', 'AGENT_WORKFLOW_LEDGER', 'OPENCODE_DB')
     saved = {name: os.environ.get(name) for name in names}
     interrupt = signal.getsignal(signal.SIGINT)
     now = datetime.datetime(2026, 12, 1, 12, 0, 0, tzinfo=datetime.timezone.utc)
@@ -4611,6 +4625,7 @@ def selftest(junior, module):
             os.environ['XDG_CACHE_HOME'] = os.path.join(home, 'cache')
             os.environ['XDG_CONFIG_HOME'] = os.path.join(home, 'config')
             os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = os.path.join(home, 'policy.toml')
+            os.environ['OPENCODE_DB'] = os.path.join(home, 'store.db')
             for name in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID', 'OPENCODE_BIN',
                          'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG', 'AGENT_WORKFLOW_LEDGER'):
                 os.environ.pop(name, None)
@@ -16680,6 +16695,146 @@ Recommendation: A, because the class of the issue stands and only this cause hol
                    len(proved(ProofGh(closers=many))[0] or ''), len('test 4 refuses it: ') + 200)
             expect('issue proof: gh fails',
                    proved(ProofGh(fails=True))[0], 'raised')
+
+            # -- silent runs --
+            def pass_log_path(at, suffix='.jsonl'):
+                directory = junior.cache_dir()
+                os.makedirs(directory, exist_ok=True)
+                return os.path.join(directory, at.strftime('%Y%m%dT%H%M%SZ')
+                                    + f'-{os.getpid()}{suffix}')
+
+            def put_pass_log(at, when, text=''):
+                path = pass_log_path(at)
+                with open(path, 'w', encoding='utf-8') as handle:
+                    handle.write(text)
+                stamp = when.timestamp()
+                os.utime(path, (stamp, stamp))
+                return path
+
+            def live_row_state():
+                module.save_state(module.default_state_path(), {
+                    'rows': [{'session': sid('1'), 'owner': 'o', 'lane': 'nifeos/r#1',
+                              'started': ago(minutes=61), 'pid': os.getpid()}],
+                    'queue': [], 'last_prune': None})
+
+            def pass_store(sessions, messages):
+                path = os.environ['OPENCODE_DB']
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with contextlib.closing(sqlite3.connect(path)) as db:
+                    db.execute('create table session_v2 (id text, parent_id text)')
+                    db.execute('create table session_message (id text, session_id text, '
+                               'type text, seq integer, time_created integer, data text)')
+                    db.executemany('insert into session_v2 values (?, ?)', sessions)
+                    db.executemany('insert into session_message values (?, ?, ?, ?, ?, ?)',
+                                   messages)
+                    db.commit()
+
+            def no_output_parts(result):
+                return [part for part in result.parts if part.startswith('no-output')]
+
+            def ms(when):
+                return int(when.timestamp() * 1000)
+
+            at = now - datetime.timedelta(minutes=61)
+
+            with scratch():
+                set_policy(slots=1)
+                live_row_state()
+                put_pass_log(at, at)
+                r = passing(Board())
+                log_61 = (r.code, 'no-output 1' in r.parts, r.parts[-1], r.gh.calls)
+            with scratch():
+                set_policy(slots=1)
+                live_row_state()
+                put_pass_log(at, now - datetime.timedelta(minutes=59))
+                r = passing(Board())
+                log_59 = (r.code, no_output_parts(r))
+            with scratch():
+                set_policy(slots=1)
+                live_row_state()
+                put_pass_log(at, at)
+                module.snapshot()
+
+                def files():
+                    found = {}
+                    for name in sorted(os.listdir(folder(module))):
+                        with open(os.path.join(folder(module), name), 'rb') as handle:
+                            found[name] = handle.read()
+                    return found
+
+                before = files()
+                r = passing(Board(), dry=True)
+                after = files()
+                dry_run = (r.code, 'no-output 1' in r.parts, no_output_parts(r),
+                           after == before)
+            expect('silent pass line',
+                   (log_61, log_59, dry_run),
+                   ((0, True, 'slots-full', []), (0, []),
+                    (0, True, ['no-output 1'], True)))
+
+            with scratch():
+                set_policy(slots=1)
+                live_row_state()
+                put_pass_log(at, at)
+                pass_store([(sid('1'), None), (sid('2'), sid('1'))],
+                           [('m1', sid('1'), 'user', 1, ms(at), None),
+                            ('m2', sid('2'), 'user', 1,
+                             ms(now - datetime.timedelta(minutes=1)), None)])
+                r = passing(Board())
+                child_active = (r.code, no_output_parts(r))
+            with scratch():
+                set_policy(slots=1)
+                live_row_state()
+                put_pass_log(at, at)
+                pass_store([(sid('1'), None), (sid('2'), sid('1'))],
+                           [('m1', sid('1'), 'user', 1, ms(at), None),
+                            ('m2', sid('2'), 'user', 1, ms(at), None)])
+                r = passing(Board())
+                child_over = (r.code, 'no-output 1' in r.parts)
+
+            def tool_store(timeout_minutes):
+                entry = {'type': 'tool',
+                         'state': {'status': 'running',
+                                   'input': {'timeout': timeout_minutes * 60 * 1000}},
+                         'time': {'ran': ms(at)}}
+                pass_store([(sid('1'), None)],
+                           [('m1', sid('1'), 'assistant', 1, ms(at),
+                             json.dumps({'content': [entry]}))])
+
+            with scratch():
+                set_policy(slots=1)
+                live_row_state()
+                put_pass_log(at, at)
+                tool_store(90)
+                r = passing(Board())
+                tool_within = (r.code, no_output_parts(r))
+            with scratch():
+                set_policy(slots=1)
+                live_row_state()
+                put_pass_log(at, at)
+                tool_store(60)
+                r = passing(Board())
+                tool_over = (r.code, 'no-output 1' in r.parts)
+
+            with scratch():
+                set_policy(slots=1)
+                live_row_state()
+                with open(os.environ['OPENCODE_DB'], 'w', encoding='utf-8') as handle:
+                    handle.write('not a database\n')
+                put_pass_log(at, at, text='not json\n')
+                r = passing(Board())
+                bad_store = (r.code, 'no-output 1' in r.parts)
+            with scratch():
+                set_policy(slots=1)
+                live_row_state()
+                with open(os.environ['OPENCODE_DB'], 'w', encoding='utf-8') as handle:
+                    handle.write('not a database\n')
+                put_pass_log(at, now - datetime.timedelta(minutes=59), text='not json\n')
+                r = passing(Board())
+                old_log = (r.code, no_output_parts(r))
+            expect('silent pass line opencode',
+                   (child_active, child_over, tool_within, tool_over, bad_store, old_log),
+                   ((0, []), (0, True), (0, []), (0, True), (0, True), (0, [])))
         finally:
             junior.resolve_models = resolve
             signal.signal(signal.SIGINT, interrupt)
