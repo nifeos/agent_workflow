@@ -1751,6 +1751,7 @@ def selftest_hand_off(expect):
                                'body': f'**Lane:** `lane/x` · **Owner:** `{owner}` since t\n'}, f)
 
             for words in (['init', '-q', '-b', 'lane/x', tree],
+                          ['-C', tree, 'remote', 'add', 'origin', 'git@github.com:O/r.git'],
                           ['-C', tree, '-c', 'user.name=t', '-c', 'user.email=t@example.com',
                            'commit', '-q', '--allow-empty', '-m', 'x']):
                 subprocess.run(['git', *words], env=env, check=True, capture_output=True)
@@ -1864,11 +1865,14 @@ def selftest_hand_off(expect):
             put_opened(opened_answer(owner_line(stranger_owner),
                                      created='2999-01-01T00:00:00Z'))
             said = {'FAKE_OPENCODE_SAY': 'done'}
-            mint = (f'J=$({q(script)} mint --parent $ME | awk \'$1=="session"{{print $2}}\'); '
-                    f'echo $J > {q(tmp)}/junior')
+
+            def mint_as(name):
+                return (f'J=$({q(script)} mint --parent $ME | awk \'$1=="session"{{print $2}}\'); '
+                        f'echo $J > {q(tmp)}/{name}')
+
             answers('none')
             inside('senior-engineer', 'senior', [
-                mint, call('first', *offer('$J')), call('second', *offer('$J')),
+                mint_as('junior'), call('first', *offer('$J')), call('second', *offer('$J')),
                 call('status', 'status'), call('nested', 'junior-start', '$J'),
                 call('stranger', *offer(stranger)), call('other', *offer('$J', 'o/r#4')),
                 call('nogit', *offer('$J', where=tmp))])
@@ -2002,7 +2006,7 @@ def selftest_hand_off(expect):
             inside('lane', 'seat', [
                 f'python3 -I -c {q(seat_lane)} '
                 f'{q(session_path("", ""))}$FAKE_OPENCODE_SESSION.json',
-                mint.replace('/junior', '/later'), call('far', *offer('$J', 'o/other#3')),
+                mint_as('later'), call('far', *offer('$J', 'o/other#3')),
                 call('near', *offer('$J', 'o/r#4'))])
             later = read('later')
             expect('hand-off 16 a caller on an issue names only a pull request of its repository',
@@ -2030,11 +2034,43 @@ def selftest_hand_off(expect):
                    (('1', 'opencode_junior: a launched session withdraws only a hand-off of its '
                           'own'), 1, [later], 0, f'withdrawn {later}\n', [], 1))
             inside('senior-engineer', 'own', [
-                mint.replace('/junior', '/spare'), call('offered', *offer('$J')),
+                mint_as('spare'), call('offered', *offer('$J')),
                 call('own', 'withdraw', '$J')])
             expect('hand-off 22 a launched session withdraws its own record',
                    (result('offered')[0], result('own'), hand_offs()),
                    ('0', ('0', f"withdrawn {read('spare')}"), []))
+            def refused_in(name, *words):
+                """What `hand-off` says after `git <words>` in the worktree."""
+                inside('senior-engineer', name, [
+                    f'git -C {q(tree)} {" ".join(words)}', mint_as(name + '-j'),
+                    call(name, *offer('$J'))])
+                return result(name), hand_offs()
+
+            got = [refused_in('far-origin', 'remote', 'set-url', 'origin',
+                              'https://github.com/o/other'),
+                   refused_in('no-origin', 'remote', 'remove', 'origin')]
+            subprocess.run(['git', '-C', tree, 'remote', 'add', 'origin',
+                            'https://github.com/o/r'], env=env, check=True)
+            expect('hand-off 36 a worktree of another repository is refused', got,
+                   [(('1', f'opencode_junior: the origin of {tree} is not o/r; nothing is handed '
+                           'off'), [])] * 2)
+            got = refused_in('far-owner', 'config', '--worktree', 'lane.owner', 'claude-code@h/x')
+            far_owner = f"opencode@{local_host()}/{agent_of_session(read('far-owner-j'))}"
+            expect('hand-off 37 a worktree whose lane.owner is not the junior is refused', got,
+                   (('1', f'opencode_junior: the lane.owner of {tree} is claude-code@h/x, so a git '
+                          'hook would refuse the commits of the junior; nothing is handed off: run '
+                          f'git config --worktree lane.owner {far_owner} there first'), []))
+            inside('senior-engineer', 'near-owner', [
+                mint_as('near-owner-j'),
+                f'git -C {q(tree)} config --worktree lane.owner '
+                f'"opencode@{local_host()}/$({q(agent_id)} show $J | '
+                f'awk \'$1=="agent"{{print $2; exit}}\')"',
+                call('near-owner', *offer('$J')), call('near-back', 'withdraw', '$J')])
+            subprocess.run(['git', '-C', tree, 'config', '--worktree', '--unset', 'lane.owner'],
+                           env=env, check=True)
+            expect('hand-off 38 a worktree whose lane.owner is the junior is accepted',
+                   (result('near-owner'), result('near-back')[0]),
+                   (('0', f"WAITING junior-start {read('near-owner-j')} on o/r#3"), '0'))
             forged = mint_session()
             ids.mint(ids.default_ledger(), None, 'opencode', handle=forged, model=FLASH,
                      agent_type=AGENT)
@@ -2108,7 +2144,7 @@ def selftest_hand_off(expect):
 
             breaks(absent)
             inside('senior-engineer', 'absent', [
-                mint.replace('/junior', '/absent-j'), call('absent', *offer('$J'))])
+                mint_as('absent-j'), call('absent', *offer('$J'))])
             expect('hand-off 29 a request for a number that is no pull request is refused',
                    (result('absent'), hand_offs(),
                     os.path.exists(session_path(read('absent-j'), HAND_OFF_TEXT))),
@@ -2116,7 +2152,7 @@ def selftest_hand_off(expect):
                           'of the lane'), [], False))
             breaks(limited)
             inside('senior-engineer', 'limited', [
-                mint.replace('/junior', '/limited-j'), call('limited', *offer('$J'))])
+                mint_as('limited-j'), call('limited', *offer('$J'))])
             limited_junior = read('limited-j')
             expect('hand-off 30 a request that GitHub does not answer is recorded, and says so',
                    (read('limited.code'), read('limited.out'), read('limited.err'),
@@ -2160,7 +2196,7 @@ def selftest_hand_off(expect):
             far_aside = dict(hand_offs(HAND_OFF_ASIDE)[0], session=forged, worktree='/elsewhere')
             write_state(session_path(forged, HAND_OFF_ASIDE), far_aside)
             inside('senior-engineer', 'renewed', [
-                mint.replace('/junior', '/renewed-j'), call('renewed', *offer('$J'))])
+                mint_as('renewed-j'), call('renewed', *offer('$J'))])
             renewed = read('renewed-j')
             kept = asides()
             left = [run('withdraw', session) for session in (forged, renewed)]
@@ -2180,7 +2216,7 @@ def selftest_hand_off(expect):
                 f.write('\n'.join([
                     f"ME=$({q(agent_id)} show $FAKE_OPENCODE_SESSION | "
                     "awk '$1==\"agent\"{print $2; exit}')",
-                    mint.replace('/junior', '/lane-junior'),
+                    mint_as('lane-junior'),
                     call('lane-hand', *offer('$J')),
                     f'i=0; while [ ! -f {q(lane_gate)} ] && [ $i -lt 600 ]; do '
                     'i=$((i+1)); sleep 0.1; done',
@@ -2309,8 +2345,8 @@ def selftest_hand_off(expect):
             gate_file, waiting = os.path.join(tmp, 'gate-open'), os.path.join(tmp, 'gate-waiting')
             senior = inside('senior-engineer', 'pausedsenior', [
                 f'touch {q(waiting)}; while [ ! -f {q(gate_file)} ]; do sleep 0.05; done',
-                mint.replace('/junior', '/held'), call('paused-held', *offer('$J')),
-                mint.replace('/junior', '/kept'), call('paused-kept', *offer('$J'))],
+                mint_as('held'), call('paused-held', *offer('$J')),
+                mint_as('kept'), call('paused-kept', *offer('$J'))],
                 wait=False)
             for _ in range(200):
                 if os.path.exists(waiting):
@@ -2522,6 +2558,16 @@ def selftest_hand_off(expect):
                    (first_owner(newest_first), first_owner(oldest_first),
                     first_owner(deleted), first_owner(crlf)),
                    ('first', 'first', None, 'crlf'))
+            bare = 'opencode@h/x'
+            expect('hand-off 39 an owner line without backticks names its owner, but is no proof '
+                   'of who opened the pull request',
+                   [[found and found[1] for found in map(OWNER_LINE.search, (
+                       owner_line(bare), owner_line(bare, backticks=False),
+                       owner_line('none', backticks=False), owner_line('no such', False),
+                       '**Lane:** `x` · **Owner:** `` since t\n'))],
+                    first_owner({'userContentEdits': {'totalCount': 0},
+                                 'body': owner_line(bare, backticks=False)})],
+                   [[bare, bare, 'none', None, None], None])
             expect('hand-off 6: first_owner gives None when userContentEdits is null',
                    first_owner({'userContentEdits': None}), None)
             expect('hand-off 6: first_owner gives None when totalCount is null',
@@ -2576,7 +2622,9 @@ def selftest_chain(expect):
 
     ran = []
     real = os.execv
-    os.execv = lambda path, words: ran.append((path, words))
+    os.execv = lambda path, words: ran.append(
+        (path, words, signal.pthread_sigmask(signal.SIG_BLOCK, ()) & set(SIGNALS)))
+    before = signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
     try:
         follow_on(ended(plan, agent='lane'))
         for fields in ({'agent': AGENT}, {'agent': SWEEP_ROLE}, {'exit': 1}, {'exit': 'timeout'},
@@ -2585,9 +2633,11 @@ def selftest_chain(expect):
             follow_on(ended(plan, **fields))
     finally:
         os.execv = real
-    expect('chain 3 only a senior that ended well outside a seat goes on', ran,
+        signal.pthread_sigmask(signal.SIG_SETMASK, before)
+    expect('chain 3 only a senior that ended well outside a seat goes on, with no signal blocked',
+           ran,
            [(sys.executable, [sys.executable, '-I', os.path.join(ROOT, 'script', 'orchestrator'),
-                              'chain', 'ses_' + '2' * 26])])
+                              'chain', 'ses_' + '2' * 26], set())])
 
     names = ('XDG_CACHE_HOME', 'XDG_STATE_HOME', 'AGENT_WORKFLOW_ORCHESTRATOR')
     previous = {name: os.environ.get(name) for name in names}
@@ -3722,6 +3772,15 @@ def selftest_flash_host(expect):
             expect(f'flash_host session_config, {label}', refused,
                    'opencode/opencode.json does not pin every other vercel model to token-pass')
 
+        write_tracked(provider_hosts(['deepinfra']))
+        for value in ('deepinfra', 'token-pass-then-deepinfra'):
+            try:
+                refused = session_config(value, other)
+            except Failure as err:
+                refused = str(err)
+            expect(f'flash_host session_config at {value}, the provider on deepinfra', refused,
+                   'opencode/opencode.json does not pin every other vercel model to token-pass')
+
         def printed(gateway):
             """What `session-config` must print when both Flash models have `gateway`."""
             return {'default_agent': 'orchestrator', 'providers': {'vercel': {
@@ -4299,7 +4358,14 @@ def selftest_provider(expect):
                 settle_hold('token-pass', 1, [auth, {'type': kind}], 'ses_x', 0)
                 expect(f'provider an error followed by {kind} makes no hold', record(), {})
 
+            clear()
+            settle_hold('token-pass', 1, [auth, {'type': 'error', 'error': {
+                'type': 'provider.quota', 'message': 'Insufficient funds.'}}], 'ses_x', 0)
+            expect('provider the last of two errors decides the word', record().get('word'),
+                   'no-credit')
+
             # ---- the probe asks the host of `flash_host`, whatever route its role has
+            held()
             stand_in(FAKE_OPENCODE_SAY='done', FAKE_OPENCODE_EXPORT='1')
             commands = []
 
@@ -4317,7 +4383,8 @@ def selftest_provider(expect):
                 ROUTES[PROBE_ROLE] = routed
                 globals()['run_child'] = real['run_child']
             expect('provider the probe names FLASH when its role has another route',
-                   [FLASH in command for command in commands], [True])
+                   ([FLASH in command for command in commands], record().get('ended_by')),
+                   ([True], 'answer'))
 
             # ---- a role on the host's gateway
             gateway = 'gateway/test-1214'
@@ -4652,6 +4719,7 @@ def selftest_token_ceiling(expect):
 
             tree = os.path.join(tmp, 'tree')
             for words in (['init', '-q', '-b', 'lane/x', tree],
+                          ['-C', tree, 'remote', 'add', 'origin', 'https://github.com/o/r.git'],
                           ['-C', tree, '-c', 'user.name=t', '-c', 'user.email=t@example.com',
                            'commit', '-q', '--allow-empty', '-m', 'x']):
                 subprocess.run(['git', *words], env=env, check=True, capture_output=True)
@@ -5054,13 +5122,13 @@ def selftest_routes_command(expect):
             good = json.loads(document)
             both = json.loads(document)
             both['agents'].update(json.loads('{' + added[0][0] + '}'))
+            second = toml.replace('[models.routes]\n', f'[models.routes]\n{added[1][0]}\n')
         except (ValueError, KeyError, IndexError):
-            expect('routes command: the README\'s json can be read', False, True)
+            expect('routes command: the README\'s blocks and lines can be read', False, True)
             return
         write(environment, lines)
         write(route + '.step2', json.dumps(both))
-        write(settings + '.step2',
-              toml.replace('[models.routes]\n', f'[models.routes]\n{added[1][0]}\n'))
+        write(settings + '.step2', second)
         fails = os.path.join(tmp, 'opencode')
         write(fails, '#!/bin/sh\nexit 97\n')
         os.chmod(fails, 0o755)
@@ -5548,6 +5616,7 @@ def selftest_route_file(expect):
                        GIT_CEILING_DIRECTORIES=os.path.dirname(tmp))
             write(brief, 'carry it out')
             for command in (['init', '-q', '-b', 'lane/x', tree],
+                          ['-C', tree, 'remote', 'add', 'origin', 'https://github.com/o/r.git'],
                             ['-C', tree, '-c', 'user.name=t', '-c', 'user.email=t@example.com',
                              'commit', '-q', '--allow-empty', '-m', 'x']):
                 subprocess.run(['git', *command], env=env, check=True, capture_output=True)
@@ -6012,8 +6081,8 @@ def selftest_stop(expect):
                     raise ProcessLookupError
 
                 session, got = refused_after(denied)
-                expect('stop: a signal that is not permitted is refused', got,
-                       f'may not signal pid {fake_pid}')
+                expect('stop: a signal that is not permitted is refused', (got, mark(session)),
+                       (f'may not signal pid {fake_pid}', None))
 
                 session, got = refused_after(vanished)
                 expect('stop: a launcher that is gone at the signal has ended', got, None)
@@ -8860,6 +8929,40 @@ def selftest_signals(expect):
             expect('a failure after the start ends the child',
                    (str(got), ended == [pid], {sig: signal.getsignal(sig) for sig in SIGNALS}),
                    ('no wait', True, outside))
+
+            def state_of(work):
+                """The state that a detached launcher leaves whose `work` is `work`."""
+                session = mint_session()
+                path = session_path(session, '.json')
+                with contextlib.redirect_stdout(io.StringIO()):
+                    detach(path, {'session': session, 'status': 'running'}, work)
+                give_up = time.monotonic() + 20
+                while launcher_running(session) and time.monotonic() < give_up:
+                    time.sleep(0.05)
+                return read_state(path)
+
+            def early():
+                signal.raise_signal(signal.SIGTERM)
+                code, _, _, _ = run_child(sleep, tmp, dict(os.environ), 5)
+                return 'early', 1, code
+
+            def late():
+                code, _, _, _ = run_child(['sh', '-c', 'exit 3'], tmp, dict(os.environ), 5)
+                signal.raise_signal(signal.SIGTERM)
+                return 'late', 3, code
+
+            # the row is `launch`'s to register, and the case has none
+            orchestrator = load_orchestrator()
+            loader = load_orchestrator
+            globals()['load_orchestrator'] = lambda: types.SimpleNamespace(
+                Error=orchestrator.Error, register_pid=lambda *_: None, release=lambda *_: None)
+            try:
+                got = [state_of(work) for work in (early, late)]
+            finally:
+                globals()['load_orchestrator'] = loader
+            expect('a signal before or after the child does not cost a detached run its result',
+                   [(state['status'], state.get('exit'), state.get('summary')) for state in got],
+                   [('ended', 'signal SIGTERM', 'early'), ('ended', 3, 'late')])
             bad, tried = [], 0
             while True:
                 at, ran_out = [], []
@@ -9815,6 +9918,7 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
             git_env = {key: value for key, value in os.environ.items()
                        if not key.startswith('GIT_')}
             for words in (['init', '-q', '-b', 'lane/x', tree],
+                          ['-C', tree, 'remote', 'add', 'origin', 'https://github.com/o/r.git'],
                           ['-C', tree, '-c', 'user.name=t', '-c', 'user.email=t@example.com',
                            'commit', '-q', '--allow-empty', '-m', 'x']):
                 subprocess.run(['git', *words], env=git_env, check=True, capture_output=True)
@@ -13127,9 +13231,14 @@ def selftest_base(expect):
         {'status': 'ended', 'exit': 0, 'summary': 's\n\nAll done.\n'},
         {'status': 'ended', 'exit': 0, 'summary': 'exit 0\nlog /l\n'},
         {'status': 'ended', 'exit': 'launcher gone', 'summary': None},
+        {'status': 'ended', 'exit': 0, 'summary': 's\n\nOutcome: doneFrom: x\nok\n'},
+        {'status': 'ended', 'exit': 1, 'summary': 's\n\nOutcome: stoppedFrom: x\nwhy\n'},
+        {'status': 'ended', 'exit': 1, 'summary': 's\n\nOutcome: doneFrom: x\nok\n'},
+        {'status': 'ended', 'exit': 0, 'summary': 's\n\nOutcome: done, mostly\n'},
     ]
     for number, (state, want) in enumerate(zip(states, (
-            'running', 'done', 'failed', 'stopped', 'stopped', 'failed', 'failed', 'failed')), 1):
+            'running', 'done', 'failed', 'stopped', 'stopped', 'failed', 'failed', 'failed',
+            'done', 'stopped', 'failed', 'failed')), 1):
         expect(f'outcome {number}', outcome(state), want)
 
     S = 'ses_' + 'a' * 26
