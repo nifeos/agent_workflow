@@ -12591,9 +12591,10 @@ SELFTEST_PARTS = (
 def selftest_missing(part, labels):
     """The cases on the list of `part` that are not in `labels`, each as often as it is missing.
 
-    A scratch folder in a label reads `<tmp>`. The lists are those of Linux, where a few cases run
-    that macOS does not have, so nothing is missing on another system."""
-    if not sys.platform.startswith('linux'):
+    A scratch folder in a label reads `<tmp>`. The lists are those of an ordinary user on Linux. A
+    few of their cases do not run on macOS, or for root, who can read a file that has no read
+    permission, so nothing is missing on another system or for root."""
+    if not sys.platform.startswith('linux') or os.geteuid() == 0:
         return []
     with open(os.path.join(SELFTEST_CASES, part + '.txt'), encoding='utf-8') as f:
         listed = f.read().splitlines()
