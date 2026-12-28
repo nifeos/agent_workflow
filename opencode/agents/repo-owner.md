@@ -1108,7 +1108,8 @@ An issue is launchable when all six tests hold. The action scripts are in
    line for each thing that refuses the issue. An exit 1 is a read that failed, and refuses it too.
 
    - `blockedBy`: an open blocker that GitHub records.
-   - `closedBy`: an open or merged pull request that closes it.
+   - `closedBy`: an open pull request that closes it, or a merged pull request that closes it,
+     unless the issue was reopened after that merge and is open.
    - `<owner>/<repo>#<M> OPEN` or `<owner>/<repo>#<M> MERGED`: a lane pull request, in any
      repository, whose body says `Part of #<N>` or `Part of <owner>/<repo>#<N>`. The bare form counts
      only from the issue's own repository.
@@ -1214,8 +1215,9 @@ It starts the junior once the senior has ended (`skills/queue/SKILL.md`, "The ju
 cannot, since the launcher refuses it inside a session it started. Put a `WAITING watch
 <owner>/<repo>#<N>` line there the same way: that session starts the watch run.
 
-When a lane returns, hold each issue it was given that no open or merged pull request closes, so
-that no later run launches it again: `triage.py hold <owner>/<repo> <N> --label needs-owner`, then
+When a lane returns, hold each issue it was given that no open pull request closes and no merged one
+closes, not counting one that merged before the issue was last reopened, so that no later run
+launches it again: `triage.py hold <owner>/<repo> <N> --label needs-owner`, then
 `gh issue comment <N> -R <owner>/<repo> --body '<why>'`, where the comment says the lane ended
 without a pull request for it and what its last message said. The report names it for the configured
 decision-maker. An issue that the lane took out of its bundle, with its comment, is not held: a
@@ -1275,10 +1277,11 @@ it:
 - `wait` prints an end: remove the line and treat the lane as one that returned.
 
 For a line of another host, launch nothing for its items and name it in the report. Remove it once
-each issue that it names is closed or has an open or merged pull request that closes it, or once the
-pull request that it names is merged or closed, or has an owner line whose time is later than that of
-the `requested` line. When it is older than a day, the report asks the orchestrator to run `status`
-and `wait` on that host.
+each issue that it names is closed, or has an open pull request that closes it or a merged one that
+closes it, unless the issue was reopened after that merge and is open, or once the pull request that
+it names is merged or closed, or has an owner line whose time is later than that of the `requested`
+line. When it is older than a day, the report asks the orchestrator to run `status` and `wait` on
+that host.
 
 Launch no lane for any item that a `requested` line names.
 
