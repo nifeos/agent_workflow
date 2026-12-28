@@ -348,11 +348,11 @@ repository's entry of `checked`. The same untriaged issues, with the same bodies
 same landed holds and the same lapsed claims
 get `UNTRIAGED_SEATS` seats together and then none for `UNTRIAGED_HOURS` (`untriaged-rests`), since
 a seat that starts no lane would otherwise be started again at every rest. A read of a held issue
-or of a claim that fails does not change the digest: the pass keeps the lines of the last complete
-read with the entry and merges in those that a partial read sees for the first time, a fresh line
-replacing the stored line of its number and the other stored lines staying. An entry written before
-this change keeps its digest on an incomplete pass until its next complete read, for at most
-`UNTRIAGED_HOURS` from its `at`. A read of a held issue
+or of a claim that fails does not change the digest of a line that the entry already keeps: the
+pass keeps the lines of the last complete read with the entry and merges in those that a partial
+read sees for the first time, a fresh line replacing the stored line of its number and the other
+stored lines staying. An entry without `holds` or `claims` keeps its digest on an incomplete pass
+until its next complete read, for at most `UNTRIAGED_HOURS` from its `at`. A read of a held issue
 that fails counts as `landed-unread` and does not end the step; the second one in a repository ends
 the reading of its holds, and the rows found until then count. Just before a start the slots are
 read again. Each seat starts with the launcher of the checkout that `run_root` gives, in it. A start
@@ -613,7 +613,9 @@ can name the issue), and only the five newest `main-red` issues of a repository 
 counted from when the issue was opened and not from when it got the label, so the label does nothing
 on an issue older than `MAIN_RED_SEATS` ended seats of its repository. A held issue that could not
 be read is read again only when the repository is next
-checked in full, up to `RECHECK_MINUTES` later. The entry of `untriaged` keeps one digest. A trust
+checked in full, up to `RECHECK_MINUTES` later. The entry of `untriaged` keeps one digest. It keeps
+only lines that a read has given, so when a held issue or a claim could not be read before, the
+first read that gives its line changes the digest, and the count of seats starts again. A trust
 read that fails for an accepted issue of an untrusted author is not counted:
 `triage.issue_accepted` answers no, so its landed hold or lapsed claim leaves the digest as if the
 read were complete, and a seat can start during a rest. Where a
