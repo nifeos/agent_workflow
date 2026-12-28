@@ -13690,6 +13690,14 @@ def selftest(junior, module):
                 'items': listed_of(body='\nBlocked-by: nifeos/r#2, nifeos/s#4\n'),
                 'twice': listed_of(arrange=twice),
                 'all starts': listed_of(arrange=all_starts),
+                'four items': listed_of(
+                    body='\nBlocked-by: nifeos/r#2, nifeos/s#4, nifeos/s#5, nifeos/s#6\n',
+                    items=dict.fromkeys(
+                        ('nifeos/r#2', 'nifeos/s#4', 'nifeos/s#5', 'nifeos/s#6'), open_item)),
+                'ended long ago': listed_of(
+                    {'minutes': 25 * 60, 'began': 27 * 60}, other_senior,
+                    body='\nBlocked-by: nifeos/r#2\n',
+                    items={'nifeos/r#2': merged(minutes=25 * 60)}),
             }
             want = {
                 'label': 'it has the label `held-by-lane`',
@@ -13715,6 +13723,8 @@ def selftest(junior, module):
                 'items': 'it waits for `nifeos/r#2`, `nifeos/s#4`',
                 'twice': 'two starts in 24 hours did not move it',
                 'all starts': '6 senior starts in 24 hours did not move it',
+                'four items': 'it waits for `nifeos/r#2`, `nifeos/s#4`, `nifeos/s#5` and 1 more',
+                'ended long ago': 'what it waited for ended over 24 hours ago',
             }
             times = {'ask': '08:10', 'review': '09:30', 'landed': '10:00', 'words': '09:30'}
             expect('unstarted rows', got, {
@@ -13922,6 +13932,11 @@ def selftest(junior, module):
                 'statusContextCountsByState': []}}
             failing_commit = {'nodes': [{'commit': {
                 'committedDate': '2026-12-01T08:00:00Z', 'statusCheckRollup': failing_rollup}}]}
+            passing_rollup = {'contexts': {
+                'checkRunCountsByState': [{'state': 'SUCCESS', 'count': 1}],
+                'statusContextCountsByState': []}}
+            passing_commit = {'nodes': [{'commit': {
+                'committedDate': '2026-12-01T08:00:00Z', 'statusCheckRollup': passing_rollup}}]}
             running_rollup = {'contexts': {
                 'checkRunCountsByState': [{'state': 'IN_PROGRESS', 'count': 1}],
                 'statusContextCountsByState': []}}
@@ -13934,6 +13949,7 @@ def selftest(junior, module):
                 'body': ready_lane(body='\nHeld on a ruling.\n'),
                 'dirty': ready_lane(merge_state='DIRTY'),
                 'failed': ready_lane(commits=failing_commit),
+                'passed': ready_lane(commits=passing_commit),
                 'armed': ready_lane(auto_merge={'enabledAt': '2026-12-01T09:00:00Z'}),
                 'plain': ready_lane(),
             }
@@ -13944,6 +13960,7 @@ def selftest(junior, module):
                 'body': [row_of('a line of its body holds it', at='10:00')],
                 'dirty': [row_of('it is ready and conflicts with its base', at='10:00')],
                 'failed': [row_of('it is ready and a check failed', at='10:00')],
+                'passed': [row_of('it is ready and nobody armed it', at='10:00')],
                 'armed': [row_of('it is armed and has not merged', at='10:00')],
                 'plain': [row_of('it is ready and nobody armed it', at='10:00')],
             })

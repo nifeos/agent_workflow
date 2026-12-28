@@ -1139,14 +1139,20 @@ def selftest_cases():
             bad_since = hl()
             put(b'\xff\xfe')
             bad_utf8 = hl()
+            put([])
+            no_object = hl()
+            put({'at': '2026-12-01T12:00:00Z', 'lanes': ['nifeos/r#1']})
+            bad_lane = hl()
             expect('status standing',
-                   (no_file, damaged, broken, empty_list, two, bad_at, bad_since, bad_utf8),
+                   (no_file, damaged, broken, empty_list, two, bad_at, bad_since, bad_utf8,
+                    no_object, bad_lane),
                    (['standing: no pass has read the lanes'], ['standing: unread'],
                     ['standing: unread'], ['standing 0, read 2026-12-01T12:00:00Z'],
                     ['standing 2, oldest nifeos/r#1 120m, read 2026-12-01T12:00:00Z',
                      'task nifeos/r#1 120m a first reason',
                      'waits nifeos/r#2 90m a second reason'],
-                    ['standing: unread'], ['standing: unread'], ['standing: unread']))
+                    ['standing: unread'], ['standing: unread'], ['standing: unread'],
+                    ['standing: unread'], ['standing: unread']))
         with scratch():
             path = module.default_state_path()
             write(path, empty())
