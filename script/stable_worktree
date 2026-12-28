@@ -44,13 +44,13 @@ checkout out at the recorded commit, or at `origin/main` while off. A checkout o
 like a detached one when `origin/main` has every commit of it, and the local `main` stays at its
 commit. `move` prints `not moved: <why>` and exits 1 when that checkout is one of the worktrees, is
 on another branch, is on a `main` with a commit that `origin/main` lacks or with a changed tracked
-file, has changes or has a live run in it. For changes it names the files, at most `LEFT_NAMED` of
-them, and those whose content changed come first. When the changed tracked files differ from the
-commit in the executable bit alone, `move` first gives each its recorded mode, prints
-`modes-restored <count>` as its first line and goes on. It writes no content, and a change of mode
-that is staged counts as one of content. `status` prints the commit and each worktree. `on`, `off`,
-`move` and `make` are refused inside a session the launcher started. Exit 0 done, 1 an error or
-not moved, 2 bad usage or a refusal. `--selftest` runs over a scratch repository with a stand-in
+file, has changes or has a live run in it. For changes it names at most `LEFT_NAMED` files: those
+whose content changed, or all of them when git sees no change of content. When the changed tracked
+files differ from the commit in the executable bit alone, `move` first gives each its recorded mode,
+prints `modes-restored <count>` as its first line and goes on. It writes no content, and a change of
+mode that is staged counts as one of content. `status` prints the commit and each worktree. `on`,
+`off`, `move` and `make` are refused inside a session the launcher started. Exit 0 done, 1 an error
+or not moved, 2 bad usage or a refusal. `--selftest` runs over a scratch repository with a stand-in
 for `gh`.
 
 `make` is the orchestrator's too, for a host that does not follow `stable`: it makes the worktree
@@ -80,8 +80,8 @@ Name: provisional, minted 2026-12-22 (UTC) by lane/446-stable-worktree, with its
 move and status; `make` and `MAKE_GUARD`, provisional, minted 2026-12-23 (UTC) by
 lane/388-pass-worktree. `canary.json` and the field `canary` are provisional, minted 2026-12-23
 (UTC) by lane/446-canary-evidence. `branch_of`, provisional, minted 2026-12-25 (UTC) by
-lane/691-detach-clean-main. `restore_modes`, `changed_files`, `named`, `CHANGED` and the line
-`modes-restored`, provisional, minted 2026-12-28 (UTC) by lane/721-checkout-guard.
+lane/691-detach-clean-main. `restore_modes`, `changed_files`, `content_changes`, `named`, `CHANGED`
+and the line `modes-restored`, provisional, minted 2026-12-28 (UTC) by lane/721-checkout-guard.
 """
 
 import contextlib

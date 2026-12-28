@@ -65,6 +65,8 @@ that read raises `Failure`, `ready` prints `triage: waiting graph not read` on s
 orders by each issue's own Priority and then its number as before, and keeps exit code 0. When the
 read succeeds, `print_circles` prints `triage: circle <ref> -> <ref> -> <ref>` on standard error
 for each circle that contains an issue of the repository; a circle ends the walk and is reported.
+`a private repository` stands in place of the ref, in a circle and as the source of a level, when
+the issue it names is private and the repository is public.
 
 `blockers` (`triage.py blockers <owner>/<repo>`) loads trust, reads the waiting graph once, prints
 its circles on standard error, and lists each accepted open issue of the repository with an issue
@@ -819,11 +821,16 @@ def priority_text(issue, waiting, repo):
     return own
 
 
-def print_circles(repo, cycles):
-    """Print to stderr one line for each cycle that contains an issue of `repo`."""
-    for cycle in cycles:
-        if any(ref.partition('#')[0].lower() == repo.lower() for ref in cycle):
-            print(f"triage: circle {' -> '.join(cycle)}", file=sys.stderr)
+def print_circles(repo, waiting):
+    """Print to stderr one line for each cycle of `waiting` that contains an issue of `repo`, with
+    the refs of private issues only when `repo` is private."""
+    import deps  # here, since deps imports this module
+    issues = waiting['issues']
+    for cycle in waiting['cycles']:
+        ours = [ref for ref in cycle if ref.partition('#')[0].lower() == repo.lower()]
+        if ours:
+            text = deps.circle_text(cycle, issues, issues[ours[0].lower()]['private'])
+            print(f'triage: circle {text}', file=sys.stderr)
 
 
 def last_priority_record(issue, trusted):
@@ -1893,7 +1900,7 @@ def blockers(repo, settings):
     trusted = trust.load_trust(settings, run=gh)
     import deps  # here, since deps imports this module
     waiting = deps.waiting_graph(settings, trusted=trusted, run=gh)
-    print_circles(repo, waiting['cycles'])
+    print_circles(repo, waiting)
     order = waiting['order']
     skip_labels = set(labels['closed']) | set(labels.get('ignore', ())) | {labels['ledger']}
     listed = []
@@ -2051,7 +2058,7 @@ def main(argv):
             except Failure:
                 print('triage: waiting graph not read', file=sys.stderr)
             if waiting is not None:
-                print_circles(args.repo, waiting['cycles'])
+                print_circles(args.repo, waiting)
             ordered = sorted(accepted,
                              key=lambda issue: by_priority(issue, waiting, args.repo))
             numbers = [issue['number'] for issue in ordered
@@ -3244,6 +3251,13 @@ def selftest():
                 (rc, out.splitlines(), err),
                 (0, ['#30 issue 30 [low, medium from o/r#31]', '#31 issue 31 [medium]'],
                  'triage: circle o/r#30 -> o/r#31 -> o/r#30\n')))
+            masked, _ = ready_fixture([
+                ready_issue(30, 'low', body='Blocked-by: #31'),
+                issue(31, '2026-12-18T00:00:00Z', 'Blocked-by: #30', private=True)])
+            cases.append((
+                'ready names a private issue in a circle without its ref',
+                run_main(['ready', 'o/r'], masked)[2],
+                'triage: circle o/r#30 -> a private repository -> o/r#30\n'))
             cases.append((
                 'ready reads the waiting graph once',
                 len([call for call in recorded if 'query=' + deps.WAITING_QUERY in call]),
@@ -3593,7 +3607,7 @@ def selftest():
             finally:
                 globals()['now'] = claim_saved_now
 
-            def lapsed_fake(fixture, states, parts, fail_batch, calls):
+            def lapsed_fake(states, parts, fail_batch, calls):
                 def fake(*args, input_text=None):
                     calls.append(args)
                     if args[:2] == ('pr', 'view'):
@@ -3646,7 +3660,7 @@ def selftest():
 
             def lapsed_case(fixture, states, parts=None, fail_batch=False):
                 calls = []
-                fake = lapsed_fake(fixture, states, parts or {}, fail_batch, calls)
+                fake = lapsed_fake(states, parts or {}, fail_batch, calls)
                 got = lapsed_claims('o/r', fixture, labels, fleet_trust,
                                     current=claim_now(), run=fake)
                 return calls, got
@@ -3714,7 +3728,7 @@ def selftest():
                  issue(2, '2026-12-01T00:00:00Z', '', assignees=('calef',),
                        author={'login': 'stranger'})],
                 labels, fleet_trust,
-                run=lapsed_fake([], {}, {}, False, calls))
+                run=lapsed_fake({}, {}, False, calls))
             cases.append((
                 'lapsed_claims skips held and unaccepted issues without a claim read',
                 (got, any('query Claims' in ' '.join(call) for call in calls)),

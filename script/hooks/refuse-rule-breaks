@@ -197,7 +197,7 @@
 #     and a deletion there;
 #   - a `git push <remote> <other branch>` is checked against the current branch's pull request,
 #     not the pushed one;
-#   - `cd` inside a subshell or a quoted script is not followed;
+#   - for the owner check, `cd` inside a subshell or a quoted script is not followed;
 #   - a quoted `-C` path is read as `_q_` and the event's `cwd` is used;
 #   - an owner taken in the last 300 seconds may be missed for that long by a cached allow;
 #   - under opencode the hook runs only where opencode was started with agent_workflow's
@@ -243,6 +243,9 @@
 #   - the checkout rule takes each `cd` as done, so after one that failed it judges the wrong
 #     folder; it reads the size of `truncate -s 1M` and the one operand of `ln -s <target>` as
 #     files; and it judges the redirection of a `{ ...; }` group by the last `cd` in the group;
+#   - the checkout rule can read the `>` of a comparison as a redirection where an operator or a
+#     parenthesis stands before it (`[[ -n $x && $a > b ]]`, `echo $(( (a > b) ? 1 : 2 ))`), so it
+#     refuses those though they write nothing; and it does not see the write of `x >| log`;
 #   - the checkout rule judges a command substitution after the rest of the command, so in the
 #     folder of the last `cd` and not in the one where it runs, and it does not see one inside
 #     double quotes;
@@ -2264,8 +2267,6 @@ def repo_owner_settings_selftest():
     return run, failures
 
 
-# A case that takes longer is a failure: the hook judges every Bash command, so a slow
-# pattern is a stall on every call.
 FLEET_CHECKOUT_MOVES = ("checkout main", "switch main", "pull --ff-only origin main", "reset HEAD",
                         "merge origin/main")
 # (a command, the worktree it runs in, whether the checkout rule refuses it); {main} is the main
@@ -2728,6 +2729,8 @@ def heredoc_selftest():
     return len(shapes) + len(LONG_HEREDOCS), failures
 
 
+# A case that takes longer is a failure: the hook judges every Bash command, so a slow
+# pattern is a stall on every call.
 CASE_SECONDS = 0.5
 
 

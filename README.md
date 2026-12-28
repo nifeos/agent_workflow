@@ -1398,9 +1398,10 @@ most once in 15 minutes, and once an hour when nothing changes there, save for a
 pass did not reach in its second round, which the next pass checks again, and costs a few requests
 for its issues and asks and more for each blocker, ready issue, held issue and open pull request it
 reads. A repository with an accepted assigned issue in its second round also costs one GraphQL read
-for its lapsed claims, and an assigned issue by an author who is not trusted costs the reads of its
-acceptance; one with no assigned issue costs none. An untriaged issue by an author who is not
-trusted costs the reads of its acceptance. A
+for its lapsed claims, and up to two more for each such issue when GitHub refuses that read. An
+assigned issue by an author who is not trusted costs the reads of its acceptance; one with no
+assigned issue costs none. An untriaged issue by an author who is not trusted costs the reads of its
+acceptance. A
 repository rests 30 minutes after a pass tried to seat it or its seat ended, and 120 minutes after a
 seat that failed or started no lane, because the seating tests do not see the whole launchable test.
 An open issue with the label `main-red` by a trusted author, which says that main is red there, lifts

@@ -128,8 +128,8 @@ yourself otherwise is a pull request's body or a comment.
    - The code review reads the head before the pull request is marked ready (later commits: "Ready
      and arm") (step 8), when the work touches the kernel, a wire format, a published crate's
      interface or a trust, permission or acceptance boundary, or is not mechanical and spans more than about five files.
-     Launch the reviewer with the pull request's URL, and answer with a commit, the junior's or
-     your own on a lane you make yourself. Run it
+     Launch the reviewer with `final` and the pull request's URL, and answer with a commit, the
+     junior's or your own on a lane you make yourself. Run it
      again only when an answer changed a file, whatever the file holds, unless the change only
      applies the review's own suggested text for findings that are not Blocking ("Ready and arm",
      "Clean on the current head"), or when the review says that it was cut short: its Blocking
