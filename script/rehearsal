@@ -50,8 +50,8 @@ queued, a dry pass counts it, the slots are kept for it, and a third lane starte
 ended is queued behind the second. `slots-kept` fails when a pass does not count waiting work, when
 new work takes a kept slot, or when a queued start does not get it. In `rework-report-macos`,
 `script/rework_report --selftest` runs with a stand-in `git` that answers a `grep -E` pattern with
-`\b` as macOS git does, with no match. It fails when a milestone status pattern again relies on GNU
-`\b`, or when the report stops matching the exact statuses.
+`\\b` as macOS git does, with no match. It fails when a milestone status pattern again relies on GNU
+`\\b`, or when the report stops matching the exact statuses.
 
 Each scenario prints `rehearsal <name>: pass (<seconds> s)` or `rehearsal <name>: FAIL`, then one
 line for each failed expectation with what it got and wanted, then the output files of the role
@@ -2080,7 +2080,7 @@ def host_restarts(scenario, tmp, out, env):
 
 
 def rework_report_macos(scenario, tmp, out, env):
-    """`script/rework_report --selftest` with a `git` that answers `\b` as macOS does."""
+    """`script/rework_report --selftest` with a `git` that answers `\\b` as macOS does."""
     bin_dir = os.path.join(tmp, 'bin')
     os.makedirs(bin_dir, exist_ok=True)
     real_git = shutil.which('git', path=env['PATH'])

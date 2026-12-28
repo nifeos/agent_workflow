@@ -151,13 +151,12 @@ What is stood in for: opencode is `script/fixtures/opencode_junior/fake_opencode
 `script/fixtures/rehearsal/claude`; the model's decisions are the shell scripts `owner.sh`,
 `senior.sh`, `shepherd.sh` and `returning.sh`, which run the commands their definitions give; and
 `gh` is `script/fixtures/rehearsal/gh`, which keeps one JSON file of state and answers only the
-calls the scenario makes. In `rework-report-macos`, a stand-in `git` gives macOS's answer to `\b`
-in a `grep -E` pattern and runs the real `git` otherwise. Any other call, any unknown GraphQL query
-and any unknown repository or
+calls the scenario makes. Any other call, any unknown GraphQL query and any unknown repository or
 number is refused and fails the scenario, so a new call in a script is never answered with an empty
-success. Each of those shell scripts, and `claude`, marks each command it takes from a definition
-with `# from <file>: <text>`, and a scenario fails before it runs when that text is no longer in the
-file.
+success. In `rework-report-macos`, a stand-in `git` gives macOS's answer to `\b` in a `grep -E`
+pattern and runs the real `git` otherwise. Each of those shell scripts, and `claude`, marks each
+command it takes from a definition with `# from <file>: <text>`, and a scenario fails before it runs
+when that text is no longer in the file.
 
 What it cannot show: whether a model follows its definition, or which issues it judges to belong
 together. No junior runs, so the hand-off is not rehearsed. Of `script/orchestrator pass` only the
