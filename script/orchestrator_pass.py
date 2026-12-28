@@ -73,8 +73,12 @@ since a run would start with that branch's launcher, roles and hook; a dry run r
 `main` too, or `checkout-unread`, and goes on. Run `script/stable_worktree move`, which detaches a
 `main` that has no change and no commit of its own, and calls any other `main` a branch. End when it
 moved the checkout (`checkout-moved`, since this process has the old code), did not end in time
-(`move-timeout`), found changes (`checkout-changed`) or a branch (`on-branch`), or failed
-(`move-failed`); `already at` and any other `not moved` go on.
+(`move-timeout`), found changes (`checkout-changed (<files>)`) or a branch (`on-branch`), or failed
+(`move-failed`); `already at` and any other `not moved` go on. A change of the executable bit alone
+is no such change: `move` puts the recorded modes back, and the pass notes `modes-restored <count>`.
+The second pass in a row that ends `checkout-changed` also writes one line to `pass.log`, with
+`ORCHESTRATOR`, the files and the time of the first, and `script/orchestrator status` prints the same
+for as long as it lasts (`checkout_changed`).
 Seats, sweeps, watch runs and the reviews' `review_wait` start from the checkout that `run_root`
 gives, not from this one, so a checkout that a session keeps behind holds none of them back. When
 the first of them is about to start, the pass asks `script/stable_worktree make`, once. `following
@@ -585,7 +589,8 @@ the cap by less than their lanes need, and the launcher then refuses those lanes
 entry of `unfinished_exempt` or a new `Blocked-by:` line elsewhere can take up to `RECHECK_MINUTES`
 to seat an owner. A `move` that is stopped or fails during its checkout can leave changed files and
 `.git/index.lock`; each later pass ends with `checkout-changed` or `move-failed` until a person puts
-the checkout right. Under `earliest-deadline-first`, new work that is refused a kept slot joins the
+the checkout right. A changed file in a checkout that is on `main` ends each pass as `on-branch`,
+without its name. Under `earliest-deadline-first`, new work that is refused a kept slot joins the
 queue, and the queue can then hold back the hand-off that the slot was kept for, when its deadline
 is the earlier one. The next pass drains it first, as it does any queued start with the earlier
 deadline. A returning senior that a sweep starts, a junior that its senior starts directly, a
@@ -614,6 +619,9 @@ second round reads takes up to about 5 seconds, with no limit on their number, a
 `pass.lock` meanwhile, so a `take` can answer `left` for it. The step for the Opus seniors of issues
 does not follow the line of the directions file. The two rounds of seats stand, so a repository with
 ready work comes before a listed one that has only untriaged issues.
+
+Name: provisional, minted 2026-12-28 (UTC) by lane/721-checkout-guard: `checkout_changed`,
+`CHANGED_TEXT` and the word `modes-restored`.
 
 Name: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544: `Round.item_end` and
 `item_ends`.
@@ -875,6 +883,8 @@ REVIEW_DROPPED_LINE = re.compile(r'event (\S+) review-dropped (.+)')
 TIME_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
 PREFIX = 'opencode_junior: '
 LINE_LIMIT = 200
+CHANGED_TEXT = ('checkout changed since {}: {}; no pass starts anything until these are put '
+                'back')
 # the runs each credit word allows a pass; None is up to the other limits, and any other word is 0
 ALLOWED = {'answers': None, 'unproven': 1}
 # the reasons of a start that stop every later start of the same pass
@@ -961,6 +971,20 @@ def on_branch_since(module):
             break
         since = line.split()[0]
     return since if parse_time(since) else None
+
+
+def checkout_changed(module):
+    """`(count, time, files)` of the newest passes that all ended `checkout-changed`: how many, when
+    the first ended, and the files that the last one named; None when the last pass did not end so
+    or when that time cannot be read. It reads `pass.log` alone."""
+    count, since, files = 0, None, None
+    for line in pass_lines(module):
+        word, _, said = line.split(' \u00b7 ')[-1].partition(' ')
+        if word != 'checkout-changed':
+            break
+        count, since = count + 1, line.split()[0]
+        files = files or said.removeprefix('(').removesuffix(')')
+    return (count, since, files or 'files not named') if parse_time(since) else None
 
 
 def not_moved_since(junior, module):
@@ -2295,6 +2319,7 @@ class Round:
         if not self.dry:
             word = self.move()
             if word is not None:
+                self.report_changed(word)
                 return self.finish(word)
             # a move can take minutes, in which runs end and a person can pause the fleet
             state = self.module.snapshot()
@@ -2495,9 +2520,12 @@ class Round:
         self.allow_interrupt()
         code, out, err, timed_out = self.command([sys.executable, script, 'move'], START_SECONDS,
                                                  STOP_SECONDS)
+        lines = out.split('\n')
+        if re.fullmatch(r'modes-restored [1-9][0-9]*', lines[0]):
+            self.notes.append(lines.pop(0))
         if timed_out:
             return 'move-timeout'
-        first = out.split('\n', 1)[0]
+        first = lines[0] if lines else ''
         prefix = 'stable_worktree: '
         moved = re.fullmatch(r'moved ([0-9a-f]{40}) to ([0-9a-f]{40})', first)
         if code == 0 and moved:
@@ -2506,8 +2534,8 @@ class Round:
             why = first.removeprefix('not moved: ')
             if why.startswith('it is on branch '):
                 return 'on-branch'
-            if why == 'it has changes':
-                return 'checkout-changed'
+            if why.startswith('it has changes: '):
+                return f"checkout-changed ({why.removeprefix('it has changes: ')[:LINE_LIMIT]})"
             self.notes.append(f'not-moved ({why[:LINE_LIMIT]})')
         elif not (code == 0 and re.fullmatch(r'already at [0-9a-f]{40}', first)):
             lines = err.strip().splitlines()
@@ -2517,6 +2545,15 @@ class Round:
         if warned:
             self.notes.append(f'move-warned ({warned[-1].removeprefix(prefix)[:LINE_LIMIT]})')
         return None
+
+    def report_changed(self, word):
+        """Write one `ORCHESTRATOR` line when this pass is the second in a row that ends
+        `checkout-changed`."""
+        before = checkout_changed(self.module)
+        if word.startswith('checkout-changed ') and before is not None and before[0] == 1:
+            files = word.removeprefix('checkout-changed (').removesuffix(')')
+            self.log(f'{stamp(self.clock())} ORCHESTRATOR '
+                     + CHANGED_TEXT.format(before[1], files))
 
     def run_root(self):
         """The checkout that seats, sweeps, watch runs and `review_wait` start from, or None when
@@ -8241,13 +8278,13 @@ def selftest(junior, module):
                    (seats_of(r), warned(r)), (one, ['not-moved (ses_x runs in it)']))
 
             got = []
-            for moved in (answer('not moved: it has changes\n', code=1),
+            for moved in (answer('not moved: it has changes: M a, M b\n', code=1),
                           answer(err='x\nstable_worktree: boom\n', code=1),
                           answer(code=2)):
                 r = moving(moved)
                 got.append((r.commands.calls, r.gh.calls, r.parts[-1]))
             expect('pass move ends it on changes and failures', got,
-                   [([], [], 'checkout-changed'), ([], [], 'move-failed (boom)'),
+                   [([], [], 'checkout-changed (M a, M b)'), ([], [], 'move-failed (boom)'),
                     ([], [], 'move-failed (exit 2)')])
 
             r = moving(answer('not moved: it is one of the worktrees\n', code=1))
@@ -8269,6 +8306,20 @@ def selftest(junior, module):
             r = moving(answer(code=-2, timed_out=True))
             expect('pass move time limit', (r.commands.calls, r.gh.calls, r.parts[-1]),
                    ([], [], 'move-timeout'))
+
+            got = []
+            for out, code in ((f'already at {"0" * 40}\n', 0),
+                              ('not moved: ses_x runs in it\n', 1),
+                              (f'moved {"1" * 40} to {"2" * 40}\n', 0)):
+                r = moving(answer('modes-restored 24\n' + out, code=code))
+                got.append((r.commands.made()[:1], 'modes-restored 24' in r.parts))
+            expect('pass move restored modes', got,
+                   [([('junior-start', a)], True)] * 2 + [([], True)])
+            expect('pass move restored modes and moved', r.parts[-1],
+                   f'checkout-moved {"1" * 12} {"2" * 12}')
+            r = moving(answer('modes-restored 2\n', code=-2, timed_out=True))
+            expect('pass move restored modes, then the time limit', r.parts[-2:],
+                   ['modes-restored 2', 'move-timeout'])
 
             def stuck(*lines):
                 """`not_moved_since` over a `pass.log` of `lines`, each `(minutes ago, why)`, or
@@ -8322,6 +8373,25 @@ def selftest(junior, module):
                     branched(ended, went_on, ended, 'provider token-pass answers', ended),
                     branched('pass: started 0 \u00b7 on-branch \u00b7 seat-slots')],
                    [None, ago(minutes=5), None, ago(minutes=15), None])
+
+            def changed(*ends):
+                """`checkout_changed` after passes with these `ends`, five minutes apart."""
+                with scratch():
+                    os.makedirs(folder(module), exist_ok=True)
+                    with open(os.path.join(folder(module), 'pass.log'), 'w',
+                              encoding='utf-8') as f:
+                        for at, end in zip(range(5 * len(ends), 0, -5), ends):
+                            f.write(f'{ago(minutes=at)} {end}\n')
+                    return checkout_changed(module)
+
+            ends_a, ends_b = (f'pass: started 0 \u00b7 checkout-changed (M {name})'
+                              for name in 'ab')
+            expect('checkout changed',
+                   [changed(), changed(ends_a), changed(ends_a, went_on),
+                    changed(went_on, ends_a, 'provider token-pass answers', ends_b),
+                    changed('pass: started 0 \u00b7 checkout-changed')],
+                   [None, (1, ago(minutes=5), 'M a'), None, (2, ago(minutes=15), 'M b'),
+                    (1, ago(minutes=5), 'files not named')])
 
             got = []
             for options in ({'paused': True}, {'checkout': branch}, {'dry': True}):
@@ -8416,7 +8486,37 @@ def selftest(junior, module):
                 r = real_pass()
                 expect('pass real move keeps a main with its own commit',
                        (r.parts[-1], checkout_word(clone)), ('on-branch', 'on-branch'))
+                tracked = os.path.join(clone, 'f')
+                with open(os.path.join(work, 'f'), 'w', encoding='utf-8') as f:
+                    f.write('x\n')
+                git('-C', work, 'add', 'f')
+                commit()
+                git('-C', clone, 'fetch', '-q', 'origin')
                 git('-C', clone, 'checkout', '-q', '--detach', 'origin/main')
+                os.chmod(tracked, 0o755)
+                r = real_pass()
+                expect('pass real move restores a mode and starts work',
+                       (r.commands.made()[:1], warned(r), 'modes-restored 1' in r.parts,
+                        os.stat(tracked).st_mode & 0o111),
+                       ([('junior-start', a)], [], True, 0))
+                with open(tracked, 'w', encoding='utf-8') as f:
+                    f.write('changed\n')
+                os.chmod(tracked, 0o755)
+                told = []
+                for minutes in (5, 10, 15):
+                    r = real_pass(at=later(minutes))
+                    told.append((r.commands.calls, r.parts[-1],
+                                 [line for line in r.lines if 'ORCHESTRATOR' in line]))
+                ended = 'checkout-changed (M f)'
+                line = CHANGED_TEXT.format(stamp(later(5)), 'M f')
+                expect('pass real move names a changed file, and the second in a row reports it',
+                       told, [([], ended, []),
+                              ([], ended, [f'{stamp(later(10))} ORCHESTRATOR {line}']),
+                              ([], ended, [])])
+                expect('pass real move leaves the content',
+                       (checkout_changed(module), git('-C', clone, 'diff', '--numstat')),
+                       ((3, stamp(later(5)), 'M f'), '1\t1\tf'))
+                git('-C', clone, 'checkout', '-q', '--force', 'HEAD')
                 commit()
                 state_with()
                 state = module.snapshot()

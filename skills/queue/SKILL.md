@@ -1215,6 +1215,8 @@ nifeos/agent_workflow. Step 0 comes first, once for each check and before that c
    checkout stays where it is, and the report gives that line and the `commit` line of
    `script/opencode_junior status`, which says how far behind main the runs are. When it exits 1
    with only a line that begins `stable_worktree:`, the report gives that line for the architect.
+   When `script/orchestrator status` prints `checkout changed since <time>: <files>`, no pass starts
+   anything. The report gives that line for the principal, and nobody puts a file back unread.
    The pass goes on, and a start that is refused for the same reason ends it.
    `script/orchestrator pass` runs `move` itself: it ends when it moved the checkout, and it starts
    its reviews, seats and sweeps in a worktree of current main, so a checkout that stays behind
