@@ -62,7 +62,8 @@ reads it; comments are posted before the body edit; `--dry-run` prints the actio
 nothing; it ends with `migrate: <native> native, <cleared> cleared, <kept> kept` and returns 0.
 
 `refusals` prints what refuses issue N a new lane: `blockedBy` for each open blocker, `closedBy`
-for each open or merged pull request that closes it, then each lane pull request that holds it,
+for each open or merged pull request that closes it, except a merged pull request when the issue
+is open now and was reopened at or after that merge, then each lane pull request that holds it,
 once. A lane pull request, one whose body opens with the owner line, holds the issue when it is
 open or merged and its body says `Part of #N` or `Part of <owner>/<repo>#N`, the bare form counting
 only from the issue's own repository; it prints as `<owner>/<repo>#<M> OPEN` or `... MERGED`. It
@@ -99,12 +100,15 @@ and `(blocker, blocked)` edges. An accepted open issue waits on each accepted op
 blocked by through its native `blockedBy` nodes whose state is `OPEN` and the `Blocked-by:` and
 `Blocks:` text lines, as `refs` and `edge` map them. In `order`, an issue's `level` is the highest
 Priority of itself and every accepted open issue behind it, `behind` counts those issues, and
-`source` names the highest-Priority one behind it when that raises the issue's own Priority. An
-issue carrying `needs-bench` or `needs-architect`, or whose title is the cleanup title, does not
-count and is not walked through. `cycles` holds one tuple of display refs for each strongly
-connected group of two or more accepted open issues and one for each self edge. `WAITING_QUERY`,
-`waiting_graph` and `waiting_order` are provisional, minted 2026-12-26 (UTC) by
-lane/706-waiting-issues.
+`source` names the highest-Priority one behind it when that raises the issue's own Priority.
+`a private repository` stands in place of the ref when the issue behind is private and this one is
+public. An issue carrying `needs-bench` or `needs-architect`, or whose title is the cleanup title,
+does not count and is not walked through. `cycles` holds one tuple of display refs for each strongly
+connected group of two or more accepted open issues and one for each self edge. It holds the refs of
+private issues too, so a caller prints a cycle with `circle_text`, which puts `a private repository`
+in place of each. `WAITING_QUERY`, `waiting_graph` and `waiting_order` are provisional, minted
+2026-12-26 (UTC) by lane/706-waiting-issues. `circle_text` and `PRIVATE_REF` are provisional, minted
+2026-12-28 (UTC) by lane/475-cleanup-third-batch.
 
 Every command but `refusals` reads at most 1000 open issues and 1000 open pull requests of the
 repository.
@@ -125,9 +129,10 @@ acceptance gate and discards the result, spending up to `pull_request_reads_per_
 `migrate` compares a target with the item's native dependencies and with its other targets letter
 for letter, so it asks GitHub twice for one target written in two letter cases. If GitHub refuses
 the second request, the line of an open blocker stays.
-`refusals` reads the first 20 blockers, the first 20 closers and the last 100 cross-references. It
-misses a lane whose branch does not carry the number and that says only `Refs`, and a lane on
-`lane/N-` whose reference makes no cross-reference event, as one in a code span does not.
+`refusals` reads the first 20 blockers, the first 20 closers and the last 100 cross-reference and
+reopen events. It misses a lane whose branch does not carry the number and that says only `Refs`,
+and a lane on `lane/N-` whose reference makes no cross-reference event, as one in a code span does
+not.
 The waiting graph search reads at most 1000 open issues, since GitHub search returns no more, and
 an edge to or from a pull request is ignored, so a chain through a pull request is not followed.
 """
@@ -157,12 +162,15 @@ FULL = re.compile(r'(?:https?://github\.com/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+
 HASH = re.compile(r'#([0-9]+)')
 ISSUE_REF = re.compile(r'([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([0-9]+)')
 REFUSALS_FIELDS = '''
+    state
     blockedBy(first:20){nodes{state}}
-    closedByPullRequestsReferences(first:20,includeClosedPrs:true){nodes{state}}
-    timelineItems(last:100,itemTypes:[CROSS_REFERENCED_EVENT]){nodes{
+    closedByPullRequestsReferences(first:20,includeClosedPrs:true){nodes{state mergedAt}}
+    timelineItems(last:100,itemTypes:[CROSS_REFERENCED_EVENT,REOPENED_EVENT]){nodes{
+      __typename
       ... on CrossReferencedEvent{source{
         ... on PullRequest{number state body headRefName mergedAt
-          repository{nameWithOwner}}}}}}'''
+          repository{nameWithOwner}}}}
+      ... on ReopenedEvent{createdAt}}}'''
 REFUSALS_QUERY = '''
 query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){
   issue(number:$number){''' + REFUSALS_FIELDS + '''}}}
@@ -187,6 +195,7 @@ query($search: String!, $endCursor: String) {
 }
 '''
 REFUSALS_TOGETHER = 20
+PRIVATE_REF = 'a private repository'  # what stands in place of the ref of a private issue
 
 Failure = config.Failure
 
@@ -408,6 +417,15 @@ def graph(repo, settings=None, trusted=None, reads=None):
     return edges_and_withheld(repo, settings, trusted, reads)[0]
 
 
+def circle_text(cycle, issues, private=False):
+    """A cycle of `waiting_graph` as `<ref> -> <ref> -> <ref>`. `issues` is the graph's `issues`.
+    `PRIVATE_REF` stands in place of the ref of a private issue, and of one that `issues` does not
+    hold, unless `private` says that the text is for a private repository."""
+    return ' -> '.join(
+        ref if private or issues.get(ref.lower(), {}).get('private') is False else PRIVATE_REF
+        for ref in cycle)
+
+
 def waiting_order(issues, edges):
     """The waiting order and the circles of accepted issue dicts and `(blocker, blocked)` edges.
 
@@ -462,7 +480,7 @@ def waiting_order(issues, edges):
                                                      by_key[key]['number']))
             issue = by_key[chosen]
             if issue.get('private') and not root.get('private'):
-                source = 'a private repository'
+                source = PRIVATE_REF
             else:
                 source = issue['ref']
         order[root_key] = {'own': own, 'level': winner, 'behind': len(reachable),
@@ -513,7 +531,8 @@ def waiting_order(issues, edges):
             path = queue.pop(0)
             node = path[-1]
             for nxt in adjacency[node]:
-                if nxt not in group:
+                # a self edge is a cycle of its own, reported below
+                if nxt not in group or nxt == node:
                     continue
                 if nxt == start:
                     return path + [start]
@@ -896,6 +915,8 @@ def refusals_from(issue, repo, number):
     malformed = f'{repo}#{number}: the read of test 4 is malformed'
     if not isinstance(issue, dict):
         raise Failure(malformed)
+    if 'state' in issue and not isinstance(issue['state'], str):
+        raise Failure(malformed)
     try:
         lists = [issue[key]['nodes'] for key in
                  ('blockedBy', 'closedByPullRequestsReferences', 'timelineItems')]
@@ -907,8 +928,25 @@ def refusals_from(issue, repo, number):
     if not all(isinstance(node, dict) and isinstance(node.get('state'), str)
                for node in (*blockers, *closers)):
         raise Failure(malformed)
+    reopened = []
+    for event in events:
+        if isinstance(event, dict) and event.get('__typename') == 'ReopenedEvent':
+            if not isinstance(event.get('createdAt'), str):
+                raise Failure(malformed)
+            reopened.append(event['createdAt'])
+    latest = max(reopened) if reopened else None
+
+    def closes(node):
+        if node['state'] == 'OPEN':
+            return True
+        if node['state'] != 'MERGED':
+            return False
+        merged_at = node.get('mergedAt')
+        return not (issue.get('state') == 'OPEN' and isinstance(merged_at, str)
+                    and latest is not None and latest >= merged_at)
+
     found = [('blockedBy', None) for node in blockers if node['state'] == 'OPEN']
-    found += [('closedBy', None) for node in closers if node['state'] in ('OPEN', 'MERGED')]
+    found += [('closedBy', None) for node in closers if closes(node)]
     return found + lane_refusals(repo, number, events)
 
 
@@ -1107,7 +1145,7 @@ def selftest_body():
             'ready': ('triaged', 'agent-ready'),
             'primary_ready': 'triaged',
             'holds': ('needs-architect', 'needs-bench', 'needs-owner', 'needs-settings',
-                      'batching', 'blocked'),
+                      'batching'),
             'closed': ('wontfix', 'duplicate', 'invalid'),
             'ledger': 'repo-ledger',
             'ledger_title': 'Repo ledger',
@@ -1918,10 +1956,12 @@ def selftest_body():
         return {'source': {'number': number, 'state': state, 'body': opening + body,
                            'headRefName': branch, 'repository': {'nameWithOwner': repo}}}
 
-    def answer(events=(), blockers=(), closers=()):
-        return {'blockedBy': {'nodes': [{'state': state} for state in blockers]},
-                'closedByPullRequestsReferences': {'nodes': [{'state': state}
-                                                             for state in closers]},
+    def answer(events=(), blockers=(), closers=(), state='OPEN'):
+        return {'state': state,
+                'blockedBy': {'nodes': [{'state': s} for s in blockers]},
+                'closedByPullRequestsReferences': {'nodes': [
+                    node if isinstance(node, dict) else {'state': node}
+                    for node in closers]},
                 'timelineItems': {'nodes': list(events)}}
 
     refusal_calls = []
@@ -2145,6 +2185,48 @@ def selftest_body():
                   [run_refusals(answer(), argv=argv)[0] for argv in (
                       ('refusals', 'o/r'), ('refusals', 'o/r#37', '--json'),
                       ('refusals', 'o/r#37', '--dry-run'))], [2, 2, 2]))
+    before = '2026-12-19T00:00:00Z'
+    after = '2026-12-21T00:00:00Z'
+
+    def reopen(stamp=when):
+        return {'__typename': 'ReopenedEvent', 'createdAt': stamp}
+
+    def closer(state='MERGED', stamp=when):
+        node = {'state': state}
+        if stamp is not None:
+            node['mergedAt'] = stamp
+        return node
+
+    cases.append(('refusals: a merged closer before a reopen clears',
+                  printed(reopen(when), closers=(closer(stamp=before),)), clear))
+    cases.append(('refusals: a merged closer at the reopen time clears',
+                  printed(reopen(when), closers=(closer(stamp=when),)), clear))
+    cases.append(('refusals: a merged closer after the reopen refuses',
+                  printed(reopen(when), closers=(closer(stamp=after),)),
+                  (0, ['closedBy'])))
+    cases.append(('refusals: a merged closer without a reopen refuses',
+                  printed(closers=(closer(stamp=before),)), (0, ['closedBy'])))
+    cases.append(('refusals: an open closer still refuses after a reopen',
+                  printed(reopen(when), closers=(closer(state='OPEN', stamp=None),)),
+                  (0, ['closedBy'])))
+    cases.append(('refusals: a closed issue keeps its merged closer',
+                  printed(reopen(when), closers=(closer(stamp=before),), state='CLOSED'),
+                  (0, ['closedBy'])))
+    cases.append(('refusals: a merged closer without mergedAt refuses',
+                  printed(reopen(when), closers=(closer(stamp=None),)), (0, ['closedBy'])))
+    cases.append(('refusals: a malformed reopen event refuses',
+                  [printed({'__typename': 'ReopenedEvent'}),
+                   printed({'__typename': 'ReopenedEvent', 'createdAt': 7}),
+                   printed(state=5)], [(1, [])] * 3))
+    cases.append(('refusals query reads state, mergedAt and reopen events',
+                  [text in REFUSALS_QUERY for text in (
+                      'state', 'nodes{state mergedAt}',
+                      '[CROSS_REFERENCED_EVENT,REOPENED_EVENT]',
+                      '__typename', '... on ReopenedEvent{createdAt}')],
+                  [True] * 5))
+    cases.append(('refusals: the latest reopen counts',
+                  printed(reopen(before), reopen(after),
+                          closers=(closer(stamp=when),)), clear))
 
     def waiting_issue(number, priority=None, labels=(), title=None, body='',
                       ref=None, private=False, accepted=True):
@@ -2212,6 +2294,18 @@ def selftest_body():
         [waiting_issue(70, 'low')], [('o/r#70', 'o/r#70')])
     cases.append(('waiting order: a self edge reports one cycle', self_edge[1],
                   [('o/r#70', 'o/r#70')]))
+    self_in_circle = waiting_order(
+        [waiting_issue(71), waiting_issue(72)],
+        [('o/r#71', 'o/r#71'), ('o/r#71', 'o/r#72'), ('o/r#72', 'o/r#71')])
+    cases.append(('waiting order: a self edge in a circle hides neither', self_in_circle[1],
+                  [('o/r#71', 'o/r#71'), ('o/r#71', 'o/r#72', 'o/r#71')]))
+    shown = {'o/r#1': {'private': False}, 'o/p#2': {'private': True}}
+    cases.append(('circle text: a private ref is masked, save for a private repository',
+                  [circle_text(('o/R#1', 'o/P#2', 'o/R#1'), shown),
+                   circle_text(('o/R#1', 'o/P#2', 'o/R#1'), shown, private=True),
+                   circle_text(('o/r#1', 'o/r#3', 'o/r#1'), shown)],
+                  ['o/R#1 -> a private repository -> o/R#1', 'o/R#1 -> o/P#2 -> o/R#1',
+                   'o/r#1 -> a private repository -> o/r#1']))
     old_out = waiting_order(
         [waiting_issue(610), waiting_issue(611), waiting_issue(612)],
         [('o/r#610', 'o/r#611'), ('o/r#611', 'o/r#610'),

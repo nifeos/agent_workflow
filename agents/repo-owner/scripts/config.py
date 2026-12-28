@@ -89,7 +89,7 @@ DEFAULTS = {
         'ready': ('triaged', 'agent-ready'),
         'primary_ready': 'triaged',
         'holds': ('needs-architect', 'needs-bench', 'needs-owner', 'needs-settings',
-                  'batching', 'blocked'),
+                  'batching'),
         'closed': ('wontfix', 'duplicate', 'invalid'),
         'ignore': ('repo-owners', 'outbound-pending', 'outbound-sent'),
         'ledger': 'repo-ledger',

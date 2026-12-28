@@ -19,9 +19,9 @@ unfinished_exempt = ["o/r", "o/r#7"]
 # claude_seniors = 1
 # The end time of standard Opus seniors, a UTC time such as "2027-01-03T23:00:00Z"; absent is off
 # and a time in the past means off. It works inside `claude_seniors` and starts nothing at 0.
-# Nothing reads it yet (nifeos/agent_workflow#556). A checkout older than this key refuses the
-# file ("unknown key"), so add it only once every checkout on the host that starts has it, and take
-# it out before one goes back.
+# A start by hand uses it, and no pass does yet (nifeos/agent_workflow#556). A checkout older than
+# this key refuses the file ("unknown key"), so add it only once every checkout on the host that
+# starts runs has it, and take it out before one goes back.
 # claude_standard_until = "2027-01-03T23:00:00Z"
 # What serves the Flash routes: `token-pass` when absent; the other values spend prepaid credit.
 # A checkout older than this key refuses the file ("unknown key").
@@ -37,12 +37,13 @@ order = "oldest-waiting-first"
 # Under order = "earliest-deadline-first", each rank adds this many minutes to a request's deadline.
 minutes_per_rank = 60
 
-# How many runs `script/orchestrator pass` may start in 24 hours; 0 means that a pass starts
-# nothing, and 200 is used when the key is absent. It counts only the starts that passes make, not
-# what a started run starts in turn and not a start a person makes, so it stops a loop that runs
+# How many runs `script/orchestrator pass` and the chains may start in 24 hours; 0 means
+# that neither starts anything, and 200 is used when the key is absent. It counts only the starts
+# that passes and chains make, not what a started run starts in turn itself and not a start a person
+# makes, so it stops a loop that runs
 # away and is not a budget. 200 is above the about 165 starts that the 24 hours before it was chosen
 # would have made: 99 senior runs and 65 owner seats on one host. Seats stop at 80 percent, 160 of
-# the default 200, so a host whose passes make more starts than that in a day seats no owner for
+# the default 200, so a host whose passes and chains make more than that in a day seats no owner for
 # part of it. For seats all day, set the value above the day's starts divided by 0.8. A launcher
 # from a checkout older than this section refuses a file that has it ("unknown section"), so add it
 # only after the checkout that the fleet runs from has it.

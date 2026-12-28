@@ -56,12 +56,12 @@ table cannot go stale. `check_label_colors`, `COLOR_EXCEPTIONS`, `LABEL_CREATORS
 and `palette_copy_problems` are provisional, minted in nifeos/agent_workflow#620 part 1 and #672.
 
 `check_role_names` refuses the old name of the orchestrator's role in the forms `ROLE_FORMS` lists:
-a `WAITING` line that waits on the maintainer, the old label name `needs-maintainer`, and a route
-or other quoted use such as `'maintainer'`. `role_name_problems` runs it over the text files under
-`agents/`, `opencode/`, `.opencode/`, `script/`, `skills/` and `.github/`, and `README.md`,
-skipping `script/lint` itself. The ordinary word for a person who maintains a project passes.
-`ROLE_FORMS`, `check_role_names`, `role_name_problems` and `text_files` are provisional names,
-minted in this pull request.
+a `WAITING` line that waits on the maintainer, the old label name `needs-maintainer`, the old report
+prefix `MAINTAINER ` before `<` or a URL, and a route or other quoted use such as `'maintainer'`.
+`role_name_problems` runs it over the text files under `agents/`, `opencode/`, `.opencode/`,
+`script/`, `skills/` and `.github/`, and `README.md`, skipping `script/lint` itself. The ordinary
+word for a person who maintains a project passes. `ROLE_FORMS`, `check_role_names`,
+`role_name_problems` and `text_files` are provisional names, minted in nifeos/agent_workflow#777.
 
 `main` runs `agents/repo-owner/scripts/palette.py check-copy` after `scan` and adds its lines to the
 problems. That check clones partsfoundry/crate-workflows, so a full lint reads GitHub once; when the
@@ -70,6 +70,22 @@ and `label_problems` is the walk over the files `check_label_colors` reads and t
 decision. `scan` calls `label_problems` once. `--selftest` runs `scan` over scratch folders only,
 and `main` only with arguments that it refuses or with stand-ins for `scan` and
 `palette_copy_problems`, so it stays offline.
+
+`size_problems` holds the size of every Markdown file under `agents/` (`agents/README.md` apart),
+`.opencode/agents/` and `skills/`, since an agent reads such a file whole and pays for it at every
+call. The unit is characters, not bytes. A file may have `SIZE_LIMIT`. `OVER_LIMIT` lists the files
+that had more when the rule came, each with its size then, rounded up to a whole `SIZE_STEP` (the
+two names of the senior's definition have one number):
+
+- a listed file may not grow past its number;
+- a number that is two steps or more above its file is itself a problem, and so is an entry whose
+  file fits `SIZE_LIMIT` or is gone. So a number falls when its file does.
+
+Never raise a number or add an entry: move text to the file where it is needed, or cut it. The step
+leaves room for two lanes that change one file at the same time. The copies under `opencode/agents/`
+are not read, since each follows its source. `size_problems`, `check_size`, `sized_files`,
+`SIZE_LIMIT`, `SIZE_STEP` and `OVER_LIMIT` are provisional names, minted 2026-12-28 (UTC) in
+nifeos/agent_workflow#829.
 
 When `script/hooks/refuse-rule-breaks` exists, it must be executable and pass its own `--selftest`;
 `script/lint --selftest` tests the checker only and does not run it. Likewise, when
@@ -81,7 +97,7 @@ When `script/hooks/refuse-rule-breaks` exists, it must be executable and pass it
 `script/sandbox_egress.py`, `script/sandbox_token.py`, `script/visible_text`,
 `script/orchestrator`, `script/gh_reads`, `script/stable`,
 `script/stable_worktree`, `script/canary`, `script/pull_request_body`, `script/heavy`,
-`script/reproduction`, `script/rework_report`, `script/standard_senior.py`,
+`script/short_wait.py`, `script/reproduction`, `script/rework_report`, `script/standard_senior.py`,
 `script/low_risk_review.py`, `script/review_wait` or `script/scratch_sweep` exists, it must be
 executable and `--selftest` must exit 0, and likewise for `script/opencode_junior`'s `check` and
 `script/owners`'s `check`.
@@ -110,7 +126,10 @@ without creating the label first (`ruling.py`, `trust.py`, `script/app_installat
 Whether it does was not tested. Three more forms are not seen: the creation command with a global
 option before `label`, the command continued over two lines with a backslash, and the call that
 unpacks a list. The role-name check sees only the forms `ROLE_FORMS` lists; a role written in plain
-words ("ask the maintainer") is not seen.
+words ("ask the maintainer") is not seen. The size check reads one tree, so it does not see that a
+change raised a number of `OVER_LIMIT` or added an entry: the review of that change does. Two pull
+requests that each pass can together take a file over its number, and `main` is then red until a
+change cuts the file.
 """
 
 import ast
@@ -140,10 +159,11 @@ COLOR_IN_STRING = re.compile(r"(?:color=|--color )([0-9a-fA-F]{6})(?![0-9a-fA-F]
 TEXT_LABEL_CREATE = re.compile(r"gh\s+label\s+create", re.I)
 TEXT_COLOR = re.compile(r"""colou?r["'\]\=:,\s]+#?([0-9a-fA-F]{6})(?![0-9a-fA-F])""", re.I)
 ROLE_FORMS = (
-    (re.compile(r"\bWAITING (?:\S+ on )?(?:the )?maintainer\b"),
+    (re.compile(r"\bWAITING (?:(?:\S+ )?on )?(?:the )?maintainer\b"),
      "name the orchestrator, the principal or the architect, and only where a step answers the "
      "wait (agents/senior-engineer.md, step 9)"),
     (re.compile(r"\bneeds-maintainer\b"), "the label is needs-orchestrator (nifeos/nife#5188)"),
+    (re.compile(r"\bMAINTAINER (?=<|https?://)"), "the report prefix is ORCHESTRATOR"),
     (re.compile(r"([`'\"])maintainer\1"), "the route is orchestrator"),
 )
 COLOR_EXCEPTIONS = (
@@ -154,6 +174,19 @@ COLOR_EXCEPTIONS = (
     ("script/trial_cost", "100000", "a test value that is not a color"),
     ("script/trial_cost", "200000", "a test value that is not a color"),
 )
+# The most characters of one definition, task file or skill (nifeos/agent_workflow#771).
+SIZE_LIMIT = 16000
+SIZE_STEP = 1000
+# The files over SIZE_LIMIT when the rule came. A number only falls, and no entry is added.
+OVER_LIMIT = {
+    "agents/lane.md": 58000,
+    "agents/pull-request-reviewer.md": 45000,
+    "agents/repo-owner.md": 108000,
+    "agents/senior-engineer.md": 58000,
+    "agents/shepherd.md": 31000,
+    "skills/queue/SKILL.md": 129000,
+    "skills/writing/SKILL.md": 26000,
+}
 LABEL_CREATORS = ("agents/repo-owner/scripts/palette.py",)
 PALETTE_COPY = "agents/repo-owner/label_palette.json"
 PALETTE_SCRIPT = "agents/repo-owner/scripts/palette.py"
@@ -301,6 +334,51 @@ def role_name_problems(root):
     return problems
 
 
+def check_size(path, size, listed):
+    """The size problem of one file of `size` characters; `listed` is its number in OVER_LIMIT, or
+    None."""
+    if listed is None:
+        if size <= SIZE_LIMIT:
+            return []
+        return [f"{path}: {size} characters, over the limit of {SIZE_LIMIT}; move text to the file "
+                "where it is needed, or cut it"]
+    if size <= SIZE_LIMIT:
+        return [f"{path}: {size} characters, within the limit of {SIZE_LIMIT}; remove its entry "
+                "from OVER_LIMIT in script/lint"]
+    if size > listed:
+        return [f"{path}: {size} characters, over its {listed} in OVER_LIMIT; cut or move text, "
+                "and do not raise the number"]
+    if listed - size >= 2 * SIZE_STEP:
+        lower = -(-size // SIZE_STEP) * SIZE_STEP
+        return [f"{path}: {size} characters, far under its {listed} in OVER_LIMIT; lower the "
+                f"number to {lower} in script/lint"]
+    return []
+
+
+def sized_files(root):
+    """Yield `(relative path, characters)` for each file whose size is held."""
+    for directory in ("agents", os.path.join(".opencode", "agents"), "skills"):
+        for dirpath, dirnames, filenames in os.walk(os.path.join(root, directory)):
+            dirnames.sort()
+            for filename in sorted(filenames):
+                full = os.path.join(dirpath, filename)
+                relative = os.path.relpath(full, root)
+                if filename.endswith(".md") and relative != "agents/README.md":
+                    with open(full, encoding="utf-8") as handle:
+                        yield relative, len(handle.read())
+
+
+def size_problems(root, over_limit=None):
+    """The size problems under `root`, including entries of the list whose file is gone."""
+    listed = OVER_LIMIT if over_limit is None else over_limit
+    problems, seen = [], set()
+    for relative, size in sized_files(root):
+        seen.add(relative)
+        problems += check_size(relative, size, listed.get(relative))
+    return problems + [f"{path}: listed in OVER_LIMIT and gone; remove its entry from script/lint"
+                       for path in sorted(set(listed) - seen)]
+
+
 def palette_copy_problems(root, run=subprocess.run):
     """The lines of `palette.py check-copy`, or one line naming a silent exit code."""
     script = os.path.join(root, PALETTE_SCRIPT)
@@ -433,8 +511,8 @@ SELFTESTED = (
     "pin_drift", "permission_probe", "ownership_table", "installation_token", "app_installations",
     "sandbox", "sandbox_egress.py", "sandbox_token.py", "visible_text", "owners", "review_wait",
     "orchestrator", "gh_reads", "stable", "stable_worktree", "canary", "pull_request_body",
-    "heavy", "reproduction", "rework_report", "standard_senior.py", "low_risk_review.py",
-    "scratch_sweep")
+    "heavy", "short_wait.py", "reproduction", "rework_report", "standard_senior.py",
+    "low_risk_review.py", "scratch_sweep")
 
 # The self-tests that take the longest, longest first, each a (name, argument). They start before
 # the others, so that the longest of all does not start last and add its whole time to the run.
@@ -570,6 +648,7 @@ def scan(root, jobs=None, only=None):
     problems = []
     problems += label_problems(root)
     problems += role_name_problems(root)
+    problems += size_problems(root)
     for alias, definition in SAME_AGENT:
         a, d = os.path.join(root, alias), os.path.join(root, definition)
         if os.path.isfile(a) and os.path.isfile(d):
@@ -684,14 +763,14 @@ def problem_details():
                     "    print('owners output')\n"
                     "    sys.stderr.write('owners error\\n')\n"
                     "    sys.exit(4)\n")
-        labels = label_problems(tmp)
+        before = label_problems(tmp) + size_problems(tmp)
         printed = io.StringIO()
         with contextlib.redirect_stdout(printed):
             found = scan(tmp, 3)
     lines = printed.getvalue().splitlines()
     shapes = sorted(re.sub(r" in [0-9]+\.[0-9] s$", " in a time", line) for line in lines)
     return [
-        ("case 2: the problems of scan, in the order of the list", found[len(labels):],
+        ("case 2: the problems of scan, in the order of the list", found[len(before):],
          ["script/lane_measures --selftest failed (exit 3)", "  first error", "  more",
           "script/owners check failed (exit 4)", "  owners output", "  owners error"]),
         ("case 4: one line for each check, with its name, result and time", shapes,
@@ -871,6 +950,45 @@ def exception_details():
             ("case 7: the last check has started", last_started, False)]
 
 
+def size_details():
+    """Size cases 1 to 9: the limit, the listed numbers and the files that are read."""
+    with tempfile.TemporaryDirectory() as tmp:
+        for relative, size in (("agents/README.md", 20000), ("agents/a.md", 16000),
+                               ("agents/b.md", 16001), ("agents/c/task.md", 16001),
+                               (".opencode/agents/d.md", 16001), ("skills/q/SKILL.md", 30001),
+                               ("skills/q/page.md", 16001), ("opencode/agents/b.md", 16001)):
+            os.makedirs(os.path.dirname(os.path.join(tmp, relative)), exist_ok=True)
+            with open(os.path.join(tmp, relative), "w", encoding="utf-8") as handle:
+                # Two bytes each, so a count of bytes is seen.
+                handle.write("\u00e9" * size)
+        found = size_problems(tmp, {"skills/q/SKILL.md": 30000, "skills/gone/SKILL.md": 20000})
+        scanned = [line for line in scan(tmp, 1) if line.startswith("agents/b.md: 16001 ")]
+
+    def words(size, listed):
+        return [line.split("; ")[1] for line in check_size("a.md", size, listed)]
+
+    return [
+        ("size 1: the files over their limit, and an entry whose file is gone",
+         [line.split(":")[0] for line in found],
+         ["agents/b.md", "agents/c/task.md", ".opencode/agents/d.md", "skills/q/SKILL.md",
+          "skills/q/page.md", "skills/gone/SKILL.md"]),
+        ("size 2: scan reports a file over the limit", len(scanned), 1),
+        ("size 3: a listed file at its number passes", words(30000, 30000), []),
+        ("size 4: a listed file over its number fails", words(30001, 30000),
+         ["cut or move text, and do not raise the number"]),
+        ("size 5: a number less than two steps above passes", words(28001, 30000), []),
+        ("size 6: a number two steps above fails", words(28000, 30000),
+         ["lower the number to 28000 in script/lint"]),
+        ("size 7: the lower number is rounded up", words(27001, 30000),
+         ["lower the number to 28000 in script/lint"]),
+        ("size 8: an entry within the limit fails", words(16000, 17000),
+         ["remove its entry from OVER_LIMIT in script/lint"]),
+        ("size 9: every number is whole steps over the limit",
+         [path for path, number in OVER_LIMIT.items()
+          if number % SIZE_STEP or number <= SIZE_LIMIT], []),
+    ]
+
+
 def selftest():
     good = "---\nname: shepherd\ndescription: >-\n  Carries pull requests.\nmodel: sonnet\nskills:\n  - queue\n---\n\nThe lane's branch.\n"
     cases = [
@@ -976,6 +1094,10 @@ def selftest():
          check_role_names("agents/x.md", "WAITING maintainer\n"), 1),
         ("WAITING with target on the maintainer fails",
          check_role_names("agents/x.md", "WAITING o/r#1 on the maintainer\n"), 1),
+        ("WAITING on the maintainer with no target fails",
+         check_role_names("agents/x.md", "WAITING on the maintainer\n"), 1),
+        ("the old report prefix fails",
+         check_role_names("agents/x.md", "MAINTAINER <url>\nMAINTAINER https://x.y/1\n"), 2),
         ("needs-maintainer fails",
          check_role_names("agents/x.md", "needs-maintainer\n"), 1),
         ("a quoted route fails",
@@ -1103,7 +1225,7 @@ def selftest():
             bad += 1
 
     for group in (list_details, problem_details, bound_details, alone_details,
-                  argument_details, only_details, exception_details):
+                  argument_details, only_details, exception_details, size_details):
         for label, got, want in group():
             if got != want:
                 print(f"lint selftest: {label}: {got!r}, want {want!r}", file=sys.stderr)

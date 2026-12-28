@@ -66,17 +66,18 @@ UNFINISHED_SEARCH = 'org:nifeos org:partsfoundry is:pr is:open'
 LANE_QUERY = '4aa4a8ce5b6113a997072038a7115b18b4af5b784d24b13db22efe0a9f5375a6'
 # SEARCH_QUERY in script/stale_lanes
 BOARD_QUERY = 'ca14ab907598c2ec0eddc63989f8298ad44c9335f959e555e73e5dd0164b19cf'
-# BOARD in script/orchestrator_sonnets.py
+# BOARD and OPEN_BOARD in script/orchestrator_sonnets.py
 BOARD_SEARCH = ('is:pr is:open is:public draft:true archived:false org:nifeos '
                 'org:partsfoundry')
+OPEN_BOARD_SEARCH = 'is:pr is:open is:public archived:false org:nifeos org:partsfoundry'
 # DELETE_LABEL in agents/repo-owner/scripts/lease.py
 DELETE_LABEL_QUERY = 'a9d29a6652cdce610fe40dbf150b794e953b00054c1ec3a78a6620a0828f0735'
 # REFUSALS_QUERY, and the text of refusals_query with its issues replaced, in
 # agents/repo-owner/scripts/deps.py
-REFUSALS_QUERY = '751be4345c9e1123abaa0dcf61f6f04e5015b4ef3f181500b1e21d289df98ac1'
+REFUSALS_QUERY = '61563188cfa93c074505d3dd45800f4d1f2b39be70b82834a89faffcf3b07097'
 # WAITING_QUERY in agents/repo-owner/scripts/deps.py
 WAITING_QUERY = 'ddaaf029cda8c9c653e4b778d916f47c5321f8355464b4cfa8732c597aad4548'
-REFUSALS_OF_QUERY = '37291a7c2b29cc3d12ac5a7b265a0a1eb428076f95343686ed81e6a0b3ae4d05'
+REFUSALS_OF_QUERY = '8c6c4f9a2fff29d93f332eff0ac69d94919fd6199aa700032058fdf206b61824'
 
 # What each query's caller sends beside `query`: its `--paginate` and `--slurp`, and each input
 # with the flag it is passed by.
@@ -423,12 +424,15 @@ def lane(state, name, number):
         'reviews': entries('reviews', 'submitted_at', 'submittedAt')}}}}
 
 
-def board(state):
-    """The draft pull requests that a pass reads for the Sonnet seniors: none, and a refusal
-    when the state holds an open one, so that none is hidden."""
-    if any(one['kind'] == 'pull_request' and is_open(one) and one['is_draft']
+def board(state, drafts):
+    """The pull requests that a pass reads for the board: none, and a refusal when the state holds
+    an open one that the search would give: an open draft for `BOARD_SEARCH`, any open one for
+    `OPEN_BOARD_SEARCH`, so that none is hidden."""
+    if any(one['kind'] == 'pull_request' and is_open(one)
+           and (one['is_draft'] or not drafts)
            for repo in state['repositories'].values() for one in repo['items']):
-        raise Unmatched('the board has no answer for an open draft')
+        raise Unmatched('the board has no answer for an open draft'
+                        if drafts else 'the board has no answer for an open pull request')
     return {'data': {'search': {'issueCount': 0, 'nodes': [],
                                 'pageInfo': {'hasNextPage': False, 'endCursor': None}}}}
 
@@ -506,9 +510,9 @@ def graphql(state, words, jq):
     if known == DELETE_LABEL_QUERY:
         return delete_label(state, values['id'])
     if known == BOARD_QUERY:
-        if values['q'] != BOARD_SEARCH:
+        if values['q'] not in (BOARD_SEARCH, OPEN_BOARD_SEARCH):
             raise Unmatched('graphql search')
-        return board(state)
+        return board(state, values['q'] == BOARD_SEARCH)
     if known == WAITING_QUERY:
         if values['search'] != 'is:issue is:open org:nifeos org:partsfoundry':
             raise Unmatched('graphql search')
