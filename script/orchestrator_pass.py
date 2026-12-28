@@ -5979,7 +5979,7 @@ def selftest(junior, module):
                 once(gh=gh)
                 expect('pass probe query counts needs-owner among the held labels',
                        [('needs-owner' in json.loads(re.search(
-                           r'held:issues\\(states:OPEN,labels:(\\[[^\\]]*\\])\\)', call[-1])[1]))
+                           r'held:issues\(states:OPEN,labels:(\[[^\]]*\])\)', call[-1])[1]))
                         for call in gh.probes()], [True])
 
             def failing_graph():
