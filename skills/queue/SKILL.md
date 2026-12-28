@@ -398,6 +398,13 @@ owner line keeps the lane from the hand-off on. By what it prints:
 - `is closed`, `is merged`, or `names the owner <other>`: nobody wants the start any more. Remove the
   record with `script/opencode_junior withdraw <session>`. When the lane is open with owner `none`
   or another live owner, that owner or the routing table takes it from there.
+- `is set aside`: the pull request that the record names does not exist, as when the number is that
+  of an issue. Nothing starts that junior any more, and `status` lists the record as `hand-off-aside
+  <session> ... reason=<why>`. Its lane, the pull request whose owner line names that junior, needs
+  a new hand-off: `script/stale_lanes` gives it the route `new-lane`. A new hand-off in the lane's
+  worktree removes the record. Leave it while the lane is open, since the start of a Claude senior
+  reads there that the junior has ended. When that lane is closed or merged, remove the record with
+  `script/opencode_junior withdraw <session>`.
 - Anything else: the hand-off waits as before, unless `status` no longer lists it, in which case its
   junior waiter tells what happened. Report the message to the architect, or to the orchestrator
   when you are not the orchestrator. Report also a `hand-off-starting <session>` line of `status`
@@ -1218,6 +1225,8 @@ nifeos/agent_workflow. Step 0 comes first, once for each check and before that c
    checkout stays where it is, and the report gives that line and the `commit` line of
    `script/opencode_junior status`, which says how far behind main the runs are. When it exits 1
    with only a line that begins `stable_worktree:`, the report gives that line for the architect.
+   When `script/orchestrator status` prints `checkout changed since <time>: <files>`, no pass starts
+   anything. The report gives that line for the principal, and nobody puts a file back unread.
    The pass goes on, and a start that is refused for the same reason ends it.
    `script/orchestrator pass` runs `move` itself: it ends when it moved the checkout, and it starts
    its reviews, seats and sweeps in a worktree of current main, so a checkout that stays behind

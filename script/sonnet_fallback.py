@@ -61,7 +61,8 @@ answered plan or final review wait, since the returning senior is due, and on `j
 or `junior-start <session>` whose session has ended: a junior that the senior handed off leaves its
 `junior-start` line as the newest wait when it ends. It starts too on a named wait that has ended
 ("WHAT ENDS A WAIT"). A hand-off that has not started has no session state, so it is unknown and
-refused; one that continues an ended junior is refused by rule 7, since the owner line names the
+refused, unless it was set aside because its pull request does not exist: nothing will start that
+junior, so it counts as ended. One that continues an ended junior is refused by rule 7, since the owner line names the
 junior. Everything else refuses: an unanswered review wait, a running or unknown junior, and any
 other wait. A `Plan send-back` line changes nothing. A STOP that a running Sonnet senior has
 answered is refused by rule 7 once that senior has taken the owner line, and by the launcher's lock
