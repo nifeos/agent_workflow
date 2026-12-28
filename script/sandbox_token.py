@@ -79,8 +79,11 @@ clock set forward can leave a live token that `stop()` does not revoke and does 
 role's row is read at each mint, so a change to `script/role_permissions.toml` in the broker's
 checkout reaches a running session at its next renewal. The broker has run on Linux alone. Its
 self-test has met the macOS answers only from stand-ins in `script/rehearsal`. On macOS `fetch`
-waits `FETCH_TIMEOUT` for a socket whose broker is gone. Self-test case 8 does not run on Python
-before 3.11 because `installation_tokens` imports `tomllib`. Python may add `LC_CTYPE` to the
+waits `FETCH_TIMEOUT` for a socket whose broker is gone. On Python 3.10, 3.11 and 3.12, and on
+3.9.25, a `stop()` that is called again, after a signal handler that raised ended the first call,
+can return `False` before the broker's thread has revoked the tokens, and self-test case 5 fails
+there; 3.9.6, 3.13 and 3.14 wait for the thread. Self-test case 8 does not run on Python before 3.11
+because `installation_tokens` imports `tomllib`. Python may add `LC_CTYPE` to the
 environment that COMMAND gets, when no locale is set. `run` gives COMMAND the
 token that lives when it starts, so a command that runs longer than that token fails then. The token
 is in the environment of COMMAND and of every process that it starts, and so in a core dump of one.

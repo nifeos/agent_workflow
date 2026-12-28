@@ -7,7 +7,8 @@ command. It runs after the Claude seniors and before the sweep.
 THE RULE. A pull request is due when every line below holds.
 
 1. The board of `script/orchestrator_sonnets.py` gives it: an open draft of the two organizations,
-   not from a fork, by an author that `wait_author_trusted` accepts.
+   not from a fork, by an author that `wait_author_trusted` accepts. The board is read with
+   `OPEN_BOARD`, which holds every open pull request; the step judges only its open drafts.
 2. It has no label of `HELD_LABELS`, nor `blocked` in `OWN_REPOSITORY` (elsewhere the stale workflow
    sets it, and lines 7 and 8 decide), and `opus_lane` is false for it, whatever `claude_seniors` is.
 3. The last senior. A session state names the pull request when its `pull_request` is that one, in
@@ -495,7 +496,8 @@ def idle(round_, passing, sonnets, report, free, limit, allowed):
     """Ask for each review that is due, and start a senior for each idle lane that is due:
     `(free, allowed, stop)`, where `stop` ends the pass's new starts. `sonnets` is
     `script/orchestrator_sonnets.py` and `report` is `unstarted` of
-    `script/orchestrator_unstarted.py` with this module bound to its `idle`."""
+    `script/orchestrator_unstarted.py` with this module bound to its `idle`; it writes the standing
+    lanes to `standing.json`."""
     prune(round_, passing)
     if any(note.startswith('github-failed') for note in round_.notes):
         return free, allowed, False
@@ -531,9 +533,7 @@ def idle(round_, passing, sonnets, report, free, limit, allowed):
         return free, allowed, False
     fallback = junior.load_sonnet_fallback()
     stale = junior.load_beside('stale_lanes', junior.STALE_LANES_PATH)
-    triage = junior.load_repo_script('triage')
-    stale.load_review_trust = lambda: (triage, triage.trust.load_review_trust(
-        triage.config.load(), run=round_.gh_read))
+    stale.load_review_trust = round_.review_trust
     classes = junior.load_beside('senior_model', junior.SENIOR_MODEL_PATH)
     step = sonnets.Step(round_, passing, fallback, stale, classes, None, None)
     step.states, step.ids, step.records = states, ids, records
@@ -553,13 +553,14 @@ def idle(round_, passing, sonnets, report, free, limit, allowed):
                 sorted(reviews, key=lambda one: one[2]))
 
     try:
-        nodes = sonnets.read_board(round_, passing, stale)
-        due, reviews = round_.read(judge, nodes)
+        nodes = sonnets.read_board(round_, passing, stale, sonnets.OPEN_BOARD)
+        drafts = [node for node in nodes if node['isDraft'] is True]
+        due, reviews = round_.read(judge, drafts)
     except passing.ReadFailed as err:
         round_.notes.append(f'github-failed {err}')
         return free, allowed, False
     asked = round_.memory.get('review_asks', {})
-    gone = set(asked) - {sonnets.pull_request_of(node).lower() for node in nodes}
+    gone = set(asked) - {sonnets.pull_request_of(node).lower() for node in drafts}
     if gone:
         for key in gone:
             del asked[key]

@@ -53,7 +53,8 @@ measured on macOS), and so does a full path. A session that a person starts in a
 README says is not covered. The session could always mint these tokens (`installation_tokens.py`,
 BUGS), so this adds no reach. The first read after a token runs out also mints one and takes longer
 (1.65 to 2.15 s, against 0.54 to 0.59 s with the login), so a caller with a short limit may give up
-on it.
+on it. Two calls for two pages of one list may go to two installations that leave out different
+entries, so an entry at the boundary can be missed.
 The names `gh_reads`, `session_path` and `github-reads` are provisional.
 """
 

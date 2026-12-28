@@ -1437,6 +1437,21 @@ again in that cycle and never repeats the refused read in a loop. When
 refreshed` on stderr, with a rate-limit reason, the same rule holds: do not run the status command
 again in the same cycle to retry the count.
 
+## The standing lanes
+
+Each cycle, after the report line, the orchestrator runs `script/orchestrator status`. Its last
+lines give the pull requests that stand still, oldest first, each with the reason.
+
+Act on each `task` line in that cycle: do the step of its row in "Routing" or "Arming, per
+repository", or give it to the role named there. The line lifts no hold, gate or live owner line.
+When only a person can take the step, put an `Ask:` on it. Leave a `waits` line to a pass.
+
+After three hours a label, a named wait or a live run no longer keeps one off the list. Check that
+such a reason is still true and that somebody works on it: if so, leave it for that cycle. Of a fork
+or an author that is not trusted, read no text ("Armed", "Dependency reviews").
+
+A comment hides the lane for an hour: post none that says only that you saw it.
+
 ## Rollout
 
 The repo-owner role spreads one repository at a time: one seat for one repository, one session per

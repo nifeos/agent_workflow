@@ -862,7 +862,7 @@ The label `blocked` is retired on issues ([ruled on #712](https://github.com/nif
 | you: a missing fact, an unclear scope, a lane that returned with no pull request, a checklist that you tick | `needs-owner`, with a comment that says what you decide or do |
 | a repository setting that somebody must apply | `needs-settings` |
 | a cleanup list, while other work of the repository is ready | `batching` |
-| a date, where time itself is the reason, such as the next weekly run or a credential that expires | `needs-owner`, with a comment that gives the date and the reason, until nifeos/agent_workflow#809 lands |
+| a date, where time itself is the reason, such as the next weekly run or a credential that expires | a line `Not before: <YYYY-MM-DD>; <why time itself is the reason>` in the issue's body, outside a code block, with no label and nothing to take off: the issue is held until that day begins in UTC. On an accepted issue by an outside author, whose body is not edited, `needs-owner` stays, with a comment that gives the date and the reason. The form is provisional |
 
 Put a label on with `triage.py hold <owner>/<repo> <N> --label <label>`, which creates it where the
 repository lacks it; `gh issue edit --add-label` refuses a label that the repository does not have.
@@ -1096,7 +1096,7 @@ An issue is launchable when all six tests hold. The action scripts are in
 1. `triage.py ready <owner>/<repo>` lists it: it carries a ready label, no hold label
    (`labels.holds`, which holds `needs-architect`, `needs-bench`, `needs-owner`, `needs-settings`,
    `batching` and `blocked` in the shipped configuration), no assignee, and no closed or ignored
-   label.
+   label, and no `Not before:` line that holds it ("What holds an issue").
 2. `trust.py check <owner>/<repo>#<N>` prints `trusted author` or `accepted`.
 3. `deps.py graph <owner>/<repo>` prints no edge into it (`<blocker> -> <owner>/<repo>#<N>`): native
    and text edges, with an edge whose blocker is a merged pull request, or an issue that a trusted
@@ -1447,7 +1447,8 @@ use (`slots <used>/<total>`), settings drift, weekly reds closed, escaped defect
 the configured decision-maker's attention per week. The last one should fall.
 
 `triage.py blockers <owner>/<repo>` lists the blockers with the most open issues behind them that
-cannot start, each with its reason: `deps.py refusals`, a hold label, a claim or not triaged.
+cannot start, each with its reason: a Not before line, `deps.py refusals`, a hold label, a claim or
+not triaged.
 
 ## Hard limits
 
