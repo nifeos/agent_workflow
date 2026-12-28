@@ -1322,7 +1322,10 @@ pass --dry-run` prints what a pass would do, starts nothing and is allowed there
 `script/orchestrator status` also prints the
 last pass, and `checkout not moved since <time> (<why>)` when passes have noted `not-moved` for more
 than 30 minutes. That line does not say that the checkout is behind main. When the last pass ended
-`on-branch` it prints `checkout on a branch since <time>: no pass starts anything`.
+`on-branch` it prints `checkout on a branch since <time>: no pass starts anything`. When the last
+two passes or more all ended `checkout-changed`, it prints `checkout changed since <time>: <files>;
+no pass starts anything until these are put back`, and the second of them wrote the same to
+`pass.log` as an `ORCHESTRATOR` line.
 
 A pass that leaves work waiting with no slot free keeps the slots that this work needs: for 10
 minutes the launcher refuses new work those slots, so that a new lane does not take one before the
@@ -1386,7 +1389,9 @@ gets two seats and then none for 24 hours. A pass
 first runs `script/stable_worktree move`, and one that moved the checkout ends there, so the next
 runs the new code. `move` also detaches a checkout that is on `main` with no change and no commit of
 its own; any other branch, and a `main` with a change or a commit of its own, ends every pass as
-`on-branch` until the checkout is detached.
+`on-branch` until the checkout is detached. When the tracked files of the checkout differ from the
+commit in the executable bit alone, `move` puts the recorded modes back, and the line of the pass
+has `modes-restored <count>`. Nothing undoes a change of content.
 Where following `stable` is off, a pass starts its reviews, sweeps, watch runs
 and owners from a worktree of current main, which `script/stable_worktree make` makes, so a checkout
 that a session keeps behind holds none of them back; the pass itself, its hand-offs, its queued
@@ -1484,7 +1489,8 @@ says so when it is off.
 
 `script/orchestrator status` shows `timer on` or `timer off`, the last pass and, when passes have
 noted `not-moved` for more than 30 minutes, `checkout not moved since`; when the last pass ended
-`on-branch`, `checkout on a branch since`.
+`on-branch`, `checkout on a branch since`; when the last two or more ended `checkout-changed`,
+`checkout changed since`.
 `journalctl --user -u agent-workflow-pass.service` has what each pass printed. The line
 `Found left-over process` there is a run that outlived its pass, as it should.
 
