@@ -1346,7 +1346,7 @@ def selftest():
             ('claude-code@anvil/a1', '2026-12-14T05:50Z'))
         check(12, 'a bare none', parse_owner('**Owner:** none since 2026-12-14T01:00Z\n'),
               ('none', '2026-12-14T01:00Z'))
-        for bad in ('the maintainer', '`opencode@your-host/ses_1', 'opencode@your-host/ses_1,',
+        for bad in ('the orchestrator', '`opencode@your-host/ses_1', 'opencode@your-host/ses_1,',
                     'nonesuch', 'opencode@your-host/'):
             check(12, 'malformed: ' + bad,
                   parse_owner(f'**Owner:** {bad} since 2026-12-14T01:00Z\n'), (None, None))

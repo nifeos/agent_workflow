@@ -97,7 +97,7 @@ timeout, and never print the token. The API base is `GITHUB_API_URL`, default
 `https://api.github.com`; GraphQL is `<base>/graphql`.
 
 THE CANARY. `calef/agent-workflow-permission-canary`, public and throwaway. Set it up once from a
-scratch directory outside every repository, with the maintainer's `gh` login, touching no other
+scratch directory outside every repository, with the architect's `gh` login, touching no other
 repository:
 
 1. Clone it. Copy `script/fixtures/permission_canary/probe.yml` and `noop.yml` to
