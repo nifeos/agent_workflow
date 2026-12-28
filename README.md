@@ -135,6 +135,11 @@ is left behind. `script/rehearsal --list` prints its scenarios:
   `grep -E` pattern containing `\b` as macOS git does, with no match. It fails when the milestone
   status pattern again relies on GNU `\b`, as on macOS where a finished roadmap file would be
   reported as `None.` and self-test case 10 would fail.
+- `sandbox-macos`: the self-tests of `script/sandbox_token.py` and `script/sandbox_egress.py` run
+  with stand-ins for the macOS socket answers and Python 3.9 timeouts: a full backlog refuses with
+  ECONNREFUSED, `shutdown()` on a listening Unix socket raises ENOTCONN, `socket.timeout` is not
+  `TimeoutError`, the interpreter adds an environment variable of its own, and a connect to
+  127.0.0.2 waits before it times out. It fails when either fix is reverted.
 - `hand-off-number`: a senior hands its junior off with the number of the issue, then with that of
   its pull request, and a record that names the issue is put in the place of the second
   (nifeos/agent_workflow#554). It fails when the first is recorded, or when `junior-start` leaves
@@ -146,8 +151,8 @@ its exit status is 0 only when every scenario passes. `jq` must be on `PATH`.
 What runs for real: `script/opencode_junior` with its orchestrator state and queue,
 `script/agent_id`, the repo-owner scripts `lease.py`, `triage.py`, `ledger.py`, `trust.py` and
 `deps.py`, `script/pr_wait`, `script/review_wait`, `script/rework_report`,
-`script/orchestrator status` and `script/orchestrator pass --dry-run`. Each runs as a process under
-a scratch home, state folder and
+`script/sandbox_token.py`, `script/sandbox_egress.py`, `script/orchestrator status` and
+`script/orchestrator pass --dry-run`. Each runs as a process under a scratch home, state folder and
 cache, so no token or configuration of the host reaches it. The scenarios are in `script/rehearsal`
 and the role scripts are in `script/fixtures/rehearsal/`.
 
@@ -158,9 +163,10 @@ What is stood in for: opencode is `script/fixtures/opencode_junior/fake_opencode
 calls the scenario makes. Any other call, any unknown GraphQL query and any unknown repository or
 number is refused and fails the scenario, so a new call in a script is never answered with an empty
 success. In `rework-report-macos`, a stand-in `git` gives macOS's answer to `\b` in a `grep -E`
-pattern and runs the real `git` otherwise. Each of those shell scripts, and `claude`, marks each
-command it takes from a definition with `# from <file>: <text>`, and a scenario fails before it runs
-when that text is no longer in the file.
+pattern and runs the real `git` otherwise. In `sandbox-macos`, stand-ins give the macOS socket and
+Python 3.9 timeout answers and run the real scripts otherwise. Each of those shell scripts, and
+`claude`, marks each command it takes from a definition with `# from <file>: <text>`, and a
+scenario fails before it runs when that text is no longer in the file.
 
 What it cannot show: whether a model follows its definition, or which issues it judges to belong
 together. No junior runs: `hand-off-number` rehearses the request for one, and a start that is
@@ -1160,7 +1166,10 @@ Some work stays on Claude:
   senior; over 0 a pass does, from the pull request of the lane or, where it has none, from the
   issue (`skills/queue/SKILL.md`, "The Opus senior"). The launcher also accepts Claude Sonnet 5.6
   for a plan review of a lane that is not security work, and refuses it for every other review. A
-  review that Opus 5.6 declines runs once more on Opus 5.5 (`script/review_wait`). A launched senior
+  review that Opus 5.6 declines runs once more on Opus 5.5 (`script/review_wait`). The brief of a
+  final review gets a last line, `Review kind: <line>`, that says whether the review is short or
+  full and, for a short one, the commit that the last review read; the reviewer still runs
+  `script/review_wait kind` itself, since commits can land in between. A launched senior
   starts its own reviewer in the foreground (`start --agent pull-request-reviewer --parent <its
   agent>`), counted in `status`; a refused one waits in the host's review list
   (`script/review_wait`), and the rule hook refuses a bare `claude -p` or `opencode run`
