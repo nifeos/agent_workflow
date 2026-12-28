@@ -395,11 +395,11 @@ target=<target> dir=<path>` (both line names provisional, minted 2026-12-23 (UTC
 `reviews waiting <n>` (always, 0 included), the number of reviews that wait in the
 host's review list (`script/review_wait`), and one line for each entry of it, the waiting ones
 first, `review <owner>/<repo>#<N> state=<waiting|running> owner=<owner> requested=<time>
-failures=<n>`, without the brief; then the hand-offs, the policy source, the unfinished count and
-the budget, reading the state under the lock without reclaiming or writing it. An admitted row
-records that directory in `dir`; a row without one reads its session's state file, else opencode's
-export, else `unknown`. `continue` takes no slot, and `status` lists it under `continues` while it
-runs. The disk floor runs the policy's `prune_command`
+failures=<n>`, without the brief; then the hand-offs, the policy source, the unfinished count, the
+reasoning lines and the budget, reading the state under the lock without reclaiming or writing it.
+An admitted row records that directory in `dir`; a row without one reads its session's state
+file, else opencode's export, else `unknown`. `continue` takes no slot, and `status` lists it
+under `continues` while it runs. The disk floor runs the policy's `prune_command`
 once before refusing and prints the dry run's held list (every whitespace-bounded `--remove`
 deleted, never an added `--force`) when that does not free enough; the credit fallback sums the
 launcher's own session state `cost` lines. The example policy is `orchestrator.example.toml`.
@@ -887,6 +887,15 @@ store (`tree_total`). Names `TOKEN_CEILING`, `token_ceiling`, `refuse_over_ceili
 `SESSION_TOKENS_PATH`, `load_session_tokens` and `selftest_token_ceiling` are provisional, minted
 2026-12-26 (UTC) by lane/375-spend-limits.
 
+`status` also prints how much the roles reason: for each role and model with a finished step in
+the last 24 hours it prints
+`reasoning <role> model=<provider>/<model> steps=<n> tokens=<n> per_step=<n>`, one decimal place
+for `per_step`, which is the reasoning tokens divided by the steps. A store that cannot be read
+prints `reasoning unread` in place of those lines, and a window with no step prints none. Only a
+finished step with a token count and a role of `ROLES` counts. `status --line` does not read the
+store. Names `REASONING_SECONDS` and `selftest_reasoning`, the self-test part `reasoning` and the
+`reasoning` line are provisional, minted 2026-12-28 (UTC) by lane/737-reasoning-per-step.
+
 `--selftest` runs the summary over a recorded stream and export in
 `script/fixtures/opencode_junior/`, the resumability test over a recorded start export, a session
 the export does not name, a failed export, a session from another worktree, an older export that
@@ -999,6 +1008,9 @@ foreground start and its child and gateway route, the runs that are not stopped,
 at the five-hour limit under the ceiling, a signal during the watch, a detached stub, the refusals
 of `continue` and `hand-off`, the policy key and the `policy` line.
 
+It also runs `status` over a store that the case writes: the reasoning lines, a window with no
+step, a store that cannot be read, and `status --line`, which does not read it.
+
 Exit 0 on success, 2 when `wait` times out, `continue` cannot find the session under the worktree,
 the fleet is paused or the provider is held, and 1 on bad usage or any failure.
 
@@ -1009,6 +1021,9 @@ stops the whole drain, even when every role has moved off `vercel/`.
 The token ceiling is read every `WATCH_SECONDS`, so a run can pass it by what it uses in that
 time; a store that cannot be read stops nothing and prints one line on stderr, and Claude Code runs
 have no ceiling since their tokens are not in opencode's store.
+opencode records 0 reasoning tokens for each step of a run on `vercel/`, so `per_step` reads 0.0
+there, and the `reasoning` lines compare only for one provider and model. Claude Code runs have no
+`reasoning` line, since their steps are not in opencode's store.
 The store that the launcher reads for a run that waits is opencode's own, and so is its
 schema. A run that a person makes with opencode itself is not held. Outside a launched session,
 `stop` takes the caller's `--parent` as given. A run whose parent has ended can be stopped by no
@@ -1470,6 +1485,9 @@ STOP_MARK = '.stop'
 # lane/374-refused-start.
 REFUSED_MARK = '.refused'
 REFUSED_SECONDS = 3600
+# The window of the `reasoning` lines of `status`, in seconds.
+# Name: provisional, minted 2026-12-28 (UTC) by lane/737-reasoning-per-step.
+REASONING_SECONDS = 86400
 NOT_STARTED = 'Claude Code did not start the '
 NO_TOKENS = 'tokens input=0 output=0 reasoning=0 cache_read=0 cache_write=0'
 # the keys of a hand-off record; a record that lacks one is not one `hand-off` wrote
@@ -5310,6 +5328,16 @@ def run_status(args, count=None, now=None, refresh=True):
     kept = read_unfinished(unfinished_path(orchestrator)) or {'count': 'unread', 'read': 'none'}
     print(f"unfinished {kept['count']}/{policy['unfinished_limit']} read={kept['read']} "
           f"exempt={json.dumps(policy['unfinished_exempt'])}")
+    since = int((now or utc_clock)().timestamp() * 1000) - REASONING_SECONDS * 1000
+    found = load_session_tokens().reasoning_steps(load_provider_hold().store_path(os.environ),
+                                                  since)
+    if found is None:
+        print('reasoning unread')
+    else:
+        for (role, model), (steps, tokens) in sorted(found.items()):
+            if role in ROLES:
+                print(f'reasoning {role} model={model} steps={steps} tokens={tokens} '
+                      f'per_step={tokens / steps:.1f}')
     if remaining is not None:
         print(f"budget {remaining:.2f} USD reserve={policy['reserve_usd']:.2f} USD")
     else:

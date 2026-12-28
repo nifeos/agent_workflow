@@ -1519,6 +1519,13 @@ starts the next senior, as after any senior that ended on a draft with no `WAITI
 ceiling is refused at each `junior-start`: remove it with `script/opencode_junior withdraw
 <session>` and hand off what is left to a fresh junior.
 
+`script/opencode_junior status` also shows how much the roles reason. For each role and model with
+a finished step in the last 24 hours it prints `reasoning <role> model=<provider/model>
+steps=<n> tokens=<n> per_step=<n>`, where `per_step` is the reasoning tokens divided by the steps.
+To see whether a change of effort worked, compare `per_step` of one role on one model before and
+after it. Do not compare two providers: a run on `vercel/` records 0 reasoning tokens, whatever the
+model did. `reasoning unread` means that opencode's store could not be read.
+
 ### The timer
 
 `script/orchestrator timer on` makes this host run a pass every 5 minutes, and `script/orchestrator

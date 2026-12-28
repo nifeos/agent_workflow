@@ -4833,6 +4833,138 @@ def selftest_token_ceiling(expect):
         os.environ.update(saved)
 
 
+def selftest_reasoning(expect):
+    """The reasoning lines of `status` (#737): the lines for each role and model, the shapes
+    `reasoning_steps` skips, a window with no step, a store that cannot be read, and
+    `status --line`, which does not read the store.
+    Name: provisional, minted 2026-12-28 (UTC) by lane/737-reasoning-per-step."""
+    moment = datetime.datetime(2026, 12, 28, 12, 0, 0, tzinfo=datetime.timezone.utc)
+    moment_ms = int(moment.timestamp() * 1000)
+
+    def said(agent, provider, model, reasoning, at_ms, kind='assistant'):
+        data = {'agent': agent, 'model': {'providerID': provider, 'id': model}}
+        if reasoning is not None:
+            data['tokens'] = {'reasoning': reasoning}
+        return (kind, json.dumps(data), moment_ms - at_ms)
+
+    store_a = [
+        said('senior-engineer', 'gateway', 'a', 10, 1000),
+        said('senior-engineer', 'gateway', 'a', 5, 86400000),
+        said('senior-engineer', 'openrouter', 'b/c', 7, 1000),
+        said('junior-engineer', 'gateway', 'a', 0, 1000),
+        said('junior-engineer', 'gateway', 'a', 1, 1000),
+        said('junior-engineer', 'gateway', 'a', 0, 1000),
+        said('junior-engineer', 'gateway', 'a', 900, 86400001),
+        said('junior-engineer', 'gateway', 'a', None, 1000),
+        said('junior-engineer', 'gateway', 'a', 700, 1000, 'user'),
+        said('build', 'gateway', 'a', 800, 1000),
+    ]
+    saved_store = os.environ.get('OPENCODE_DB')
+    orchestrator = load_orchestrator()
+    real_credit = orchestrator.credit_state
+    real_tokens = globals()['load_session_tokens']
+    try:
+        orchestrator.credit_state = lambda *a, **k: (None, 0.0)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'opencode.db')
+            os.environ['OPENCODE_DB'] = path
+
+            def build(rows):
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(path)
+                with contextlib.closing(sqlite3.connect(path)) as db, db:
+                    db.execute('create table session_message (id text primary key, session_id '
+                               'text, type text, seq integer, time_created integer, '
+                               'time_updated integer, data text)')
+                    for number, (kind, data, made) in enumerate(rows):
+                        db.execute('insert into session_message values '
+                                   '(?, ?, ?, ?, ?, ?, ?)',
+                                   (str(number), 'ses_reasoning', kind, number, made, made,
+                                    data))
+
+            def status():
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = run_status(None, now=lambda: moment)
+                return code, out.getvalue().split('\n')
+
+            def steps(store):
+                return load_session_tokens().reasoning_steps(
+                    store, moment_ms - REASONING_SECONDS * 1000)
+
+            build(store_a)
+            code, lines = status()
+            unfinished = next(line for line in lines if line.startswith('unfinished '))
+            budget = next(line for line in lines if line.startswith('budget '))
+            between = lines[lines.index(unfinished) + 1:lines.index(budget)]
+            expect('reasoning status prints a line for each role and model',
+                   (code, between),
+                   (0, [
+                       'reasoning junior-engineer model=gateway/a steps=3 tokens=1 '
+                       'per_step=0.3',
+                       'reasoning senior-engineer model=gateway/a steps=2 tokens=15 '
+                       'per_step=7.5',
+                       'reasoning senior-engineer model=openrouter/b/c steps=1 tokens=7 '
+                       'per_step=7.0',
+                   ]))
+            expect('reasoning steps counts every agent of the store',
+                   steps(path),
+                   {('junior-engineer', 'gateway/a'): [3, 1],
+                    ('senior-engineer', 'gateway/a'): [2, 15],
+                    ('senior-engineer', 'openrouter/b/c'): [1, 7],
+                    ('build', 'gateway/a'): [1, 800]})
+
+            build([
+                said('senior-engineer', 'gateway', 'a', True, 1000),
+                said('senior-engineer', 'gateway', 'a', 1.5, 1000),
+                said('senior-engineer', 'gateway', 'a', '3', 1000),
+                said(5, 'gateway', 'a', 10, 1000),
+                said('senior-engineer', 5, 'a', 10, 1000),
+                said('senior-engineer', 'gateway', 5, 10, 1000),
+            ])
+            expect('reasoning steps skips a row of another shape', steps(path), {})
+
+            build([('assistant', 'not json', moment_ms - 1000)])
+            expect('reasoning steps is None on a row that is not JSON', steps(path), None)
+
+            build([])
+            code, lines = status()
+            expect('reasoning status prints no line for an empty window',
+                   (code, [line for line in lines if line.startswith('reasoning')]),
+                   (0, []))
+
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(path)
+            code, lines = status()
+            expect('reasoning status prints unread without a store',
+                   (code, [line for line in lines if line.startswith('reasoning')],
+                    os.path.exists(path)),
+                   (0, ['reasoning unread'], False))
+
+            class StandIn:
+                def reasoning_steps(self, store, since):
+                    raise AssertionError('reasoning_steps read the store')
+
+            globals()['load_session_tokens'] = lambda: StandIn()
+            try:
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                    code = run_status(parse(['status', '--line'])[1], count=lambda: 0)
+            finally:
+                globals()['load_session_tokens'] = real_tokens
+            expect('reasoning status --line does not read the store',
+                   (code, [line for line in out.getvalue().split('\n')
+                           if line.startswith('reasoning')]),
+                   (0, []))
+    finally:
+        orchestrator.credit_state = real_credit
+        globals()['load_session_tokens'] = real_tokens
+        if saved_store is None:
+            os.environ.pop('OPENCODE_DB', None)
+        else:
+            os.environ['OPENCODE_DB'] = saved_store
+
+
 def readme_gateway(folder):
     """The README's section "A gateway of the host": its text and its fenced blocks, each as
     `(language, body)` without the indentation of a list item, with the placeholders filled with
@@ -13601,6 +13733,7 @@ SELFTEST_PARTS = (
     ('route-file', selftest_route_file),
     ('provider', selftest_provider),
     ('token-ceiling', selftest_token_ceiling),
+    ('reasoning', selftest_reasoning),
     ('stop', selftest_stop),
     ('claude', selftest_claude),
     ('sonnet-senior', selftest_sonnet_senior),
