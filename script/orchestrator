@@ -69,7 +69,8 @@ it prints `checkout not moved since <time> (<why>)` when the newest lines of `pa
 say that the checkout is behind main, since `script/stable_worktree move` looks for a run in the
 checkout before it compares commits. When the last pass ended `on-branch`, it prints there `checkout
 on a branch since <time>: no pass starts anything`, with the time of the first of the newest passes
-that all ended so.
+that all ended so. When the last two passes or more all ended `checkout-changed`, it prints there
+`checkout changed since <time>: <files>; no pass starts anything until these are put back`.
 
 `pass` does one round and exits. It first moves its checkout with `script/stable_worktree move`, and
 ends there when it moved it. Then it starts the waiting reviews, the juniors whose hand-offs wait on
@@ -414,6 +415,9 @@ def command_status(junior, module, count=None, timer=None):
     branched = load_pass().on_branch_since(module)
     if branched is not None:
         print(f'checkout on a branch since {branched}: no pass starts anything')
+    changed = load_pass().checkout_changed(module)
+    if changed is not None and changed[0] >= 2:
+        print(load_pass().CHANGED_TEXT.format(*changed[1:]))
     times = load_timer()
     try:
         # this process's environment: the `env` of `run` serves the session guard alone
@@ -880,6 +884,15 @@ def selftest_cases():
             expect('checkout on a branch', (told[0], told[1].split('\n')[1:4]),
                    (0, [f'last pass {lines[1]}', 'checkout on a branch since 2026-12-01T12:45:00Z: '
                         'no pass starts anything', 'timer off']))
+            for at, then in ((55, 'timer off'),
+                             (56, 'checkout changed since 2026-12-01T12:55:00Z: M a; no pass '
+                                  'starts anything until these are put back')):
+                ended = f'2026-12-01T12:{at}:00Z pass: started 0 \u00b7 checkout-changed (M a)'
+                with open(os.path.join(folder, 'pass.log'), 'a', encoding='utf-8') as f:
+                    f.write(ended + '\n')
+                told = say('status', count=lambda: 0, **person)
+                expect('checkout changed', (told[0], told[1].split('\n')[1:3]),
+                       (0, [f'last pass {ended}', then]))
 
         with scratch():
             hold = _junior.load_provider_hold()

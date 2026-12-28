@@ -160,6 +160,12 @@ narrows work that a person asked for.
 
    In every repository it reads the whole change when the last final review cannot be read, when its
    commit is no longer in the history, or when you cannot tell which kind is due.
+
+   Once a pull request is no longer low-risk (`script/review_wait class`), a final review of a
+   commit that was low-risk, or whose class cannot be read, is not the last one for this rule: the
+   next review reads the commits since the newest other final review, or the whole change when there
+   is none. A blocking finding or a verdict in it still counts.
+
    `script/review_wait kind` makes the choice from what is on the pull request, except for what the
    later commits do, which the reviewer judges. The limits on plan send-backs are separate
    (`agents/senior-engineer.md`, "Work").
