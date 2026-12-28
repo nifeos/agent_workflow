@@ -42,6 +42,12 @@ check. A cleanup issue (`CLEANUP_TITLE`) is neither read nor marked, since its p
 stays open. A read that fails leaves the line unmarked and prints `triage: #<N>: test 4 not read` on
 standard error; the exit code stays 0.
 
+`ready` also holds an issue whose body has a `Not before:` line outside fenced code until that day
+begins in UTC, or whenever the line has no valid date; with two valid lines the later holds,
+whatever their order. A malformed line is named on standard error as `triage: #<N>: Not before line
+has no valid date: <line>`. The trust gate decides first: an issue that is not accepted is kept
+without its body being read, and carries no warning.
+
 `ready` prints the accepted issues in the order of `by_priority`: the effective Priority first, the
 highest Priority of the issue itself and every open issue behind it through the chain and across
 repositories, then the number of open issues behind it descending, then the number; each as
@@ -66,7 +72,9 @@ behind it that is not startable, most issues behind first and then by effective 
 number, as `#<N> <title> [<priority text>] <behind> behind: <reason>`. An issue carrying a label
 in `labels['closed']`, `labels['ignore']` or `labels['ledger']` is skipped. The reason is the first
 that applies: `not triaged` when it carries no ready label; `claim` when it has an assignee;
-`hold: <labels>` with the sorted hold labels separated by `, ` when it carries one; `deps.py
+`hold: <labels>` with the sorted hold labels separated by `, ` when it carries one; `Not before
+<day>` or `Not before line has no valid date` when a `Not before:` line holds it, checked for an
+accepted issue that has a ready label, no hold label, no blocker and no assignee; `deps.py
 refusals` when `deps.refusals` prints a refusal; `deps.py refusals unread` when that read raises
 `Failure`; otherwise the issue is startable and is not listed. With no line it prints nothing and
 exits 0.
@@ -326,6 +334,10 @@ BUGS.
 20. `deps.refusals` reads native blockers only, so `blockers` takes an issue blocked only by a text
     line as startable.
 21. A circle is printed by `triage.py` and not written to any issue.
+22. `script/opencode_junior`'s `launchable_count` reads `open_issues`, which carries no body, so it
+    still counts an issue that a `Not before:` line holds.
+23. `not_before` takes a fence marker indented by four or more spaces as a fence, so an unpaired one
+    hides a later `Not before:` line.
 
 Name: the command security is provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495,
 and so are NATIVE_QUERY, SET_PRIORITY_MUTATION, SET_TYPE_MUTATION and write_native, minted
@@ -348,6 +360,8 @@ nifeos/agent_workflow#713. open_issues is provisional, minted 2026-12-26 (UTC) i
 nifeos/agent_workflow#448. priority_text, print_circles and the command blockers are provisional,
 minted 2026-12-26 (UTC) by lane/706-waiting-issues. `RETIRED_HOLD`, `RETIRED_ANSWER` and
 `HOLD_DESCRIPTIONS` are provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#808.
+`NOT_BEFORE_LINE` and `not_before` are provisional, minted 2026-12-28 (UTC) in
+nifeos/agent_workflow#809.
 """
 
 import argparse
@@ -403,6 +417,7 @@ CLAIM_MARKER = re.compile(r'^<!-- issue-claim: (claim|release)((?: [a-z]+=[^ ]+)
 CLAIM_FIELD = re.compile(r' ([a-z]+)=([^ ]+)')
 NO_RESPONSE = '_No response_'
 CLEANUP_TITLE = 'Cleanup: small findings'
+NOT_BEFORE_LINE = re.compile(r'^Not before:\s*([0-9]{4}-[0-9]{2}-[0-9]{2});\s*\S.*$')
 REVISIT_DAYS = 14
 REVISIT_LIMIT = 3
 PRIORITIES = ('low', 'medium', 'high')
@@ -625,11 +640,82 @@ def untriaged(items, labels):
             and not classify(i, labels)['ledger']]
 
 
-def ready(items, labels):
+def not_before(body, current):
+    """`(held, day, bad)` of an issue body and an aware UTC datetime `current`.
+
+    `day` is the latest valid `Not before: <YYYY-MM-DD>; <reason>` line outside fenced code, or
+    None; `bad` is the first line beginning `Not before:` that has no valid date, or None; `held`
+    is true when `bad` is not None or `day` is later than `current`'s date. A fence opens on a line
+    whose first non-space characters are three or more backticks or tildes, unless a backtick
+    opener has a further backtick on the line, and closes on a line of the same character, at
+    least as long, with nothing but spaces after it; an unclosed fence runs to the end."""
+    day = None
+    bad = None
+    fence = None
+    for raw in (body or '').split('\n'):
+        line = raw[:-1] if raw.endswith('\r') else raw
+        stripped = line.lstrip()
+        if fence is not None:
+            opener, length = fence
+            run = 0
+            while run < len(stripped) and stripped[run] == opener:
+                run += 1
+            if run >= length and stripped[run:].strip(' ') == '':
+                fence = None
+            continue
+        run = 0
+        if stripped.startswith('`'):
+            while run < len(stripped) and stripped[run] == '`':
+                run += 1
+            if run >= 3 and '`' not in stripped[run:]:
+                fence = ('`', run)
+                continue
+        elif stripped.startswith('~'):
+            while run < len(stripped) and stripped[run] == '~':
+                run += 1
+            if run >= 3:
+                fence = ('~', run)
+                continue
+        if not line.startswith('Not before:'):
+            continue
+        found = NOT_BEFORE_LINE.match(line)
+        if found:
+            try:
+                when = datetime.datetime.strptime(found.group(1), '%Y-%m-%d').date()
+            except ValueError:
+                when = None
+            if when is not None:
+                if day is None or when > day:
+                    day = when
+                continue
+        if bad is None:
+            bad = line
+    held = bad is not None or (day is not None and day > current.date())
+    return held, day, bad
+
+
+def ready(items, labels, current=None, accepted=None, warnings=None):
     ignored = set(labels.get('ignore', ()))
-    return [i for i in items if not (names(i) & ignored)
-            and classify(i, labels)['triaged'] and not classify(i, labels)['holds']
-            and not classify(i, labels)['closed'] and not classify(i, labels)['claimed']]
+    if current is None:
+        current = now()
+    kept = []
+    for issue in items:
+        if not (not (names(issue) & ignored)
+                and classify(issue, labels)['triaged']
+                and not classify(issue, labels)['holds']
+                and not classify(issue, labels)['closed']
+                and not classify(issue, labels)['claimed']):
+            continue
+        if accepted is not None and not accepted(issue):
+            kept.append(issue)
+            continue
+        held, _day, bad = not_before(issue.get('body') or '', current)
+        if held:
+            if bad is not None and warnings is not None:
+                warnings.append((issue['number'], bad))
+            continue
+        kept.append(issue)
+    return kept
 
 
 def section_text(lines):
@@ -1829,13 +1915,18 @@ def blockers(repo, settings):
             if holds:
                 reason = f"hold: {', '.join(holds)}"
             else:
-                try:
-                    found = deps.refusals(repo, issue['number'], run=gh)
-                except Failure:
-                    reason = 'deps.py refusals unread'
+                held, day, bad = not_before(issue.get('body') or '', now())
+                if held:
+                    reason = ('Not before line has no valid date' if bad is not None
+                              else f'Not before {day.isoformat()}')
                 else:
-                    if found:
-                        reason = 'deps.py refusals'
+                    try:
+                        found = deps.refusals(repo, issue['number'], run=gh)
+                    except Failure:
+                        reason = 'deps.py refusals unread'
+                    else:
+                        if found:
+                            reason = 'deps.py refusals'
         if reason is None:
             continue
         listed.append((entry['behind'], entry.get('level'), issue['number'],
@@ -1938,9 +2029,22 @@ def main(argv):
             import deps  # here, since deps imports this module
             trusted = trust.load_trust(settings, run=gh)
             accepted, refused = [], []
-            for issue in ready(issues(args.repo), labels):
-                kept = accepted if issue_accepted(args.repo, issue, trusted) else refused
+            verdicts = {}
+
+            def accepted_issue(issue):
+                number = issue['number']
+                if number not in verdicts:
+                    verdicts[number] = issue_accepted(args.repo, issue, trusted)
+                return verdicts[number]
+
+            warnings = []
+            for issue in ready(issues(args.repo), labels, accepted=accepted_issue,
+                               warnings=warnings):
+                kept = accepted if accepted_issue(issue) else refused
                 kept.append(issue)
+            for number, line in warnings:
+                print(f'triage: #{number}: Not before line has no valid date: {line}',
+                      file=sys.stderr)
             waiting = None
             try:
                 waiting = deps.waiting_graph(settings, trusted=trusted, run=gh)
@@ -5233,6 +5337,125 @@ def selftest():
                      or ''],
                     ['issue #1: bad updatedAt None',
                      "issue #1: bad updatedAt 'yesterday'"]))
+
+                def date_issue(number, extra, **given):
+                    return issue(number, '2026-12-18T00:00:00Z', all_fields + extra,
+                                 label_names=('triaged',), **given)
+
+                def at_date(year, month, day):
+                    return lambda: datetime.datetime(
+                        year, month, day, 0, 0, tzinfo=datetime.timezone.utc)
+
+                fake, _ = fake_inbox([date_issue(
+                    40, '\nNot before: 2026-12-21; next weekly run\n')])
+                rc, out, err = run_main(['ready', 'o/r'], fake)
+                cases.append((
+                    'ready holds an issue the day before its Not before line',
+                    (rc, out, err), (0, '', '')))
+
+                fake, _ = fake_inbox([date_issue(
+                    41, '\nNot before: 2026-12-20; next weekly run\n')])
+                rc, out, err = run_main(['ready', 'o/r'], fake)
+                cases.append((
+                    'ready lists an issue on its Not before day',
+                    (rc, out, err),
+                    (0, '#41 issue 41 [high]\n', 'triage: #41: test 4 not read\n')))
+
+                fake, _ = fake_inbox([date_issue(
+                    42, '\nNot before: 2026-02-30; next weekly run\n')])
+                rc, out, err = run_main(['ready', 'o/r'], fake)
+                cases.append((
+                    'ready holds an issue with an invalid Not before date and names it',
+                    (rc, out, err),
+                    (0, '', 'triage: #42: Not before line has no valid date: '
+                            'Not before: 2026-02-30; next weekly run\n')))
+
+                fake, _ = fake_inbox([date_issue(43, '\nNot before: 2026-12-21\n')])
+                rc, out, err = run_main(['ready', 'o/r'], fake)
+                cases.append((
+                    'ready holds a Not before line with no reason and names it',
+                    (rc, out, err),
+                    (0, '', 'triage: #43: Not before line has no valid date: '
+                            'Not before: 2026-12-21\n')))
+
+                for number, lines in (
+                        (44, ['Not before: 2026-12-21; first',
+                              'Not before: 2026-12-25; later']),
+                        (45, ['Not before: 2026-12-25; later',
+                              'Not before: 2026-12-21; first'])):
+                    extra = '\n' + '\n'.join(lines) + '\n'
+                    for day in (22, 24, 25):
+                        globals()['now'] = at_date(2026, 12, day)
+                        try:
+                            fake, _ = fake_inbox([date_issue(number, extra)])
+                            rc, out, err = run_main(['ready', 'o/r'], fake)
+                        finally:
+                            globals()['now'] = fake_now
+                        want = ((0, '', '') if day < 25
+                                else (0, f'#{number} issue {number} [high]\n',
+                                      f'triage: #{number}: test 4 not read\n'))
+                        cases.append((
+                            f'ready takes the later of two Not before lines, #{number} '
+                            f'on day {day}', (rc, out, err), want))
+
+                fake, _ = fake_inbox([date_issue(
+                    46, '\n```\nNot before: 2030-01-01; next weekly run\n```\n')])
+                rc, out, err = run_main(['ready', 'o/r'], fake)
+                cases.append((
+                    'ready ignores a Not before line inside a code block',
+                    (rc, out, err),
+                    (0, '#46 issue 46 [high]\n', 'triage: #46: test 4 not read\n')))
+
+                for number, extra in (
+                        (47, '\n```\n~~~\n```\nNot before: 2030-01-01; next weekly run\n'),
+                        (48, '\n````\n```\n````\nNot before: 2030-01-01; next weekly run\n'),
+                        (49, '\n```make``` fails\nNot before: 2030-01-01; '
+                             'next weekly run\n')):
+                    fake, _ = fake_inbox([date_issue(number, extra)])
+                    rc, out, err = run_main(['ready', 'o/r'], fake)
+                    cases.append((
+                        f'ready reads a Not before line after a code fence, #{number}',
+                        (rc, out, err), (0, '', '')))
+
+                fake, _ = fake_inbox([date_issue(
+                    50, '\nNot before: not-a-date; SECRET-REASON\n',
+                    title='SECRET-TITLE', author={'login': 'stranger'})])
+                rc, out, err = run_main(['ready', 'o/r'], fake)
+                cases.append((
+                    'ready trust gate hides an untrusted Not before line',
+                    (rc, out, err, 'SECRET-TITLE' in out + err, 'SECRET-REASON' in out + err),
+                    (0, '#50 untrusted intake\n', '', False, False)))
+                accepted_numbers.clear()
+
+                accepted_numbers.add(51)
+                fake, _ = fake_inbox([date_issue(
+                    51, '\nNot before: 2026-12-21; next weekly run\n',
+                    author={'login': 'stranger'})])
+                rc, out, err = run_main(['ready', 'o/r'], fake)
+                cases.append((
+                    'ready applies the date hold to an accepted outside issue',
+                    (rc, out, err), (0, '', '')))
+                accepted_numbers.clear()
+
+                date_blockers = [
+                    date_issue(16, '').copy(),
+                    date_issue(17, '').copy(),
+                    date_issue(18, '').copy(),
+                    issue(101, '2026-12-18T00:00:00Z', 'Blocked-by: #16'),
+                    issue(102, '2026-12-18T00:00:00Z', 'Blocked-by: #17'),
+                    issue(103, '2026-12-18T00:00:00Z', 'Blocked-by: #18'),
+                ]
+                date_blockers[0]['body'] = 'Not before: 2026-12-21; next weekly run'
+                date_blockers[1]['body'] = 'Not before: 2026-12-20; next weekly run'
+                date_blockers[2]['body'] = 'Not before: 2026-02-30; next weekly run'
+                fake, _ = ready_fixture(date_blockers)
+                rc, out, err = run_main(['blockers', 'o/r'], fake)
+                cases.append((
+                    'blockers lists a Not before line as the reason',
+                    (rc, out.splitlines(), err),
+                    (0, ['#16 issue 16 [no priority] 1 behind: Not before 2026-12-21',
+                         '#18 issue 18 [no priority] 1 behind: '
+                         'Not before line has no valid date'], '')))
             finally:
                 globals()['now'] = saved_now
         finally:
