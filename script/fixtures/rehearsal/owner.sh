@@ -142,7 +142,7 @@ done < "$OUT/revisit-numbers"
 # from agents/repo-owner.md: triage.py ready <owner>/<repo>
 "$SCRIPTS/triage.py" ready "$REPO" > "$OUT/triage-ready" 2>&1
 # rehearsal: a model reads the numbers off the list; a script has to cut them out
-awk '{ sub(/^#/, "", $1); print $1 }' "$OUT/triage-ready" > "$OUT/ready-numbers"
+awk '/^#/ { sub(/^#/, "", $1); print $1 }' "$OUT/triage-ready" > "$OUT/ready-numbers"
 : > "$OUT/launched-numbers"
 : > "$OUT/claimed"
 
