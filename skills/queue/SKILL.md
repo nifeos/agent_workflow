@@ -654,6 +654,9 @@ line, ignore any other author's, and take the newest trusted one.
 Whoever starts a plan or final reviewer starts it under `script/review_wait run <owner>/<repo>#<N>
 -- start ...`, which is the waiter on its exit: the launcher's foreground `start` returns when the
 reviewer ends, and `review_wait` then reads the pull request for a review dated after the start.
+It gives the reviewer a `final` brief with one line more, `Review kind: <line>`: whether the review
+is short or full, and for a short one the commit that the last review read. Never write that line
+yourself. It is a help, and the reviewer still runs `script/review_wait kind`.
 The exit is the event, so the lane's next step starts when the review lands, and no sweep is the
 mover between them. A starter that is not the shepherd (a top-level session) adds `--wake
 <checkout> --parent <uuid>`, which starts one detached shepherd run for that pull request with the
