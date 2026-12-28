@@ -29,6 +29,7 @@ script/stable_worktree --selftest
 script/canary --selftest
 script/pull_request_body --selftest
 script/heavy --selftest
+script/short_wait.py --selftest
 script/reproduction --selftest
 script/rework_report --selftest
 script/standard_senior.py --selftest

@@ -60,7 +60,8 @@ could not be read. CI runs it on every pull request, and a pull request merges o
 `script/ownership_table --selftest`,
 `script/visible_text --selftest`, `script/owners --selftest`, `script/gh_reads --selftest`,
 `script/stable --selftest`, `script/stable_worktree --selftest`, `script/canary --selftest`,
-`script/heavy --selftest`, `script/reproduction --selftest`, `script/rework_report --selftest`,
+`script/heavy --selftest`, `script/short_wait.py --selftest`, `script/reproduction --selftest`,
+`script/rework_report --selftest`,
 `script/scratch_sweep --selftest`, `script/low_risk_review.py --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
 The self-test of `script/opencode_junior` runs as one check for each of its parts, at the same time as
