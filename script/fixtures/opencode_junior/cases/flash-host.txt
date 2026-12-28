@@ -1,0 +1,41 @@
+flash_host start with no key
+flash_host start at token-pass
+flash_host start at deepinfra
+flash_host detached start at deepinfra
+flash_host start with two hosts
+flash_host no value reaches another host
+flash_host continue at deepinfra
+flash_host continue with no key
+flash_host detached continue at deepinfra
+flash_host drain reads the value of now
+flash_host refusals have a queued start to keep
+flash_host bad value refuses start
+flash_host bad value refuses detached start
+flash_host bad value refuses continue
+flash_host bad value refuses drain
+flash_host bad value refuses status
+flash_host host_override at the default
+flash_host no vercel model, and no file
+flash_host a tracked pin to another host is a problem
+flash_host the tracked configuration
+flash_host every other model, no provider body
+flash_host every other model, two hosts
+flash_host every other model, deepinfra
+flash_host every other model, vercel no object
+flash_host session_config without the provider body
+flash_host session_config, the provider on deepinfra
+flash_host session_config, no models
+flash_host session_config, a model on deepinfra
+flash_host session_config, a model with no body
+flash_host session-config at None
+flash_host session-config at token-pass
+flash_host session-config at token-pass-then-deepinfra
+flash_host session-config at deepinfra
+flash_host the README has one start command
+flash_host README command at deepinfra
+flash_host README command at a bad value
+flash_host session-config with a bad value
+flash_host session-config takes no argument
+flash_host the README has one start command with the files
+flash_host README command with no environment file
+flash_host README command with the files

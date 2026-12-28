@@ -1,0 +1,25 @@
+configuration the switch is set over OPENCODE_CONFIG_PROJECT_DISABLE=0
+configuration the switch is set over OPENCODE_DISABLE_PROJECT_CONFIG=0
+configuration a file above the folder comes first
+configuration a link above the worktree is kept once, resolved
+configuration a link out at the top is refused
+configuration a link out above the folder of the run is refused
+configuration a link out in a subfolder is refused
+configuration a link out under another letter case is refused
+configuration a link out to a folder is refused
+configuration a link that stays inside is allowed, listed once
+configuration a link in no worktree is kept
+configuration a link out of an outer worktree is refused
+configuration outside the home, up to the top level, else the folder alone
+configuration no file
+configuration an unreadable file is refused
+configuration pins and files
+configuration files alone
+configuration pins alone
+configuration neither
+configuration instructions from another source are refused
+configuration a start gets the switch and the file of the folder
+configuration a continue gets them too
+configuration a probe gets the switch and its pins alone
+configuration a route copy, the pins and the file stand together
+configuration a refused start leaves no route copy

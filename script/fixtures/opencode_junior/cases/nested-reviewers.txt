@@ -1,0 +1,17 @@
+a senior that exits 0 without an Outcome line has ended
+nested reviewer 1 the reviewer is counted in status beside its senior
+nested reviewer 2 the reviewer is owned by the senior
+nested reviewer 3 a second reviewer at per_owner is refused, not queued
+nested reviewer 4 a reviewer cannot start a reviewer
+nested reviewer 5 the reviewer is gone when it ends
+nested reviewer 6 another parent is refused
+nested reviewer 7 a detached reviewer is refused
+nested reviewer 9 an owner seat cannot start a Claude senior
+nested reviewer 9 nor at a bound of 1, from an issue or a pull request
+nested reviewer 10 a launched shepherd starts a reviewer for its own agent
+nested reviewer 8 a junior may not start a reviewer
+nested reviewer 11 a subagent senior starts a reviewer as its own child
+nested reviewer 12 a subagent senior may not name the shepherd's agent
+nested reviewer 13 a shepherd names itself, not its subagent
+nested reviewer 14 a subagent junior may not start a reviewer
+nested reviewer 15 a session not under the launched one is refused
