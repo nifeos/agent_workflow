@@ -398,6 +398,13 @@ owner line keeps the lane from the hand-off on. By what it prints:
 - `is closed`, `is merged`, or `names the owner <other>`: nobody wants the start any more. Remove the
   record with `script/opencode_junior withdraw <session>`. When the lane is open with owner `none`
   or another live owner, that owner or the routing table takes it from there.
+- `is set aside`: the pull request that the record names does not exist, as when the number is that
+  of an issue. Nothing starts that junior any more, and `status` lists the record as `hand-off-aside
+  <session> ... reason=<why>`. Its lane, the pull request whose owner line names that junior, needs
+  a new hand-off: `script/stale_lanes` gives it the route `new-lane`. A new hand-off in the lane's
+  worktree removes the record. Leave it while the lane is open, since the start of a Claude senior
+  reads there that the junior has ended. When that lane is closed or merged, remove the record with
+  `script/opencode_junior withdraw <session>`.
 - Anything else: the hand-off waits as before, unless `status` no longer lists it, in which case its
   junior waiter tells what happened. Report the message to the architect, or to the orchestrator
   when you are not the orchestrator. Report also a `hand-off-starting <session>` line of `status`

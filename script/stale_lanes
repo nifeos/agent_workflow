@@ -109,7 +109,7 @@ matches gives the route and the cause printed in parentheses:
 10. the owner is `idle`, not `here`: `orchestrator`, `owner idle in another session`;
 11. otherwise, the owner is `unknown`: `orchestrator`, `owner unknown`.
 
-Eight routes come before or between the numbered rules:
+Nine routes come before or between the numbered rules:
 
 - before rule 1, a pull request that is ready to arm is `arm`, `ready clean unarmed`, whoever owns
   it, unless its owner is remote and stale;
@@ -122,8 +122,8 @@ Eight routes come before or between the numbered rules:
 - then one whose owner is `none` and whose reason is `a WAITING line waits on its own pull request`
   (`SELF_WAIT`, by `names_itself`) is `orchestrator`, `a WAITING line waits on its own pull
   request`; an owned lane keeps the route of its owner's state;
-- then `junior-start` (the next paragraph), and after it, one whose owner is
-  remote and not stale is `leave`, `owner remote live`;
+- then `junior-start` and the `new-lane` of a hand-off set aside (the next paragraph), and after
+  them, one whose owner is remote and not stale is `leave`, `owner remote live`;
 - directly before rule 5, one whose owner is `none` and that waits for a Sonnet senior (item 2
   above) is `sonnet`, `second plan send-back`; it prints no reason and no `answered`;
 - directly after rule 5, one whose owner is `none` and whose review wait is answered is
@@ -134,6 +134,9 @@ machine for that same pull request is `junior-start`, `hand-off <session> waits`
 every launched one runs `script/opencode_junior junior-start <session>`. The record that
 `script/opencode_junior hand-off` keeps on this machine decides, with the owner line; no wait
 or stop in a comment makes this route or takes it away, and an edited comment does take it away.
+Directly after it, a pull request whose owner is the junior of a hand-off that was set aside there,
+because the pull request it named does not exist, is `new-lane`, `hand-off <session> set aside`: the
+lane needs a new hand-off. The owner line alone decides, since the record names a wrong number.
 
 A top-level session is an owner whose agent part, or the handle `script/owner_state`'s
 `resolve_ledger` gives for its UUID, starts with `session-`. Within rules 1, 4 and 8 the first
@@ -579,14 +582,16 @@ def parse_state_line(owner, line):
 
 
 def route(owner, owner_state, waited, running_minutes, reason=None, answered=False,
-          hand_off=None, remote=False, stale_remote=False, arm=False, sonnet=False):
+          hand_off=None, remote=False, stale_remote=False, arm=False, sonnet=False,
+          set_aside=None):
     """`(route, cause)` for one owner, by the rules of "THE ROUTES".
 
     `owner_state` is `(state, minutes, here, top_level)`; `waited` a list of
     `(owner string, (state, minutes, here, top_level))` in reason order; `reason` the cut waiting
     reason, which rule 5 reads for a review wait; `answered` the boolean from `waiting_state`,
     which keeps an answered review wait from being routed to a reviewer; `hand_off` is the
-    session whose hand-off waits for this owner and pull request, or None. `remote` and
+    session whose hand-off waits for this owner and pull request, or None, and `set_aside` the
+    session of this owner whose hand-off was set aside, or None. `remote` and
     `stale_remote` are from `remote_owner_state`, and `arm` is true when the pull request is
     ready to arm; `sonnet` is true when it waits for a Sonnet senior.
     """
@@ -612,6 +617,8 @@ def route(owner, owner_state, waited, running_minutes, reason=None, answered=Fal
         return ('orchestrator', SELF_WAIT)
     if hand_off is not None:
         return ('junior-start', f'hand-off {hand_off} waits')
+    if set_aside is not None:
+        return ('new-lane', f'hand-off {set_aside} set aside')
     if remote:
         return ('leave', 'owner remote live')
     if owner == 'none' and sonnet:
@@ -823,7 +830,8 @@ def collect(fetch, now, minutes, states, running_minutes, hand_offs=dict, local_
     `(target, owner, idle, reason, route, cause, answered)`, the reason and the answered flag
     passed to `route` for rule 5, and the `sonnet` flag with them. `hand_offs()` gives the
     hand-offs that wait on this
-    machine, a dict from `(owner string, pull request)` to the session. `local_host` is this
+    machine, a dict from `(owner string, pull request)` to the session, and those set aside there
+    from `(owner string, None)`. `local_host` is this
     machine's short hostname; with None no owner reads as remote.
     """
     stalled = []
@@ -859,7 +867,8 @@ def collect(fetch, now, minutes, states, running_minutes, hand_offs=dict, local_
         route_name, cause = route(owner, known.get(owner, unknown), waited_states,
                                   running_minutes, reason=reason, answered=answered,
                                   hand_off=waiting.get((owner, target)), remote=remote,
-                                  stale_remote=stale_remote, arm=arm, sonnet=sonnet)
+                                  stale_remote=stale_remote, arm=arm, sonnet=sonnet,
+                                  set_aside=waiting.get((owner, None)))
         routed.append((target, owner, idle, reason, route_name, cause, answered))
     return sorted(routed, key=lambda item: (-item[2], item[0]))
 
@@ -931,13 +940,18 @@ def live_host():
 
 
 def live_hand_offs():
-    """The hand-offs that wait on this machine, from `(owner string, pull request)` to the session.
-    A record that lacks one of the three is skipped. When they cannot be read, one line prints on
-    stderr and the dict is empty, so no line routes `junior-start`."""
+    """The hand-offs that wait on this machine, from `(owner string, pull request)` to the session,
+    and those set aside there, from `(owner string, None)`. A record that lacks one of the three is
+    skipped. When they cannot be read, one line prints on stderr and the dict is empty, so no line
+    routes by a hand-off."""
+    needed = {'owner', 'pull_request', 'session'}
     try:
-        return {(record['owner'], record['pull_request']): record['session']
-                for record in load_beside('opencode_junior').hand_offs()
-                if {'owner', 'pull_request', 'session'} <= set(record)}
+        junior = load_beside('opencode_junior')
+        found = {(record['owner'], None): record['session']
+                 for record in junior.hand_offs(junior.HAND_OFF_ASIDE) if needed <= set(record)}
+        found.update({(record['owner'], record['pull_request']): record['session']
+                      for record in junior.hand_offs() if needed <= set(record)})
+        return found
     except Exception as error:
         print(f'stale_lanes: hand-offs unavailable: {error}', file=sys.stderr)
         return {}
@@ -1693,7 +1707,15 @@ def selftest():
             ('a hand-off of another owner', {('claude-code@anvil/a2', 'nifeos/nife#1'): session},
              ended, [], f'new-lane (owner ended) waiting {start_wait}'),
             ('a hand-off of another pull request', {(junior, 'nifeos/nife#2'): session}, ended, [],
-             f'new-lane (owner ended) waiting {start_wait}')):
+             f'new-lane (owner ended) waiting {start_wait}'),
+            ('a hand-off set aside', {(junior, None): session}, unknown, [],
+             f'new-lane (hand-off {session} set aside) waiting {start_wait}'),
+            ('a hand-off set aside, with a new one', {(junior, None): 'ses_x', **pair}, unknown,
+             [], f'{starts} waiting {start_wait}'),
+            ('a hand-off set aside, of a junior that runs', {(junior, None): session},
+             ('running', None, False, False), [], f'leave (owner running) waiting {start_wait}'),
+            ('a hand-off of another owner set aside', {('claude-code@anvil/a2', None): session},
+             unknown, [], f'orchestrator (owner unknown) waiting {start_wait}')):
         said = ([] if others is None
                 else [comment('WAITING ' + start_wait, '2026-12-13T11:50:00Z'), *others])
         page = {'search': {'issueCount': 1, 'nodes': [node(comments={'nodes': said})],
@@ -1706,9 +1728,13 @@ def selftest():
 
     whole = {'owner': junior, 'pull_request': 'nifeos/nife#1', 'session': session}
     broken = {key: value for key, value in whole.items() if key != 'owner'}
-    launcher = type('Launcher', (), {'hand_offs': staticmethod(lambda: [broken, whole])})
+    aside = dict(whole, owner='claude-code@anvil/a2', pull_request='nifeos/nife#7')
+    kept = {None: [broken, whole], '.aside': [broken, aside]}
+    launcher = type('Launcher', (), {
+        'HAND_OFF_ASIDE': '.aside', 'hand_offs': staticmethod(lambda ending=None: kept[ending])})
     with mock.patch.dict(globals(), load_beside=lambda name: launcher):
-        check(37, 'a record that lacks a key hides no other', live_hand_offs(), pair)
+        check(37, 'a record that lacks a key hides no other', live_hand_offs(),
+              {**pair, ('claude-code@anvil/a2', None): session})
 
     final = 'final-review on nifeos/nife#1'
     heading = '# Review of nifeos/nife#1'
