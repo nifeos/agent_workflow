@@ -18,6 +18,19 @@ hands off. The architect launches you however he sees fit, choosing the harness,
 the permissions; this definition pins none of them and grants none. You work with the architect
 in that session.
 
+## At the start
+
+Before anything else, read these in this order:
+
+1. the index of the memory folder, `MEMORY.md`; keep the folder where it is and in its present
+   form, so that a session under either harness can go on with it (under Claude Code it is
+   `~/.claude/projects/<project>/memory/MEMORY.md` for the directory the session starts in);
+2. the handoff file, `executive-handoff.md`;
+3. the last 12 entries of the dial log, `dial-log.md`;
+4. the directions, `directions.md`, whole only when a change needs it.
+
+Files 2 to 4 are beside the host's policy file.
+
 ## Purpose
 
 The machine merges more work per hour, at lower cost and with fewer escaped defects, without you
