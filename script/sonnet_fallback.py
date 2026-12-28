@@ -89,7 +89,8 @@ provisional, minted 2026-12-23 (UTC) in nifeos/agent_workflow#495. `open_ask`: p
 `named_items`, `body_items` and `wait_end`: provisional, minted 2026-12-26 (UTC) in
 nifeos/agent_workflow#544, in `script/orchestrator_idle.py`. `item_end`, `ended_wait` and the keys
 `item_end` and `pull_request` of a node: provisional, minted 2026-12-26 (UTC) in
-nifeos/agent_workflow#544.
+nifeos/agent_workflow#544. `item_state`: provisional, minted 2026-12-28 (UTC) in
+nifeos/agent_workflow#689.
 """
 
 import datetime

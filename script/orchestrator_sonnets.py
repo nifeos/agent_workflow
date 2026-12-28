@@ -6,8 +6,8 @@ a command. The launcher's proof (`refuse_sonnet_start` with `script/sonnet_fallb
 here only withholds one.
 
 THE SONNET SENIORS. With no slot, start of the day or credit left, the step reads nothing. Else it
-reads the draft pull requests of both organizations with the query of `script/stale_lanes`, in
-pages, until there is no next one. A failed, malformed or too long answer, and a failed read of the
+reads the draft pull requests of both organizations with the query of `script/stale_lanes` and
+`BOARD`, in pages, until there is no next one. A failed, malformed or too long answer, and a failed read of the
 trust, is noted as `github-failed <message>`; nothing starts, the memory stays and the pass goes on.
 It keeps a draft that is not from a fork, whose author is trusted and whose comments carry a trusted
 `STOP sonnet-fallback`, and each Opus lane (below), and drops the entry in `sonnets` of `pass.json`
@@ -134,7 +134,8 @@ of `pass.json` and the words `sonnet`, `sonnet-rests`, `sonnet-held`, `sonnet-el
 `opus-bound` and `claude-rests`. Provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#526:
 `START_TRIES`, `Step.ask`, `Step.asks`, `start_refusal` and the keys `failed` and
 `asked` of an entry. Provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544:
-`board_item_end`, the word `claude-wait-unread` and the event `wait <items> <time>`.
+`board_item_end`, the word `claude-wait-unread` and the event `wait <items> <time>`. `OPEN_BOARD`:
+provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#689.
 """
 
 import datetime
@@ -155,6 +156,7 @@ CLONES = 5
 SECURITY_LABEL = 'security'
 
 BOARD = 'is:pr is:open is:public draft:true archived:false org:nifeos org:partsfoundry'
+OPEN_BOARD = 'is:pr is:open is:public archived:false org:nifeos org:partsfoundry'
 WAITS_ON_A_PERSON = ('needs-architect', 'needs-bench')
 ORIGIN = (r'(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)'
           r'{}(?:\.git)?/?')
@@ -175,12 +177,12 @@ def board_item_end(round_, passing, pull_request, item, wait_trusted):
         return None
 
 
-def read_board(round_, passing, stale):
-    """The nodes of every page of the board; `passing.ReadFailed` otherwise."""
+def read_board(round_, passing, stale, board=BOARD):
+    """The nodes of every page of the board `board`; `passing.ReadFailed` otherwise."""
     nodes, after = [], None
     for _ in range(PAGES):
         def page():
-            args = ['api', 'graphql', '-f', 'query=' + stale.SEARCH_QUERY, '-f', 'q=' + BOARD]
+            args = ['api', 'graphql', '-f', 'query=' + stale.SEARCH_QUERY, '-f', 'q=' + board]
             if after is not None:
                 args += ['-f', 'after=' + after]
             answer = json.loads(round_.gh_read(*args))
