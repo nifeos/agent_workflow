@@ -1,224 +1,519 @@
-"""The step of a pass that names each idle lane that no pass moves, with the reason and the time at
-which it last moved, on one comment.
+"""The step of a pass that keeps the standing lanes of the board in `standing.json`, and the lines
+of `status` that print them.
 
 `script/orchestrator_pass.py` imports this module in `Round.idle`, and `idle` of
 `script/orchestrator_idle.py` calls `unstarted`; it is not a command. It runs after the reviews are
 asked for and before the idle lanes start, over the board that `idle` read; there is no second read
-of the board. An item of a wait of an Opus lane may be read here, once in a pass.
+of the board. An item that a lane names may be read here, once in a pass.
 
-WHEN. The key `unstarted` of `pass.json` is `{'at': <time>}`, the last attempt. Under
-`UNSTARTED_MINUTES` since it the step returns at once. The time is saved before the first call of
-`gh`, so a failure rests too. A dry run ignores the rest and saves nothing.
+WHICH LANES. Each pull request of `nodes` whose name matches `NAME` gets a reason and one of three
+words: `task`, `waits`, or `held` when something explains why it stands. Its age is the time since
+its last progress, `last_progress`. Under `QUIET_MINUTES`, it is not listed, and nothing below is
+asked. Under `STANDING_HOURS`, it is listed with its reason when its word is `task` or `waits`, and
+not when it is `held`. From `STANDING_HOURS` on, it is listed whatever its word is, with its reason,
+and always as a task. The limits themselves belong to the older side: 60 minutes is quiet, 180
+minutes is three hours.
 
-WHICH. A lane is listed when every line below holds.
+LAST PROGRESS. `last_progress(node, now)` gives the newest of the body's last edit, else the
+creation; the `committedDate` of the head commit; and the time of each comment and review whose
+author's `__typename` is not `Bot` (a null author is a deleted account, and counts). A commit date
+after `now` is ignored, because the author's clock sets it; so is a missing commit. It does not
+call `idle.last_touch`, which `idle_lane` needs as it is. Under `STANDING_HOURS` only, a pull
+request whose `idle.last_touch` is under `QUIET_MINUTES` old is not listed either.
 
-1. It is a draft, not from a fork, by an author that `stale.wait_author_trusted` accepts, with no
-   label `needs-architect` or `needs-bench`, and no review of it is on the list.
-2. Its last touch (`last_touch` of `script/orchestrator_idle.py`) is `UNSTARTED_HOURS` old.
-3. No state that names the `owner` of its owner line has a running launcher, and `lane_runs` is
-   false for it.
-4. It has a reason, and its name matches `NAME`.
+THE REASON AND THE WORD. The first of these that holds, in this order, so that a trust read or an
+item read is made only for a pull request that the cheap tests left:
 
-THE REASON. For an Opus lane (`opus_lane`): an owner other than `none` is an ended run, a run that
-is gone and left no end, or a run that this host does not know, and a body may have no owner line;
-with the owner `none` it is what `opus_refusal` gives, in words that quote no `WAITING` line. For
-every other lane it is what `idle_lane` returns: a reason as it is; None is not listed; a lane with
-items waits for them; a lane without items is listed only once `IDLE_RETURNS` starts of the idle
-lanes, or `RETURN_LIMIT` senior starts, in 24 hours did not move it, since else a pass starts it. No
-text of a comment, a body or a title goes into the comment.
+- `isCrossRepository` is not False: `it is from a fork`, held.
+- a label of `needs-architect`, `needs-bench`, `parked`, in this order: it has the label `<label>`,
+  held.
+- a review of it is in `listed`: `its review is on the list`, held.
+- `stale.wait_author_trusted` refuses its author: `its author is not trusted`, held.
+- `stale.OWNER_HOST` matches its owner, and the host in lower case is not `junior.local_host()`:
+  `its owner line names another host`, held.
+- something on this host works on it: a state with that owner whose launcher runs, or `lane_runs`:
+  `a run on this host holds it`, held.
+- an item that its body names is open: `it waits for ...`, held.
+- none is open, and one closed without ending its wait: `<item>` closed without ending its wait,
+  task.
+- else the reasons below give the word.
 
-THE COMMENT. The one open issue of `OWN_REPOSITORY` with the label `repo-ledger` holds it; any other
-number of such issues is a failure. It is the first comment of the viewer that starts with
-`HEADING`. With none, one is posted, unless there is no lane to list; with one of the same text,
-nothing is written; else it is edited. The ledger issue is used because triage leaves it out
-already, and an issue of its own would be triaged as work. A link goes through
-`redirect.github.com`, so that the list adds no "mentioned" event to each pull request. At most
-`UNSTARTED_ROWS` rows are shown.
+A NAMED WAIT. `wait_state(items, step, open_now)` gives `('open', <the open items, sorted>)`, else
+`('dead', <the first item, sorted, that closed without ending its wait>)`, else None. An item in
+`open_now`, the names in lower case of all pull requests of `nodes`, is open and is not read. Any
+other is read with `step.round.item_state(item, stale.wait_author_trusted)`: not closed is open, and
+so is one whose read raises `passing.ReadFailed`; closed with the end None is dead; else its wait
+is over. The items are those of `fallback.body_items(body, repository, key, stale)`, for drafts and
+ready ones alike, and for a draft also those of its `WAITING` line, as the reasons below say. A
+body for which `body_items` gives None, or over `fallback.WAIT_ITEMS` items, names no item. A reason
+names the first three open items and then `and <n> more`. A ready pull request then has the reason
+`a line of its body holds it`, as a plain draft has from `idle_lane`; a lane of a Claude senior
+goes on to its own reasons, since the step that starts that senior judges the line itself.
 
-THE WORDS. The pass notes `unstarted <n> on <repository>#<N>` after a write or an unchanged list,
-and nothing with nothing to list and no comment. It counts `unstarted-failed (<message>)` for a
-failed call of `gh`, after which it goes on with its starts. A dry run writes nothing, reads no
-ledger and prints `unstarted <pull request> <hours>h <reason>` for each lane.
+THE REASON OF A READY PULL REQUEST. `ready_reason` gives the first that fits; `failed` is a
+positive count in `checkRunCountsByState` or `statusContextCountsByState` for one of the states
+`FAILURE`, `ERROR`, `TIMED_OUT`, `STARTUP_FAILURE` and `ACTION_REQUIRED`:
 
-BUGS. The list is as old as the last pass that read the board, and a pass with no room, or with no
-senior that ended here within `RETURN_HOURS`, reads none. Two hosts rewrite one comment in turn. A
-lane whose owner works outside the launcher (a Claude Code session) is listed after 2 quiet hours.
-An item of a wait may have ended since. A comment after the first 100 of the ledger issue is not
-found, and a second one is posted. A lane is not listed while an older state with its owner has no
-end, although its launcher is gone.
+- `mergeQueueEntry` is not null, or `stale.checks_running(commit)`: `it is in the merge queue or
+  its checks run`, held.
+- a label of `stale.HOLD_LABELS`, the first in alphabetical order: it has the label `<label>`.
+- `body_items` gives None: `a line of its body holds it`.
+- `mergeStateStatus` is `DIRTY`: `it is ready and conflicts with its base`.
+- `failed`: `it is ready and a check failed`.
+- `autoMergeRequest` is not null: `it is armed and has not merged`.
+- otherwise: `it is ready and nobody armed it`.
+
+Each of the others is a task.
+
+THE REASON OF A DRAFT. Two kinds of lane belong to a Claude senior: `opus`, where
+`sonnets.opus_lane` is true, and else `sonnet`, where `fallback.newest_stop` is not None. For
+these, `claude_reason` takes the place of `opus_reason`:
+
+1. No owner line, or an owner other than `none`: the reasons of `opus_reason` today, with
+   `Claude Opus` or `Claude Sonnet` by kind. Tasks.
+2. `sonnets.opus_refusal`, or for `sonnet` `fallback.stop_refusal`, gives a reason. When it begins
+   `it waits on `, the rest is the `WAITING` line: with `fallback.named_items` not None,
+   `wait_state` of them gives `it waits for ...` (held) or `... closed without ending its wait`
+   (task); with None from either, the reason is `its WAITING line still stands`. Any other reason
+   is used as it is. Tasks.
+3. No refusal, so the senior is due. Look in `step.round.tally` for a detail that is the pull
+   request or begins with it and a space: `<kind>-elsewhere` gives `this host has no run of it and
+   no worktree on its branch, so no pass can start its Claude senior`; `<kind>-held` gives `a pass
+   holds its Claude senior; pass.log says why`; `<kind>-failed` gives `the launcher refused its
+   Claude senior; pass.log says why`; `<kind>-rests` gives `a pass tried its Claude senior in the
+   last hour and the lane did not move`; all tasks. `<kind>-bound`, or none of these, gives `it
+   waits for a Claude Opus senior` or `Sonnet`, a `waits` row, save that it is a task for `opus`
+   when `step.round.policy['claude_seniors']` is 0, since then no pass starts one. No text of a
+   tally goes into a reason.
+
+The `waits` rows are for a lane under three hours; from then on they are tasks, as "WHICH LANES"
+says.
+
+Every other draft takes what `idle.idle_lane` returns. A text is the reason, a task, unless an open
+wait in a comment explains the lane: when `stale.edited_comment(node)` is false, take the line that
+`stale.waiting_state(stale.timed_events(node), '')` gives; when there is one, `named_items` of it
+is not None and `wait_state` of those items is not None, the reason is `it waits for ...` (held) or
+`... closed without ending its wait` (task) in place of the text. None from `idle_lane` is `nothing
+says what is next`, held. A tuple is a lane that this step may start, and the first of these that
+holds is its reason: `wait_state` of its `items` is not None; the two reasons for the start limits,
+unchanged, as tasks; with items, both the last senior's end and the end of the wait over
+`RETURN_HOURS` old, `what it waited for ended over 24 hours ago`, a task; else `it waits for a
+senior that a pass starts`, `waits`.
+
+THE FILE. `unstarted(...)` keeps its signature. It builds `{'at': <now>, 'lanes': [{'pull_request',
+'since', 'reason', 'task'}, ...]}`, oldest `since` first and then by name; `since` is the last
+progress and `task` a boolean. It writes it to `FILE_NAME` in `passing.folder(round_.module)`, 0600,
+through a temporary file and `os.replace`, as `Round.save` does. Then it notes `standing <n>`, and
+with lanes `standing <n> (<t> tasks, oldest <pull request> <m>m)`, in whole minutes. With no lane
+the file is written with an empty list. `passing.ReadFailed` or an `OSError` of the write is counted
+as `standing-failed` with its first line, leaves the file as it was and does not stop the pass's
+starts. A dry run writes nothing and prints `standing <pull request> <m>m <task|waits> <reason>`
+for each lane.
+
+FOR STATUS. `status_lines(passes, module, now)` returns the lines to print, and makes no call of
+GitHub: no file gives `standing: no pass has read the lanes`; a file that cannot be read or is not
+of the form above gives `standing: unread`; else `standing <n>, read <at>`, or with lanes
+`standing <n>, oldest <pull request> <m>m, read <at>`, and then for each lane `task <pull request>
+<m>m <reason>` or `waits <pull request> <m>m <reason>`, the ages against `now` and never below
+zero. The form includes `NAME` for the pull request, a time for `at` and `since`, a boolean `task`,
+and a `reason` that `str.isprintable()` accepts and that is at most 500 characters. A label, an
+item and a pull request's name are the only text from GitHub that goes into the file: the labels
+are those that this file or `stale.HOLD_LABELS` names, and an item has the form that `named_items`
+gives.
+
+BUGS. The list is as old as `at`, since a pass that ends early (`slots-full`, `seat-slots`, the
+credit) or has `idle-skipped` for `no-room` or `no-ended-senior` reads no board; a lane whose owner
+is on another host is left out for three hours, and the sweep's `release` route takes it once
+stale; one whose owner line is `none` after work on another host is listed, until #802; a lane
+whose owner works outside the launcher is listed after a quiet hour; a live run with no output is
+not listed for three hours (#819); any comment restarts the hour, and one that no bot wrote
+restarts the three hours too; a lane that this pass starts right after the list is written stays on
+it until the next pass that reads the board; review threads are not read, so `it is armed and has
+not merged` can mean an open one; a pull request of an author that is not trusted, Dependabot's
+among them, is listed only after three hours; a label `needs-architect` that was put on again after
+its ruling keeps a lane off the list for three hours (#820).
 
 Name: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544: this module, `unstarted`,
-`UNSTARTED_MINUTES`, `UNSTARTED_HOURS`, `UNSTARTED_ROWS`, `HEADING`, `NAME`, the key `unstarted` of
-`pass.json` and the words `unstarted` and `unstarted-failed`.
+`NAME` and the word `unstarted`; `UNSTARTED_MINUTES`, `UNSTARTED_HOURS`, `UNSTARTED_ROWS`,
+`HEADING` and the key `unstarted` of `pass.json` are removed 2026-12-28 (UTC) in
+nifeos/agent_workflow#689. Provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#689:
+`QUIET_MINUTES`, `STANDING_HOURS`, `FILE_NAME`, `last_progress`, `wait_state`, `ready_reason`,
+`claude_reason`, `status_lines`, `standing.json` and the words `standing`, `standing-failed`,
+`task`, `waits` and `held`.
 """
 
+import contextlib
 import datetime
 import json
+import os
 import re
+import tempfile
 
-# the rest between two attempts
-UNSTARTED_MINUTES = 60
-# how long a lane is quiet before it is listed
-UNSTARTED_HOURS = 2
-# the rows that the comment shows at most
-UNSTARTED_ROWS = 200
-HEADING = '## Lanes that no pass moves'
-# a pull request's name that may go into the comment
+# how quiet a lane is before it is listed
+QUIET_MINUTES = 60
+# how old a lane is before it is listed whatever explains why it stands
+STANDING_HOURS = 3
+FILE_NAME = 'standing.json'
+# a pull request's name that may go into the file
 NAME = re.compile(r'[A-Za-z0-9-]+/[A-Za-z0-9._-]+#[0-9]+')
-INTRODUCTION = """\
-Open draft pull requests that nothing on the fleet's host works on and that no pass starts, oldest
-first. A pass rewrites this list at most once an hour, when it changes. It is a report, not work
-to claim: move a lane, or answer what holds it, and it leaves the list."""
+# the check states that a ready pull request's failure is
+FAILED_STATES = frozenset(('FAILURE', 'ERROR', 'TIMED_OUT', 'STARTUP_FAILURE', 'ACTION_REQUIRED'))
 
 
-def opus_reason(node, sonnets, step):
-    """Why no pass has started the Opus lane `node`."""
-    junior, stale = step.junior, step.stale
-    owner = stale.parse_owner(node['body'])
-    if owner is None:
-        return 'its body has no owner line'
-    if owner != 'none':
-        holders = [state for state in step.states if state.get('owner') == owner]
-        if any(state.get('status') == 'ended' for state in holders):
-            return 'it needs a Claude Opus senior, and its owner line names an ended run'
-        if holders:
-            return 'its last run is gone and left no end'
-        return 'its owner line names a run that this host does not know'
-    reason = sonnets.opus_refusal(node, step.fallback, stale, junior.junior_state)
-    if reason is None:
-        return 'it waits for a Claude Opus senior'
-    if reason.startswith('it waits on '):
-        return 'its `WAITING` line still stands'
-    return reason
+def _parse_time(text):
+    return datetime.datetime.strptime(text, '%Y-%m-%dT%H:%M:%SZ').replace(
+        tzinfo=datetime.timezone.utc)
 
 
-def reason_of(node, passing, sonnets, idle, step, age_of, state):
-    """Why no pass starts the lane `node`, or None for a lane that is not listed."""
-    if sonnets.opus_lane(node, step.fallback, step.classes):
-        return opus_reason(node, sonnets, step)
-    lane = idle.idle_lane(node, passing, sonnets, step, age_of, state)
-    if not isinstance(lane, tuple):
-        return lane
-    items = lane[2]
-    if items:
-        return 'it waits for ' + ', '.join(f'`{item}`' for item in items)
-    key = sonnets.pull_request_of(node).lower()
-    if len(step.round.memory.get('idle', {}).get(key, [])) >= idle.IDLE_RETURNS:
-        return 'two starts in 24 hours did not move it'
-    day_ago = step.round.clock() - datetime.timedelta(hours=24)
-    starts = [at for at in passing.senior_starts(step.junior, key, step.states) if at > day_ago]
-    if len(starts) >= passing.RETURN_LIMIT:
-        return f'{passing.RETURN_LIMIT} senior starts in 24 hours did not move it'
+def last_progress(node, now):
+    """The aware time of the last progress of `node` at `now`: the newest of the body's last edit
+    else its creation, the head commit's `committedDate` when it is not after `now`, and each
+    comment and review whose author is not a bot (a null author counts)."""
+    times = [node.get('lastEditedAt') or node['createdAt']]
+    commits = node['commits']['nodes']
+    if commits:
+        commit = commits[0]['commit']
+        if commit is not None and commit['committedDate'] is not None:
+            at = _parse_time(commit['committedDate'])
+            if at <= now:
+                times.append(commit['committedDate'])
+    for field, time in (('comments', 'createdAt'), ('reviews', 'submittedAt')):
+        for one in node[field]['nodes']:
+            author = one.get('author')
+            if author is None or author.get('__typename') != 'Bot':
+                at = one[time]
+                if at is not None:
+                    times.append(at)
+    return max(_parse_time(at) for at in times)
+
+
+def wait_state(items, step, open_now):
+    """`('open', <the open items, sorted>)`, else `('dead', <the first item, sorted, that closed
+    without ending its wait>)`, else None, for the items that a lane names."""
+    opened, dead = [], []
+    stale = step.stale
+    for item in items:
+        if item in open_now:
+            opened.append(item)
+            continue
+        try:
+            closed, end = step.round.item_state(item, stale.wait_author_trusted)
+        except step.passing.ReadFailed:
+            opened.append(item)
+            continue
+        if not closed:
+            opened.append(item)
+        elif end is None:
+            dead.append(item)
+    if opened:
+        return 'open', sorted(opened)
+    if dead:
+        return 'dead', sorted(dead)[0]
     return None
 
 
+def wait_reason(waited):
+    """`(reason, word)` for `waited`, as `wait_state` gives it."""
+    kind, what = waited
+    if kind == 'open':
+        named = ', '.join(f'`{item}`' for item in what[:3])
+        if len(what) > 3:
+            named += f' and {len(what) - 3} more'
+        return f'it waits for {named}', 'held'
+    return f'`{what}` closed without ending its wait', 'task'
+
+
+def failed_checks(commit):
+    """Whether a check of `commit` failed, by the rollup's counts."""
+    rollup = commit['statusCheckRollup']
+    if rollup is None:
+        return False
+    contexts = rollup.get('contexts') or {}
+    for field in ('checkRunCountsByState', 'statusContextCountsByState'):
+        for item in contexts.get(field) or []:
+            if (item.get('state') in FAILED_STATES
+                    and (item.get('count') or 0) > 0):
+                return True
+    return False
+
+
+def ready_reason(node, pull_request, fallback, stale):
+    """`(reason, word)` of a ready pull request `node`."""
+    commits = node['commits']['nodes']
+    commit = commits[0]['commit'] if commits else None
+    if node['mergeQueueEntry'] is not None or (
+            commit is not None and stale.checks_running(commit)):
+        return 'it is in the merge queue or its checks run', 'held'
+    labels = {label['name'] for label in node['labels']['nodes']}
+    held = sorted(labels & stale.HOLD_LABELS)
+    if held:
+        return f'it has the label `{held[0]}`', 'task'
+    repository = node['repository']['nameWithOwner'].lower()
+    key = pull_request.lower()
+    if fallback.body_items(node['body'], repository, key, stale) is None:
+        return 'a line of its body holds it', 'task'
+    if node['mergeStateStatus'] == 'DIRTY':
+        return 'it is ready and conflicts with its base', 'task'
+    if commit is not None and failed_checks(commit):
+        return 'it is ready and a check failed', 'task'
+    if node['autoMergeRequest'] is not None:
+        return 'it is armed and has not merged', 'task'
+    return 'it is ready and nobody armed it', 'task'
+
+
+def claude_reason(node, kind, passing, sonnets, fallback, stale, step, open_now):
+    """`(reason, word)` of a draft `node` whose Claude senior is `kind` (`opus` or `sonnet`)."""
+    name = 'Opus' if kind == 'opus' else 'Sonnet'
+    owner = stale.parse_owner(node['body'])
+    if owner is None:
+        return 'its body has no owner line', 'task'
+    if owner != 'none':
+        holders = [state for state in step.states if state.get('owner') == owner]
+        if any(state.get('status') == 'ended' for state in holders):
+            return (f'it needs a Claude {name} senior, and its owner line names an ended run',
+                    'task')
+        if holders:
+            return 'its last run is gone and left no end', 'task'
+        return 'its owner line names a run that this host does not know', 'task'
+    if kind == 'opus':
+        reason = sonnets.opus_refusal(node, fallback, stale, step.junior.junior_state)
+    else:
+        reason = fallback.stop_refusal(node, stale, stale.wait_author_trusted,
+                                       step.junior.junior_state)
+    if reason is not None:
+        if not reason.startswith('it waits on '):
+            return reason, 'task'
+        line = reason[len('it waits on '):]
+        repository = node['repository']['nameWithOwner'].lower()
+        key = sonnets.pull_request_of(node).lower()
+        items = fallback.named_items(line, repository, key, stale)
+        if items is not None:
+            waited = wait_state(items, step, open_now)
+            if waited is not None:
+                return wait_reason(waited)
+        return 'its `WAITING` line still stands', 'task'
+    pull_request = sonnets.pull_request_of(node)
+    prefix = pull_request + ' '
+    requested = {word for word, detail in step.round.tally
+                 if detail == pull_request or detail.startswith(prefix)}
+    for word, text in (
+            (f'{kind}-elsewhere',
+             'this host has no run of it and no worktree on its branch, so no pass can start '
+             'its Claude senior'),
+            (f'{kind}-held', 'a pass holds its Claude senior; `pass.log` says why'),
+            (f'{kind}-failed', 'the launcher refused its Claude senior; `pass.log` says why'),
+            (f'{kind}-rests', 'a pass tried its Claude senior in the last hour and the lane did '
+             'not move')):
+        if word in requested:
+            return text, 'task'
+    if kind == 'opus':
+        text = 'it waits for a Claude Opus senior'
+        return text, ('task' if step.round.policy['claude_seniors'] == 0 else 'waits')
+    return 'it waits for a Claude Sonnet senior', 'waits'
+
+
+def plain_reason(node, passing, sonnets, idle, step, age_of, state, open_now, repository, key):
+    """`(reason, word)` of a draft `node` that belongs to neither kind of Claude senior."""
+    fallback, stale = step.fallback, step.stale
+    result = idle.idle_lane(node, passing, sonnets, step, age_of, state)
+    if isinstance(result, tuple):
+        last, _worktree, items = result
+        waited = wait_state(items, step, open_now)
+        if waited is not None:
+            return wait_reason(waited)
+        pull_request_key = sonnets.pull_request_of(node).lower()
+        if len(step.round.memory.get('idle', {}).get(pull_request_key, [])) >= idle.IDLE_RETURNS:
+            return 'two starts in 24 hours did not move it', 'task'
+        day_ago = step.round.clock() - datetime.timedelta(hours=24)
+        starts = [at for at in passing.senior_starts(step.junior, pull_request_key,
+                                                     step.states) if at > day_ago]
+        if len(starts) >= passing.RETURN_LIMIT:
+            return f'{passing.RETURN_LIMIT} senior starts in 24 hours did not move it', 'task'
+        if items:
+            ended = passing.parse_time(last['ended'])
+            try:
+                over = fallback.wait_end(items, step.round.item_end, stale.wait_author_trusted)
+            except passing.ReadFailed:
+                over = None
+            limit = datetime.timedelta(hours=passing.RETURN_HOURS)
+            if over is not None and age_of(ended) > limit and age_of(over) > limit:
+                return f'what it waited for ended over {passing.RETURN_HOURS} hours ago', 'task'
+        return 'it waits for a senior that a pass starts', 'waits'
+    if result is None:
+        return 'nothing says what is next', 'held'
+    if not stale.edited_comment(node):
+        line, _answered = stale.waiting_state(stale.timed_events(node), '')
+        if line is not None:
+            items = fallback.named_items(line, repository, key, stale)
+            if items is not None:
+                waited = wait_state(items, step, open_now)
+                if waited is not None:
+                    return wait_reason(waited)
+    return result, 'task'
+
+
 def lanes(passing, sonnets, idle, step, nodes, age_of, listed):
-    """`(touched, pull request, reason)` of each lane to list, the oldest first. `listed` holds the
-    pull requests with a review on the list, in lower case."""
+    """`(since, pull request, reason, task)` of each standing lane of `nodes`, the oldest first.
+    `listed` holds the pull requests with a review on the list, in lower case."""
     junior, stale = step.junior, step.stale
+    fallback = step.fallback
     state = step.round.module.snapshot()
-    quiet = datetime.timedelta(hours=UNSTARTED_HOURS)
+    now = step.round.clock()
+    quiet = datetime.timedelta(minutes=QUIET_MINUTES)
+    standing = datetime.timedelta(hours=STANDING_HOURS)
+    open_now = {sonnets.pull_request_of(node).lower() for node in nodes}
     found = []
     for node in nodes:
-        if (node['isDraft'] is not True or node['isCrossRepository'] is not False
-                or any(label['name'] in ('needs-architect', 'needs-bench')
-                       for label in node['labels']['nodes'])):
-            continue
         pull_request = sonnets.pull_request_of(node)
-        if not NAME.fullmatch(pull_request) or pull_request.lower() in listed:
+        if not NAME.fullmatch(pull_request):
             continue
-        touched = passing.parse_time(idle.last_touch(node))
-        if step.round.clock() - touched < quiet or not stale.wait_author_trusted(node['author']):
+        progress = last_progress(node, now)
+        age = now - progress
+        if age < quiet:
+            continue
+        if age < standing and now - passing.parse_time(idle.last_touch(node)) < quiet:
             continue
         owner = stale.parse_owner(node['body'])
-        if owner not in (None, 'none') and any(
+        labels = [label['name'] for label in node['labels']['nodes']]
+        label = next((name for name in ('needs-architect', 'needs-bench', 'parked')
+                      if name in labels), None)
+        matched = stale.OWNER_HOST.fullmatch(owner) if owner is not None else None
+        result = None
+        if node['isCrossRepository'] is not False:
+            result = 'it is from a fork', 'held'
+        elif label is not None:
+            result = f'it has the label `{label}`', 'held'
+        elif pull_request.lower() in listed:
+            result = 'its review is on the list', 'held'
+        elif not stale.wait_author_trusted(node['author']):
+            result = 'its author is not trusted', 'held'
+        elif matched is not None and matched.group(1).lower() != junior.local_host():
+            result = 'its owner line names another host', 'held'
+        elif (owner not in (None, 'none') and any(
                 one.get('owner') == owner and isinstance(one.get('session'), str)
-                and junior.launcher_running(one['session']) for one in step.states):
-            continue
-        if passing.lane_runs(junior, step.round.module, state,
-                             {'session': '', 'pull_request': pull_request, 'worktree': None},
-                             step.states, step.ids, step.records):
-            continue
-        reason = reason_of(node, passing, sonnets, idle, step, age_of, state)
-        if reason is not None:
-            found.append((touched, pull_request, reason))
-    return sorted(found)
+                and junior.launcher_running(one['session']) for one in step.states)):
+            result = 'a run on this host holds it', 'held'
+        elif passing.lane_runs(junior, step.round.module, state,
+                               {'session': '', 'pull_request': pull_request, 'worktree': None},
+                               step.states, step.ids, step.records):
+            result = 'a run on this host holds it', 'held'
+        repository = node['repository']['nameWithOwner'].lower()
+        key = pull_request.lower()
+        if result is None:
+            items = fallback.body_items(node['body'], repository, key, stale)
+            if items is not None and len(items) <= fallback.WAIT_ITEMS:
+                waited = wait_state(items, step, open_now)
+                if waited is not None:
+                    result = wait_reason(waited)
+        if result is None:
+            if node['isDraft'] is not True:
+                result = ready_reason(node, pull_request, fallback, stale)
+            elif sonnets.opus_lane(node, fallback, step.classes):
+                result = claude_reason(node, 'opus', passing, sonnets, fallback, stale, step,
+                                       open_now)
+            elif fallback.newest_stop(node, stale.wait_author_trusted) is not None:
+                result = claude_reason(node, 'sonnet', passing, sonnets, fallback, stale, step,
+                                       open_now)
+            else:
+                result = plain_reason(node, passing, sonnets, idle, step, age_of, state, open_now,
+                                      repository, key)
+        reason, word = result
+        if age >= standing:
+            found.append((progress, pull_request, reason, True))
+        elif word != 'held':
+            found.append((progress, pull_request, reason, word == 'task'))
+    found.sort(key=lambda row: (row[0], row[1]))
+    return found
 
 
-def text_of(passing, found):
-    """The comment over the lanes `found`, as `lanes` gives them."""
-    if not found:
-        return f'{HEADING}\n\n{INTRODUCTION}\n\nNone now.'
-    rows = []
-    for touched, pull_request, reason in found[:UNSTARTED_ROWS]:
-        repository, number = pull_request.split('#')
-        link = f'https://redirect.github.com/{repository}/pull/{number}'
-        rows.append(f'| [{pull_request}]({link}) | {passing.stamp(touched)} | {reason} |')
-    more = len(found) - len(rows)
-    return '\n'.join([HEADING, '', INTRODUCTION, '',
-                      '| pull request | last moved (UTC) | why no pass starts it |',
-                      '|---|---|---|', *rows,
-                      *(['', f'{more} more are not shown.'] if more else [])])
-
-
-def ledger_query(repository):
-    """The GraphQL query for the open ledger issues of `repository` and their comments."""
-    owner, name = repository.split('/', 1)
-    return (f'query{{repository(owner:{json.dumps(owner)},name:{json.dumps(name)}){{'
-            'issues(states:OPEN,first:2,labels:["repo-ledger"]){'
-            'nodes{number comments(first:100){nodes{databaseId body viewerDidAuthor}}}}}}')
-
-
-def ledger_comment(out):
-    """`(number, comment)` of the answer to `ledger_query`: the number of the one ledger issue, and
-    `(databaseId, body)` of the comment of the list, or None."""
-    nodes = json.loads(out)['data']['repository']['issues']['nodes']
-    if len(nodes) != 1:
-        raise ValueError(f'{len(nodes)} open issues with the label repo-ledger')
-    number = nodes[0]['number']
-    comment = next(((one['databaseId'], one['body']) for one in nodes[0]['comments']['nodes']
-                    if one['viewerDidAuthor'] is True and one['body'].startswith(HEADING)), None)
-    if type(number) is not int or (comment is not None and type(comment[0]) is not int):
-        raise ValueError('the answer about the ledger is malformed')
-    return number, comment
-
-
-def write(round_, repository, found, text):
-    """Bring the comment on the ledger issue of `repository` to `text`, and note it."""
-    number, comment = round_.read(lambda: ledger_comment(round_.gh_read(
-        'api', 'graphql', '-f', 'query=' + ledger_query(repository))))
-    if comment is None:
-        if not found:
-            return
-        round_.read(lambda: round_.gh_read(
-            'api', '-X', 'POST', f'repos/{repository}/issues/{number}/comments', '-f',
-            'body=' + text))
-    elif comment[1].replace('\r\n', '\n').strip() != text.strip():
-        round_.read(lambda: round_.gh_read(
-            'api', '-X', 'PATCH', f'repos/{repository}/issues/comments/{comment[0]}', '-f',
-            'body=' + text))
-    round_.notes.append(f'unstarted {len(found)} on {repository}#{number}')
+def write_file(passing, module, data):
+    """Write `data` to `FILE_NAME` in the pass folder, 0600, through a temporary file."""
+    directory = passing.folder(module)
+    fd, temporary = tempfile.mkstemp(dir=directory, prefix='.standing-', suffix='.tmp')
+    try:
+        os.chmod(fd, 0o600)
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            f.write(json.dumps(data, sort_keys=True) + '\n')
+        os.replace(temporary, os.path.join(directory, FILE_NAME))
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
+        raise
 
 
 def unstarted(round_, passing, sonnets, idle, step, nodes, age_of, listed):
-    """Name each lane of `nodes` that no pass moves. `idle` is `script/orchestrator_idle.py`, `step`
-    the `Step` that it holds, and `listed` the pull requests with a review on the list, in lower
-    case."""
+    """Write the standing lanes of `nodes` to `FILE_NAME`. `idle` is
+    `script/orchestrator_idle.py`, `step` the `Step` that it holds, and `listed` the pull requests
+    with a review on the list, in lower case."""
     now = round_.clock()
-    if not round_.dry:
-        last = round_.memory.get('unstarted')
-        if (last is not None and now - passing.parse_time(last['at'])
-                < datetime.timedelta(minutes=UNSTARTED_MINUTES)):
-            return
-        round_.memory['unstarted'] = {'at': passing.stamp(now)}
-        round_.save()
     try:
         found = round_.read(lanes, passing, sonnets, idle, step, nodes, age_of, listed)
         if round_.dry:
-            for touched, pull_request, reason in found:
-                hours = int((now - touched).total_seconds() // 3600)
-                print(f'unstarted {pull_request} {hours}h {reason}')
+            for since, pull_request, reason, task in found:
+                minutes = int((now - since).total_seconds() // 60)
+                print(f'standing {pull_request} {minutes}m '
+                      f'{"task" if task else "waits"} {reason}')
             return
-        write(round_, idle.OWN_REPOSITORY, found, text_of(passing, found))
-    except passing.ReadFailed as err:
-        round_.count('unstarted-failed', str(err))
+        data = {'at': passing.stamp(now),
+                'lanes': [{'pull_request': pull_request, 'since': passing.stamp(since),
+                           'reason': reason, 'task': task}
+                          for since, pull_request, reason, task in found]}
+        write_file(passing, round_.module, data)
+    except (passing.ReadFailed, OSError) as err:
+        first = (str(err).splitlines() or [''])[0][:passing.LINE_LIMIT]
+        round_.count('standing-failed', first or type(err).__name__)
+        return
+    if not found:
+        round_.notes.append('standing 0')
+    else:
+        tasks = sum(1 for _since, _pull_request, _reason, task in found if task)
+        since, oldest, _reason, _task = found[0]
+        minutes = int((now - since).total_seconds() // 60)
+        round_.notes.append(f'standing {len(found)} ({tasks} tasks, oldest {oldest} {minutes}m)')
+
+
+def status_lines(passes, module, now):
+    """The lines that `script/orchestrator status` prints for the standing lanes; no call of
+    GitHub."""
+    path = os.path.join(passes.folder(module), FILE_NAME)
+    try:
+        with open(path, encoding='utf-8') as f:
+            text = f.read()
+    except FileNotFoundError:
+        return ['standing: no pass has read the lanes']
+    except (OSError, UnicodeDecodeError):
+        return ['standing: unread']
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return ['standing: unread']
+    if not isinstance(data, dict) or not isinstance(data.get('lanes'), list):
+        return ['standing: unread']
+    if passes.parse_time(data.get('at')) is None:
+        return ['standing: unread']
+    stored = []
+    for lane in data['lanes']:
+        if not isinstance(lane, dict):
+            return ['standing: unread']
+        pull_request, reason = lane.get('pull_request'), lane.get('reason')
+        if not (isinstance(pull_request, str) and NAME.fullmatch(pull_request)
+                and type(lane.get('task')) is bool
+                and isinstance(reason, str) and reason.isprintable()
+                and len(reason) <= 500):
+            return ['standing: unread']
+        since = passes.parse_time(lane.get('since'))
+        if since is None:
+            return ['standing: unread']
+        stored.append((pull_request, since, reason, lane['task']))
+    at = data['at']
+
+    def age(since):
+        return max(0, int((now - since).total_seconds() // 60))
+
+    if not stored:
+        return [f'standing 0, read {at}']
+    oldest = min(stored, key=lambda lane: (lane[1], lane[0]))
+    lines = [f'standing {len(stored)}, oldest {oldest[0]} {age(oldest[1])}m, read {at}']
+    for pull_request, since, reason, task in stored:
+        lines.append(f'{"task" if task else "waits"} {pull_request} {age(since)}m {reason}')
+    return lines
