@@ -1244,10 +1244,9 @@ nifeos/agent_workflow. Step 0 comes first, once for each check and before that c
    admission and does not count.
 3. The organization has a free launcher slot: `script/opencode_junior status` prints
    `slots <used>/<total>` with `<used>` below `<total>`.
-4. At least one issue passes tests 1 to 4 of that section's launchable test, including test 4's
-   refusal of an issue that an open or merged pull request closes or an open or merged lane pull
-   request names as part of its work; stop at the first that does. Tests 5 and 6 need reading,
-   and they are the owner's.
+4. At least one issue passes tests 1 to 4 of that section's launchable test, test 4 being
+   `deps.py refusals <owner>/<repo>#<N>` printing `<owner>/<repo>#<N> clear`; stop at the first
+   that does. Tests 5 and 6 need reading, and they are the owner's.
 
 `script/orchestrator pass` seats no repository that it holds: after two failed seats in a row it
 opens an issue there whose title begins "Unattended passes hold this repository", and it goes on

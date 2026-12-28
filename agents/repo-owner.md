@@ -1208,8 +1208,9 @@ It starts the junior once the senior has ended (`skills/queue/SKILL.md`, "The ju
 cannot, since the launcher refuses it inside a session it started. Put a `WAITING watch
 <owner>/<repo>#<N>` line there the same way: that session starts the watch run.
 
-When a lane returns, hold each issue it was given that no open or merged pull request closes, so
-that no later run launches it again: `triage.py hold <owner>/<repo> <N> --label needs-owner`, then
+When a lane returns, hold each issue it was given that no open pull request closes and no merged one
+closes, not counting one that merged before the issue was last reopened, so that no later run
+launches it again: `triage.py hold <owner>/<repo> <N> --label needs-owner`, then
 `gh issue comment <N> -R <owner>/<repo> --body '<why>'`, where the comment says the lane ended
 without a pull request for it and what its last message said. The report names it for the configured
 decision-maker. An issue that the lane took out of its bundle, with its comment, is not held: a
