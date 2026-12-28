@@ -79,8 +79,9 @@ clock set forward can leave a live token that `stop()` does not revoke and does 
 role's row is read at each mint, so a change to `script/role_permissions.toml` in the broker's
 checkout reaches a running session at its next renewal. The broker has run on Linux alone. Its
 self-test has met the macOS answers only from stand-ins in `script/rehearsal`. On macOS `fetch`
-waits `FETCH_TIMEOUT` for a socket whose broker is gone. Python may add
-`LC_CTYPE` to the environment that COMMAND gets, when no locale is set. `run` gives COMMAND the
+waits `FETCH_TIMEOUT` for a socket whose broker is gone. Self-test case 8 does not run on Python
+before 3.11 because `installation_tokens` imports `tomllib`. Python may add `LC_CTYPE` to the
+environment that COMMAND gets, when no locale is set. `run` gives COMMAND the
 token that lives when it starts, so a command that runs longer than that token fails then. The token
 is in the environment of COMMAND and of every process that it starts, and so in a core dump of one.
 `git-credential` answers for the exact host `github.com`, so a URL that names the port or spells the
@@ -921,6 +922,8 @@ def _case_log(directory):
 
 
 def _case_github_broker(directory):
+    if sys.version_info < (3, 11):
+        return  # `installation_tokens` imports `tomllib`, which this Python lacks
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import installation_tokens
     loads, mints, revocations = [], [], []
