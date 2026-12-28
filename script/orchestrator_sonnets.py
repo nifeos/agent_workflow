@@ -378,22 +378,21 @@ class Step:
         local = self.git(path, 'rev-parse', '--verify', '--quiet', f'refs/heads/{branch}')
         if local is None:
             if self.git(path, 'merge-base', '--is-ancestor', 'HEAD',
-                        f'refs/remotes/origin/{branch}') is None:
-                return None
-            return [*words, '--track', '-c', branch, f'origin/{branch}']
-        if self.git(path, 'merge-base', '--is-ancestor', 'HEAD',
-                    f'refs/heads/{branch}') is not None:
+                        f'refs/remotes/origin/{branch}') is not None:
+                return [*words, '--track', '-c', branch, f'origin/{branch}']
+        elif self.git(path, 'merge-base', '--is-ancestor', 'HEAD',
+                      f'refs/heads/{branch}') is not None:
             return [*words, branch]
-        if self.git(path, 'merge-base', '--is-ancestor', f'refs/heads/{branch}',
-                    'HEAD') is not None:
+        elif self.git(path, 'merge-base', '--is-ancestor', f'refs/heads/{branch}',
+                      'HEAD') is not None:
             return [*words, '-C', branch]
         return None
 
     def put_back(self, path, repository, branch):
         """Whether the worktree `path` is put back on `branch` with one `git switch`."""
-        if self.loose_worktree(repository, branch) != path:
-            return False
-        words = self.switch_words(path, branch)
+        words = None
+        if self.loose_worktree(repository, branch) == path:
+            words = self.switch_words(path, branch)
         if words is None:
             return False
         self.git(path, *words)

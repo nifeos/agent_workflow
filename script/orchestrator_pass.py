@@ -15983,6 +15983,15 @@ Recommendation: A, because the class of the issue stands and only this cause hol
                     git('-C', clone, 'worktree', 'add', '-q', '--detach', other, tip)
                 elif case == 'a locked one':
                     git('-C', clone, 'worktree', 'lock', tree)
+                elif case == 'one of another repository':
+                    copied = f'{clone}-copied'
+                    shutil.copytree(clone, copied)
+                    git('-C', copied, 'remote', 'set-url', 'origin',
+                        'https://github.com/nifeos/other.git')
+                    with open(os.path.join(tree, '.git'), encoding='utf-8') as fh:
+                        link = fh.read()
+                    with open(os.path.join(tree, '.git'), 'w', encoding='utf-8') as fh:
+                        fh.write(link.replace(f'{clone}/', f'{copied}/'))
                 elif case == 'an ignored file':
                     git('-C', tree, 'checkout', '-q', '--detach', f'{tip}~1')
                     with open(os.path.join(tree, 'ignored'), 'w', encoding='utf-8') as fh:
@@ -15998,6 +16007,7 @@ Recommendation: A, because the class of the issue stands and only this cause hol
                     ('two candidates', 'left-two'),
                     ('a locked one', 'left-locked'),
                     ('one under pr-review', 'left-scratch'),
+                    ('one of another repository', 'left-other'),
                     ('an ignored file', 'left-ignored')):
                 ignored = case == 'an ignored file'
                 for scenario in ('gone', 'loose'):
@@ -16074,6 +16084,48 @@ Recommendation: A, because the class of the issue stands and only this cause hol
                         os.path.exists(os.path.join(folder(module), 'pass-briefs'))),
                        ([f'would put back {sonnet_pr}', f'would start sonnet {sonnet_pr}'],
                         False, True, False))
+
+            class ChangedBetween(Commands):
+                """A file of `tree` changes after the pass chose it and before the switch."""
+
+                def __init__(self, tree):
+                    super().__init__()
+                    self.tree = tree
+
+                def __call__(self, argv, seconds, stop_seconds):
+                    if argv[3:4] == ['rev-list'] and any(
+                            'rev-list' in call for call in self.gits):
+                        with open(os.path.join(self.tree, 'f'), 'w', encoding='utf-8') as fh:
+                            fh.write('changed\n')
+                    return super().__call__(argv, seconds, stop_seconds)
+
+            with lanes(seniors=False):
+                clone, tree, branch = loose('changed-between')
+                loose_states(clone, gone('changed-between'))
+                r = passing(Board(lane(branch=branch)), ChangedBetween(tree))
+                expect('loose worktree changed before the switch',
+                       (sonnet_starts_in(r), branch_of(tree), sonnet_parts(r)),
+                       ([], None, [f'sonnet-held 1 ({sonnet_pr} its worktree could not be put '
+                                   'back)']))
+
+            with lanes(seniors=False):
+                clone, tree, branch = loose('dash')
+                loose_states(clone, gone('dash'))
+                r = passing(Board(lane(branch='-x')))
+                expect('loose worktree, a branch that git would read as an option',
+                       (sonnet_starts_in(r), any('rev-list' in call for call in r.commands.gits),
+                        sonnet_parts(r)),
+                       ([], False, [f'sonnet-held 1 ({sonnet_pr} no worktree)',
+                                    f'asked 1 ({sonnet_pr} worktree)']))
+
+            with lanes(seniors=False):
+                clone, tree, branch = loose('another-branch')
+                git('-C', tree, 'switch', '-q', branch)
+                loose_states(clone, tree)
+                r = passing(Board(lane(branch='lane/not-here')))
+                expect("the last run's directory on another branch",
+                       (sonnet_starts_in(r), branch_of(tree)),
+                       ([sonnet_argv(worktree=tree)], f'refs/heads/{branch}'))
 
             def issues_found(gh, commands=None, minutes=0):
                 return round_fields(gh, commands, minutes)[1]
