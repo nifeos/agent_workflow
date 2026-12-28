@@ -48,6 +48,10 @@ Name: provisional, `FINAL_BRIEF`, `LEFT_LINE`, `LEFT_NOTE`, `LOW_RISK_LINE`, `LO
 `BARE_OPTIONS`, `flash_models`, `first_models`, `noted_brief`, `low_risk_args` and `next_second`,
 minted 2026-12-28 (UTC) by lane/815-choose-by-class (#815).
 
+Name: provisional, `GITHUB_RATE_LIMIT`, `RATE_LIMIT_REST_MINUTES`, `github_rate_limit`,
+`read_rate_limit`, `rate_limit_rest` and `rest_until`, minted 2026-12-28 (UTC) by
+lane/797-rate-limit-rest.
+
 # THE CONTRACT
 
 1. It takes the time `T` before it starts the launcher, runs the launcher with the arguments after
@@ -224,10 +228,12 @@ review of a run that was killed: that one counts only while the pull request is 
 DeepSeek it asks `review_model` again first, since hours may have passed, and logs a change; an
 entry on another model keeps it, so `carry` never moves a review from Opus to another. Its output is
 `reviews.log` beside the state file.
-A refusal for a slot or a paused fleet puts the entry back; any other failure counts,
-and `REVIEW_TRIES` of them remove it. A failed review rests `REVIEW_REST_MINUTES`
-(`script/orchestrator.py`) before `next` starts it again; a direct `run` may start it at once.
-`next` and `carry` refuse inside a launched session.
+A refusal for a slot or a paused fleet puts the entry back; any other failure but a GitHub rate
+limit counts, and `REVIEW_TRIES` of them remove it. A failed review rests `REVIEW_REST_MINUTES`
+(`script/orchestrator.py`) before `next` starts it again; a review refused for GitHub's rate limit
+rests until the reset that `gh api rate_limit` names (`rate_limit_rest`), or
+`RATE_LIMIT_REST_MINUTES` when none can be read, and loses no try. A direct `run` may start it at
+once. `next` and `carry` refuse inside a launched session.
 
 # THE CLASS
 
@@ -317,6 +323,10 @@ and may make a short review full (`agents/pull-request-reviewer.md`, "Method", s
   launcher refuses and `carry` returns without a failure.
 - While the subscription's limit is reached, three tries drop the entry, which takes five hours
   with the rest after each failure, and the wait is the sweep's.
+- The reset is read from `gh api rate_limit` for a `core` or `graphql` row whose `remaining` is 0,
+  so a restriction whose reset GitHub names only in response headers, such as a secondary limit's
+  `Retry-After`, a `rate_limit` read that fails, and a limit that has already reset when it is
+  read, rest `RATE_LIMIT_REST_MINUTES` (60 minutes).
 - The launcher's check of who may start a reviewer, which `add` makes too, goes by the process
   that asks. An agent that runs inside a senior's own process, such as its subagent, counts as
   that senior, as `script/opencode_junior` says of a seat.
@@ -349,6 +359,12 @@ GH_SECONDS = 60
 # The least time, in seconds, left of the timeout for the run after a Sonnet or DeepSeek run to
 # start here.
 REVIEW_SECONDS = 900
+# GitHub's refusal for its rate limit, as its message or a GraphQL error names it.
+GITHUB_RATE_LIMIT = re.compile(
+    r'API rate limit (?:already )?exceeded|graphql_rate_limit|secondary rate limit|HTTP 429',
+    re.IGNORECASE)
+# The rest, in minutes, after a GitHub rate-limit refusal when no reset time can be read.
+RATE_LIMIT_REST_MINUTES = 60
 # The one brief that may start a review on Claude Sonnet.
 PLAN_BRIEF = re.compile(r'plan https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)'
                         r'/pull/([1-9][0-9]*)\n?')
@@ -462,6 +478,55 @@ def run_launcher(args):
     """`(exit code, stdout)` of the launcher, which returns when the reviewer ends."""
     run = subprocess.run([sys.executable, LAUNCHER, *args], capture_output=True, text=True)
     return run.returncode, run.stdout + (run.stderr if run.returncode else '')
+
+
+def github_rate_limit(error):
+    """True when `error` is a `Failure` that names GitHub's rate limit."""
+    return isinstance(error, Failure) and GITHUB_RATE_LIMIT.search(str(error)) is not None
+
+
+def read_rate_limit():
+    """GitHub's `rate_limit` answer, or None when it cannot be read; prints and raises nothing."""
+    try:
+        run = subprocess.run(['gh', 'api', 'rate_limit'], capture_output=True, text=True,
+                             timeout=GH_SECONDS)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if run.returncode != 0:
+        return None
+    try:
+        return json.loads(run.stdout)
+    except ValueError:
+        return None
+
+
+def rate_limit_rest(now=None):
+    """The UTC time string until which a review refused for GitHub's rate limit rests."""
+    if now is None:
+        now = datetime.datetime.now(datetime.timezone.utc)
+    answer = read_rate_limit()
+    resets = []
+    resources = answer.get('resources') if isinstance(answer, dict) else None
+    if isinstance(resources, dict):
+        for name in ('core', 'graphql'):
+            row = resources.get(name)
+            if not isinstance(row, dict):
+                continue
+            remaining, reset = row.get('remaining'), row.get('reset')
+            if not isinstance(remaining, int) or isinstance(remaining, bool) or remaining != 0:
+                continue
+            if not isinstance(reset, int) or isinstance(reset, bool):
+                continue
+            try:
+                at = datetime.datetime.fromtimestamp(reset, datetime.timezone.utc)
+            except (ValueError, OverflowError, OSError):
+                continue
+            if at > now:
+                resets.append(at)
+    if resets:
+        return max(resets).strftime('%Y-%m-%dT%H:%M:%SZ')
+    return (now + datetime.timedelta(minutes=RATE_LIMIT_REST_MINUTES)).strftime(
+        '%Y-%m-%dT%H:%M:%SZ')
 
 
 def read_pages(pr, path):
@@ -1115,7 +1180,9 @@ def run_reviewer(pr, launcher_args, entry=None):
 def settle_refusal(pr, line, lines, entry, held, moved):
     """`(code, line)` for a refused start, after the queue has been told. `held` is what
     `hold_review` said, `carried` for `carry`, or None when this run has no entry. `moved` is true
-    when a Sonnet or DeepSeek run ended before the refusal: `entry` then stays, on its new model."""
+    when a Sonnet or DeepSeek run ended before the refusal: `entry` then stays, on its new model.
+    For a carried review, a line of `lines` that names GitHub's rate limit sets `rest_until` and
+    counts no failure."""
     if held is None:
         return 3, line
     orchestrator = load_orchestrator()
@@ -1132,6 +1199,8 @@ def settle_refusal(pr, line, lines, entry, held, moved):
         orchestrator.drop_review(pr, pid)
     elif held != 'carried':
         orchestrator.return_review(pr, pid, entry=kept)
+    elif any(GITHUB_RATE_LIMIT.search(text) for text in lines):
+        orchestrator.return_review(pr, pid, entry=kept, rest_until=rate_limit_rest())
     else:
         failed = not any(PAUSED_TEXT in text for text in lines)
         if orchestrator.return_review(pr, pid, failed=failed, entry=kept) is None and failed:
@@ -1170,6 +1239,7 @@ def review(pr, launcher_args, wake=None, carried=None):
         return entry is not None and entry['model'] != first_model
 
     settled = False
+    error = None
     try:
         with with_kind(pr, launcher_args) as args:
             code, line, lines, brief, later = run_reviewer(pr, args, entry)
@@ -1182,11 +1252,16 @@ def review(pr, launcher_args, wake=None, carried=None):
         else:
             orchestrator.drop_review(pr, pid)
         settled = True
+    except BaseException as failure:
+        error = failure
+        raise
     finally:
         if not settled and held == 'new' and not moved():
             orchestrator.drop_review(pr, pid)
         elif not settled and held in ('new', 'waiting'):
-            orchestrator.return_review(pr, pid, entry=entry if moved() else None)
+            rest_until = rate_limit_rest() if github_rate_limit(error) else None
+            orchestrator.return_review(pr, pid, entry=entry if moved() else None,
+                                       rest_until=rest_until)
     if brief is not None and wake is not None:
         line += wake_shepherd(wake, pr, brief)
     return code, line
@@ -1361,11 +1436,20 @@ def carry(pr):
         return code
     except BaseException as err:
         kept = entry if entry['model'] != model else None
-        gone = orchestrator.return_review(pr, pid, failed=True, entry=kept) is None
+        limited = github_rate_limit(err)
+        if limited:
+            rest_until = rate_limit_rest()
+            orchestrator.return_review(pr, pid, entry=kept, rest_until=rest_until)
+            gone = False
+        else:
+            gone = orchestrator.return_review(pr, pid, failed=True, entry=kept) is None
         if not isinstance(err, Exception):
             raise
         log_line(str(err) if isinstance(err, Failure) else f'review_wait: {err!r}', sys.stderr)
-        if gone and entry['failures'] + 1 >= orchestrator.REVIEW_TRIES:
+        if limited:
+            log_line(f'review_wait: {pr} rests until {rest_until} after GitHub refused a read for '
+                     'its rate limit')
+        elif gone and entry['failures'] + 1 >= orchestrator.REVIEW_TRIES:
             log_line(f'event {pr} review-dropped {entry["failures"] + 1} failures')
         return 1
     finally:
@@ -1445,6 +1529,7 @@ def selftest_queue(check, home):
     global run_launcher, fetch_pull_request, fetch_state, spawn, own_text
     real = (run_launcher, fetch_pull_request, fetch_state, spawn, own_text)
     own_text = lambda item: True  # noqa: E731
+    real_read_rate_limit = globals()['read_rate_limit']
     launcher, orchestrator = load_launcher(), load_orchestrator()
     ids = launcher.load_agent_id()
     model = launcher.CLAUDE_OPUS
@@ -2029,6 +2114,15 @@ def selftest_queue(check, home):
         check('22: a refused direct run keeps the rest',
               (code, [(e['failures'], e['failed_at']) for e in entries()]),
               (4, [(1, resting)]))
+        fresh()
+        save(reviews=[entry(model=launcher.CLAUDE_SONNET, failures=1, failed_at=resting,
+                            rest_until='2098-01-01T00:00:00Z')])
+        replies.extend([done, full])
+        states_of_review.append({})
+        code, _out, _err = run(arguments(model=launcher.CLAUDE_SONNET))
+        check('22: a moved entry keeps the held rest_until',
+              (code, [(e['failures'], e['model'], e['rest_until']) for e in entries()]),
+              (4, [(1, launcher.CLAUDE_OPUS, '2098-01-01T00:00:00Z')]))
         at = datetime.datetime(2026, 12, 1, 12, 0, 0, tzinfo=datetime.timezone.utc)
         limit = datetime.timedelta(minutes=orchestrator.REVIEW_REST_MINUTES)
         second = datetime.timedelta(seconds=1)
@@ -2039,6 +2133,252 @@ def selftest_queue(check, home):
                orchestrator.review_rests(failed, at - second),
                orchestrator.review_rests({'failed_at': 'x'}, at)],
               [True, False, False, False])
+        rest_until = {'rest_until': '2026-12-01T12:10:00Z'}
+        check('22: rest_until rests until its time',
+              [orchestrator.review_rests(rest_until, at + datetime.timedelta(seconds=599)),
+               orchestrator.review_rests(rest_until, at),
+               orchestrator.review_rests(rest_until, at + datetime.timedelta(minutes=10)),
+               orchestrator.review_rests(rest_until, at + datetime.timedelta(minutes=11))],
+              [True, True, False, False])
+        check('22: a past rest_until governs over failed_at',
+              orchestrator.review_rests(
+                  {'rest_until': '2026-12-01T12:10:00Z',
+                   'failed_at': '2026-12-01T12:19:00Z'},
+                  at + datetime.timedelta(minutes=20)),
+              False)
+
+        # GitHub's rate limit rests until its reset and loses no try.
+        def future_rate_limit(seconds=600):
+            until = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(
+                seconds=seconds)
+            answer = {'resources': {'graphql': {'remaining': 0,
+                                                 'reset': int(until.timestamp())}}}
+            globals()['read_rate_limit'] = lambda: answer
+            return until.strftime('%Y-%m-%dT%H:%M:%SZ')
+
+        for text in ('gh: API rate limit already exceeded for user ID 1.',
+                     'gh could not read o/r#1: GraphQL: API rate limit already exceeded for '
+                     'user ID 1.',
+                     'API rate limit exceeded for 1.2.3.4.',
+                     'graphql_rate_limit',
+                     'You have exceeded a secondary rate limit.',
+                     'gh: HTTP 429'):
+            check(f'github_rate_limit: {text}', github_rate_limit(Failure(text)), True)
+        for error in (Failure('review_wait: the Claude limit is reached'),
+                      Failure('review_wait: gh could not read o/r#1: gh: Bad Gateway (HTTP 502)'),
+                      Failure('review_wait: gh could not read o/r#1: no answer in 60 s'),
+                      ValueError('API rate limit already exceeded')):
+            check(f'github_rate_limit: {error!r}', github_rate_limit(error), False)
+        now = datetime.datetime(2026, 12, 1, 12, 0, 0, tzinfo=datetime.timezone.utc)
+        stamp = int(now.timestamp())
+        default = '2026-12-01T13:00:00Z'
+
+        def rest_with(answer):
+            globals()['read_rate_limit'] = lambda: answer
+            return rate_limit_rest(now)
+
+        check('rate_limit_rest: the latest future reset', rest_with(
+            {'resources': {'core': {'remaining': 0, 'reset': stamp + 600},
+                           'graphql': {'remaining': 0, 'reset': stamp + 300}}}),
+            '2026-12-01T12:10:00Z')
+        check('rate_limit_rest: graphql only', rest_with(
+            {'resources': {'graphql': {'remaining': 0, 'reset': stamp + 300}}}),
+            '2026-12-01T12:05:00Z')
+        check('rate_limit_rest: a row whose remaining is not 0', rest_with(
+            {'resources': {'core': {'remaining': 10, 'reset': stamp + 600},
+                           'graphql': {'remaining': 0, 'reset': stamp + 300}}}),
+            '2026-12-01T12:05:00Z')
+        for label, answer in (
+                ('None', None),
+                ('no resources', {}),
+                ('resources not a dict', {'resources': []}),
+                ('a reset equal to now', {'resources': {'core': {
+                    'remaining': 0, 'reset': stamp}}}),
+                ('a reset before now', {'resources': {'core': {
+                    'remaining': 0, 'reset': stamp - 1}}}),
+                ('remaining True', {'resources': {'core': {
+                    'remaining': True, 'reset': stamp + 600}}}),
+                ('remaining False', {'resources': {'core': {
+                    'remaining': False, 'reset': stamp + 600}}}),
+                ('remaining a string', {'resources': {'core': {
+                    'remaining': '0', 'reset': stamp + 600}}}),
+                ('reset True', {'resources': {'core': {
+                    'remaining': 0, 'reset': True}}}),
+                ('reset False', {'resources': {'core': {
+                    'remaining': 0, 'reset': False}}}),
+                ('reset a string', {'resources': {'core': {
+                    'remaining': 0, 'reset': str(stamp + 600)}}}),
+                ('a row without remaining', {'resources': {'core': {'reset': stamp + 600}}}),
+                ('read_rate_limit returns None', None)):
+            check(f'rate_limit_rest: {label}', rest_with(answer), default)
+        globals()['read_rate_limit'] = real_read_rate_limit
+        real_subprocess_run = subprocess.run
+        limit_calls, limit_replies = [], []
+
+        def fake_rate_run(cmd, **kwargs):
+            limit_calls.append((list(cmd), kwargs.get('timeout')))
+            reply = limit_replies.pop(0)
+            if isinstance(reply, BaseException):
+                raise reply
+            return reply
+
+        def read_limit(reply):
+            limit_replies[:] = [reply]
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                got = read_rate_limit()
+            return got, out.getvalue(), err.getvalue()
+
+        subprocess.run = fake_rate_run
+        try:
+            payload = {'resources': {'core': {'remaining': 1, 'reset': 123}}}
+            limit_calls.clear()
+            check('read_rate_limit: exit 0 with JSON',
+                  (read_limit(subprocess.CompletedProcess([], 0, json.dumps(payload), '')),
+                   limit_calls),
+                  ((payload, '', ''), [(['gh', 'api', 'rate_limit'], GH_SECONDS)]))
+            for label, reply in (
+                    ('a non-zero exit', subprocess.CompletedProcess([], 1, '', 'gh: no answer')),
+                    ('a timeout', subprocess.TimeoutExpired(['gh'], GH_SECONDS)),
+                    ('malformed JSON', subprocess.CompletedProcess([], 0, '{', '')),
+                    ('an OSError', OSError('no gh'))):
+                check(f'read_rate_limit: {label}', read_limit(reply), (None, '', ''))
+        finally:
+            subprocess.run = real_subprocess_run
+        expected = future_rate_limit()
+        queue_one(failures=1)
+        replies.append(done)
+        states_of_review.extend(
+            [{}, Failure('review_wait: gh could not read o/r#1: GraphQL: API rate limit '
+                         'already exceeded for user ID 1.')])
+        code, out, _err = call('carry', pr)
+        check('rate limit: a carried review rests',
+              (code, [(e['failures'], e['pid'], e['accepted'], e.get('rest_until'),
+                       'failed_at' in e) for e in entries()],
+               [line for line in out if 'review-dropped' in line],
+               any(f'review_wait: {pr} rests until {expected} after GitHub refused a read for '
+                   'its rate limit' in line for line in out)),
+              (1, [(1, None, True, expected, True)], [], True))
+        ran.clear()
+        check('rate limit: next rests', call('next')[:2],
+              (0, ['reviews waiting 1 (resting after a failure)']))
+        check('rate limit: next starts nothing', ran, [])
+        amend(rest_until=ago(1))
+        ran.clear()
+        check('rate limit: next starts after the rest', call('next')[:2],
+              (0, [f'event {pr} review-started', 'reviews waiting 0']))
+        check('rate limit: it was started', [e['pid'] for e in entries()], [os.getpid()])
+        first_reset = future_rate_limit()
+        queue_one(failures=2)
+        replies.append(done)
+        states_of_review.extend(
+            [{}, Failure('review_wait: gh could not read o/r#1: GraphQL: API rate limit '
+                         'already exceeded for user ID 1.')])
+        code, out, _err = call('carry', pr)
+        check('rate limit: failures 2 sleeps',
+              (code, [(e['failures'], e.get('rest_until')) for e in entries()],
+               [line for line in out if 'review-dropped' in line]),
+              (1, [(2, first_reset)], []))
+        amend(rest_until=ago(1))
+        check('rate limit: next starts the second try', call('next')[:2],
+              (0, [f'event {pr} review-started', 'reviews waiting 0']))
+        later_reset = future_rate_limit(1200)
+        replies.append(done)
+        states_of_review.extend(
+            [{}, Failure('review_wait: gh could not read o/r#1: GraphQL: API rate limit '
+                         'already exceeded for user ID 1.')])
+        code, out, _err = call('carry', pr)
+        check('rate limit: a second refusal sleeps again',
+              (code, [(e['failures'], e.get('rest_until'), e['pid']) for e in entries()],
+               [line for line in out if 'review-dropped' in line]),
+              (1, [(2, later_reset, None)], []))
+        ran.clear()
+        check('rate limit: next rests again', call('next')[:2],
+              (0, ['reviews waiting 1 (resting after a failure)']))
+        check('rate limit: not started in a loop', ran, [])
+        globals()['read_rate_limit'] = lambda: None
+        before = datetime.datetime.now(datetime.timezone.utc)
+        queue_one(failures=1)
+        replies.append(done)
+        states_of_review.extend(
+            [{}, Failure('review_wait: gh could not read o/r#1: GraphQL: API rate limit '
+                         'already exceeded for user ID 1.')])
+        code, _out, _err = call('carry', pr)
+        after = datetime.datetime.now(datetime.timezone.utc)
+        rest_at = datetime.datetime.strptime(entries()[0]['rest_until'],
+                                             '%Y-%m-%dT%H:%M:%SZ').replace(
+                                                 tzinfo=datetime.timezone.utc)
+        check('rate limit: no reset rests 60 minutes',
+              (code, entries()[0]['failures'],
+               before + datetime.timedelta(minutes=59) <= rest_at
+               <= after + datetime.timedelta(minutes=61)),
+              (1, 1, True))
+        check('rate limit: no reset rests next', call('next')[:2],
+              (0, ['reviews waiting 1 (resting after a failure)']))
+        for label, error_text in (
+                ('the Claude limit', 'the Claude limit is reached'),
+                ('another failure', 'gh: Bad Gateway (HTTP 502)')):
+            failure = Failure(f'review_wait: gh could not read o/r#1: {error_text}')
+            queue_one(failures=1)
+            replies.append(done)
+            states_of_review.extend([{}, failure])
+            code, out, _err = call('carry', pr)
+            held_failed_at = entries()[0].get('failed_at')
+            check(f'{label}: counts and keeps no rest_until',
+                  (code, [(e['failures'], 'rest_until' in e, 'failed_at' in e)
+                          for e in entries()],
+                   [line for line in out if 'review-dropped' in line]),
+                  (1, [(2, False, True)], []))
+            failed_at = datetime.datetime.strptime(held_failed_at,
+                                                   '%Y-%m-%dT%H:%M:%SZ').replace(
+                                                       tzinfo=datetime.timezone.utc)
+            check(f'{label}: rests under 150 minutes',
+                  [orchestrator.review_rests({'failed_at': held_failed_at},
+                                             failed_at + datetime.timedelta(
+                                                 minutes=149, seconds=59)),
+                   orchestrator.review_rests({'failed_at': held_failed_at},
+                                             failed_at + datetime.timedelta(minutes=150))],
+                  [True, False])
+            queue_one(failures=2)
+            replies.append(done)
+            states_of_review.extend([{}, failure])
+            code, out, _err = call('carry', pr)
+            check(f'{label}: the third failure drops it',
+                  (code, events(out), entries()),
+                  (1, [f'event {pr} review-dropped 3 failures'], []))
+        queue_one(failures=1, failed_at=ago(70), rest_until=ago(10))
+        replies.append(done)
+        states_of_review.extend(
+            [{}, Failure('review_wait: gh could not read o/r#1: gh: Bad Gateway (HTTP 502)')])
+        call('carry', pr)
+        check('a later ordinary failure clears rest_until',
+              [(e['failures'], 'rest_until' in e) for e in entries()], [(2, False)])
+        check('the ordinary failure rests after', call('next')[:2],
+              (0, ['reviews waiting 1 (resting after a failure)']))
+        expected = future_rate_limit()
+        fresh()
+        save(reviews=[entry()])
+        replies.append(done)
+        states_of_review.append(
+            Failure('review_wait: gh could not read o/r#1: GraphQL: API rate limit '
+                    'already exceeded for user ID 1.'))
+        code, out, _err = run(arguments())
+        check('a direct run held a waiting entry: rate limit rests',
+              (code, [(e['failures'], e.get('rest_until'), 'failed_at' in e)
+                      for e in entries()],
+               [line for line in out if 'review-dropped' in line]),
+              (1, [(0, expected, True)], []))
+        fresh()
+        saved = entry(failures=2, failed_at=ago(10), rest_until='2098-01-01T00:00:00Z')
+        save(reviews=[saved])
+        replies.append(done)
+        states_of_review.append(
+            Failure('review_wait: gh could not read o/r#1: gh: Bad Gateway (HTTP 502)'))
+        code, _out, _err = run(arguments())
+        check('a direct run that fails keeps the held rest_until',
+              (code, [(e['failures'], e['failed_at'], e['rest_until']) for e in entries()]),
+              (1, [(2, saved['failed_at'], '2098-01-01T00:00:00Z')]))
+        globals()['read_rate_limit'] = real_read_rate_limit
 
         # 23: `add` queues a review and starts nothing, and `next` then starts it.
         def add(*extra, kind='plan', name=pr):
@@ -2231,6 +2571,7 @@ def selftest_queue(check, home):
     finally:
         trust.gh = real_gh
         globals()['kind'] = real_kind
+        globals()['read_rate_limit'] = real_read_rate_limit
         sleeper.kill()
         sleeper.wait()
         run_launcher, fetch_pull_request, fetch_state, spawn, own_text = real
@@ -2282,6 +2623,28 @@ def selftest_sonnet(check, queue):
                    False))
             check(f'Sonnet {label}: the review lacks the line: {unsaid}',
                   f'review_wait: the review does not say: {said}' in err, unsaid)
+
+    # a carried Sonnet review refused for GitHub's rate limit rests and keeps its try
+    previous_rate_limit = globals()['read_rate_limit']
+    until = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=600)
+    expected = until.strftime('%Y-%m-%dT%H:%M:%SZ')
+    reset = {'resources': {'core': {'remaining': 0, 'reset': int(until.timestamp())}}}
+    globals()['read_rate_limit'] = lambda: reset
+    try:
+        queue_one(model=sonnet, failures=1)
+        replies.extend([done, (1, 'opencode_junior: Claude Code did not start the reviewer: '
+                                  'API rate limit already exceeded\n')])
+        states_of_review.extend([{}, {}])
+        code, out, _err = call('carry', pr)
+    finally:
+        globals()['read_rate_limit'] = previous_rate_limit
+    check('a carried Sonnet rate-limit refusal',
+          (code, events(out), [(e['failures'], e['model'], e.get('rest_until'))
+                               for e in entries()],
+           [line for line in out if 'review-dropped' in line]),
+          (3, [f'event {pr} review-refused opencode_junior: Claude Code did not start the '
+               'reviewer: API rate limit already exceeded'],
+           [(1, opus, expected)], []))
 
     # a third run, whose timeout counts both runs before it
     real_time, clock = time, [0]
