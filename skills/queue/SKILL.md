@@ -376,11 +376,11 @@ When that review has to wait, it releases the line as step 5 there says.
 A session started for one pull request may hand off on another that it, or an agent under it,
 opened, when the owner line was written at the claim, with the owner in backticks.
 
-The session outside starts it: the one running the orchestrator, a Claude Code session or a shell on
-that host. It finds the hand-off by any of three ways: the `WAITING junior-start` line in the report
-of a session it launched, a `hand-off <session> ...` line of `script/opencode_junior status`, or the
-`junior-start` route of `script/stale_lanes`, whose cause names the session. It runs, from a
-checkout of nifeos/agent_workflow:
+When the senior ends, its launcher starts the junior (README, "The chain"). What it leaves, a pass
+starts, or a Claude Code session or a shell on that host, which finds it in the report of a session
+it launched, in `script/opencode_junior status`, or by the `junior-start` route of
+`script/stale_lanes`, whose cause names the session. It runs, from a checkout of
+nifeos/agent_workflow:
 
 ```
 script/opencode_junior junior-start <session>
@@ -392,6 +392,8 @@ starts nothing unless the pull request is open and its owner line still names th
 owner line keeps the lane from the hand-off on. By what it prints:
 
 - `no hand-off waits`: the hand-off has been started already, which is not a failure.
+- `another junior-start has taken`: the launcher or a pass is starting it; look at `status` again,
+  and report it only when the record still says `hand-off-starting`.
 - `still runs`: run it again once the session that the message names has ended.
 - `not admitted (<reason>)`: no slot is free. Nothing is queued and the hand-off waits; run it again
   at the next sweep.
@@ -614,7 +616,7 @@ threads-open row instead of arming it. List the threads with the first query in
 | a decision, an architect fork included | the item carries an ask (`skills/writing/SKILL.md`, "Asking for a ruling"); put one on it when it has none. With `needs-architect`, park it `parked: architect <the ask's URL>`; without, the repository owner reviews it at its next turn, and the row is `parked: sweep (owner ask)`. Never route it to a lane before its ruling |
 | a credential, a bench session or a crates.io step | report to the orchestrator, which takes it to the architect, and park it; never route these to a lane. A bench session runs under `bench-operator` (`agents/bench-operator.md`), with the architect at the desk |
 | a senior ended on an open draft and left no `WAITING`, `STOP` or open `Ask:` line, or left a wait whose named items have all ended | a pass on its host starts the next senior ten minutes later, where the draft has no hold and its owner line names nobody else (`script/orchestrator_idle.py`). For a lane with a `STOP sonnet-fallback` or a security lane, a pass starts its Claude senior on such a wait too (`script/sonnet_fallback.py`, "WHAT ENDS A WAIT"). The repeats end at two such starts in 24 hours, or at six senior starts of any kind |
-| the waiter on a session started with `--agent senior-engineer` or `--agent lane` exits 0 (`script/agent_id show <session>` names its `agent_type`) | first, before any line is read: when the waiter's output says `Claude Code did not start the <who>`, record `parked: sweep (sonnet start)` and start nothing in this turn. Then, when the pull request is armed or has merged, do nothing, whatever its older lines say; otherwise read its newest `WAITING` or `STOP` line by a trusted author (below) that is newer than the start the output's last line names ("The junior waiter"): `WAITING junior-start <session>` starts that junior ("The junior hand-off"); `WAITING junior <session>` starts that junior's waiter; `WAITING watch <owner>/<repo>#<N>` starts a watch run ("The watch run"); `WAITING plan-review` or `WAITING final-review` does nothing, since the `review` route takes it; `STOP sonnet-fallback` starts the Sonnet senior ("The Sonnet senior"), which a pass does too, so do it only where no timer runs; anything else goes to the orchestrator |
+| the waiter on a session started with `--agent senior-engineer` or `--agent lane` exits 0 (`script/agent_id show <session>` names its `agent_type`) | first, before any line is read: when the waiter's output says `Claude Code did not start the <who>`, record `parked: sweep (sonnet start)` and start nothing in this turn. Then, when the pull request is armed or has merged, do nothing, whatever its older lines say; otherwise read its newest `WAITING` or `STOP` line by a trusted author (below) that is newer than the start the output's last line names ("The junior waiter"): `WAITING junior-start <session>`: its launcher starts that junior; start it yourself only when `status` still lists the hand-off ("The junior hand-off"); `WAITING junior <session>` starts that junior's waiter; `WAITING watch <owner>/<repo>#<N>` starts a watch run ("The watch run"); `WAITING plan-review` or `WAITING final-review` does nothing, since the `review` route takes it; `STOP sonnet-fallback` starts the Sonnet senior ("The Sonnet senior"), which a pass does too, so do it only where no timer runs; anything else goes to the orchestrator |
 | the waiter on a session started with `--agent shepherd` exits 0 (`script/agent_id show <session>` names its `agent_type` `shepherd`) | read its last message as a shepherd report: start each `WAITING watch` line and each `WAITING junior-start` line it names, start the Sonnet senior for each `STOP sonnet-fallback on <pull request>` line ("The Sonnet senior") where no timer runs, since a pass does it otherwise, and act on every `ORCHESTRATOR` line as "The roles" says; where no timer runs passes, each `orchestrator: queued` line in the report means running `script/opencode_junior drain` as "Seating owners" says, with a waiter for each `session` it prints; no other senior is launched from a report |
 | the junior waiter exits 0 (`junior <session> done`, `stopped`, `failed` or `refused`) | run `script/orchestrator take <session>` ("The junior waiter"), and only when "The junior waiter" lets you go on: release the junior's owner (`none`, with the time), then launch a fresh `senior-engineer` on the lane's arm (`sonnet` when the pull request carries a `STOP sonnet-fallback` line, `opus` for a security lane, else `flash`) with the waiter's whole output as its brief, and nothing about marking ready or arming (below the table); a `sonnet` arm starts as "The Sonnet senior" says, where no timer runs, since a pass starts it otherwise; a shepherd under opencode reports a security lane's senior, or an `opus` arm, to the orchestrator as a step of the principal instead of launching it; or a pass does it, for an end that nobody took in ten minutes, or whose taker started no senior within five, and starts the `sonnet` arm, or the `flash` arm on a lane that a Flash senior specified, the latter with a brief that says when that senior may mark ready and arm ("The junior waiter"); a returning Flash senior's start that is queued or finds its worktree busy waits for the next sweep, as "The junior waiter" says |
 | the junior waiter exits 2 (`running`) | not an event; start the waiter again |
@@ -675,7 +677,8 @@ sweep stays the backstop for a session that died before it could act. A caller t
 takes the other way, `script/review_wait add <owner>/<repo>#<N> plan|final <worktree> --parent
 <uuid>`, which puts the review on the review queue and starts nothing. A pass runs it for a
 `plan-review` or `final-review` wait that is ten minutes old and that nobody queued
-(`script/orchestrator_idle.py`, `THE REVIEWS`).
+(`script/orchestrator_idle.py`, `THE REVIEWS`). A senior's launcher does so
+when the senior ends.
 
 ## Dependency reviews
 
