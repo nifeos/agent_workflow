@@ -1145,7 +1145,7 @@ def selftest_body():
             'ready': ('triaged', 'agent-ready'),
             'primary_ready': 'triaged',
             'holds': ('needs-architect', 'needs-bench', 'needs-owner', 'needs-settings',
-                      'batching', 'blocked'),
+                      'batching'),
             'closed': ('wontfix', 'duplicate', 'invalid'),
             'ledger': 'repo-ledger',
             'ledger_title': 'Repo ledger',

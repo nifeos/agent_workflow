@@ -1113,16 +1113,13 @@ Each sweep runs these steps:
    when its named work landed, or comment why it stays open (a hardware run, a later release, a
    condition the pull request did not meet). Closing the issue, commenting or any edit moves its
    update time past the merge, so the row leaves the next sweep. A comment never ends a hold. Leave
-   a hold label to the repository's owner. Until nifeos/agent_workflow#810, a pass seats the owner,
-   where it may, for an issue that still carries `blocked`, once every blocker of it that a script
-   can read has landed ("Seating owners").
+   a hold label to the repository's owner.
 8. Open `weekly-failure` issues in both organizations each need a lane. Which crate repositories are
    behind the newest crate-workflows tag is read from the open `pin-drift` issue in
    nifeos/agent_workflow, not remembered: the weekly pin drift workflow maintains it. List the open
    settings requests with
-   `gh search issues --owner nifeos --owner partsfoundry --state open --label needs-settings "Settings request" in:title`,
-   and once more with `--label blocked` for a request from before that label, and report each as
-   `ORCHESTRATOR <issue URL> settings request` ("Settings requests").
+   `gh search issues --owner nifeos --owner partsfoundry --state open --label needs-settings "Settings request" in:title`
+   and report each as `ORCHESTRATOR <issue URL> settings request` ("Settings requests").
 9. Any row without a mover gets one in the same turn, by the routing table. A pull request
    `script/stale_lanes` listed is such a row. When the routing table gives a mover GitHub does not
    record (`parked: ...` or `watcher on ...`), record it in the local state with
@@ -1347,9 +1344,7 @@ test says: close it, or file the work that is left.
 
 When tests 1 and 2 hold and a repository has none of these,
 `script/orchestrator pass` also seats an owner there when an untriaged issue does not wait on its
-author (`agents/repo-owner/scripts/triage.py`, `for_owner`) or when
-`agents/repo-owner/scripts/holds.py landed <owner>/<repo>` prints a line whose second word is
-`owner`, after every repository that has one of these.
+author (`agents/repo-owner/scripts/triage.py`, `for_owner`).
 
 It seats one owner at a time, save as this paragraph says below, and only while
 `script/opencode_junior status` prints `slots <used>/<total>` with `<used>` below `<total>`; when

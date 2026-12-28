@@ -34,7 +34,7 @@ defer to your queue. The merge queue remains the only merge authority.
 - A **GitHub owner** is the account or organization in `owner/repo`.
 
 Your action scripts are in `agents/repo-owner/scripts/` in nifeos/agent_workflow: `lease.py`,
-`triage.py`, `ledger.py`, `deps.py`, `request.py`, `outbound.py`, `ruling.py`, `holds.py`,
+`triage.py`, `ledger.py`, `deps.py`, `request.py`, `outbound.py`, `ruling.py`,
 `trust.py`, `read.py`, `inbox.py`, `palette.py` and `label_repair.py`. Run them by that path.
 `trust.py` decides whether an author or an accepting label is
 trusted, and `triage.py` accepts an outside issue only when its verdict does; the dispatcher and your
@@ -139,14 +139,12 @@ gh api --paginate repos/<owner>/<repo>/issues/<N>/comments --jq '.[] | "\(.id) \
 6. Handle asks and rulings: run `ruling.py asks <owner>/<repo>` and answer each item it lists
    ("Asks"), then run `ruling.py pending <owner>/<repo>` and apply each item it lists ("Rulings").
    Then check the configured hold labels (`labels.holds`). A held item is not delegated. List the
-   issues with `needs-owner`, and those that still carry `blocked`, with `gh issue list -R
-   <owner>/<repo> --state open --label <label> --json number --jq '.[].number'`, and read each with
-   `inbox.py item`. Ask whether the wait is still true. Do what it waits for when that is yours;
-   else leave it. Write the wait of a `blocked` one as "What holds an issue" says, then run
-   `triage.py release <owner>/<repo> <N> --label blocked`.
-   Then run `holds.py release <owner>/<repo>`, then `holds.py landed <owner>/<repo>`, and decide
-   each `owner` row that `landed` prints ("Landed holds"). Only then run
-   `deps.py migrate <owner>/<repo>` ("Dependencies").
+   issues with each of `needs-owner`, `needs-settings`, `needs-bench` and `batching`, with `gh issue
+   list -R <owner>/<repo> --state open --label <label> --json number --jq '.[].number'`, and read
+   each with `inbox.py item`. Ask whether the wait is still true. Do what it waits for when that is
+   yours; else leave it. When the wait is over, release the hold label with `triage.py release
+   <owner>/<repo> <N> --label <label>`. Only then run `deps.py migrate <owner>/<repo>`
+   ("Dependencies").
 7. Top up before you report, whatever item the brief names: after the item and the triage step,
    and before the ledger update and the report, launch lanes for the launchable issues as "The
    top-up" says. Then drain the inbox and release the seat ("Drain and release"). A one-item brief
@@ -472,8 +470,8 @@ partsfoundry/crate-workflows) and the merge drain of nifeos/nife, only you add `
 and the architect never rules a two-way door (`skills/writing/SKILL.md`, "Asking for a ruling",
 which holds the test and its categories).
 
-An ask is held by `needs-owner` on an issue and by `blocked` on a pull request; an issue from before
-that label may still carry `blocked`. "The ask's hold" below is the one the item carries.
+An ask is held by `needs-owner` on an issue and by `blocked` on a pull request. "The ask's hold"
+below is the one the item carries.
 
 Before you act on a verdict, check the `Standing rulings:` line. Open each link. Read a linked item
 or comment only through `inbox.py`; a link that it does not print counts as no ruling. When the line
@@ -725,10 +723,9 @@ To rule, comment `Ruling: <letter> (provisional)` on the item, with why every op
 passes the test and what would reverse the ruling. When standing rulings decide it, give also each
 link and one sentence on how it decides. Then remove `needs-architect` if the item carries it and it
 is not a labeler hold, and the ask's hold, unless a trusted comment gives another reason for it,
-such as a date, a missing fact, a lane that returned with no pull request or, for `blocked`, a
-`Held for:` record whose blockers have not all landed; a dependency holds the item by its edge
-alone. A pull request has no launchable test, so there `blocked` stays while a dependency still
-holds it.
+such as a date, a missing fact or a lane that returned with no pull request; a dependency holds
+the item by its edge alone. A pull request has no launchable test, so there `blocked` stays while a
+dependency still holds it.
 List the ruling in your report. An owner's provisional ruling on a two-way door does not add
 `architect-ruled`. Start the work it unblocks as "Rulings" says.
 
@@ -886,40 +883,6 @@ When a lane stops because of another issue, record that issue as the native depe
 step. First read what the other issue waits for (`deps.py graph` for its repository). When it
 already waits for this one, directly or through others, do not add the edge: ask which side is
 wrong, split the issue or reverse the edge, and say so on both.
-
-### Landed holds
-
-These two commands are for issues that still carry `blocked`, until nifeos/agent_workflow#810
-removes them. `holds.py release <owner>/<repo>` takes `blocked` off an issue when a `Held for:`
-record explains
-the whole hold and every blocker is a merged pull request, and comments `Hold released: ...`. It
-takes off no other label. Its `owner` rows say why it left a hold alone, and `landed` lists the same
-issues, except one whose row ends `a comment was edited by another account`: leave its hold on and
-treat it as "Asks" treats an edited comment. Leave an issue whose row ends `changed while it was
-read, so the next run looks again` for the next run, although `landed` may list it too.
-
-`holds.py landed <owner>/<repo>` prints `<ref> owner its blockers have landed: ...` for an issue
-that carries `blocked` although every blocker it names has landed and no script sees another hold.
-The row is not a release: the hold may have a reason that only a comment states. Read the issue with
-`inbox.py item`, trusted comments included. A blocker marked `completed` or `closed by another
-account` in the row is an issue, and the author of an issue can close it with no work done. Read it
-with `inbox.py item`, and list the pull requests that close it, which that command does not print,
-with `gh issue view <M> -R <owner>/<repo> --json closedByPullRequestsReferences --jq
-'.closedByPullRequestsReferences[].url'`. One in a trusted organization shows the work when `gh pr
-view <url> --json state --jq .state` prints `MERGED`. When you find no work for it there or in its
-trusted text, keep the hold and comment `Hold kept:` with the reason and what ends it. Otherwise do
-one of these.
-
-- Nothing else holds it: `triage.py release <owner>/<repo> <N> --label blocked`.
-- Its work is done: close it as completed, with the evidence.
-- It waits for something else: write that wait as "What holds an issue" says and release the label.
-- It waits for the bench: replace `blocked` with `needs-bench`.
-- It waits for something that no script can see, such as a date or a release: write that wait as
-  "What holds an issue" says and release the label.
-
-In doubt, keep the hold and comment `Hold kept: <the reason and what ends it>`, with `Hold kept:`
-at the start of the comment. Never copy another comment's claim that a wait is over without reading
-what the issue still needs.
 
 ## Delegation
 
@@ -1094,8 +1057,8 @@ An issue is launchable when all six tests hold. The action scripts are in
 `agents/repo-owner/scripts/`.
 
 1. `triage.py ready <owner>/<repo>` lists it: it carries a ready label, no hold label
-   (`labels.holds`, which holds `needs-architect`, `needs-bench`, `needs-owner`, `needs-settings`,
-   `batching` and `blocked` in the shipped configuration), no assignee, and no closed or ignored
+   (`labels.holds`, which holds `needs-architect`, `needs-bench`, `needs-owner`, `needs-settings`
+   and `batching` in the shipped configuration), no assignee, and no closed or ignored
    label, and no `Not before:` line that holds it ("What holds an issue").
 2. `trust.py check <owner>/<repo>#<N>` prints `trusted author` or `accepted`.
 3. `deps.py graph <owner>/<repo>` prints no edge into it (`<blocker> -> <owner>/<repo>#<N>`): native

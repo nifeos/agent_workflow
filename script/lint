@@ -181,7 +181,7 @@ SIZE_STEP = 1000
 OVER_LIMIT = {
     "agents/lane.md": 58000,
     "agents/pull-request-reviewer.md": 45000,
-    "agents/repo-owner.md": 110000,
+    "agents/repo-owner.md": 108000,
     "agents/senior-engineer.md": 58000,
     "agents/shepherd.md": 31000,
     "skills/queue/SKILL.md": 129000,

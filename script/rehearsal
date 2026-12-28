@@ -91,7 +91,7 @@ BUGS.
   the self-test of the pass and not here.
 - The returning senior in `reviewer-refused` is a child process of the shepherd's script: the
   shepherd's queued start is not rehearsed, and `selftest_shepherd_seniors` covers it.
-- `inbox.py`, `read.py`, `ruling.py`, `holds.py` and `deps.py migrate`, which an owner also runs,
+- `inbox.py`, `read.py`, `ruling.py` and `deps.py migrate`, which an owner also runs,
   are not run.
 - The stand-in for GitHub knows only what is written in it: a change in GitHub's own answers is not
   seen.
@@ -975,7 +975,7 @@ The `script/senior_model <class>` item may land earlier, citing nifeos/agent_wor
             ],
         },
         'nifeos/record': {
-            'labels': ['repo-ledger', 'triaged', 'blocked', 'request'],
+            'labels': ['repo-ledger', 'triaged', 'needs-bench', 'request'],
             'next': 753,
             'contents': {
                 'design/roadmap/1098-line-editor-outside-review/first-publish.md':
@@ -1007,7 +1007,7 @@ The `script/senior_model <class>` item may land earlier, citing nifeos/agent_wor
 
 Opened by the repo owner of partsfoundry/jh7110_audio_output. The target repository's owner owns the decision to
 accept, defer or decline this request.
-""", ['triaged', 'blocked', 'request'],
+""", ['triaged', 'needs-bench', 'request'],
                      created='2026-12-07T09:08:28Z', updated='2026-12-07T09:08:28Z'),
             ],
         },
