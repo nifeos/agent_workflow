@@ -1,0 +1,14 @@
+memory limit a run past its limit ends and names it
+memory limit the scope of a run that goes on has the MemoryMax of the policy
+memory limit a run beside it goes on, and keeps its scope until its end
+memory limit a detached run records the exit and fails
+memory limit a Claude run past its limit names it
+memory limit a failed run and a killed run do not name it
+memory limit the arguments of a run are unchanged and it has no swap
+memory limit no scope is left behind
+memory limit policy defaults to 16G
+memory limit policy reads the value
+memory limit policy refuses what is not a size
+memory limit none asked for
+memory limit a host without systemd starts the run and says so
+memory limit no scope, a good exit and a word are no memory end

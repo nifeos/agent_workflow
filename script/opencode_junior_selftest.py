@@ -3216,7 +3216,7 @@ def selftest_busy(expect):
             orchestrator = load_orchestrator()
             path = orchestrator.default_state_path()
             ids = load_agent_id()
-            globals()['run_junior'] = lambda *a, override=None, host=None, ceiling=None: ('', 0, 0)
+            globals()['run_junior'] = lambda *a, **k: ('', 0, 0)
 
             def state_of(rows=(), queue=()):
                 orchestrator.save_state(path, {'rows': list(rows), 'queue': list(queue),
@@ -4850,6 +4850,192 @@ def selftest_token_ceiling(expect):
         TRAILERS.update(trailers)
         ROUTES.clear()
         ROUTES.update(routes)
+        os.environ.clear()
+        os.environ.update(saved)
+
+
+def selftest_memory_limit(expect):
+    """The memory limit of a run (#629): the policy key, a host that cannot limit, and, where a
+    systemd user manager runs, real runs in scopes of their own. No model, no network."""
+    live = ('memory limit a run past its limit ends and names it',
+            'memory limit the scope of a run that goes on has the MemoryMax of the policy',
+            'memory limit a run beside it goes on, and keeps its scope until its end',
+            'memory limit a detached run records the exit and fails',
+            'memory limit a Claude run past its limit names it',
+            'memory limit a failed run and a killed run do not name it',
+            'memory limit the arguments of a run are unchanged and it has no swap',
+            'memory limit no scope is left behind')
+    saved = dict(os.environ)
+    stubbed = globals()['run_scope']
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = os.path.realpath(tmp)
+
+            def write(name, text, mode=0o600):
+                path = os.path.join(tmp, name)
+                with open(path, 'w', encoding='utf-8') as f:
+                    f.write(text)
+                os.chmod(path, mode)
+                return path
+
+            def capture(thunk):
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    try:
+                        got = thunk()
+                    except Exception as story:
+                        got = f'raised {type(story).__name__}: {story}'
+                return got, out.getvalue(), err.getvalue()
+
+            orchestrator = load_orchestrator()
+
+            def policy_of(body):
+                path = write('host.toml', body)
+                try:
+                    return orchestrator.load_policy(
+                        env={'AGENT_WORKFLOW_ORCHESTRATOR': path}, announce=False)['run_memory']
+                except orchestrator.Error as err:
+                    return str(err).replace(path, 'P')
+
+            refused = 'P: run_memory must be a size such as "16G" or "512M"'
+            expect('memory limit policy defaults to 16G', policy_of('[host]\nslots = 4\n'), '16G')
+            expect('memory limit policy reads the value',
+                   [policy_of(f'[host]\nrun_memory = "{size}"\n') for size in ('512M', '40G')],
+                   ['512M', '40G'])
+            expect('memory limit policy refuses what is not a size',
+                   [policy_of(f'[host]\nrun_memory = {value}\n') for value in
+                    ('16', '"16"', '"0G"', '"016G"', '"16g"', '"1.5G"', '"infinity"', '"50%"',
+                     '"16G\\n"', '"1234567G"', 'true')], [refused] * 11)
+
+            globals()['run_scope'] = RUN_SCOPE
+            expect('memory limit none asked for', capture(lambda: run_scope(None, 's')),
+                   (([], None), '', ''))
+            empty = os.path.join(tmp, 'empty')
+            os.mkdir(empty)
+            os.environ['PATH'] = empty
+            try:
+                got = capture(lambda: run_scope('64M', 's'))
+            finally:
+                os.environ['PATH'] = saved.get('PATH', os.defpath)
+            expect('memory limit a host without systemd starts the run and says so', got,
+                   (([], None), '',
+                    'opencode_junior: this run has no memory limit: systemctl is missing\n'))
+            expect('memory limit no scope, a good exit and a word are no memory end',
+                   [ended_by_memory(None, -9), ended_by_memory('x.scope', 0),
+                    ended_by_memory('x.scope', 'timeout')], [False] * 3)
+
+            if capture(lambda: run_scope('64M', 's'))[0] == ([], None):
+                print('opencode_junior: selftest: no user manager, the live memory cases did not '
+                      'run')
+                for label in live:
+                    expect(label, None, None)
+                return
+
+            tag = uuid.uuid4().hex[:20]
+            numbers = itertools.count(1)
+
+            def session():
+                """A session of this self-test alone, minted, so that its scope can be found."""
+                made = f'ses_{tag}{next(numbers):06x}'
+                ids.mint(os.environ['AGENT_WORKFLOW_LEDGER'], None, 'opencode', handle=made,
+                         model=FLASH, agent_type=AGENT)
+                return made
+
+            def units(name):
+                shown = subprocess.run(
+                    ['systemctl', '--user', 'list-units', '--all', '--plain', '--no-legend',
+                     f'agent_workflow_run_{name}*'], capture_output=True, text=True).stdout
+                return [line.split()[0] for line in shown.splitlines()]
+
+            def until(condition):
+                deadline = time.monotonic() + 30
+                while not condition():
+                    if time.monotonic() >= deadline:
+                        return False
+                    time.sleep(0.05)
+                return True
+
+            ids = load_agent_id()
+            os.environ.update(
+                HOME=tmp, OPENCODE_BIN=STAND_IN, OPENCODE_DB=os.path.join(tmp, 'opencode.db'),
+                AGENT_WORKFLOW_LEDGER=os.path.join(tmp, 'agents.jsonl'),
+                AGENT_WORKFLOW_ORCHESTRATOR=write(
+                    'policy.toml', '[host]\nslots = 1024\nper_owner = 1024\ndisk_floor_gb = 0\n'
+                    'run_memory = "96M"\n\n[remediate]\nprune_command = ""\n'),
+                GIT_CEILING_DIRECTORIES=os.path.dirname(tmp),
+                FAKE_OPENCODE_PID_FILE=os.path.join(tmp, 'pid'))
+            brief = write('brief.md', 'do the thing')
+            done = os.path.join(tmp, 'done')
+            eat = write('eat.py', 'held = bytearray(400 * 1024 * 1024)\n')
+            eating = f'{shlex.quote(sys.executable)} {shlex.quote(eat)}'
+            story = ('error memory-limit: the run and the commands in it passed [host] run_memory '
+                     '= 96M, and the kernel ended them all; do not start the same command again '
+                     'without script/heavy --memory')
+
+            def start(name, *more, command, wait_for=brief):
+                os.environ.update(FAKE_OPENCODE_RUN=command, FAKE_OPENCODE_RUN_DONE=wait_for,
+                                  FAKE_OPENCODE_SAY='Outcome: done')
+                args = parse(['start', tmp, brief, '--session', name, '--timeout', '60',
+                              *more])[1]
+                return capture(lambda: run_start(args))
+
+            def state_of(name):
+                return read_state(session_path(name, '.json')) or {}
+
+            beside = session()
+            code, _out, _err = start(beside, '--detach', '--pull-request', 'o/r#1',
+                                     command='true', wait_for=done)
+            until(lambda: units(beside))
+            shown = [subprocess.run(['systemctl', '--user', 'show', unit, '-p', 'MemoryMax',
+                                     '-p', 'OOMPolicy'], capture_output=True, text=True)
+                     .stdout.split() for unit in units(beside)]
+
+            alone = session()
+            code_alone, out, err = start(alone, command=eating)
+            lines = out.split('\n\n')[0].split('\n')
+            expect(live[0], (code_alone, 'exit stopped: memory limit' in lines, story in lines,
+                             err), (1, True, True, ''))
+            expect(live[1], (code, [sorted(one) for one in shown]),
+                   (0, [['MemoryMax=100663296', 'OOMPolicy=kill']]))
+            going = (state_of(beside).get('status'), len(units(beside)))
+            write('done', '')
+            until(lambda: state_of(beside).get('status') == 'ended')
+            expect(live[2], (going, state_of(beside).get('exit'), outcome(state_of(beside))),
+                   (('running', 1), 0, 'done'))
+
+            detached = session()
+            code, _out, _err = start(detached, '--detach', '--pull-request', 'o/r#1',
+                                     command=eating)
+            until(lambda: state_of(detached).get('status') == 'ended')
+            state = state_of(detached)
+            expect(live[3], (code, state.get('exit'), outcome(state),
+                             outcome(dict(state, summary='header\n\nOutcome: stopped\n')),
+                             story in str(state.get('summary'))),
+                   (0, MEMORY_LIMIT, 'failed', 'failed', True))
+
+            claude = write('claude', f'#!/bin/sh\n{eating}\nsleep 60\n', 0o700)
+            text, exit_code, code = run_claude(claude, tmp, session(), CLAUDE_OPUS, REVIEW_ROLE,
+                                               'review', 60, memory='96M')
+            expect(live[4], (exit_code, code, story in text.split('\n\n')[0].split('\n')),
+                   (137, 137, True))
+
+            ends = []
+            for command in ('exit 1', 'kill -9 $$'):
+                prefix, unit = run_scope('96M', session())
+                code = run_child([*prefix, 'sh', '-c', command], tmp, dict(os.environ), 60)[0]
+                ends.append((code, ended_by_memory(unit, code)))
+            expect(live[5], ends, [(1, False), (-9, False)])
+
+            prefix, unit = run_scope('96M', session())
+            script = ('printf "%s|" "$@"; '
+                      'cat "/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)/memory.swap.max"')
+            log = run_child([*prefix, 'sh', '-c', script, 'sh', '$HOME', '${HOME}', 'a$$b', '%h'],
+                            tmp, dict(os.environ), 60)[2]
+            expect(live[6], read_text(log, 'log'), '$HOME|${HOME}|a$$b|%h|0\n')
+            until(lambda: not units(f'ses_{tag}'))
+            expect(live[7], units(f'ses_{tag}'), [])
+    finally:
+        globals()['run_scope'] = stubbed
         os.environ.clear()
         os.environ.update(saved)
 
@@ -6722,7 +6908,8 @@ def selftest_orchestrator(expect):
                         for line in lines),
                     f'policy {policy_source} slots=7 per_owner=2 disk_floor_gb=3 '
                     'reserve_usd=1.0 prune_command="" order=oldest-waiting-first '
-                    'minutes_per_rank=60 flash_host=token-pass session_tokens=150000000' in lines,
+                    'minutes_per_rank=60 flash_host=token-pass run_memory=16G '
+                    'session_tokens=150000000' in lines,
                     'budget credit unread (measured cost 0.00 USD)' in lines),
                    (0, True, True, True, True, True, True))
             out = io.StringIO()
@@ -12191,7 +12378,7 @@ def selftest_stable(expect):
             started = []
 
             def run_junior(binary, worktree, run_args, timeout, role, override=None, host=None,
-                           ceiling=None):
+                           ceiling=None, memory=None):
                 rows = orchestrator.snapshot(state_path)['rows']
                 row = next(r for r in rows if r['session'] == run_args[1])
                 started.append((worktree, row['lane'], run_args[3]))
@@ -12669,6 +12856,11 @@ def selftest_claude_run_configuration(expect):
         os.environ.update(saved)
 
 
+# The real `run_scope`. The self-test gives the runs of every part but `memory-limit` no scope, so
+# that no other case depends on the host's systemd.
+RUN_SCOPE = run_scope
+
+
 def selftest(part=None):
     """The self-test, with the agent ledger, the orchestrator state and policy, the config and the
     cache in a scratch directory."""
@@ -12699,9 +12891,11 @@ def selftest(part=None):
         # A session's `gh` mints a token where a configuration is found, and a caller may export
         # one: name a missing file, so a stand-in session's `gh` falls back to the stand-in.
         os.environ['INSTALLATION_TOKEN_CONFIG'] = os.path.join(home, 'no-installation-tokens.toml')
+        globals()['run_scope'] = lambda _memory, _session: ([], None)
         try:
             return selftest_cases(part)
         finally:
+            globals()['run_scope'] = RUN_SCOPE
             for name, value in saved.items():
                 if value is None:
                     os.environ.pop(name, None)
@@ -13754,6 +13948,7 @@ SELFTEST_PARTS = (
     ('route-file', selftest_route_file),
     ('provider', selftest_provider),
     ('token-ceiling', selftest_token_ceiling),
+    ('memory-limit', selftest_memory_limit),
     ('reasoning', selftest_reasoning),
     ('stop', selftest_stop),
     ('claude', selftest_claude),

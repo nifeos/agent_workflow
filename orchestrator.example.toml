@@ -27,6 +27,11 @@ unfinished_exempt = ["o/r", "o/r#7"]
 # A checkout older than this key refuses the file ("unknown key").
 # README.md, "What serves the Flash routes", has the steps.
 # flash_host = "token-pass-then-deepinfra"
+# The most memory that one run may use, commands in it included, `16G` when absent. At the limit the
+# kernel ends that run alone. README.md, "The memory limit of a run", has the details. A checkout
+# older than this key refuses the file ("unknown key"), so add it only once every checkout on the
+# host that starts runs has it, and take it out before one goes back.
+# run_memory = "16G"
 
 [remediate]
 prune_command = "python3 helpers/prune_worktrees.py --remove && python3 helpers/prune_build_output.py --remove"

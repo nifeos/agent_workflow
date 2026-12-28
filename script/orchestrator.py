@@ -9,7 +9,7 @@ variable is unset, the policy is `$XDG_CONFIG_HOME/agent_workflow/orchestrator.t
 `DEFAULTS` and says so once on stderr. A found file overlays `DEFAULTS` key by key; an unknown
 section or key, or a value of the wrong type or range, is refused. The keys are `slots`,
 `per_owner`, `disk_floor_gb`, `reserve_usd`, `unfinished_limit`, `unfinished_exempt`,
-`claude_seniors`, `claude_standard_until`, `flash_host`, `prune_command`, `order`,
+`claude_seniors`, `claude_standard_until`, `flash_host`, `run_memory`, `prune_command`, `order`,
 `minutes_per_rank`, `starts_per_day`, `seat_first`, `seat_skip`, `seats_max`, `new_work_status` and
 `session_tokens`; `load_policy` adds `source`, the path it read or `built-in-defaults`.
 
@@ -47,6 +47,13 @@ value outside `FLASH_HOSTS` makes the whole policy file bad. A checkout older th
 a whole policy file that holds it (`unknown key`), so a person adds it only once every checkout on
 the host that starts runs has this code, and takes it out before one goes back behind it. The name
 `flash_host`, its values and `FLASH_HOSTS` are provisional, minted by lane/429-provider-setting.
+
+`[host]` `run_memory` is the most memory that one run of the launcher may use, a size such as `16G`
+or `512M` in units of 1024 (`MemoryMax` of systemd), and is `16G` when absent, from `CAP_DEFAULTS`.
+A checkout older than the key refuses a whole policy file that holds it (`unknown key`), so a person
+adds it only once every checkout on the host that starts runs has this code, and takes it out before
+one goes back behind it. The name `run_memory` is provisional, minted 2026-12-28 (UTC) by
+lane/629-run-memory-limit.
 
 `[pass]` `starts_per_day` is read by `script/orchestrator pass` and `chain`, is an integer at least 0
 (0 means that neither starts anything) and is 200 when absent, from `PASS_DEFAULTS`. It counts the
@@ -272,14 +279,15 @@ PASS_DEFAULTS = {'starts_per_day': 200, 'seat_first': [], 'seat_skip': [], 'seat
                  'new_work_status': None}
 # The launcher's bounds, apart from DEFAULTS for the same reason.
 CAP_DEFAULTS = {'unfinished_limit': 24, 'unfinished_exempt': [], 'claude_seniors': 0,
-                'claude_standard_until': None, 'flash_host': 'token-pass'}
+                'claude_standard_until': None, 'flash_host': 'token-pass', 'run_memory': '16G'}
 # The launcher's token ceiling, apart from DEFAULTS for the same reason.
 # Name: provisional, minted 2026-12-26 (UTC) by lane/375-spend-limits.
 BUDGET_DEFAULTS = {'session_tokens': 150000000}
 UNFINISHED_ENTRY = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(#[1-9][0-9]*)?')
 SECTIONS = {
     'host': ('slots', 'per_owner', 'disk_floor_gb', 'reserve_usd', 'unfinished_limit',
-             'unfinished_exempt', 'claude_seniors', 'claude_standard_until', 'flash_host'),
+             'unfinished_exempt', 'claude_seniors', 'claude_standard_until', 'flash_host',
+             'run_memory'),
     'remediate': ('prune_command',),
     'queue': ('order', 'minutes_per_rank'),
     'pass': ('starts_per_day', 'seat_first', 'seat_skip', 'seats_max', 'new_work_status'),
@@ -420,6 +428,9 @@ def _check_value(path, key, value):
         if not isinstance(value, str) or value not in FLASH_HOSTS:
             raise Error(f'{path}: flash_host must be one of '
                         + ', '.join(repr(host) for host in FLASH_HOSTS))
+    elif key == 'run_memory':
+        if not isinstance(value, str) or not re.fullmatch(r'[1-9][0-9]{0,5}[MG]', value):
+            raise Error(f'{path}: run_memory must be a size such as "16G" or "512M"')
     elif key == 'unfinished_limit':
         if not _is_int(value) or value < 0:
             raise Error(f'{path}: unfinished_limit must be an integer at least 0')
