@@ -1,0 +1,15 @@
+stop: the parent ends its run
+stop: wait says who stopped it
+stop: another agent is refused
+stop: a run that is not going is refused
+stop: a launched session stops only its own
+stop: a second stop sends no second signal
+stop: no process found
+stop: a signal that is not permitted is refused
+stop: a launcher that is gone at the signal has ended
+stop: a damaged orchestrator state is refused
+stop: a ledger that cannot be read is refused
+stop: a pid that another session holds is refused
+stop: a mark of an earlier run is not shown
+stop: a foreground run
+stop: parse

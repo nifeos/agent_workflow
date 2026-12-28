@@ -398,6 +398,13 @@ owner line keeps the lane from the hand-off on. By what it prints:
 - `is closed`, `is merged`, or `names the owner <other>`: nobody wants the start any more. Remove the
   record with `script/opencode_junior withdraw <session>`. When the lane is open with owner `none`
   or another live owner, that owner or the routing table takes it from there.
+- `is set aside`: the pull request that the record names does not exist, as when the number is that
+  of an issue. Nothing starts that junior any more, and `status` lists the record as `hand-off-aside
+  <session> ... reason=<why>`. Its lane, the pull request whose owner line names that junior, needs
+  a new hand-off: `script/stale_lanes` gives it the route `new-lane`. A new hand-off in the lane's
+  worktree removes the record. Leave it while the lane is open, since the start of a Claude senior
+  reads there that the junior has ended. When that lane is closed or merged, remove the record with
+  `script/opencode_junior withdraw <session>`.
 - Anything else: the hand-off waits as before, unless `status` no longer lists it, in which case its
   junior waiter tells what happened. Report the message to the architect, or to the orchestrator
   when you are not the orchestrator. Report also a `hand-off-starting <session>` line of `status`
@@ -505,7 +512,7 @@ repository owner sets (`agents/repo-owner.md`, test 6). Over a `claude_seniors` 
 refuses an opencode senior on it, and that label, set by a trusted account, is the proof for its
 first Opus senior. A pass alone starts it on such a host (`script/orchestrator_opus_issues.py`), one
 in a pass and at most two runs for one labelling. Then, as after three refused starts, the pass posts
-an `Ask:` on the issue and adds `blocked`. Setting the label again permits two more runs:
+an `Ask:` on the issue and adds `needs-owner`. Setting the label again permits two more runs:
 `triage.py release <owner>/<repo> <N> --label security`, then `triage.py security <owner>/<repo>
 <N>`, since GitHub records no event for a label that is already there. A lane that a pass started
 from an issue is counted `opus-elsewhere` after its first draft when no session state on the host
@@ -654,6 +661,9 @@ line, ignore any other author's, and take the newest trusted one.
 Whoever starts a plan or final reviewer starts it under `script/review_wait run <owner>/<repo>#<N>
 -- start ...`, which is the waiter on its exit: the launcher's foreground `start` returns when the
 reviewer ends, and `review_wait` then reads the pull request for a review dated after the start.
+It gives the reviewer a `final` brief with one line more, `Review kind: <line>`: whether the review
+is short or full, and for a short one the commit that the last review read. Never write that line
+yourself. It is a help, and the reviewer still runs `script/review_wait kind`.
 The exit is the event, so the lane's next step starts when the review lands, and no sweep is the
 mover between them. A starter that is not the shepherd (a top-level session) adds `--wake
 <checkout> --parent <uuid>`, which starts one detached shepherd run for that pull request with the
@@ -689,7 +699,7 @@ judge from a dependency's name whether it is ours, and never arm on this table:
 | `rebase` | comment `@dependabot rebase`; the row is `parked: sweep (dependabot command)` |
 | `check` | read the failed checks' logs. A flake or an infrastructure failure is re-run once, by its row in "Routing". A check that fails on the default branch too is a bug that has already merged. When an open `main-red` issue by a trusted author (by the test in "Seating owners") names the failure, start nothing and push nothing; the row is `parked: sweep (main red)`, and this row, not the `main-red` row in "Routing", decides at the next sweep. Otherwise, when a trusted comment on the pull request opens `Escaped defect:` and names the check, start nothing; when, besides, no open `escaped-defect` issue names the check and `script/owner_state show <the owner string in that comment>` prints neither `running` nor `idle`, report it to the orchestrator. When no such comment is there, route it as an escaped defect and, only once the senior has started, comment `Escaped defect: <the failed checks> in <the arm run's URL>, with <the senior's owner string>`. When the start is refused, post no comment, and the next sweep tries again. The row is `parked: sweep (escaped defect)`. When the default branch has the fix and this head does not contain it, comment `@dependabot rebase`; the row is `parked: sweep (dependabot command)`. Any other failure is work for a lane: file the issue and the `Dependency lane:` comment as the `needs-lane` row below says, with the arm run's URL as printed in place of the review's in the `Dependency lane:` comment, with the failed runs linked in the issue, and with a lane ordered to make the bump and to fix what fails. The row is `parked: sweep (lane issue)` |
 | `armed` | the mover is `queue` |
-| `setting` | the arm workflow arms only where the repository allows auto-merge and exactly one merge method. When no trusted comment on the pull request opens `Arming setting:`, file an issue in the repository with the Work form, titled `Settings request: auto-merge and one merge method`, with the label `blocked`. It links the pull request and the arm run and gives what the line prints as allowed ("Settings requests"). Then comment `Arming setting: <the issue's URL>`. The row is `parked: sweep (setting issue)`. When the issue in that comment is closed and the word is still `setting`, report it to the orchestrator |
+| `setting` | the arm workflow arms only where the repository allows auto-merge and exactly one merge method. When no trusted comment on the pull request opens `Arming setting:`, file an issue in the repository with the Work form, titled `Settings request: auto-merge and one merge method`, then hold it with `agents/repo-owner/scripts/triage.py hold <owner>/<repo> <M> --label needs-settings`. It links the pull request and the arm run and gives what the line prints as allowed ("Settings requests"). Then comment `Arming setting: <the issue's URL>`. The row is `parked: sweep (setting issue)`. When the issue in that comment is closed and the word is still `setting`, report it to the orchestrator |
 | `label` | the label is left from an older head or an older judgment, and the arm workflow does not arm while it is on: remove `dependency-review`, then `gh run rerun <run id> -R <owner>/<repo>`; the row is `parked: sweep (arm run)` |
 | `rerun` | `gh run rerun <run id> -R <owner>/<repo>`, without `--failed`, so that it judges the head again; the row is `parked: sweep (arm run)`. When GitHub refuses the re-run, report it to the orchestrator |
 | `stuck` | the arm workflow ran twice and did not arm it: report the run's URL to the orchestrator |
@@ -1101,14 +1111,16 @@ Each sweep runs these steps:
    when its named work landed, or comment why it stays open (a hardware run, a later release, a
    condition the pull request did not meet). Closing the issue, commenting or any edit moves its
    update time past the merge, so the row leaves the next sweep. A comment never ends a hold. Leave
-   the label `blocked` to the repository's owner, whom a pass seats, where it may, once every
-   blocker of the issue that a script can read has landed ("Seating owners").
+   a hold label to the repository's owner. Until nifeos/agent_workflow#810, a pass seats the owner,
+   where it may, for an issue that still carries `blocked`, once every blocker of it that a script
+   can read has landed ("Seating owners").
 8. Open `weekly-failure` issues in both organizations each need a lane. Which crate repositories are
    behind the newest crate-workflows tag is read from the open `pin-drift` issue in
    nifeos/agent_workflow, not remembered: the weekly pin drift workflow maintains it. List the open
    settings requests with
-   `gh search issues --owner nifeos --owner partsfoundry --state open --label blocked "Settings request" in:title`,
-   and report each as `ORCHESTRATOR <issue URL> settings request` ("Settings requests").
+   `gh search issues --owner nifeos --owner partsfoundry --state open --label needs-settings "Settings request" in:title`,
+   and once more with `--label blocked` for a request from before that label, and report each as
+   `ORCHESTRATOR <issue URL> settings request` ("Settings requests").
 9. Any row without a mover gets one in the same turn, by the routing table. A pull request
    `script/stale_lanes` listed is such a row. When the routing table gives a mover GitHub does not
    record (`parked: ...` or `watcher on ...`), record it in the local state with
@@ -1196,7 +1208,9 @@ lanes at once, the same value that bounds seats per repository; a host whose `pe
 the free slots fills a seat's lanes only that far. A seat's lane can also be refused while
 `status` shows free slots, when a pass keeps those slots for the work that waits
 (`slots kept <n> for waiting work, <m> free`). The seat then launches nothing more, as at
-`slots full`.
+`slots full`. At `slots full` a seat may queue one start with `--request`. It is then no seat lane:
+it starts from the queue, outlives the seat, and counts under the seat's owner string for
+`per_owner` (`agents/repo-owner.md`, "Requested starts").
 
 A seating pass reads the repositories that have a ledger issue, in name order:
 
@@ -1215,6 +1229,8 @@ nifeos/agent_workflow. Step 0 comes first, once for each check and before that c
    checkout stays where it is, and the report gives that line and the `commit` line of
    `script/opencode_junior status`, which says how far behind main the runs are. When it exits 1
    with only a line that begins `stable_worktree:`, the report gives that line for the architect.
+   When `script/orchestrator status` prints `checkout changed since <time>: <files>`, no pass starts
+   anything. The report gives that line for the principal, and nobody puts a file back unread.
    The pass goes on, and a start that is refused for the same reason ends it.
    `script/orchestrator pass` runs `move` itself: it ends when it moved the checkout, and it starts
    its reviews, seats and sweeps in a worktree of current main, so a checkout that stays behind
@@ -1241,7 +1257,9 @@ once that issue is closed. The orchestrator's session leaves such a repository a
 section of the host's policy, and at the cap on unfinished pull requests it seats an owner for a
 ready or an untriaged issue only when the launcher would start its lane
 (`script/orchestrator_pass.py`, "THE SEATS"). The orchestrator's session keeps to the same values
-when it seats.
+when it seats. A repository's best startable issue takes the effective Priority from the issues
+behind it, and more issues behind break the tie before waiting time (`script/orchestrator_pass.py`,
+"THE SEATS").
 While the gateway's status that `[pass] new_work_status` names says to start no new work, a pass
 seats only for a red `main` and starts no first senior of a security issue ("NEW WORK" there).
 

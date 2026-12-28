@@ -21,8 +21,8 @@ THE SECURITY TEST. A lane is `security` when any of these holds:
   - in nifeos/agent_workflow:
     - the rule hook and tool permissions: `script/hooks/`, `opencode/plugins/rule_hook/`,
       `script/opencode_junior` (which holds `ROLES`, the role permission lists and the
-      nested-start guard), and `script/senior_model` (the security routing: changing it is a
-      security change);
+      nested-start guard), `script/opencode_junior_selftest.py` (which the launcher runs in its own
+      names), and `script/senior_model` (the security routing: changing it is a security change);
     - workflow permissions and tokens: `.github/workflows/`;
     - the outbox approver: the `[outbox]` table of `agents/repo-owner/config.toml`, the `outbox`
       default in `agents/repo-owner/scripts/config.py`, and `agents/repo-owner/scripts/outbound.py`;
@@ -103,6 +103,7 @@ SECURITY_PATHS = {
         'script/hooks/*',
         'opencode/plugins/rule_hook/*',
         'script/opencode_junior',
+        'script/opencode_junior_selftest.py',
         'script/senior_model',
         '.github/workflows/*',
         'agents/repo-owner/scripts/outbound.py',

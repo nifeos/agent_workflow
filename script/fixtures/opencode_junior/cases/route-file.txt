@@ -1,0 +1,203 @@
+route file the form is as specified
+route file the roles are those that a run may have
+route file refuses color in a role
+route file refuses description in a role
+route file refuses mode in a role
+route file refuses permissions in a role
+route file refuses $schema at the top
+route file refuses compaction at the top
+route file refuses experimental at the top
+route file refuses tool_output at the top
+route file refuses the role no-such-role
+route file refuses permissions for the orchestrator
+route file refuses mode for the orchestrator
+route file refuses prompt for the orchestrator
+route file refuses a tracked route for the orchestrator
+route file refuses permissions for junior-engineer
+route file refuses mode for junior-engineer
+route file refuses permissions for research-gatherer
+route file refuses mode for research-gatherer
+route file refuses permissions for senior-engineer
+route file refuses mode for senior-engineer
+route file refuses permissions for lane
+route file refuses mode for lane
+route file refuses permissions for shepherd
+route file refuses mode for shepherd
+route file refuses permissions for technical-writer
+route file refuses mode for technical-writer
+route file refuses permissions for pull-request-reviewer
+route file refuses mode for pull-request-reviewer
+route file refuses permissions for organization-steward
+route file refuses mode for organization-steward
+route file refuses permissions for repo-owner
+route file refuses mode for repo-owner
+route file refuses openrouter beside gateway
+route file refuses openrouter for gateway
+route file refuses vercel beside gateway
+route file refuses vercel for gateway
+route file refuses one more key at gateway
+route file refuses one more key at settings
+route file refuses one more key at compatibility
+route file refuses one more key at m
+route file refuses one more key at capabilities
+route file refuses one more key at limit
+route file refuses one more key at providers
+route file refuses one more key at agents
+route file refuses a long key
+route file refuses no package
+route file refuses no settings
+route file refuses no models
+route file refuses no baseURL
+route file refuses no apiKey
+route file refuses no model
+route file refuses providers []
+route file refuses agents []
+route file refuses gateway 'x'
+route file refuses junior-engineer 'x'
+route file refuses settings []
+route file refuses compatibility []
+route file refuses models []
+route file refuses models {}
+route file refuses m 1
+route file refuses limit []
+route file refuses capabilities []
+route file refuses tools 'y'
+route file refuses tools 1
+route file refuses input 'text'
+route file refuses input [1]
+route file refuses output {}
+route file refuses context '1'
+route file refuses context True
+route file refuses context 0
+route file refuses context 9007199254740992
+route file refuses output True
+route file refuses name 1
+route file refuses name 1
+route file refuses model 1
+route file refuses package 1
+route file refuses package '@opencode/ai/providers/openai-compatiblex'
+route file refuses package '@ai-sdk/openai'
+route file refuses reasoningField 1
+route file refuses reasoningField 'thought'
+route file refuses maxTokensField 1
+route file refuses maxTokensField 'maxTokens'
+route file refuses baseURL 1
+route file refuses baseURL 'http://u:p@gw.invalid/v1'
+route file refuses baseURL 'http://gw.invalid:4000/v1?a=1'
+route file refuses baseURL 'ftp://gw.invalid'
+route file refuses baseURL 'http:///v1'
+route file refuses apiKey 1
+route file refuses apiKey 'sk-plain'
+route file refuses apiKey '{env:X}'
+route file refuses apiKey '{file:secret-key}'
+route file refuses apiKey '{file:<tmp>/secret-key}x'
+route file refuses '$' in baseURL
+route file refuses '$' in name
+route file refuses '$' in input
+route file refuses '{' in baseURL
+route file refuses '{' in name
+route file refuses '{' in input
+route file refuses '{' in apiKey
+route file refuses '}' in baseURL
+route file refuses '}' in name
+route file refuses '}' in input
+route file refuses '}' in apiKey
+route file refuses '\\' in baseURL
+route file refuses '\\' in name
+route file refuses '\\' in input
+route file refuses '\\' in apiKey
+route file refuses '\n' in baseURL
+route file refuses '\n' in name
+route file refuses '\n' in input
+route file refuses '\n' in apiKey
+route file refuses a name of 61
+route file refuses the model key M
+route file refuses the model key m$
+route file refuses the model key m{
+route file refuses the model key m/a
+route file refuses the model key .m
+route file refuses a limit of 1e6
+route file refuses a limit of 1e400
+route file refuses half a surrogate pair
+route file refuses {file:/secret-key} in name
+route file refuses {env:X} in name
+route file refuses \u007bfile:/secret-key} in name
+route file refuses \u007benv:X} in name
+route file refuses {file:/secret-key} in baseURL
+route file refuses {env:X} in baseURL
+route file refuses \u007bfile:/secret-key} in baseURL
+route file refuses \u007benv:X} in baseURL
+route file refuses {file:/secret-key} in input
+route file refuses {env:X} in input
+route file refuses \u007bfile:/secret-key} in input
+route file refuses \u007benv:X} in input
+route file refuses the same model in a role
+route file refuses a tracked route in a role
+route file refuses a key twice at the top
+route file refuses a key twice in a role
+route file refuses NaN
+route file refuses Infinity
+route file refuses malformed JSON
+route file refuses a comment
+route file refuses no UTF-8
+route file refuses an empty file
+route file refuses 200000 brackets
+route file refuses 5000 digits
+route file refuses a list
+route file accepts the good file
+route file accepts {}
+route file accepts no agents
+route file accepts one role
+route file accepts baseURL https://[::1]:8/v1
+route file accepts apiKey {file:/a$b}
+route file accepts context 9007199254740991
+route file accepts reasoningField reasoning
+route file accepts reasoningField reasoning_content
+route file accepts reasoningField reasoning_text
+route file accepts maxTokensField max_tokens
+route file accepts maxTokensField max_completion_tokens
+route file accepts input ['text', 'image', 'audio', 'video', 'pdf']
+route file accepts the role junior-engineer alone
+route file accepts the role research-gatherer alone
+route file accepts the role senior-engineer alone
+route file accepts the role lane alone
+route file accepts the role shepherd alone
+route file accepts the role technical-writer alone
+route file accepts the role pull-request-reviewer alone
+route file accepts the role organization-steward alone
+route file accepts the role repo-owner alone
+route file accepts the role orchestrator alone
+route file refuses a named pipe
+route file refuses an absent file
+route file refuses a folder
+route file refuses a relative path
+route file refuses no read permission
+route file unset and empty leave the run as it was
+route file {} is copied too
+route file copy has the plain brace
+route file run_junior refuses a bad file
+route file run_child uses the paths it is given
+route file session_config without a route is as before
+route file session_config with roles alone adds nothing
+route file session_config adds the model of the session alone
+route file session-config carries the model of the session
+route file session-config refuses a bad file
+route file a start leaves the orchestrator out of the copy
+route file a continue leaves the orchestrator out of the copy
+route file the copy of the orchestrator alone has no agents
+route file start refuses the orchestrator as an agent
+route file a start gives opencode the copy, mode 0600
+route file the copy stays when the host file changes and goes
+route file the result and cost are as without it
+route file a relative cache folder gives an absolute copy
+route file start refuses a bad file
+route file continue refuses a bad file
+route file drain refuses a bad file
+route file junior-start refuses a bad file
+route file status refuses a bad file
+route file hand-off takes no note of a bad file
+route file a queued start and a hand-off go on waiting
+route file withdraw takes no note of a bad file
+route file wait and stop of a running session go on
+route file check goes on
+route file agent goes on

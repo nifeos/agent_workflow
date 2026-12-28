@@ -1,0 +1,12 @@
+a signal that finds the wait's lock taken ends the run
+a second signal during the ending is ignored
+a signal after the exit was collected leaves the result
+a signal wins over a timeout
+a signal before the child can be ended ends it before the wait
+a long wait is taken in slices
+a wait in slices ends at its timeout
+a child that cannot start leaves the signal handlers as they were
+a failure after the start ends the child
+a signal at any line before the wait ends the child
+a status row asks from the checkout when the current directory is gone
+a signal during a timeout's ending starts no second one

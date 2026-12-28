@@ -5,7 +5,7 @@ the timer of the passes on or off.
     script/orchestrator pause
     script/orchestrator stop [--now | --grace <minutes>]
     script/orchestrator start
-    script/orchestrator status
+    script/orchestrator status [--refresh]
     script/orchestrator pass [--dry-run]
     script/orchestrator take <session>
     script/orchestrator timer on
@@ -42,7 +42,9 @@ keeps the queue and starts nothing from it, and last, when a run was cut short,
 `interrupted <n>; script/orchestrator status lists them`; it resumes none of them. `status` prints
 the gate as `started`, `started since <since>`, `paused since <since>` or `stopped since <time>`;
 then what `script/opencode_junior status --line` prints, its
-stderr with it, through `run_status`; then, while a hold on the provider stands for the host that
+stderr with it, through `run_status`, but with the kept launchable count and its age, however old,
+and `launchable unread` when none is kept: only `status --refresh` reads the count when it is due
+(nifeos/agent_workflow#774); then, while a hold on the provider stands for the host that
 `flash_host` names, the `provider` line of `script/opencode_junior status`; then when the next sweep
 of a pass is due, as `next sweep due <time>` or `next sweep due now`, or why that cannot be said, as
 `next sweep: <word>` with the word `sweep-runs`, `sweep-queued` or `sweep-unread`, or `next sweep:
@@ -69,7 +71,8 @@ it prints `checkout not moved since <time> (<why>)` when the newest lines of `pa
 say that the checkout is behind main, since `script/stable_worktree move` looks for a run in the
 checkout before it compares commits. When the last pass ended `on-branch`, it prints there `checkout
 on a branch since <time>: no pass starts anything`, with the time of the first of the newest passes
-that all ended so.
+that all ended so. When the last two passes or more all ended `checkout-changed`, it prints there
+`checkout changed since <time>: <files>; no pass starts anything until these are put back`.
 
 `pass` does one round and exits. It first moves its checkout with `script/stable_worktree move`, and
 ends there when it moved it. Then it starts the waiting reviews, the juniors whose hand-offs wait on
@@ -138,7 +141,10 @@ variable selects the process table. `status` and `pass --dry-run` are allowed th
 change nothing. `take` is allowed there too, since the shepherd that must run it is a launched
 session: it starts and stops nothing, changes neither the gate nor the queue nor a policy, and the
 most a wrong call does is to leave one ended lane to the next sweep. It does not read the gate,
-since a sweep that runs on while the fleet is paused still has to say what it takes. Any other
+since a sweep that runs on while the fleet is paused still has to say what it takes. A `pass`, a
+dry one too, and `status --refresh` put `script/session_path` first on their `PATH`, so their reads,
+and those of the scripts they run, go with the `github-reads` token wherever `script/gh_reads.py`
+lets them, and with the login when that fails. Any other
 argument list prints the usage on stderr and exits 2, and an `Error` or a `Failure` prints
 `orchestrator: <message>` on stderr and exits 1. `--selftest` runs the command in process over a
 scratch `XDG_STATE_HOME`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME` and `AGENT_WORKFLOW_ORCHESTRATOR`,
@@ -182,6 +188,8 @@ state key gate; `pass` is provisional, minted 2026-12-22 (UTC) by lane/388-orche
 Provisional, minted 2026-12-23 (UTC) by lane/387-stop: `stop`, `--now`, `--grace`, the state keys
 `stopped` and `interrupted`, `set_stopped`, `stopped_since` and `script/orchestrator_stop.py` with
 its names; and by lane/387-status-reasons: `script/orchestrator_resume.py` with its names.
+Provisional, minted 2026-12-28 (UTC) by lane/774-app-reads: `status --refresh` and
+`use_session_gh`.
 """
 
 import contextlib
@@ -402,7 +410,13 @@ def command_timer(command, module, timer=None):
     return 0
 
 
-def command_status(junior, module, count=None, timer=None):
+def use_session_gh(junior):
+    """Put `script/session_path` of this checkout first on this process's `PATH`, so that each `gh`
+    that it or a child of it runs is the program there (`script/gh_reads.py`)."""
+    os.environ['PATH'] = junior.with_session_path(os.environ.get('PATH'))
+
+
+def command_status(junior, module, count=None, timer=None, refresh=False):
     """Print the gate, the last pass, the timer, the launcher's status line, when the next sweep is
     due, each run going and each run that was cut short."""
     state = module.snapshot()
@@ -414,6 +428,9 @@ def command_status(junior, module, count=None, timer=None):
     branched = load_pass().on_branch_since(module)
     if branched is not None:
         print(f'checkout on a branch since {branched}: no pass starts anything')
+    changed = load_pass().checkout_changed(module)
+    if changed is not None and changed[0] >= 2:
+        print(load_pass().CHANGED_TEXT.format(*changed[1:]))
     times = load_timer()
     try:
         # this process's environment: the `env` of `run` serves the session guard alone
@@ -422,7 +439,7 @@ def command_status(junior, module, count=None, timer=None):
     except times.TimerError:
         word = 'unread'
     print(f'timer {word}')
-    junior.run_status(junior.parse(['status', '--line'])[1], count=count)
+    junior.run_status(junior.parse(['status', '--line'])[1], count=count, refresh=refresh)
     held = junior.provider_line(module, module.load_policy(announce=False)['flash_host'])
     if held is not None:
         print(held)
@@ -449,7 +466,7 @@ def command_status(junior, module, count=None, timer=None):
 
 
 def run(command, env=None, table=None, pid=None, count=None, dry=False, timer=None,
-        session=None, grace=None, stop=None):
+        session=None, grace=None, stop=None, refresh=False):
     """Carry out `command`, with the paths read from the environment; its exit code.
 
     `grace` is that of `stop`, in minutes, and `stop` holds a case's `table`, `kill`, `clock` and
@@ -471,10 +488,13 @@ def run(command, env=None, table=None, pid=None, count=None, dry=False, timer=No
                                  stopping.GRACE_MINUTES if grace is None else grace,
                                  **(stop or {}))
         if command == 'status':
-            return command_status(junior, module, count, timer)
+            if refresh:
+                use_session_gh(junior)
+            return command_status(junior, module, count, timer, refresh)
         if command in TIMER_COMMANDS:
             return command_timer(command, module, timer)
         if command == 'pass':
+            use_session_gh(junior)
             return load_pass().run_pass(junior, module, ROOT, dry=dry)
         if command == 'take':
             return load_pass().take(junior, module, session,
@@ -497,6 +517,8 @@ def main(argv):
         return selftest()
     if len(argv) == 2 and argv[1] in COMMANDS:
         return run(argv[1])
+    if argv[1:] == ['status', '--refresh']:
+        return run('status', refresh=True)
     if argv[1:] == ['stop', '--now']:
         return run('stop', grace=0)
     if len(argv) == 4 and argv[1:3] == ['stop', '--grace'] and re.fullmatch('[0-9]+', argv[3]):
@@ -512,6 +534,29 @@ def main(argv):
 
 
 # ---- the self-test -----------------------------------------------------------------------------
+
+@contextlib.contextmanager
+def compiled_once():
+    """While it holds, a script that is loaded again, and whose file has not changed since, is run
+    again but not compiled again: the passes of the self-test load the same few scripts thousands
+    of times. Name: provisional, minted 2026-12-28 (UTC) by lane/690-split-launcher-selftest."""
+    loader = importlib.machinery.SourceFileLoader
+    kept = {}
+
+    def get_code(self, name):
+        path = self.get_filename(name)
+        now = os.stat(path)
+        key = (path, now.st_ino, now.st_size, now.st_mtime_ns)
+        if key not in kept:
+            kept[key] = super(loader, self).get_code(name)
+        return kept[key]
+
+    loader.get_code = get_code
+    try:
+        yield
+    finally:
+        del loader.get_code
+
 
 def selftest():
     """Every case, with the real `systemctl`, `loginctl` and `kill` out of reach for all of them:
@@ -530,7 +575,8 @@ def selftest():
     times.run_command = out_of_reach
     stopping.kill_process = unkillable
     try:
-        return selftest_cases()
+        with compiled_once():
+            return selftest_cases()
     finally:
         times.run_command = real
         stopping.kill_process = real_kill
@@ -551,6 +597,18 @@ def selftest_cases():
         cases += 1
         if got != want:
             failures.append(f'{label}: got {got!r}, want {want!r}')
+
+    with tempfile.TemporaryDirectory() as home:
+        path = os.path.join(home, 'twice')
+        loader = importlib.machinery.SourceFileLoader('twice', path)
+        made = []
+        for text in ('first = 1\n', None, 'second = 22\n'):
+            if text is not None:
+                with open(path, 'w', encoding='utf-8') as f:
+                    f.write(text)
+            made.append(loader.get_code('twice'))
+        expect('compiled_once keeps an unchanged script and compiles a changed one again',
+               (made[1] is made[0], made[2].co_names), (True, ('second',)))
 
     @contextlib.contextmanager
     def scratch():
@@ -606,7 +664,7 @@ def selftest_cases():
 
     try:
         with scratch():
-            code, out, _err = say('status', count=lambda: 0, **person)
+            code, out, _err = say('status', count=lambda: 0, refresh=True, **person)
             expect('no state file reads started',
                    (code, out.split('\n')[:4]),
                    (0, ['started', 'last pass none', 'timer off',
@@ -880,6 +938,15 @@ def selftest_cases():
             expect('checkout on a branch', (told[0], told[1].split('\n')[1:4]),
                    (0, [f'last pass {lines[1]}', 'checkout on a branch since 2026-12-01T12:45:00Z: '
                         'no pass starts anything', 'timer off']))
+            for at, then in ((55, 'timer off'),
+                             (56, 'checkout changed since 2026-12-01T12:55:00Z: M a; no pass '
+                                  'starts anything until these are put back')):
+                ended = f'2026-12-01T12:{at}:00Z pass: started 0 \u00b7 checkout-changed (M a)'
+                with open(os.path.join(folder, 'pass.log'), 'a', encoding='utf-8') as f:
+                    f.write(ended + '\n')
+                told = say('status', count=lambda: 0, **person)
+                expect('checkout changed', (told[0], told[1].split('\n')[1:3]),
+                       (0, [f'last pass {ended}', then]))
 
         with scratch():
             hold = _junior.load_provider_hold()
@@ -981,7 +1048,7 @@ def selftest_cases():
             def unread():
                 raise RuntimeError('no network')
 
-            unreadable = say('status', count=unread, **person)
+            unreadable = say('status', count=unread, refresh=True, **person)
             expect('status with one live row and one dead one lists the live one alone',
                    ([line.split(' ')[1] for line in runs],
                     runs[0].split(' ')[2] in ('125m', '126m') if runs else False,
@@ -995,7 +1062,7 @@ def selftest_cases():
         with scratch():
             path = module.default_state_path()
             write(path, empty())
-            kept_count = say('status', count=lambda: 0, **person)
+            kept_count = say('status', count=lambda: 0, refresh=True, **person)
             kept = _junior.launchable_path(module)
             late = minutes_ago(6)
             _junior.write_launchable(kept, {'count': 0, 'read': late, 'tried': late,
@@ -1004,7 +1071,7 @@ def selftest_cases():
             def unread():
                 raise RuntimeError('no network')
 
-            older = say('status', count=unread, **person)
+            older = say('status', count=unread, refresh=True, **person)
             expect('status prints an older count when a refresh is refused',
                    (kept_count[0], older[0],
                     'launchable 0 (6 min old)' in older[1].split('\n')[3],
@@ -1012,6 +1079,70 @@ def selftest_cases():
                    (0, 0, True,
                     'opencode_junior: launchable count not refreshed: '
                     'RuntimeError: no network'))
+        with scratch():
+            path = module.default_state_path()
+            write(path, empty())
+            kept = _junior.launchable_path(module)
+
+            def unasked():
+                raise AssertionError('status read the count')
+
+            absent = say('status', count=unasked, **person)
+            made = os.path.exists(kept)
+            late = minutes_ago(400)
+            record = {'count': 7, 'read': late, 'tried': late, 'problem': 'Failure: refused'}
+            _junior.write_launchable(kept, record)
+            old = say('status', count=unasked, **person)
+            expect('status alone reads no count',
+                   (absent[0], absent[1].split('\n')[3], absent[2].strip(), made, old[0],
+                    old[1].split('\n')[3], old[2], _junior.read_launchable(kept)),
+                   (0, f'slots 0/4 {separator} launchable unread {separator} queued 0',
+                    'opencode_junior: launchable unread: no count is kept; '
+                    'script/opencode_junior status --line reads one', False, 0,
+                    f'slots 0/4 {separator} launchable 7 (400 min old) {separator} queued 0', '',
+                    record))
+
+        with scratch():
+            real_run, asked = globals()['run'], []
+            globals()['run'] = lambda command, **options: asked.append((command, options)) or 0
+            try:
+                with contextlib.redirect_stderr(io.StringIO()):
+                    codes = [main(['orchestrator', *words]) for words in (
+                        ['status'], ['status', '--refresh'], ['status', '--line'])]
+            finally:
+                globals()['run'] = real_run
+            expect('status takes --refresh alone', (codes, asked),
+                   ([0, 0, 2], [('status', {}), ('status', {'refresh': True})]))
+
+        with scratch() as home:
+            # no App is configured here, so the program answers with the login; `script/gh_reads
+            # --selftest` has the refused tokens
+            programs = os.path.join(home, 'programs')
+            os.mkdir(programs)
+            with open(os.path.join(programs, 'gh'), 'w', encoding='utf-8') as f:
+                f.write('#!/bin/sh\necho "[]"\n')
+            os.chmod(os.path.join(programs, 'gh'), 0o755)
+            passes, before, found = load_pass(), os.environ['PATH'], {}
+            real_pass, real_status = passes.run_pass, globals()['command_status']
+
+            def seen(name):
+                found[name] = (shutil.which('gh'), _junior.gh_read(
+                    'pr', 'list', '-R', 'o/r', '--json', 'number'))
+                return 0
+
+            passes.run_pass = lambda *_args, **_options: seen('pass')
+            globals()['command_status'] = lambda *_args, **_options: seen('status')
+            try:
+                for command, options in (('pass', {}), ('status', {'refresh': True})):
+                    os.environ['PATH'] = programs + os.pathsep + before
+                    say(command, **options, **person)
+            finally:
+                os.environ['PATH'] = before
+                passes.run_pass, globals()['command_status'] = real_pass, real_status
+            expect('a pass and a refresh read through the session gh, which falls back',
+                   found, dict.fromkeys(('pass', 'status'), (
+                       os.path.join(ROOT, 'script', 'session_path', 'gh'), '[]\n')))
+
         # ---- the timer ----
 
         class Timer:

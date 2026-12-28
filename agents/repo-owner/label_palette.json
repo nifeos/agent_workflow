@@ -1,5 +1,6 @@
 {
   "architect-ruled": "0e8a16",
+  "batching": "bfd4f2",
   "blocked": "554400",
   "escaped-defect": "00ff00",
   "held-by-lane": "ffaa77",
@@ -7,6 +8,8 @@
   "main-red": "cc0000",
   "needs-architect": "b60205",
   "needs-bench": "667788",
+  "needs-owner": "006b75",
+  "needs-settings": "5319e7",
   "outbound-pending": "ff1177",
   "outbound-sent": "444433",
   "pin-drift": "224477",

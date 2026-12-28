@@ -213,8 +213,9 @@ yourself otherwise is a pull request's body or a comment.
      names the junior, so when it says `none`, take the lane again for the junior's owner string.
      Post a comment whose last line is that line, end with it, and do nothing more in the worktree.
      A session outside yours starts the junior once you have ended (`skills/queue/SKILL.md`, "The
-     junior hand-off"). If `hand-off` is refused, take the lane back for your own owner string and
-     stop.
+     junior hand-off"). If `hand-off` says that the number `is not a pull request`, run it again
+     with the number of the lane's pull request. If it is refused for another reason, take the lane
+     back for your own owner string and stop.
 
    A bracketed lane runs one junior at a time. Stay with the junior instead (supervised) only when
    your brief says so, or on the fallback. To supervise, run `start` without `--detach` as a
@@ -454,7 +455,7 @@ review is Claude's, in a session of its own.
 The lane's class picks its senior's model: `script/senior_model <class>` picks it, and its
 docstring states the four-condition security test. Every senior lane that is not security work,
 whatever its kind, runs on DeepSeek V4.1 Flash 1214 under opencode; a security lane runs on
-Claude Opus under Claude Code, which no opencode session starts: it is reported to the
+Claude Opus under Claude Code: it is reported to the
 principal, or a pass starts it on a host whose policy sets `claude_seniors`
 (`skills/queue/SKILL.md`, "The Opus senior"). A standard senior
 starts with `script/opencode_junior start <worktree> <brief> --agent senior-engineer --parent

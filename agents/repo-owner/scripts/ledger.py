@@ -28,8 +28,12 @@ The `Now` header prints the number of work in progress items as `## Now (WIP <n>
 per-repository limit: the throttle is the organization's launcher slot pool (`agents/repo-owner.md`,
 "The top-up").
 
-Sections, in order: Now, Next, Blocked, Requests from, Dependencies, Not doing, Health. Next is in
-priority order, as `triage.by_priority` sorts it. The script fills what GitHub records. Blocked and
+Sections, in order: Now, Next, Blocked, Requests from, Dependencies, Not doing, Health. Next is
+ordered as `triage.by_priority` orders it, by the effective Priority and the count of open issues
+behind, then by number; a Next line appends ` [<priority_text>]` only when the waiting graph
+raises the issue's Priority. When the waiting graph cannot be read, the order is each issue's own
+Priority and then its number, with `triage: waiting graph not read` on standard error. The script
+fills what GitHub records. Blocked and
 Dependencies render the active graph from `deps.py` (native and text edges, cleared edges omitted);
 a still-blocking closed target is named in Blocked. The owner edits the prose that GitHub does not
 record, such as a refusal reason or the settings state, in the issue itself. Issues carrying the
@@ -132,7 +136,7 @@ def short_ref(ref, repo):
     return '#' + ref[len(prefix):] if ref.startswith(prefix) else ref
 
 
-def sections(repo, issues, pulls, labels, accepted, edges=()):
+def sections(repo, issues, pulls, labels, accepted, edges=(), waiting=None):
     ready_labels = set(labels['ready'])
     hold_labels = set(labels['holds'])
     closed_labels = set(labels['closed'])
@@ -169,7 +173,12 @@ def sections(repo, issues, pulls, labels, accepted, edges=()):
         elif not is_ready:
             continue
         else:
-            next_items.append((issue, f"- #{issue['number']} {issue['title']}"))
+            line = f"- #{issue['number']} {issue['title']}"
+            entry = ((waiting or {}).get('order') or {}).get(
+                f'{repo}#{issue["number"]}'.lower())
+            if entry and entry.get('source'):
+                line += f" [{triage.priority_text(issue, waiting, repo)}]"
+            next_items.append((issue, line))
     for pull in pulls:
         if pull['number'] not in accepted:
             blocked.append(f"- #{pull['number']} untrusted intake")
@@ -182,7 +191,7 @@ def sections(repo, issues, pulls, labels, accepted, edges=()):
     out += now_items or ['- none']
     out.append('')
     out.append('## Next (ordered)')
-    ordered = sorted(next_items, key=lambda pair: triage.by_priority(pair[0]))
+    ordered = sorted(next_items, key=lambda pair: triage.by_priority(pair[0], waiting, repo))
     out += [line for _, line in ordered] or ['- none']
     out.append('')
     out.append('## Blocked')
@@ -213,10 +222,10 @@ def sections(repo, issues, pulls, labels, accepted, edges=()):
     return '\n'.join(out)
 
 
-def render(repo, issues, pulls, owner, labels, accepted, edges=()):
+def render(repo, issues, pulls, owner, labels, accepted, edges=(), waiting=None):
     head = [f'# Repo ledger: {repo}', '', f'Updated: {now()} by `{owner}`', '']
     return ('\n'.join(head) + '\n'
-            + sections(repo, issues, pulls, labels, accepted, edges) + '\n')
+            + sections(repo, issues, pulls, labels, accepted, edges, waiting) + '\n')
 
 
 def find(repo, label):
@@ -374,7 +383,13 @@ def main(argv):
         accepted = {item['number'] for item in items if item['accepted']}
         state = functools.cache(lambda ref: deps.target_state(ref, trusted))
         edges = deps.graph_from(items, args.repo, state)
-        text = render(args.repo, issues, pulls, args.owner, labels, accepted, edges)
+        waiting = None
+        try:
+            waiting = deps.waiting_graph(settings, trusted=trusted, run=gh)
+        except Failure:
+            print('triage: waiting graph not read', file=sys.stderr)
+        text = render(args.repo, issues, pulls, args.owner, labels, accepted, edges,
+                      waiting=waiting)
         if args.write:
             write(args.repo, text, labels, trusted)
         else:
@@ -473,6 +488,8 @@ def selftest():
                           settings=settings['trust'])
 
     def as_node(issue):
+        values = [] if not issue.get('priority') else [
+            {'name': issue['priority'].capitalize(), 'field': {'name': 'Priority'}}]
         return {
             'author': stranger if (issue.get('author') or {}).get('login') == 'stranger'
             else member,
@@ -481,6 +498,7 @@ def selftest():
             'body': issue.get('body'),
             'labels': {'nodes': issue.get('labels', [])},
             'assignees': {'nodes': issue.get('assignees', [])},
+            'issueFieldValues': {'nodes': values},
         }
 
     def fake_ledger_gh(pull_items, calls):
@@ -628,13 +646,34 @@ def selftest():
         ('default ledger description', labels['ledger_description'],
          'The roadmap, dependencies and health of this repository.'),
         ('default holds', labels['holds'],
-         ('needs-architect', 'needs-bench', 'blocked')),
+         ('needs-architect', 'needs-bench', 'needs-owner', 'needs-settings', 'batching',
+          'blocked')),
         ('default ignore labels', labels['ignore'],
          ('repo-owners', 'outbound-pending', 'outbound-sent')),
         ('default ready', labels['ready'], ('triaged', 'agent-ready')),
     ]
 
-    def stand_in(calls, all_issues, all_pulls, verdict_issues=None):
+    next_ready = [
+        {'number': 1, 'title': 'low blocker', 'labels': [{'name': 'triaged'}],
+         'assignees': [], 'body': '', 'priority': 'low'},
+        {'number': 2, 'title': 'high', 'labels': [{'name': 'triaged'}],
+         'assignees': [], 'body': '', 'priority': 'high'},
+        {'number': 3, 'title': 'medium', 'labels': [{'name': 'triaged'}],
+         'assignees': [], 'body': '', 'priority': 'medium'},
+    ]
+    waiting_issues = [{**issue, 'ref': f"o/r#{issue['number']}", 'repository': 'o/r',
+                       'private': False, 'accepted': True} for issue in next_ready]
+    waiting_order_map, waiting_cycles = deps.waiting_order(
+        waiting_issues, [('o/r#1', 'o/r#2')])
+    next_with_waiting = sections(
+        'o/r', next_ready, [], labels, everyone, [('o/r#1', 'o/r#2')],
+        {'order': waiting_order_map, 'cycles': waiting_cycles})
+    cases.append((
+        'next shows the bracket of a low blocker raised by a high issue behind it',
+        next_with_waiting.split('## Next (ordered)\n')[1].split('\n\n')[0],
+        '- #1 low blocker [low, high from o/r#2]\n- #3 medium'))
+
+    def stand_in(calls, all_issues, all_pulls, verdict_issues=None, waiting_fail=False):
         """One recording stand-in for `gh` in this module, `triage` and `deps`.
 
         `deps` lists `verdict_issues` where given, and the issues `read` lists where not."""
@@ -649,6 +688,25 @@ def selftest():
             calls.append(args)
             if args[:2] == ('api', '--paginate') and args[2].startswith('orgs/'):
                 return 'calef\n'
+            if args[:2] == ('api', 'graphql') and 'query=' + deps.WAITING_QUERY in args:
+                if waiting_fail:
+                    raise Failure('gh refused')
+                nodes = []
+                for issue in all_issues:
+                    blockers = []
+                    for ref in issue.get('blocked_by', ()):
+                        repo_name, _, number = ref.partition('#')
+                        blockers.append({'number': int(number), 'state': 'OPEN',
+                                         'repository': {'nameWithOwner': repo_name}})
+                    nodes.append({**as_node(issue), 'title': issue.get('title') or '',
+                                  'state': 'OPEN',
+                                  'repository': {'nameWithOwner': issue.get('repository', 'o/r'),
+                                                 'isPrivate': issue.get('private', False)},
+                                  'blockedBy': {'totalCount': len(blockers),
+                                                'nodes': blockers}})
+                return json.dumps([{'data': {'search': {
+                    'issueCount': len(nodes), 'nodes': nodes,
+                    'pageInfo': {'hasNextPage': False, 'endCursor': None}}}}])
             if args[:2] == ('api', 'graphql'):
                 return json.dumps(issue_pages([as_node(issue) for issue in all_issues]))
             if args[:2] == ('pr', 'list') and limit_of(args) == '200':
@@ -793,6 +851,37 @@ def selftest():
              '- o/r#5: waits on o/r#2' in out.getvalue(), True),
             ('retired ledger config is refused by render',
              (retired_code, 'unknown section [ledger]' in err.getvalue()), (1, True)),
+        ]
+
+        fail_issues = [
+            {'number': 1, 'title': 'low', 'labels': [{'name': 'triaged'}],
+             'assignees': [], 'body': '', 'priority': 'low'},
+            {'number': 2, 'title': 'high', 'labels': [{'name': 'triaged'}],
+             'assignees': [], 'body': 'Blocked-by: #1', 'priority': 'high'},
+            {'number': 3, 'title': 'medium', 'labels': [{'name': 'triaged'}],
+             'assignees': [], 'body': '', 'priority': 'medium'},
+        ]
+        fail_calls = []
+        fail_out, fail_err = io.StringIO(), io.StringIO()
+        triage.gh = globals()['gh'] = deps.gh = stand_in(
+            fail_calls, fail_issues, [], waiting_fail=True)
+        try:
+            os.environ[config.ENV] = render_path
+            with contextlib.redirect_stdout(fail_out), contextlib.redirect_stderr(fail_err):
+                fail_code = main(['render', 'o/r'])
+        finally:
+            globals()['gh'] = saved_gh
+            triage.gh = saved_triage_gh
+            deps.gh = saved_deps_gh
+            if saved_env is None:
+                del os.environ[config.ENV]
+            else:
+                os.environ[config.ENV] = saved_env
+        fail_next = fail_out.getvalue().split('## Next (ordered)\n')[1].split('\n\n')[0]
+        cases += [
+            ('render falls back when the waiting graph cannot be read',
+             (fail_code, fail_next, fail_err.getvalue()),
+             (0, '- #3 medium\n- #1 low', 'triage: waiting graph not read\n')),
         ]
 
     def outsider(number, title, body='', labels_of=('triaged',)):

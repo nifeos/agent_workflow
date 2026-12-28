@@ -1,0 +1,5 @@
+configuration the arguments of a Claude pull-request-reviewer with a file
+configuration the arguments of a Claude pull-request-reviewer with none
+configuration the arguments of a Claude senior-engineer with a file
+configuration the arguments of a Claude senior-engineer with none
+configuration a refused opencode run is a launcher error

@@ -1,0 +1,23 @@
+config defaults match the built-in routes
+config defaults match the built-in trailers
+shipped config path resolves to the same routes
+shipped config path resolves to the same trailers
+no config file falls back to the built-in tables
+config overrides a route
+config overrides another route
+config keeps an unoverridden route
+config adds a trailer
+config keeps the built-in router trailer
+configured trailer resolves
+a digit-free id with a stated snapshot writes that build
+a digit-free id with snapshot none writes no build
+a digit-free id with no snapshot is refused
+overriding the free row keeps snapshot none
+a non-string snapshot is refused naming the path and key
+a configured route with no trailer row is refused
+the Claude model has its exact trailer (#376)
+trailer claude fallback
+launcher refuses a missing explicit config
+launcher refuses a malformed config
+configure_models updates ROUTES
+configure_models updates TRAILERS
