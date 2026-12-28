@@ -394,7 +394,7 @@ rule is what stands there.
 |---|---|
 | nifeos/record | `script/lint`, then `script/citations --check` |
 | nifeos/nife | the `script/lint --section "<name>"` sections over the files you changed (prose ratchet, house style, citations, names), then `script/lint --quick` |
-| nifeos/agent_workflow | `script/lint` |
+| nifeos/agent_workflow | `script/lint`; for a push that asks for no review yet, `script/lint --only <script>...` is enough (README, "Checks") |
 | any other | the gates its `AGENTS.md` names |
 
 Fix what a gate reports. Never weaken a gate, raise a ratchet or add an allowance to get past one.

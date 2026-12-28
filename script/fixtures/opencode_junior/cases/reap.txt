@@ -1,0 +1,5 @@
+reap_orphans waits for every finished child but opencode
+the orphan started
+the launcher reaps an orphan while the run lasts
+the launcher reports opencode exit 3
+run_junior never lets the reaper take opencode

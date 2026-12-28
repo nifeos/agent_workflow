@@ -1,0 +1,72 @@
+routes command: the README has one command of step 1
+routes command: no placeholder is left in the command of step 1
+routes command: the README has one command of step 2
+routes command: no placeholder is left in the command of step 2
+routes command: the README has one json block
+routes command: no placeholder is left in the json block
+routes command: the README has one toml block
+routes command: no placeholder is left in the toml block
+routes command: the README has one environment block
+routes command: no placeholder is left in the environment block
+routes command: each line of the environment block is one that systemd reads
+routes command: the README names the two lines of step 2
+routes command: no variable prints no secret and writes nothing
+routes command: no variable
+routes command: step 1 prints no secret and writes nothing
+routes command: the step 1 files
+routes command: step 2 prints no secret and writes nothing
+routes command: the step 2 files
+routes command: orchestrator prints no secret and writes nothing
+routes command: the step 1 files with the orchestrator
+routes command: every role prints no secret and writes nothing
+routes command: every role
+routes command: the README's command of step 1 prints no secret and writes nothing
+routes command: the README's command of step 1
+routes command: the README's command of step 2 prints no secret and writes nothing
+routes command: the README's command of step 2
+routes command: lane session prints no secret and writes nothing
+routes command: inside a lane session
+routes command: an argument prints no secret and writes nothing
+routes command: an argument
+routes command: an option prints no secret and writes nothing
+routes command: an option
+routes command: misspelt prints no secret and writes nothing
+routes command: both variables misspelt
+routes command: every role, one line left out of the route file prints no secret and writes nothing
+routes command: every role, one line left out of the route file
+routes command: 1, a trailer with no snapshot prints no secret and writes nothing
+routes command: 1, a trailer with no snapshot
+routes command: 2, a table left open prints no secret and writes nothing
+routes command: 2, a table left open
+routes command: 2, a file nested very deeply prints no secret and writes nothing
+routes command: 2, a file nested very deeply
+routes command: 2, a key that the route file may not have prints no secret and writes nothing
+routes command: 2, a key that the route file may not have
+routes command: 3, a model that no file defines prints no secret and writes nothing
+routes command: 3, a model that no file defines
+routes command: 4, no entry prints no secret and writes nothing
+routes command: 4, no entry
+routes command: 4, another model prints no secret and writes nothing
+routes command: 4, another model
+routes command: 4, an entry of a role that did not move prints no secret and writes nothing
+routes command: 4, an entry of a role that did not move
+routes command: 5, no key file prints no secret and writes nothing
+routes command: 5, no key file
+routes command: 5, a directory prints no secret and writes nothing
+routes command: 5, a directory
+routes command: 5, an empty file prints no secret and writes nothing
+routes command: 5, an empty file
+routes command: 5, a named pipe prints no secret and writes nothing
+routes command: 5, a named pipe
+routes command: 6, one section prints no secret and writes nothing
+routes command: 6, one section
+routes command: 6, a copy of the shipped sections prints no secret and writes nothing
+routes command: 6, a copy of the shipped sections
+routes command: 7, a relative path prints no secret and writes nothing
+routes command: 7, a relative path
+routes command: a newline in a model prints no secret and writes nothing
+routes command: a newline in a model breaks no line
+routes command: only REPO_OWNER_CONFIG set prints no secret and writes nothing
+routes command: only REPO_OWNER_CONFIG set
+routes command: only OPENCODE_CONFIG set prints no secret and writes nothing
+routes command: only OPENCODE_CONFIG set

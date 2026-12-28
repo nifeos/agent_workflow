@@ -1,0 +1,13 @@
+shepherd senior 1 a launched shepherd queues its start on a free slot
+shepherd senior 2 drain starts the queued senior under the shepherd owner
+shepherd senior 3 the copied brief reaches the senior and names the shepherd
+shepherd senior 5 a second senior on the pull request is refused both times
+shepherd senior 4 the senior outlives the shepherd and wait gives its end
+shepherd senior 6 a shepherd start needs the route and its own parent
+shepherd senior 7 the same start inside a senior or junior is refused as before
+shepherd senior 8 continue, drain and a junior start inside a shepherd refuse
+shepherd senior 11 a shepherd that holds no row keeps the nested refusal
+shepherd senior 9 drain drops the first entry and starts the second
+shepherd senior 10 a closed gate refuses the start and queues nothing
+shepherd senior 12 a state that cannot be read refuses the senior
+shepherd senior 13 a gate that closes at the queue leaves no copied brief

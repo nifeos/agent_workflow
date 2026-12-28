@@ -1,0 +1,252 @@
+events read
+export info id
+a recorded start export resumes
+a session the export does not name is gone
+a failed export is gone
+a session from another worktree is not resumed
+an older export whose location is the worktree resumes
+an export with no readable start time resumes
+summary text
+summary exit
+summary exit follows opencode
+summary exit line
+summary timeout line
+summary timeout exit
+summary without export
+summary without export exit
+error summary text
+error summary exit
+command log
+command log cut
+command log width
+commands path jsonl
+commands path other
+summary failed count
+no session text
+no session exit
+no session, no err
+summary folds an error
+no session drops blank stderr
+export after noise
+export garbage
+agent text
+agent text is stable
+reviewer mode
+reviewer cannot edit
+reviewer names its source
+research runs either way and is read-only
+research names its source
+research routes to Flash
+a read-only role is read_only
+a writing role is not read_only
+--agent names a role that may start a session
+an unknown agent is refused
+a subagent-only role is refused
+the reviewer starts as a session (#294)
+writer runs either way and launches one
+senior launches subagents
+every role pins its routed model
+a role with no route is refused
+a missing route is named
+an unknown role is named
+the bracket agrees with ROUTES
+a bracket row with another model is refused
+a missing bracket row is refused
+a route to a model with no trailer row is refused
+a route with no configuration pin is refused
+each provider is pinned in its own form
+no other form is a pin
+agent refuses a route with no trailer row
+agent writes every role
+every role is written
+every role clean
+one stale role
+check clean
+check unpinned
+check unpinned exit
+check unpinned stdout
+check fallbacks on
+check fallbacks on exit
+check fallbacks on stdout
+check two providers
+check two providers exit
+check two providers stdout
+check depth of 2
+check depth of 0
+check depth of true
+check depth left out
+check stale exit
+check stale line
+check missing target
+check clean exit
+check without a row for the model
+check with the model row
+check refuses a routed model whose id names no snapshot
+parse ['start', '/w', 'b', '--parent', 'none']
+parse ['agent']
+parse ['continue', '/w', 'ses_1', 'm', '--timeout', '5']
+parse ['mint', '--parent', 'none']
+parse ['wait', 'ses_x']
+parse ['wait', 'ses_x', '--timeout', '0']
+parse ['start', '/w', 'b', '--parent', 'none', '--detach', '--pull-request', 'o/r#1']
+parse ['start', '/w', 'b', '--session', 'ses_x']
+parse ['start', '/w', 'b', '--parent', 'none', '--agent', 'research-gatherer']
+parse ['continue', '/w', 's', 'm', '--detach']
+parse refuses []
+parse refuses ['start', '/w']
+parse refuses ['start', '/w', 'b', '--auto']
+parse refuses ['agent', 'x']
+parse refuses ['continue', '/w', 's', 'm', '--title', 't']
+parse refuses ['start', '/w', 'b', '--timeout', '0']
+parse refuses ['mint', 'x']
+parse refuses ['wait']
+parse refuses ['wait', 's', '--timeout', '-1']
+parse refuses ['start', '/w', 'b', '--detach']
+parse refuses ['start', '/w', 'b', '--pull-request', 'o/r#1']
+parse refuses ['start', '/w', 'b', '--detach', '--pull-request', 'o/r']
+parse refuses ['continue', '/w', 's', 'm', '--pull-request', 'o/r#1']
+parse refuses ['wait', 's', '--detach']
+parse refuses ['start', '/w', 'b']
+parse refuses ['mint']
+parse refuses ['start', '/w', 'b', '--parent', 'none', '--session', 'ses_x']
+parse refuses ['start', '/w', 'b', '--session', 'ses_x', '--model', 'm']
+parse refuses ['start', '/w', 'b', '--parent', 'none', '--agent', 'no-such-role']
+parse refuses ['start', '/w', 'b', '--session', 'ses_x', '--agent', 'research-gatherer']
+parse refuses ['continue', '/w', 's', 'm', '--parent', 'none']
+parse wait timeout default
+parse start timeout default
+parse detach
+parse sweep detaches
+sweep start inside a session refused
+parse repository
+parse repository needs repo-owner
+parse repository other role
+parse rank needs repository
+parse bad rank
+parse bad repository
+parse repository and pull request
+parse detach needs a target
+parse detach needs a target
+parse old seat option refused
+outcome 1
+outcome 2
+outcome 3
+outcome 4
+outcome 5
+outcome 6
+outcome 7
+outcome 8
+refused start
+refused start launcher error
+refused start rejects
+refused start worked
+outcome refused
+refused first words
+refused marks
+status refused
+return brief done
+return brief stopped first line
+return brief stopped instruction
+return brief gone
+return brief senior-engineer ended
+return brief senior-engineer takes nothing of a junior
+return brief lane ended
+return brief lane takes nothing of a junior
+return brief shepherd ended
+return brief shepherd takes nothing of a junior
+senior end empty message
+senior end a junior's stop line
+senior end a junior's done line and exit 1
+senior end timeout
+senior end signal
+senior end launcher gone
+return brief agent None is a junior
+return brief agent no-such-role is a junior
+return brief agent junior-engineer is a junior
+running line junior None
+running line junior junior-engineer
+running line senior-engineer senior-engineer
+running line lane senior-engineer
+running line repo-owner repo-owner
+running line sweep shepherd
+sweep return brief failed
+mint output
+mint row
+mint refuses an unknown parent
+mint matches
+mint differs
+owner note
+read-only note
+a writing role gets the owner and trailer notes
+a read-only role gets one note, and no trailer note
+the default model id names its snapshot
+a dated snapshot is read
+an id with no snapshot
+trailer of the default
+the default trailer names the snapshot, not the alias
+the earlier snapshot still has its trailer and its pin
+every role is routed to one Flash model
+trailer of the router
+trailer of an unknown model
+a model with no snapshot is refused
+a row that names the snapshot is taken
+a row that contradicts the id is refused
+trailer note
+the note accepts a brief from before #621
+continue message of the router
+continue message of an unknown model
+continue message of a read-only role
+start passes --session
+start puts -- before the message
+start mints the junior
+start message opens with the line
+start message gives the owner
+start message keeps the brief
+start --agent passes the role to opencode
+start --agent records the role and its model
+start --agent gives the read-only note, and no trailer note
+start --agent keeps the brief
+the role a session recorded
+a session with no row runs the junior
+start refuses an unknown agent
+start message gives the router trailer
+start records the router model
+start refuses an unknown model
+start refuses an unknown parent
+start refuses a brief with an Agent line
+start --session runs the minted junior
+start --session mints no second row
+start --session refuses a session mint did not write
+continue refuses an unknown model
+continue refuses before opencode
+ancestry finds the launcher above opencode
+ancestry ignores a shell whose command names the launcher
+ancestry does not count the process itself
+ancestry stops at a loop
+ancestry refuses a table without this process
+ancestry refuses a parent the table contradicts
+process table reads ps output
+process table refuses a duplicated pid
+launcher runs
+ancestry reads this process
+the launcher runs isolated
+inside by ancestry with neither variable
+inside: the stand-in skips ancestry
+inside: a stand-in elsewhere does not
+inside: no launcher above
+descendants
+descendants of a leaf
+descendants of an unknown pid
+process table has this process
+env PWD
+env PWD absolute
+env marks a launched session
+config content dropped
+session path goes first and the rest keeps its order
+session path held twice is first and once
+session path with no PATH comes before the default one
+session path leaves the folder of another checkout
+env opencode finds the read-only gh first
+env claude finds the read-only gh first
+env leaves the process PATH alone
+selftest names a missing installation token configuration

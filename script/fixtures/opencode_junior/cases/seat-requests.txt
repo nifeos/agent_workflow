@@ -1,0 +1,9 @@
+seat request 1 a seat queues a start on a free slot, and none runs
+seat request 2 a second start on the issue is refused, one on a pull request queued
+seat request 3 the bound of the seat counts what it queued, and leaves no copy
+seat request 4 drain starts it once the seat has ended, with the copied brief
+seat request 5 drain drops an issue that no lane may start on any more
+seat request 6 the same reading refuses the request itself
+seat request 7 the form, the repository and the parent are held
+seat request 8 no other role and no caller outside a seat may ask
+seat request 9 the bound counts live rows and queued starts of that owner alone
