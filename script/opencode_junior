@@ -432,7 +432,8 @@ read and tried, and returns it until then, whether the last try succeeded or was
 prints a kept count with its age, `launchable 12 (3 min old)`; a count this run read prints
 `launchable 12`; a record with no count prints `launchable unread`. A refused first read prints
 `launchable unread`, its reason on stderr and exits 1; a refused refresh of an older count prints
-that count with its age and the reason, and exits 0. The orchestrator ends every report with the
+that count with its age and the reason, and exits 0. `script/orchestrator status` prints the line
+from the kept count alone, unless `--refresh` is given. The orchestrator ends every report with the
 line (`skills/queue/SKILL.md`, "The report line").
 
 `start --agent repo-owner --repository <owner>/<repo>` starts a repository's owner seat. Its
@@ -4869,7 +4870,7 @@ def status_line(used, limit, launchable, queued, age=None):
     return f'slots {used}/{limit} \u00b7 launchable {count} \u00b7 queued {queued}'
 
 
-def run_status(args, count=None, now=None):
+def run_status(args, count=None, now=None, refresh=True):
     orchestrator = load_orchestrator()
     ids = load_agent_id()
     try:
@@ -4880,7 +4881,16 @@ def run_status(args, count=None, now=None):
     if args is not None and args.line:
         clock = now or utc_clock
         count = count or (lambda: launchable_count(skip=policy['seat_skip']))
-        record, fresh = kept_launchable(orchestrator, count, now=clock)
+        if refresh:
+            record, fresh = kept_launchable(orchestrator, count, now=clock)
+        else:
+            record, fresh = read_launchable(launchable_path(orchestrator)), False
+            if record is None:
+                record = {'count': None, 'problem': 'no count is kept; script/opencode_junior '
+                                                    'status --line reads one'}
+            elif record['count'] is not None:
+                # this call tried no refresh, so it reports none as refused
+                record['problem'] = None
         launchable = record['count']
         age = None if fresh else launchable_age(record, clock)
         print(status_line(len(state['rows']), policy['slots'], launchable, len(state['queue']),

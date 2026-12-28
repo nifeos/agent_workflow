@@ -713,7 +713,8 @@ The `github-reads` row belongs to a program, not to an agent, and holds `read` a
 row's token, so that they spend the `agents` App's hourly allowance, and everything else with the
 login. A read that fails with the token is run again with the login. `script/gh_reads allowances`
 prints what each has used. The launcher puts that program first on the `PATH` of each session it
-starts; the orchestrator's own session, which a person starts, is not covered.
+starts, `script/orchestrator pass` puts it first on its own, and the command that starts the
+orchestrator's own session does it there ("The orchestrator").
 
 `script/permission_probe` measures each row on `calef/agent-workflow-permission-canary` with
 Actions tokens narrowed by each job's `permissions:` block. `script/permission_probe workflow`
@@ -1186,7 +1187,7 @@ this repository that nothing else works in, since each check for a due sweep mov
 the commit the fleet runs:
 
 ```
-config=$(script/opencode_junior session-config) && OPENCODE_CONFIG_CONTENT=$config opencode --standalone
+config=$(script/opencode_junior session-config) && PATH=$PWD/script/session_path:$PATH OPENCODE_CONFIG_CONTENT=$config opencode --standalone
 ```
 
 Run it from inside that checkout, and check that the line under the input box names Orchestrator
@@ -1197,7 +1198,9 @@ makes. The bare `opencode` command opens the full interface and takes no `--agen
 names the default agent. It also carries the pins of `flash_host` ("What serves the Flash routes"),
 which `session-config` reads from the host's policy file. A policy file that cannot be read stops
 the command there, with the reason on the first line that it prints, which is what the `&&` is for.
-The launcher drops the variable from every run it starts. `--standalone` gives the session a private
+The launcher drops the variable from every run it starts. The `PATH` puts the `gh` of
+`script/session_path` first, so that the session's reads spend the App's allowance and not the
+login's ("Role permissions"). `--standalone` gives the session a private
 server, so it does not depend on the environment a background service started with. The definition
 is written by hand, outside `ROLES` and `ROUTES`, so `script/opencode_junior check` does not read
 it. The definition names DeepSeek V4.1 Flash 1214, the architect's choice for this session.
@@ -1207,7 +1210,7 @@ it. The definition names DeepSeek V4.1 Flash 1214, the architect's choice for th
 On a host with a gateway ("A gateway of the host"), start it with the files:
 
 ```
-(set -a; . <folder>/environment && config=$(script/opencode_junior session-config) && OPENCODE_CONFIG_CONTENT=$config opencode --standalone)
+(set -a; . <folder>/environment && config=$(script/opencode_junior session-config) && PATH=$PWD/script/session_path:$PATH OPENCODE_CONFIG_CONTENT=$config opencode --standalone)
 ```
 
 Each run that the session starts then uses the host's files too. Ask the session to run
@@ -1470,7 +1473,9 @@ says so when it is off.
 
 `script/orchestrator status` shows `timer on` or `timer off`, the last pass and, when passes have
 noted `not-moved` for more than 30 minutes, `checkout not moved since`; when the last pass ended
-`on-branch`, `checkout on a branch since`.
+`on-branch`, `checkout on a branch since`. Its launchable count is the last one that was kept, with
+its age; `script/orchestrator status --refresh` reads it again when it is over 5 minutes old, which
+costs the login GraphQL points.
 `journalctl --user -u agent-workflow-pass.service` has what each pass printed. The line
 `Found left-over process` there is a run that outlived its pass, as it should.
 
