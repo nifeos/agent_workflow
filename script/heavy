@@ -43,7 +43,8 @@ only once the scope exists, and then executes the command.
 
 Exit statuses, apart from the command's own:
 
-    2    a wrong call, a bad settings file, or `--memory` above the limit; nothing started
+    2    a wrong call, a bad settings file, `--memory` above the limit, or under short calls a
+         record folder that cannot be used; nothing started
     69   no systemd user manager that can limit memory; nothing started
     75   no room in the time given; nothing started
     76   short calls only: the command goes on, or its result was dropped; run the same call again

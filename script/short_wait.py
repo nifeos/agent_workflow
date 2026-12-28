@@ -27,7 +27,9 @@ FUNCTIONS.
 
 THE CONTRACT OF `run`.
 1. The record is the folder `<FOLDER>/<key>`, folders 0700, files 0600; `FOLDER` is made when it
-   is absent. `key` is the first 32 hexadecimal digits of the SHA-256 of the JSON of
+   is absent. When the folder, the record or `caller` cannot be made or opened, the call prints
+   `<name>: cannot make or open the record <path>: <error>; nothing started` and returns 2, and no
+   command starts. `key` is the first 32 hexadecimal digits of the SHA-256 of the JSON of
    `[OPENCODE_SESSION_ID or null, the working directory, command, the environment as sorted
    pairs]`. The environment leaves out `_`, `SHLVL`, `PWD`, `OLDPWD` and each name that begins
    `OPENCODE`. So `CARGO_TARGET_DIR=a` and `CARGO_TARGET_DIR=b` before one command are two runs.
@@ -519,11 +521,7 @@ def _supervisor(command, name, record, lock_descriptor, caller_descriptor,
 def _acquire_caller(record, name, label, start):
     limit = call_seconds(os.environ) or 0
     while True:
-        try:
-            os.makedirs(record, mode=0o700, exist_ok=True)
-            os.chmod(record, 0o700)
-        except OSError:
-            pass
+        os.makedirs(record, mode=0o700, exist_ok=True)
         caller_path = os.path.join(record, "caller")
         try:
             descriptor = _open_file(caller_path, os.O_RDWR | os.O_CREAT)
@@ -568,9 +566,14 @@ def run(command, name, label):
     start = time.monotonic()
     limit = call_seconds(os.environ) or 0
     folder = os.environ.get(FOLDER) or ""
-    os.makedirs(folder, mode=0o700, exist_ok=True)
     record = os.path.join(folder, _key(command))
-    caller = _acquire_caller(record, name, label, start)
+    try:
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        caller = _acquire_caller(record, name, label, start)
+    except OSError as error:
+        _say(f"{name}: cannot make or open the record {record}: {error.strerror or error}; "
+             "nothing started")
+        return 2
     if caller is None:
         return AGAIN
     begun_path = os.path.join(record, "begun")
@@ -1362,10 +1365,14 @@ def case_07_first_short_second_long(scene):
     counter = os.path.join(scene.root, "counter")
     release = os.path.join(scene.root, "release")
     command = [sys.executable, "-c", WAIT_STATUS, counter, release]
-    status1, _out1, err1 = scene.call(command, cwd=scene.root, seconds=1).wait()
+    first = scene.call(command, cwd=scene.root, seconds=5)
+    _wait_until(lambda: bool(_records(scene.folder))
+                and os.path.exists(os.path.join(_records(scene.folder)[0], "pid")),
+                "the first call did not start its run within 30 s")
+    second = scene.call(command, cwd=scene.root, seconds=60)
+    status1, _out1, err1 = first.wait()
     _require(status1 == 76 and b"still running" in err1,
              f"first call: {status1} {err1!r}")
-    second = scene.call(command, cwd=scene.root, seconds=60)
     _write(release, "")
     status2, out2, err2 = second.wait(timeout=30)
     _require(status2 == 5 and out2 == b"RESULT\n",
@@ -1473,6 +1480,24 @@ def case_10_variables(scene):
     _require(status == 0, f"the command saw a short-call variable: {status} {err!r}")
 
 
+def case_11_folder_refused(scene):
+    if os.geteuid() == 0:
+        return
+    counter = os.path.join(scene.root, "counter")
+    closed = os.path.join(scene.root, "closed")
+    os.mkdir(closed, 0o500)
+    below_file = os.path.join(scene.root, "file")
+    _write(below_file, "")
+    command = [sys.executable, "-c", "import sys; open(sys.argv[1], 'w').close()", counter]
+    for folder in (closed, os.path.join(below_file, "calls")):
+        status, out, err = scene.call(command, cwd=scene.root, folder=folder).wait()
+        _require(status == 2 and out == b"", f"{folder}: {status} {out!r} {err!r}")
+        _require(err.startswith(b"short_wait: cannot make or open the record ")
+                 and err.endswith(b"; nothing started\n") and err.count(b"\n") == 1,
+                 f"{folder}: message was {err!r}")
+    _require(not os.path.exists(counter), "the command was started")
+
+
 CASES = (
     case_01_quick,
     case_02_limit_pipe,
@@ -1505,6 +1530,7 @@ CASES = (
     case_08_ignored_env,
     case_09_statuses,
     case_10_variables,
+    case_11_folder_refused,
 )
 
 
@@ -1520,17 +1546,14 @@ def selftest():
             failed.append(label)
             print(f"short_wait: selftest: FAILED: {label}", file=sys.stderr)
 
-    try:
-        for case in CASES:
-            try:
-                with Scene() as scene:
-                    case(scene)
-            except Exception as error:
-                check(f"{case.__name__}: {error}", False)
-            else:
-                check(case.__name__, True)
-    finally:
-        pass
+    for case in CASES:
+        try:
+            with Scene() as scene:
+                case(scene)
+        except Exception as error:
+            check(f"{case.__name__}: {error}", False)
+        else:
+            check(case.__name__, True)
     if failed:
         return 1
     print(f"short_wait: selftest: {len(passed.getvalue().splitlines())} checks pass")
