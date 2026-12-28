@@ -1469,6 +1469,11 @@ def reviewer_refused(scenario, tmp, out, env):
                     (status.used, 'queue 1' in status.lines,
                      [row.get('owner') for row in reviewers]),
                     ('slots 2/2', True, [owner]))
+    prompt = read_text(os.path.join(folder, 'reviewer-prompt'))
+    scenario.expect('step 5: the brief of the reviewer ends with the kind of the review',
+                    prompt.split('\n')[-4:],
+                    [f'final https://github.com/{lane_repo}/pull/3', '',
+                     'Review kind: full: no final review that counts is on it', ''])
 
     scenario.expect('step 6: the review has the slot that the seat waits for',
                     drain(scenario, out, env, 'step-6-drain'),
