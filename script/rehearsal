@@ -1981,9 +1981,9 @@ def host_restarts(scenario, tmp, out, env):
                     {})
 
     def host_status(name):
-        # from README.md: script/orchestrator status
-        status = run([os.path.join(env['REHEARSAL_ROOT'], 'script', 'orchestrator'), 'status'],
-                     env)
+        # from README.md: script/orchestrator status --refresh
+        status = run([os.path.join(env['REHEARSAL_ROOT'], 'script', 'orchestrator'), 'status',
+                      '--refresh'], env)
         scenario.write(out, name, status.stdout + status.stderr)
         return status.stdout.splitlines()
 
