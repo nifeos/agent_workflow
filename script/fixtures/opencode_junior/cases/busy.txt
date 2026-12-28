@@ -1,0 +1,10 @@
+busy row
+busy continue
+busy exempt
+busy other
+busy ending
+busy queue
+busy race
+busy dead row
+busy known rows
+status continues

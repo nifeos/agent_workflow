@@ -1,0 +1,15 @@
+export through a file
+timeout exit
+timeout line
+timeout kills the grandchild
+foreground start holds its lock
+SIGTERM exit
+SIGTERM line
+SIGTERM kills the grandchild
+foreground start lets its lock go
+orphan timeout exit
+timeout kills the orphan
+a held lock refuses a foreground start
+a held lock refuses a foreground continue
+a bad session refuses a foreground continue
+a held lock refuses a foreground continue of an opencode id
