@@ -975,7 +975,7 @@ The `script/senior_model <class>` item may land earlier, citing nifeos/agent_wor
             ],
         },
         'nifeos/record': {
-            'labels': ['repo-ledger', 'triaged', 'blocked', 'request'],
+            'labels': ['repo-ledger', 'triaged', 'needs-bench', 'request'],
             'next': 753,
             'contents': {
                 'design/roadmap/1098-line-editor-outside-review/first-publish.md':
@@ -1007,7 +1007,7 @@ The `script/senior_model <class>` item may land earlier, citing nifeos/agent_wor
 
 Opened by the repo owner of partsfoundry/jh7110_audio_output. The target repository's owner owns the decision to
 accept, defer or decline this request.
-""", ['triaged', 'blocked', 'request'],
+""", ['triaged', 'needs-bench', 'request'],
                      created='2026-12-07T09:08:28Z', updated='2026-12-07T09:08:28Z'),
             ],
         },

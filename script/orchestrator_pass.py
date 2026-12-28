@@ -7085,7 +7085,7 @@ def selftest(junior, module):
 
             def parsed(change):
                 world = World().add('o/r', red={5: {'author': None}})
-                query = probe_query(['o/r'], ('triaged',), ('blocked',))
+                query = probe_query(['o/r'], ('triaged',), ('needs-bench',))
                 answer = json.loads(Allowance(world=world).probe(query))
                 change(answer['data']['r0']['red'])
                 try:
@@ -7107,7 +7107,7 @@ def selftest(junior, module):
 
             def ready_parsed(change):
                 world = World('o/r')
-                query = probe_query(['o/r'], ('triaged',), ('blocked',))
+                query = probe_query(['o/r'], ('triaged',), ('needs-bench',))
                 answer = json.loads(Allowance(world=world).probe(query))
                 change(answer['data']['r0']['ready'])
                 try:
@@ -16663,7 +16663,7 @@ Recommendation: A, because the class of the issue stands and only this cause hol
                    proved(ProofGh(labels=['triaged'], body='Security: yes\n')),
                    refused_as('it does not carry the label security'))
             expect('issue proof: held',
-                   proved(ProofGh(labels=['triaged', 'security', 'blocked'])),
+                   proved(ProofGh(labels=['triaged', 'security', 'needs-bench'])),
                    refused_as('it is not ready: it is not triaged, is held, or is claimed'))
             expect('issue proof: a closed issue',
                    proved(ProofGh(listed=False)), refused_as('it is not an open issue'))
