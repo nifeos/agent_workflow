@@ -69,7 +69,8 @@ until the next start. A process that is not a launcher takes no lock, so a shell
 worktree does not keep it. A session can change the state file, as it can the orchestrator's. A
 worktree that git cannot repair, such as one with a leftover `index.lock` and a missing file, makes
 `make` fail for that commit until main moves or a person removes the lock, and no pass starts a
-review, a sweep, a watch run or a seat meanwhile.
+review, a sweep, a watch run or a seat meanwhile. An old worktree that holds a changed or untracked
+file stays until a person clears it: each `move` names up to `LEFT_NAMED` such files.
 
 Name: provisional, minted 2026-12-22 (UTC) by lane/446-stable-worktree, with its commands on, off,
 move and status; `make` and `MAKE_GUARD`, provisional, minted 2026-12-23 (UTC) by
@@ -117,6 +118,7 @@ COMMIT = re.compile(r'[0-9a-f]{40}')
 MAIN = 'refs/remotes/origin/main'
 TIME_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
 KEEP_SECONDS = 24 * 60 * 60
+LEFT_NAMED = 3  # the files that a warning names, of those that keep a worktree
 REASON = 'the fleet runs it (script/stable_worktree)'
 
 _MODULES = {}
@@ -435,6 +437,10 @@ def remove_idle(folder, commit):
         run = stable.git(folder, there, 'worktree', 'remove', path)
         if run.returncode != 0:
             git(path, folder, there, 'worktree', 'lock', '--reason', REASON, path)
+            left = git(path, path, 'status', '--porcelain').splitlines()
+            if left:
+                more = f' and {len(left) - LEFT_NAMED} more' if len(left) > LEFT_NAMED else ''
+                raise Error(f'a person clears {", ".join(left[:LEFT_NAMED])}{more}')
             raise Error(first_line(run.stderr))
         os.unlink(lock_path(folder, commit))
     finally:
@@ -1105,8 +1111,13 @@ def case_cleaning(w):
     put(os.path.join(old, 'untracked'), b'x\n')
     w.age('B', 48)
     err = move('an untracked file')
-    expect('it stays, locked and named',
-           (os.path.isdir(old), w.locked_entry(old), f'{old} stays' in err), (True, True, True))
+    expect('it stays, locked and named with its file',
+           (os.path.isdir(old), w.locked_entry(old),
+            f'{old} stays: a person clears ?? untracked\n' in err), (True, True, True))
+    for name in 'abcd':
+        put(os.path.join(old, name), b'x\n')
+    expect('of five files it names three',
+           'a person clears ?? a, ?? b, ?? c and 2 more\n' in move('five files'), True)
 
 
 def case_exec(w):

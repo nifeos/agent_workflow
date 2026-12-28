@@ -1196,6 +1196,13 @@ def release_cases():
          put('comments', [claimed,
                           said(902, f'Ask withdrawn: {ask_url}', '2027-01-02T01:00:00Z')]),
          done())
+    theirs = said(904, claimed['body'], '2027-01-01T12:00:00Z')
+    theirs['user'] = user('stranger')
+    case('an ask of the architect by a stranger', put('comments', [theirs]), done())
+    undated = dict(claimed, created_at=None)
+    case('an ask of the architect with no time',
+         put('comments', [undated, said(902, 'Ask: and this?', '2027-01-02T01:00:00Z'),
+                          said(903, 'Ruling: B', '2027-01-02T02:00:00Z')]), unruled)
     case('a label that a person put on again',
          put('events', [labeled(), labeled(actor='calef', at='2027-01-02T00:00:00Z')]),
          refused('calef put needs-architect on, not a labeler'))

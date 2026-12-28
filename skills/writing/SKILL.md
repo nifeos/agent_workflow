@@ -90,8 +90,9 @@ New work, such as a feature or a design, is not a finding: it gets its own issue
 
 A check that a release of partsfoundry/crate-workflows adds or tightens, and that needs a change
 in more than one repository, is tracked in one checklist issue in partsfoundry/crate-workflows,
-which the lane that adds or tightens the check files before its pull request merges, running the
-caller census without `--file-issue`, not in an issue in each repository. Its title begins
+which the lane that adds or tightens the check files before its pull request merges, not in an issue
+in each repository: it runs the caller census there with `--file-issue`
+(`helpers/check_census.py`), which opens or updates the checklist issue. Its title begins
 `Checklist:`, and a lane finds the open ones with
 `gh issue list -R partsfoundry/crate-workflows --state open --search 'Checklist in:title'`. The
 checklist issue has one checklist line for each affected repository, saying which file and change
@@ -145,11 +146,11 @@ narrows work that a person asked for.
    it. The rule hook (`script/hooks/refuse-rule-breaks`) is not one, because it catches mistakes. A
    finding that shows no harm is handled as a small one, even when its result is wrong.
 2. **Limit the rounds.** The first final review of a pull request reads the whole change. A later
-   one is short: it reads only the commits since the last one and what those commits broke, and
-   gives its verdict for the current head. A new finding elsewhere in the change blocks only when it
-   is a security matter, or gives a wrong result and shows the harm by rule 1. In
-   nifeos/agent_workflow and partsfoundry/crate-workflows every later one is short. In every other
-   repository a later one is short only when the last verdict was
+   one is short: it reads only the commits since the last one, what those commits broke and what a
+   review that was cut short left, and gives its verdict for the current head. A new finding
+   elsewhere in the change blocks only when it is a security matter, or gives a wrong result and
+   shows the harm by rule 1. In nifeos/agent_workflow and partsfoundry/crate-workflows every later
+   one is short. In every other repository a later one is short only when the last verdict was
    `merge after the should-fix items`, and it reads the whole change when one of these holds:
    - the pull request is a security lane, or the change since makes it one;
    - an earlier final review had a blocking finding or the verdict `needs the architect`;
@@ -202,8 +203,8 @@ it, and it is not moved to the next cleanup issue.
 
 One lane clears the list in a batch. It takes every other such line there is when it writes its
 specification, says in its pull request what it did with each, and closes the issue. A line added
-after that is moved by the owner to the next cleanup issue, which the owner opens when this one
-closes. The owner decides when the batch is worth a lane (`agents/repo-owner.md`, "Triage").
+after that is moved by the owner to the next cleanup issue, which the owner opens for it when there
+is none. The owner decides when the batch is worth a lane (`agents/repo-owner.md`, "Triage").
 
 ## Asking for a ruling
 

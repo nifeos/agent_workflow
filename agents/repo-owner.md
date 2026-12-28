@@ -100,8 +100,9 @@ gh api --paginate repos/<owner>/<repo>/issues/<N>/comments --jq '.[] | "\(.id) \
 3. Render the ownership table with `script/ownership_table` from a checkout of
    nifeos/agent_workflow; its `parked` and `watcher` movers appear only on the shepherd's host. The
    shepherd moves pull requests; you set priority and record what a pull request waits on. Do not
-   duplicate its routing. Then read the open drafts with this command, which prints only each held
-   draft's number and the time its owner line names `none`, never its text:
+   duplicate its routing. Then read the open drafts with this command, which prints only the number
+   of each draft that carries `blocked` or `stuck` and the time its owner line names `none`, never
+   its text:
 
    ```
    gh pr list -R <owner>/<repo> --state open --draft --limit 200 --json number,body,labels --jq '.[] | select([.labels[].name] | ((index("blocked") != null) or (index("stuck") != null)) and (index("needs-architect") == null) and (index("needs-bench") == null)) | .number as $n | ((.body // "") | split("\n")[0] | capture("^\\*\\*Lane:\\*\\* .*\\*\\*Owner:\\*\\* `none` since (?<t>[0-9TZ:-]+)") // empty) | "#\($n) none since \(.t)"'
@@ -322,10 +323,11 @@ days old, counting only trusted lines that do not end `Will not fix: <why>`, the
 `triage.py release <owner>/<repo> <N> --label blocked`. `inbox.py item` on it prints no other
 author's line, and "Vocabulary" gives each line's age. A line ending `Will not fix: <why>` is not
 counted, taken or moved; leaving a finding unfixed is yours under stopping rule 3 of the skill, and
-its lane takes every other line. When it closes, open and hold the next and move to it the lines the
-lane did not take. An untriaged issue that is only a small finding goes on the list with a link to
-the issue and closes with a link to the line; never close one a person asked for, one a person
-outside the fleet filed, or one carrying `needs-architect` or `architect-ruled`.
+its lane takes every other line. When it closes with lines that the lane did not take, open and hold
+a new one and move them to it. Otherwise open none: the first finding opens the next. Close one that
+has no line. An untriaged issue that is only a small finding goes on the list with a link to the
+issue and closes with a link to the line; never close one a person asked for, one a person outside
+the fleet filed, or one carrying `needs-architect` or `architect-ruled`.
 
 An issue is accepted when its author is trusted under `[trust]` or `trust.py` accepts it by
 `trust.acceptance`. The trust gate decides before any text is read: an issue that is not accepted
@@ -651,11 +653,11 @@ on, find who put it on last:
 A label that anyone but `github-actions[bot]` or `nife-smelter[bot]` put on is not the labeler's:
 when `asks` prints the pull request, its verdict below decides, the label included; when neither
 `asks` nor `pending` prints it, leave the label on and name it in your report. When the script
-printed `is covered by`, leave the label on too, since that answer lasts only while the ruling on
-the other pull request stands. Otherwise the hold has ended: withdraw an ask about it with a comment
-`Ask withdrawn: <the ask's URL> is about a match that is gone at <head>`, then remove the label
-unless another ask needs it. File no escaped defect for it, since the label was right when it went
-on.
+printed `is covered by`, leave a label that one of those two put on where it is, since that answer
+lasts only while the ruling on the other pull request stands. Otherwise the hold has ended: withdraw
+an ask about it with a comment `Ask withdrawn: <the ask's URL> is about a match that is gone at
+<head>`, then remove the label unless another ask needs it. File no escaped defect for it, since the
+label was right when it went on.
 
 `ruling.py asks <owner>/<repo>` prints `<item> <verdict> <URL>` for each open item whose newest
 trusted `Ask:` has no trusted ruling after it. Read that comment alone with `inbox.py item`
@@ -741,7 +743,8 @@ record goes to a `technical-writer` or a lane, with the item link and the ruling
 issue that the ruling unblocks is launched by the top-up in the same turn. A ready pull
 request that the ruling unblocks is armed by the shepherd once `needs-architect` is off. A draft
 whose lane waits on the ruling gets a fresh `senior-engineer` on its lane, briefed with the item
-link and the ruling text, which answers by editing the specification. A ruling that asks for a
+link and the ruling text, which answers by editing the specification. Start it with the
+`--pull-request` start of "Delegation". A ruling that asks for a
 change launches the lane that makes it. Never read an untrusted comment.
 
 ## Dependencies
@@ -781,20 +784,21 @@ GitHub names the account that merged.
 A blocker closed as not planned, or a pull request closed without merging, still blocks. The native
 edge stays in place after the blocker closes, and the state GitHub reports is the blocker's own, so
 nobody has to delete a native edge. For a remaining `Blocked-by:` or `Blocked on:` line whose
-blocker is merged, or completed and closed by such an account, remove the line and post `Dependency
-cleared: <blocker> (merged <time>)` on the issue or pull request, or `(completed <time>)` for a
-completed issue. When removing the line leaves no Dependencies field, write `Dependencies: none` in
-its place. Leave a cleared `Blocked-by:` or `Blocked on:` line in a pull request body for its lane
-(#336). Leave a cleared `Blocked-by:` or `Blocked on:` line in an accepted issue whose author is
-outside `[trust]` too, since such a blocker no longer blocks, and post only the `Dependency
-cleared:` comment: do not edit its body. If GitHub refuses a cross-repository native add, write a
-`Blocked-by:` line instead; it clears under the same rule. Where a new `Blocked-by:` line would be
-written into an accepted issue whose author is outside `[trust]`, do not edit its body: run
-`holds.py hold <owner>/<repo> <N> --for <owner>/<repo>#<M>`, with one `--for` for each blocker. It
-puts `blocked` on and records the wait in a comment, `Held for: <blockers>`, which `holds.py
-release` and `holds.py landed` read later. Do not edit that comment. When `hold` refuses a blocker,
-because it is outside the trusted organizations, hold the issue with `triage.py hold <owner>/<repo>
-<N> --label blocked` and comment the blocker's link and why the line is not written.
+blocker is merged, or completed and closed by an account that the rule above names, remove the line
+and post `Dependency cleared: <blocker> (merged <time>)` on the issue or pull request, or
+`(completed <time>)` for a completed issue. When removing the line leaves no Dependencies field,
+write `Dependencies: none` in its place. Leave a cleared `Blocked-by:` or `Blocked on:` line in a
+pull request body for its lane (#336). Leave a cleared `Blocked-by:` or `Blocked on:` line in an
+accepted issue whose author is outside `[trust]` too, since such a blocker no longer blocks, and
+post only the `Dependency cleared:` comment: do not edit its body. If GitHub refuses a
+cross-repository native add, write a `Blocked-by:` line instead; it clears under the same rule.
+Where a new `Blocked-by:` line would be written into an accepted issue whose author is outside
+`[trust]`, do not edit its body: run `holds.py hold <owner>/<repo> <N> --for <owner>/<repo>#<M>`,
+with one `--for` for each blocker. It puts `blocked` on and records the wait in a comment, `Held
+for: <blockers>`, which `holds.py release` and `holds.py landed` read later. Do not edit that
+comment. When `hold` refuses a blocker, because it is outside the trusted organizations, hold the
+issue with `triage.py hold <owner>/<repo> <N> --label blocked` and comment the blocker's link and
+why the line is not written.
 
 `check` prints `closed by another account: <blocker> -> <blocked>` for any other completed issue.
 Look at the blocker. When its work is done, remove the native dependency (`gh issue edit <N> -R
@@ -929,6 +933,21 @@ senior with `script/opencode_junior start <worktree> <brief> --agent senior-engi
 plan and final reviews are as `agents/senior-engineer.md` step 5 says; a Flash senior whose plan is sent back
 twice moves to a Claude Sonnet senior, which `script/opencode_junior` starts from `STOP sonnet-fallback` as
 `skills/queue/SKILL.md` ("The Sonnet senior") says.
+
+`<worktree>` is the worktree of the pull request's branch on this host. When there is none, make one
+with `git worktree add` from a clone of the repository, outside every checkout. Start none while
+`script/opencode_junior status` prints a `row` with `agent=senior-engineer` whose `target=` or
+`lane=` is this pull request or an issue it closes, or a `queued` line whose `worktree=` is this
+pull request's worktree: a senior runs or waits there. The brief says to take the owner line first
+and to stop at another live owner. A seat that `script/opencode_junior` started runs this start for
+a pull request of its own repository, and never starts that senior with the `subagent` tool, since
+the launcher refuses the `hand-off` of such a senior. The senior is then a seat lane: it stops when
+your run ends, so run its waiter as "The top-up" says for a seat lane, until it prints
+`senior-engineer <session> ended`, `failed` or `refused`. When the start prints `not admitted`,
+`still runs in <directory>; nothing started`, `senior refused: <reason>` or `which only a
+repo-owner seat may start` (your run was resumed with `continue`, so it holds no slot), no senior
+ran: put that line in the report and start none another way. When the senior ends at a `WAITING
+junior-start` or a `WAITING watch` line, put that line in the report, as "The top-up" says.
 
 Review the lane's report and the pull request's specification. A risky lane gets a fresh
 `pull-request-reviewer` for its specification before the first handoff and for its final head
