@@ -610,6 +610,13 @@ The hook refuses the repository owner's role the settings commands wider than
 or cloning a label with `gh`. It takes the role from the event, or from this machine's ledger. Other
 roles are not judged by this rule.
 
+The hook refuses everybody `git checkout`, `git switch`, `git pull`, `git reset` and `git merge` in
+the main worktree of the repository that holds it, the orchestrator's checkout, and there also
+`chmod`, a redirection to a file, and a file written by `cp`, `mv`, `tee` and the like. A branch or
+a changed file there stops every pass (#691, #721). `git show origin/main:<path>` reads a file at
+main, and `script/stable_worktree move` moves the checkout. The rule holds on every machine that
+wires the hook, also one with no orchestrator.
+
 It matches only where a command can start, so a heredoc, an `echo` or a `grep` that mentions these
 words passes. Its header lists what it does not catch (`BUGS`).
 
@@ -652,7 +659,8 @@ checkout and every agent. Merge this block into an existing `hooks` key, never r
 ```
 
 `/path/to/agent_workflow` is a checkout of this repository on `main` that you keep current, not a
-lane worktree (a worktree's path disappears when the lane ends).
+lane worktree (a worktree's path disappears when the lane ends). The hook refuses an agent a
+`git pull` there, so a person updates that checkout from their own shell.
 
 `"onFailure": "block"` needs Claude Code v2.1.295 or later. With it, Claude Code refuses the call
 when the hook cannot start, ends with an exit code other than 0 or 2, prints JSON that Claude Code
