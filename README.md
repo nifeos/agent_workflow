@@ -131,14 +131,19 @@ is left behind. `script/rehearsal --list` prints its scenarios:
   are kept for it, and a third lane started when the first has ended is queued behind the second.
   It fails when a pass does not count waiting work, when new work takes a kept slot, or when a
   queued start does not get it.
+- `rework-report-macos`: `script/rework_report --selftest` runs with a stand-in `git` that answers a
+  `grep -E` pattern containing `\b` as macOS git does, with no match. It fails when the milestone
+  status pattern again relies on GNU `\b`, as on macOS where a finished roadmap file would be
+  reported as `None.` and self-test case 10 would fail.
 
 A run prints `rehearsal <scenario>: pass (<seconds> s)` or `FAIL` with each failed expectation, and
 its exit status is 0 only when every scenario passes. `jq` must be on `PATH`.
 
 What runs for real: `script/opencode_junior` with its orchestrator state and queue,
 `script/agent_id`, the repo-owner scripts `lease.py`, `triage.py`, `ledger.py`, `trust.py` and
-`deps.py`, `script/pr_wait`, `script/review_wait`, `script/orchestrator status` and
-`script/orchestrator pass --dry-run`. Each runs as a process under a scratch home, state folder and
+`deps.py`, `script/pr_wait`, `script/review_wait`, `script/rework_report`,
+`script/orchestrator status` and `script/orchestrator pass --dry-run`. Each runs as a process under
+a scratch home, state folder and
 cache, so no token or configuration of the host reaches it. The scenarios are in `script/rehearsal`
 and the role scripts are in `script/fixtures/rehearsal/`.
 
@@ -148,9 +153,10 @@ What is stood in for: opencode is `script/fixtures/opencode_junior/fake_opencode
 `gh` is `script/fixtures/rehearsal/gh`, which keeps one JSON file of state and answers only the
 calls the scenario makes. Any other call, any unknown GraphQL query and any unknown repository or
 number is refused and fails the scenario, so a new call in a script is never answered with an empty
-success. Each of those shell scripts, and `claude`, marks each command it takes from a definition
-with `# from <file>: <text>`, and a scenario fails before it runs when that text is no longer in the
-file.
+success. In `rework-report-macos`, a stand-in `git` gives macOS's answer to `\b` in a `grep -E`
+pattern and runs the real `git` otherwise. Each of those shell scripts, and `claude`, marks each
+command it takes from a definition with `# from <file>: <text>`, and a scenario fails before it runs
+when that text is no longer in the file.
 
 What it cannot show: whether a model follows its definition, or which issues it judges to belong
 together. No junior runs, so the hand-off is not rehearsed. Of `script/orchestrator pass` only the
