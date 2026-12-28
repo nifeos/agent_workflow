@@ -1208,7 +1208,9 @@ lanes at once, the same value that bounds seats per repository; a host whose `pe
 the free slots fills a seat's lanes only that far. A seat's lane can also be refused while
 `status` shows free slots, when a pass keeps those slots for the work that waits
 (`slots kept <n> for waiting work, <m> free`). The seat then launches nothing more, as at
-`slots full`.
+`slots full`. At `slots full` a seat may queue one start with `--request`. It is then no seat lane:
+it starts from the queue, outlives the seat, and counts under the seat's owner string for
+`per_owner` (`agents/repo-owner.md`, "Requested starts").
 
 A seating pass reads the repositories that have a ledger issue, in name order:
 
@@ -1255,7 +1257,9 @@ once that issue is closed. The orchestrator's session leaves such a repository a
 section of the host's policy, and at the cap on unfinished pull requests it seats an owner for a
 ready or an untriaged issue only when the launcher would start its lane
 (`script/orchestrator_pass.py`, "THE SEATS"). The orchestrator's session keeps to the same values
-when it seats.
+when it seats. A repository's best startable issue takes the effective Priority from the issues
+behind it, and more issues behind break the tie before waiting time (`script/orchestrator_pass.py`,
+"THE SEATS").
 While the gateway's status that `[pass] new_work_status` names says to start no new work, a pass
 seats only for a red `main` and starts no first senior of a security issue ("NEW WORK" there).
 

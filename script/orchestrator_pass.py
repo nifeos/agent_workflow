@@ -308,16 +308,26 @@ after an attempt or a seat, and `IDLE_REST_MINUTES` after a seat that failed or 
 save one that the cap stopped), has not changed since the full check found no work (`nothing-new`:
 `RECHECK_MINUTES`, or `CHANGED_MINUTES` whatever changed), or has nothing counted (`no-work`); save
 a repository with a due `main-red` issue, which is never dropped for `resting`, `nothing-new` or
-`no-work`. The others are taken one at a time, by their best startable issue (`best_startable`):
-the highest rank first, where the rank is that of its level in `triage.LEVELS`, or below all of
-them with no Priority, and each full 24 hours that it has been startable raise a rank below `high`
-by one, up to `high`; at the same rank, the one startable longest first. Repositories with no
+`no-work`. The others are taken one at a time, by their best startable issue (`best_startable`): the Priority
+of an issue in `best_startable` is its effective Priority from `deps.waiting_graph`, the highest
+Priority of itself and every open issue behind it through the chain and across the trusted
+organizations, the field on GitHub unchanged; an issue behind that carries `needs-bench` or
+`needs-architect`, or is the cleanup issue, does not count and is not walked through. The highest
+rank comes first, where the rank is that of its level in `triage.LEVELS`, or below all of them
+with no Priority, and each full 24 hours that it has been startable raises a rank below `high` by
+one, up to `high`. Among equals, more
+issues behind come first, then the earliest `since`. The graph is read once in a pass and cached,
+and its read is the one cached read of the graph the order costs; a failed read does not end the
+step: the pass notes `waiting-unread <message>` and orders by each issue's own Priority. Each cycle
+of `waiting_graph` is added once to the pass's notes as `circle <ref> -> <ref> -> <ref>`.
+Repositories with no
 startable issue come after all of these: one never tried first, then by the newest of the attempt
 and the seat, the longest ago first. A seat that the second round below started writes `triage` in
 its entry of `seats`: the repository's place before it, which is the `triage` of the entry that it
 replaces, else the newest of the earlier attempt and seat, else the time of this attempt. While the
-newest entry has it, an issue there that was startable by the end of the newest ended seat counts as
-startable from that time when that is earlier; its rank still comes from its own days. Such a seat
+newest entry has it, an issue there that was startable by the end of the first seat that ended
+after the entry's `at` counts as startable from that time when that is earlier; its rank still
+comes from its own days. Such a seat
 does not rest its repository when it was the newest to end, exited 0, and an issue there has been
 startable only since after the pass started it. For
 each seat of a repository with a startable issue, the line of the pass has
@@ -532,8 +542,10 @@ until the full check, and a repository whose oldest issue its owner leaves unsta
 again after each rest. The first seat of a remainder takes its place by the probe's time, which can
 be before the newest merge, and a newer merge moves the issue in the order only once a pass has read
 it. An edit of such an issue alone waits the `REMAINDER_DAYS` days, and so does a seat that ends
-with exit 0 and leaves the issue as it was. An issue has its own Priority here: the Priority that a
-blocker takes from the issues behind it comes with nifeos/agent_workflow#706.
+with exit 0 and leaves the issue as it was. The waiting graph search reads at most 1000 open
+issues; an edge to or from a pull request is ignored, so a chain through a pull request is not
+followed; a `Blocks:` line in a pull request body is not read; an issue by an untrusted author is
+withheld; and a circle is reported by `triage.py` and as a pass note.
 `launchable` counts issues with the label `security` too, which no seat starts. A record that
 is `hand-off-starting` is counted and never touched; a person looks at it. An
 edit that somebody else makes to the body of a pull request between the read and the write of a
@@ -713,10 +725,11 @@ minted 2026-12-26 (UTC) in nifeos/agent_workflow#714; `REMAINDER_DAYS`, `REMAIND
 `remainder_due`, `Round.settle`, `Round.remainders`, `Round.probed_since`, the key `remainders` of
 `pass.json` and the word `remainder`, provisional, minted 2026-12-26 (UTC) in
 nifeos/agent_workflow#724; `SEAT_TEXT_BRIEF` and the parts `seat-text` and `seat-text-ignored`,
-provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#388; `Round.lapsed_claims` and the
-word `lapsed-unread` are provisional, minted 2026-12-27 (UTC) in nifeos/agent_workflow#757;
-`holds` and `claims`, the keys of an entry of `untriaged`, are provisional, minted 2026-12-27 (UTC)
-in nifeos/agent_workflow#790.
+provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#388; `Round.waiting_graph`,
+`Round.waiting_map`, the word `waiting-unread` and the note `circle`, provisional, minted
+2026-12-26 (UTC) by lane/706-waiting-issues; `Round.lapsed_claims` and the word `lapsed-unread` are
+provisional, minted 2026-12-27 (UTC) in nifeos/agent_workflow#757; `holds` and `claims`, the keys of
+an entry of `untriaged`, are provisional, minted 2026-12-27 (UTC) in nifeos/agent_workflow#790.
 """
 
 import contextlib
@@ -2150,6 +2163,8 @@ class Round:
         self.loaded = None
         # per item of a wait that `item_end` has read in this pass, `(end, None)` or the failure
         self.item_ends = {}
+        # what `deps.waiting_graph` returned in this pass, once read
+        self.waiting_map = None
         # the asks that this pass has posted, or in a dry run would
         self.asks_posted = 0
         # What the two security steps found in this pass. As they stand, nobody looked, and a
@@ -3456,6 +3471,22 @@ class Round:
             self.lists = self.read(scripts.trust.load_trust, scripts.settings)
         return self.lists
 
+    def waiting_graph(self, scripts):
+        """The waiting graph of deps.py, read once in a pass; a failed read is noted and leaves
+        the order by each issue's own Priority."""
+        if self.waiting_map is None:
+            try:
+                found = self.read(scripts.deps.waiting_graph, scripts.settings,
+                                  self.trust(scripts), self.gh_read)
+            except ReadFailed as err:
+                self.notes.append(f'waiting-unread {err}')
+                self.waiting_map = {'order': {}, 'cycles': []}
+            else:
+                self.waiting_map = found
+                for cycle in found['cycles']:
+                    self.notes.append(f"circle {' -> '.join(cycle)}")
+        return self.waiting_map
+
     def cap(self):
         """script/unfinished_cap.py, loaded once in a pass."""
         if self.cap_module is None:
@@ -3865,6 +3896,9 @@ class Round:
             if repository not in newest or ended > newest[repository][0]:
                 newest[repository] = (ended, found)
         order = []
+        waiting = None
+        if any(probed[name][3] for name in names):
+            waiting = self.waiting_graph(scripts)
         for repository in names:
             counts, activity, red, startable = probed[repository]
             entry = self.memory['seats'].get(repository, {})
@@ -3898,7 +3932,14 @@ class Round:
             last = max(times, default=None)
             place = parse_time(entry.get('triage'))
             self.places[repository] = place or last
-            best = self.best_startable(startable, self.clock(), place, seat and seat[0])
+            ended = None
+            if place is not None:
+                at = parse_time(entry.get('at'))
+                if at is not None:
+                    after = [end for end, _started in seats.get(repository, ()) if end > at]
+                    ended = min(after) if after else None
+            best = self.best_startable(startable, self.clock(), place, ended,
+                                       waiting, repository)
             order.append((repository not in self.red, position, directed, best is None,
                           best or (last is not None, last), repository))
         return [entry[-1] for entry in sorted(order)]
@@ -3946,24 +3987,34 @@ class Round:
             return reference
         return None
 
-    def best_startable(self, startable, now, place, ended):
+    def best_startable(self, startable, now, place, ended, waiting=None, repository=None):
         """The sort key of a repository by its best issue of `startable`, as the probe gives it, or
-        None when that is empty: `(-rank, since)`, so that the smallest comes first. The docstring
-        above says what the rank is. The `since` of an issue is `place`, that of a triage-only seat
-        or None, when that is earlier and the issue was startable by `ended`, the end of the newest
-        ended seat or None."""
+        None when that is empty: `(-rank, -behind, since)`, so that the smallest comes first. The
+        docstring above says what the rank is. The level is the effective Priority of `waiting`'s
+        `order` when both `waiting` and `repository` are given, else the issue's own; `behind` is
+        the count in that entry, else 0. The `since` of an issue is `place`, that of a triage-only
+        seat or None, when that is earlier and the issue was startable by `ended`, the end of the
+        first seat that ended after the entry's `at`, or None."""
         if not startable:
             return None
         levels = self.scripts().triage.LEVELS
         high = levels.index('high')
         keys = []
-        for since, _number, level in startable:
+        for since, number, level in startable:
+            behind = 0
+            if waiting is not None and repository is not None:
+                entry = (waiting.get('order') or {}).get(
+                    f'{repository}#{number}'.lower())
+                if entry is not None:
+                    if entry.get('level') is not None:
+                        level = entry['level']
+                    behind = entry.get('behind', 0)
             rank = -1 if level is None else levels.index(level)
             if rank < high:
                 rank = min(high, rank + max((now - since).days, 0))
             if place is not None and ended is not None and since <= ended:
                 since = min(since, place)
-            keys.append((-rank, since))
+            keys.append((-rank, -behind, since))
         return min(keys)
 
     def triaged_since(self, entry, seat, startable):
@@ -4942,6 +4993,10 @@ def selftest(junior, module):
             self.hold_graphs = []
             # True, or the number of reads of the trust lists that fail
             self.trust_fails = False
+            # the reads of the waiting graph, whether they fail, and a stored answer
+            self.waiting_reads = 0
+            self.waiting_fails = False
+            self.waiting = None
             # the issues whose timeline was read
             self.timelines = []
             # the repositories whose issues were read, and the reads of the lease issue
@@ -5011,6 +5066,33 @@ def selftest(junior, module):
                 self.hooks[name]()
             return self.repos[name]['edges']
 
+        def waiting_issue(self, name, number, fields, labels):
+            return {'ref': f'{name}#{number}', 'repository': name, 'private': False,
+                    'number': number, 'accepted': number not in self.repos[name]['untrusted'],
+                    'title': fields.get('title') or '', 'body': fields.get('body') or '',
+                    'labels': [{'name': label} for label in labels],
+                    'priority': (fields.get('priority') or '').lower() or None}
+
+        def waiting_graph(self, _settings=None, _trust=None, _run=None):
+            self.waiting_reads += 1
+            if self.waiting_fails:
+                raise ValueError(self.waiting_fails if isinstance(self.waiting_fails, str)
+                                 else 'waiting graph failed')
+            if self.waiting is not None:
+                return self.waiting
+            issues, edges = [], []
+            for name, repo in self.repos.items():
+                for number in repo['ready']:
+                    fields = repo['fields'].get(number, {})
+                    labels = ('triaged', *fields.get('labels', ()))
+                    issues.append(self.waiting_issue(name, number, fields, labels))
+                for number, fields in repo['untriaged'].items():
+                    labels = tuple(fields.get('labels', ()))
+                    issues.append(self.waiting_issue(name, number, fields, labels))
+                edges.extend(repo.get('edges', ()))
+            order, cycles = shipped.deps.waiting_order(issues, edges)
+            return {'order': order, 'cycles': cycles}
+
         def item(self, name, number, run=None):
             self.items.append(f'{name}#{number}')
             return (name, number)
@@ -5079,7 +5161,8 @@ def selftest(junior, module):
                     graph=self.graph, refs=shipped.deps.refs, refusals=self.refusals,
                     edges_and_withheld=self.edges_and_withheld,
                     read_refusals=shipped.deps.read_refusals,
-                    merged_parts=shipped.deps.merged_parts),
+                    merged_parts=shipped.deps.merged_parts,
+                    waiting_graph=self.waiting_graph),
                 trust=types.SimpleNamespace(
                     load_trust=self.load_trust, item=self.item,
                     wait_trust=shipped.trust.wait_trust,
@@ -8049,6 +8132,62 @@ def selftest(junior, module):
                 expect('pass a kept place does not raise the rank',
                        seated_in(seat_pass(waits(a=(1, medium), b=(2, high)))), ['o/b', 'o/a'])
 
+            with scratch():
+                world = waits(a=(1, low), b=(2, medium))
+                world.repos['o/a']['untriaged'][2] = {'priority': 'High'}
+                world.repos['o/a']['edges'].append(('o/a#1', 'o/a#2'))
+                expect('pass a low blocker takes the Priority of the high issue behind it',
+                       seated_in(seat_pass(world)), ['o/a', 'o/b'])
+
+            with scratch():
+                world = waits(a=(1, medium), b=(5, medium))
+                world.repos['o/a']['untriaged'].update(
+                    {2: {'priority': 'Low'}, 3: {'priority': 'Low'}})
+                world.repos['o/a']['edges'].extend(
+                    [('o/a#1', 'o/a#2'), ('o/a#1', 'o/a#3')])
+                expect('pass more issues behind break the tie before waiting time',
+                       seated_in(seat_pass(world)), ['o/a', 'o/b'])
+
+            with scratch():
+                world = waits(a=(1, medium), b=(1, medium), c=(1, medium))
+                r = seat_pass(world)
+                expect('pass reads the waiting graph once for several repositories',
+                       (seated_in(r), world.waiting_reads), (['o/a', 'o/b', 'o/c'], 1))
+
+            with scratch():
+                world = World().add('o/a', ready=[], untriaged={1: {}})
+                r = seat_pass(world)
+                expect('pass with nothing startable reads no waiting graph',
+                       (seated_in(r), world.waiting_reads), (['o/a'], 0))
+
+            with scratch():
+                world = waits(a=(1, medium))
+                world.repos['o/a']['ready'] = [1, 2]
+                world.repos['o/a']['fields'][2] = {'created': ago(hours=1),
+                                                   'priority': 'Medium'}
+                world.repos['o/a']['edges'] = [('o/a#1', 'o/a#2'), ('o/a#2', 'o/a#1')]
+                r = seat_pass(world)
+                expect('pass notes a circle once',
+                       (seated_in(r),
+                        [part for part in r.parts if part.startswith('circle ')]),
+                       ([], ['circle o/a#1 -> o/a#2 -> o/a#1']))
+
+            with scratch():
+                world = World().add('o/a', ready=[1], red={5: {}})
+                world.waiting_fails = 'boom'
+                r = seat_pass(world)
+                expect('pass failed waiting graph still seats a due main-red issue once',
+                       (seated_in(r), said(r, 'waiting-unread'), world.waiting_reads),
+                       (['o/a'], ['waiting-unread boom'], 1))
+
+            with scratch():
+                remember(seats={'o/a': {'at': ago(hours=2), 'triage': ago(hours=2)}})
+                seat_ran('1', 'o/a', 60, lane=False, started=120)
+                seat_ran('2', 'o/a', 5, lane=False, started=4)
+                world = waits(a=(0.5, medium), b=(0.75, medium))
+                expect('pass kept place ends at the first ended seat after the entry at',
+                       seated_in(seat_pass(world)), ['o/b', 'o/a'])
+
             def after_triage(entry=None, ended=5, code=0, since=10):
                 """A pass over `o/r` after a seat that the pass started 20 minutes ago."""
                 with scratch():
@@ -8416,7 +8555,8 @@ def selftest(junior, module):
                        ('triage', ('issues', 'ready', 'untriaged', 'for_owner', 'author_login',
                                    'severity_word', 'LEVELS', 'priority_for',
                                    '_issue_from_node', 'CLEANUP_TITLE')),
-                       ('deps', ('graph', 'refs', 'read_refusals', 'merged_parts')),
+                       ('deps', ('graph', 'refs', 'read_refusals', 'merged_parts',
+                                 'waiting_graph')),
                        ('trust', ('load_trust', 'item', 'acceptance', 'TRUSTED', 'ACCEPTED',
                                   'author_trusted', 'wait_trust')),
                        ('ruling', ('asks', 'LABEL', 'OWNER_HOLD', 'HOLD')),

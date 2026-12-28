@@ -1332,10 +1332,11 @@ minutes the launcher refuses new work those slots, so that a new lane does not t
 next pass. Kept slots are for the plan and final reviews that wait, the junior hand-offs that could
 start, the queued starts and the seniors for ended juniors; a reviewer, a handed-off junior and a
 seat's senior on an open pull request may still take one, and every other start is new work, which
-is queued as for full slots, or, for a seat lane on an issue, refused. The line of the pass has
-`kept <n>` then. With passes every 5 minutes the slots
-stay kept while the work waits, and where no pass runs they are free again after 10 minutes
-(`script/orchestrator_pass.py`, "THE KEPT SLOTS").
+is queued as for full slots, or, for a seat lane on an issue, refused. A start that a seat requests
+with `--request` is a queued start, for a new issue too: it may take a kept slot, it starts before
+the seniors for ended juniors, and `new_work_status` does not hold it. The line of the pass has
+`kept <n>` then. With passes every 5 minutes the slots stay kept while the work waits, and where no
+pass runs they are free again after 10 minutes (`script/orchestrator_pass.py`, "THE KEPT SLOTS").
 
 A pass ends without a start when the fleet is paused, when the checkout that holds the launcher is
 on a branch that `script/stable_worktree move` does not detach, when it moved the checkout, when its
