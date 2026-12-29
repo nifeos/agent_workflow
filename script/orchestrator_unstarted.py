@@ -95,11 +95,9 @@ wait in a comment explains the lane: when `stale.edited_comment(node)` is false,
 `stale.waiting_state(stale.timed_events(node), '')` gives; when there is one, `named_items` of it
 is not None and `wait_state` of those items is not None, the reason is `it waits for ...` (held) or
 `... closed without ending its wait` (task) in place of the text. None from `idle_lane` is `nothing
-says what is next`, held. A tuple is a lane that this step may start, and the first of these that
-holds is its reason: `wait_state` of its `items` is not None; the two reasons for the start limits,
-unchanged, as tasks; with items, both the last senior's end and the end of the wait over
-`RETURN_HOURS` old, `what it waited for ended over 24 hours ago`, a task; else `it waits for a
-senior that a pass starts`, `waits`.
+says what is next`, held. A `Due` tuple is a lane that this step may start, and the first of these
+that holds is its reason: `wait_state` of its `items` is not None; the two reasons for the start
+limits, unchanged, as tasks; else `it waits for a senior that a pass starts`, `waits`.
 
 THE FILE. `unstarted(...)` keeps its signature. It builds `{'at': <now>, 'lanes': [{'pull_request',
 'since', 'reason', 'task'}, ...]}`, oldest `since` first and then by name; `since` is the last
@@ -319,7 +317,7 @@ def plain_reason(node, passing, sonnets, idle, step, age_of, state, open_now, re
     fallback, stale = step.fallback, step.stale
     result = idle.idle_lane(node, passing, sonnets, step, age_of, state)
     if isinstance(result, tuple):
-        last, _worktree, items = result
+        items = result.items
         waited = wait_state(items, step, open_now)
         if waited is not None:
             return wait_reason(waited)
@@ -331,15 +329,6 @@ def plain_reason(node, passing, sonnets, idle, step, age_of, state, open_now, re
                                                      step.states) if at > day_ago]
         if len(starts) >= passing.RETURN_LIMIT:
             return f'{passing.RETURN_LIMIT} senior starts in 24 hours did not move it', 'task'
-        if items:
-            ended = passing.parse_time(last['ended'])
-            try:
-                over = fallback.wait_end(items, step.round.item_end, stale.wait_author_trusted)
-            except passing.ReadFailed:
-                over = None
-            limit = datetime.timedelta(hours=passing.RETURN_HOURS)
-            if over is not None and age_of(ended) > limit and age_of(over) > limit:
-                return f'what it waited for ended over {passing.RETURN_HOURS} hours ago', 'task'
         return 'it waits for a senior that a pass starts', 'waits'
     if result is None:
         return 'nothing says what is next', 'held'
