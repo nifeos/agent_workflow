@@ -13,7 +13,7 @@ The first rule that holds decides:
 3. it comes from another repository (a fork), or a `WAITING` line by its author would not count:
    `its branch or its author is not ours`;
 4. a list of it is longer than the nodes read: `it has more <field> than one read shows`;
-5. the security refusal of `script/senior_model` gives a line: that line;
+5. (the launcher refuses private security work first);
 6. it carries `needs-architect` or `needs-bench`: `it waits on <label>`;
 7. the first line of the body names no owner, or one other than `none`:
    `its owner line names <owner or nobody>`;
@@ -40,8 +40,9 @@ one rule.
 SHARED WITH THE OPUS SENIOR. `script/security_senior.py` proves a Claude Opus senior on a security
 lane with the same functions: `open_refusal` (rules 1 to 4), `class_arguments` (what rule 5 reads),
 `owner_refusal` (rules 6 and 7), `event_refusal` (rules 9 to 11), `open_ask` (rule 10), `lines`
-and `_fields`. `script/orchestrator_idle.py` reads `read`, `newest_stop`, `open_ask` and what
-"WHAT ENDS A WAIT" names too.
+and `_fields`; no senior runs on Claude Opus now, and that proof and its Opus caller go with
+nifeos/agent_workflow#867. `script/orchestrator_idle.py` reads `read`, `newest_stop`, `open_ask`
+and what "WHAT ENDS A WAIT" names too.
 
 WHO MAY WRITE THE STOP LINE. These repositories are public, so anyone can comment. A line counts
 only when `wait_author_trusted` of `script/stale_lanes` accepts its author: a member of a trusted
@@ -390,16 +391,11 @@ def owner_refusal(node, stale):
     return None
 
 
-def refusal(node, pull_request, stale, wait_trusted, security, running):
+def refusal(node, pull_request, stale, wait_trusted, running):
     """One line that says why no Sonnet senior starts on `pull_request`, or None. `node` is what
     `read` gives, `stale` is the `stale_lanes` module, `wait_trusted(author)` says whether a line
-    by a GraphQL author counts, `security` is `senior_model.security_refusal` and
-    `running(session)` returns `running`, `ended` or `unknown`."""
+    by a GraphQL author counts and `running(session)` returns `running`, `ended` or `unknown`."""
     found = open_refusal(node, wait_trusted)
-    if found is not None:
-        return found
-    repository, body, *rest = class_arguments(node, pull_request)
-    found = security(repository, body, list(lines(body)), *rest)
     if found is not None:
         return found
     return owner_refusal(node, stale) or stop_refusal(node, stale, wait_trusted, running)
