@@ -173,8 +173,8 @@ def board_item_end(round_, passing, pull_request, item, wait_trusted):
 def read_board(round_, passing, stale, board=OPEN_BOARD):
     """The nodes of every page of the board `board`; `passing.ReadFailed` otherwise. A successful
     read of `OPEN_BOARD` is kept on `round_` for the rest of the pass."""
-    if board == OPEN_BOARD and getattr(round_, 'board_nodes', None) is not None:
-        return round_.board_nodes
+    if board == OPEN_BOARD and getattr(round_, 'open_board_nodes', None) is not None:
+        return round_.open_board_nodes
     nodes, after = [], None
     for _ in range(PAGES):
         def page():
@@ -200,7 +200,7 @@ def read_board(round_, passing, stale, board=OPEN_BOARD):
         nodes += found
         if not more:
             if board == OPEN_BOARD:
-                round_.board_nodes = nodes
+                round_.open_board_nodes = nodes
             return nodes
     raise passing.ReadFailed(f'the board is over {PAGES} pages')
 

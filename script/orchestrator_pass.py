@@ -771,10 +771,11 @@ provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#822; `WATCH_MINUTE
 the words `watch`, `watch-refused`, `watch-over-limit`, `watch-held`, `watch-owner-cap`,
 `watch-rests`, `watch-queued`, `watch-failed`, `watch-timeout` and `watch-ledger-unread`,
 provisional, minted 2026-12-23 (UTC) by lane/474-pass-watches; `STANDING_WATCH_MINUTES`,
-`THREADS_QUERY`, `open_review_threads`, `Round.board_nodes`, `Round.ready_watches`, `Round.moved`,
-`Round.drop_moved_standing`, `watch-thread-open` and `watch-thread-unread`, provisional, minted
-2026-12-29 (UTC) on lane/842-standing-lanes (nifeos/agent_workflow#842); `Round.owner_seats`, `Round.trust`,
-`Round.cap`, `Round.at_cap`, `Round.lane_starts`, `Round.leave_out`, the field `cap` of `checked`
+`THREADS_QUERY`, `open_review_threads`, `Round.open_board_nodes`, `Round.ready_watches`,
+`Round.moved`, `Round.drop_moved_standing`, `watch-thread-open` and `watch-thread-unread`,
+provisional, minted 2026-12-29 (UTC) on lane/842-standing-lanes (nifeos/agent_workflow#842);
+`Round.owner_seats`, `Round.trust`, `Round.cap`, `Round.at_cap`, `Round.lane_starts`,
+`Round.leave_out`, the field `cap` of `checked`
 and the words `cap`, `seat-skip`, `seats-max` and `unfinished`, provisional, minted 2026-12-23 (UTC)
 by lane/388-pass-seat-policy; `take`, `TAKE_SECONDS`, `lane_runs`, the key `taken` and the word
 `untracked`, provisional, minted 2026-12-23 (UTC) by lane/388-return-during-sweep; `TAKEN_MINUTES`,
@@ -2393,7 +2394,7 @@ class Round:
         # per `<owner>/<repo>#<N>`, the time that the probe gave it, before `settle`
         self.probed_since = {}
         # the shared `OPEN_BOARD` nodes, once read in this pass
-        self.board_nodes = None
+        self.open_board_nodes = None
         # the ready watch targets that the idle step found, in board order
         self.ready_watches = []
         # the pull requests that a start of this pass started or queued, in lower case
