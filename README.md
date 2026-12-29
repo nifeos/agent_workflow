@@ -303,10 +303,16 @@ Check first:
    whole file once the key is in it.
 2. There is credit. The AI Gateway tab of Vercel's dashboard shows the balance at the top right.
 3. The balance is the limit. On the same page auto-reload is off, or has a monthly limit you accept.
-   The launcher does not read this balance, so a budget on the API key is a second limit. Once it is
-   reached, the gateway refuses every call on that key with a 402, which may include calls that the
-   pass would pay for, until the budget resets or is raised. The request that crosses it can still
-   finish. Note the balance: you compare with it below.
+   The launcher starts nothing while the balance is under `reserve_usd`; a run that is already
+   going and a `continue` are not stopped by it, so a budget on the API key is still the hard limit.
+   Once it is reached, the gateway refuses every call on that key with a 402, which may include
+   calls that the pass would pay for, until the budget resets or is raised. The request that crosses
+   it can still finish. Note the balance: you compare with it below. `status` must print
+   `balance=gateway` with an amount. `budget credit unread` there means that the launcher found no
+   key or that the gateway gave no balance. `start` and `drain` then go on with no reserve. A pass
+   goes on when there is no key, and starts nothing (`credit unread`) when there is a key and no
+   answer. With `token-pass-then-deepinfra` the refusal also holds while the pass still has
+   allowance: the way out is a top-up, or `flash_host = "token-pass"`.
 4. The API key that opencode uses is a standard AI Gateway key. A key scoped to the Token Pass is
    refused on every other host.
 5. The team's settings allow DeepInfra. Vercel does not promise zero data retention at a host other
@@ -1351,7 +1357,7 @@ are for the owner and its first lane. A running owner that has no lane keeps the
 later passes too, and only new owners are held back by it. Reviews run on the Claude subscription,
 so they start whatever the credit word of the fleet's provider is, save the final review of a
 low-risk pull request, which runs on DeepSeek V4.1 Flash 1214: the launcher refuses it while that
-provider holds its starts. Under `order =
+provider holds its starts or the credit is under the reserve. Under `order =
 "earliest-deadline-first"` a hand-off behind an earlier queued deadline waits for a later pass. For
 an ended junior, a pass returns a senior only where a Flash senior specified the lane, and it releases the junior's
 owner first (`script/orchestrator_pass.py`, "THE RETURNS"). It starts the Sonnet senior of a lane

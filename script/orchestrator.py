@@ -226,12 +226,15 @@ by lane/650-prune-without-the-lock.
 
 THE CREDIT. `credit_state` reads OpenRouter's `GET /api/v1/credits` and `GET /api/v1/key` when
 `OPENROUTER_API_KEY` is set, takes the smallest numeric answer, and never prints the key. With no
-key it returns `(None, measured_cost())` silently. `measured_cost` sums the `cost <value>` lines of
-the launcher's own session state files, the smallest fallback available (`script/trial_cost` reads
-no agent ledger). A failed read prints `credit unread` and the measured cost, and never refuses.
-`start` and `drain` refuse a remaining credit under `reserve_usd`; `status` only reports it. The
-routes run on Vercel's Token Pass, whose allowance this does not read (nifeos/agent_workflow#429),
-so leave the key unset: with it set, an empty OpenRouter balance refuses every start.
+key it returns `(None, measured_cost())` silently. `credit_state` is OpenRouter's balance; when
+`flash_host` spends prepaid credit, `script/gateway_credit.py` reads the AI Gateway's prepaid
+balance, which the launcher and a pass compare with the reserve. `measured_cost` sums the
+`cost <value>` lines of the launcher's own session state files, the smallest fallback available
+(`script/trial_cost` reads no agent ledger). A failed read prints `credit unread` and the measured
+cost, and never refuses. `start` and `drain` refuse a remaining credit under `reserve_usd`; `status`
+only reports it. The routes run on Vercel's Token Pass, whose allowance this does not read
+(nifeos/agent_workflow#429), so leave the key unset: with it set, an empty OpenRouter balance
+refuses every start.
 
 A `bool` is not a number here. Times are UTC `%Y-%m-%dT%H:%M:%SZ`. GB is 1024 cubed bytes.
 

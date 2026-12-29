@@ -3,3 +3,10 @@ gateway-credit the request
 gateway-credit the balance
 gateway-credit a redirect
 gateway-credit an unusable key
+gateway-credit start refuses a low balance
+gateway-credit drain refuses a low balance
+gateway-credit drain tests a hold first
+gateway-credit token-pass and non-vercel ask nothing
+gateway-credit an unread balance goes on
+gateway-credit the status budget
+gateway-credit the key stays hidden

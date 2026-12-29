@@ -498,10 +498,13 @@ other than slots holds that work, so the pass keeps none. The line of the pass h
 `credit <word>` and, when there is one, `refused by <why>`, when the count is over 0. A dry run
 states it and writes nothing.
 
-THE CREDIT. No command reads the allowance of the provider the fleet runs on
+THE CREDIT. No command reads the allowance of the Token Pass that the routes run on
 (nifeos/agent_workflow#429), so a pass judges by what the provider last did: by the hold that the
 launcher writes (`script/provider_hold.py`) and by the opencode session states on this host;
-`credit_word` gives the rule. While a hold stands for the host that `flash_host` names, the word is
+`credit_word` gives the rule. While `flash_host` spends prepaid credit, the pass compares the
+reserve with the AI Gateway's prepaid balance, which `script/gateway_credit.py` reads with the key
+opencode uses; no key goes on, a keyed read with no answer is `unread`, and a balance under the
+reserve is `low`. While a hold stands for the host that `flash_host` names, the word is
 `refused`, however old the refusal is, and a hold that an answer ended is an answered run. A run on
 another host says nothing. A hold counts only while a role of the launcher, with the host's own
 routes, runs on a `vercel/` model. Only an error of the provider counts as a refusal, or a time
@@ -1249,8 +1252,11 @@ def credit_word(junior, reserve, now, credit_state, record, setting):
     decides. `record` is that of the hold, and `setting` the host that `flash_host` names: a hold
     that stands for it is `refused` whatever the runs say, a hold of it that an answer ended is an
     answered run, and a run on another host says nothing. `setting` is None when no role runs on a
-    host of it: then no hold counts, and only runs on another provider do. When a refusal of a run
-    decides the word, `why` is `<session> (<cause>)`; for a standing hold it is
+    host of it: then no hold counts, and only runs on another provider do. While `setting` spends
+    prepaid credit, `junior.gateway_balance()` gives `(keyed, remaining)`; else, with
+    `OPENROUTER_API_KEY` set, `credit_state()` gives the balance. A keyed read with no remaining is
+    `unread`, and one under `reserve` is `low`; with no key the word goes on. When a refusal of a
+    run decides the word, `why` is `<session> (<cause>)`; for a standing hold it is
     `<session> (<the hold's word>)`; else it is ''."""
     ours = record if record is not None and record['host'] == setting else None
     if ours is not None and 'until' not in ours:
@@ -1295,8 +1301,13 @@ def credit_word(junior, reserve, now, credit_state, record, setting):
                 if at is not None:
                     why = f'{session} ({reason_text(cause)})' if said == 'refused' else ''
                     ended.append((at, said == 'refused', why))
-    if os.environ.get('OPENROUTER_API_KEY'):
-        remaining, _cost = credit_state()
+    if junior.spends_prepaid(setting):
+        keyed, remaining = junior.gateway_balance()
+    else:
+        keyed = bool(os.environ.get('OPENROUTER_API_KEY'))
+        if keyed:
+            remaining, _cost = credit_state()
+    if keyed:
         if remaining is None:
             return 'unread', ''
         if remaining < reserve:
@@ -4724,7 +4735,8 @@ def selftest(junior, module):
 
     def policy_text(slots=4, limit=None, order='oldest-waiting-first', per_owner=1,
                     seat_first=None, seat_skip=None, seats_max=None, unfinished_limit=None,
-                    unfinished_exempt=None, claude_seniors=None, new_work_status=None):
+                    unfinished_exempt=None, claude_seniors=None, new_work_status=None,
+                    flash_host=None):
         def lines(**values):
             return ''.join(f'{key} = {json.dumps(value)}\n' for key, value in values.items()
                            if value is not None)
@@ -4732,7 +4744,7 @@ def selftest(junior, module):
         text = (f'[host]\nslots = {slots}\nper_owner = {per_owner}\ndisk_floor_gb = 0\n'
                 'reserve_usd = 1.0\n'
                 + lines(unfinished_limit=unfinished_limit, unfinished_exempt=unfinished_exempt,
-                        claude_seniors=claude_seniors)
+                        claude_seniors=claude_seniors, flash_host=flash_host)
                 + f'\n[remediate]\nprune_command = ""\n\n[queue]\norder = "{order}"\n')
         passes = lines(starts_per_day=limit, seat_first=seat_first, seat_skip=seat_skip,
                        seats_max=seats_max, new_work_status=new_work_status)
@@ -5772,6 +5784,50 @@ def selftest(junior, module):
             credit('pass credit unread', 'unread', lambda: ran('1'), key='k')
             credit('pass credit low', 'low', lambda: ran('1'), key='k', remaining=0.5)
             credit('pass credit low', 'answers', lambda: ran('1'), key='k', remaining=5.0)
+
+            def gateway_word(label, word, answer):
+                real_balance = junior.gateway_balance
+                junior.gateway_balance = lambda: answer
+                try:
+                    with scratch(answered=False):
+                        set_policy(flash_host='deepinfra')
+                        hand_off(a, 20)
+                        hand_off(b, 10)
+                        ran('1', host='deepinfra')
+                        r = once()
+                    expect(label, (f'credit {word}' in r.parts, len(r.commands.calls)),
+                           (True, {'answers': 2, 'unproven': 1}.get(word, 0)))
+                finally:
+                    junior.gateway_balance = real_balance
+
+            gateway_word('pass credit low at deepinfra', 'low', (True, 0.5))
+            gateway_word('pass credit unread at deepinfra', 'unread', (True, None))
+            gateway_word('pass credit answers at deepinfra', 'answers', (True, 5.0))
+            gateway_word('pass credit no key at deepinfra', 'answers', (False, None))
+
+            real_balance = junior.gateway_balance
+
+            def raising_balance():
+                raise AssertionError('gateway balance read at token-pass')
+
+            def token_pass_with_raising():
+                junior.gateway_balance = raising_balance
+                try:
+                    with scratch(answered=False):
+                        hand_off(a, 20)
+                        hand_off(b, 10)
+                        ran('1')
+                        return once()
+                except Exception as err:
+                    return type(err).__name__
+                finally:
+                    junior.gateway_balance = real_balance
+
+            result = token_pass_with_raising()
+            expect('pass credit at token-pass reads no gateway balance',
+                   result if isinstance(result, str) else
+                   ('credit answers' in result.parts, len(result.commands.calls)),
+                   (True, 2))
             credit('pass credit unproven starts one', 'unproven', nothing)
             credit('pass credit timeout is refused', 'refused',
                    lambda: ran('1', code='timeout',
@@ -13446,6 +13502,26 @@ def selftest(junior, module):
                                      1, {sonnet_pr: stamp(now)}))
                 expect('chain review', got, want)
 
+                real_balance = junior.gateway_balance
+
+                def raising_balance():
+                    raise AssertionError('gateway balance read at a review chain')
+
+                junior.gateway_balance = raising_balance
+                try:
+                    with lanes(seniors=False):
+                        ended_senior(just_now)
+                        set_policy(flash_host='deepinfra', per_owner=3)
+                        try:
+                            review_chain = chaining(Chained(waiting_lane(
+                                waited(just_now, 12, 0))))
+                        except Exception as err:
+                            review_chain = type(err).__name__
+                finally:
+                    junior.gateway_balance = real_balance
+                expect('chain review at deepinfra reads no gateway balance',
+                       review_chain if isinstance(review_chain, str) else review_chain[0], 0)
+
                 other = 'nifeos/r#77'
 
                 def with_other(argv):
@@ -13503,6 +13579,26 @@ def selftest(junior, module):
                 def refused_answer(message):
                     return Commands({('junior-start', a): refuse(message)})
 
+                gateway_waits = []
+
+                def gateway_left(answer):
+                    """`left` at deepinfra, with `junior.gateway_balance` replaced by `answer`, and
+                    how many hand-offs still wait."""
+                    real_balance = junior.gateway_balance
+                    junior.gateway_balance = lambda: answer
+                    try:
+                        with lanes(seniors=False):
+                            ended_senior(chain_junior)
+                            chain_record()
+                            set_policy(flash_host='deepinfra', per_owner=3)
+                            gh = Chained(waiting_lane(waited(hour=12, minute=0)))
+                            code, calls, said_ = chaining(gh)
+                            gateway_waits.append(len(junior.hand_offs()))
+                            return (code, [call[2] for call in calls], said_[-1],
+                                    len(gh.calls) > 0)
+                    finally:
+                        junior.gateway_balance = real_balance
+
                 why = 'left to a pass: '
                 got = {
                     'limit': left(arrange=limited(limit=0)),
@@ -13532,6 +13628,8 @@ def selftest(junior, module):
                     'hold': left(chain_junior, arrange=lambda: (chain_record(), put_hold())),
                     'refused': left(chain_junior, arrange=chain_record, commands=refused_answer(
                         'remaining credit 0.10 USD is under reserve 1.00 USD')),
+                    'gateway low': gateway_left((True, 0.5)),
+                    'gateway unread': gateway_left((True, None)),
                 }
                 expect('chain leaves the step', got, {
                     'limit': (0, [], why + 'daily-limit', False),
@@ -13550,7 +13648,11 @@ def selftest(junior, module):
                     'no head': (0, [], why + 'github-failed gh: no head', True),
                     'not asked': (0, ['add'], why + 'review-not-asked', True),
                     'refused': (0, ['junior-start'], why + 'not-started', True),
-                    'hold': (0, [], why + 'not-started', True)})
+                    'hold': (0, [], why + 'not-started', True),
+                    'gateway low': (0, [], why + 'not-started', True),
+                    'gateway unread': (0, [], why + 'not-started', True)})
+                expect('chain gateway credit leaves the hand-off waiting', gateway_waits,
+                       [1, 1])
 
                 with lanes(seniors=False):
                     ended_senior(chain_junior)

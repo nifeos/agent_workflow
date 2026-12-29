@@ -2,6 +2,8 @@
 slots = 24
 per_owner = 2
 disk_floor_gb = 20
+# The balance that `start`, `drain` and a pass compare with: OpenRouter's, or the AI Gateway's
+# prepaid credit while `flash_host` spends prepaid credit.
 reserve_usd = 1.0
 
 # The launcher refuses a new lane while this many pull requests are unfinished (24 when absent), and

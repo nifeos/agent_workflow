@@ -4811,8 +4811,9 @@ def selftest_provider(expect):
 
 
 def selftest_gateway_credit(expect):
-    """The AI Gateway's prepaid balance (#580): the key, the request, the balance, a redirect and
-    an unusable key. No network and no real opencode."""
+    """The AI Gateway's prepaid balance (#580): the key, the request, the balance, a redirect, an
+    unusable key, the reserve at `start` and `drain`, the unread balance, `status`, and the key
+    kept out of output, files, arguments and environment. No network and no real opencode."""
     module = load_beside('gateway_credit', os.path.join(ROOT, 'script', 'gateway_credit.py'))
     dummy = 'vck-dummy-secret'
 
@@ -4988,6 +4989,390 @@ def selftest_gateway_credit(expect):
             thread.join(5)
         expect('gateway-credit an unusable key', (got, out.getvalue() + err.getvalue()),
                ((True, None), ''))
+
+        saved = dict(os.environ)
+        real_load = globals()['load_gateway_credit']
+        real_loader = globals()['load_orchestrator']
+        real_inside = globals()['inside_lane_session']
+        real_open = module._open
+        real_routes = dict(ROUTES)
+        home = os.path.join(tmp, 'scratch-home')
+        os.makedirs(home)
+        worktree = os.path.join(home, 'work')
+        os.makedirs(worktree)
+        brief = os.path.join(home, 'brief.md')
+        with open(brief, 'w', encoding='utf-8') as f:
+            f.write('do the thing')
+        policy = os.path.join(home, 'policy.toml')
+        ledger = os.path.join(home, 'agents.jsonl')
+        store = os.path.join(home, 'opencode.db')
+        given = os.path.join(home, 'given')
+        os.makedirs(given)
+        wrapper = os.path.join(home, 'bin', 'opencode')
+        os.makedirs(os.path.dirname(wrapper))
+        with open(wrapper, 'w', encoding='utf-8') as f:
+            f.write('#!/usr/bin/env python3\n'
+                    'import json, os, sys\n'
+                    "folder = os.environ['FAKE_OPENCODE_GIVEN_DIR']\n"
+                    "with open(os.path.join(folder, 'args.jsonl'), 'a', encoding='utf-8') as h:\n"
+                    "    h.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+                    "with open(os.path.join(folder, 'env.jsonl'), 'a', encoding='utf-8') as h:\n"
+                    "    h.write(json.dumps(sorted(os.environ.items())) + '\\n')\n"
+                    'os.execv(os.environ[\'FAKE_OPENCODE_STAND_IN\'],\n'
+                    '         [os.environ[\'FAKE_OPENCODE_STAND_IN\'], *sys.argv[1:]])\n')
+        os.chmod(wrapper, 0o755)
+        base = {key: value for key, value in saved.items()
+                if not key.startswith(('FAKE_OPENCODE_', 'GIT_'))
+                and key not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
+                                'REPO_OWNER_CONFIG', 'OPENCODE_CONFIG', 'OPENCODE_CONFIG_CONTENT',
+                                'OPENROUTER_API_KEY', 'AI_GATEWAY_API_KEY', 'CLAUDECODE',
+                                'OPENCODE')}
+        base.update(
+            HOME=home,
+            XDG_CACHE_HOME=os.path.join(home, 'cache'),
+            XDG_STATE_HOME=os.path.join(home, 'state'),
+            XDG_CONFIG_HOME=os.path.join(home, 'config'),
+            AGENT_WORKFLOW_ORCHESTRATOR=policy,
+            AGENT_WORKFLOW_LEDGER=ledger,
+            OPENCODE_BIN=wrapper,
+            OPENCODE_DB=store,
+            INSTALLATION_TOKEN_CONFIG=os.path.join(home, 'no-tokens.toml'),
+            TMPDIR=os.path.join(home, 'tmp'),
+            FAKE_OPENCODE_SAY='done',
+            FAKE_OPENCODE_EXPORT='1',
+            FAKE_OPENCODE_GIVEN_DIR=given,
+            FAKE_OPENCODE_STAND_IN=STAND_IN,
+            GIT_CEILING_DIRECTORIES=os.path.dirname(home))
+        os.environ.clear()
+        os.environ.update(base)
+        orchestrator = load_orchestrator()
+        globals()['load_orchestrator'] = lambda: orchestrator
+        globals()['inside_lane_session'] = lambda *args, **kwargs: False
+        reply = {'body': b'{"balance": "0.50"}', 'error': None}
+        requests = []
+
+        def stand_in(request, timeout=None):
+            requests.append((request.get_method(), request.full_url,
+                             request.get_header('Authorization'),
+                             request.get_header('Accept'), timeout))
+            if reply['error'] is not None:
+                raise reply['error']
+            return Answer(reply['body'])
+
+        module._open = stand_in
+        globals()['load_gateway_credit'] = lambda: module
+
+        def make_store(key=dummy):
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(store)
+            if key is not None:
+                store_at(store, [(1, 'vercel', credential(key), 1, 10)])
+
+        def set_policy(host, reserve=1.0, slots=1024):
+            with open(policy, 'w', encoding='utf-8') as f:
+                f.write('[host]\nslots = %d\nper_owner = 1024\ndisk_floor_gb = 0\n'
+                        'reserve_usd = %r\nflash_host = "%s"\n\n[remediate]\n'
+                        'prune_command = ""\n\n[queue]\norder = "oldest-waiting-first"\n'
+                        % (slots, reserve, host))
+
+        def state_for(name):
+            base = os.path.join(home, 'state', name)
+            os.environ['XDG_STATE_HOME'] = base
+            os.environ['XDG_CACHE_HOME'] = os.path.join(home, 'cache', name)
+            os.makedirs(base, exist_ok=True)
+            return orchestrator.default_state_path()
+
+        outputs = []
+
+        def call(thunk):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                try:
+                    code = thunk()
+                    refusal = None
+                except Failure as exc:
+                    print(f'opencode_junior: {exc}', file=sys.stderr)
+                    code = 2 if isinstance(exc, Refusal) else 1
+                    refusal = str(exc)
+                except Exception as exc:
+                    code = 'raised'
+                    refusal = f'raised {type(exc).__name__}: {exc}'
+            text = out.getvalue() + err.getvalue()
+            outputs.append(text)
+            return code, refusal, out.getvalue(), err.getvalue()
+
+        def opencode_calls():
+            path = os.path.join(given, 'args.jsonl')
+            if not os.path.exists(path):
+                return []
+            with open(path, encoding='utf-8') as f:
+                return [json.loads(line) for line in f if line.strip()]
+
+        def ledger_rows():
+            if not os.path.exists(ledger):
+                return 0
+            with open(ledger, encoding='utf-8') as f:
+                return sum(1 for line in f if line.strip())
+
+        def queued_request(session):
+            return {'worktree': worktree, 'brief': brief, 'model': None, 'title': None,
+                    'timeout': 60, 'session': session, 'detach': False,
+                    'pull_request': None, 'parent': 'none', 'agent': None,
+                    'repository': None, 'rank': None, 'line': False, 'issue': None,
+                    'swept_by': None, 'requested_by': None}
+
+        def write_queue(state_path, session):
+            orchestrator.save_state(state_path, {
+                'rows': [],
+                'queue': [{'requested': '2026-01-01T00:00:00Z', 'owner': 'none',
+                           'lane': 'lane', 'args': queued_request(session)}],
+                'last_prune': None})
+
+        try:
+            # case 6
+            set_policy('deepinfra')
+            make_store()
+            reply.update(body=b'{"balance": "0.50"}', error=None)
+            state = state_for('case6')
+            requests.clear()
+            before_calls, before_ledger = len(opencode_calls()), ledger_rows()
+            code, refusal, out, err = call(lambda: run_start(parse(
+                ['start', worktree, brief, '--parent', 'none'])[1]))
+            after = orchestrator.load_state(state)
+            expect('gateway-credit start refuses a low balance',
+                   (code, refusal, len(opencode_calls()) - before_calls,
+                    ledger_rows() - before_ledger, after['rows'], after['queue'],
+                    len(requests)),
+                   (1, 'remaining credit 0.50 USD of the AI Gateway is under reserve 1.00 USD',
+                    0, 0, [], [], 1))
+
+            # case 7
+            set_policy('deepinfra')
+            make_store()
+            reply.update(body=b'{"balance": "0.50"}', error=None)
+            state = state_for('case7')
+            write_queue(state, 'ses_' + '7' * 26)
+            with open(state, 'rb') as f:
+                before_bytes = f.read()
+            requests.clear()
+            before_calls = len(opencode_calls())
+            code, refusal, out, err = call(lambda: run_drain(None))
+            with open(state, 'rb') as f:
+                after_bytes = f.read()
+            after = orchestrator.load_state(state)
+            expect('gateway-credit drain refuses a low balance',
+                   (code, refusal, after_bytes == before_bytes, len(after['queue']),
+                    len(opencode_calls()) - before_calls, len(requests)),
+                   (1, 'remaining credit 0.50 USD of the AI Gateway is under reserve 1.00 USD',
+                    True, 1, 0, 1))
+
+            state = state_for('case7-hold')
+            write_queue(state, 'ses_' + '8' * 26)
+            with open(state, 'rb') as f:
+                before_bytes = f.read()
+            hold = load_provider_hold()
+            hold.note(hold.path(state), 'deepinfra', 'deepinfra', 'month-used', 'ses_held',
+                      datetime.datetime.now(datetime.timezone.utc))
+            requests.clear()
+            before_calls = len(opencode_calls())
+            code, refusal, out, err = call(lambda: run_drain(None))
+            with open(state, 'rb') as f:
+                after_bytes = f.read()
+            after = orchestrator.load_state(state)
+            expect('gateway-credit drain tests a hold first',
+                   (code, (refusal or '').startswith('no start on deepinfra: '),
+                    len(requests), after_bytes == before_bytes, len(after['queue']),
+                    len(opencode_calls()) - before_calls),
+                   (2, True, 0, True, 1, 0))
+
+            # case 8
+            results = {}
+            set_policy('token-pass')
+            make_store()
+            reply.update(body=b'{"balance": "0.50"}', error=None)
+            state = state_for('case8-start')
+            requests.clear()
+            before_calls = len(opencode_calls())
+            code, refusal, out, err = call(lambda: run_start(parse(
+                ['start', worktree, brief, '--parent', 'none'])[1]))
+            results['start token-pass'] = (code, refusal, len(requests),
+                                           len(opencode_calls()) > before_calls)
+            state = state_for('case8-drain')
+            write_queue(state, 'ses_' + '9' * 26)
+            requests.clear()
+            before_calls = len(opencode_calls())
+            code, refusal, out, err = call(lambda: run_drain(None))
+            after = orchestrator.load_state(state)
+            results['drain token-pass'] = (code, refusal, len(requests),
+                                           len(opencode_calls()) > before_calls,
+                                           after['queue'], after['rows'])
+            set_policy('deepinfra')
+            state = state_for('case8-nonvercel')
+            requests.clear()
+            before_calls = len(opencode_calls())
+            code, refusal, out, err = call(lambda: run_start(parse(
+                ['start', worktree, brief, '--parent', 'none', '--model',
+                 'openrouter/deepseek/deepseek-v4.1-flash-1214'])[1]))
+            results['start non-vercel at deepinfra'] = (
+                code, refusal, len(requests), len(opencode_calls()) > before_calls)
+            expect('gateway-credit token-pass and non-vercel ask nothing', results,
+                   {'start token-pass': (0, None, 0, True),
+                    'drain token-pass': (0, None, 0, True, [], []),
+                    'start non-vercel at deepinfra': (0, None, 0, True)})
+
+            # case 9
+            results = {}
+            stderr_want = ('orchestrator: credit unread (AI Gateway)\n'
+                           'orchestrator: measured cost 0.00 USD\n')
+            set_policy('deepinfra')
+            make_store(None)
+            reply.update(body=b'{"balance": "x"}', error=None)
+            state = state_for('case9-start-no-key')
+            requests.clear()
+            before_calls = len(opencode_calls())
+            code, refusal, out, err = call(lambda: run_start(parse(
+                ['start', worktree, brief, '--parent', 'none'])[1]))
+            results['start no key'] = (code, refusal, err, len(requests),
+                                       len(opencode_calls()) > before_calls)
+            state = state_for('case9-drain-no-key')
+            write_queue(state, 'ses_' + 'a' * 26)
+            requests.clear()
+            before_calls = len(opencode_calls())
+            code, refusal, out, err = call(lambda: run_drain(None))
+            after = orchestrator.load_state(state)
+            results['drain no key'] = (code, refusal, err, len(requests),
+                                       len(opencode_calls()) > before_calls,
+                                       after['queue'], after['rows'])
+            make_store()
+            reply.update(body=b'{"balance": "x"}', error=None)
+            state = state_for('case9-start-unread')
+            requests.clear()
+            before_calls = len(opencode_calls())
+            code, refusal, out, err = call(lambda: run_start(parse(
+                ['start', worktree, brief, '--parent', 'none'])[1]))
+            results['start unread'] = (code, refusal, err, len(requests),
+                                       len(opencode_calls()) > before_calls)
+            state = state_for('case9-drain-unread')
+            write_queue(state, 'ses_' + 'b' * 26)
+            requests.clear()
+            before_calls = len(opencode_calls())
+            code, refusal, out, err = call(lambda: run_drain(None))
+            after = orchestrator.load_state(state)
+            results['drain unread'] = (code, refusal, err, len(requests),
+                                       len(opencode_calls()) > before_calls,
+                                       after['queue'], after['rows'])
+            expect('gateway-credit an unread balance goes on', results, {
+                'start no key': (0, None, stderr_want, 0, True),
+                'drain no key': (0, None, stderr_want, 0, True, [], []),
+                'start unread': (0, None, stderr_want, 1, True),
+                'drain unread': (0, None, stderr_want, 1, True, [], [])})
+
+            # case 10
+            keep = object()
+
+            def status_once(name, host, openrouter_answer=keep, unread=False, no_vercel=False):
+                set_policy(host)
+                state_for('case10-' + name)
+                requests.clear()
+                real_credit = orchestrator.credit_state
+                saved_routes = dict(ROUTES)
+                try:
+                    if openrouter_answer is not keep:
+                        orchestrator.credit_state = lambda *a, **k: openrouter_answer
+                    if no_vercel:
+                        ROUTES.clear()
+                        ROUTES.update({role: 'gateway/test' for role in saved_routes})
+                    if host != 'token-pass':
+                        reply.update(body=(b'{"balance": "x"}' if unread
+                                           else b'{"balance": "5.00"}'), error=None)
+                    code, refusal, out, err = call(lambda: run_status(None))
+                finally:
+                    orchestrator.credit_state = real_credit
+                    ROUTES.clear()
+                    ROUTES.update(saved_routes)
+                budget = next((line for line in out.splitlines()
+                               if line.startswith('budget ')), None)
+                return (code, refusal, budget, err, len(requests))
+
+            make_store()
+            status_results = {}
+            for host, prefix in (('token-pass', 'openrouter'),
+                                 ('token-pass-then-deepinfra', 'gateway'),
+                                 ('deepinfra', 'gateway')):
+                if host == 'token-pass':
+                    read = status_once(host + '-read', host,
+                                       openrouter_answer=(5.0, 0.0))
+                    unread = status_once(host + '-unread', host,
+                                         openrouter_answer=(None, 0.0))
+                else:
+                    read = status_once(host + '-read', host)
+                    unread = status_once(host + '-unread', host, unread=True)
+                status_results[host + ' read'] = read
+                status_results[host + ' unread'] = unread
+            status_results['no role on vercel'] = status_once(
+                'no-role', 'deepinfra', openrouter_answer=(5.0, 0.0), no_vercel=True)
+            state_for('case10-line')
+            set_policy('deepinfra')
+            requests.clear()
+            code, refusal, out, err = call(lambda: run_status(
+                parse(['status', '--line'])[1], count=lambda: 0))
+            status_results['line'] = (code, refusal, 'budget ' in out, len(requests))
+            expect('gateway-credit the status budget', status_results, {
+                'token-pass read': (0, None, 'budget 5.00 USD reserve=1.00 USD '
+                                     'balance=openrouter', '', 0),
+                'token-pass unread': (0, None, 'budget credit unread (measured cost 0.00 USD) '
+                                      'balance=openrouter', '', 0),
+                'token-pass-then-deepinfra read': (
+                    0, None, 'budget 5.00 USD reserve=1.00 USD balance=gateway', '', 1),
+                'token-pass-then-deepinfra unread': (
+                    0, None, 'budget credit unread (measured cost 0.00 USD) balance=gateway',
+                    stderr_want, 1),
+                'deepinfra read': (0, None, 'budget 5.00 USD reserve=1.00 USD balance=gateway',
+                                   '', 1),
+                'deepinfra unread': (
+                    0, None, 'budget credit unread (measured cost 0.00 USD) balance=gateway',
+                    stderr_want, 1),
+                'no role on vercel': (
+                    0, None, 'budget 5.00 USD reserve=1.00 USD balance=openrouter', '', 0),
+                'line': (0, None, False, 0)})
+
+            # case 11
+            leaked = [text for text in outputs if dummy in text]
+            found = []
+            for directory, _directories, names in os.walk(home):
+                for name in names:
+                    path = os.path.join(directory, name)
+                    if os.path.realpath(path) == os.path.realpath(store):
+                        continue
+                    try:
+                        with open(path, 'rb') as f:
+                            data = f.read()
+                    except OSError:
+                        continue
+                    if dummy.encode() in data:
+                        found.append(os.path.relpath(path, home))
+            args_path = os.path.join(given, 'args.jsonl')
+            env_path = os.path.join(given, 'env.jsonl')
+            args_data = env_data = b''
+            if os.path.exists(args_path):
+                with open(args_path, 'rb') as f:
+                    args_data = f.read()
+            if os.path.exists(env_path):
+                with open(env_path, 'rb') as f:
+                    env_data = f.read()
+            expect('gateway-credit the key stays hidden',
+                   (leaked, found, dummy.encode() in args_data, dummy.encode() in env_data,
+                    args_data != b'', env_data != b''),
+                   ([], [], False, False, True, True))
+        finally:
+            module._open = real_open
+            globals()['load_gateway_credit'] = real_load
+            globals()['load_orchestrator'] = real_loader
+            globals()['inside_lane_session'] = real_inside
+            ROUTES.clear()
+            ROUTES.update(real_routes)
+            os.environ.clear()
+            os.environ.update(saved)
 
 
 def selftest_token_ceiling(expect):
@@ -7363,7 +7748,7 @@ def selftest_orchestrator(expect):
                     f'policy {policy_source} slots=7 per_owner=2 disk_floor_gb=3 '
                     'reserve_usd=1.0 prune_command="" order=oldest-waiting-first '
                     'minutes_per_rank=60 flash_host=token-pass session_tokens=150000000' in lines,
-                    'budget credit unread (measured cost 0.00 USD)' in lines),
+                    'budget credit unread (measured cost 0.00 USD) balance=openrouter' in lines),
                    (0, True, True, True, True, True, True))
             out = io.StringIO()
             try:
@@ -7373,7 +7758,8 @@ def selftest_orchestrator(expect):
             finally:
                 orchestrator.credit_state = real_credit
             expect('orchestrator status budget',
-                   'budget 3.50 USD reserve=1.00 USD' in out.getvalue().split('\n'), True)
+                   'budget 3.50 USD reserve=1.00 USD balance=openrouter'
+                   in out.getvalue().split('\n'), True)
 
             sep = '\u00b7'
             ns = parse(['status', '--line'])[1]

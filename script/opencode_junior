@@ -370,8 +370,10 @@ since they start nothing, and a start that `drain` admitted does not test the ga
 is the TOML file `$AGENT_WORKFLOW_ORCHESTRATOR` names, else
 `$XDG_CONFIG_HOME/agent_workflow/orchestrator.toml`,
 else the built-in defaults (slots 4, one session per owner, a 10 GB floor, a 1.00 USD reserve, no
-prune command). Before minting, `start` reads the provider credit and refuses a remaining amount
-under the reserve, then asks `admit` for a slot: the state file is flocked, its stale rows are
+prune command). Before minting, `start` reads the balance that pays: OpenRouter's, or the AI
+Gateway's prepaid balance when `flash_host` spends prepaid credit (`script/gateway_credit.py`),
+and refuses a remaining amount under the reserve, then asks `admit` for a slot: the state file is
+flocked, its stale rows are
 reclaimed, and a full slot table, an owner overrun or, under `order = "earliest-deadline-first"`, a
 queued request whose deadline is at or before the new one's records the request and prints
 `orchestrator: queued <position> (<reason>)` with exit 0. A reviewer is the exception: it is never
@@ -382,8 +384,10 @@ order names (`next_index` in `script/orchestrator.py`) in the same way (a queued
 directory its caller named, and a `repo-owner` or `shepherd` one moves to the worktree of the
 launcher that drains it) and prints
 `orchestrator: queue empty` or `orchestrator: queued <position> (<reason>)` when there is nothing to
-start. Under `earliest-deadline-first` a request's deadline is the time it was queued plus its rank
-times the policy's `minutes_per_rank` (default 60). `status` prints the slots used, then the line
+start. `drain` tests a standing hold first, then compares the balance that pays with the reserve,
+before it takes anything from the queue. Under `earliest-deadline-first` a request's deadline is the
+time it was queued plus its rank times the policy's `minutes_per_rank` (default 60). `status`
+prints the slots used, then the line
 of `script/stable_worktree` for the commit new sessions run (`commit <sha> from=<checkout|stable>
 behind=<n>`, and `canary=` and more from `stable`), or `commit unknown
 problem=<the reason as a JSON string>` when it cannot tell, with the exit code unchanged, then every
@@ -399,7 +403,8 @@ target=<target> dir=<path>` (both line names provisional, minted 2026-12-23 (UTC
 host's review list (`script/review_wait`), and one line for each entry of it, the waiting ones
 first, `review <owner>/<repo>#<N> state=<waiting|running> owner=<owner> requested=<time>
 failures=<n>`, without the brief; then the hand-offs, the policy source, the unfinished count, the
-reasoning lines and the budget, reading the state under the lock without reclaiming or writing it.
+reasoning lines and the budget, whose lines end ` balance=gateway` or ` balance=openrouter`,
+reading the state under the lock without reclaiming or writing it.
 An admitted row records that directory in `dir`; a row without one reads its session's state
 file, else opencode's export, else `unknown`. `continue` takes no slot, and `status` lists it
 under `continues` while it runs. The disk floor runs the policy's `prune_command`
@@ -1037,6 +1042,14 @@ of `continue` and `hand-off`, the policy key and the `policy` line.
 It also runs `status` over a store that the case writes: the reasoning lines, a window with no
 step, a store that cannot be read, and `status --line`, which does not read it.
 
+It also runs the gateway's prepaid balance over a scratch store and a stand-in opener: the key's
+order and fallback, the request and its address, the balance and a bad answer, a refused redirect,
+an unusable key, the refusal at `start` and `drain`, the unread balance, `status` with each
+`flash_host` and without a role on a `vercel/` model, and the key's absence from output, files,
+arguments and environment. Names `GATEWAY_CREDIT_PATH`, `load_gateway_credit`, `spends_prepaid`,
+`gateway_balance`, `read_credit` and `refuse_low_credit`, and the self-test part `gateway-credit`
+and its cases, are provisional, minted 2026-12-29 (UTC) by lane/580-gateway-credit-reserve.
+
 Exit 0 on success, 2 when `wait` times out, `continue` cannot find the session under the worktree,
 the fleet is paused or the provider is held, and 1 on bad usage or any failure.
 
@@ -1086,11 +1099,9 @@ seen the gateway refuse a model that the pass does not serve; its documentation 
 limits the hosts. The cost line is opencode's own sum at the price opencode holds
 for the model, not the Token Pass's list price, so it overstates the use of the allowance: 2 times
 for 1017 and 1.67 times for 1214. Unless the policy's `flash_host` names another host, the Flash
-routes are pinned to `token-pass`, the host that Vercel's monthly Token Pass pays for. The reserve
-(`reserve_usd`) reads OpenRouter's balance only, so nothing here stops a start when the gateway's
-prepaid credit runs low, and the orchestrator's own session, which a person starts without this
-launcher, keeps the pins it was started with, so a changed `flash_host` reaches it only when a
-person starts it again. A pin that names any other host spends the gateway's prepaid
+routes are pinned to `token-pass`, the host that Vercel's monthly Token Pass pays for. The
+orchestrator's own session, which a person starts without this launcher, keeps the pins it was
+started with, so a changed `flash_host` reaches it only when a person starts it again. A pin that names any other host spends the gateway's prepaid
 credit instead, and is refused when that is empty. The pass's monthly allowance and, on its smaller
 plan, its five-hour window are shared by the whole fleet; once either is used up, every Flash call
 is refused until it resets. At the five-hour limit the gateway answers 429 with the time to wait,
@@ -1204,7 +1215,7 @@ for that round, while the drain itself goes on.
 For a Claude Sonnet senior: on another host, only the owner line and the STOP line guard against a
 second start, and a `release` by `script/stale_lanes` clears that owner line after two idle hours. A
 host without the rule hook reads the senior's owner as `unknown`. A queued Sonnet start waits behind
-the OpenRouter credit reserve in `drain`, though it spends none. The section-only entries of the
+the credit reserve in `drain`, though it spends none. The section-only entries of the
 security test rest on the `Security:` line, as do the `security` label of an issue that only a `Part
 of` names and a file renamed out of a listed folder, since GraphQL gives its new path only. A run
 that Claude Code ends in the middle with a nonzero exit and no standing result object reads as one
@@ -1226,7 +1237,7 @@ and `new_work_status` does not hold it; an opencode subagent inside a shepherd's
 as the shepherd, as it does for a seat; and a shepherd resumed with `continue` holds no row, so its
 start of a senior is refused. For a Claude Opus senior: a Sonnet start takes no slot, so one at the
 same moment can pass the bound by one; two Opus starts at one moment can both be refused; a queued
-Opus start waits behind the OpenRouter credit reserve in `drain`, though it spends none; and the
+Opus start waits behind the credit reserve in `drain`, though it spends none; and the
 bound is per host. `routes` cannot tell whether the gateway answers, nor whether it serves the
 snapshot that the trailer names. It does not notice a changed trailer of a shipped model except by
 printing it, or a key file that holds only white space. The harness does not offer the folder's
@@ -1296,6 +1307,8 @@ STABLE_WORKTREE_PATH = os.path.join(ROOT, 'script', 'stable_worktree')
 PROVIDER_HOLD_PATH = os.path.join(ROOT, 'script', 'provider_hold.py')
 # Name: provisional, minted 2026-12-26 (UTC) by lane/375-spend-limits.
 SESSION_TOKENS_PATH = os.path.join(ROOT, 'script', 'session_tokens.py')
+# Name: provisional, minted 2026-12-29 (UTC) by lane/580-gateway-credit-reserve.
+GATEWAY_CREDIT_PATH = os.path.join(ROOT, 'script', 'gateway_credit.py')
 RUN_SCRATCH_PATH = os.path.join(ROOT, 'script', 'run_scratch.py')
 SONNET_FALLBACK_PATH = os.path.join(ROOT, 'script', 'sonnet_fallback.py')
 REVIEW_WAIT_PATH = os.path.join(ROOT, 'script', 'review_wait')
@@ -2336,6 +2349,12 @@ def load_session_tokens():
     return load_beside('session_tokens', SESSION_TOKENS_PATH)
 
 
+def load_gateway_credit():
+    """script/gateway_credit.py as a module.
+    Name: provisional, minted 2026-12-29 (UTC) by lane/580-gateway-credit-reserve."""
+    return load_beside('gateway_credit', GATEWAY_CREDIT_PATH)
+
+
 def load_run_scratch():
     """script/run_scratch.py as a module, without a `__pycache__` in the checkout.
     Name: provisional, minted 2026-12-28 (UTC) by lane/733-run-scratch."""
@@ -2397,6 +2416,44 @@ def refuse_held(orchestrator, host):
     if record is not None:
         raise ProviderHeld(f"no start on {host}: {load_provider_hold().text(record)} (since "
                            f"{record['since']}); script/opencode_junior probe asks it again")
+
+
+def spends_prepaid(host):
+    """Whether the `flash_host` value `host` spends prepaid credit; None for a run that no value
+    names. Name: provisional, minted 2026-12-29 (UTC) by lane/580-gateway-credit-reserve."""
+    return host is not None and host != 'token-pass'
+
+
+def gateway_balance():
+    """`(keyed, remaining)` from the AI Gateway's prepaid balance.
+    Name: provisional, minted 2026-12-29 (UTC) by lane/580-gateway-credit-reserve."""
+    return load_gateway_credit().read(load_provider_hold().store_path(os.environ), os.environ)
+
+
+def read_credit(orchestrator, host):
+    """`(balance, remaining, measured)`: the balance that pays, `openrouter` or `gateway`, its
+    remaining amount (None when unread) and the launcher's measured cost. Name: provisional,
+    minted 2026-12-29 (UTC) by lane/580-gateway-credit-reserve."""
+    if not spends_prepaid(host):
+        return ('openrouter', *orchestrator.credit_state())
+    _keyed, remaining = gateway_balance()
+    measured = orchestrator.measured_cost()
+    if remaining is None:
+        print('orchestrator: credit unread (AI Gateway)', file=sys.stderr)
+        print(f'orchestrator: measured cost {measured:.2f} USD', file=sys.stderr)
+    return 'gateway', remaining, measured
+
+
+def refuse_low_credit(orchestrator, policy, host):
+    """Raise Failure while the balance that `host` spends is under the reserve.
+    Name: provisional, minted 2026-12-29 (UTC) by lane/580-gateway-credit-reserve."""
+    balance, remaining, _measured = read_credit(orchestrator, host)
+    if remaining is not None and remaining < policy['reserve_usd']:
+        if balance == 'gateway':
+            raise Failure(f'remaining credit {remaining:.2f} USD of the AI Gateway is under '
+                          f'reserve {policy["reserve_usd"]:.2f} USD')
+        raise Failure(f'remaining credit {remaining:.2f} USD is under reserve '
+                      f'{policy["reserve_usd"]:.2f} USD')
 
 
 def refuse_over_ceiling(session, ceiling):
@@ -4803,10 +4860,7 @@ def start_run(args, admitted, held):
         try:
             policy = orchestrator.load_policy()
             if model not in CLAUDE_CODE_MODELS:
-                remaining, _measured = orchestrator.credit_state()
-                if remaining is not None and remaining < policy['reserve_usd']:
-                    raise Failure(f'remaining credit {remaining:.2f} USD is under reserve '
-                                  f'{policy["reserve_usd"]:.2f} USD')
+                refuse_low_credit(orchestrator, policy, flash)
             request = {'worktree': os.path.abspath(named),
                        'brief': os.path.abspath(args.brief),
                        'model': args.model, 'title': args.title, 'timeout': args.timeout,
@@ -4988,16 +5042,14 @@ def run_drain(args):
     while True:
         try:
             policy = orchestrator.load_policy()
-            remaining, _measured = orchestrator.credit_state()
-            if remaining is not None and remaining < policy['reserve_usd']:
-                raise Failure(f'remaining credit {remaining:.2f} USD is under reserve '
-                              f'{policy["reserve_usd"]:.2f} USD')
             queued = [(entry.get('args') or {}).get('model')
                       for entry in orchestrator.snapshot()['queue']]
             models = {**ROUTES, **{f'entry {position}': model
                                    for position, model in enumerate(queued) if model is not None}}
-            if flash_host_of(models, policy['flash_host']) is not None:
-                refuse_held(orchestrator, policy['flash_host'])
+            host = flash_host_of(models, policy['flash_host'])
+            if host is not None:
+                refuse_held(orchestrator, host)
+            refuse_low_credit(orchestrator, policy, host)
             result = orchestrator.drain(policy, orchestrator.default_state_path(), mint_session)
         except orchestrator.GateClosed as err:
             raise Refusal(str(err))
@@ -5341,7 +5393,8 @@ def run_status(args, count=None, now=None, refresh=True):
     try:
         reviews = orchestrator.reviews(state)
         waiting = orchestrator.waiting_reviews(state)
-        remaining, measured = orchestrator.credit_state()
+        balance, remaining, measured = read_credit(
+            orchestrator, flash_host_of(ROUTES, policy['flash_host']))
     except orchestrator.Error as err:
         raise Failure(str(err))
 
@@ -5449,9 +5502,10 @@ def run_status(args, count=None, now=None, refresh=True):
                 print(f'reasoning {role} model={model} steps={steps} tokens={tokens} '
                       f'per_step={tokens / steps:.1f}')
     if remaining is not None:
-        print(f"budget {remaining:.2f} USD reserve={policy['reserve_usd']:.2f} USD")
+        print(f"budget {remaining:.2f} USD reserve={policy['reserve_usd']:.2f} USD "
+              f'balance={balance}')
     else:
-        print(f"budget credit unread (measured cost {measured:.2f} USD)")
+        print(f"budget credit unread (measured cost {measured:.2f} USD) balance={balance}")
     return 0
 
 
