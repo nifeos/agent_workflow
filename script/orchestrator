@@ -87,7 +87,7 @@ the standing lines it prints the deadline lines of `status_lines` of
 `script/orchestrator_deadline.py`: `deadline <n>, oldest <pull request> <m>m, read <at>`,
 `deadline 0, read <at>`, `deadline: no pass has read the pull requests` or `deadline: unread`, and
 then a `task` or a `waits` line per open pull request over six hours, oldest first, with its age
-from opening, reason and, for a task, `; <taker> takes it`. After the standing lines it prints one
+from opening, reason and, for a task, `; <taker> takes it`. After those lines it prints one
 `task <session> <m>m lane=<lane> has given no output` line for
 each live run that has given no output for `SILENT_MINUTES` minutes, oldest first, computed from
 the host's files on every call (`script/orchestrator_silent.py`). After those lines it prints one
