@@ -1,0 +1,500 @@
+#!/usr/bin/env python3
+"""
+Post a final review through the reviewer App, taking the event from the review text.
+
+    script/post_review start <owner>/<repo>#<N> START
+    script/post_review post <owner>/<repo>#<N> START REVIEW [COMMENTS]
+    script/post_review pending <owner>/<repo>#<N>
+    script/post_review --selftest
+
+`start` reads the pull request and writes its head, base and base change to START, printing the head and base. `post` posts through the reviewer App, or as a comment by the login when the App has no token, refusing text the rule hook refuses, and takes the event from the review text:
+| the text | the review on GitHub |
+|---|---|
+| a finding headed Blocking, or `do not merge until the blocking items are fixed` | a request for changes |
+| `merge as is` | an approval |
+| `merge after the should-fix items` or `needs the architect`, with no Blocking finding | a comment |
+It dismisses an earlier App review a later one contradicts, and an approval a base change after `start` contradicted. `pending` prints `<id> <login>` for an unsubmitted review the login can see. `--selftest` uses no network or key and prints `post_review selftest: <n> cases pass`, or one line per failure and exit 1. Exit 0 posted; 1 GitHub or a file failed (look at the pull request before another `post` and report an earlier review that stands); 2 usage or a refused text (correct the text and run `post` again); 3 an unsubmitted review (neither submit nor delete it); 4 posted and its approval dismissed (a new review is due).
+BUGS. A session of the same user can mint this token or write a START of its own, so until the launcher holds the token the script guards against accident; between an approval and its dismissal, and between a new review and the dismissal of the ones it replaces, the old state stands for a moment; a lost answer to the POST can leave a review, so look at the pull request before running `post` again; an approval by a review on DeepSeek stays when the pull request leaves the low-risk class without a push, until the next review is posted; a Blocking finding that the login posted as a comment leaves the App's earlier request for changes standing, so when that finding is answered with no commit, look for the earlier request and ask for another review; `script/review_wait` does not read a review's state, so it still counts a dismissed review as the final one (#900).
+Every new name here is provisional (nifeos/record:design/naming.md), minted 2026-12-28 (UTC) by lane/686-reviewer-approves (#686).
+"""
+import contextlib, importlib, importlib.machinery, importlib.util, io, json, os, re
+import subprocess, sys, tempfile, types
+HERE = os.path.dirname(os.path.realpath(__file__))
+OWNERS, APP = ('nifeos', 'partsfoundry', 'calef'), 'nifeos-reviewer[bot]'
+HEAD_CHANGED = 'its head changed after the review began'
+EVENTS = {'merge as is': 'APPROVE', 'merge after the should-fix items': 'COMMENT', 'do not merge until the blocking items are fixed': 'REQUEST_CHANGES', 'needs the architect': 'COMMENT'}
+QUERY = 'query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){defaultBranchRef{name} pullRequest(number:$number){state headRefOid baseRefName timelineItems(last:1,itemTypes:[BASE_REF_CHANGED_EVENT,AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT]){nodes{... on BaseRefChangedEvent{id} ... on AutomaticBaseChangeSucceededEvent{id}}}}}}'
+PENDING = 'query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviews(last:5,states:PENDING){nodes{id author{login}}}}}}'
+REQUIRED_COMMENT = {'path', 'line', 'body'}
+ALLOWED_COMMENT = REQUIRED_COMMENT | {'side', 'start_line', 'start_side'}
+class Failure(Exception): """A GitHub or file failure: exit 1."""
+class Refused(Exception): """A usage or refused text: exit 2."""
+def load_review_wait():
+    saved, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        loader = importlib.machinery.SourceFileLoader('review_wait', os.path.join(HERE, 'review_wait'))
+        module = importlib.util.module_from_spec(importlib.util.spec_from_loader('review_wait', loader))
+        loader.exec_module(module)
+    finally: sys.dont_write_bytecode = saved
+    return module
+RW = load_review_wait()
+_HOOK = None
+def hook():
+    global _HOOK
+    if _HOOK is None:
+        saved, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+        try: _HOOK = RW.load_script('hooks/refuse-rule-breaks')
+        finally: sys.dont_write_bytecode = saved
+    return _HOOK
+def gh(args, body=None, token=None):
+    env = None
+    if token is not None: env = dict(os.environ); env['GH_TOKEN'] = token; env.pop('GITHUB_TOKEN', None)
+    try:
+        out = subprocess.run(['gh', *args], capture_output=True, timeout=60, env=env,
+                             input=None if body is None else body.encode('utf-8'))
+    except subprocess.TimeoutExpired:
+        raise Failure('gh: no answer in 60 s')
+    except OSError as error:
+        raise Failure(f'gh: {error}')
+    if out.returncode != 0: raise Failure(out.stderr.decode('utf-8', 'replace').strip() or f'gh: exit {out.returncode}')
+    return out.stdout.decode('utf-8')
+def parts(pr):
+    matched = RW.PULL_REQUEST.fullmatch(pr); return matched.group(1), matched.group(2), int(matched.group(3))
+def refuse_owner(pr):
+    owner = parts(pr)[0]
+    if owner not in OWNERS: raise Refused(f'owner {owner} is not one of {", ".join(OWNERS)}')
+def read_path(path):
+    try:
+        with open(path, encoding='utf-8') as source: return source.read()
+    except OSError as error:
+        raise Failure(f'{path}: {error.strerror or error}')
+def read(pr, gh):
+    owner, name, number = parts(pr)
+    out = gh(['api', 'graphql', '-f', f'query={QUERY}', '-f', f'owner={owner}',
+              '-f', f'name={name}', '-F', f'number={number}'])
+    try:
+        repo = json.loads(out)['data']['repository']
+        default, pull = repo['defaultBranchRef']['name'], repo['pullRequest']
+        state, head, base = pull['state'], pull['headRefOid'], pull['baseRefName']
+        nodes = pull['timelineItems']['nodes']
+        if not isinstance(nodes, list): raise TypeError
+        base_change = nodes[0]['id'] if nodes else 'none'
+    except (ValueError, KeyError, TypeError, IndexError):
+        raise Failure('the pull request read is missing a field')
+    if not all(isinstance(v, str) for v in (default, state, head, base, base_change)): raise Failure('the pull request read is missing a field')
+    return {'state': state, 'head': head, 'base': base, 'default': default, 'base_change': base_change}
+def moved(begun, now):
+    if now['state'] != 'OPEN': return f"it is {now['state']}"
+    if now['base'] != now['default']: return 'its base is not the default branch'
+    if now['base'] != begun['base'] or now['base_change'] != begun['base_change']:
+        return 'its base changed after the review began'
+    return HEAD_CHANGED if now['head'] != begun['head'] else None
+def section_has_text(text, name):
+    pattern, lines = re.compile(rf'^## {name}\b'), text.split('\n')
+    for index, line in enumerate(lines):
+        if pattern.match(line):
+            end = next((j for j in range(index + 1, len(lines)) if lines[j].startswith('## ')), len(lines))
+            return any(part.strip() for part in lines[index + 1:end])
+    return False
+def event_of(text, pr):
+    if not re.match(rf'^# review of {re.escape(pr)}(?![0-9])', text.split('\n', 1)[0], re.I):
+        raise Refused(f'the first line is not `# Review of {pr}`')
+    verdict = RW.verdict(text)
+    if verdict not in EVENTS: raise Refused('the review has no single verdict among the four')
+    event, blocking = EVENTS[verdict], bool(RW.BLOCKING.search(text))
+    if verdict == 'merge as is' and blocking: raise Refused('the verdict is `merge as is` and the text has a Blocking finding')
+    if event == 'APPROVE' and not (section_has_text(text, 'Verification')
+                                   and section_has_text(text, 'Not checked')):
+        raise Refused('an approval needs non-empty `## Verification` and `## Not checked` sections')
+    return 'REQUEST_CHANGES' if event == 'COMMENT' and blocking else event
+def refuse_texts(text, comments):
+    rules = hook()
+    for part in (text, *(comment['body'] for comment in comments)):
+        if rules.marker_in(part): raise Refused(rules.message('attribution'))
+        if rules.trailer_mismatch(part): raise Refused(rules.message('trailer-address'))
+def check_comments(raw):
+    if not isinstance(raw, list): raise Refused('COMMENTS is not a list')
+    for item in raw:
+        if (not isinstance(item, dict) or not REQUIRED_COMMENT <= set(item) <= ALLOWED_COMMENT
+                or not isinstance(item.get('body'), str)):
+            raise Refused('a comment must be an object with path, line and body, and only side, start_line and start_side besides')
+    return raw
+def load_start(text, path, pr):
+    try: data = json.loads(text)
+    except ValueError as error: raise Failure(f'{path}: {error}')
+    if not isinstance(data, dict): raise Failure(f'{path}: not a JSON object')
+    if data.get('pull_request') != pr: raise Refused('START is for another pull request')
+    if not all(isinstance(data.get(key), str) for key in ('head', 'base', 'base_change')): raise Failure(f'{path}: missing head, base or base_change')
+    return data
+def import_tokens():
+    if HERE not in sys.path: sys.path.insert(0, HERE)
+    return importlib.import_module('installation_tokens')
+def mint_token(importer, repo):
+    try: tokens = importer()
+    except ImportError as error: return None, None, str(error)
+    try: token = tokens.mint('pull-request-reviewer', repo, cache=False)
+    except (tokens.ConfigError, tokens.MintError, OSError) as error: return tokens, None, str(error)
+    return tokens, token, None
+def revoke_token(tokens, token):
+    if token is None: return None
+    try: status = tokens.revoke(token)
+    except Exception as error:  # noqa: BLE001
+        return ' '.join(str(error).split()) or type(error).__name__
+    return None if status == 204 else f'it answered {status}'
+def pending_lines(pr, gh, token=None):
+    owner, name, number = parts(pr)
+    out = gh(['api', 'graphql', '-f', f'query={PENDING}', '-f', f'o={owner}', '-f', f'r={name}',
+              '-F', f'n={number}'], token=token)
+    try:
+        nodes = json.loads(out)['data']['repository']['pullRequest']['reviews']['nodes']
+        if not isinstance(nodes, list): raise TypeError
+        lines = []
+        for node in nodes:
+            ident, login = node['id'], node['author']['login']
+            if not isinstance(ident, str) or not isinstance(login, str): raise TypeError
+            lines.append(f'{ident} {login}')
+    except (ValueError, KeyError, TypeError): raise Failure('the pending review read is missing a field')
+    return lines
+def read_reviews(pr, gh, token=None):
+    owner, name, number = parts(pr)
+    raw = gh(['api', '--paginate', '--slurp', f'repos/{owner}/{name}/pulls/{number}/reviews'],
+             token=token)
+    try:
+        pages = json.loads(raw)
+        if not isinstance(pages, list): raise TypeError
+        reviews = []
+        for page in pages:
+            if not isinstance(page, list) or not all(isinstance(one, dict) for one in page): raise TypeError
+            reviews += page
+    except (ValueError, TypeError): raise Failure('the reviews read is not a list of pages')
+    return reviews
+def dismiss(pr, review_id, reason, gh, token=None):
+    owner, name, number = parts(pr)
+    gh(['api', '-X', 'PUT', f'repos/{owner}/{name}/pulls/{number}/reviews/{review_id}/dismissals',
+        '--input', '-'], body=json.dumps({'event': 'DISMISS', 'message': reason}), token=token)
+def dismiss_after_approval(pr, review_id, url, reason, gh, token, line):
+    try: dismiss(pr, review_id, reason, gh, token)
+    except Failure:
+        print(line)
+        print(f'post_review: the approval stands: {url}; look at the pull request before another post, and report an earlier review that stands', file=sys.stderr); return 1
+    print(f'{line}; dismissed {url}: {reason}')
+    print('post_review: the review is dismissed; a new review is due', file=sys.stderr); return 4
+def command_start(pr, path, gh):
+    refuse_owner(pr); now = read(pr, gh)
+    begun = {'pull_request': pr, 'head': now['head'], 'base': now['base'], 'base_change': now['base_change']}
+    try:
+        with open(path, 'w', encoding='utf-8') as sink: json.dump(begun, sink)
+    except OSError as error: raise Failure(f'{path}: {error.strerror or error}')
+    print(f"head {begun['head']} base {begun['base']}"); return 0
+def command_pending(pr, gh):
+    lines = pending_lines(pr, gh)
+    if lines: print('\n'.join(lines))
+    return 0
+def command_post(pr, start_path, review_path, comments_path, gh, importer):
+    refuse_owner(pr); owner, name, number = parts(pr); repo = f'{owner}/{name}'
+    start_text, text = read_path(start_path), read_path(review_path)
+    comments_text = read_path(comments_path) if comments_path is not None else None
+    start = load_start(start_text, start_path, pr); comments = []
+    if comments_text is not None:
+        try: comments = check_comments(json.loads(comments_text))
+        except ValueError as error: raise Failure(f'{comments_path}: {error}')
+    origin_event = event_of(text, pr); refuse_texts(text, comments)
+    now, event, suffix = read(pr, gh), origin_event, ''
+    if event == 'APPROVE':
+        why = moved(start, now)
+        if why: event, suffix = 'COMMENT', f'; no approval: {why}'
+    tokens, token, message = mint_token(importer, repo)
+    if token is None:
+        why = f'no token of the reviewer App ({message})'
+        if event == 'APPROVE': event, suffix = 'COMMENT', f'; no approval: {why}'
+        elif event == 'REQUEST_CHANGES': event, suffix = 'COMMENT', f'; no request for changes: {why}'
+        print(f'post_review: {why}; the login posts a comment', file=sys.stderr)
+    try:
+        token_value = token.value if token is not None else None
+        if pending_lines(pr, gh, token_value): return 3
+        body = json.dumps({'commit_id': start['head'], 'event': event, 'body': text, 'comments': comments})
+        raw = gh(['api', '-X', 'POST', f'repos/{repo}/pulls/{number}/reviews', '--input', '-'], body=body, token=token_value)
+        try:
+            review = json.loads(raw)
+            review_id, url, state, login = review['id'], review['html_url'], review['state'], review['user']['login']
+            if (not isinstance(review_id, int) or isinstance(review_id, bool) or not all(isinstance(value, str) for value in (url, state, login))): raise TypeError
+        except (ValueError, KeyError, TypeError): raise Failure('the review POST answer is missing a field')
+        line = f'posted {state} {url} as {login}{suffix}'
+        if event == 'APPROVE':
+            try: later = read(pr, gh)
+            except Failure:
+                return dismiss_after_approval(pr, review_id, url,
+                    'the pull request could not be read after the approval', gh, token_value, line)
+            reason = moved(start, later)
+            if reason is None or reason == HEAD_CHANGED or later['state'] == 'MERGED': print(line); return 0
+            return dismiss_after_approval(pr, review_id, url, reason, gh, token_value, line)
+        try: reviews = read_reviews(pr, gh, token_value)
+        except Failure:
+            print(line)
+            print('post_review: the earlier reviews were not read; look at the pull request before another post, and report an earlier review that stands', file=sys.stderr)
+            return 1
+        skip_requests = origin_event == 'REQUEST_CHANGES'
+        targets = [one for one in reviews
+                   if one.get('user', {}).get('login') == APP
+                   and isinstance(one.get('id'), int) and not isinstance(one.get('id'), bool)
+                   and one['id'] < review_id
+                   and (one.get('state') == 'APPROVED'
+                        or (one.get('state') == 'CHANGES_REQUESTED' and not skip_requests))]
+        failed = []
+        for one in targets:
+            try: dismiss(pr, one['id'], f'replaced by {url}', gh, token_value)
+            except Failure: failed.append(one.get('html_url') or '-')
+        print(line)
+        if failed:
+            print(f'post_review: {"; ".join(url + " stands" for url in failed)}; look at the pull request before another post, and report an earlier review that stands', file=sys.stderr); return 1
+        return 0
+    finally:
+        failure = revoke_token(tokens, token)
+        if failure: print(f'post_review: the token was not revoked: {failure}', file=sys.stderr)
+def usage():
+    print(__doc__.split('\n\n')[1], file=sys.stderr); return 2
+def main(argv, gh=gh, importer=import_tokens):
+    args = argv[1:]
+    if args == ['--selftest']: return selftest()
+    if len(args) < 2 or not RW.PULL_REQUEST.fullmatch(args[1]): return usage()
+    command, pr, rest = args[0], args[1], args[2:]
+    try:
+        if command == 'start' and len(rest) == 1: return command_start(pr, rest[0], gh)
+        if command == 'post' and len(rest) in (2, 3): return command_post(pr, rest[0], rest[1], rest[2] if len(rest) == 3 else None, gh, importer)
+        if command == 'pending' and not rest: return command_pending(pr, gh)
+    except Refused as error:
+        print(f'post_review: {error}; correct the text and run `post` again', file=sys.stderr); return 2
+    except Failure as error:
+        one = ' '.join(str(error).split())
+        print(f'post_review: {one}; look at the pull request before another post, and report an earlier review that stands', file=sys.stderr); return 1
+    return usage()
+def selftest():
+    """Exercise the commands against a fake `gh` and a stand-in token module; 0 when clean."""
+    target, repo = 'nifeos/agent_workflow#1', 'nifeos/agent_workflow'
+    head, other_head, token_value = '1' * 40, '2' * 40, 'tok_123'
+    new_id, new_url = 10, f'https://github.com/{repo}/pull/1#pullrequestreview-10'
+    blocking = '### 1. Blocking: broken\n'
+    checks = []
+    def check(label, got, want): checks.append((label, got, want))
+    def reply(state='OPEN', head=head, base='main', default='main', change=()):
+        return json.dumps({'data': {'repository': {'defaultBranchRef': {'name': default}, 'pullRequest': {'state': state, 'headRefOid': head, 'baseRefName': base, 'timelineItems': {'nodes': [{'id': one} for one in change]}}}}})
+    class Fake:
+        def __init__(self, reads=None, pending=(), reviews=(), rest_fail=False, post_fail=False, dismiss_fail=()):
+            self.reads, self.pending, self.reviews = reads or [reply()], pending, reviews
+            self.rest_fail, self.post_fail, self.dismiss_fail = rest_fail, post_fail, set(dismiss_fail); self.calls, self.posts, self.dismissals, self.rest_reads, self.read_i = [], [], [], 0, 0
+        def __call__(self, args, body=None, token=None):
+            self.calls.append((list(args), body, token))
+            if args[:3] == ['api', 'graphql', '-f'] and args[3] in (f'query={QUERY}', f'query={PENDING}'):
+                if args[3] == f'query={QUERY}':
+                    item = self.reads[min(self.read_i, len(self.reads) - 1)]; self.read_i += 1
+                    if isinstance(item, Exception): raise item
+                    return item
+                if isinstance(self.pending, Exception): raise self.pending
+                return json.dumps({'data': {'repository': {'pullRequest': {'reviews': {'nodes': list(self.pending)}}}}})
+            if args[:3] == ['api', '--paginate', '--slurp']:
+                self.rest_reads += 1
+                if self.rest_fail: raise Failure('gh: reviews unreadable')
+                return json.dumps([self.reviews])
+            if args[:3] == ['api', '-X', 'POST']:
+                if self.post_fail: raise Failure('gh: post failed')
+                sent = json.loads(body); self.posts.append((sent, token))
+                return json.dumps({'id': new_id, 'html_url': new_url, 'state': {'APPROVE': 'APPROVED', 'REQUEST_CHANGES': 'CHANGES_REQUESTED', 'COMMENT': 'COMMENTED'}[sent['event']], 'user': {'login': APP if token else 'calef'}})
+            if args[:3] == ['api', '-X', 'PUT']:
+                rid = int(args[3].split('/reviews/')[1].split('/')[0])
+                self.dismissals.append((args[3], json.loads(body), token))
+                if rid in self.dismiss_fail: raise Failure('gh: dismissal failed')
+                return '{}'
+            raise AssertionError(f'unexpected gh call {args}')
+    def stand_in(mint=None, revoke_raise=False, revoke_status=204):
+        class ConfigError(Exception): pass
+        class MintError(Exception): pass
+        calls = {'mint': [], 'revoke': []}
+        def mint_fn(role, repository, cache=True):
+            calls['mint'].append((role, repository, cache))
+            if mint: raise {'config': ConfigError('no key'), 'mint': MintError('refused'), 'os': OSError('no openssl')}[mint]
+            return types.SimpleNamespace(value=token_value)
+        def revoke_fn(token):
+            calls['revoke'].append(token.value)
+            if revoke_raise: raise MintError('revocation failed')
+            return revoke_status
+        return types.SimpleNamespace(ConfigError=ConfigError, MintError=MintError, mint=mint_fn, revoke=revoke_fn, calls=calls)
+    def importer_of(module=None, fail=False):
+        def importer():
+            if fail: raise ImportError('no installation_tokens')
+            return module
+        return importer
+    def text(verdict='merge as is', heading=None, verification='CI passed.', not_checked='Local runs.', extra=''):
+        return f'{heading or f"# Review of {target} at 0000000 (base 0000000)"}\n\n**Verdict:** {verdict}\n\n{extra}## Verification\n{verification}\n## Not checked\n{not_checked}\n'
+    def run(argv, fake, module=None, imp_fail=False):
+        out, err = io.StringIO(), io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                status = main(['post_review', *argv], gh=fake, importer=importer_of(module, imp_fail))
+        except Exception as error:  # noqa: BLE001
+            status = f'raised {type(error).__name__}'
+        return status, out.getvalue(), err.getvalue()
+    with tempfile.TemporaryDirectory() as scratch:
+        start_path, review_path, comments_path = (os.path.join(scratch, name) for name in ('start.json', 'review.md', 'comments.json'))
+        def post(review, fake, module=None, imp_fail=False, comments=None, start=None, pr=target):
+            with open(start_path, 'w', encoding='utf-8') as sink: json.dump(start or {'pull_request': pr, 'head': head, 'base': 'main', 'base_change': 'none'}, sink)
+            with open(review_path, 'w', encoding='utf-8') as sink: sink.write(review)
+            argv = ['post', pr, start_path, review_path]
+            if comments is not None:
+                with open(comments_path, 'w', encoding='utf-8') as sink: json.dump(comments, sink)
+                argv.append(comments_path)
+            return run(argv, fake, module, imp_fail)
+        got = [event_of(text(v), target) for v in ('merge as is', 'merge after the should-fix items',
+               'do not merge until the blocking items are fixed', 'needs the architect')]
+        got += [event_of(text(v, extra=blocking), target) for v in ('merge after the should-fix items', 'needs the architect')]
+        got.append(event_of(text().replace('## Verification', '## Verification (CI on the head)'), target))
+        check('case 1: events from the verdict text', got,
+              ['APPROVE', 'COMMENT', 'REQUEST_CHANGES', 'COMMENT', 'REQUEST_CHANGES', 'REQUEST_CHANGES', 'APPROVE'])
+        refusals = (
+            ('another pull request', text(heading=f'# Review of {target[:-1]}2 at x'), None, None),
+            ('a digit after the number', text(heading=f'# Review of {target}2 at x'), None, None),
+            ('no verdict', text().replace('**Verdict:** merge as is\n', ''), None, None),
+            ('two verdicts', text(extra='**Verdict:** merge as is\n'), None, None),
+            ('merge as is with Blocking', text(extra=blocking), None, None),
+            ('without Verification', text().replace('## Verification\nCI passed.\n', ''), None, None),
+            ('without Not checked', text().replace('## Not checked\nLocal runs.\n', ''), None, None),
+            ('with empty Verification', text(verification=''), None, None),
+            ('with empty Not checked', text(not_checked=''), None, None),
+            ('attribution footer in text', text(extra='Generated with Claude Code\n'), None, None),
+            ('attribution footer in a comment', text(),
+             [{'path': 'a', 'line': 1, 'body': 'Generated with Claude Code'}], None),
+            ('a trailer mismatch', text(extra='Co-Authored-By: GLM 5.3 <noreply@anthropic.com>\n'), None, None),
+            ('an unknown comment key', text(), [{'path': 'a', 'line': 1, 'body': 'x', 'extra': 1}], None),
+            ('a START of another pull request', text(), None,
+             {'pull_request': f'{repo}#2', 'head': head, 'base': 'main', 'base_change': 'none'}))
+        got = []
+        for label, review, comments, start in refusals:
+            fake = Fake()
+            status, _out, _err = post(review, fake, stand_in(), comments=comments, start=start)
+            got.append((label, status, fake.posts, fake.dismissals))
+        fake = Fake()
+        status, _out, _err = post(text().replace(target, 'other/repo'), fake, stand_in(), pr='other/repo#1')
+        got.append(('owner outside OWNERS', status, fake.posts, []))
+        check('case 2: refusals send nothing', got,
+              [(label, 2, [], []) for label in [one[0] for one in refusals] + ['owner outside OWNERS']])
+        status, out, _err = run(['pending', target], Fake(pending=[{'id': 'PRR_1', 'author': {'login': 'calef'}}]))
+        status2, out2, _err = run(['pending', target], Fake())
+        check('case 2: pending', (status, out, status2, out2), (0, 'PRR_1 calef\n', 0, ''))
+        fake, mod = Fake(), stand_in()
+        status, out, _err = post(text(), fake, mod)
+        sent = fake.posts[0][0] if fake.posts else {}
+        seen, real_run = {}, subprocess.run
+        def fake_subprocess(cmd, **kwargs):
+            seen.update({'cmd': cmd, **kwargs}); return subprocess.CompletedProcess(cmd, 0, b'ok', b'')
+        subprocess.run = fake_subprocess
+        try: out_gh = gh(['api', 'user'], token='SECRET')
+        finally: subprocess.run = real_run
+        check('case 3: approval post, revocation and token environment',
+              (status, len(fake.posts), sent.get('event'), sent.get('commit_id'),
+               fake.posts[0][1] if fake.posts else None,
+               token_value not in ' '.join(' '.join(c[0]) for c in fake.calls),
+               token_value not in json.dumps([c[1] for c in fake.calls]),
+               mod.calls['revoke'], 'posted APPROVED' in out, out_gh, seen['cmd'],
+               seen['env'].get('GH_TOKEN'), 'GITHUB_TOKEN' in seen['env'], 'SECRET' in ' '.join(seen['cmd'])),
+              (0, 1, 'APPROVE', head, token_value, True, True, [token_value], True, 'ok',
+               ['gh', 'api', 'user'], 'SECRET', False, False))
+        responses = (('new head', reply(head=other_head), HEAD_CHANGED),
+                     ('new base name', reply(base='develop', default='develop'), 'its base changed after the review began'),
+                     ('new base_change', reply(change=('E2',)), 'its base changed after the review began'),
+                     ('base not default', reply(base='release'), 'its base is not the default branch'),
+                     ('closed', reply(state='CLOSED'), 'it is CLOSED'))
+        got = []
+        for label, response, reason in responses:
+            fake = Fake(reads=[response])
+            status, out, _err = post(text(), fake, stand_in())
+            sent = fake.posts[0][0] if fake.posts else {}
+            got.append((label, status, sent.get('event'), reason in out))
+        check('case 4: moved turns approval into comment', got,
+              [(label, 0, 'COMMENT', True) for label, _, _ in responses])
+        cases5 = (('base changes', reply(base='develop', default='develop'), 4, ()),
+                  ('last read fails', Failure('gh: broken'), 4, ()),
+                  ('new head', reply(head=other_head), 0, ()),
+                  ('merged', reply(state='MERGED'), 0, ()),
+                  ('dismissal fails', reply(base='develop', default='develop'), 1, (new_id,)))
+        got = []
+        for label, second, want, fails in cases5:
+            fake = Fake(reads=[reply(), second], dismiss_fail=fails)
+            status, out, err = post(text(), fake, stand_in())
+            got.append((label, status, len(fake.dismissals),
+                        fake.dismissals[0][1].get('event') if fake.dismissals else None,
+                        'dismissed' in out, 'the approval stands' in err))
+        check('case 5: approval dismissal after the last read', got,
+              [('base changes', 4, 1, 'DISMISS', True, False), ('last read fails', 4, 1, 'DISMISS', True, False),
+               ('new head', 0, 0, None, False, False), ('merged', 0, 0, None, False, False),
+               ('dismissal fails', 1, 1, 'DISMISS', False, True)])
+        got = []
+        for label, module, imp_fail in (('ConfigError', stand_in(mint='config'), False),
+                                        ('MintError', stand_in(mint='mint'), False),
+                                        ('OSError', stand_in(mint='os'), False), ('ImportError', None, True)):
+            for verdict, suffix in (('merge as is', '; no approval: '),
+                                    ('do not merge until the blocking items are fixed', '; no request for changes: ')):
+                fake = Fake()
+                status, out, _err = post(text(verdict), fake, module, imp_fail)
+                sent = fake.posts[0][0] if fake.posts else {}
+                got.append((label, verdict, status, sent.get('event'), suffix in out))
+        check('case 6: no token posts a comment', got,
+              [(label, verdict, 0, 'COMMENT', True)
+               for label in ('ConfigError', 'MintError', 'OSError', 'ImportError')
+               for verdict in ('merge as is', 'do not merge until the blocking items are fixed')])
+        mod = stand_in(); fake = Fake(pending=[{'id': 'PRR_1', 'author': {'login': 'calef'}}])
+        st1, _o, _e = post(text(), fake, mod)
+        got = [(st1, fake.posts, mod.calls['revoke'])]
+        mod = stand_in(); fake = Fake(post_fail=True)
+        st2, _o, _e = post(text(), fake, mod)
+        got.append((st2, len(fake.posts), mod.calls['revoke']))
+        for kwargs in ({'revoke_raise': True}, {'revoke_status': 401}):
+            st, _o, err = post(text(), Fake(reads=[reply(), reply()]), stand_in(**kwargs))
+            got.append((st, len(err.splitlines())))
+        check('case 7: pending, POST failure and revocation failures', got,
+              [(3, [], [token_value]), (1, 0, [token_value]), (0, 1), (0, 1)])
+        def earlier(rid, state, login=APP):
+            return {'id': rid, 'state': state, 'user': {'login': login}, 'html_url': f'https://github.com/{repo}/pull/1#pullrequestreview-{rid}'}
+        got = []
+        for verdict in ('merge after the should-fix items', 'do not merge until the blocking items are fixed', 'needs the architect'):
+            fake, mod = Fake(reviews=[earlier(5, 'APPROVED')]), stand_in()
+            status, _o, _e = post(text(verdict), fake, mod)
+            got.append((status, len(fake.dismissals),
+                        fake.dismissals[0][1].get('message') if fake.dismissals else None,
+                        fake.dismissals[0][2] if fake.dismissals else None))
+        check('case 8: earlier approval then each other verdict', got,
+              [(0, 1, f'replaced by {new_url}', token_value)] * 3)
+        fake = Fake(reviews=[earlier(5, 'CHANGES_REQUESTED')])
+        st, _o, _e = post(text('merge after the should-fix items'), fake, stand_in())
+        got = [('comment', st, len(fake.dismissals))]
+        for label, review, module in (
+                ('request', text('do not merge until the blocking items are fixed'), stand_in()),
+                ('blocking no token', text('merge after the should-fix items', extra=blocking), stand_in(mint='config'))):
+            fake = Fake(reviews=[earlier(5, 'CHANGES_REQUESTED')])
+            st, _o, _e = post(review, fake, module)
+            got.append((label, st, len(fake.dismissals)))
+        fake = Fake(reviews=[earlier(5, 'APPROVED', 'someone'), earlier(11, 'APPROVED')])
+        st, _o, _e = post(text('merge after the should-fix items'), fake, stand_in())
+        got.append(('other/high', st, len(fake.dismissals)))
+        check('case 8: earlier request and other reviews', got,
+              [('comment', 0, 1), ('request', 0, 0), ('blocking no token', 0, 0), ('other/high', 0, 0)])
+        fake = Fake(reads=[reply(), reply()], reviews=[earlier(5, 'APPROVED')])
+        st, _o, _e = post(text(), fake, stand_in())
+        got = [(st, fake.rest_reads, len(fake.dismissals))]
+        fake = Fake(reviews=[earlier(5, 'APPROVED')])
+        st, _o, _e = post(text('merge after the should-fix items'), fake, stand_in(mint='config'))
+        got.append((st, len(fake.dismissals), fake.dismissals[0][2] if fake.dismissals else 'x'))
+        fake = Fake(reviews=[earlier(5, 'APPROVED'), earlier(6, 'APPROVED')], dismiss_fail=(5,))
+        st, out, err = post(text('merge after the should-fix items'), fake, stand_in())
+        got.append((st, len(fake.dismissals), 'stands' in err, 'posted' in out))
+        fake = Fake(rest_fail=True)
+        st, out, err = post(text('merge after the should-fix items'), fake, stand_in())
+        got.append((st, 'the earlier reviews were not read' in err, 'posted' in out))
+        check('case 8: approve, no token, failed dismissal and read', got,
+              [(0, 0, 0), (0, 1, None), (1, 2, True, True), (1, True, True)])
+    bad = 0
+    for label, got, want in checks:
+        if got != want: print(f'post_review selftest: {label}: got {got!r}, want {want!r}', file=sys.stderr); bad += 1
+    if bad: return 1
+    print(f'post_review selftest: {len(checks)} cases pass')
+    return 0
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

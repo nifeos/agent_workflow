@@ -97,7 +97,7 @@ When `script/hooks/refuse-rule-breaks` exists, it must be executable and pass it
 `script/sandbox_egress.py`, `script/sandbox_model.py`, `script/sandbox_token.py`,
 `script/visible_text`,
 `script/orchestrator`, `script/gh_reads`, `script/stable`,
-`script/stable_worktree`, `script/canary`, `script/pull_request_body`, `script/heavy`,
+`script/stable_worktree`, `script/canary`, `script/pull_request_body`, `script/post_review`, `script/heavy`,
 `script/short_wait.py`, `script/reproduction`, `script/rework_report`, `script/standard_senior.py`,
 `script/low_risk_review.py`, `script/review_wait` or `script/scratch_sweep` exists, it must be
 executable and `--selftest` must exit 0, and likewise for `script/opencode_junior`'s `check` and
@@ -513,7 +513,7 @@ SELFTESTED = (
     "sandbox", "sandbox_egress.py", "sandbox_model.py", "sandbox_token.py", "visible_text",
     "owners", "review_wait",
     "orchestrator", "gh_reads", "stable", "stable_worktree", "canary", "pull_request_body",
-    "heavy", "short_wait.py", "reproduction", "rework_report", "standard_senior.py",
+    "post_review", "heavy", "short_wait.py", "reproduction", "rework_report", "standard_senior.py",
     "low_risk_review.py", "scratch_sweep")
 
 # The self-tests that take the longest, longest first, each a (name, argument). They start before
