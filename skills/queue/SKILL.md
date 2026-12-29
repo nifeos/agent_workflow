@@ -235,9 +235,8 @@ A row whose mover is a watcher names it with its evidence, `watcher on <owner>/<
 owner string is the agent that receives its exit, written as on an owner line ("The owner line").
 The row is the local state annotation recorded with `script/ownership_table set watcher
 <owner>/<repo>#<N> --target <owner>/<repo>#<M> --by <owner string> --pid <pid> --host <host>
---start <time>`, for a watcher you started, once it has started: it names `<M>`, the owner string
-that receives the exit, and its pid, host and start. `--host` is the host part of the owner string,
-the text between `@` and the first `/`. It holds while both are true:
+--start <time>`, for a watcher you started, once it has started. `--host` is the host part of the
+owner string, the text between `@` and the first `/`. It holds while both are true:
 
 1. `script/owner_state show <owner string>` prints `running`, or `idle` for a `claude-code` owner;
 2. on the owner's host, `pgrep -f '[p]r_wait <owner>/<repo>#<M>( |$)'` exits 0 (the bracket keeps
