@@ -14,7 +14,7 @@ it loads. Procedures shared between roles live in `../skills/`; rules live in
 | `technical-writer` | opus | Bash, Read, Edit, Write, Agent, SendMessage, ToolSearch, WebFetch, WebSearch | record and repository prose, drafts of upstream text | `writing` |
 | `pull-request-reviewer` | opus | Bash, Read, Write, ToolSearch, WebFetch, WebSearch | reviews one pull request, read-only, and posts one comment review; with `plan`, a lane's specification and its size before handoff; a Flash lane's plan review and final review as `agents/senior-engineer.md` step 5 says; also a risky lane's final head before arming | `writing` |
 | `organization-steward` | DeepSeek V4.1 Flash 1214 under opencode, or sonnet | Bash, Read, Edit, Write, Glob, Grep, ToolSearch, WebFetch | runs the partsfoundry organization steward through the read-only app; reads the private policy, inventories the organization, and reports drift and proposals | nothing; its brief names the `partsfoundry/org-policy` checkout |
-| `executive` | inherit | from `opencode/agents/executive.md` | the architect's partner session: measures the fleet and its host, files fixes as issues, sets the fleet's dials within limits; hands off, so it never commits, reviews, arms, merges or starts fleet sessions | `writing`, `escaped-defects` |
+| `executive` | the route file's max model under opencode, or inherit | permissions from `opencode/agents/executive.md`; `script/executive_guard` and its plugin enforce its limits | the architect's partner session: measures the fleet and its host, files fixes as issues, sets the fleet's dials within limits; hands off, so it never commits, reviews, arms, merges or starts fleet sessions | `writing`, `escaped-defects` |
 | `repo-owner` | opus | Bash, Read, Write, Agent, SendMessage, ToolSearch, WebFetch | the single-threaded owner of one repository: its roadmap, dependencies, configuration and own record; delegates to lanes and never writes code | `queue`, `writing` |
 | `stranger` | sonnet | set by `script/stranger_run` | a competent outside developer who needs what a repository offers for a project of their own: finds out whether it can use it and whether it trusts it, and uses it in a small program, as a witness | nothing; run only by script/stranger_run |
 | `intake` | sonnet, never started there | `intake_read`, `intake_titles`, `intake_write` | gives an outside issue its first answer: reads it as a person sees it and posts one comment that a script builds; a maintainer decides | nothing; no launcher starts it yet (#170) |
@@ -23,10 +23,14 @@ it loads. Procedures shared between roles live in `../skills/`; rules live in
 The `model` column is Claude Code's. The model each role starts on under opencode is the route in
 `script/opencode_junior` (`ROUTES`), below.
 
-`executive` is not a fleet role. The architect starts it and chooses its harness and model, so
-`script/opencode_junior` does not start it and it has no route: `model: inherit` pins no model, and
-`opencode/agents/executive.md` is a wrapper written by hand that points to `agents/executive.md`
-and carries its opencode permissions; `script/executive_guard` and its plugin enforce the
+`executive` is not a fleet role. `script/opencode_junior` does not start it and it has no route.
+Under opencode, `script/executive_checks start` starts it in tmux session `executive` on the host's
+route file's model, `gateway/deepseek-v4.1-flash-max` when that file declares the max model, and
+`script/executive_checks continue <session id>` continues an opencode session, which keeps the
+model stored with the session. Under Claude Code `model: inherit` pins no model, and
+`claude --agent executive` from the checkout is the way back; `.claude/agents/executive.md` links
+to `agents/executive.md`, so both harnesses read one definition. `opencode/agents/executive.md`
+carries the opencode permissions, and `script/executive_guard` and its plugin enforce the
 definition's limits.
 
 `intake` has no route yet, so `script/opencode_junior` refuses to start it (#170).
