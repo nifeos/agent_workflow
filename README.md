@@ -1741,8 +1741,11 @@ It costs one point of the GraphQL allowance, whatever the number of checkouts.
 
 `script/pull_request_body` reads and writes a pull request's body, and refuses a write when the
 body changed since the read, so an edit from an old copy does not erase an owner line or another
-session's text. GitHub has no conditional write of a body, so a window of about a second is left
-(BUGS in the script). `owner`, and the pass when it writes an owner line, add the `**Fleet:**`
+session's text. It also refuses a body line that holds a closing keyword a negation precedes and an
+issue number follows, such as `does not close #99999`, names the line and sends nothing, because
+GitHub ignores the negation and closes the issue at the merge; fenced and inline code is ignored.
+GitHub has no conditional write of a body, so a window of about a second is left (BUGS in the
+script). `owner`, and the pass when it writes an owner line, add the `**Fleet:**`
 field (`script/fleet_owner.py`) when the line has none.
 
 ## Closing an unmerged pull request
