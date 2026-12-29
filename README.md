@@ -1704,6 +1704,8 @@ check and installs or removes the timers:
 script/executive_checks dial
 script/executive_checks waits
 script/executive_checks set <dial> <value>
+script/executive_checks start
+script/executive_checks continue <session>
 script/executive_checks timer on
 script/executive_checks timer off
 ```
@@ -1766,6 +1768,27 @@ unit files `agent-workflow-executive-dial.service`, `agent-workflow-executive-di
 `agent-workflow-executive-waits.service` and `agent-workflow-executive-waits.timer`;
 `executive-message.md`; and in `script/orchestrator`, `executive_message_lines`, `MESSAGE_FILE` and
 `MESSAGE_SIZE_MAX`.
+
+Names minted 2026-12-29 (UTC) by lane/932-executive-opencode, provisional: the commands `start` and
+`continue <session>` of `script/executive_checks`, the tmux session `executive`, and
+`gateway_environment`, `session_environment` and `run_session`.
+
+## The executive
+
+The executive is the architect's partner session, defined by `agents/executive.md`. Under opencode,
+`script/executive_checks start` starts it in tmux session `executive` from the checkout root, and
+`script/executive_checks continue <session id>` continues an opencode session. Its model comes from
+the host's route file (`OPENCODE_CONFIG`): `gateway/deepseek-v4.1-flash-max` when the route file
+declares `providers.gateway.models["deepseek-v4.1-flash-max"]`, else the one model the route file
+names for the executive, else `vercel/deepseek/deepseek-v4.1-flash-1214`. Under Claude Code,
+`claude --agent executive` from the checkout is the way back, and `model: inherit` runs it on the
+model the session inherits; there neither `script/executive_guard` nor the opencode permissions
+run, so the limits hold by the definition's text alone. The link `.claude/agents/executive.md`
+keeps one definition for both harnesses. Under opencode, the permissions in
+`opencode/agents/executive.md` and `script/executive_guard` with its plugin enforce the definition's
+limits; a file `executive-guard.report` directly in the policy folder puts the guard in report
+mode, which appends to `executive-guard.log` beside the policy file and allows the call, as
+`## The executive's checks` says.
 
 ## The promoted commit
 

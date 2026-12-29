@@ -4,6 +4,8 @@
     script/executive_checks dial
     script/executive_checks waits
     script/executive_checks set <dial> <value>
+    script/executive_checks start
+    script/executive_checks continue <session>
     script/executive_checks timer on
     script/executive_checks timer off
     script/executive_checks --selftest
@@ -19,6 +21,12 @@ the shipped default when no route file is named. With `max_effort=True`, `route_
 `gateway/<MAX_MODEL_KEY>` when the route file declares that model. A nonzero exit code is returned
 as it is. A failed run appends
 `<UTC> <name>: the run failed (<reason>)` to `executive-message.md` beside the host's policy file.
+
+`start` starts the executive in tmux session `executive` from the repository root, on
+`route_model(env, max_effort=True)`, with the child environment `session_environment` builds.
+`continue <session>` checks the session is an executive session and continues that opencode session
+in tmux session `executive` with `session_environment`. `run_session` checks the session still
+exists after two seconds.
 
 `set` checks the dial's limit, refuses a dial that a `## Holds` bullet in `directions.md` names,
 checks that the new policy loads and keeps a copy `orchestrator.toml.bak-<UTC time>`; it refuses a
@@ -67,7 +75,9 @@ sections `The hourly dial check` and `The daily waits check`; the files
 `executive-message.md`; and in `script/orchestrator`, `executive_message_lines`, `MESSAGE_FILE` and
 `MESSAGE_SIZE_MAX`. Names minted 2026-12-29 (UTC) by lane/864-executive-deepseek: `MAX_MODEL_KEY`,
 `route_file`, `route_model`, `DIALS`, `holds_keys`, `held_keys`, `parse_dial`, `replace_dial`,
-`set_dial` and `inside_set`.
+`set_dial` and `inside_set`. Names minted 2026-12-29 (UTC) by lane/932-executive-opencode,
+provisional: `gateway_environment`, `executive_session`, `session_environment` and `run_session`;
+the commands `start` and `continue <session>`; and the tmux session `executive`.
 """
 
 import datetime
@@ -78,10 +88,14 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.parse
 import contextlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -171,6 +185,47 @@ def route_model(env, max_effort=False):
     if not chosen and len(models) == 1:
         return f'gateway/{next(iter(models))}'
     raise CheckError('the route file does not name one model for the executive')
+
+
+def gateway_environment(env):
+    """The child environment with the host's optional gateway environment file added."""
+    result = dict(env)
+    if env.get('OPENCODE_CONFIG') or env.get('REPO_OWNER_CONFIG'):
+        return result
+    config_home = env.get('XDG_CONFIG_HOME') or os.path.join(
+        env.get('HOME') or os.path.expanduser('~'), '.config')
+    path = os.path.join(config_home, 'agent_workflow', 'gateway', 'environment')
+    if not os.path.isfile(path):
+        return result
+    try:
+        with open(path, encoding='utf-8') as f:
+            text = f.read()
+    except (OSError, UnicodeDecodeError) as err:
+        raise CheckError(f'cannot read {path}: {err}')
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or '#' in line:
+            continue
+        name, sep, value = line.partition('=')
+        if not sep or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', name):
+            continue
+        if name not in result:
+            result[name] = value
+    return result
+
+
+def executive_session(env, session):
+    """Whether `session` is an executive session in opencode's store, read-only."""
+    hold = _load_module('provider_hold', os.path.join(ROOT, 'script', 'provider_hold.py'))
+    store = hold.store_path(env)
+    try:
+        with contextlib.closing(sqlite3.connect(
+                f'file:{urllib.parse.quote(store)}?mode=ro', uri=True)) as connection:
+            row = connection.execute('select agent from session_v2 where id = ?',
+                                     (session,)).fetchone()
+    except sqlite3.Error as err:
+        raise CheckError(f'cannot read {store}: {err}')
+    return bool(row and row[0] == 'executive')
 
 
 _HOLDS_HEADING = re.compile(r'^##[ \t]+Holds[ \t]*$')
@@ -448,6 +503,71 @@ def find_opencode(env, which=shutil.which):
     raise CheckError('opencode not found')
 
 
+def session_environment(env, continue_id, which):
+    """The tmux argv to start or continue the executive in tmux session `executive`."""
+    env = gateway_environment(env)
+    model = route_model(env, max_effort=True)
+    child = child_environment(ROOT, env)
+    raw = child.get('OPENCODE_CONFIG_CONTENT')
+    value = json.loads(raw) if raw else {}
+    value['default_agent'] = 'executive'
+    agents = value.get('agents')
+    if not isinstance(agents, dict):
+        agents = {}
+        value['agents'] = agents
+    executive = agents.get('executive')
+    if not isinstance(executive, dict):
+        executive = {}
+        agents['executive'] = executive
+    executive['model'] = model
+    child['OPENCODE_CONFIG_CONTENT'] = json.dumps(value, sort_keys=True,
+                                                  separators=(',', ':'))
+    argv = [find_opencode(env, which), '--standalone']
+    if continue_id:
+        argv += ['--session', continue_id]
+    tmux = which('tmux', path=child.get('PATH', ''))
+    if tmux is None:
+        raise CheckError('tmux not found')
+    names = ('OPENCODE_CONFIG_CONTENT', 'OPENCODE_CONFIG_DIR',
+             'OPENCODE_CONFIG_PROJECT_DISABLE', 'PWD', 'PATH', 'HOME',
+             'XDG_CONFIG_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME',
+             'OPENCODE_CONFIG', 'REPO_OWNER_CONFIG')
+    words = ['env']
+    for name in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID'):
+        words += ['-u', name]
+    for name in names:
+        if name not in child:
+            words += ['-u', name]
+    for name in names:
+        if name in child:
+            words.append(f'{name}={child[name]}')
+    words += argv
+    return [tmux, 'new-session', '-d', '-s', 'executive', '-c', ROOT, shlex.join(words)]
+
+
+def run_session(env, continue_id, command, which, sleep=time.sleep):
+    """Start or continue the executive in tmux session `executive`."""
+    if continue_id is not None:
+        if not re.fullmatch(r'ses_[0-9A-Za-z]{26}', continue_id):
+            raise CheckError(f'not an opencode session id: {continue_id}')
+        if not executive_session(env, continue_id):
+            raise CheckError(f'no executive session: {continue_id}')
+    tmux_argv = session_environment(env, continue_id, which)
+    code, _out, err = command(tmux_argv)
+    if code != 0:
+        raise CheckError(f'tmux failed: {_timer_module().first_line(err)}')
+    sleep(2)
+    code, _out, _err = command([tmux_argv[0], 'has-session', '-t', '=executive'])
+    if code != 0:
+        raise CheckError('the executive exited at once')
+    if continue_id is None:
+        print('started the executive in tmux session executive; attach with: '
+              'tmux attach -t executive')
+    else:
+        print(f'continued opencode session {continue_id} in tmux session executive; attach '
+              'with: tmux attach -t executive')
+
+
 def message_path(env):
     """The path of `executive-message.md` beside the host's policy file."""
     module = _load_module('orchestrator', os.path.join(ROOT, 'script', 'orchestrator.py'))
@@ -573,7 +693,7 @@ def turn_off(env, command):
 
 
 def main(argv, env=None, command=None, which=shutil.which, runner=None, inside_session=None,
-         inside_set=inside_set, word=None):
+         inside_set=inside_set, word=None, sleep=time.sleep):
     env = os.environ if env is None else env
     args = argv[1:]
     if args == ['--selftest']:
@@ -592,7 +712,16 @@ def main(argv, env=None, command=None, which=shutil.which, runner=None, inside_s
             return 1
         print(f'set {args[1]} = {rendered}; copy {backup}')
         return 0
-    if args not in (['dial'], ['waits'], ['timer', 'on'], ['timer', 'off']):
+    start = args[:1] == ['start']
+    cont = args[:1] == ['continue']
+    if start and len(args) != 1:
+        print(__doc__.split('\n\n')[1], file=sys.stderr)
+        return 2
+    if cont and len(args) != 2:
+        print(__doc__.split('\n\n')[1], file=sys.stderr)
+        return 2
+    if not (start or cont) and args not in (['dial'], ['waits'], ['timer', 'on'],
+                                            ['timer', 'off']):
         print(__doc__.split('\n\n')[1], file=sys.stderr)
         return 2
     if inside_session is None:
@@ -604,6 +733,12 @@ def main(argv, env=None, command=None, which=shutil.which, runner=None, inside_s
     if command is None:
         command = times.run_command
     try:
+        if start:
+            run_session(env, None, command, which, sleep=sleep)
+            return 0
+        if cont:
+            run_session(env, args[1], command, which, sleep=sleep)
+            return 0
         if args in (['dial'], ['waits']):
             name = args[0]
             try:
@@ -651,6 +786,8 @@ def selftest():
     warning = ('no check runs while you are logged out, and logging out ends a check that is '
                'running; to change that: loginctl enable-linger\n')
     done = f"timer on: the executive's checks run from {ROOT}\n"
+    start_line = ('started the executive in tmux session executive; attach with: '
+                  'tmux attach -t executive\n')
 
     @contextlib.contextmanager
     def scratch():
@@ -726,6 +863,37 @@ def selftest():
         with open(path, 'w', encoding='utf-8') as f:
             json.dump(route, f)
         return path
+
+    def session_store(home, env, rows=()):
+        path = os.path.join(home, 'opencode.db')
+        connection = sqlite3.connect(path)
+        try:
+            connection.execute('create table session_v2 (id text primary key, agent text)')
+            connection.executemany('insert into session_v2 (id, agent) values (?, ?)', rows)
+            connection.commit()
+        finally:
+            connection.close()
+        return dict(env, OPENCODE_DB=path)
+
+    listed_env = ('OPENCODE_CONFIG_CONTENT', 'OPENCODE_CONFIG_DIR',
+                  'OPENCODE_CONFIG_PROJECT_DISABLE', 'PWD', 'PATH', 'HOME',
+                  'XDG_CONFIG_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME',
+                  'OPENCODE_CONFIG', 'REPO_OWNER_CONFIG')
+
+    def split_command(command):
+        words = shlex.split(command)
+        uns, assignments = [], []
+        index = 1
+        while index < len(words) and words[index] == '-u':
+            uns.append(words[index + 1])
+            index += 2
+        while index < len(words) and '=' in words[index]:
+            name, value = words[index].split('=', 1)
+            if name not in listed_env:
+                break
+            assignments.append((name, value))
+            index += 1
+        return words[0], uns, assignments, words[index:]
 
     base_policy = '[host]\nslots = 20\nunfinished_limit = 16\n\n[pass]\nseats_max = 4\n'
     hold_directions = '## Holds\n\n- `unfinished_limit` = 16: until #861; then 24\n'
@@ -1080,13 +1248,14 @@ def selftest():
             return 0, '', ''
 
         results = []
-        for words in (['dial'], ['waits'], ['timer', 'on'], ['timer', 'off']):
+        for words in (['dial'], ['waits'], ['timer', 'on'], ['timer', 'off'],
+                      ['start'], ['continue', 'ses_0123456789abcdefghijklmnop']):
             code, out, err = call(words, env, runner=runner, command=command,
                                   which=which_found, inside_session=lambda _env: True,
                                   word=lambda: None)
             results.append((code, out, err))
         expect('inside refuses every command',
-               results, [(2, '', GUARD + '\n')] * 4)
+               results, [(2, '', GUARD + '\n')] * 6)
         expect('inside refuses before calls', (seen, commands), ([], []))
         launched = dict(env, OPENCODE_JUNIOR_LAUNCHED='1')
         code, out, err = call(['dial'], launched, runner=runner, command=command,
@@ -1501,6 +1670,368 @@ def selftest():
                    AGENT_WORKFLOW_LEDGER=os.path.join(home, 'agents.jsonl'))
         expect('inside_set allows an unminted session',
                inside_set(env, ancestor=lambda: None), False)
+
+    # 15. gateway_environment
+    with scratch() as (home, env):
+        before = dict(env)
+        got = gateway_environment(env)
+        expect('gateway_environment missing file returns copy',
+               (got, got is not env, env), (before, True, before))
+    with scratch() as (home, env):
+        gateway = os.path.join(env['XDG_CONFIG_HOME'], 'agent_workflow', 'gateway')
+        os.makedirs(gateway, exist_ok=True)
+        with open(os.path.join(gateway, 'environment'), 'w', encoding='utf-8') as f:
+            f.write('# comment\n\nKEEP=changed\nNEW=value\nEMPTY=\n1BAD=x\nNOEQUALS\n')
+        env = dict(env, KEEP='original')
+        before = dict(env)
+        got = gateway_environment(env)
+        expect('gateway_environment sets only absent valid keys',
+               (got.get('KEEP'), got.get('NEW'), got.get('EMPTY'),
+                '1BAD' in got, 'NOEQUALS' in got, env),
+               ('original', 'value', '', False, False, before))
+    with scratch() as (home, env):
+        gateway = os.path.join(env['XDG_CONFIG_HOME'], 'agent_workflow', 'gateway')
+        os.makedirs(gateway, exist_ok=True)
+        with open(os.path.join(gateway, 'environment'), 'w', encoding='utf-8') as f:
+            f.write('PLAIN=1\nTRAILING=2 # comment\nINLINE=3#4\n')
+        got = gateway_environment(env)
+        expect('gateway_environment ignores a line with # anywhere',
+               (got.get('PLAIN'), 'TRAILING' in got, 'INLINE' in got),
+               ('1', False, False))
+    with scratch() as (home, env):
+        gateway = os.path.join(env['XDG_CONFIG_HOME'], 'agent_workflow', 'gateway')
+        os.makedirs(gateway, exist_ok=True)
+        with open(os.path.join(gateway, 'environment'), 'wb') as f:
+            f.write(b'\xff\xfe')
+        for label, extra in (('OPENCODE_CONFIG', {'OPENCODE_CONFIG': '/route.json'}),
+                             ('REPO_OWNER_CONFIG', {'REPO_OWNER_CONFIG': '/owner.toml'})):
+            env2 = dict(env, **extra)
+            before = dict(env2)
+            got = gateway_environment(env2)
+            expect(f'gateway_environment skips the file with {label} set',
+                   (got, got is not env2), (before, True))
+    with scratch() as (home, env):
+        path = os.path.join(home, '.config', 'agent_workflow', 'gateway', 'environment')
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write('FROMHOME=yes\n')
+        env2 = dict(env)
+        env2.pop('XDG_CONFIG_HOME', None)
+        got = gateway_environment(env2)
+        expect('gateway_environment reads HOME/.config when XDG_CONFIG_HOME is unset',
+               got.get('FROMHOME'), 'yes')
+    with scratch() as (home, env):
+        path = os.path.join(env['XDG_CONFIG_HOME'], 'agent_workflow', 'gateway',
+                            'environment')
+        os.makedirs(path)
+        before = dict(env)
+        got = gateway_environment(env)
+        expect('gateway_environment directory at path returns copy',
+               (got, got is not env), (before, True))
+    with scratch() as (home, env):
+        path = os.path.join(env['XDG_CONFIG_HOME'], 'agent_workflow', 'gateway',
+                            'environment')
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'wb') as f:
+            f.write(b'\xff\xfe')
+        try:
+            gateway_environment(env)
+            error = None
+        except CheckError as err:
+            error = str(err)
+        expect('gateway_environment refuses unreadable UTF-8',
+               error is not None and error.startswith(f'cannot read {path}: '), True)
+
+    # 16. start through main
+    with scratch() as (home, env):
+        binary = executable(home)
+        route = write_route(home, route_fixture(
+            ['deepseek-v4.1-flash', 'deepseek-v4.1-flash-max'],
+            {'junior-engineer': {'model': 'gateway/deepseek-v4.1-flash'}}), 'max.json')
+        env = dict(env, OPENCODE_BIN=binary, OPENCODE_CONFIG=route)
+        calls, sleeps = [], []
+
+        def command(argv):
+            calls.append(argv)
+            return 0, '', ''
+
+        def sleep(seconds):
+            sleeps.append(seconds)
+
+        code, out, err = call(['start'], env, command=command, sleep=sleep,
+                              which=which_found, inside_session=lambda _env: False)
+        expect('start exits and prints the start line',
+               (code, out, err, sleeps), (0, start_line, '', [2]))
+        expect('start records the two tmux calls',
+               (len(calls), calls[0][:7] if calls else None,
+                calls[1] if len(calls) > 1 else None),
+               (2,
+                ['/usr/bin/tmux', 'new-session', '-d', '-s', 'executive', '-c', ROOT],
+                ['/usr/bin/tmux', 'has-session', '-t', '=executive']))
+        command_text = calls[0][7] if calls and len(calls[0]) > 7 else ''
+        base_child = child_environment(ROOT, env)
+        present = {name for name in listed_env if name in base_child}
+        present.add('OPENCODE_CONFIG_CONTENT')
+        expected_uns = ['OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID'] + [
+            name for name in listed_env if name not in present]
+        expected_names = [name for name in listed_env if name in present]
+        program, uns, assignments, rest = split_command(command_text)
+        values = dict(assignments)
+        expect('start command shape',
+               (program, uns, [name for name, _value in assignments], rest),
+               ('env', expected_uns, expected_names, [binary, '--standalone']))
+        expected_values = {name: base_child[name]
+                           for name in expected_names if name != 'OPENCODE_CONFIG_CONTENT'}
+        expect('start assignment values',
+               {name: value for name, value in assignments
+                if name != 'OPENCODE_CONFIG_CONTENT'},
+               expected_values)
+        try:
+            parsed = json.loads(values.get('OPENCODE_CONFIG_CONTENT', 'null'))
+        except ValueError:
+            parsed = None
+        expect('start config has default agent and max model',
+               (parsed is not None,
+                parsed.get('default_agent') if isinstance(parsed, dict) else None,
+                parsed.get('agents', {}).get('executive', {}).get('model')
+                if isinstance(parsed, dict) else None),
+               (True, 'executive', 'gateway/deepseek-v4.1-flash-max'))
+        expect('start command text contents',
+               ('gateway/deepseek-v4.1-flash-max' in command_text,
+                '"default_agent":"executive"' in command_text,
+                '--standalone' in command_text,
+                '--session' in shlex.split(command_text)),
+               (True, True, True, False))
+        expect('start unsets launcher variables',
+               ('OPENCODE_JUNIOR_LAUNCHED' in uns, 'OPENCODE_SESSION_ID' in uns,
+                'OPENCODE_JUNIOR_LAUNCHED' in values, 'OPENCODE_SESSION_ID' in values),
+               (True, True, False, False))
+
+    # 17. continue through main
+    session_id = 'ses_0123456789abcdefghijklmnop'
+    with scratch() as (home, env):
+        binary = executable(home)
+        env = session_store(home, env, [(session_id, 'executive')])
+        env = dict(env, OPENCODE_BIN=binary)
+        calls, sleeps = [], []
+
+        def command(argv):
+            calls.append(argv)
+            return 0, '', ''
+
+        def sleep(seconds):
+            sleeps.append(seconds)
+
+        code, out, err = call(['continue', session_id], env, command=command, sleep=sleep,
+                              which=which_found, inside_session=lambda _env: False)
+        line = (f'continued opencode session {session_id} in tmux session executive; attach '
+                'with: tmux attach -t executive\n')
+        expect('continue prints the continue line',
+               (code, out, err, sleeps), (0, line, '', [2]))
+        expect('continue records both tmux calls',
+               (len(calls), calls[0][:3] if calls else None,
+                calls[1] if len(calls) > 1 else None),
+               (2, ['/usr/bin/tmux', 'new-session', '-d'],
+                ['/usr/bin/tmux', 'has-session', '-t', '=executive']))
+        command_text = calls[0][7] if len(calls) == 2 and len(calls[0]) > 7 else ''
+        program, uns, assignments, rest = split_command(command_text)
+        expect('continue command names the session',
+               (program, rest),
+               ('env', [binary, '--standalone', '--session', session_id]))
+
+    # 18. session_environment with a stand-in child_environment
+    with scratch() as (home, env):
+        binary = executable(home)
+        route = write_route(home, route_fixture(
+            ['deepseek-v4.1-flash', 'deepseek-v4.1-flash-max'],
+            {'junior-engineer': {'model': 'gateway/deepseek-v4.1-flash'}}), 'max.json')
+        env = dict(env, OPENCODE_BIN=binary, OPENCODE_CONFIG=route)
+        content = json.dumps({'keep': 1, 'agents': {
+            'other': {'model': 'gateway/x'}, 'executive': {'note': 'keep'}}})
+        original = globals()['child_environment']
+        try:
+            globals()['child_environment'] = lambda _root, _env: {
+                'OPENCODE_CONFIG_CONTENT': content, 'PATH': '/usr/bin', 'HOME': home}
+            argv = session_environment(env, None, which_found)
+        finally:
+            globals()['child_environment'] = original
+        command_text = argv[7]
+        program, uns, assignments, rest = split_command(command_text)
+        values = dict(assignments)
+        try:
+            parsed = json.loads(values.get('OPENCODE_CONFIG_CONTENT', 'null'))
+        except ValueError:
+            parsed = None
+        wanted = {'keep': 1, 'default_agent': 'executive', 'agents': {
+            'other': {'model': 'gateway/x'},
+            'executive': {'note': 'keep', 'model': 'gateway/deepseek-v4.1-flash-max'}}}
+        expect('session_environment preserves config entries',
+               (parsed, values.get('OPENCODE_CONFIG_CONTENT') ==
+                json.dumps(wanted, sort_keys=True, separators=(',', ':'))),
+               (wanted, True))
+        expect('session_environment returns a new-session argv',
+               argv[:7], ['/usr/bin/tmux', 'new-session', '-d', '-s', 'executive', '-c', ROOT])
+
+    # 19. start model from a route without max, and with no route
+    with scratch() as (home, env):
+        binary = executable(home)
+        route = write_route(home, route_fixture(
+            ['deepseek-v4.1-flash'],
+            {'junior-engineer': {'model': 'gateway/deepseek-v4.1-flash'}}), 'flash.json')
+        for label, case_env, want in (
+                ('route file without max',
+                 dict(env, OPENCODE_BIN=binary, OPENCODE_CONFIG=route),
+                 'gateway/deepseek-v4.1-flash'),
+                ('no route file', dict(env, OPENCODE_BIN=binary), MODEL)):
+            calls = []
+
+            def command(argv, calls=calls):
+                calls.append(argv)
+                return 0, '', ''
+
+            code, out, err = call(['start'], case_env, command=command,
+                                  sleep=lambda _seconds: None, which=which_found,
+                                  inside_session=lambda _env: False)
+            command_text = calls[0][7] if calls and len(calls[0]) > 7 else ''
+            program, uns, assignments, rest = split_command(command_text)
+            values = dict(assignments)
+            try:
+                parsed = json.loads(values.get('OPENCODE_CONFIG_CONTENT', 'null'))
+            except ValueError:
+                parsed = {}
+            model = parsed.get('agents', {}).get('executive', {}).get('model')
+            expect(f'start model: {label}', (code, out, err, model),
+                   (0, start_line, '', want))
+
+    # 20. a gateway environment file names the route and the owner config
+    with scratch() as (home, env):
+        binary = executable(home)
+        route = write_route(home, route_fixture(
+            ['deepseek-v4.1-flash', 'deepseek-v4.1-flash-max'],
+            {'junior-engineer': {'model': 'gateway/deepseek-v4.1-flash'}}), 'max.json')
+        owner = os.path.join(home, 'owner.toml')
+        gateway = os.path.join(env['XDG_CONFIG_HOME'], 'agent_workflow', 'gateway')
+        os.makedirs(gateway, exist_ok=True)
+        with open(os.path.join(gateway, 'environment'), 'w', encoding='utf-8') as f:
+            f.write(f'OPENCODE_CONFIG={route}\nREPO_OWNER_CONFIG={owner}\n')
+        env = dict(env, OPENCODE_BIN=binary)
+        calls = []
+
+        def command(argv):
+            calls.append(argv)
+            return 0, '', ''
+
+        code, out, err = call(['start'], env, command=command,
+                              sleep=lambda _seconds: None, which=which_found,
+                              inside_session=lambda _env: False)
+        command_text = calls[0][7] if calls and len(calls[0]) > 7 else ''
+        program, uns, assignments, rest = split_command(command_text)
+        values = dict(assignments)
+        try:
+            parsed = json.loads(values.get('OPENCODE_CONFIG_CONTENT', 'null'))
+        except ValueError:
+            parsed = {}
+        expect('start reads the gateway environment file',
+               (code, out, err, values.get('OPENCODE_CONFIG'),
+                values.get('REPO_OWNER_CONFIG'),
+                parsed.get('agents', {}).get('executive', {}).get('model')),
+               (0, start_line, '', route, owner, 'gateway/deepseek-v4.1-flash-max'))
+
+    # 21. start and continue refusals
+    with scratch() as (_home, env):
+        calls = []
+
+        def command(argv):
+            calls.append(argv)
+            return 0, '', ''
+
+        code, out, err = call(['continue', 'bad'], env, command=command,
+                              sleep=lambda _seconds: None, which=which_found,
+                              inside_session=lambda _env: False)
+        expect('continue refuses an invalid session id',
+               (code, out, err, calls),
+               (1, '', 'executive_checks: not an opencode session id: bad\n', []))
+    with scratch() as (home, env):
+        env = dict(env, OPENCODE_BIN=executable(home))
+        calls = []
+
+        def command(argv):
+            calls.append(argv)
+            return 0, '', ''
+
+        def which(name, path=None):
+            return None if name == 'tmux' else '/usr/bin/' + name
+
+        code, out, err = call(['start'], env, command=command,
+                              sleep=lambda _seconds: None, which=which,
+                              inside_session=lambda _env: False)
+        expect('start refuses a missing tmux',
+               (code, out, err, calls),
+               (1, '', 'executive_checks: tmux not found\n', []))
+    with scratch() as (home, env):
+        env = session_store(home, env, [('ses_other', 'executive')])
+        env = dict(env, OPENCODE_BIN=executable(home))
+        calls = []
+
+        def command(argv):
+            calls.append(argv)
+            return 0, '', ''
+
+        code, out, err = call(['continue', session_id], env, command=command,
+                              sleep=lambda _seconds: None, which=which_found,
+                              inside_session=lambda _env: False)
+        expect('continue refuses a session with no row',
+               (code, out, err, calls),
+               (1, '', f'executive_checks: no executive session: {session_id}\n', []))
+    with scratch() as (home, env):
+        env = session_store(home, env, [(session_id, 'junior-engineer')])
+        env = dict(env, OPENCODE_BIN=executable(home))
+        calls = []
+
+        def command(argv):
+            calls.append(argv)
+            return 0, '', ''
+
+        code, out, err = call(['continue', session_id], env, command=command,
+                              sleep=lambda _seconds: None, which=which_found,
+                              inside_session=lambda _env: False)
+        expect('continue refuses a session of another agent',
+               (code, out, err, calls),
+               (1, '', f'executive_checks: no executive session: {session_id}\n', []))
+    with scratch() as (home, env):
+        env = dict(env, OPENCODE_BIN=executable(home))
+        calls = []
+
+        def command(argv):
+            calls.append(argv)
+            return 1, '', 'duplicate session\n'
+
+        code, out, err = call(['start'], env, command=command,
+                              sleep=lambda _seconds: None, which=which_found,
+                              inside_session=lambda _env: False)
+        expect('start reports a tmux failure',
+               (code, out, err, len(calls)),
+               (1, '', 'executive_checks: tmux failed: duplicate session\n', 1))
+    with scratch() as (home, env):
+        env = dict(env, OPENCODE_BIN=executable(home))
+        calls, sleeps = [], []
+
+        def command(argv):
+            calls.append(argv)
+            if len(calls) == 1:
+                return 0, '', ''
+            return 1, '', "can't find session\n"
+
+        def sleep(seconds):
+            sleeps.append(seconds)
+
+        code, out, err = call(['start'], env, command=command, sleep=sleep,
+                              which=which_found, inside_session=lambda _env: False)
+        expect('start refuses an executive that exited at once',
+               (code, out, err, len(calls),
+                calls[1] if len(calls) > 1 else None, sleeps),
+               (1, '', 'executive_checks: the executive exited at once\n', 2,
+                ['/usr/bin/tmux', 'has-session', '-t', '=executive'], [2]))
 
     if failures:
         for failure in failures:
