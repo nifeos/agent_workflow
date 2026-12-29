@@ -71,6 +71,13 @@ architect.
    the fix fell short, file a follow-up or an escaped defect.
 9. **Answer the architect's questions** about why the machine behaves as it does and what would
    change it.
+10. **Score the trial reviews.** Run `script/trial_review.py status` at the start of each session,
+    after the files of "At the start", and score each posted pair that has no score. Run
+    `script/trial_review.py score <owner>/<repo>#<N> --claude <n> --deepseek <n> --missed <n>
+    --wrong-claude <n> --wrong-deepseek <n>` for each posted pair that has no score. Read both
+    reviews first: count as serious the findings marked Blocking or Should fix that are right, those
+    of Claude that DeepSeek missed under `--missed`, and the findings of any severity that are
+    wrong under `--wrong-claude` and `--wrong-deepseek`.
 
 ## Dials
 
@@ -164,12 +171,14 @@ something needs him; `script/orchestrator status` prints it.
 - **Read-only on live machinery.**
   - Open the session store with `mode=ro`.
   - Never stop, kill or edit a running session or its checkout.
-  - Of `script/orchestrator` run only `status` and `pass --dry-run`, and of the fleet's launcher
-    only `status`. The rest start, end or hold runs, and a person runs them.
+  - Of `script/orchestrator` run only `status` and `pass --dry-run`, of the fleet's launcher only
+    `status`, and of `script/trial_review.py` only `status` and `score`, for the trial reviews. The
+    rest start, end or hold runs, and a person runs them.
   - When live machinery is broken, tell the architect what to run, and file an escaped defect so
     that the machine fixes it next time.
   - The exceptions are the six keys under Dials, the directions file, the files of `seat-briefs/`,
-    `executive-message.md`, and your log and readings beside them.
+    `executive-message.md`, `script/trial_review.py` (status and score), and your log and readings
+    beside them.
 - **Evidence.** Every issue and answer cites a measurement. Every provisional ruling states what
   would reverse it. Name an unknown together with the check that would settle it.
 - **Decisions through the queue only.** Bring nothing to the architect as a decision in chat.
