@@ -14757,6 +14757,33 @@ def selftest(junior, module):
                   lambda gh: setattr(gh, 'thread_fails', 'gh: no'), [],
                   ['watch-thread-unread 1 (nifeos/r#3)'])
 
+            no_owner_line_ready = ready_lane()
+            no_owner_line_ready['body'] = 'Security: no\n'
+            cover('an untrusted author', ready_lane(author=stranger),
+                  lambda gh: None, [])
+            cover('a comment another account edited',
+                  ready_lane(comments=edited_last(said('Pushed.', 8), an_app)),
+                  lambda gh: None, [])
+            cover('an open Ask:', ready_lane(comments=[said('Ask: which?', 8, 10)]),
+                  lambda gh: None, [])
+            cover('no owner line', no_owner_line_ready, lambda gh: None, [])
+            cover('a WAITING line that names itself',
+                  ready_lane(comments=[said('WAITING nifeos/r#3', 10, 30, number=2)]),
+                  lambda gh: None, [])
+            cover('an unanswered final-review wait',
+                  ready_lane(comments=[said('WAITING final-review x', 10, 30, number=2)]),
+                  lambda gh: None, [])
+            cover('an answered final-review wait with a blocking review',
+                  ready_lane(
+                      comments=[said('WAITING final-review x', 8, 30, number=2)],
+                      reviews=[reviewed('# Review of x\n\ndo not merge until the blocking '
+                                        'items are fixed')]),
+                  lambda gh: None, [])
+            cover('an answered plan-review wait',
+                  ready_lane(comments=[said('WAITING plan-review x', 8, 30, number=2)],
+                             reviews=[reviewed('# Plan review of x')]),
+                  lambda gh: None, [])
+
             def held_runs(gh):
                 for offset, number in enumerate(range(3, 13)):
                     for run in range(8):
@@ -14773,6 +14800,107 @@ def selftest(junior, module):
                   [ready_pr(13)])
             expect('ready: a live owner, a fresh shepherd, a hold label, a failed check, a '
                    'running check or an open review thread gets no arming', got, want)
+
+            with scratch(swept=55):
+                watch_policy()
+                source('a', [f'WAITING watch {ready_pr(3)}'], minutes=50)
+                r = passing(Board(ready_lane()),
+                            Commands({('start', detached): watch_start}))
+                seen_ready = watched(r)
+            with scratch(swept=55):
+                watch_policy()
+                gh = Board(ready_lane())
+                hand_off(a, pull_request=ready_pr(3))
+                with held(junior.session_path(senior, '.lock')):
+                    r = passing(gh, Commands({('start', detached): watch_start}))
+                handed_ready = (watched(r), gh.edits)
+            with scratch(swept=55):
+                watch_policy()
+                entry = queued_entry('o')
+                entry['args'].update(agent='lane', pull_request=ready_pr(3))
+                state_with(queue=[entry])
+                gh = Board(ready_lane())
+                r = passing(gh, Commands({('start', detached): watch_start,
+                                          ('drain',): stays_queued}))
+                queued_ready = (watched(r), gh.edits)
+            with scratch(swept=55):
+                watch_policy()
+                gh = Board(ready_lane())
+                with running('b', agent='junior-engineer', pull_request=ready_pr(3),
+                             started=ago(hours=5)):
+                    r = passing(gh, Commands({('start', detached): watch_start}))
+                running_ready = (watched(r), gh.edits)
+            expect('ready: a target named by an ended run, a hand-off, a queued entry or a '
+                   'running state is not started twice or beside that mover',
+                   (seen_ready, handed_ready, queued_ready, running_ready),
+                   ([ready_pr(3)], ([], []), ([], []), ([], [])))
+
+            with scratch(swept=55):
+                watch_policy()
+                r = passing(
+                    Board(*[ready_lane(number=number) for number in range(3, 14)]),
+                    Commands({('start', detached): watch_start}))
+                over_ready = (watched(r), 'watch-over-limit 1' in r.parts)
+            expect('ready: 11 startable ready targets start the WATCH_LIMIT and count the '
+                   'rest over it', over_ready,
+                   ([ready_pr(number) for number in range(3, 13)], True))
+
+            def threads_page(nodes=(), more=False, cursor=None):
+                return {'data': {'repository': {'pullRequest': {'reviewThreads': {
+                    'pageInfo': {'hasNextPage': more, 'endCursor': cursor},
+                    'nodes': nodes}}}}}
+
+            def threads_answer(threads):
+                return {'data': {'repository': {'pullRequest': {'reviewThreads': threads}}}}
+
+            def resolved_node(value):
+                return {'isResolved': value}
+
+            def threads_call(pages):
+                """`(result, calls)` of `open_review_threads` over `pages`; ValueError gives
+                `'ValueError'`."""
+                seen_calls = []
+
+                def fake(*args):
+                    seen_calls.append(args)
+                    return json.dumps(pages[min(len(seen_calls) - 1, len(pages) - 1)])
+
+                try:
+                    return open_review_threads('nifeos/r#3', fake), seen_calls
+                except ValueError:
+                    return 'ValueError', seen_calls
+
+            resolved_pages = threads_call([
+                threads_page([resolved_node(True)], True, 'c1'),
+                threads_page([resolved_node(True)], False, None)])
+            open_pages = threads_call([
+                threads_page([resolved_node(True)], True, 'c1'),
+                threads_page([resolved_node(False)], False, None)])
+            repeated_pages = threads_call([
+                threads_page([resolved_node(True)], True, 'c1'),
+                threads_page([], True, 'c1'),
+                threads_page([], False, None)])
+            after_args = resolved_pages[1][1] if len(resolved_pages[1]) > 1 else ()
+            expect('review threads: pages, open threads, errors and malformed answers',
+                   (resolved_pages[0], len(resolved_pages[1]),
+                    '-f' in after_args and 'after=c1' in after_args
+                    and after_args[after_args.index('after=c1') - 1] == '-f',
+                    open_pages[0],
+                    threads_call([{'errors': [{'message': 'x'}]}])[0],
+                    threads_call([{'errors': [{'message': 'x'}],
+                                   **threads_page([resolved_node(True)])}])[0],
+                    threads_call([{'data': {}}])[0],
+                    threads_call([threads_answer({
+                        'pageInfo': {'hasNextPage': False, 'endCursor': None},
+                        'nodes': 'x'})])[0],
+                    threads_call([threads_page([], 'yes', None)])[0],
+                    threads_call([threads_answer({
+                        'pageInfo': {'hasNextPage': False, 'endCursor': None},
+                        'nodes': ['x']})])[0],
+                    threads_call([threads_page([resolved_node('x')], False, None)])[0],
+                    repeated_pages[0]),
+                   (False, 2, True, True, 'ValueError', 'ValueError', 'ValueError',
+                    'ValueError', 'ValueError', 'ValueError', 'ValueError', 'ValueError'))
 
             # -- standing drop of moved lanes --
             with scratch(swept=55):
@@ -14841,13 +14969,58 @@ def selftest(junior, module):
                 kept = unstarted_step.drop_moved(status_passing, module,
                                                  {'nifeos/r#3', 'nifeos/r#4'})
                 left = read(unstarted_step.FILE_NAME)
+
+                def drop_with(content):
+                    with open(path, 'w', encoding='utf-8') as f:
+                        f.write(content)
+                    result = unstarted_step.drop_moved(status_passing, module, {'nifeos/r#3'})
+                    return result, read(unstarted_step.FILE_NAME) == content
+
+                not_dict = drop_with('[]')
+                bad_at = drop_with(json.dumps({'at': 'x', 'lanes': []}))
+                bad_lanes = drop_with(json.dumps({'at': stamp(now), 'lanes': {}}))
+                non_dict_lane = drop_with(json.dumps({
+                    'at': stamp(now), 'lanes': ['x']}))
+
+                def bad_row(**fields):
+                    row = {'pull_request': 'nifeos/r#5', 'since': stamp(now),
+                           'reason': 'c', 'task': True}
+                    row.update(fields)
+                    return drop_with(json.dumps({'at': stamp(now), 'lanes': [row]}))
+
+                bad_rows = (
+                    bad_row(pull_request='bad'),
+                    bad_row(task='yes'),
+                    bad_row(reason='bad\nreason'),
+                    bad_row(since='x'),
+                )
+                unstarted_step.write_file(status_passing, module, {
+                    'at': stamp(now),
+                    'lanes': [{'pull_request': 'nifeos/r#5', 'since': stamp(now),
+                               'reason': 'c', 'task': True}]})
+                before_write = read(unstarted_step.FILE_NAME)
+                real_write = unstarted_step.write_file
+
+                def refuse_write(*_args, **_kwargs):
+                    raise OSError('read-only')
+
+                try:
+                    unstarted_step.write_file = refuse_write
+                    unwritable = unstarted_step.drop_moved(status_passing, module,
+                                                           {'nifeos/r#3'})
+                    unwritable_alone = read(unstarted_step.FILE_NAME) == before_write
+                finally:
+                    unstarted_step.write_file = real_write
             expect('unstarted drop_moved: missing, malformed and named rows',
                    (missing, missing_alone, malformed, malformed_alone, kept,
-                    json.loads(left)['lanes']),
+                    json.loads(left)['lanes'], not_dict, bad_at, bad_lanes, non_dict_lane,
+                    bad_rows, unwritable, unwritable_alone),
                    (None, False, None, '{',
                     [('nifeos/r#5', stamp(now), 'c', True)],
                     [{'pull_request': 'nifeos/r#5', 'since': stamp(now),
-                      'reason': 'c', 'task': True}]))
+                      'reason': 'c', 'task': True}],
+                    (None, True), (None, True), (None, True), (None, True),
+                    ((None, True),) * 4, None, True))
 
             # -- standing named wait --
             got = {}
