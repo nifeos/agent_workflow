@@ -1339,6 +1339,8 @@ When tests 1 and 2 hold and a repository has none of these,
 `script/orchestrator pass` also seats an owner there when an untriaged issue does not wait on its
 author (`agents/repo-owner/scripts/triage.py`, `for_owner`).
 
+A pass also seats a repository for an unread finding of `findings.py` (`script/orchestrator_pass.py`).
+
 It seats one owner at a time, save as this paragraph says below, and only while
 `script/opencode_junior status` prints `slots <used>/<total>` with `<used>` below `<total>`; when
 the slots are full, the pass ends. It starts the seat with `script/opencode_junior start <checkout>

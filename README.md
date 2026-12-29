@@ -1381,7 +1381,13 @@ no pass starts anything until these are put back`, and the second of them wrote 
 `pass.log` as an `ORCHESTRATOR` line. Last it prints the `standing` line of the standing lanes and
 then one `task` or `waits` line for each, oldest first, with its reason. After those lines it
 prints one `task <session> <m>m lane=<lane> has given no output` line for each live run with no
-output for an hour, oldest first, computed afresh on each call.
+output for an hour, oldest first, computed afresh on each call. It also prints a
+`finding <days>d <text>` line for each finding of the daily wait check
+(`agents/repo-owner/scripts/findings.py`) that is still present two days after it was first seen,
+and `findings: unread` when its state cannot be read, and `findings: last checked <YYYY-MM-DD>`
+when its state is two days old or more. A pass runs that check at most once a UTC day, records its
+findings in `findings.json` in the pass folder, and notes `findings <n>` on its line when it found
+any.
 
 A pass that leaves work waiting with no slot free keeps the slots that this work needs: for 10
 minutes the launcher refuses new work those slots, so that a new lane does not take one before the

@@ -20,6 +20,11 @@
     "owner": "repo-owner",
     "description": "Read, check and migrate the issue and pull request dependency graph, and print what refuses an issue a new lane."
   },
+  "findings": {
+    "script": "agents/repo-owner/scripts/findings.py",
+    "owner": "repo-owner",
+    "description": "Report circles and waits that need an owner across both organizations, and keep their findings."
+  },
   "request": {
     "script": "agents/repo-owner/scripts/request.py",
     "owner": "repo-owner",
