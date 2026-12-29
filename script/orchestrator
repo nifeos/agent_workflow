@@ -48,8 +48,9 @@ running; the shutdown goes on` or `the shutdown goes on: <n> still running`, exi
 `script/orchestrator_shutdown.py` says each step.
 
 `shutdown install` is run with sudo from the fleet user's shell: it needs root and `SUDO_USER`
-other than root, renders `script/systemd/agent-workflow-shutdown.service` with this checkout, that
-user's home, uid and the `PATH` that `sudo` gives the command, writes
+other than root, refuses a checkout on a branch and one whose git state cannot be read, renders
+`script/systemd/agent-workflow-shutdown.service` with this checkout, that user's home, uid and the
+`PATH` that `sudo` gives the command, writes
 `/etc/systemd/system/agent-workflow-shutdown.service` (the folder created 0755), runs `systemctl
 daemon-reload`, `enable` and `restart` in that order, and prints `shutdown on`. A refusal prints
 `orchestrator: <message>` and exits 1.
@@ -89,21 +90,21 @@ the host's files on every call (`script/orchestrator_silent.py`). Finally, `stat
 order, or `message unread` when that file cannot be read.
 
 After the gate line, `status` also prints `last pass <the last line of pass.log>`, or `last pass
-none`, then `timer <word>`: `off`, `on`, `unread`, or `<UnitFileState> and <ActiveState>` as
-systemd gives them; on a host with no timer file it runs no command for this, and then `shutdown
-<word>` with the same words for the shutdown service, whose unit file is
+none`, then `timer <word>`: `off`, `on`, `unread`, or `<UnitFileState> and <ActiveState>` as systemd
+gives them; on a host with no timer file it runs no command for this, and then `shutdown <word>`
+with the same words for the shutdown service, whose unit file is
 `/etc/systemd/system/agent-workflow-shutdown.service`, running no command when it is absent. Only
-for the reasons
-on `interrupted` lines it opens `pass.json`, so a damaged one does not stop it, reads the agent
-ledger, and runs `ps`, which can take up to 30 seconds. It does not see the rest after a start that
-failed: it can say `next sweep due now` while a pass says `sweep-rests`. Right after the last pass
-it prints `checkout not moved since <time> (<why>)` when the newest lines of `pass.log` have said
-`not-moved` for more than `NOT_MOVED_MINUTES` of `script/orchestrator_pass.py`; the line does not
-say that the checkout is behind main, since `script/stable_worktree move` looks for a run in the
-checkout before it compares commits. When the last pass ended `on-branch`, it prints there `checkout
-on a branch since <time>: no pass starts anything`, with the time of the first of the newest passes
-that all ended so. When the last two passes or more all ended `checkout-changed`, it prints there
-`checkout changed since <time>: <files>; no pass starts anything until these are put back`.
+for the reasons on `interrupted` lines it opens `pass.json`, so a damaged one does not stop it,
+reads the agent ledger, and runs `ps`, which can take up to 30 seconds. It does not see the rest
+after a start that failed: it can say `next sweep due now` while a pass says `sweep-rests`. Right
+after the last pass it prints `checkout not moved since <time> (<why>)` when the newest lines of
+`pass.log` have said `not-moved` for more than `NOT_MOVED_MINUTES` of `script/orchestrator_pass.py`;
+the line does not say that the checkout is behind main, since `script/stable_worktree move` looks
+for a run in the checkout before it compares commits. When the last pass ended `on-branch`, it
+prints there `checkout on a branch since <time>: no pass starts anything`, with the time of the
+first of the newest passes that all ended so. When the last two passes or more all ended
+`checkout-changed`, it prints there `checkout changed since <time>: <files>; no pass starts anything
+until these are put back`.
 
 `pass` does one round and exits. It first moves its checkout with `script/stable_worktree move`, and
 ends there when it moved it. Then it starts the waiting reviews, the juniors whose hand-offs wait on
@@ -222,8 +223,9 @@ not end it; `script/canary stop` does. On macOS a job that left its run's proces
 A detached run that ends by itself in the moment between the read of the process table and the read
 of its state file keeps its entry, so `status` can list a finished run as `stopped`. The shutdown
 service is systemd only. The install needs root and runs the service as the user who ran sudo and
-runs the code of this checkout as root, so run it only from a checkout that is on `main` with no
-local change (`git status`). A cancelled shutdown or a restart of the service alone leaves the
+runs the code of this checkout as root, so run it only from the fleet's checkout, at a commit of
+`origin/main`, with no local change (`git status`), and it refuses a checkout on a branch and one
+whose git state cannot be read. A cancelled shutdown or a restart of the service alone leaves the
 fleet alone. The shutdown command gives up after 50 seconds and the unit's `TimeoutStopSec=60` ends
 it within 60 seconds. A run started from a login session is in that session's scope, which systemd
 stops at the same time as this service, so it can end before the list is written and be missing
@@ -616,8 +618,9 @@ def run(command, env=None, table=None, pid=None, count=None, dry=False, timer=No
             shutting = load_shutdown()
             options = dict(shutdown or {})
             runner = options.pop('command', shutting.run_command)
+            word = options.pop('word', load_pass().checkout_word(ROOT))
             try:
-                shutting.turn_on(ROOT, os.environ, runner, **options)
+                shutting.turn_on(ROOT, os.environ, runner, word, **options)
             except shutting.ShutdownError as err:
                 print(f'orchestrator: {err}', file=sys.stderr)
                 return 1
@@ -1983,23 +1986,25 @@ def selftest_cases():
                    ([], 0, [ROOT, (ROOT, True, True, 'on-branch', True)], [True, True]))
 
         with scratch():
-            real_on, seen = shutting.turn_on, []
+            passes = load_pass()
+            real_on, real_word, seen = shutting.turn_on, passes.checkout_word, []
 
-            def record(checkout, env, command, **options):
+            def record(checkout, env, command, word, **options):
                 seen.append((checkout, env is os.environ, command is shutting.run_command,
-                             options))
+                             word, options))
 
             shutting.turn_on = record
+            passes.checkout_word = lambda checkout: seen.append(checkout) or 'on-branch'
             try:
                 refused = say('shutdown install',
                               **dict(person, env={'OPENCODE_JUNIOR_LAUNCHED': '1'}))
                 before = list(seen)
                 told = say('shutdown install', **person)
             finally:
-                shutting.turn_on = real_on
+                shutting.turn_on, passes.checkout_word = real_on, real_word
             expect('shutdown install through the command',
                    (refused[0], before, told, seen),
-                   (2, [], (0, '', ''), [(ROOT, True, True, {})]))
+                   (2, [], (0, '', ''), [ROOT, (ROOT, True, True, 'on-branch', {})]))
 
         with scratch():
             real_on = shutting.turn_on

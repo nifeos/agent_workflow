@@ -19,7 +19,9 @@ user, its home and its uid. `render(text, checkout, path, user, home, uid)` fill
 a value that could mean something to systemd before replacing anything. `write_unit(folder, name,
 text)` replaces one unit file 0644 through a temporary file.
 
-`turn_on(checkout, env, command, folder, euid, lookup)` resolves the account, the `PATH` and the
+`turn_on(checkout, env, command, word, folder, euid, lookup)` resolves the account, then refuses a
+checkout that cannot run the service (`word == 'on-branch'` for a checkout on a branch, and any
+other value that is not None for one whose git state cannot be read), resolves the `PATH` and the
 rendered template before it writes anything, creates the system unit folder 0755 when absent,
 writes `agent-workflow-shutdown.service` there, runs `systemctl daemon-reload`, enables the unit
 and restarts it in that order, and prints `shutdown on`. A restart of the unit while the host runs
@@ -32,7 +34,8 @@ not the variables of the shell. A changed unit file reaches a host only when a p
 `shutdown install` again. `word` judges by the unit file and `systemctl show`; `status` does not
 start anything. The `PATH` in the unit is the `PATH` that `sudo` gives the command, which on Ubuntu
 is `secure_path` and not the `PATH` of the shell. `shutdown install` runs the code of this checkout
-as root, so run it only from a checkout that is on `main` with no local change (`git status`). A
+as root, so run it only from the fleet's checkout, at a commit of `origin/main`, with no local
+change (`git status`); it refuses a checkout on a branch and one whose git state cannot be read. A
 run that was started from a login session is in that session's scope, which systemd stops at the
 same time as this service, so it can end before the list is written and be missing from it, while
 runs that a pass started are listed.
@@ -155,9 +158,15 @@ def write_unit(folder, name, text):
             os.unlink(temporary)
 
 
-def turn_on(checkout, env, command, folder=SYSTEM_FOLDER, euid=None, lookup=pwd.getpwnam):
+def turn_on(checkout, env, command, word=None, folder=SYSTEM_FOLDER, euid=None,
+            lookup=pwd.getpwnam):
     """Write the shutdown unit, enable it and restart it, and say so."""
     user, home, uid = account(env, euid, lookup)
+    if word == 'on-branch':
+        raise ShutdownError('the checkout is on a branch; run this from the checkout that '
+                            'the fleet runs from')
+    if word is not None:
+        raise ShutdownError('the checkout cannot be read')
     path = clean_path(env.get('PATH', ''))
     with open(os.path.join(TEMPLATE_FOLDER, SERVICE), encoding='utf-8') as f:
         template = f.read()
@@ -209,7 +218,7 @@ def selftest(expect, _run_command=run_command):
     with open(os.path.join(TEMPLATE_FOLDER, SERVICE), encoding='utf-8') as f:
         template = f.read()
     directives = ('After=@USER_UNIT@ network-online.target', 'Environment="PATH=@PATH@"',
-                  'TimeoutStopSec=60', 'RequiresMountsFor=@HOME@',
+                  'TimeoutStopSec=60', 'RequiresMountsFor=@HOME@ @CHECKOUT@',
                   'ExecStop=@CHECKOUT@/script/orchestrator shutdown',
                   'WantedBy=multi-user.target')
     expect('the shutdown unit template has its directives',
@@ -361,18 +370,23 @@ def selftest(expect, _run_command=run_command):
         finally:
             os.umask(mask)
 
-        for label, change, options in (
-                ('account', lambda h: None, {'euid': 1000}),
-                ('render', lambda h: None, {'euid': 0})):
+        for label, change, options, message in (
+                ('account', lambda h: None, {'euid': 1000}, None),
+                ('render', lambda h: h.env.update(PATH='/a"b'), {'euid': 0}, None),
+                ('on-branch', lambda h: None, {'euid': 0, 'word': 'on-branch'},
+                 'the checkout is on a branch; run this from the checkout that the fleet '
+                 'runs from'),
+                ('checkout-unread', lambda h: None, {'euid': 0, 'word': 'checkout-unread'},
+                 'the checkout cannot be read')):
             folder = os.path.join(home, f'refused-{label}')
             h = Host(folder)
-            if label == 'render':
-                h.env['PATH'] = '/a"b'
+            change(h)
             told = h.say(turn_on, checkout, h.env, h.command, folder=folder,
                          lookup=h.lookup, **options)
             expect(f'turn_on refuses before writing: {label}',
-                   (told[0] is not None, os.path.exists(folder), h.calls),
-                   (True, False, []))
+                   (told[0] is not None, message is None or told[0] == message,
+                    os.path.exists(folder), h.calls),
+                   (True, True, False, []))
 
         for failing in (reload, enable, restart):
             folder = os.path.join(home, f'fail-{failing[-1]}')

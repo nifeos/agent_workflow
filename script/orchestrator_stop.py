@@ -448,6 +448,18 @@ def ago(**span):
             - datetime.timedelta(**span)).strftime(TIME_FORMAT)
 
 
+class CountingOutput(io.StringIO):
+    """A stream that counts its `flush` calls."""
+
+    def __init__(self):
+        super().__init__()
+        self.flushes = 0
+
+    def flush(self):
+        self.flushes += 1
+        return super().flush()
+
+
 class Fleet:
     """Made-up runs: held session locks, state files, a process table, a clock and a recording
     `kill`."""
@@ -458,6 +470,7 @@ class Fleet:
         self.table = {os.getpid(): (1, ['sh', 'orchestrator-selftest'])}
         self.locks, self.on_kill = {}, {}
         self.sent, self.slept, self.now, self.on_sleep = [], 0, 0.0, None
+        self.flushes = 0
 
     def write(self, session, **state):
         self.junior.write_state(self.junior.session_path(session, '.json'),
@@ -512,7 +525,7 @@ class Fleet:
         given = dict(table=lambda: dict(self.table), kill=self.kill, clock=lambda: self.now,
                      sleep=self.sleep)
         given.update(options)
-        out = io.StringIO()
+        out = CountingOutput()
         with contextlib.redirect_stdout(out):
             try:
                 code = stop(self.junior, self.module, self.going, self.run_line, grace, **given)
@@ -520,6 +533,7 @@ class Fleet:
                 # as `run` does, so that a damaged gate fails its case and not the self-test
                 print(f'orchestrator: {err}')
                 code = 1
+        self.flushes = out.flushes
         return code, out.getvalue().splitlines()
 
     def entries(self):
@@ -826,10 +840,11 @@ def selftest(expect, junior, module, going, run_line, say, scratch, person):
                (code, made.slept, made.now, saved, sessions_of(made), gate.get('state'),
                 gate.get('reason'), gate.get('since') == gate.get('stopped'),
                 before <= gate.get('since') <= after, lines[0],
-                f'still running {session} pid={SEAT_PID}' in lines, lines[-1]),
+                f'still running {session} pid={SEAT_PID}' in lines, lines[-1],
+                made.flushes == len(lines), len(lines)),
                (0, 50, 50.0, [session], [session], 'paused', 'shutdown', True, True,
                 f"stopped since {gate.get('stopped')} (shutdown)", True,
-                'the shutdown goes on: 1 still running'))
+                'the shutdown goes on: 1 still running', True, 4))
 
     with fleet() as made:
         session = name('a')
@@ -881,10 +896,11 @@ def selftest(expect, junior, module, going, run_line, say, scratch, person):
         gate = module.snapshot()['gate']
         status = say('status', count=lambda: 0, **person)[1].split('\n')[0]
         expect('a shutdown stop whose run ends says the shutdown goes on',
-               (code, sessions_of(made), gate.get('reason'), lines[-1], status),
+               (code, sessions_of(made), gate.get('reason'), lines[-1], status,
+                made.flushes == len(lines), len(lines)),
                (0, [session], 'shutdown',
                 'nothing that the launcher started is running; the shutdown goes on',
-                f"stopped since {gate.get('stopped')} (shutdown)"))
+                f"stopped since {gate.get('stopped')} (shutdown)", True, 3))
 
     with fleet() as stopped_made:
         stopped_made.stop()

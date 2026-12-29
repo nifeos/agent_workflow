@@ -4,7 +4,7 @@ Description=Stop the agent_workflow fleet when the host shuts down
 # before network-online.target.
 After=@USER_UNIT@ network-online.target
 Wants=network-online.target
-RequiresMountsFor=@HOME@
+RequiresMountsFor=@HOME@ @CHECKOUT@
 
 [Service]
 Type=oneshot

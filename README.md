@@ -1308,8 +1308,9 @@ interactive sessions. Only a person runs `pause`, `stop` and `start`: all three 
 session the launcher started, and `status` is allowed there, since it changes nothing. A damaged
 gate, which refuses every start and every command of `script/orchestrator`, is repaired by removing
 the `gate` key from the orchestrator's state file while no launcher runs; no key means started.
-`script/orchestrator timer off` and `script/orchestrator take` are the two commands that a damaged
-gate does not refuse.
+`script/orchestrator timer off`, `script/orchestrator take` and `script/orchestrator shutdown
+install` are the commands that a damaged gate does not refuse, and `script/orchestrator shutdown`
+reads it only when the host is stopping.
 
 To power cycle at once, a person runs `script/orchestrator stop`. It refuses new starts as a pause
 does, waits 10 minutes for the runs that go to finish by themselves, then ends each one that is left
@@ -1343,9 +1344,10 @@ The service needs root, so a person installs it from the checkout that the fleet
 that user's home and the `PATH` that `sudo` gives the command, which on Ubuntu is its `secure_path`
 and not the `PATH` of the shell, runs `systemctl daemon-reload`, enables it and restarts it, and
 prints `shutdown on`. A refusal prints `orchestrator: <message>` and exits 1.
-`shutdown install` runs the code of this checkout as root, so run it only from a checkout that is
-on `main` with no local change (`git status`). `script/orchestrator status` prints `shutdown on`,
-`shutdown off`, `shutdown unread` or `<UnitFileState> and <ActiveState>` for it; `shutdown off`
+`shutdown install` runs the code of this checkout as root, so run it only from the fleet's
+checkout, at a commit of `origin/main`, with no local change (`git status`). It refuses a checkout
+on a branch and one whose git state cannot be read. `script/orchestrator status` prints `shutdown
+on`, `shutdown off`, `shutdown unread` or `<UnitFileState> and <ActiveState>` for it; `shutdown off`
 without a unit file runs no command. Run `shutdown install` again when the checkout, the `PATH` or
 the unit file changes.
 
