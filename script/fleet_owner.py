@@ -163,6 +163,8 @@ def selftest():
           fleet_of('**Lane:** `lane/x` · **Owner:** `none` since T\n', 'loc'), 'loc')
     check('fleet_of: owner none uses this host',
           fleet_of('**Lane:** `lane/x` · **Owner:** `none` since T\n'), local_fleet())
+    check('fleet_of: an owner on a later line is not read',
+          fleet_of('**Lane:** `lane/x`\n**Owner:** `opencode@h/x` since T\n', 'loc'), 'loc')
     check('fleet_of: neither uses the given local fleet',
           fleet_of('**Lane:** `lane/x`\n', 'loc'), 'loc')
     check('fleet_of: neither uses this host',
@@ -183,6 +185,8 @@ def selftest():
     check('set_fleet: an unreadable Fleet part stays',
           set_fleet('**Lane:** `lane/x` · **Fleet:** `h.example`\n', 'new'),
           '**Lane:** `lane/x` · **Fleet:** `h.example`\n')
+    check('set_fleet: a line that is no lane line stays',
+          set_fleet('Text · **Fleet:** `old`\n', 'new'), 'Text · **Fleet:** `old`\n')
     check('set_fleet: no Lane line stays',
           set_fleet('Text.\n**Lane:** `lane/x` · **Fleet:** `old`\n', 'new'),
           'Text.\n**Lane:** `lane/x` · **Fleet:** `old`\n')

@@ -356,7 +356,7 @@ class FakeGitHub:
 
 
 def selftest():
-    """Exercise the three commands against a fake `gh`; 0 when every case holds."""
+    """Exercise the commands against a fake `gh`; 0 when every case holds."""
     target = 'o/r#1'
     mine, theirs = 'claude-code@host/mine', 'opencode@host/theirs'
     first = (f'**Lane:** `lane/x` · **Fleet:** `host` · **Owner:** `{mine}` '
