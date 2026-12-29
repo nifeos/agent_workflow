@@ -656,7 +656,7 @@ def selftest():
             for name in names:
                 os.environ.pop(name, None)
             os.environ['OPENCODE_BIN'] = load_launcher().STAND_IN
-            return selftest_cases(home, real['host_refusal'])
+            return selftest_cases(home, real['host_refusal'], real['start'])
     finally:
         globals().update(real)
         for name, value in saved.items():
@@ -665,7 +665,7 @@ def selftest():
                 os.environ[name] = value
 
 
-def selftest_cases(home, real_host_refusal):
+def selftest_cases(home, real_host_refusal, real_start):
     import io
     orchestrator = load_orchestrator()
     bad = []
@@ -724,9 +724,14 @@ def selftest_cases(home, real_host_refusal):
         if not want.get('silent'):
             write_private(out, f'{line}\n\n**Verdict:** merge as is\n\nWAITING for @calef in '
                                f"{os.path.expanduser('~')}/x\n\nA <!-- cut and `@code\n")
+        if want.get('gone'):
+            os.unlink(log)
         code = want.get('code', 0)
         return code, (f"session ses_1\nexit {code}\nlog {log}\ntokens input=1 output=1 "
                       f"reasoning={want.get('reasoning', 9)} cache_read=0\n\n# Review\nlog x\n"), ''
+
+    def no_answer(*_args):
+        raise Failure('no answer')
 
     globals().update(gh=fake_gh, start=fake_start, host_refusal=lambda: None,
                      spawn=lambda _orchestrator, _pull_request: os.getpid())
@@ -804,7 +809,8 @@ def selftest_cases(home, real_host_refusal):
           ['o/r#1', 'o/r#3'])
     with open(os.path.join(folder(orchestrator), 'pairs.json'), 'w', encoding='utf-8') as f:
         f.write('{')
-    check('pairs that cannot be read', 'cannot read' in str(quiet(take, 7)), True)
+    check('pairs that cannot be read', ('cannot read' in str(quiet(take, 7)), waits(orchestrator)),
+          (True, True))
 
     # A run: the head moved and the pull request merged after Claude's review.
     fresh()
@@ -897,6 +903,45 @@ def selftest_cases(home, real_host_refusal):
         kept[0]['held'] = '2020-01-01T00:00:00Z'
     quiet(run_next)
     check('a process that ended counts as a run', thrown(pairs()[0]), ['its process ended'])
+
+    # A failure before a run, a log that is gone, and the commands of `main`.
+    fresh()
+    take()
+    globals()['gh'] = no_answer
+    pair = run_one()
+    globals()['gh'] = fake_gh
+    check('a failure before a run', (pair['tries'], pair['runs'], pair['refused'],
+                                     waits(orchestrator), quiet(again, 'o/r#1')),
+          (0, [], 'failed: no answer', False, 'o/r#1 is no pair that is held'))
+    rested()
+    check('a run whose log is gone', run_one(gone=True)['runs'][-1]['thrown'],
+          'its log cannot be read')
+    check('a long review is cut', 'Cut here: the review is longer than a comment.' in comment_text(
+        dict(pairs()[0], ready=True), 'x' * (COMMENT_CHARACTERS + 1)), True)
+
+    def command(*args):
+        """`(exit code, stdout, stderr)` of the program with `args`."""
+        out, error = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(error):
+            code = main(['trial_review.py', *args])
+        return code, out.getvalue(), error.getvalue()
+
+    check('the commands', [command('status')[0], command('next'), command('again', 'o/r#1'),
+                           command('score', 'o/r#1', '--missed'), command('nothing')],
+          [0, (0, 'trial waits for nothing\n', ''),
+           (1, '', 'trial_review: o/r#1 is no pair that is held\n'),
+           (1, '', USAGE + '\n'), (1, '', USAGE + '\n')])
+
+    called = []
+    real_run = subprocess.run
+    subprocess.run = lambda command, **_options: called.append(command[2:]) or (
+        subprocess.CompletedProcess(command, 0, 'out', 'err'))
+    try:
+        check('the start of a review', (real_start('brief.md'), called), ((0, 'out', 'err'), [[
+            'start', ROOT, 'brief.md', '--agent', 'pull-request-reviewer', '--parent', 'none',
+            '--model', MODEL, '--timeout', '7200']]))
+    finally:
+        subprocess.run = real_run
 
     # A refusal because DeepSeek may not review the pull request.
     fresh()
