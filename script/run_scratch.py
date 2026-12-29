@@ -3,10 +3,10 @@
 
     script/run_scratch.py --selftest
 
-`script/opencode_junior` loads this module (`script/opencode_junior`), hands each run a folder
-below `<cache>/tmp/runs/<session>`, where `<cache>` is `$XDG_CACHE_HOME` and else `~/.cache`, and
-sweeps the folders of ended runs. The launcher holds an exclusive `flock` on the folder itself
-while a run lasts, so a lock that can be taken means that the launcher is gone.
+`script/opencode_junior` loads this module, gives each run the folder `<cache>/tmp/runs/<session>`,
+where `<cache>` is `$XDG_CACHE_HOME` and else `~/.cache`, and sweeps the folders of ended runs.
+The launcher holds an exclusive `flock` on the folder itself while a run lasts, so a lock that can
+be taken means that the launcher is gone.
 
 The self-test runs over temporary folders only and exits 0 when every case passes.
 
@@ -19,6 +19,8 @@ BUGS.
   before it records the end, so `wait` says `launcher gone`. The next sweep removes the rest.
 - A Unix socket's path is at most 107 bytes on Linux and 103 on macOS, and the folder's own takes
   about 60 of them.
+- A git worktree that a run adds in its folder goes with the run, but the parent repository keeps
+  its record and refuses another worktree of that branch until `git worktree prune`.
 
 Name: provisional, minted 2026-12-28 (UTC) by lane/733-run-scratch.
 """

@@ -883,14 +883,14 @@ five-hour limit of the Token Pass, with an `error provider.rate-limit` line and 
 ends with code 0 and began after the hold ends it. `probe` asks the provider now: one run of
 `research-gatherer` with one sentence to answer, in an empty folder, at `FLASH`, which takes no slot
 and writes no ledger row and no session state. It prints `provider <host> answers` and exits 0, or
-`provider <host> held <word> since <time>`, or `provider <host> unknown`, and exits 1. `status`
-prints, after the `policy` line, `provider <host> held <word> since=<time> probed=<time or never>
-session=<session>`, or `provider <host> no hold`, and right after the `provider` line, only when
-`recent_refusals` finds one or more marks in the last hour (`REFUSED_SECONDS`), `refused <n> in the
-last hour: <the oldest one's message>`, the message through `collapse` and then `ascii(...)[1:-1]`
-so that a provider's text can put no control character on a terminal. `status` also prints, after
-the `provider` line, `scratch <folder> size=<n>M running=<n> kept=<n> dead=<n>`, the scratch root
-and its size on disk and its running, kept and dead folders. `status --line` does not change.
+`provider <host> held <word> since <time>`, or `provider <host> unknown`, and exits 1. `status` prints, after the `policy` line, `provider <host> held <word> since=<time> probed=<time or
+never> session=<session>`, or `provider <host> no hold`, and right after the `scratch` line below,
+only when `recent_refusals` finds one or more marks in the last hour (`REFUSED_SECONDS`), `refused
+<n> in the last hour: <the oldest one's message>`, the message through `collapse` and then
+`ascii(...)[1:-1]` so that a provider's text can put no control character on a terminal. `status`
+also prints, after the `provider` line, `scratch <folder> size=<n>M running=<n> kept=<n> dead=<n>`,
+the scratch root and its size on disk and its running, kept and dead folders. `status --line` does
+not change.
 
 The launcher also ends an opencode run whose session has used more than `[budget] session_tokens`
 tokens, 150000000 when the policy does not set it: the sum of input, output, reasoning, cache read

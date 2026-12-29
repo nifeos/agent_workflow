@@ -206,19 +206,17 @@ read again does not answer the entry. It stays, on Opus, whatever stops the next
 slot, a pause, another refusal, an exception or too little time. `run` and `carry` keep its place
 and its failures.
 
-`add` puts one review on the queue and starts nothing, so it works while the fleet is paused.
-A worktree in the scratch folder of a run (`script/run_scratch.py`) is refused with exit 1 and
-nothing is queued.
-`next` starts it, as it does one that found no slot. It takes no launcher arguments: the brief is
-`plan <pull request URL>` or `final <pull request URL>` and a newline, the model is what
-`chosen_model` gives once the caller and the parked row have been checked, and the timeout is
-`ADD_TIMEOUT` seconds. Outside a launched session anyone may add.
-Inside one, only the senior, lane or shepherd that `--parent` names may, or a repository owner's
-seat for its own repository; a junior and a reviewer may not. Adding twice keeps one entry with
-its place, failures and rest, and renews `requested`. While the ownership table's local state
-holds `parked: sweep (review missing)` for the pull request and that row is under `PARKED_HOURS`
-hours old, `add` refuses, since a reviewer that ended without a review is a failure someone must
-read; `run` does not look.
+`add` puts one review on the queue and starts nothing, so it works while the fleet is paused. `next`
+starts it, as it does one that found no slot. It takes no launcher arguments: the brief is `plan
+<pull request URL>` or `final <pull request URL>` and a newline, the model is what `chosen_model`
+gives once the caller and the parked row have been checked, and the timeout is `ADD_TIMEOUT`
+seconds. Outside a launched session anyone may add. Inside one, only the senior, lane or shepherd
+that `--parent` names may, or a repository owner's seat for its own repository; a junior and a
+reviewer may not. Adding twice keeps one entry with its place, failures and rest, and renews
+`requested`. While the ownership table's local state holds `parked: sweep (review missing)` for the
+pull request and that row is under `PARKED_HOURS` hours old, `add` refuses, since a reviewer that
+ended without a review is a failure someone must read; `run` does not look. `add` also refuses a
+worktree in the scratch folder of a run (`script/run_scratch.py`), with exit 1, and queues nothing.
 
 `next` removes what it must, starts the waiting reviews that fit, oldest first, and returns at
 once: `event <pr> review-dropped <cause>`, `event <pr> review-started`, then `reviews waiting <n>`,

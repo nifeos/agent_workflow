@@ -354,12 +354,15 @@ def selftest_scratch(expect):
             step = dict(env, FAKE_OPENCODE_EXPORT='1', FAKE_OPENCODE_EXPORT_DIRECTORY=work_j,
                         FAKE_OPENCODE_RUN=command, FAKE_OPENCODE_RUN_DONE=cont_done,
                         FAKE_OPENCODE_SAY='Outcome: done')
+            # a dead run's folder, which `continue` sweeps before its run starts
+            dead_j = os.path.join(top, 'ses_' + '6' * 26)
+            os.mkdir(dead_j, 0o700)
             cont = subprocess.Popen([script, 'continue', work_j, jr, message, '--timeout', '60'],
                                     env=step, text=True, stdin=subprocess.DEVNULL,
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             processes.append(cont)
             ready = wait_for(ready_j)
-            marks_during = os.path.lexists(mark_j)
+            marks_during = os.path.lexists(mark_j) or os.path.lexists(dead_j)
             touch(cont_done)
             cont.communicate(timeout=60)
             processes.remove(cont)
