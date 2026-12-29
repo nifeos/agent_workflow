@@ -19,8 +19,10 @@ its repository's `made_labels`, name to node ID, and
 first, each a `commit` and a `task`. A pull request that has been reviewed or commented on keeps
 `comments` and `reviews`, oldest first, in GitHub's REST shape; their times (`created_at` and
 `submitted_at`) are the real UTC time, since `script/review_wait` counts only what is dated at or
-after the start of the reviewer. Every call holds an exclusive `flock` on
-`$REHEARSAL_GITHUB.lock`, and a write is atomic (`os.replace`).
+after the start of the reviewer. `api repos/<o>/<r>` answers `{'private': <the repository's
+private, default false>}`, and `api -X POST repos/<o>/<r>/issues/<N>/comments -f body=<text>`
+records an issue comment by `calef` as the reviews POST does. Every call holds an exclusive `flock`
+on `$REHEARSAL_GITHUB.lock`, and a write is atomic (`os.replace`).
 
 BUGS. The state is the scenario's, not GitHub's: only what `script/rehearsal` writes exists, and a
 change in GitHub's own answers is not seen. `--jq` filters run through the host's `jq`, so a filter
@@ -635,6 +637,19 @@ def post_review(state, words):
                      words[6][len('body='):], commit_id=commit.group(1), state='COMMENTED')
 
 
+def post_comment(state, words):
+    """`api -X POST repos/<o>/<r>/issues/<N>/comments -f body=<text>`."""
+    match = re.fullmatch(r'repos/([^/?]+/[^/?]+)/issues/([0-9]+)/comments', words[2]) \
+        if len(words) == 5 else None
+    if (not match or words[:2] != ['-X', 'POST'] or words[3] != '-f'
+            or not words[4].startswith('body=')):
+        raise Unmatched('issue comment call')
+    name = match.group(1)
+    found = pull_request_item(state, name, int(match.group(2)))
+    return add_entry(state, found, 'comments', name, 'issuecomment', 'created_at',
+                     words[4][len('body='):])
+
+
 def rest_list(state, words, jq):
     """The two REST lists that `script/review_wait` reads, each as a list of one page."""
     if len(words) != 1 or jq is not None:
@@ -679,6 +694,8 @@ def api(state, words):
         return emit([{'login': login} for login in state['members'][org]], jq)
     if len(words) == 7 and words[0].endswith('/reviews') and jq is None:
         return emit(post_review(state, words))
+    if len(words) == 5 and words[:2] == ['-X', 'POST'] and jq is None:
+        return emit(post_comment(state, words))
     match = re.fullmatch(r'repos/([^/?]+/[^/?]+)/labels', words[0] if words else '')
     if match:
         if (len(words) != 7 or words[1] != '-f' or not words[2].startswith('name=')
@@ -706,6 +723,9 @@ def api(state, words):
                      if one['kind'] == 'issue' and is_open(one)
                      and label in one['labels']]
             return emit(found, jq)
+        if len(parts) == 2 and query is None:
+            name = f'{parts[0]}/{parts[1]}'
+            return emit({'private': repository(state, name).get('private', False)}, jq)
         if len(parts) == 4 and parts[2] == 'issues' and parts[3].isdigit() and query is None:
             name = f'{parts[0]}/{parts[1]}'
             _repo, found = item(state, name, int(parts[3]))

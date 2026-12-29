@@ -437,8 +437,9 @@ def use_session_gh(junior):
 
 
 def command_status(junior, module, count=None, timer=None, refresh=False):
-    """Print the gate, the last pass, the timer, the launcher's status line, when the next sweep is
-    due, each run going and each run that was cut short."""
+    """Print the gate, the last pass, the timer, the launcher's status line, a line for each
+    review waiting for a model (`review wait <pull request> <waiting>`), when the next sweep is due,
+    each run going and each run that was cut short."""
     state = module.snapshot()
     print(state_line(module, state))
     print(f'last pass {load_pass().last_pass(junior, module) or "none"}')
@@ -460,6 +461,10 @@ def command_status(junior, module, count=None, timer=None, refresh=False):
         word = 'unread'
     print(f'timer {word}')
     junior.run_status(junior.parse(['status', '--line'])[1], count=count, refresh=refresh)
+    for entry in module.reviews(state):
+        waiting = entry.get('waiting')
+        if isinstance(waiting, str) and waiting:
+            print(f"review wait {entry.get('pull_request')} {waiting}")
     held = junior.provider_line(module, module.load_policy(announce=False)['flash_host'])
     if held is not None:
         print(held)
@@ -728,6 +733,19 @@ def selftest_cases():
                    (code, out.split('\n')[:4]),
                    (0, ['started', 'last pass none', 'timer off',
                         f'slots 0/4 {separator} launchable 0 {separator} queued 0']))
+
+        with scratch():
+            path = module.default_state_path()
+            write(path, empty(reviews=[
+                {'pull_request': 'o/r#1',
+                 'waiting': 'no entry for code-review can answer: x: its limit of 1 run(s) is '
+                            'reached'},
+                {'pull_request': 'o/r#2', 'model': 'claude-code/claude-opus-5.6'}]))
+            told = say('status', count=lambda: 0, **person)
+            waits = [line for line in told[1].split('\n') if line.startswith('review wait ')]
+            expect('status names a waiting review', (told[0], waits),
+                   (0, ['review wait o/r#1 no entry for code-review can answer: x: its limit of '
+                        '1 run(s) is reached']))
 
         with scratch():
             path = module.default_state_path()
@@ -1689,6 +1707,7 @@ def selftest_cases():
                    ([], 0, [ROOT, (ROOT, True, True, 'on-branch', True)], [True, True]))
 
         prune_selftest(expect, module, scratch, empty, row)
+        review_selftest(expect, module, scratch, empty)
         load_stop().selftest(expect, _junior, module, going, run_line, say, scratch, person)
         load_resume().selftest(expect, _junior, module, load_pass(), load_stop(), say, scratch,
                                person)
@@ -1709,6 +1728,47 @@ def selftest_cases():
         return 1
     print(f'orchestrator selftest: {cases} cases pass')
     return 0
+
+
+def review_selftest(expect, module, scratch, empty):
+    """The review queue's waiting order and its waiting `rest_until`."""
+    with scratch():
+        path = module.default_state_path()
+        module.save_state(path, empty(reviews=[
+            {'pull_request': 'o/r#1', 'owner': 'o', 'requested': '2026-12-01T00:00:00Z',
+             'queued': '2026-12-01T00:00:00Z', 'accepted': True, 'failures': 0, 'timeout': 3000,
+             'waiting': 'no entry for code-review can answer: x',
+             'rest_until': '2020-01-01T00:00:00Z'},
+            {'pull_request': 'o/r#2', 'owner': 'o', 'requested': '2026-12-01T00:01:00Z',
+             'queued': '2026-12-01T00:01:00Z', 'accepted': True, 'failures': 0,
+             'timeout': 3000},
+        ]))
+        started = []
+        result = module.start_reviews(
+            {'slots': 4, 'per_owner': 1},
+            lambda pull_request: started.append(pull_request) or 4242, path)
+        expect('start_reviews starts the entry without a waiting text before a waiting one',
+               (result, started),
+               ((['o/r#2'], [], 1, 'per_owner cap 1/1 for o'), ['o/r#2']))
+
+    with scratch():
+        path = module.default_state_path()
+        pid = os.getpid()
+        module.save_state(path, empty(reviews=[
+            {'pull_request': 'o/r#1', 'owner': 'o', 'requested': '2026-12-01T00:00:00Z',
+             'queued': '2026-12-01T00:00:00Z', 'accepted': True, 'failures': 0, 'timeout': 3000,
+             'pid': pid, 'held': module.utc_now(), 'model': None, 'capability': 'code-review',
+             'waiting': 'no entry for code-review can answer: x',
+             'rest_until': '2098-01-01T00:00:00Z'},
+        ]))
+        new = {'pull_request': 'o/r#1', 'owner': 'o', 'requested': '2026-12-01T00:01:00Z',
+               'queued': '2026-12-01T00:01:00Z', 'accepted': False, 'failures': 0, 'timeout': 3000,
+               'model': 'claude-code/claude-opus-5.6', 'capability': 'code-review'}
+        position = module.return_review('o/r#1', pid, entry=new, path=path)
+        after = module.reviews(module.load_state(path))[0]
+        expect('the slot refusal over a waiting entry leaves no rest_until',
+               (position, 'rest_until' in after, after.get('model'), after.get('accepted')),
+               (1, False, 'claude-code/claude-opus-5.6', True))
 
 
 def prune_selftest(expect, module, scratch, empty, row):
