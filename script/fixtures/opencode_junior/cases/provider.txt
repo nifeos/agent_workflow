@@ -50,6 +50,7 @@ provider an error that was answered makes no hold
 provider an error followed by step_finish makes no hold
 provider an error followed by text makes no hold
 provider an error followed by tool_use makes no hold
+provider the last of two errors decides the word
 provider the probe names FLASH when its role has another route
 provider a gateway role that is refused holds nothing and keeps the setting
 provider a gateway role starts while token-pass is held
