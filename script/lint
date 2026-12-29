@@ -73,19 +73,20 @@ and `main` only with arguments that it refuses or with stand-ins for `scan` and
 
 `size_problems` holds the size of every Markdown file under `agents/` (`agents/README.md` apart),
 `.opencode/agents/` and `skills/`, since an agent reads such a file whole and pays for it at every
-call. The unit is characters, not bytes. A file may have `SIZE_LIMIT`. `OVER_LIMIT` lists the files
-that had more when the rule came, each with its size then, rounded up to a whole `SIZE_STEP` (the
-two names of the senior's definition have one number):
+call. The unit is characters, not bytes. A file may have `MAXIMUM_CHARACTERS`. `OVER_LIMIT` lists
+the files that had more when the rule came, each with its size then, rounded up to a whole
+`STEP_CHARACTERS` (the two names of the senior's definition have one number):
 
 - a listed file may not grow past its number;
 - a number that is two steps or more above its file is itself a problem, and so is an entry whose
-  file fits `SIZE_LIMIT` or is gone. So a number falls when its file does.
+  file fits `MAXIMUM_CHARACTERS` or is gone. So a number falls once its file is two steps under it;
+  until then the file can grow back to the number.
 
 Never raise a number or add an entry: move text to the file where it is needed, or cut it. The step
 leaves room for two lanes that change one file at the same time. The copies under `opencode/agents/`
 are not read, since each follows its source. `size_problems`, `check_size`, `sized_files`,
-`SIZE_LIMIT`, `SIZE_STEP` and `OVER_LIMIT` are provisional names, minted 2026-12-28 (UTC) in
-nifeos/agent_workflow#829.
+`MAXIMUM_CHARACTERS`, `STEP_CHARACTERS` and `OVER_LIMIT` are provisional names, minted 2026-12-28
+(UTC) in nifeos/agent_workflow#829.
 
 When `script/hooks/refuse-rule-breaks` exists, it must be executable and pass its own `--selftest`;
 `script/lint --selftest` tests the checker only and does not run it. Likewise, when
@@ -176,9 +177,9 @@ COLOR_EXCEPTIONS = (
     ("script/trial_cost", "200000", "a test value that is not a color"),
 )
 # The most characters of one definition, task file or skill (nifeos/agent_workflow#771).
-SIZE_LIMIT = 16000
-SIZE_STEP = 1000
-# The files over SIZE_LIMIT when the rule came. A number only falls, and no entry is added.
+MAXIMUM_CHARACTERS = 16000
+STEP_CHARACTERS = 1000
+# The files over MAXIMUM_CHARACTERS when the rule came. A number only falls, and no entry is added.
 OVER_LIMIT = {
     "agents/lane.md": 58000,
     "agents/pull-request-reviewer.md": 45000,
@@ -339,18 +340,18 @@ def check_size(path, size, listed):
     """The size problem of one file of `size` characters; `listed` is its number in OVER_LIMIT, or
     None."""
     if listed is None:
-        if size <= SIZE_LIMIT:
+        if size <= MAXIMUM_CHARACTERS:
             return []
-        return [f"{path}: {size} characters, over the limit of {SIZE_LIMIT}; move text to the file "
-                "where it is needed, or cut it"]
-    if size <= SIZE_LIMIT:
-        return [f"{path}: {size} characters, within the limit of {SIZE_LIMIT}; remove its entry "
-                "from OVER_LIMIT in script/lint"]
+        return [f"{path}: {size} characters, over the limit of {MAXIMUM_CHARACTERS}; move text to "
+                "the file where it is needed, or cut it"]
+    if size <= MAXIMUM_CHARACTERS:
+        return [f"{path}: {size} characters, within the limit of {MAXIMUM_CHARACTERS}; remove its "
+                "entry from OVER_LIMIT in script/lint"]
     if size > listed:
         return [f"{path}: {size} characters, over its {listed} in OVER_LIMIT; cut or move text, "
                 "and do not raise the number"]
-    if listed - size >= 2 * SIZE_STEP:
-        lower = -(-size // SIZE_STEP) * SIZE_STEP
+    if listed - size >= 2 * STEP_CHARACTERS:
+        lower = -(-size // STEP_CHARACTERS) * STEP_CHARACTERS
         return [f"{path}: {size} characters, far under its {listed} in OVER_LIMIT; lower the "
                 f"number to {lower} in script/lint"]
     return []
@@ -987,7 +988,7 @@ def size_details():
          ["remove its entry from OVER_LIMIT in script/lint"]),
         ("size 9: every number is whole steps over the limit",
          [path for path, number in OVER_LIMIT.items()
-          if number % SIZE_STEP or number <= SIZE_LIMIT], []),
+          if number % STEP_CHARACTERS or number <= MAXIMUM_CHARACTERS], []),
     ]
 
 

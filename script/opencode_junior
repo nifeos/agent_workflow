@@ -86,7 +86,8 @@ that commit's worktree (`follow_stable`) and, when it is not already running fro
 worktree's `script/opencode_junior` under `python3 -I` with the same arguments, keeping its process
 ID and working directory. A worktree that cannot be used refuses with exit 1 and starts nothing; a
 read of GitHub that fails does not. A session the launcher started reads no GitHub and follows the
-commit already recorded. Where following is off, a start does none of this. A `repo-owner` or
+commit already recorded. Where following is off, a start does none of this, save that one whose
+launcher runs from a worktree of the state folder still holds that worktree. A `repo-owner` or
 `shepherd` start whose launcher runs from a worktree runs in that worktree, whatever directory it
 names, since those two work in a checkout of this repository and in nothing else; its lane and
 default title keep the base name of the directory named.
@@ -257,7 +258,9 @@ inside a `senior-engineer`, `lane` or `shepherd` session that this launcher star
 start of the junior `--session` names, or the continuation of one that has run, and starts nothing.
 It refuses a worktree that is not on a branch, a brief that begins with an Agent line, a session
 that is not a `junior-engineer` minted under the caller, a junior that still runs or that worked on
-another worktree or pull request, and a pull request that is not the caller's. The caller's pull
+another worktree or pull request, a worktree whose `origin` is not the repository of the pull
+request, one whose `lane.owner` names another owner than the junior, since a git hook would refuse
+the junior's commits there, and a pull request that is not the caller's. The caller's pull
 request is the one its state names, or, for a seat lane on an issue, whose state names no pull
 request, one in that issue's repository. It refuses too, before it writes anything, a number that
 GitHub says is no pull request, such as an issue's; when GitHub gives no answer it records the
@@ -602,10 +605,11 @@ other role runs on Sonnet save a reviewer on a plan review (above), no role is r
 and `--issue` is refused with it: the form is `a Claude Sonnet senior needs --detach and
 --pull-request`.
 
-One senior, not two. A pass holds a lane whose comments carry the STOP line, and this start is
-refused with `a senior already runs or waits on <pull request>` while a session state of this host
-with another session id, a lane role and this pull request has a live launcher, or a queued entry
-with another session id, a lane role and this pull request waits.
+One senior, not two. A pass starts the Sonnet senior of a lane whose comments carry the STOP line
+when it is due (`script/orchestrator_sonnets.py`, "THE SONNET SENIORS"), and this start is refused
+with `a senior already runs or waits on <pull request>` while a session state of this host with
+another session id, a lane role and this pull request has a live launcher, or a queued entry with
+another session id, a lane role and this pull request waits.
 
 The proof. Before admission, and again when `drain` starts a queued entry, `refuse_sonnet_start`
 takes a lock on `<owner>-<repo>-<N>.sonnet-lock` beside the session states, which the launcher holds
@@ -648,14 +652,13 @@ judged as standard once its label is gone. The bounds are three: at 0 no standar
 standard senior may take the one place, and security work that becomes ready meanwhile waits for
 the end of that run, at most two hours by the default of `--timeout`, though a start by hand can
 name a longer one; at 2 or more one place stays free for security work after the start. The
-launcher cannot see whether
-security work waits, so such a start is on the person's word. A standard start holds
-`claude-standard.senior-lock` through `standard_place`, which refuses while another standard Opus
-senior runs and tests the host's room with `standard_room`, and at 2 or more takes a slot again
-to keep one place free for a security lane (`no place stays free for a security lane`). Its
-session state carries `lane_class` `standard`; no other state has the field. The name `lane_class`
-is provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#556. Over 0, the start needs
-`--detach` and one of `--pull-request` and `--issue`: `a Claude Opus senior needs --detach, and
+launcher cannot see whether security work waits, so such a start is on the person's word. A
+standard start holds `claude-standard.senior-lock` through `standard_place`, which refuses while
+another standard Opus senior runs and tests the host's room with `standard_room`, and at 2 or more
+takes a slot again to keep one place free for a security lane (`no place stays free for a security
+lane`). Its session state carries `lane_class` `standard`; no other state has the field. The name
+`lane_class` is provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#556. Over 0, the start
+needs `--detach` and one of `--pull-request` and `--issue`: `a Claude Opus senior needs --detach, and
 --pull-request or --issue`. No senior runs on Opus 5.5.
 
 The class, in both directions. An Opus start needs a positive reason that the lane is security
@@ -722,7 +725,8 @@ or `--timeout` seconds pass (default 86400; `0` reads once). It accepts a sessio
 the return brief and exits 0. The brief's first line is
 `junior <session> <outcome> <owner>/<repo>#<N>`. A junior's outcome is `done` when the first line
 of the junior's last message is `Outcome: done` and opencode exited 0, `stopped` when it is
-`Outcome: stopped`, `refused` when `refused_start` gives a message, and `failed` otherwise.
+`Outcome: stopped` (in both, the report's `From:` may follow with no line break), `refused` when
+`refused_start` gives a message, and `failed` otherwise.
 `refused_start` holds the rule, and the other places that use it point here: it gives a message
 only for a state with status `ended`, a string summary and no true `worked`, whose exit is
 `launcher error` with a summary after that prefix beginning `Claude Code did not start the `, or a
@@ -796,7 +800,9 @@ gates, CI fixes, conflict merges, pin bumps, mechanical sweeps, research gatheri
 and the partsfoundry organization steward, and `senior-engineer`, `lane`, `pull-request-reviewer`
 and `repo-owner` for design, specification, judging finished work, a review that is neither a plan
 nor a final review, and the ownership of a repository. A senior lane is bracketed: a senior writes
-the specification, a junior carries it out and a fresh senior judges the result.
+the specification, a junior carries it out and a fresh senior judges the result. The exception is a
+small change that a DeepSeek senior makes itself in the trial of nifeos/agent_workflow#768
+(`agents/senior-engineer.md`, "Making the change itself").
 
 `ROUTES` names no Claude model. Work that runs on Claude runs under Claude Code, and its start names
 the model with `--model`. The class of a lane (`script/senior_model`) decides its senior: a lane
@@ -805,9 +811,10 @@ senior of a standard issue ("THE OPUS SENIOR"), and a security lane has one on C
 OPUS SENIOR"). A Flash senior whose plan is sent back twice gives
 the lane to a Claude Sonnet senior ("THE SONNET SENIOR"). A plan or final review is by a
 `pull-request-reviewer` on Claude Opus, whatever the senior, save that a plan review of a
-lane that is not security work may be on Claude Sonnet. "THE CLAUDE LIMIT" says what happens
-when the subscription is used up. opencode is billed per token through Vercel AI Gateway. The Claude
-Code definitions in `agents/` keep their own models.
+lane that is not security work may be on Claude Sonnet, and that the final review of a low-risk
+pull request (`script/review_wait class`) is on DeepSeek V4.1 Flash 1214. "THE CLAUDE LIMIT" says
+what happens when the subscription is used up. opencode is billed per token through Vercel AI
+Gateway. The Claude Code definitions in `agents/` keep their own models.
 
 The built-in `ROUTES` and `TRAILERS` tables are the fallback when no repo-owner configuration file
 exists. When `agents/repo-owner/config.toml` is present, or `REPO_OWNER_CONFIG` names a file, its
@@ -1048,9 +1055,10 @@ The store that the launcher reads for a run that waits is opencode's own, and so
 schema. A run that a person makes with opencode itself is not held. Outside a launched session,
 `stop` takes the caller's `--parent` as given. A run whose parent has ended can be stopped by no
 agent. `stop` does not take back a start that waits. On macOS a job that a command left in the
-background goes on after a `stop`. A `stop` that arrives after the model
-has ended, while the launcher exports the session, ends the launcher without a result: `wait` says
-`launcher gone, stopped by <uuid>` although the work may be complete, so read the branch. The rule
+background goes on after a `stop`. A `stop` that arrives before a foreground run's model has
+started, or after it has ended, while the launcher exports the session, ends the launcher without a
+result, although the work may be complete, so read the branch. In a detached run the launcher ends
+the model as soon as it has started it, or goes on to its result. The rule
 for a run that recovered needs the export, so a run whose export fails stays 1. opencode exits 1
 when it cancelled a form that is not a question, and prints no event for it; a run that did so and
 also recovered from an error ends as 0. Inside a
@@ -1144,9 +1152,9 @@ with a seat's arguments: like a caller that runs `opencode run` itself, that is 
 nested-start refusal guards, which is a launch that dies with its tool call or escapes the count by
 mistake. An opencode subagent inside a seat's own process counts as the seat. A seat resumed with
 `continue` holds no row, so its start of a seat lane is refused. A SIGTERM, SIGHUP or
-SIGINT that reaches the launcher after it has ended opencode's tree, while it reads the session's
-export, ends the launcher without a result. The state file of a detached run then still says
-`running`, or `launcher error` after a SIGINT.
+SIGINT that reaches the launcher of a foreground run after it has ended opencode's tree, while it
+reads the session's export, ends the launcher without a result. A detached run goes on to its
+result.
 On macOS, which has no subreaper, a command that double-forks (`(cmd &)`, `nohup`, `setsid`) leaves
 an orphan under `launchd`. On either system a command handed to a process outside the tree
 (`systemd-run --user`, `launchctl`, `at`, a `tmux` server already running) has no launcher above it,
@@ -1348,8 +1356,9 @@ FLASH = 'vercel/deepseek/deepseek-v4.1-flash-1214'
 # 2026-12-24 (UTC).
 FLASH_EARLIER = 'vercel/deepseek/deepseek-v4.1-flash-1017'
 # The Claude model a reviewer runs under Claude Code (ruled 2026-12-21 UTC), for every review
-# but a plan review that CLAUDE_SONNET below may take: the launcher starts it through the
-# `claude` program, never through OpenRouter, whose guardrail blocks Claude on purpose. No role is
+# but a plan review that CLAUDE_SONNET below may take and the final review of a low-risk pull
+# request, which runs on FLASH. The launcher starts this model through the `claude` program, never
+# through OpenRouter, whose guardrail blocks Claude on purpose. No role is
 # routed to it: `script/review_wait` names the model of a review.
 CLAUDE_OPUS = 'claude-code/claude-opus-5.6'
 # The model a declined review runs once more on (ruled 2026-12-21 UTC): Opus 5.6 can decline
@@ -1519,8 +1528,14 @@ NO_TOKENS = 'tokens input=0 output=0 reasoning=0 cache_read=0 cache_write=0'
 # the keys of a hand-off record; a record that lacks one is not one `hand-off` wrote
 HAND_OFF_KEYS = frozenset(('session', 'owner', 'kind', 'worktree', 'pull_request', 'timeout', 'text',
                            'requested', 'by', 'role'))
-# The owner on a lane's first line (skills/queue/SKILL.md, "The owner line").
-OWNER_LINE = re.compile(r'\A\*\*Lane:\*\*[^\n]*\*\*Owner:\*\* `([^`\n]+)`')
+# The owner on a lane's first line (skills/queue/SKILL.md, "The owner line"). The backticks may be
+# missing around `none` or an owner string, as in `script/ownership_table`.
+OWNER_LINE = re.compile(r'\A\*\*Lane:\*\*[^\n]*\*\*Owner:\*\*[ \t]*'
+                        r'(?:`(?=[^`\n]+`)|(?=(?:none|[\w.-]+@[\w.-]+/[\w.-]+)(?!\S)))'
+                        r'((?<=`)[^`\n]+|[^`\s]+)')
+# The `origin` of a clone of the repository that `{}` names.
+ORIGIN = (r'(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)'
+          r'{}(?:\.git)?/?')
 # Name: provisional, minted 2026-12-24 (UTC) by lane/494-hand-off-opened.
 OPENED_QUERY = (
     'query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name)'
@@ -2851,6 +2866,13 @@ def git_out(worktree, *args):
     return r.stdout.strip()
 
 
+def is_origin_of(url, repository):
+    """Whether the remote `url` is that of `repository`, `<owner>/<repo>`, compared without case.
+    Name: provisional, minted 2026-12-28 (UTC) by lane/475-cleanup-fourth-batch."""
+    return re.fullmatch(ORIGIN.format(re.escape(repository.lower())),
+                        url.strip().lower()) is not None
+
+
 def write_state(path, state):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path + '.tmp', 'w', encoding='utf-8') as f:
@@ -3160,7 +3182,9 @@ def run_child(command, worktree, env, timeout, stdin=None, seat=None, paths=None
     subreaper, gives the child `stdin` (or /dev/null when none is given), kills the whole tree on a
     timeout or a signal, records `exit timeout` or `signal <NAME>`, and never collects a
     grandchild's exit status. `seat` is a seat's session, whose seat lanes are stopped with it, and
-    `paths` the log and the error file, new ones when None. To a list `collected` it appends the
+    `paths` the log and the error file, new ones when None. A caller may hold SIGNALS blocked, as
+    `launch` does: they are let through while the handlers here are in place, and one that came
+    before ends the child as soon as it has started. To a list `collected` it appends the
     moment at which it collected the child's exit, in milliseconds, before it ends the tree. When
     `watch`, which the wait calls, answers true, the tree is ended as at a timeout and the code is
     1."""
@@ -3202,6 +3226,7 @@ def run_child(command, worktree, env, timeout, stdin=None, seat=None, paths=None
 
     with open(log, 'wb', opener=private) as out, open(err, 'wb', opener=private) as errf:
         previous = {sig: signal.signal(sig, handler) for sig in SIGNALS}
+        blocked = signal.pthread_sigmask(signal.SIG_UNBLOCK, SIGNALS)
         try:
             proc = subprocess.Popen(command, cwd=worktree, env=env,
                                     stdin=subprocess.DEVNULL if stdin is None else stdin,
@@ -3237,6 +3262,7 @@ def run_child(command, worktree, env, timeout, stdin=None, seat=None, paths=None
                 end_tree()
             elif proc is not None:
                 stop_reaping()
+            signal.pthread_sigmask(signal.SIG_SETMASK, blocked)
             for sig, old in previous.items():
                 signal.signal(sig, old)
     if interrupted is not None:
@@ -3650,6 +3676,9 @@ def follow_on(state):
     if (state.get('agent') not in LANE_ROLES or state.get('exit') != 0
             or state.get('seat_session') is not None or step_line(state) is None):
         return
+    # `launch` holds SIGNALS blocked, and what the `exec` starts would ignore them; one that waits
+    # ends this process here, with the state written and nothing started
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, SIGNALS)
     os.execv(sys.executable, [sys.executable, '-I', os.path.join(ROOT, 'script', 'orchestrator'),
                               'chain', state['session']])
 
@@ -3699,6 +3728,9 @@ def detach(path, state, work):
 def launch(path, state, work, writer):
     orchestrator = load_orchestrator()
     started = False
+    # The state file names this process, so a signal can come before `run_child` has its handlers
+    # or after it has put them back. It would end this process with no result and leave its row.
+    signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         null = os.open(os.devnull, os.O_RDONLY)
@@ -4172,12 +4204,7 @@ def refuse_new_lane(orchestrator, issue):
         deps = load_repo_script('deps')
         trust = load_repo_script('trust')
         lists = trust.load_trust(triage.config.load(), run=gh_read)
-        both = (lists, trust.wait_trust(lists))
-
-        def trusted(author):
-            login = triage.author_login(author)
-            return any(trust.author_trusted(login, one) for one in both)
-
+        trusted = cap.trusted_by(lists, trust, triage.author_login)
         node, pulls = cap.read(issue, gh_read)
         count, start = cap.starts(issue, node, pulls, limit, trusted, triage.severity_word,
                                   deps.refs)
@@ -5776,7 +5803,8 @@ def first_owner(found):
         if '**Owner:**' not in text:
             continue
         match = OWNER_LINE.search(text)
-        return match.group(1) if match else None
+        # stricter than the lane's own line: an owner without backticks proves nothing here
+        return match.group(1) if match and text[match.start(1) - 1] == '`' else None
     return None
 
 
@@ -5883,8 +5911,17 @@ def run_hand_off(args, table=None, pid=None, state_path=None):
                           f"another worktree or pull request")
     if state is not None:
         refuse_over_ceiling(args.session, token_ceiling(load_orchestrator()))
+    repository = args.pull_request.split('#')[0]
+    if not is_origin_of(git_out(worktree, 'remote', 'get-url', 'origin'), repository):
+        raise Failure(f'the origin of {args.worktree} is not {repository}; nothing is handed off')
+    owner = f"opencode@{local_host()}/{junior['agent']}"
+    recorded = git_out(worktree, 'config', '--worktree', 'lane.owner')
+    if recorded not in ('', owner):
+        raise Failure(f'the lane.owner of {args.worktree} is {recorded}, so a git hook would '
+                      f'refuse the commits of the junior; nothing is handed off: run git config '
+                      f'--worktree lane.owner {owner} there first')
     write_hand_off(args.session, {
-        'session': args.session, 'owner': f"opencode@{local_host()}/{junior['agent']}",
+        'session': args.session, 'owner': owner,
         'kind': 'start' if state is None else 'continue',
         'worktree': worktree, 'pull_request': args.pull_request, 'timeout': args.timeout,
         'text': session_path(args.session, HAND_OFF_TEXT), 'requested': utc_now(),
@@ -6060,7 +6097,7 @@ def run_stop(args, table=None, pid=None, state_path=None, stopping=None, grace=N
     mark = read_state(mark_path) or {}
     now = datetime.datetime.now(datetime.timezone.utc)
     ending = datetime.timedelta(seconds=stopping.ENDING_SECONDS)
-    # A second signal that arrives while the launcher ends would end it without a result.
+    # A second signal while the launcher of a foreground run ends would end it without a result.
     if not (mark.get('pid') == launcher and stopping.younger(mark.get('at'), now, ending)):
         write_state(mark_path, {'by': parent, 'at': utc_now(), 'pid': launcher})
         try:
@@ -6068,6 +6105,11 @@ def run_stop(args, table=None, pid=None, state_path=None, stopping=None, grace=N
         except ProcessLookupError:
             pass
         except PermissionError:
+            # nothing was sent, so the mark of this call must not hold back the next one
+            if mark:
+                write_state(mark_path, mark)
+            else:
+                os.unlink(mark_path)
             raise Failure(f'may not signal pid {launcher}')
     deadline = time.monotonic() + (stopping.ENDING_SECONDS if grace is None else grace)
     while launcher_running(session):
@@ -6331,11 +6373,11 @@ def outcome(state):
     if state['exit'] == TOKEN_CEILING:
         return 'failed'
     line = last_message(state).split('\n', 1)[0].strip()
-    if line == 'Outcome: stopped':
-        return 'stopped'
-    if line == 'Outcome: done' and state['exit'] == 0:
-        return 'done'
-    return 'failed'
+    # a report may run on without the line break, as `Outcome: doneFrom: <uuid>`
+    word = re.fullmatch(r'Outcome: (done|stopped)(?:From:.*)?', line)
+    if word is None or word[1] == 'done' and state['exit'] != 0:
+        return 'failed'
+    return word[1]
 
 
 def running_line(state):

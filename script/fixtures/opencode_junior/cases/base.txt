@@ -136,6 +136,10 @@ outcome 5
 outcome 6
 outcome 7
 outcome 8
+outcome 9
+outcome 10
+outcome 11
+outcome 12
 refused start
 refused start launcher error
 refused start rejects
