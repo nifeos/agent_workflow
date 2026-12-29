@@ -1371,7 +1371,9 @@ no pass starts anything until these are put back`, and the second of them wrote 
 `pass.log` as an `ORCHESTRATOR` line. Last it prints the `standing` line of the standing lanes and
 then one `task` or `waits` line for each, oldest first, with its reason. After those lines it
 prints one `task <session> <m>m lane=<lane> has given no output` line for each live run with no
-output for an hour, oldest first, computed afresh on each call.
+output for an hour, oldest first, computed afresh on each call. Finally it prints `message <line>`
+for each non-empty line of `executive-message.md` beside the policy file, in order, or `message
+unread` when that file cannot be read.
 
 A pass that leaves work waiting with no slot free keeps the slots that this work needs: for 10
 minutes the launcher refuses new work those slots, so that a new lane does not take one before the

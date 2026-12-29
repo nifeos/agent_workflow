@@ -29,7 +29,13 @@ Before anything else, read these in this order:
 3. the last 12 entries of the dial log, `dial-log.md`;
 4. the directions, `directions.md`, whole only when a change needs it.
 
-Files 2 to 4 are beside the host's policy file.
+Files 2 to 4 are beside the host's policy file. Then read `executive-message.md` beside them: when
+it holds a message, show it in your next answer to the architect and then clear it. Read
+`executive-message.md` again before each answer to the architect.
+
+A check run that `script/executive_checks` starts skips this section. It reads what its written
+procedure names, appends its own line to `executive-message.md` when the procedure says so, and
+never shows or clears that file.
 
 ## Purpose
 
@@ -153,7 +159,7 @@ something needs him; `script/orchestrator status` prints it.
   - When live machinery is broken, tell the architect what to run, and file an escaped defect so
     that the machine fixes it next time.
   - The exceptions are the six keys under Dials, the directions file, the files of `seat-briefs/`,
-    and your log and readings beside them.
+    `executive-message.md`, and your log and readings beside them.
 - **Evidence.** Every issue and answer cites a measurement. Every provisional ruling states what
   would reverse it. Name an unknown together with the check that would settle it.
 - **Decisions through the queue only.** Bring nothing to the architect as a decision in chat.
