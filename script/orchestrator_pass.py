@@ -4699,7 +4699,8 @@ def selftest(junior, module):
 
     names = ('XDG_STATE_HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME', 'AGENT_WORKFLOW_ORCHESTRATOR',
              'OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID', 'OPENCODE_BIN',
-             'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG', 'AGENT_WORKFLOW_LEDGER', 'OPENCODE_DB')
+             'OPENROUTER_API_KEY', 'AI_GATEWAY_API_KEY', 'REPO_OWNER_CONFIG',
+             'AGENT_WORKFLOW_LEDGER', 'OPENCODE_DB')
     saved = {name: os.environ.get(name) for name in names}
     interrupt = signal.getsignal(signal.SIGINT)
     now = datetime.datetime(2026, 12, 1, 12, 0, 0, tzinfo=datetime.timezone.utc)
@@ -4795,7 +4796,8 @@ def selftest(junior, module):
             os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = os.path.join(home, 'policy.toml')
             os.environ['OPENCODE_DB'] = os.path.join(home, 'store.db')
             for name in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID', 'OPENCODE_BIN',
-                         'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG', 'AGENT_WORKFLOW_LEDGER'):
+                         'OPENROUTER_API_KEY', 'AI_GATEWAY_API_KEY', 'REPO_OWNER_CONFIG',
+                         'AGENT_WORKFLOW_LEDGER'):
                 os.environ.pop(name, None)
             os.environ['OPENCODE_BIN'] = junior.STAND_IN
             set_policy()

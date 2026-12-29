@@ -13169,8 +13169,9 @@ def selftest(part=None):
     cache in a scratch directory."""
     names = ('AGENT_WORKFLOW_LEDGER', 'OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
              'XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME',
-             'AGENT_WORKFLOW_ORCHESTRATOR', 'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG',
-             'OPENCODE_BIN', 'INSTALLATION_TOKEN_CONFIG', 'OPENCODE_CONFIG', 'OPENCODE_DB')
+             'AGENT_WORKFLOW_ORCHESTRATOR', 'OPENROUTER_API_KEY', 'AI_GATEWAY_API_KEY',
+             'REPO_OWNER_CONFIG', 'OPENCODE_BIN', 'INSTALLATION_TOKEN_CONFIG',
+             'OPENCODE_CONFIG', 'OPENCODE_DB')
     saved = {name: os.environ.get(name) for name in names}
     with tempfile.TemporaryDirectory() as home:
         policy = os.path.join(home, 'orchestrator.toml')
@@ -13191,6 +13192,7 @@ def selftest(part=None):
         os.environ['OPENCODE_DB'] = os.path.join(home, 'opencode.db')
         os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy
         os.environ.pop('OPENROUTER_API_KEY', None)
+        os.environ.pop('AI_GATEWAY_API_KEY', None)
         # A session's `gh` mints a token where a configuration is found, and a caller may export
         # one: name a missing file, so a stand-in session's `gh` falls back to the stand-in.
         os.environ['INSTALLATION_TOKEN_CONFIG'] = os.path.join(home, 'no-installation-tokens.toml')
