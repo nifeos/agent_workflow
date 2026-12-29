@@ -1392,8 +1392,12 @@ SONNET_REVIEW_NOTE = ('Launcher note (script/opencode_junior): your review must 
                       '`This review ran on Claude Sonnet 5.6.` under its heading. It records '
                       'which model reviewed, and is not the attribution your definition forbids.')
 # Name: provisional, minted 2026-12-23 (UTC).
-OPUS_REFUSED = ('only a pull-request-reviewer runs on Claude Opus through this launcher; the '
-                'principal starts an Opus senior from a Claude Code session')
+OPUS_REFUSED = ('only a pull-request-reviewer runs on Claude Opus through this launcher; '
+                'start a senior on the default model')
+# The brief of a dependency review: one line, and no plan or final review.
+# Name: provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#861.
+DEPENDENCY_BRIEF = re.compile(
+    r'dependency https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*')
 # The name Claude Code takes for each launcher model: the `--model` value a Claude Code run is
 # given.
 CLAUDE_CODE_MODELS = {CLAUDE_OPUS: 'claude-opus-5-6', CLAUDE_OPUS_FALLBACK: 'claude-opus-5-5',
@@ -1682,18 +1686,16 @@ def standard_until(orchestrator):
         return None
 
 
-def refuse_model(model, role, seniors=0):
+def refuse_model(model, role):
     """Refuse a model this launcher does not run for `role`: Claude through a gateway, Claude Opus
-    under Claude Code for any role but a reviewer, save CLAUDE_OPUS for a lane's role when the
-    bound `seniors` is over 0, and Claude Sonnet for any role but a lane's or a reviewer's
-    (`refuse_sonnet_review` then judges the reviewer's brief). Called before admission, so a
-    refusal leaves no row and no queue entry."""
+    under Claude Code for any role but a reviewer, and Claude Sonnet for any role but a lane's or
+    a reviewer's (`refuse_sonnet_review` then judges the reviewer's brief). Called before
+    admission, so a refusal leaves no row and no queue entry."""
     if model.startswith(('openrouter/anthropic/', 'vercel/anthropic/')):
         raise Failure('Claude runs only under Claude Code; start a reviewer with --model '
                       + CLAUDE_OPUS)
     if model in CLAUDE_OPUS_MODELS and role != REVIEW_ROLE:
-        if model != CLAUDE_OPUS or role not in LANE_ROLES or seniors <= 0:
-            raise Failure(OPUS_REFUSED)
+        raise Failure(OPUS_REFUSED)
     if model == CLAUDE_SONNET and role not in (*LANE_ROLES, REVIEW_ROLE):
         raise Failure('only a senior-engineer, a lane or a pull-request-reviewer runs on Claude '
                       'Sonnet through this launcher')
@@ -1710,6 +1712,33 @@ def refuse_sonnet_review(brief):
     if model != CLAUDE_SONNET:
         raise Failure(f'a review on Claude Sonnet is refused: {why}; start it with --model '
                       + CLAUDE_OPUS)
+
+
+def refuse_flash_review(brief, pull_request=None):
+    """Refuse a reviewer on DeepSeek whose brief or `--pull-request` names a pull request that
+    `security_shown` of `script/review_wait` shows to be security work, or that cannot be read. A
+    one-line `dependency <URL>` brief is not judged and reads nothing. Name: provisional, minted
+    2026-12-28 (UTC) in nifeos/agent_workflow#861."""
+    if DEPENDENCY_BRIEF.fullmatch(brief.strip()):
+        return
+    named = [pull_request] if pull_request else []
+    for repository, number in re.findall(
+            r'https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)', brief):
+        named.append(f'{repository}#{number}')
+    first = next((line for line in brief.split('\n') if line.strip()), '')
+    named += re.findall(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*', first)
+    named = list(dict.fromkeys(named))
+    if not named:
+        return
+    review_wait = load_beside('review_wait', REVIEW_WAIT_PATH)
+    for one in named:
+        try:
+            why = review_wait.security_shown(one, gh_read)
+        except Exception as err:
+            why = ' '.join(str(err).split())[:200]
+        if why is not None:
+            raise Failure(f'a review on DeepSeek is refused: {one}: {why}; start it with '
+                          'script/review_wait, or with --model ' + CLAUDE_OPUS)
 
 
 def refuse_continue_claude(model):
@@ -4436,15 +4465,18 @@ def refuse_claude_start(model, lane, session, issue=False, standard=False, prove
         try:
             if issue:
                 reason, lane_class = issue_proof(lane, standard)
+            elif model == CLAUDE_SONNET:
+                reason = private_reason(lane)
+                if reason is None:
+                    stale, classes, security = proof_modules()
+                    node = fallback.read(lane, gh_read)
+                    reason = fallback.refusal(node, lane, stale, stale.wait_author_trusted,
+                                              junior_state)
             else:
                 stale, classes, security = proof_modules()
                 node = fallback.read(lane, gh_read)
-                if model == CLAUDE_OPUS:
-                    reason = security.refusal(node, lane, fallback, stale,
-                                              stale.wait_author_trusted, classes, junior_state)
-                else:
-                    reason = fallback.refusal(node, lane, stale, stale.wait_author_trusted,
-                                              classes.security_refusal, junior_state)
+                reason = security.refusal(node, lane, fallback, stale,
+                                          stale.wait_author_trusted, classes, junior_state)
         except Exception as err:
             reason = ' '.join(str(err).split())[:200]
         if proved is not None:
@@ -4621,51 +4653,73 @@ def refuse_opus_start(lane, session, seniors, issue=False, drained=False):
         raise SeniorRefused('opus senior refused: ' + ' '.join(str(err).split())[:200])
 
 
-def refuse_security_lane(pull_request):
-    """Refuse an opencode senior on `pull_request` when it shows a security lane, or cannot be
-    read: SeniorRefused, by `opencode_refusal` of `script/security_senior.py`. Name: provisional,
-    minted 2026-12-23 (UTC)."""
+def private_reason(lane, issue=False, read=None):
+    """Why no ordinary or Sonnet engineer starts on `lane`, a pull request or, with `issue`, an
+    issue, or None: when its repository is private and the lane is security work, or it is the
+    private fork of a security advisory; or when what it shows cannot be read. `read` runs `gh` and
+    is `gh_read` when None. Name: provisional, minted 2026-12-28 (UTC) in
+    nifeos/agent_workflow#861."""
+    read = gh_read if read is None else read
     try:
+        repository = lane.partition('#')[0]
+        answer = json.loads(read('api', f'repos/{repository}'))
+        if not (isinstance(answer, dict) and isinstance(answer.get('private'), bool)):
+            raise ValueError('its repository cannot be read')
+        if answer['private'] is False:
+            return None
         fallback = load_sonnet_fallback()
-        stale, classes, security = proof_modules()
-        reason = security.opencode_refusal(fallback.read(pull_request, gh_read), pull_request,
-                                           fallback, stale.wait_author_trusted, classes)
-    except Exception as err:
-        reason = ' '.join(str(err).split())[:200]
-    if reason is not None:
-        raise SeniorRefused(f'senior refused: {reason}')
-
-
-def refuse_security_issue(issue):
-    """Refuse an opencode senior on `issue`, `<owner>/<repo>#<N>`, when it shows security work, or
-    cannot be read: SeniorRefused, by `issue_opencode_refusal` of `script/security_senior.py`.
-    Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495."""
-    try:
-        repository, _, digits = issue.rpartition('#')
-        number = int(digits)
-        answer = json.loads(gh_read('api', f'repos/{repository}/issues/{number}'))
-        if not (isinstance(answer, dict) and answer.get('number') == number
-                and 'pull_request' not in answer
-                and 'body' in answer and isinstance(answer['body'], (str, type(None)))
-                and isinstance(answer.get('labels'), list)
-                and all(isinstance(label, dict) and isinstance(label.get('name'), str)
-                        for label in answer['labels'])
-                and 'user' in answer
-                and (answer['user'] is None or isinstance(answer['user'], dict)
-                     and isinstance(answer['user'].get('login'), str))):
-            reason = 'the issue cannot be read'
-        else:
+        security = load_beside('security_senior', SECURITY_SENIOR_PATH)
+        classes = load_beside('senior_model', SENIOR_MODEL_PATH)
+        if security.ADVISORY_FORK.search(repository.rsplit('/', 1)[-1]):
+            return ('it is the private fork of a security advisory; '
+                    'the principal starts the senior of a private report')
+        if issue:
+            number = int(lane.rpartition('#')[2])
+            found = json.loads(read('api', f'repos/{repository}/issues/{number}'))
+            if not (isinstance(found, dict) and found.get('number') == number
+                    and 'pull_request' not in found
+                    and 'body' in found and isinstance(found['body'], (str, type(None)))
+                    and isinstance(found.get('labels'), list)
+                    and all(isinstance(label, dict) and isinstance(label.get('name'), str)
+                            for label in found['labels'])
+                    and 'user' in found
+                    and (found['user'] is None or isinstance(found['user'], dict)
+                         and isinstance(found['user'].get('login'), str))):
+                raise ValueError('the issue cannot be read')
             trust = load_repo_script('trust')
-            lists = trust.load_trust(load_repo_script('config').load(), run=gh_read)
-            login = (answer['user'] or {}).get('login')
-            _stale, classes, security = proof_modules()
-            reason = security.issue_opencode_refusal(
-                repository, number,
-                {'body': answer['body'], 'labels': [label['name'] for label in answer['labels']]},
-                trust.author_trusted(login, trust.wait_trust(lists)), classes,
-                load_sonnet_fallback())
+            lists = trust.load_trust(load_repo_script('config').load(), run=read)
+            login = (found['user'] or {}).get('login')
+            body = (found['body'] or '').replace('**', '') if trust.author_trusted(
+                login, trust.wait_trust(lists)) else ''
+            reason = classes.security_reason(
+                repository, body, [label['name'] for label in found['labels']],
+                [(repository, number)], (), ())
+            if reason == classes.SAYS_YES \
+                    and classes.class_line(list(fallback.lines(body))) == 'no':
+                reason = None
+        else:
+            node = fallback.read(lane, read)
+            reason = security.class_reason(node, lane, fallback, classes)
+            body = node['body'] if isinstance(node, dict) else ''
+            if reason is None:
+                if classes.class_line(list(fallback.lines(body))) != 'no':
+                    reason = 'its body has no Security: no line'
+            elif reason == classes.SAYS_YES \
+                    and classes.class_line(list(fallback.lines(body))) == 'no':
+                reason = None
+        if reason is None:
+            return None
+        return (f'{reason}, and its repository is private; '
+                'the principal starts the senior of a private report')
     except Exception as err:
-        reason = ' '.join(str(err).split())[:200]
+        return ('it cannot be shown to be public or ordinary work: '
+                + ' '.join(str(err).split())[:200])
+
+
+def refuse_private_lane(lane, issue=False):
+    """Refuse an ordinary or Sonnet engineer on `lane` when `private_reason` gives a reason:
+    SeniorRefused. Name: provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#861."""
+    reason = private_reason(lane, issue=issue)
     if reason is not None:
         raise SeniorRefused(f'senior refused: {reason}')
 
@@ -4717,17 +4771,14 @@ def start_run(args, admitted, held):
     refuse_scratch(args.worktree)
     model = args.model or role_model(role)
     orchestrator = load_orchestrator()
-    seniors = senior_bound(orchestrator) if role in LANE_ROLES else 0
-    # A queued start from before the bound went to 0 is refused so that `drain` drops it.
-    if admitted is not None and model == CLAUDE_OPUS and role in LANE_ROLES and seniors == 0:
-        raise SeniorRefused('opus senior refused: this host allows 0 Claude Code seniors')
-    refuse_model(model, role, seniors)
+    # A queued Opus start is refused so that `drain` drops it.
+    if admitted is not None and model in CLAUDE_OPUS_MODELS and role in LANE_ROLES:
+        raise SeniorRefused('opus senior refused: no senior runs on Claude Opus')
+    refuse_model(model, role)
     if model == CLAUDE_SONNET and role == REVIEW_ROLE:
         refuse_sonnet_review(brief)
-    # Here and not in `parse`, so that at a bound of 0 the refusal of the model comes first.
-    if model == CLAUDE_OPUS and claude_senior(model, role) and (
-            not args.detach or (args.pull_request is None and issue is None)):
-        raise Failure('a Claude Opus senior needs --detach, and --pull-request or --issue')
+    if role == REVIEW_ROLE and model not in CLAUDE_CODE_MODELS:
+        refuse_flash_review(brief, getattr(args, 'pull_request', None))
     if args.detach and model in CLAUDE_CODE_MODELS and role == REVIEW_ROLE:
         raise Failure('a Claude Code reviewer runs in the foreground; drop --detach')
     binary = find_claude() if model in CLAUDE_CODE_MODELS else find_binary()
@@ -4757,18 +4808,11 @@ def start_run(args, admitted, held):
     lane_class = None
     if model == CLAUDE_SONNET and claude_senior(model, role):
         held.append(refuse_sonnet_start(args.pull_request, session))
-    elif model == CLAUDE_OPUS and claude_senior(model, role):
-        descriptors, lane_class = refuse_opus_start(
-            args.pull_request or issue, session, seniors, issue=args.pull_request is None,
-            drained=admitted is not None)
-        held.extend(descriptors)
     elif (model not in CLAUDE_CODE_MODELS and role in LANE_ROLES
-          and args.pull_request is not None and seniors > 0):
-        refuse_security_lane(args.pull_request)
-    elif (model not in CLAUDE_CODE_MODELS and role in LANE_ROLES
-          and args.pull_request is None and issue is not None and seniors > 0):
-        refuse_security_issue(issue)
-        held.append(share_issue(issue))
+          and (args.pull_request is not None or issue is not None)):
+        refuse_private_lane(args.pull_request or issue, issue=args.pull_request is None)
+        if args.pull_request is None:
+            held.append(share_issue(issue))
     state_path = orchestrator.default_state_path()
     if role in LANE_ROLES and args.pull_request is None:
         refuse_new_lane(orchestrator, issue)

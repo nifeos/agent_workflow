@@ -74,11 +74,12 @@ cannot turn a lane away from its senior; the labels, issues and paths still coun
 BUGS. Only the first 100 files are read of a pull request with more than `MAXIMUM_FILES` of
 `script/sonnet_fallback.py`, so an opencode senior is not refused for a listed path past them,
 though an Opus senior is refused for the long list. The class is read at the start and not
-again while the senior runs. `continue` of an opencode senior does not read it. A pull request that
-cannot be read refuses an opencode senior while the bound of the host is over 0, so a GitHub outage
-refuses such starts, and `drain` drops every queued one, a standard lane's too, until a sweep or a
-pass starts it again. An issue that cannot be read drops its queued start too, and no sweep finds a
-draft of it, so it waits for the next top-up. An issue is refused only for what is on it now, so a
+again while the senior runs. `continue` of an opencode senior does not read it. A repository, pull
+request or issue that cannot be read refuses each engineer's start at any `claude_seniors`, so a
+GitHub outage refuses such starts, and `drain` drops every queued one, a standard lane's too, until
+a sweep or a pass starts it again. An issue that cannot be read drops its queued start too, and no
+sweep finds a draft of it, so it waits for the next top-up. An issue is refused only for what is on
+it now, so a
 lane whose issue is labelled later goes on; the pull request's own rules hold it once it has a draft
 that closes the issue. The label of an issue that a pull request only names as `Part of` is not read.
 `--issue` names the first issue of a bundle, so the others are not read here, and only the seat's
@@ -90,10 +91,14 @@ Name: provisional, minted 2026-12-23 (UTC) in nifeos/agent_workflow#495, with it
 `refusal`, `opencode_refusal` and `class_reason`. The functions `issue_opencode_refusal` and
 `opencode_line` are provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495. So are
 `SECURITY_LABEL`, `label_time` and `issue_refusal`. `work_refusal`: provisional, minted 2026-12-25
-(UTC) in nifeos/agent_workflow#556.
+(UTC) in nifeos/agent_workflow#556. `ADVISORY_FORK`: provisional, minted 2026-12-28 (UTC) in
+nifeos/agent_workflow#861.
 """
 
+import re
+
 SECURITY_LABEL = 'security'
+ADVISORY_FORK = re.compile(r'-ghsa(?:-[0-9a-z]{4}){3}$', re.IGNORECASE)
 NOT_SHOWN = ('it is not shown to be a security lane; apply the test in script/senior_model, then '
              'add a Security: yes line or start a senior on the default model')
 NOT_ONE_LINE = 'its class is not stated by one line that begins Security: yes'

@@ -224,11 +224,10 @@ def issue_run(issues, junior, stopping, look):
     return any(session in going or junior.launcher_running(session) for session in named)
 
 
-def remote_reason(record, junior, module, passes, stopping, look, gh_read=None, proof=None):
+def remote_reason(record, junior, module, passes, stopping, look, gh_read=None):
     """Why the interrupted run `record` cannot be resumed, from one read of its pull request and
     then from `look()`, a new look at this host, or None. The look comes after the read, which can
-    take a minute, so that it sees what started meanwhile. A read that fails is a reason. `proof`
-    stands in for `junior.proof_modules()`."""
+    take a minute, so that it sees what started meanwhile. A read that fails is a reason."""
     try:
         fallback = junior.load_sonnet_fallback()
         node = fallback.read(record['pull_request'], gh_read or junior.gh_read)
@@ -241,11 +240,9 @@ def remote_reason(record, junior, module, passes, stopping, look, gh_read=None, 
             return f"its lane line names {named[1] if named else 'no owner'}"
         if total > len(issues):
             return 'its pull request closes more issues than one read shows'
-        # as at a start: a host whose bound is 0 runs its security lanes on opencode seniors
-        if record['agent'] in junior.LANE_ROLES and junior.senior_bound(module) > 0:
-            stale, classes, security = proof or junior.proof_modules()
-            refused = security.opencode_refusal(node, record['pull_request'], fallback,
-                                                stale.wait_author_trusted, classes)
+        if record['agent'] in junior.LANE_ROLES:
+            refused = junior.private_reason(record['pull_request'],
+                                            read=gh_read or junior.gh_read)
             if refused is not None:
                 return refused
         seen = look()
@@ -641,8 +638,6 @@ def selftest(expect, junior, module, passes, stopping, say, scratch, person):
             module.save_state(module.default_state_path(), state)
         return change
 
-    stale, classes, security = junior.proof_modules()
-    stale.wait_author_trusted = lambda author: True
     labelled = {'totalCount': 1, 'nodes': [{'name': 'security'}]}
     on_the_issue = 'a run on an issue that its pull request closes has its lane'
     for label, fields, change, node, reason in (
@@ -673,10 +668,9 @@ def selftest(expect, junior, module, passes, stopping, say, scratch, person):
             ('a killed foreground start on the issue', {}, both(foreground(None), standing('b')),
              pull(), on_the_issue),
             ('a senior', senior, None, pull(), None),
-            ('a senior of a security lane', senior, None, pull(labels=labelled),
-             'it carries the security label; a security lane takes a Claude Opus senior'),
+            ('a senior of a security lane', senior, None, pull(labels=labelled), None),
             ('a senior of a lane that says it is one', senior, None, pull(text='Security: yes'),
-             'its body says Security: yes; a security lane takes a Claude Opus senior'),
+             None),
             ('a senior of a security lane on a host with no Claude senior', senior,
              lambda made: made.seniors(0), pull(labels=labelled), None),
             ('a junior of a security lane', {}, None, pull(labels=labelled), None)):
@@ -686,7 +680,9 @@ def selftest(expect, junior, module, passes, stopping, say, scratch, person):
             if change is not None:
                 change(made)
 
-            def gh_read(*_words):
+            def gh_read(*words):
+                if words == ('api', 'repos/nifeos/example'):
+                    return json.dumps({'private': False})
                 if isinstance(node, Exception):
                     raise node
                 return json.dumps({'data': {'repository': {'pullRequest': node}}})
@@ -695,7 +691,24 @@ def selftest(expect, junior, module, passes, stopping, say, scratch, person):
             expect(f'resume pull request: {label}',
                    (local_reason(record, junior, module, passes, stopping, look),
                     remote_reason(record, junior, module, passes, stopping, lambda: look,
-                                  gh_read, (stale, classes, security))), (None, reason))
+                                  gh_read)), (None, reason))
+
+    with host() as made:
+        made.run('a', 1, **senior)
+        made.seniors(1)
+        private_node = pull(labels=labelled)
+
+        def gh_read(*words):
+            if words == ('api', 'repos/nifeos/example'):
+                return json.dumps({'private': True})
+            return json.dumps({'data': {'repository': {'pullRequest': private_node}}})
+
+        record, look = made.record(), made.look()
+        expect('resume pull request: a senior of a private security lane',
+               (local_reason(record, junior, module, passes, stopping, look),
+                remote_reason(record, junior, module, passes, stopping, lambda: look, gh_read)),
+               (None, 'it carries the security label, and its repository is private; the '
+                      'principal starts the senior of a private report'))
 
     for label, change, reason in (
             ('a lane of a seat', seat_lane('nifeos/example#9'), on_the_issue),
