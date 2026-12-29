@@ -287,6 +287,13 @@ A start that is queued ends the pass's starts, as one that fails or times out do
 cannot be read counts `watch-ledger-unread` and ends them too. The pass reads nothing of the pull
 request and writes no row of the ownership table.
 
+THE TRIAL REVIEWS. After the watch runs, or the sweep of a pass that starts no watch run, a pass
+runs `script/trial_review.py next` of the checkout that `run_root` gives when a pair of the trial of
+nifeos/agent_workflow#762 is due (`script/trial_review.py`, "THE RUNS"), within the limits of a
+watch run. It reads the pairs from a file of the host and asks GitHub nothing. It prints `trial
+review <pull request>` for a start, and tallies `trial-waits (<why>)`, `trial-failed (<message>)`
+and `trial-timeout`, which keeps the count of the start. None of these ends the pass.
+
 THE OPUS SENIORS OF ISSUES. No pass runs this step now: `Round.opus_issues` and
 `script/orchestrator_opus_issues.py` go with nifeos/agent_workflow#867. When it ran, after the
 watch runs and before the seats, over a `claude_seniors` of 0 in `[host]`, a pass started at most
@@ -798,7 +805,9 @@ minted 2026-12-28 (UTC) in nifeos/agent_workflow#819;
 `Round.github_word`, `chain.log` and its words are provisional, minted 2026-12-28 (UTC) by
 lane/772-chain-steps. `FINDINGS_BRIEF`, `findings_for`, `daily_findings`, `findings.json`,
 `findings-unread` and the note `findings` are provisional, minted 2026-12-28 (UTC) by
-lane/852-daily-waits-check.
+lane/852-daily-waits-check; `Round.trial`, `TRIAL_STARTED_LINE` and the words `trial review`,
+`trial-waits`, `trial-failed` and `trial-timeout` are provisional, minted 2026-12-29 (UTC) by
+lane/925-trial-reviews (#925).
 """
 
 import contextlib
@@ -986,6 +995,7 @@ REPOSITORY_NAME = re.compile(r'[A-Za-z0-9-]+/[A-Za-z0-9._-]+')
 SESSION_LINE = re.compile(r'session (ses_[A-Za-z0-9]+)')
 QUEUED_PREFIX = 'orchestrator: queued '
 REVIEW_STARTED_LINE = re.compile(r'event (\S+#[0-9]+) review-started')
+TRIAL_STARTED_LINE = re.compile(r'event (\S+#[0-9]+) trial-started')
 REVIEW_DROPPED_LINE = re.compile(r'event (\S+) review-dropped (.+)')
 
 TIME_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
@@ -2572,6 +2582,7 @@ class Round:
             free, allowed, stopped = self.watches(free, limit, allowed)
             if stopped:
                 return self.finish()
+        free, allowed = self.trial(free, limit, allowed)
         # only when a new lane could still start, so that no other pass asks
         self.new_work_waits = self.room(free, limit, allowed) and self.new_work_held()
         # a new lane goes before new seats, since one seat starts several lanes
@@ -3444,6 +3455,41 @@ class Round:
             reowned=reowned, RETURN_MINUTES=RETURN_MINUTES, RETURN_HOURS=RETURN_HOURS,
             RETURN_LIMIT=RETURN_LIMIT, senior_starts=senior_starts, end_ages=end_ages,
             folder=folder)
+
+    # -- the trial reviews --
+
+    def trial(self, free, limit, allowed):
+        """Start the trial review that is due with `trial_review.py next`: `(free, allowed)`."""
+        if (self.limited(free, limit, allowed) is not None
+                or not self.load_step('trial_review').waits(self.module)):
+            return free, allowed
+        unowned = sum(1 for row in self.module.snapshot()['rows']
+                      if row.get('owner') == 'none' and self.module.is_alive(row.get('pid')))
+        if self.policy['per_owner'] - unowned < 2:
+            self.count('trial-waits', 'owner cap')
+            return free, allowed
+        root = None if self.dry else self.run_root()
+        if root is None and not self.dry:
+            return free, allowed
+        at = self.count_start()
+        if self.dry:
+            self.say('trial review')
+        else:
+            self.allow_interrupt()
+            script = os.path.join(root, 'script', 'trial_review.py')
+            code, out, err, timed_out = self.command([sys.executable, script, 'next'],
+                                                     START_SECONDS, STOP_SECONDS)
+            found = TRIAL_STARTED_LINE.fullmatch(out.removesuffix('\n'))
+            if found is None and not timed_out:
+                self.uncount(at)
+                lines = (err if code else out).strip().splitlines() or [f'exit {code}']
+                self.count('trial-failed' if code else 'trial-waits', lines[-1][:LINE_LIMIT])
+                return free, allowed
+            if timed_out:
+                self.count('trial-timeout')
+            else:
+                self.say(f'trial review {found[1]}')
+        return free - 1, allowed if allowed is None else allowed - 1
 
     # -- the Opus seniors of security issues --
 
@@ -9524,6 +9570,45 @@ def selftest(junior, module):
 
             def refused_part(result):
                 return [part for part in result.parts if part.startswith('watch-refused')]
+
+            def trial_pass(said='event o/r#7 trial-started\n', code=0, err='', timed_out=False,
+                           dry=False, slots=16, limit=None, unowned=0, per_owner=16, **pair):
+                """What a pass with one pair of the trial does: its calls of `trial_review.py`, the
+                parts of its line that name the trial and the starts that it counted."""
+                with scratch():
+                    watch_policy(slots=slots, limit=limit, per_owner=per_owner)
+                    if unowned:
+                        module.save_state(module.default_state_path(), {
+                            'rows': [row('none') for _ in range(unowned)], 'queue': [],
+                            'last_prune': None})
+                    path = os.path.join(folder(module), 'trial', 'pairs.json')
+                    module.save_state(path, {'pairs': [{
+                        'pull_request': 'o/r#7', 'pid': None, 'held': None, 'timeout': 60,
+                        'failed_at': None, 'tries': 0, 'comment': None, 'score': None, **pair}]})
+                    r = watching(dry=dry, answers={('next',): lambda _argv: (
+                        code, said, err, timed_out)})
+                    return ([call for call in r.commands.calls if 'trial_review.py' in call[1]],
+                            [part for part in r.parts if 'trial' in part],
+                            len(memory()['starts']))
+
+            trial = [[sys.executable, os.path.join(detached, 'script', 'trial_review.py'), 'next']]
+            expect('trial review started', trial_pass(), (trial, ['trial review o/r#7'], 1))
+            expect('trial review waits', trial_pass('trial waits: no row\n'),
+                   (trial, ['trial-waits 1 (trial waits: no row)'], 0))
+            expect('trial review failed', trial_pass('', 1, 'trial_review: bad\n'),
+                   (trial, ['trial-failed 1 (trial_review: bad)'], 0))
+            expect('trial review timeout', trial_pass('', timed_out=True),
+                   (trial, ['trial-timeout 1'], 1))
+            expect('trial review dry', trial_pass(dry=True),
+                   ([], ['trial review'], 0))
+            expect('trial review not due',
+                   [trial_pass(comment='u'), trial_pass(slots=1), trial_pass(limit=0)],
+                   [([], [], 0)] * 3)
+            expect('trial review owner cap',
+                   [trial_pass(unowned=15, slots=32, per_owner=16),
+                    trial_pass(unowned=14, slots=32, per_owner=16)],
+                   [([], ['trial-waits 1 (owner cap)'], 0),
+                    (trial, ['trial review o/r#7'], 1)])
 
             with scratch(swept=55):
                 watch_policy()
