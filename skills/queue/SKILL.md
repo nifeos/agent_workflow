@@ -383,7 +383,10 @@ It holds, with the owner line as it is, or with the junior's owner written back 
 released it, a lane whose junior a Claude agent or an unknown one launched, one with a `STOP
 sonnet-fallback` line, a junior whose worktree is gone, and a pull request on which six seniors
 started in 24 hours. The pass's next step releases and starts a lane with that line ("The Sonnet
-senior"), and the next sweep routes any other held lane. A lane whose
+senior"), and the next sweep routes any other held lane. The sweep does not route a lane held as `no
+event twice`, as `held <pull request> (no event twice)` in `script/opencode_junior status` names
+it, and neither does a pass's Claude Sonnet step: only a person clears that hold (README, "A run
+with no event"). A lane whose
 returned senior ended without taking it gets the junior's owner back too, and the pass starts no
 other senior for that end.
 

@@ -1,0 +1,14 @@
+no event a foreground run ends with its reason
+no event a run whose first event is late goes on
+no event what counts as an event
+no event a detached junior is handed off again
+no event its record is refused for any other end
+no event a lane that somebody took is left
+no event only a hand-off starts the session again
+no event the second start runs under the same owner
+no event a continued junior is handed off again
+no event status names a held lane after its second end only
+no event a second end of the lane is not handed off
+no event a senior is not handed off
+no event a Claude Code run ends the same way
+no event status shows the age of the last event
