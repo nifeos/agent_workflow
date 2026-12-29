@@ -123,15 +123,15 @@ are those that this file or `stale.HOLD_LABELS` names, and an item has the form 
 gives.
 
 BUGS. The list is as old as `at`, since a pass that ends early (`slots-full`, `seat-slots`, the
-credit) or has `idle-skipped` for `no-room` or `no-ended-senior` reads no board; a lane whose owner
-is on another host is left out for three hours, and the sweep's `release` route takes it once
-stale; one whose owner line is `none` after work on another host is listed, until #802; a lane
-whose owner works outside the launcher is listed after a quiet hour; a live run with no output is
+credit) or has `idle-skipped` for `no-room` reads no board; a lane whose owner is on another host
+is left out for three hours, and the sweep's `release` route takes it once stale; one whose owner
+line is `none` after work on another host is listed, until #802; a lane whose owner works outside
+the launcher is listed after a quiet hour; a live run with no output is
 a task line of its own from `script/orchestrator_silent.py` (#819) and not on this list; any
 comment restarts the hour, and one that no bot wrote
-restarts the three hours too; a lane that this pass starts right after the list is written stays on
-it until the next pass that reads the board; review threads are not read, so `it is armed and has
-not merged` can mean an open one; a pull request of an author that is not trusted, Dependabot's
+restarts the three hours too; a lane started by this pass is dropped by `Round.finish`; review
+threads are not read, so `it is armed and has not merged` can mean an open one; a pull request of
+an author that is not trusted, Dependabot's
 among them, is listed only after three hours; a label `needs-architect` that was put on again after
 its ruling keeps a lane off the list for three hours (#820).
 
@@ -141,7 +141,8 @@ Name: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544: this mo
 nifeos/agent_workflow#689. Provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#689:
 `QUIET_MINUTES`, `STANDING_HOURS`, `FILE_NAME`, `last_progress`, `wait_state`, `ready_reason`,
 `claude_reason`, `status_lines`, `standing.json` and the words `standing`, `standing-failed`,
-`task`, `waits` and `held`.
+`task`, `waits` and `held`. `drop_moved`: provisional, minted 2026-12-29 (UTC) on
+lane/842-standing-lanes (nifeos/agent_workflow#842).
 """
 
 import contextlib
@@ -434,6 +435,41 @@ def write_file(passing, module, data):
         with contextlib.suppress(OSError):
             os.unlink(temporary)
         raise
+
+
+def drop_moved(passing, module, moved):
+    """Drop the rows of FILE_NAME whose pull_request (lower case) is in `moved`, write the file
+    back, and return the rows left as `(pull_request, since, reason, task)` as in FILE_NAME, or
+    None when the file cannot be read or written. Reads no GitHub."""
+    path = os.path.join(passing.folder(module), FILE_NAME)
+    try:
+        with open(path, encoding='utf-8') as f:
+            data = json.loads(f.read())
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    if (not isinstance(data, dict) or not isinstance(data.get('lanes'), list)
+            or passing.parse_time(data.get('at')) is None):
+        return None
+    kept = []
+    for lane in data['lanes']:
+        if not isinstance(lane, dict):
+            return None
+        pull_request, reason = lane.get('pull_request'), lane.get('reason')
+        if not (isinstance(pull_request, str) and NAME.fullmatch(pull_request)
+                and type(lane.get('task')) is bool
+                and isinstance(reason, str) and reason.isprintable()
+                and len(reason) <= 500
+                and passing.parse_time(lane.get('since')) is not None):
+            return None
+        if pull_request.lower() not in moved:
+            kept.append(lane)
+    data['lanes'] = kept
+    try:
+        write_file(passing, module, data)
+    except OSError:
+        return None
+    return [(lane['pull_request'], lane['since'], lane['reason'], lane['task'])
+            for lane in kept]
 
 
 def unstarted(round_, passing, sonnets, idle, step, nodes, age_of, listed):

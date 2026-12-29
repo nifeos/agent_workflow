@@ -1,5 +1,6 @@
-"""The step of a pass that asks for the review that a lane waits for and nobody queued, and that
-starts the next senior of a lane whose senior ended with nothing to wait for.
+"""The step of a pass that reads the shared `OPEN_BOARD` once for the idle lanes, the reviews, the
+standing lanes and the ready watch targets, asks for the review that a lane waits for and nobody
+queued, and starts the next senior of a lane whose senior ended with nothing to wait for.
 
 `script/orchestrator_pass.py` imports this module in `Round.idle` and calls `idle`; it is not a
 command. It runs after the Claude seniors and before the sweep.
@@ -54,8 +55,8 @@ only for a lane that is otherwise due and has room for a start. An item that is 
 of the board is not read and holds the lane. A read that fails leaves that lane, and no other, to a
 later pass: the pass counts `idle-wait-unread <pull request>`.
 
-The step reads nothing with no room for a start, after a `github-failed` of the same pass, or with
-no senior that ended here within `RETURN_HOURS`. A `subagent` call leaves no session state, so a
+The step reads nothing with no room for a start, or after a `github-failed` of the same pass. A
+`subagent` call leaves no session state, so a
 senior that one began is seen at first only by its launch row in the agent ledger. While some
 opencode row of a lane role began less than `SUBAGENT_MINUTES` ago and no session state has its
 handle, the step reads the board for the reviews and starts no idle lane (`fresh_subagent`). Only a
@@ -70,14 +71,36 @@ start, so a start that fails twice ends the loop for the day. A start that fails
 out ends the new starts of the pass.
 
 When the step starts nothing, the line of the pass has `idle-skipped 1 (<reason>)`: `no-room` (no
-room for a start), `no-ended-senior` (no senior ended here within `RETURN_HOURS`), `subagent` (one
-of the asks of `fresh_subagent` was true) or `none-due` (neither was: no lane was due, or each due
-lane was left out for its review on the list, for an item of its wait that still holds or could not
-be read, for a run of it found just before the start, or for a worktree that could not be put back
-(`idle-loose`)). `idle-loose` does not count as a start or a note, so `idle-skipped 1 (none-due)`
-stands beside it. It has no such word beside `idle-held`, `idle-failed`, `idle-queued` or
-`idle-timeout`, after a `github-failed`, when the session states cannot be read, or when the
-ledger cannot be read and a senior's state there has ended.
+room for a start), `subagent` (one of the asks of `fresh_subagent` was true) or `none-due` (neither
+was: no lane was due, or each due lane was left out for its review on the list, for an item of its
+wait that still holds or could not be read, for a run of it found just before the start, or for a
+worktree that could not be put back (`idle-loose`)). `idle-loose` does not count as a start or a
+note, so `idle-skipped 1 (none-due)` stands beside it. It has no such word beside `idle-held`,
+`idle-failed`, `idle-queued` or `idle-timeout`, after a `github-failed`, when the session states
+cannot be read, or when the ledger cannot be read and a senior's state there has ended.
+
+THE READY WATCH TARGETS. `ready_watch_targets` returns pull request names in board order, for the
+watch step of `script/orchestrator_pass.py` ("THE WATCH RUNS"). A node is one when every line below
+holds:
+
+- `isDraft` is false and `isCrossRepository` is false; a head commit exists;
+  `mergeStateStatus` is `CLEAN`; no check is running (`stale.checks_running`) and none failed
+  (`failed_checks` of `script/orchestrator_unstarted.py`); `autoMergeRequest` and `mergeQueueEntry`
+  are both null.
+- `stale.is_held` is false: no label of `stale.HOLD_LABELS` and no body line of `stale.HOLD_LINE`.
+- The owner line allows a run: `owner = stale.parse_owner(body)` is present; it is `none`; or
+  `stale.OWNER_HOST.fullmatch(owner)` names this host (`group(1).lower()` equal to
+  `junior.local_host().lower()`), at least one state in `step.states` has `owner == owner`, and
+  every such state has `status == 'ended'`; or
+  `stale.remote_owner_state(owner, node, commit, now, junior.local_host())[1]` is true. No owner
+  line, a live local owner, a live or stale-unreadable remote owner and an unknown local owner give
+  no target.
+- The author is trusted (`stale.wait_author_trusted`) and `stale.edited_comment` is false;
+  `fallback.open_ask` is false; with `line, _ = stale.waiting_state(stale.timed_events(node), body,
+  node.get('lastEditedAt') or node['createdAt'])`, `stale.review_wait(line)` is None: any review
+  wait, answered or not; and `stale.names_itself(line, pull_request)` is false.
+- `now - step.unstarted.last_progress(node, now) >=
+  datetime.timedelta(minutes=passing.STANDING_WATCH_MINUTES)`.
 
 THE REVIEWS. A review is asked for when every line below holds.
 
@@ -110,8 +133,8 @@ THE REVIEWS. A review is asked for when every line below holds.
     sweep, which names itself as the parent, asks.
 11. `passing.lane_runs` is false for `{'session': '', 'pull_request': ..., 'worktree': ...}`.
 
-The step shares the board read of `idle` and its early returns: no read with no room for a start,
-after a `github-failed`, or with no senior that ended here within `RETURN_HOURS`. A fresh `subagent`
+The step shares the board read of `idle` and its early returns: no read with no room for a start or
+after a `github-failed`. A fresh `subagent`
 senior holds the idle lanes only, and the asks go on, since a sweep often runs and `add` keeps one
 entry when both ask. The step asks before it starts the idle lanes. It takes no slot, no count of
 the day and nothing from `free` or `allowed`: the next pass starts the review, under the limits that
@@ -133,15 +156,15 @@ worktree, so its lane is found only when another session state on the host names
 with a worktree; otherwise the lane is left to the sweep. The two starts are per host. A `WAITING`
 line that stands only in the body is not read. Of several `WAITING` lines in one comment only the
 last is read, and of a wait that wraps only its first line. A review that a senior asks for with a
-line only in the body is left to the sweep. So is one on a host where no senior is known to have
-ended within `RETURN_HOURS`, and one whose worktree is on another host. A pass that has no credit or
-no room for a start asks for none. Two hosts with a worktree of the branch can each queue the
-review. A wait for a ruling, a tag, a soak or a date is not read. When no senior ended here within
-`RETURN_HOURS` the step reads no board, so a lane whose senior or wait ended before that, or whose
-wait ends then, is left to the sweep. Two hosts with a worktree of the branch can each start a
-senior, and the second stops at the owner line; a comment by anybody restarts the quiet hour; a
-lane that waits for a review and whose worktree is on no branch is left to the sweep;
-SWEEP_SETS_BLOCKED is as old as its last edit.
+line only in the body is left to the sweep. So is one whose worktree is on another host. A pass
+that has no credit or no room for a start asks for none. A ready pull request with an open review
+thread or a review wait gets no watch run, so its arming waits until the thread resolves or the
+sweep's `arm` route reads the review (`script/orchestrator_pass.py`, BUGS). Two hosts with a
+worktree of the branch can each queue the review. A wait for a ruling, a tag, a soak or a date is
+not read. Two hosts with a worktree of the branch can each start a senior, and the second stops at
+the owner line; a comment by anybody restarts the quiet hour; a lane that waits for a review and
+whose worktree is on no branch is left to the sweep; SWEEP_SETS_BLOCKED is as old as its last
+edit.
 
 Name: provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#544: this module,
 `IDLE_RETURNS`, `names`, `last_senior`, `idle_lane`, `brief`, `idle`,
@@ -156,8 +179,10 @@ and `none-due`: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#54
 `ended_subagents`: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544. `newest_run`,
 `last_touch` and the reasons that `idle_lane` returns: provisional, minted 2026-12-26 (UTC) in
 nifeos/agent_workflow#544. `ask_now` and `make_step`: provisional, minted 2026-12-28 (UTC) by
-lane/772-chain-steps. `Due`, `STAND_MINUTES`, `SWEEP_SETS_BLOCKED`, `moved_at` and the word
-`idle-loose`: provisional, minted 2026-12-29 (UTC) by lane/847-idle-draft.
+lane/772-chain-steps. `ready_watch_targets` and `Step.unstarted`: provisional, minted 2026-12-29
+(UTC) on lane/842-standing-lanes (nifeos/agent_workflow#842); the word `no-ended-senior` is removed
+2026-12-29 (UTC) on lane/842-standing-lanes. `Due`, `STAND_MINUTES`, `SWEEP_SETS_BLOCKED`,
+`moved_at` and the word `idle-loose`: provisional, minted 2026-12-29 (UTC) by lane/847-idle-draft.
 """
 
 import collections
@@ -539,6 +564,55 @@ def prune(round_, passing):
         round_.memory['idle'] = kept
 
 
+def ready_watch_targets(nodes, passing, sonnets, step, now):
+    """The pull requests of `nodes`, in board order, that a pass may start a watch run for ("THE
+    READY WATCH TARGETS")."""
+    junior, fallback, stale = step.junior, step.fallback, step.stale
+    host = junior.local_host().lower()
+    quiet = datetime.timedelta(minutes=passing.STANDING_WATCH_MINUTES)
+    found = []
+    for node in nodes:
+        if node['isDraft'] is not False or node['isCrossRepository'] is not False:
+            continue
+        commits = node['commits']['nodes']
+        commit = commits[0]['commit'] if commits else None
+        if commit is None or node['mergeStateStatus'] != 'CLEAN':
+            continue
+        if stale.checks_running(commit) or step.unstarted.failed_checks(commit):
+            continue
+        if node['autoMergeRequest'] is not None or node['mergeQueueEntry'] is not None:
+            continue
+        if stale.is_held(node):
+            continue
+        body = node['body']
+        owner = stale.parse_owner(body)
+        if owner is None:
+            continue
+        if owner != 'none':
+            matched = stale.OWNER_HOST.fullmatch(owner)
+            if matched is not None and matched.group(1).lower() == host:
+                states = [state for state in step.states if state.get('owner') == owner]
+                if not states or any(state.get('status') != 'ended' for state in states):
+                    continue
+            elif not stale.remote_owner_state(owner, node, commit, now, junior.local_host())[1]:
+                continue
+        if not stale.wait_author_trusted(node['author']) or stale.edited_comment(node):
+            continue
+        if fallback.open_ask(node, stale.wait_author_trusted):
+            continue
+        pull_request = sonnets.pull_request_of(node)
+        line, _ = stale.waiting_state(stale.timed_events(node), body,
+                                      node.get('lastEditedAt') or node['createdAt'])
+        if stale.review_wait(line) is not None:
+            continue
+        if stale.names_itself(line, pull_request):
+            continue
+        if now - step.unstarted.last_progress(node, now) < quiet:
+            continue
+        found.append(pull_request)
+    return found
+
+
 def make_step(round_, passing, sonnets, states, ids, records):
     """The `Step` of `script/orchestrator_sonnets.py` that the functions here take, over the session
     states and the ledger."""
@@ -547,6 +621,8 @@ def make_step(round_, passing, sonnets, states, ids, records):
     stale.load_review_trust = round_.review_trust
     step = sonnets.Step(round_, passing, junior.load_sonnet_fallback(), stale, None, None, None)
     step.states, step.ids, step.records = states, ids, records
+    step.unstarted = junior.load_beside('orchestrator_unstarted', os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), 'orchestrator_unstarted.py'))
     return step
 
 
@@ -612,16 +688,9 @@ def idle(round_, passing, sonnets, report, free, limit, allowed):
     try:
         ids, records = passing.ledger_agents(junior)
     except junior.Failure:
-        # with no senior's state that ended, the pass goes on, so that the sweep still runs
-        if senior_ended():
-            round_.count('return-ledger-unread')
-            return free, allowed, True
-        round_.count('idle-skipped', 'no-ended-senior')
-        return free, allowed, False
+        round_.count('return-ledger-unread')
+        return free, allowed, senior_ended()
     states = states + ended_subagents(junior, passing, records, states)
-    if not senior_ended():
-        round_.count('idle-skipped', 'no-ended-senior')
-        return free, allowed, False
     step = make_step(round_, passing, sonnets, states, ids, records)
     fallback, stale = step.fallback, step.stale
     fresh = fresh_subagent(junior, passing, records, states, round_.clock())
@@ -630,21 +699,25 @@ def idle(round_, passing, sonnets, report, free, limit, allowed):
         state = round_.module.snapshot()
         found, reviews = [], []
         for node in nodes:
+            if node['isDraft'] is not True:
+                continue
             review = review_due(node, passing, sonnets, step, state)
             if review is not None:
                 reviews.append((node, *review))
             lane = None if fresh else idle_lane(node, passing, sonnets, step, age_of, state)
             if isinstance(lane, tuple):
                 found.append((node, *lane))
+        ready = ready_watch_targets(nodes, passing, sonnets, step, round_.clock())
         return (sorted(found, key=lambda one: (one[1]['ended'], one[1]['session'])),
-                sorted(reviews, key=lambda one: one[2]))
+                sorted(reviews, key=lambda one: one[2]), ready)
 
     try:
         nodes = sonnets.read_board(round_, passing, stale, sonnets.OPEN_BOARD)
         round_.board = nodes
         open_here = {sonnets.pull_request_of(node).lower() for node in nodes}
         drafts = [node for node in nodes if node['isDraft'] is True]
-        due, reviews = round_.read(judge, drafts)
+        due, reviews, ready = round_.read(judge, nodes)
+        round_.ready_watches = ready
     except passing.ReadFailed as err:
         round_.notes.append(f'github-failed {err}')
         return free, allowed, False
