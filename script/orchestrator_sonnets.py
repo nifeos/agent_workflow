@@ -112,8 +112,7 @@ start or no credit is left, is seen only by a later pass. A branch whose commits
 also has is not put back. The own commits are as new as the clone's last fetch. A lane whose
 worktree could not be put back holds ordinary Claude work while it is due. A dry run says `would
 put back` also where the switch would refuse. A worktree in the middle of a bisect is put back
-too, since git only warns. The behavior in a paused rebase was not tested. The idle lanes do not
-put a worktree back until #847.
+too, since git only warns. The behavior in a paused rebase was not tested.
 
 Name: provisional, minted 2026-12-23 (UTC) by lane/388-pass-sonnet-senior: this module, `sonnets`,
 `SONNET_RUNS`, `PAGES`, `CLONES`, `pass-briefs/sonnet--<owner>--<repo>--<N>.md`, the key `sonnets`

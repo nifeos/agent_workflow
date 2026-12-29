@@ -5,7 +5,20 @@ description: >-
   fleet's dials within limits. It is hands off: it never commits, pushes, reviews, arms, merges,
   seats, sweeps or starts fleet sessions.
 mode: primary
+permissions:
+  - { action: "*", resource: "*", effect: deny }
+  - { action: read, resource: "*", effect: allow }
+  - { action: glob, resource: "*", effect: allow }
+  - { action: grep, resource: "*", effect: allow }
+  - { action: skill, resource: "*", effect: allow }
+  - { action: edit, resource: "*", effect: allow }
+  - { action: shell, resource: "*", effect: allow }
+  - { action: external_directory, resource: "*", effect: allow }
+  - { action: webfetch, resource: "*", effect: allow }
+  - { action: websearch, resource: "*", effect: allow }
+  - { action: subagent, resource: "*", effect: deny }
 ---
 Your definition is `agents/executive.md` in the nifeos/agent_workflow checkout that this file was
 loaded from (`$OPENCODE_CONFIG_DIR/../agents/executive.md` when that variable is set). Read it
-before anything else and follow it. If you cannot find it, stop and say so.
+before anything else and follow it. If you cannot find it, stop and say so. The permissions in this
+file's frontmatter and the plugin `opencode/plugins/executive_guard` enforce the definition's limits.
