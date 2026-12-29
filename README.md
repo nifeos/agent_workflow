@@ -66,7 +66,7 @@ could not be read. CI runs it on every pull request, and a pull request merges o
 `script/rework_report --selftest`,
 `script/scratch_sweep --selftest`, `script/run_scratch.py --selftest`,
 `script/low_risk_review.py --selftest`, `script/trial_review.py --selftest`,
-`script/executive_checks --selftest`,
+`script/executive_checks --selftest`, `script/executive_guard --selftest`,
 `script/issue_status --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
 The self-test of `script/opencode_junior` runs as one check for each of its parts, at the same time as
@@ -81,8 +81,9 @@ that asks for a review still needs the full `script/lint`, and CI always runs it
 `script/lint` runs `script/owners check` too, so an action script with no registered owner, a
 duplicate action or a missing owner definition is a red run.
 `script/stranger_run --selftest` checks the stranger runner's verdicts without starting a container.
-`script/rule_hook_plugin_test` checks that the opencode plugin refuses what the rule hook refuses, and
-refuses every call when the hook cannot run.
+`script/rule_hook_plugin_test` drives both the rule hook plugin and the executive guard plugin,
+and checks that each refuses what its script refuses and refuses every call when the script cannot
+run.
 A separate job, `reproduction`, runs `script/reproduction live`, which starts three blocks of our own
 in the real container. It is not a required check, because it pulls an image.
 A separate job, `coverage`, reports on each pull request the share of each Python script's lines that
@@ -716,7 +717,8 @@ you then delete.
 Under opencode the same script runs through `opencode/plugins/rule_hook`, before every shell and
 `subagent` tool call, with `"harness": "opencode"` in the event: a shell call carries the session
 id, its parent session and its first message, and a `subagent` call is an Agent call.
-`script/rule_hook_plugin_test` covers the plugin's refusals and the child's line, with a stand-in
+`script/rule_hook_plugin_test` drives both the rule hook plugin and the executive guard plugin,
+covering the rule hook's refusals and the child's line, and the guard's refusals, with a stand-in
 for opencode's context. The hook binds the session's row to the line its brief names, or mints it
 under its parent session, and at a `subagent` call it mints the child and puts the child's line at
 the top of its prompt. An opencode junior's owner string is `opencode@<host>/<its uuid>`, from the
@@ -1719,6 +1721,24 @@ A check changes a dial of the host policy file only through `script/executive_ch
 policy loads and keeps a copy `orchestrator.toml.bak-<UTC time>`. A hold is a bullet under
 `## Holds` at the top of `directions.md`; both checks read that section first, and a hold stops a
 check changing that dial until its event has come.
+
+`script/executive_guard` and the opencode plugin `opencode/plugins/executive_guard` enforce the
+limits of `agents/executive.md`: the plugin runs the guard before every tool call of the `executive`
+agent, and the permissions in `opencode/agents/executive.md` deny the tools outside the definition.
+The guard allows reading and searching, edits to `directions.md`, `seat-briefs/*.md`,
+`executive-message.md`, `dial-log.md`, `executive-handoff.md`, `readings.csv` and the memory folder,
+`script/executive_checks set`, `script/orchestrator status` and `pass --dry-run`, the launcher's
+`status`, `routes` and `session-config`, `tmux` pane reads, `systemctl` and `crontab -l` reads, the
+allowed `gh` reads and issue writes, and `triage.py set-priority`, `hold` and its reads. It refuses
+commits, pushes, merges, reviews and repository settings, starts of agents or sessions, `xargs`,
+unanalysed shells, direct writes to `orchestrator.toml`, and edits to any other path, so the
+executive cannot edit the guard or its plugin with its edit tools, though a shell write inside the
+checkout is not restricted. The one approved
+Priority write goes through `python3 agents/repo-owner/scripts/triage.py set-priority`, while every
+other direct `gh api` write is refused. A file `executive-guard.report` directly in the policy
+folder puts the guard in report mode: it appends a line `<UTC> would refuse <reason>: <tool>
+<text>` to `executive-guard.log` beside the policy file, prints the same line on stderr, and allows
+the call. `EXECUTIVE_GUARD_REPORT` is ignored; the marker is the only switch.
 
 `timer on` installs four systemd user units from `script/systemd/`:
 `agent-workflow-executive-dial.service`, `agent-workflow-executive-dial.timer`,

@@ -41,6 +41,7 @@ script/trial_review.py --selftest
 script/scratch_sweep --selftest
 script/run_scratch.py --selftest
 script/executive_checks --selftest
+script/executive_guard --selftest
 agents/intake/scripts/intake_read.py --selftest
 agents/intake/scripts/intake_sessions.py --selftest
 agents/intake/scripts/intake_write.py --selftest
