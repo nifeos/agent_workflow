@@ -59,7 +59,10 @@ an environment variable of its own, and a connect to 127.0.0.2 waits before it t
 when either fix is reverted. In `hand-off-number`, a senior hands its junior off with the number of
 the issue and then with that of its pull request, and a record that names the issue is put in the
 place of the second (nifeos/agent_workflow#554). It fails when the first is recorded, or when
-`junior-start` leaves the other waiting for the next pass.
+`junior-start` leaves the other waiting for the next pass. In `instructions-reordered`, a session
+that was told its two `AGENTS.md` files in another order than the launcher names them in is
+continued (nifeos/agent_workflow#738). It fails when the stand-in for opencode refuses the order, as
+opencode does, or when the session does not keep its own.
 
 Each scenario prints `rehearsal <name>: pass (<seconds> s)` or `rehearsal <name>: FAIL`, then one
 line for each failed expectation with what it got and wanted, then the output files of the role
@@ -76,8 +79,8 @@ is still in its file, with runs of white space in both made one space, and fails
 rehearsal instead of passing a command nobody runs.
 
 BUGS.
-- No junior runs in any scenario: `hand-off-number` rehearses the request and a start that is
-  refused, and not one that starts a junior.
+- No junior does a lane's work in any scenario: `hand-off-number` rehearses the request and a start
+  that is refused, and the junior of `instructions-reordered` only starts, ends and is continued.
 - Which issues belong together is a model's judgment and is not rehearsed: `issues-bundled` names
   them.
 - The refill comes from the next seat. A seat that has filled the pool does not launch again when
@@ -106,12 +109,14 @@ BUGS.
 
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 import re
 import shlex
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -2256,6 +2261,7 @@ def hand_off_number(scenario, tmp, out, env):
     with open(brief, 'w', encoding='utf-8') as f:
         f.write('Carry out the specification.\n')
     for words in (['init', '--quiet', '-b', 'lane/2-example', worktree],
+                  ['-C', worktree, 'remote', 'add', 'origin', f'https://github.com/{repo}.git'],
                   ['-C', worktree, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
                    'commit', '--quiet', '--allow-empty', '-m', 'one']):
         made = run(['git', *words], env)
@@ -2337,6 +2343,83 @@ def hand_off_number(scenario, tmp, out, env):
     scenario.expect('refused is empty', load_json(env['REHEARSAL_GITHUB'])['refused'], [])
 
 
+def instructions_reordered(scenario, tmp, out, env):
+    """A continued session keeps the instruction files in the order opencode's store holds for it,
+    though the launcher names them from the outermost folder inwards (nifeos/agent_workflow#738)."""
+    home = os.path.realpath(env['HOME'])
+    worktree = os.path.join(home, 'worktree')
+    brief = os.path.join(tmp, 'brief.md')
+    with open(brief, 'w', encoding='utf-8') as f:
+        f.write('Carry out the specification.\n')
+    for words in (['init', '--quiet', '-b', 'lane/4-example', worktree],
+                  ['-C', worktree, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
+                   'commit', '--quiet', '--allow-empty', '-m', 'one']):
+        made = run(['git', *words], env)
+        if made.returncode != 0:
+            scenario.failures.append(f'the worktree: got {made.stderr!r}, want a repository')
+            return
+    home_rules = os.path.join(home, 'AGENTS.md')
+    worktree_rules = os.path.join(worktree, 'AGENTS.md')
+    with open(home_rules, 'w', encoding='utf-8') as f:
+        f.write('home rules\n')
+    with open(worktree_rules, 'w', encoding='utf-8') as f:
+        f.write('worktree rules\n')
+    store = os.path.join(tmp, 'opencode.db')
+    env.update(OPENCODE_DB=store, FAKE_OPENCODE_INSTRUCTIONS='1',
+               FAKE_OPENCODE_EXPORT='1', FAKE_OPENCODE_SAY='done')
+    launcher = junior_of(env)
+
+    def stored(session):
+        with contextlib.closing(sqlite3.connect(store)) as db:
+            row = db.execute(
+                'select b.value from instruction_state s join instruction_blob b on b.hash = '
+                "json_extract(s.current_values, '$.\"core/instructions\"') "
+                'where s.session_id = ?', (session,)).fetchone()
+        return [entry['path'] for entry in json.loads(row[0])] if row else []
+
+    def reverse(session):
+        with contextlib.closing(sqlite3.connect(store)) as db, db:
+            row = db.execute(
+                'select b.value from instruction_state s join instruction_blob b on b.hash = '
+                "json_extract(s.current_values, '$.\"core/instructions\"') "
+                'where s.session_id = ?', (session,)).fetchone()
+            value = json.dumps(list(reversed(json.loads(row[0]))))
+            digest = hashlib.sha256(value.encode('utf-8')).hexdigest()
+            db.execute('insert or replace into instruction_blob (hash, value) values (?, ?)',
+                       (digest, value))
+            db.execute('insert or replace into instruction_state (session_id, current_values) '
+                       'values (?, ?)', (session, json.dumps({'core/instructions': digest})))
+
+    started = run([launcher, 'start', worktree, brief, '--parent', 'none', '--detach',
+                   '--pull-request', 'nifeos/example#4'], env)
+    scenario.write(out, 'start', started.stdout + started.stderr)
+    session = session_of(started.stdout)
+    if session is None:
+        scenario.failures.append(f'the junior starts: got {started.stdout!r}, want a session')
+        return
+    waited = run([launcher, 'wait', session, '--timeout', str(scenario.limit())], env)
+    scenario.write(out, 'start-wait', waited.stdout + waited.stderr)
+    lines = waited.stdout.splitlines()
+    scenario.expect('start ends well',
+                    (waited.returncode, 'exit 0' in lines,
+                     [line for line in lines if line.startswith('error ')], stored(session)),
+                    (0, True, [], [home_rules, worktree_rules]))
+    # rehearsal: reverse the list to the order a session was told before #718
+    reverse(session)
+    continued = run([launcher, 'continue', worktree, session, brief, '--detach'], env)
+    scenario.write(out, 'continue', continued.stdout + continued.stderr)
+    if continued.returncode != 0:
+        scenario.failures.append(f'the junior continues: got {continued.returncode}, want 0')
+        return
+    waited = run([launcher, 'wait', session, '--timeout', str(scenario.limit())], env)
+    scenario.write(out, 'continue-wait', waited.stdout + waited.stderr)
+    lines = waited.stdout.splitlines()
+    scenario.expect('continue ends well',
+                    (waited.returncode, 'exit 0' in lines,
+                     [line for line in lines if line.startswith('error ')], stored(session)),
+                    (0, True, [], [worktree_rules, home_rules]))
+
+
 # name: (function, orchestrator policy, first GitHub state)
 SCENARIOS = {
     'slots-kept': (slots_kept, POLICY.format(slots=1), followed_state),
@@ -2357,6 +2440,8 @@ SCENARIOS = {
     'rework-report-macos': (rework_report_macos, POLICY.format(slots=1), empty_state),
     'sandbox-macos': (sandbox_macos, POLICY.format(slots=1), empty_state),
     'hand-off-number': (hand_off_number, POLICY.format(slots=1), one_example_state),
+    'instructions-reordered': (instructions_reordered, POLICY.format(slots=1),
+                               one_example_state),
 }
 
 

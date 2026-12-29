@@ -15,11 +15,17 @@ configuration no file
 configuration an unreadable file is refused
 configuration pins and files
 configuration files alone
+configuration the order a session was told is kept
+configuration with a file the session was not told, the outermost comes first
+configuration the files a store says a session was told
+configuration a store that is not there tells nothing
 configuration pins alone
 configuration neither
 configuration instructions from another source are refused
 configuration a start gets the switch and the file of the folder
 configuration a continue gets them too
+configuration a start names the outermost file first
+configuration a continue keeps the order its session was told
 configuration a probe gets the switch and its pins alone
 configuration a route copy, the pins and the file stand together
 configuration a refused start leaves no route copy

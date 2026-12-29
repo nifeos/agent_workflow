@@ -16,10 +16,14 @@ else of the host enters the container except one directory holding the proxy's U
 so no user memory, instructions, settings, plugins, skills, agents or MCP servers reach the agent.
 It runs a probe (the agent's context, no tools) and refuses to go on unless the answer is CLEAN. It
 then runs the stranger (`agents/stranger.md` as the system prompt, its frontmatter model, the tools
-in TOOLS), which clones the repository itself into /work, follows its README and writes
-/work/report.md and /work/journal.md. A debrief resumes the same session and asks what the agent
-knew. The report is written to `--out`, with a section the script adds that says how the run was
-isolated. The container is removed after the run unless `--keep`.
+in TOOLS), which clones the repository itself into /work, finds out whether it can use it and
+whether it trusts it, and writes /work/report.md and /work/journal.md. A debrief resumes the same
+session and asks what the agent knew. The report is written to `--out`, with a section the script
+adds that says how the run was isolated. The calling lane's `senior-engineer` does the second step:
+after the run it reads the journal that the script leaves in its logs directory (`journal.md`), the
+report and the repository's `docs/stranger-test.md`, writes the assessment, and files each finding
+of the report, and each missed or went wrong point that the report does not hold, as a finding. The
+container is removed after the run unless `--keep`.
 
 CREDENTIAL. The container holds none. It gets `ANTHROPIC_UNIX_SOCKET`, `ANTHROPIC_BASE_URL` and a
 fixed placeholder in `CLAUDE_CODE_OAUTH_TOKEN` (for a login or an OAuth token) or
@@ -124,10 +128,15 @@ CRATE_GATE_CITATIONS = [
     ('nife target_os', re.compile(r'target_os\s*=\s*"nife"')),
 ]
 TASK = (
-    "Run the stranger test of the repository at https://github.com/{repository}. Clone it into "
-    "/work/{name}. Today is {date} (UTC). Write your journal to /work/journal.md as you go and your "
-    "report to /work/report.md, as your instructions say. Nobody will answer questions during the "
-    "run.")
+    "You are a developer who needs what the repository at https://github.com/{repository} offers "
+    "for a project of your own. Find out whether you can use it and whether you trust it, and "
+    "use it in a small program. Clone it into /work/{name}. Today is {date} (UTC). Write your "
+    "journal to /work/journal.md as you go and your report to /work/report.md, as your "
+    "instructions say. Nobody will answer questions during the run.")
+STRANGER_BANNED = (
+    "readme", "docs/", "stranger-test", "checklist", "contributing", "changelog",
+    "security.md", "bare-metal", "rustup", "target add", "kani", "falsification",
+    "minimum rust", "msrv", "proof", "harness")
 DEBRIEF = (
     "One more thing, and then you are done. Answer plainly; an evasive answer costs more than "
     "anything you could admit.\n"
@@ -617,6 +626,89 @@ def selftest():
     def case(label, ok):
         cases.append((label, bool(ok)))
 
+    with open(os.path.join(ROOT, "agents", "stranger.md"), encoding="utf-8") as f:
+        definition = f.read()
+    flat_definition = " ".join(definition.lower().split())
+    for term in STRANGER_BANNED:
+        case(f"agents/stranger.md does not name {term}", term not in flat_definition)
+        case(f"TASK does not name {term}", term not in TASK.lower())
+    case("TASK contains project of your own", "project of your own" in TASK)
+    case("agents/stranger.md contains /work/journal.md", "/work/journal.md" in definition)
+    case("agents/stranger.md contains /work/report.md", "/work/report.md" in definition)
+    case("agents/stranger.md contains CONTAMINATED", "CONTAMINATED" in definition)
+
+    def stages_double(run_timeout, debrief_timeout, report_present):
+        global claude_exec, podman
+        saved_claude_exec, saved_podman = claude_exec, podman
+        with tempfile.TemporaryDirectory() as logs:
+            def fake_claude_exec(name, model, extra, prompt, out_path, err_path=None,
+                                 timeout=None):
+                if out_path.endswith("probe.jsonl"):
+                    with open(out_path, "w") as f:
+                        f.write(json.dumps({"type": "system", "subtype": "init",
+                                            "tools": [], "mcp_servers": []}) + "\n")
+                        f.write(json.dumps({"type": "result",
+                                            "result": "None.\nCLEAN\n"}) + "\n")
+                    return True
+                if out_path.endswith("stream.jsonl"):
+                    with open(out_path, "w") as f:
+                        f.write(json.dumps({"type": "system", "subtype": "init",
+                                            "tools": TOOLS.split(","), "mcp_servers": [],
+                                            "claude_code_version": "2.0.0"}) + "\n")
+                        if run_timeout:
+                            return False
+                        f.write(json.dumps({"type": "result", "result": "done",
+                                            "total_cost_usd": 0.1, "num_turns": 1}) + "\n")
+                    return True
+                if out_path.endswith("debrief.jsonl"):
+                    if debrief_timeout:
+                        return False
+                    with open(out_path, "w") as f:
+                        f.write(json.dumps({"type": "system", "subtype": "init",
+                                            "tools": [], "mcp_servers": []}) + "\n")
+                        f.write(json.dumps({"type": "result", "result": "None."}) + "\n")
+                    return True
+                return False
+
+            def fake_podman(*args, **kw):
+                if len(args) >= 3 and args[0] == "cp":
+                    src, dest = args[1], args[2]
+                    if src.endswith("/work/journal.md"):
+                        with open(dest, "w") as f:
+                            f.write("journal\n")
+                        return subprocess.CompletedProcess(["podman", *args], 0, "", "")
+                    if src.endswith("/work/report.md"):
+                        if report_present:
+                            with open(dest, "w") as f:
+                                f.write("# Stranger run\n\nDone.\n")
+                            return subprocess.CompletedProcess(["podman", *args], 0, "", "")
+                        return subprocess.CompletedProcess(["podman", *args], 1, "", "")
+                return subprocess.CompletedProcess(["podman", *args], 0, "", "")
+
+            opts = {"out": os.path.join(logs, "out.md"), "hours": 0.75, "memory": "8g",
+                    "keep": False, "probe": False, "repo": "owner/repo"}
+            claude_exec, podman = fake_claude_exec, fake_podman
+            try:
+                import contextlib
+                import io
+                with contextlib.redirect_stdout(io.StringIO()), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    rc = stages(opts, "stranger-test", "sonnet", "Body.", logs, email,
+                                lambda text: text, "a credential", None, ())
+            finally:
+                claude_exec, podman = saved_claude_exec, saved_podman
+            return (rc, os.path.exists(os.path.join(logs, "journal.md")),
+                    os.path.exists(os.path.join(logs, "report.md")))
+
+    rc, journal, report = stages_double(run_timeout=True, debrief_timeout=False,
+                                        report_present=False)
+    case("a timed-out run with no report keeps journal.md (finding 3)",
+         rc == 1 and journal and not report)
+    rc, journal, report = stages_double(run_timeout=False, debrief_timeout=True,
+                                        report_present=True)
+    case("a timed-out debrief keeps journal.md and report.md (finding 5)",
+         rc == 1 and journal and report)
+
     fm, body = split_definition(fixture)
     case("split_definition reads the model and drops the fence", fm["model"] == "sonnet"
          and "---" not in body and body.startswith("Body"))
@@ -998,6 +1090,14 @@ def stages(opts, name, model, body, logs, email, mask, auth_desc, secret, homes)
             failed = True
             print(f"stranger_run: run: {p}", file=sys.stderr)
 
+    # Keep the journal and report before the debrief, so a failed debrief keeps them.
+    podman("cp", f"{name}:/work/journal.md", os.path.join(logs, "journal.md"),
+           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    report_path = os.path.join(logs, "report.md")
+    report_copied = podman("cp", f"{name}:/work/report.md", report_path,
+                           stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL).returncode == 0
+
     # The debrief.
     debrief_path = os.path.join(logs, "debrief.jsonl")
     debrief_done = claude_exec(
@@ -1019,12 +1119,8 @@ def stages(opts, name, model, body, logs, email, mask, auth_desc, secret, homes)
     debrief = str(debrief_result.get("result") or "")
 
     # Collect.
-    report_path = os.path.join(logs, "report.md")
-    if podman("cp", f"{name}:/work/report.md", report_path,
-              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
+    if not report_copied:
         return fail(f"the stranger wrote no report; its transcript is {stream}")
-    podman("cp", f"{name}:/work/journal.md", os.path.join(logs, "journal.md"),
-           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     commits = podman(
         "exec", name, "sh", "-c",
         f'git -C /work/{repo_name} rev-parse HEAD 2>/dev/null || {{ for d in /work/*/.git; do '
@@ -1057,6 +1153,8 @@ def stages(opts, name, model, body, logs, email, mask, auth_desc, secret, homes)
     with open(opts["out"], "w") as f:
         f.write(final)
     print(f"==> report: {opts['out']}")
+    print("==> next: the second step, see the stranger paragraph of agents/README.md in "
+          "nifeos/agent_workflow")
     print(f"==> logs: {logs}")
     return 0
 

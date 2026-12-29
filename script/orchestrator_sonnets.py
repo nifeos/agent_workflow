@@ -1,16 +1,16 @@
 """The step of a pass that starts the Claude senior of a lane that is due.
 
 `script/orchestrator_pass.py` imports this module in `Round.sonnets` and calls `sonnets`; it is not
-a command. The launcher's proof (`refuse_sonnet_start` with `script/sonnet_fallback.py`,
-`refuse_opus_start` with `script/security_senior.py`) stays the only judge of a start: every test
-here only withholds one.
+a command. The launcher's proof (`refuse_sonnet_start` with `script/sonnet_fallback.py`; the
+left-over `refuse_opus_start` with `script/security_senior.py` goes with nifeos/agent_workflow#867)
+stays the only judge of a start: every test here only withholds one.
 
 THE SONNET SENIORS. With no slot, start of the day or credit left, the step reads nothing. Else it
 reads the draft pull requests of both organizations with the query of `script/stale_lanes` and
 `BOARD`, in pages, until there is no next one. A failed, malformed or too long answer, and a failed
 read of the trust, is noted as `github-failed <message>`; nothing starts, the memory stays and the
 pass goes on. It keeps a draft that is not from a fork, whose author is trusted and whose comments
-carry a trusted `STOP sonnet-fallback`, and each Opus lane (below), and drops the entry in `sonnets`
+carry a trusted `STOP sonnet-fallback`, and drops the entry in `sonnets`
 of `pass.json` of every other pull request. A kept one labelled `needs-architect` or `needs-bench`
 is skipped, and its entry stays.
 
@@ -62,53 +62,34 @@ only them out of the body, and to go on with the lane. No other text of GitHub g
 save the names of those items. A queued or timed out start ends the pass's starts; a refused one is
 counted `sonnet-failed (<pull request> <message>)`, and the next lane is tried.
 
-THE ASKS. When only a person or another agent can clear what stops the start of a Claude senior,
-the pass asks on the pull request (`script/orchestrator_asks.py`, which says what is published and
-its bounds): on a lane held as `sonnet-held` or `opus-held` with no worktree, after `SONNET_RUNS`
-runs, or by a release that the proof refuses for a security class or a list longer than one read
-shows; on a start counted `sonnet-failed` or `opus-failed` whose message names the security class or
-a list longer than one read shows; and on the `START_TRIES`th other refused start of one event,
+THE ASKS. When only a person or another agent can clear what stops the start of a Claude Sonnet
+senior, the pass asks on the pull request (`script/orchestrator_asks.py`, which says what is
+published and its bounds): on a lane held as `sonnet-held` with no worktree, after `SONNET_RUNS`
+runs, or by a release that the proof refuses for a list longer than one read
+shows; on a start counted `sonnet-failed` whose message names a list longer than one read shows;
+and on the `START_TRIES`th other refused start of one event,
 which the entry counts in `failed`. A refusal that says a senior already runs or waits, or that the
 host is full, counts nothing. The entry keeps the cause that was asked about as `asked`. A dry run
-prints `would ask <pull request> <cause>`. An Opus lane is asked about in the same way, with a text
-of its own.
+prints `would ask <pull request> <cause>`. The Opus lane's ask text, its causes and its `opus`
+words stay with the left-over Opus senior for nifeos/agent_workflow#867.
 
 AN ITEM OF A WAIT. `read_board` puts a reader of items on each node, which reads an item once in a
 pass (`Round.item_end`). An item that cannot be read leaves its lane not due, and the pass counts
 `claude-wait-unread <pull request>` once for each such lane. It does not hold ordinary work. The
 reader serves the list of `script/orchestrator_unstarted.py` too, at any `claude_seniors`, where a
-lane whose items ended is listed as `it waits for a Claude Opus senior`.
+lane whose items ended is listed as `it waits for a Claude Sonnet senior`.
 
-THE OPUS SENIORS. `claude_seniors` of `[host]` bounds the Claude Code seniors, Opus and Sonnet
-together, that the host runs at once. At 0, which it is when absent, no label and no class is read
-and no lane is an Opus lane. Over 0, an Opus lane is a draft that is not from a fork, by a trusted
-author, with the label `security` or a body for which `class_line` of `script/senior_model` gives
-`yes`; one with a `STOP sonnet-fallback` too is an Opus lane, since the Sonnet proof refuses it. A
-lane that is security only by a file or by the issue it closes is not found, since the board's
-query reads neither; the launcher still refuses an opencode senior there, and the agent that routes
-the lane adds the label (`skills/queue/SKILL.md`, "The Opus senior").
+THE OPUS SENIORS. `classes` and `security` are None at any `claude_seniors`, so `opus_lane` is
+false and a lane with the STOP is a `sonnet` lane whatever its class. The Opus functions and the
+`opus` path of `Step` stay with the Opus senior for nifeos/agent_workflow#867, and no pass reaches
+them now.
 
-An Opus lane is due only on an answered plan or final review, the end of the junior it waits on, or
-the end of a named wait (`script/sonnet_fallback.py`, "WHAT ENDS A WAIT"):
-`event_refusal` of the launcher's proof gives no reason and there is a wait. A draft with no wait
-line starts nobody, since a lane with the owner `none` may be held for a reason that only prose
-says. Every trusted event counts, and the body does, as in that proof. A `Blocked-by:` line does
-not hold the lane on an answered review, since that is work on a blocked lane too; the end of a
-named wait reads the body for holds. At most `SONNET_RUNS` runs follow one event. The owner line of
-an ended junior is released as for a Sonnet senior, with the proof of `script/security_senior.py`
-asked about the body as it would read with `none`.
-
-The rest is as for a Sonnet senior, with `opus` in place of `sonnet` in each word, save
-`sonnet-ledger-unread`, which stands for the step, and in the brief's file and the model. A lane for
-which the bound is full is counted `opus-bound` (`<pull request> <live> of <bound> Claude seniors
-run`) and its new entry is dropped; the live Sonnet seniors count too.
-
-A REFUSAL BY THE SUBSCRIPTION. Over a bound of 0, while a run of a Claude senior on this host ended
-`launcher error` less than `HAND_OFF_MINUTES` ago, whatever its message, the step starts and
-releases nothing, counts `claude-rests` with the reason, and the pass goes on. After that, while
-such a failure is still the newest end of a Claude senior on this host, a pass makes one Claude
-start, Opus or Sonnet, and no second. Both are read from the session states, so a lost `pass.json`
-does not forget them.
+A REFUSAL BY THE SUBSCRIPTION. Over a `claude_seniors` of 0, while a run of a Claude senior on
+this host ended `launcher error` less than `HAND_OFF_MINUTES` ago, whatever its message, the step
+starts and releases nothing, counts `claude-rests` with the reason, and the pass goes on. After
+that, while such a failure is still the newest end of a Claude senior on this host, a pass makes
+one Sonnet start and no second. Both are read from the session states, so a lost `pass.json` does
+not forget them.
 
 BUGS. A junior's end over `RETURN_HOURS` old is left to the sweep. A lane that names a dead Sonnet
 senior waits for the sweep. A lane with no state on this host is started by no pass here. A lane
@@ -116,15 +97,13 @@ whose senior was started with `--issue`, in a repository of which no session sta
 names a directory, is counted `sonnet-elsewhere`. With a `per_owner` of 1 this step starts nothing.
 A running Sonnet senior counts against `per_owner` as a run with the owner `none`, so with a
 `per_owner` of 2 no pass starts a watch run until it ends. The credit word of the fleet's provider
-holds a Sonnet start and an Opus start too, although they run on Claude. After an ask was ruled
-and its cause still holds, the lane is tried again every hour and only `pass.log` says so. A lane
-that is security only by a file or by the issue it closes is not found until an agent that routes it
-adds the label, and one that no agent routes waits for a person. A host on which Claude Code starts
+holds a Sonnet start too, although it runs on Claude. After an ask was ruled
+and its cause still holds, the lane is tried again every hour and only `pass.log` says so. A host
+on which Claude Code starts
 no senior at all, such as one that is logged out, asks nothing: `claude-rests` in `pass.log` says
-it. A finished security draft that nobody marked ready, and whose newest wait is an answered review,
-gets up to `SONNET_RUNS` runs when the key is first set. A wait that only the body states is not
-seen as answered once the body is edited after the review. A lane with a dead Opus senior on its
-owner line waits for the sweep. A wait that ends while the board is not read, because no slot, no
+it. A wait that only the body states is not
+seen as answered once the body is edited after the review. The remaining bugs about an Opus lane
+or an Opus senior go with nifeos/agent_workflow#867. A wait that ends while the board is not read, because no slot, no
 start or no credit is left, is seen only by a later pass. A branch whose commits another branch
 also has is not put back. The own commits are as new as the clone's last fetch. A lane whose
 worktree could not be put back holds ordinary Claude work while it is due. A dry run says `would
@@ -172,8 +151,6 @@ SCRATCH = 'pr-review'
 BOARD = 'is:pr is:open is:public draft:true archived:false org:nifeos org:partsfoundry'
 OPEN_BOARD = 'is:pr is:open is:public archived:false org:nifeos org:partsfoundry'
 WAITS_ON_A_PERSON = ('needs-architect', 'needs-bench')
-ORIGIN = (r'(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)'
-          r'{}(?:\.git)?/?')
 
 
 def pull_request_of(node):
@@ -302,8 +279,7 @@ class Step:
 
     def of_repository(self, directory, repository):
         url = self.git(directory, 'remote', 'get-url', 'origin')
-        return url is not None and re.fullmatch(
-            ORIGIN.format(re.escape(repository)), url.strip().lower()) is not None
+        return url is not None and self.junior.is_origin_of(url, repository)
 
     def clones(self, repository):
         """A generator of `(directory, blocks)` for at most `CLONES` of the directories that
@@ -593,7 +569,6 @@ class Step:
         launcher's proof would then start its `kind` of senior. `new` says that this pass made
         `entry`."""
         round_, junior, stale = self.round, self.junior, self.stale
-        security = junior.load_beside('senior_model', junior.SENIOR_MODEL_PATH).security_refusal
 
         def proof():
             node = self.fallback.read(pull_request, round_.gh_read)
@@ -606,7 +581,7 @@ class Step:
                                              stale.wait_author_trusted, self.classes,
                                              junior.junior_state)
             return self.fallback.refusal(node, pull_request, stale, stale.wait_author_trusted,
-                                         security, junior.junior_state)
+                                         junior.junior_state)
 
         try:
             reason = round_.read(proof)
@@ -634,15 +609,13 @@ class Step:
 
 
 def sonnets(round_, passing, free, limit, allowed):
-    """Start the Claude seniors that are due: `(free, allowed, stop)`, where `stop` ends the pass's
-    new starts. `allowed` is only tested: a Claude run says nothing about the fleet's provider.
+    """Start the Claude Sonnet seniors that are due: `(free, allowed, stop)`, where `stop` ends
+    the pass's new starts. `allowed` is only tested: a Claude run says nothing about the fleet's
+    provider.
 
-    Sets `round_.security_lanes` at its last `return`, when `claude_seniors` is over 0, the step
-    looked at every lane it keeps, started no senior and left behind no Opus lane that is due. An
-    Opus lane that is not on a person's label is due when `opus_refusal` gives no reason. It is
-    not left behind when this host cannot start it, somebody runs there, or its owner line names
-    an owner other than `none` of whom the lane has no ended junior. A lane whose worktree is left
-    is not left behind."""
+    `classes` and `security` are None at any `claude_seniors`, so `opus_lane` is false and a lane
+    with the STOP is a `sonnet` lane whatever its class; the `security_lanes` flag stays for the
+    left-over Opus lane for nifeos/agent_workflow#867."""
     if not round_.room(free, limit, allowed):
         return free, allowed, False
     junior = round_.junior
@@ -651,9 +624,6 @@ def sonnets(round_, passing, free, limit, allowed):
     stale.load_review_trust = round_.review_trust
     seniors = round_.policy['claude_seniors']
     classes = security = None
-    if seniors > 0:
-        classes = junior.load_beside('senior_model', junior.SENIOR_MODEL_PATH)
-        security = junior.load_beside('security_senior', junior.SECURITY_SENIOR_PATH)
     asks = junior.load_beside('orchestrator_asks', os.path.join(
         os.path.dirname(os.path.abspath(__file__)), 'orchestrator_asks.py'))
     try:

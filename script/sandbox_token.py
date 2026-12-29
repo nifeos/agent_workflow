@@ -82,8 +82,8 @@ self-test has met the macOS answers only from stand-ins in `script/rehearsal`. O
 waits `FETCH_TIMEOUT` for a socket whose broker is gone. On Python 3.10, 3.11 and 3.12, and on
 3.9.25, a `stop()` that is called again, after a signal handler that raised ended the first call,
 can return `False` before the broker's thread has revoked the tokens, and self-test case 5 fails
-there; 3.9.6, 3.13 and 3.14 wait for the thread. Self-test case 8 does not run on Python before 3.11
-because `installation_tokens` imports `tomllib`. Python may add `LC_CTYPE` to the
+there; 3.9.6, 3.13 and 3.14 wait for the thread. Self-test cases 8 and 12 do not run on Python
+before 3.11 because `installation_tokens` imports `tomllib`. Python may add `LC_CTYPE` to the
 environment that COMMAND gets, when no locale is set. `run` gives COMMAND the
 token that lives when it starts, so a command that runs longer than that token fails then. The token
 is in the environment of COMMAND and of every process that it starts, and so in a core dump of one.
@@ -1218,6 +1218,8 @@ def _expect_ready(process):
 
 
 def _expect_end(process, home, code, err=b"", revocations=1):
+    if process.stdin.closed:
+        process.stdin = None  # before Python 3.13, `communicate` flushes it and fails
     out, found = process.communicate(timeout=WAIT)  # closes standard input
     _expect((process.returncode, out, found) == (code, b"", err),
             f"{os.path.basename(home)}: {process.returncode} {out} {found}")
@@ -1227,8 +1229,8 @@ def _expect_end(process, home, code, err=b"", revocations=1):
 
 
 def _case_serve(directory):
-    if not sys.platform.startswith("linux"):
-        return
+    if not sys.platform.startswith("linux") or sys.version_info < (3, 11):
+        return  # as in case 8, `installation_tokens` imports `tomllib`
     fixture = os.path.join(directory, "serve.py")
     with open(fixture, "w", encoding="utf-8") as handle:
         handle.write(f"MODULE = {os.path.abspath(__file__)!r}{_SERVE_FIXTURE}")

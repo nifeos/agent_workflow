@@ -286,8 +286,8 @@ needs the configured decision-maker's approval.
 
 `security` adds the label `security` to an issue, creating the label first when the repository has
 none, and prints `#<N>: security`. A repository owner runs it when the issue's lane is security
-work (`agents/repo-owner.md`, test 6), and `script/opencode_junior` then refuses an opencode senior
-on the issue where its host runs Claude seniors. It takes no `--label` and no `--dry-run`.
+work (`agents/repo-owner.md`, test 6); the label picks the reviewers (`script/senior_model`). It
+takes no `--label` and no `--dry-run`.
 `release --label security` takes the label off again.
 
 `script/orchestrator pass` reads `for_owner`, not `stale`, and starts a full owner run, never a
@@ -341,7 +341,8 @@ BUGS.
 22. `script/opencode_junior`'s `launchable_count` reads `open_issues`, which carries no body, so it
     still counts an issue that a `Not before:` line holds.
 23. `not_before` takes a fence marker indented by four or more spaces as a fence, so an unpaired one
-    hides a later `Not before:` line.
+    hides a later `Not before:` line. So does a code block that opens on a list item's own line,
+    such as `- ```sh`, since only its closing marker is seen.
 
 Name: the command security is provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495,
 and so are NATIVE_QUERY, SET_PRIORITY_MUTATION, SET_TYPE_MUTATION and write_native, minted
@@ -2101,8 +2102,7 @@ def main(argv):
             return 0
         if args.command == 'security':
             ensure_label(args.repo, 'security', palette.color('security'),
-                         'Security work: its lane takes a Claude Opus senior '
-                         '(script/senior_model).')
+                         'Security work: Claude Opus reviews it (script/senior_model).')
             gh('issue', 'edit', str(args.number), '-R', args.repo, '--add-label', 'security')
             print(f'#{args.number}: security')
             return 0
@@ -2336,7 +2336,7 @@ def selftest():
          (0, '#4: security\n',
           [('label', 'create', 'security', '-R', 'o/r', '--color', palette.color('security'),
             '--description',
-            'Security work: its lane takes a Claude Opus senior (script/senior_model).'),
+            'Security work: Claude Opus reviews it (script/senior_model).'),
            ('issue', 'edit', '4', '-R', 'o/r', '--add-label', 'security')])))
     cases.append(
         ('security refuses no number, --label and --dry-run',
