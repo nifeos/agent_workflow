@@ -7,7 +7,8 @@ pass calls no model, except in the small run that asks a held provider, and it w
 run. It starts, in this order, the plan and final reviews that
 wait, the junior hand-offs that wait (oldest first), the starts that the launcher queued, the
 seniors for the juniors that ended and that nobody took, the Claude Sonnet seniors that are
-due, the seniors for the lanes whose senior ended with nothing to wait for, the sweep that is due,
+due, the seniors for the lanes whose senior ended with nothing to wait for, writes the six-hour
+list to `deadline.json`, the sweep that is due,
 the watch runs that ended runs ask for, then, once it has asked whether new work waits ("NEW
 WORK"), a repository owner in each repository that passes the seating tests of
 `skills/queue/SKILL.md` ("Seating owners"), within the limits below. A person runs it, or the timer that `script/orchestrator timer on` installs;
@@ -44,7 +45,9 @@ is not in a list that has names; the names under `holds` stay. `idle`, there onl
 the time of the wait line whose review a pass asked for. `remainders` holds, per issue that only
 merged pull requests hold, `merged`, its newest merge, and `seated`, the time of the start of its
 last seat, or null ("THE SEATS"). `standing.json` (0600) holds the standing lanes that
-`script/orchestrator_unstarted.py` writes and `script/orchestrator status` prints. A pass notes
+`script/orchestrator_unstarted.py` writes and `script/orchestrator status` prints, and
+`deadline.json` (0600) the six-hour list that `script/orchestrator_deadline.py` writes and `status`
+prints. A pass notes
 `no-output <n>` when `n` live runs have given no output for `SILENT_MINUTES` minutes
 (`script/orchestrator_silent.py`), computed from host files before the gate and early ends; this
 adds no GitHub read. `sweep_counted`,
@@ -215,6 +218,19 @@ limit holds the lane. It starts none on a lane whose review is on the list, or t
 queued. When the step starts nothing, the pass's line has `idle-skipped 1 (<reason>)`
 (`script/orchestrator_idle.py`, "THE RULE"). The same step writes the standing lanes to
 `standing.json`, with the reason (`script/orchestrator_unstarted.py`).
+
+THE DEADLINE LIST. After the idle step, whether or not starts are stopped, a pass calls
+`Round.deadline`, which writes `deadline.json` in the pass folder from the open board, shared
+with the idle step through `Round.open_board` so that a pass reads it once
+(`script/orchestrator_deadline.py`). Each open pull request open at least six hours is a row with
+its age from opening, its missing step from `node_reason` and who takes it. Native holds (a
+trusted `Not before:` date, `needs-architect`, a trusted open `Ask:` with `Fails the two-way
+test:`, or `needs-bench`) make a `waits` row. A run on this host holds any row as `task` false
+whatever the reason. A comment another account edited makes a row a task for a person and supplies
+no date. A bot's pull request is listed the same way. A dry run prints `deadline <pull request>
+<age>m <task|waits> <reason>` for each row and writes no file. `status` prints the lines from
+`deadline.json` with no GitHub call. Early ends leave it old as the `BUGS` section of
+`script/orchestrator_deadline.py` says.
 
 THE SONNET SENIORS. After the returns and before the sweep, a pass starts the Claude Sonnet senior
 of each lane that is due, or releases the lane for the next pass (`script/orchestrator_sonnets.py`,
@@ -794,7 +810,8 @@ lane/772-chain-steps. `FINDINGS_BRIEF`, `findings_for`, `daily_findings`, `findi
 `findings-unread` and the note `findings` are provisional, minted 2026-12-28 (UTC) by
 lane/852-daily-waits-check; `Round.trial`, `TRIAL_STARTED_LINE` and the words `trial review`,
 `trial-waits`, `trial-failed` and `trial-timeout` are provisional, minted 2026-12-29 (UTC) by
-lane/925-trial-reviews (#925).
+lane/925-trial-reviews (#925). `Round.open_board`, `Round.deadline`, `deadline.json` and the word
+`deadline` are provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#855.
 """
 
 import contextlib
@@ -2286,6 +2303,8 @@ class Round:
         self.lines = {}
         # what `scripts` loads, once in a pass
         self.loaded = None
+        # the nodes of the open board, read once in a pass and shared by the idle and deadline steps
+        self.open_board_nodes = None
         # per item of a wait that `item_state` has read in this pass, `((closed, end), None)` or
         # the failure
         self.item_ends = {}
@@ -2548,6 +2567,7 @@ class Round:
             free, allowed, stopped = self.sonnets(free, limit, allowed)
         if not stopped:
             free, allowed, stopped = self.idle(free, limit, allowed)
+        self.deadline()
         free = self.keep(free)
         if stopped:
             return self.finish()
@@ -3413,6 +3433,24 @@ class Round:
         report = functools.partial(self.load_step('orchestrator_unstarted').unstarted, idle=step)
         return step.idle(self, self.passing_names(), self.load_step('orchestrator_sonnets'), report,
                          free, limit, allowed)
+
+    def open_board(self, sonnets, stale):
+        """The nodes of the open board, read once in a pass through `sonnets.read_board` and cached
+        only on success, so that the idle and deadline steps share one read."""
+        if self.open_board_nodes is None:
+            self.open_board_nodes = sonnets.read_board(
+                self, self.passing_names(), stale, sonnets.OPEN_BOARD)
+        return self.open_board_nodes
+
+    # -- the six-hour list --
+
+    def deadline(self):
+        """Write the six-hour list of open pull requests to `deadline.json`
+        (`script/orchestrator_deadline.py`)."""
+        step = self.load_step('orchestrator_deadline')
+        step.deadline(self, self.passing_names(), self.load_step('orchestrator_sonnets'),
+                      self.load_step('orchestrator_idle'),
+                      self.load_step('orchestrator_unstarted'))
 
     def load_step(self, name):
         """The module `script/<name>.py` that lies beside this one."""
@@ -5474,6 +5512,8 @@ def selftest(junior, module):
         os.path.dirname(os.path.abspath(__file__)), 'orchestrator_sonnets.py'))
     unstarted_step = junior.load_beside('orchestrator_unstarted', os.path.join(
         os.path.dirname(os.path.abspath(__file__)), 'orchestrator_unstarted.py'))
+    deadline_step = junior.load_beside('orchestrator_deadline', os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), 'orchestrator_deadline.py'))
     board_text, open_board_text = sonnets_step.BOARD, sonnets_step.OPEN_BOARD
     chain_ends = junior.load_beside('orchestrator_blockers', os.path.join(
         os.path.dirname(os.path.abspath(__file__)), 'orchestrator_blockers.py')).chain_ends
@@ -12817,7 +12857,7 @@ def selftest(junior, module):
                 limit(arrange=day_used),
                 limit(answered=False, arrange=lambda: hand_off(a)),
                 limit(per_owner=1), limit(rows=3),
-            ], [(0, False, []), (0, False, []), (0, False, []), (0, False, []),
+            ], [(0, False, []), (0, True, []), (0, False, []), (0, True, []),
                 (0, True, [f'sonnet-owner-cap 1']), (1, True, [f'sonnet {seat_session} '
                                                                 f'{sonnet_pr}'])])
 
@@ -13341,7 +13381,7 @@ def selftest(junior, module):
                    [board_reads({}), board_reads(),
                     board_reads({'minutes': 25 * 60, 'began': 27 * 60}),
                     board_reads({}, rows=3), board_reads({}, fails=True)],
-                   [2, 1, 1, 0, 1])
+                   [2, 2, 2, 1, 1])
 
             with lanes(seniors=False, answered=False, swept=None):
                 # an exit of 1 says nothing of the provider, so the credit word stays `unproven`
@@ -14809,6 +14849,277 @@ def selftest(junior, module):
 
             expect('standing three hours: a name that NAME refuses is never listed',
                    listed_of(fork=True, edited=over, repository='bad name/r'), [])
+
+            # -- the six-hour list --
+
+            def deadline_path():
+                return os.path.join(folder(module), deadline_step.FILE_NAME)
+
+            def deadline_data():
+                text = read(deadline_step.FILE_NAME)
+                return None if text is None else json.loads(text)
+
+            def deadline_status(at=now):
+                return deadline_step.status_lines(passing_names_for_status(), module, at)
+
+            def deadline_lane(opened='2026-12-01T05:00:00Z', body='', **fields):
+                fields.setdefault('draft', False)
+                fields.setdefault('comments', [])
+                node = lane(**fields)
+                node['createdAt'] = opened
+                if body:
+                    node['body'] += body
+                return node
+
+            def deadline_row(node):
+                with lanes(seniors=False, claude_seniors=0):
+                    passing(Board(node))
+                    data = deadline_data()
+                    if not data or not data['pull_requests']:
+                        return None
+                    row = data['pull_requests'][0]
+                    return (row['reason'], row['task'], row['taker'], row['native'])
+
+            with lanes(seniors=False, claude_seniors=0):
+                node = deadline_lane()
+                gh = Board(node)
+                r = passing(gh)
+                expect('deadline ready unarmed',
+                       (mode(deadline_path()), deadline_data(), deadline_status(),
+                        r.commands.calls),
+                       (0o600,
+                        {'at': '2026-12-01T12:00:00Z', 'pull_requests': [{
+                            'pull_request': 'nifeos/r#3',
+                            'opened': '2026-12-01T05:00:00Z',
+                            'reason': 'it is ready and nobody armed it',
+                            'task': True, 'taker': 'its senior or the shepherd',
+                            'native': False}]},
+                        ['deadline 1, oldest nifeos/r#3 420m, read 2026-12-01T12:00:00Z',
+                         'task nifeos/r#3 420m it is ready and nobody armed it; '
+                         'its senior or the shepherd takes it'],
+                        []))
+
+            opened_25 = '2026-11-30T11:00:00Z'
+            date_text = 'Not before: 2026-12-02; cooldown'
+            native_cases = {
+                'body date': deadline_lane(opened=opened_25,
+                                           body=f'\n{date_text}\n'),
+                'comment date': deadline_lane(opened=opened_25,
+                                              comments=[said(date_text, 10, 0)]),
+                'needs-architect': deadline_lane(opened=opened_25,
+                                                 labels=['needs-architect']),
+                'needs-bench': deadline_lane(opened=opened_25, labels=['needs-bench']),
+                'ask with fails': deadline_lane(
+                    opened=opened_25,
+                    comments=[said('Ask: which?\nFails the two-way test: because', 10, 0)]),
+            }
+            got = {name: deadline_row(node) for name, node in native_cases.items()}
+            expect('deadline native holds', got, {
+                'body date': ('Not before 2026-12-02', False, 'the date', True),
+                'comment date': ('Not before 2026-12-02', False, 'the date', True),
+                'needs-architect': ('it has the label `needs-architect`', False,
+                                    'the architect', True),
+                'needs-bench': ('it has the label `needs-bench`', False, 'the bench', True),
+                'ask with fails': ('an `Ask:` has no ruling', False, 'the architect', True),
+            })
+            with lanes(seniors=False, claude_seniors=0):
+                passing(Board(deadline_lane(opened=opened_25,
+                                            comments=[said(date_text, 10, 0)])))
+                expect('deadline native date status line', deadline_status(),
+                       ['deadline 1, oldest nifeos/r#3 1500m, read 2026-12-01T12:00:00Z',
+                        'waits nifeos/r#3 1500m Not before 2026-12-02'])
+            got = {
+                'ask without fails': deadline_row(deadline_lane(
+                    opened=opened_25, comments=[said('Ask: which?', 10, 0)])),
+                'blocked': deadline_row(deadline_lane(opened=opened_25, labels=['blocked'])),
+                'parked': deadline_row(deadline_lane(opened=opened_25, labels=['parked'])),
+                'ask waits': deadline_row(deadline_lane(
+                    opened=opened_25, draft=True,
+                    comments=[said(stopped_line, 9, 0), said('Ask: which?', 10, 0)])),
+            }
+            expect('deadline not native', got, {
+                'ask without fails': ('it is ready and nobody armed it', True,
+                                      'its senior or the shepherd', False),
+                'blocked': ('it has the label `blocked`', True, 'a person', False),
+                'parked': ('it has the label `parked`', True, 'a person', False),
+                'ask waits': ('an Ask: waits for its ruling', True, 'the repository owner',
+                              False),
+            })
+
+            edited_lane = deadline_lane(opened=opened_25, comments=[
+                dict(said(date_text, 10, 0), lastEditedAt='2026-12-01T09:00:00Z',
+                     editor=stranger)])
+            expect('deadline edited comment', deadline_row(edited_lane),
+                   ('another account edited a comment', True, 'a person', False))
+
+            dependabot = {'__typename': 'Bot', 'login': 'dependabot[bot]'}
+            got = {
+                'bot': deadline_row(deadline_lane(opened=opened_25, author=dependabot)),
+                'bot body date': deadline_row(deadline_lane(
+                    opened=opened_25, author=dependabot, body=f'\n{date_text}\n')),
+                'bot comment date': deadline_row(deadline_lane(
+                    opened=opened_25, author=dependabot,
+                    comments=[said(date_text, 10, 0)])),
+            }
+            expect('deadline bot pull request', got, {
+                'bot': ('its author is not trusted', True, 'a person', False),
+                'bot body date': ('its author is not trusted', True, 'a person', False),
+                'bot comment date': ('Not before 2026-12-02', False, 'the date', True),
+            })
+
+            with lanes(seniors=False, claude_seniors=0):
+                r = passing(Board(deadline_lane()), dry=True)
+                expect('deadline dry run',
+                       ([line for line in r.lines if line.startswith('deadline ')],
+                        r.commands.calls, os.path.exists(deadline_path())),
+                       (['deadline nifeos/r#3 420m task it is ready and nobody armed it'],
+                        [], False))
+
+            with lanes(seniors=False, claude_seniors=0):
+                gh = Board(deadline_lane())
+                passing(gh)
+                before = read(deadline_step.FILE_NAME)
+                gh.world.members_fail = True
+                r = passing(gh, at=later(1))
+                parts = [part for part in r.parts if part.startswith('deadline-unread')]
+                expect('deadline members fail',
+                       (read(deadline_step.FILE_NAME) == before, parts, r.code),
+                       (True, ['deadline-unread 1 (the trusted reviewers could not be read: '
+                               'gh: no members)'], 0))
+
+            class OpenFails(Board):
+                fail = False
+
+                def sonnet_read(self, args):
+                    if self.fail and 'query=' + stale_query in args \
+                            and 'q=' + open_board_text in args:
+                        raise junior.Failure('gh: no open board')
+                    return super().sonnet_read(args)
+
+            with lanes(seniors=False, claude_seniors=0):
+                gh = OpenFails(deadline_lane())
+                passing(gh)
+                before = read(deadline_step.FILE_NAME)
+                gh.fail = True
+                r = passing(gh, at=later(1))
+                parts = [part for part in r.parts if part.startswith('deadline-unread')]
+                expect('deadline open board fails',
+                       (read(deadline_step.FILE_NAME) == before, parts, r.code),
+                       (True, ['deadline-unread 1 (gh: no open board)'], 0))
+
+            class FailingSearch(Board):
+                def __init__(self, *args, **kwargs):
+                    super().__init__(*args, **kwargs)
+                    self.open_reads = 0
+
+                def sonnet_read(self, args):
+                    if 'query=' + stale_query in args:
+                        if 'q=' + open_board_text in args:
+                            self.open_reads += 1
+                        raise junior.Failure('gh: no page')
+                    return super().sonnet_read(args)
+
+            with lanes(seniors=False, claude_seniors=0):
+                os.makedirs(folder(module), mode=0o700, exist_ok=True)
+                with open(deadline_path(), 'w', encoding='utf-8') as f:
+                    f.write('{"at": "2026-12-01T12:00:00Z", "pull_requests": []}\n')
+                before = read(deadline_step.FILE_NAME)
+                gh = FailingSearch(deadline_lane())
+                r = passing(gh)
+                parts = [part for part in r.parts if part.startswith(('deadline', 'github-'))]
+                expect('deadline after github-failed',
+                       (gh.open_reads, read(deadline_step.FILE_NAME) == before, parts, r.code),
+                       (0, True, ['github-failed gh: no page'], 0))
+
+            with lanes(seniors=False, claude_seniors=0):
+                os.makedirs(folder(module), mode=0o700, exist_ok=True)
+                os.makedirs(deadline_path())
+                r = passing(Board(deadline_lane()))
+                failed = [part for part in r.parts if part.startswith('deadline-unread')]
+                expect('deadline write fails',
+                       (len(failed), failed[0].startswith('deadline-unread 1 (') if failed
+                        else False, r.code, os.path.isdir(deadline_path())),
+                       (1, True, 0, True))
+
+            with lanes(seniors=False, claude_seniors=0):
+                idle_senior('o', pull_request='nifeos/r#9')
+                _agent, owner = subagent_senior()
+                parent_state()
+                node = idle_lane_of(owner=owner)
+                node['createdAt'] = '2026-12-01T05:00:00Z'
+                passing(Board(node))
+                data = deadline_data()
+                row = data['pull_requests'][0] if data and data['pull_requests'] else None
+                expect('deadline subagent senior',
+                       (None if row is None else
+                        (row['reason'], row['task'], row['taker'], row['native'])),
+                       ('it waits for a senior that a pass starts', True, 'a pass', False))
+
+            with lanes(seniors=False, claude_seniors=0):
+                os.makedirs(folder(module), mode=0o700, exist_ok=True)
+                path = deadline_path()
+
+                def put_deadline(data):
+                    if isinstance(data, bytes):
+                        with open(path, 'wb') as f:
+                            f.write(data)
+                        return
+                    with open(path, 'w', encoding='utf-8') as f:
+                        f.write(data if isinstance(data, str) else json.dumps(data))
+
+                def status():
+                    return deadline_step.status_lines(passing_names_for_status(), module, now)
+
+                valid = {'pull_request': 'nifeos/r#1', 'opened': '2026-12-01T05:00:00Z',
+                         'reason': 'a reason', 'taker': 'a person', 'task': True,
+                         'native': False}
+                at = '2026-12-01T12:00:00Z'
+                got = [status()]
+                os.makedirs(path)
+                got.append(status())
+                os.rmdir(path)
+                put_deadline('{')
+                got.append(status())
+                put_deadline('not json')
+                got.append(status())
+                put_deadline([])
+                got.append(status())
+                put_deadline({'at': at})
+                got.append(status())
+                put_deadline({'at': 'not a time', 'pull_requests': []})
+                got.append(status())
+                put_deadline({'at': at, 'pull_requests': ['nifeos/r#1']})
+                got.append(status())
+                put_deadline({'at': at, 'pull_requests': [dict(valid, pull_request='bad name')]})
+                got.append(status())
+                put_deadline({'at': at, 'pull_requests': [dict(valid, opened='not a time')]})
+                got.append(status())
+                put_deadline({'at': at, 'pull_requests': [dict(valid, reason='a\nreason')]})
+                got.append(status())
+                put_deadline({'at': at, 'pull_requests': [dict(valid, reason=1)]})
+                got.append(status())
+                put_deadline({'at': at, 'pull_requests': [dict(valid, reason='x' * 501)]})
+                got.append(status())
+                put_deadline({'at': at, 'pull_requests': [dict(valid, taker='')]})
+                got.append(status())
+                put_deadline({'at': at, 'pull_requests': [dict(valid, taker=1)]})
+                got.append(status())
+                put_deadline({'at': at, 'pull_requests': [dict(valid, taker='a\nperson')]})
+                got.append(status())
+                put_deadline({'at': at, 'pull_requests': [dict(valid, taker='x' * 501)]})
+                got.append(status())
+                put_deadline({'at': at, 'pull_requests': [dict(valid, task=1)]})
+                got.append(status())
+                put_deadline({'at': at, 'pull_requests': [dict(valid, native='no')]})
+                got.append(status())
+                put_deadline(b'\xff\xfe')
+                got.append(status())
+                put_deadline({'at': at, 'pull_requests': []})
+                got.append(status())
+                expect('deadline status_lines invalid shapes', got,
+                       [['deadline: no pass has read the pull requests']]
+                       + [['deadline: unread']] * 19
+                       + [['deadline 0, read 2026-12-01T12:00:00Z']])
 
             # -- the `ORCHESTRATOR` lines of an ended sweep --
 

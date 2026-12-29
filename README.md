@@ -1426,7 +1426,14 @@ starts it. While the provider refuses calls a pass starts no run on it, reports 
 again once an hour ("When the provider refuses"). Every pass that reads the board writes to
 `standing.json` on the host the list of standing lanes, with the reason
 (`script/orchestrator_unstarted.py`), and after an ended sweep its line has `orchestrator <n>
-(<session>)`, the count of that sweep's `ORCHESTRATOR` lines. Every pass, including one that ends
+(<session>)`, the count of that sweep's `ORCHESTRATOR` lines. After the idle step, whether or not
+starts are stopped, a pass writes the six-hour list to `deadline.json`
+(`script/orchestrator_deadline.py`): each open pull request open at least six hours with its age
+from opening, its missing step from the standing step's reason and who takes it. A run on this host
+holds a row as `task` false, a comment another account edited makes the row a task for a person,
+and a bot's pull request is listed the same way. The first pass after landing writes the list for
+every open pull request that has been open over six hours. A dry run prints `deadline <pull
+request> <age>m <task|waits> <reason>` for each row and writes no file. Every pass, including one that ends
 early for slots, notes `no-output <n>` on its line when `n` live runs have given no output for an
 hour (`script/orchestrator_silent.py`), from host files only. A pass calls no
 model, except in the small run that asks a held provider, and it waits for no other run. A person
@@ -1440,7 +1447,13 @@ than 30 minutes. That line does not say that the checkout is behind main. When t
 two passes or more all ended `checkout-changed`, it prints `checkout changed since <time>: <files>;
 no pass starts anything until these are put back`, and the second of them wrote the same to
 `pass.log` as an `ORCHESTRATOR` line. Last it prints the `standing` line of the standing lanes and
-then one `task` or `waits` line for each, oldest first, with its reason. After those lines it
+then one `task` or `waits` line for each, oldest first, with its reason. After those it prints the
+`deadline` lines of `deadline.json`: `deadline <n>, oldest <pull request> <m>m, read <at>` or
+`deadline 0, read <at>`, or `deadline: no pass has read the pull requests` or `deadline: unread`,
+and then one `task` or `waits` line for each open pull request over six hours, oldest first, with
+its age from opening, its missing step and its taker (`; <taker> takes it` on a task). A `waits`
+line names a native hold: a trusted `Not before:` date, `needs-architect`, `needs-bench`, or a
+trusted open `Ask:` carrying `Fails the two-way test:`. After those lines it
 prints one `task <session> <m>m lane=<lane> has given no output` line for each live run with no
 output for an hour, oldest first, computed afresh on each call. Finally it prints `message <line>`
 for each non-empty line of `executive-message.md` beside the policy file, in order, or `message
@@ -1481,7 +1494,9 @@ a lane has a STOP or waits for a review of itself, 2 REST requests for the membe
 within a day, it reads the drafts once more for the
 idle lanes and the reviews, about 3 GraphQL points for each 50, with a sweep running too, and one
 GraphQL request for each review that it asks for, with one more for each further 100 files of that
-pull request. It also makes one REST request for each item that
+pull request. It also reads the open pull requests for the six-hour list and the idle lanes once in
+a pass, shared through `Round.open_board`, about 3 GraphQL points for each 50 open pull requests in
+a pass that did not already read the board. It also makes one REST request for each item that
 a lane waits for, once in a pass: for an idle lane that is otherwise due, and for a lane of a Claude
 senior whose wait names items. It also
 costs one `git fetch`, and, where following `stable` is on, one more GraphQL request to read the

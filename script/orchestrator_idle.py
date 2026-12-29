@@ -600,7 +600,7 @@ def idle(round_, passing, sonnets, report, free, limit, allowed):
                 sorted(reviews, key=lambda one: one[2]))
 
     try:
-        nodes = sonnets.read_board(round_, passing, stale, sonnets.OPEN_BOARD)
+        nodes = round_.open_board(sonnets, stale)
         drafts = [node for node in nodes if node['isDraft'] is True]
         due, reviews = round_.read(judge, drafts)
     except passing.ReadFailed as err:

@@ -1408,6 +1408,8 @@ or an author that is not trusted, read no text ("Armed", "Dependency reviews").
 
 A comment hides the lane for an hour: post none that says only that you saw it.
 
+After the standing lines, `deadline` lines name each open pull request over six hours, oldest first, with its age from opening, missing step and who takes it. Act on each `task` line as for `standing`. A `waits` line names a native hold or a live run; a pass writes `deadline.json`, and `waits` names the date, architect question or bench step that holds it.
+
 ## Rollout
 
 The repo-owner role spreads one repository at a time: one seat for one repository, one session per
