@@ -65,9 +65,12 @@ oldest <pull request> <m>m, read <at>` or `standing: no pass has read the lanes`
 unread`, and then a `task` or a `waits` line for each lane, oldest first, with its reason. After
 the standing lines it prints one `task <session> <m>m lane=<lane> has given no output` line for
 each live run that has given no output for `SILENT_MINUTES` minutes, oldest first, computed from
-the host's files on every call (`script/orchestrator_silent.py`). Finally, `status` prints
-`message <line>` for each non-empty line of `executive-message.md` beside the policy file, in
-order, or `message unread` when that file cannot be read.
+the host's files on every call (`script/orchestrator_silent.py`). After those lines it prints one
+`finding <days>d <text>` line for each finding of the daily wait check that is still present two
+days after it was first seen (`agents/repo-owner/scripts/findings.py`), and `findings: unread` when
+its state cannot be read, and `findings: last checked <YYYY-MM-DD>` when its state is two days old
+or more. Finally, `status` prints `message <line>` for each non-empty line of `executive-message.md`
+beside the policy file, in order, or `message unread` when that file cannot be read.
 
 After the gate line, `status` also prints `last pass <the last line of pass.log>`, or `last pass
 none`, and then `timer <word>`: `off`, `on`, `unread`, or `<UnitFileState> and <ActiveState>` as
@@ -207,6 +210,7 @@ Provisional, minted 2026-12-23 (UTC) by lane/387-stop: `stop`, `--now`, `--grace
 its names; and by lane/387-status-reasons: `script/orchestrator_resume.py` with its names.
 `load_unstarted`: provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#689.
 `load_silent`: provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#819.
+`load_findings`: provisional, minted 2026-12-28 (UTC) by lane/852-daily-waits-check.
 Provisional, minted 2026-12-28 (UTC) by lane/774-app-reads: `status --refresh` and
 `use_session_gh`.
 Provisional, minted 2026-12-28 (UTC) by lane/864-executive-checks (nifeos/agent_workflow#864):
@@ -252,6 +256,7 @@ TIMER_PATH = os.path.join(ROOT, 'script', 'orchestrator_timer.py')
 RESUME_PATH = os.path.join(ROOT, 'script', 'orchestrator_resume.py')
 UNSTARTED_PATH = os.path.join(ROOT, 'script', 'orchestrator_unstarted.py')
 SILENT_PATH = os.path.join(ROOT, 'script', 'orchestrator_silent.py')
+FINDINGS_PATH = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'findings.py')
 STOP_PATH = os.path.join(ROOT, 'script', 'orchestrator_stop.py')
 GUARD = ("orchestrator: only a person changes the fleet's state; this is a session the launcher "
          "started")
@@ -324,6 +329,13 @@ def load_silent():
     if 'silent' not in _MODULES:
         _MODULES['silent'] = load_file('orchestrator_silent', SILENT_PATH)
     return _MODULES['silent']
+
+
+def load_findings():
+    """`agents/repo-owner/scripts/findings.py` as a module, read once."""
+    if 'findings' not in _MODULES:
+        _MODULES['findings'] = load_file('findings', FINDINGS_PATH)
+    return _MODULES['findings']
 
 
 def modules():
@@ -528,6 +540,8 @@ def command_status(junior, module, count=None, timer=None, refresh=False):
     for line in load_unstarted().status_lines(passes, module, now):
         print(line)
     for line in load_silent().status_lines(junior, module, state, now):
+        print(line)
+    for line in load_findings().status_lines(passes.folder(module), now):
         print(line)
     for line in executive_message_lines(module):
         print(line)
@@ -1541,6 +1555,44 @@ def selftest_cases():
                 expect('status silent order', (told[0], task_lines(told)),
                        (0, [f'task {first_session} 70m lane=nifeos/r#1 has given no output',
                             f'task {second_session} 65m lane=nifeos/r#2 has given no output']))
+
+        with scratch():
+            passes = load_pass()
+            directory = passes.folder(module)
+            os.makedirs(directory, mode=0o700, exist_ok=True)
+            path = os.path.join(directory, 'findings.json')
+            now = datetime.datetime.now(datetime.timezone.utc)
+            text = 'circle o/r#1 -> o/r#2 -> o/r#1'
+
+            def findings_status(first_seen, checked_at):
+                with open(path, 'w', encoding='utf-8') as f:
+                    json.dump({'checked_at': checked_at, 'findings': {
+                        'circle:o/r#1->o/r#2': {
+                            'text': text, 'repositories': ['o/r'],
+                            'first_seen': first_seen, 'handed': {}}}}, f)
+                code, out, _err = say('status', count=lambda: 0, **person)
+                return code, out.split('\n')
+
+            code, lines = findings_status(
+                (now - datetime.timedelta(days=2, minutes=1)).strftime(TIME_FORMAT),
+                now.strftime(TIME_FORMAT))
+            found_line = (code, f'finding 2d {text}' in lines)
+            code, lines = findings_status(
+                (now - datetime.timedelta(days=1)).strftime(TIME_FORMAT),
+                now.strftime(TIME_FORMAT))
+            no_finding = (code, [line for line in lines if line.startswith('finding ')])
+            checked = now - datetime.timedelta(days=2)
+            code, lines = findings_status(
+                (now - datetime.timedelta(days=1)).strftime(TIME_FORMAT),
+                checked.strftime(TIME_FORMAT))
+            last_checked = (code, f"findings: last checked {checked.strftime('%Y-%m-%d')}" in lines)
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write('{')
+            code, out, _err = say('status', count=lambda: 0, **person)
+            unread = (code, 'findings: unread' in out.split('\n'))
+            expect('status findings',
+                   (found_line, no_finding, last_checked, unread),
+                   ((0, True), (0, []), (0, True), (0, True)))
 
         with scratch():
             path = module.default_state_path()
