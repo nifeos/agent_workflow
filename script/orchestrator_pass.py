@@ -2202,7 +2202,7 @@ def load_fleet_owner():
 
 def reowned(body, named, owner, at):
     """`body` with the owner that the match `named` of the lane line found replaced by `owner`,
-    since `at`; nothing else changes."""
+    since `at`, and the `**Fleet:**` field added when the line has none; nothing else changes."""
     start, end = owner_span(body, named)
     rest = SINCE.sub('', body[end:], count=1)
     fleet = load_fleet_owner()

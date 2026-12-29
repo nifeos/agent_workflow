@@ -76,6 +76,8 @@ def selftest():
     check('owner_host: none', owner_host('none'), None)
     check('owner_host: None', owner_host(None), None)
     check('fleet_for: the old owner', fleet_for('opencode@old.example/a', 'none'), 'old')
+    check('fleet_for: the old owner before the new',
+          fleet_for('opencode@old/a', 'claude-code@new/b'), 'old')
     check('fleet_for: the new owner', fleet_for('none', 'claude-code@New.Example/b'), 'new')
     check('fleet_for: this host', fleet_for('none', None), local_fleet())
     check('with_fleet: before the owner',
