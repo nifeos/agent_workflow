@@ -4,13 +4,13 @@
     script/senior_model <class>
     script/senior_model --selftest
 
-<class> is required, one word. `standard` prints `flash` and a newline, exit 0: DeepSeek V4.1
-Flash 1214 under opencode, the default for every senior lane that is not security work, whatever
-its kind (kernel, crates or tooling), including wire formats, on-disk layouts, upstream
-submissions, publish preparation and `needs-architect`. `security` prints `opus` and a newline,
-exit 0: Claude Opus under Claude Code, started by the principal, or by the launcher on a host
-whose policy allows it (`script/security_senior.py`); the launcher starts a Claude Sonnet senior
-from a `STOP sonnet-fallback` line (`script/opencode_junior`).
+<class> is required, one word. Both `standard` and `security` print `flash` and a newline, exit 0:
+DeepSeek V4.1 Flash 1214 under opencode, the default for every senior lane, whatever its kind
+(kernel, crates or tooling), including wire formats, on-disk layouts, upstream submissions,
+publish preparation and `needs-architect`. The class picks the reviewers
+(`script/review_wait`), and the launcher starts a Claude Sonnet senior from a
+`STOP sonnet-fallback` line (`script/opencode_junior`). The senior of a private report is the
+exception: the principal starts it on Claude Opus (`skills/queue/SKILL.md`, "Security lanes").
 
 THE SECURITY TEST. A lane is `security` when any of these holds:
 
@@ -61,9 +61,9 @@ THE SECURITY LINE. A specification carries a line of its own, `Security: yes (<w
 `Security: no`, the class by the test above. `no` may be followed by a reason in parentheses.
 `security_refusal` refuses a pull request whose body does not carry `Security: no`, so an unstated
 class is read as `security`, the stricter option. `security_reason` gives only a positive reason for
-the class, so an unstated class gives none: it is what `script/security_senior.py` reads before it
-grants a costlier model. A line that begins `Security: yes` followed by nothing, a full stop or a
-reason in parentheses states the class for an Opus senior. `SECURITY_PATHS` holds the files, folders
+the class, so an unstated class gives none: `private_reason` of `script/opencode_junior` reads it
+for an issue of a private repository. A line that begins `Security: yes` followed by nothing, a
+full stop or a reason in parentheses states the class. `SECURITY_PATHS` holds the files, folders
 and name patterns of condition (c); the entries that name only a section or a table are not in it,
 so the line decides for them.
 
@@ -71,8 +71,8 @@ THE SONNET FALLBACK. A send-back is a plan review whose verdict is `hand off aft
 items` (a `needs the architect` verdict is not a send-back). When a Flash senior's plan is sent
 back twice, the lane moves to a Claude Sonnet senior: the pull request carries
 `STOP sonnet-fallback`, and `script/opencode_junior start` starts the senior when
-`script/sonnet_fallback.py` finds that the pull request proves it due. A security lane is always
-refused. This script's command prints no `sonnet`.
+`script/sonnet_fallback.py` finds that the pull request proves it due. This script's command
+prints no `sonnet`.
 
 A refusal prints one problem line on stderr, starting `senior_model: `, then
 `usage: script/senior_model <class>`, writes nothing on stdout and exits 1. It refuses no
@@ -93,7 +93,7 @@ import io
 import re
 import sys
 
-MODELS = {'standard': 'flash', 'security': 'opus'}
+MODELS = {'standard': 'flash', 'security': 'flash'}
 
 USAGE = 'usage: script/senior_model <class>'
 
@@ -194,7 +194,7 @@ def security_refusal(repository, body, body_lines, labels, issues, issue_labels,
         return reason
     if not any(CLASS_NO.fullmatch(line) for line in body_lines):
         return ('its body has no Security: no line; apply the test in script/senior_model, then '
-                'add the line or start an Opus senior')
+                'add the line')
     return None
 
 
@@ -236,7 +236,7 @@ def selftest():
             print(f'senior_model selftest: {label}: got {got}, want {want}', file=sys.stderr)
 
     check('standard', run(['standard']), (0, 'flash\n', []))
-    check('security', run(['security']), (0, 'opus\n', []))
+    check('security', run(['security']), (0, 'flash\n', []))
     check('the security test names script/senior_model',
           'and `script/senior_model`' in (__doc__ or ''), True)
 
@@ -284,7 +284,7 @@ def selftest():
     check('security 4 the body says yes',
           refused(body='Security: no\nSecurity: yes (a token)'), 'its body says Security: yes')
     unstated = ('its body has no Security: no line; apply the test in script/senior_model, then '
-                'add the line or start an Opus senior')
+                'add the line')
     check('security 5 no line says no',
           [refused(body=body) for body in ('', 'Security: not decided', 'Security: no, I think',
                                            'Security: no (texts only)')],
