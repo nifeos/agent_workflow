@@ -150,7 +150,7 @@ KERNEL_PATHS = {'nifeos/nife': (
 RULE_REPOSITORIES = (*NEVER_REPOSITORIES, 'nifeos/record')
 # The folders and the file names, in lower case and at any depth, that hold instructions for agents.
 RULE_FOLDERS = frozenset(('agents', 'skills', 'opencode', 'briefs'))
-RULE_NAMES = INSTRUCTION_NAMES | {'contributing.md', 'architects.md'}
+RULE_NAMES = INSTRUCTION_NAMES | {'contributing.md', 'architects.md', 'stranger-test.md'}
 # What is a test: a file in a folder, in lower case and at any depth, that has one of these names or
 # whose name ends in `falsifications`; one of the lists that the crate checks read; or a file name.
 TEST_FOLDERS = frozenset(('tests', 'fixtures', 'benches', 'fuzz', 'system_tests'))
@@ -826,6 +826,7 @@ def selftest():
         'it changes kernel/src/a.rs, a file of the kernel or the components')
     for repository, path in (
             ('nifeos/ext4', 'AGENTS.md'), ('nifeos/ext4', 'CONTRIBUTING.md'),
+            ('nifeos/ext4', 'docs/stranger-test.md'),
             ('nifeos/nife', 'ARCHITECTS.md'), ('nifeos/nife', 'briefs/a.md'),
             ('nifeos/nife', 'notes/skills/x/check.py'),
             ('nifeos/nife', '.githooks/commit-msg'), ('nifeos/ext4', '.kani-version'),
