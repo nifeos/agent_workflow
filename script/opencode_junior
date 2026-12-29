@@ -548,6 +548,21 @@ pull request on this host (`refuse_second_senior`). Its `wait` brief opens `<rol
 and its `hand-off` is refused. Another role, `--session` and a Claude model stay refused, and so
 does this start in any other launched session but a shepherd's, which is queued (above).
 
+THE CLAIMS (nifeos/agent_workflow#920). Before a detached issue start, the launcher claims the
+issue on GitHub for this host's fleet (`script/fleet_claim.py`): a comment on the issue itself,
+whose last line is the marker `<!-- fleet-claim: kind=issue target=<owner>/<repo>#<N>
+fleet=<fleet> -->` under the visible line `Fleet `<fleet>` claims the issue `<target>` for 60
+minutes.`. It reads the live claims first: when the earliest is this fleet's it posts nothing and
+goes on; when it is another fleet's it posts nothing and refuses; otherwise it posts a claim, reads
+the comments back, and deletes its own comment when another fleet's is older. A claim counts for 60
+minutes from its comment's time; it is not renewed or released, and `handover` (#918) does not
+release the old fleet's claims. Every detached issue start by a lane role claims the issue, whatever
+the model, a pass's included; the refusal is `SeniorRefused`, exit 2 with `opencode_junior: claim
+refused: ...`, before admission, a slot, a state file or a ledger row. A non-detached start and a
+start with `--pull-request` make no claim. The seat claim in the pass and the launcher is Part 2
+(#983). The names `FLEET_CLAIM_PATH`, `FLEET_OWNER_PATH` and `claim_start` are provisional, minted
+2026-12-29 (UTC) in nifeos/agent_workflow#920.
+
 `start <dir> <brief> --agent pull-request-reviewer --parent <uuid> [--model M]` is another start
 allowed inside a launcher session (nifeos/agent_workflow#294): a lane's senior starts its plan or
 final reviewer in the foreground and waits for it. The launcher allows it only when its nearest
@@ -1255,7 +1270,23 @@ still refuses. The test for another senior reads session states, so it does not 
 without `--detach`, which writes none, nor a detached one between its admission and its state file;
 the owner line is the guard there. An issue start checks again just before admission, but two
 starts within the moment between that second check and the state file can both pass, and a
-foreground `--issue` start is not seen by the guard. Two `drain` runs at one moment can each start one of two queued
+foreground `--issue` start is not seen by the guard. The issue claim stops another fleet: a fleet
+whose earliest live claim is another fleet's refuses with `claim refused: issue <issue> is claimed
+by <holder>`. Two sessions of one fleet both pass the claim, and two starts within the moment
+between the local guard and the state file still need that local guard. The claim's own BUGS are
+the launcher's too: claim comments accumulate on the issue and reading them is paginated over every
+comment; a failed read-back leaves the posted claim until its 60 minutes end; `handover` (#918)
+does not release the old fleet's claims; the age of a claim is measured from GitHub's `created_at`
+against this host's clock, so a host whose clock is ahead or behind reads a claim stale early or
+late; and a claim comment edited by another trusted account is not detected. A claim is made before
+admission, so a start that is then refused, queued or fails leaves its claim until its 60 minutes
+end. Another fleet does not start the work in that time; the same fleet can. A queued start claims
+again when `drain` starts it, and is dropped when another fleet holds the claim by then or when
+GitHub cannot be read. A start without `--detach` neither makes nor reads a claim. An owner session
+whose harness runs background commands starts its lanes that way (`agents/repo-owner.md`, "The
+top-up"), so such a start and another fleet's start can both go on. A start that goes on with a live
+claim of its own fleet does not renew it. When that claim ends before the lane has a pull request
+that closes the issue, another fleet can claim the issue and start it too. Two `drain` runs at one moment can each start one of two queued
 seniors of one pull request, and the owner line is the guard there; the copied brief of a queued
 senior is not removed; a requested start is not tested against a senior on the same issue that was
 started without `--detach`, which writes no state; its directory can be gone when `drain` starts
@@ -1358,6 +1389,9 @@ SENIOR_MODEL_PATH = os.path.join(ROOT, 'script', 'senior_model')
 SECURITY_SENIOR_PATH = os.path.join(ROOT, 'script', 'security_senior.py')
 # Name: provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#556.
 STANDARD_SENIOR_PATH = os.path.join(ROOT, 'script', 'standard_senior.py')
+# Names: provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#920.
+FLEET_CLAIM_PATH = os.path.join(ROOT, 'script', 'fleet_claim.py')
+FLEET_OWNER_PATH = os.path.join(ROOT, 'script', 'fleet_owner.py')
 # The commands that start or continue a run, so that they follow the promoted commit.
 FOLLOWS = ('start', 'continue', 'drain', 'junior-start', 'probe')
 # The commands that refuse a bad route file, the file that `OPENCODE_CONFIG` names, before they
@@ -4749,6 +4783,24 @@ def refuse_issue_start(issue):
         raise SeniorRefused(f'senior refused: {reason}')
 
 
+def claim_start(issue):
+    """Claim `issue` on GitHub for this fleet before the start; SeniorRefused otherwise. Name:
+    provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#920."""
+    try:
+        fleet_owner = load_beside('fleet_owner', FLEET_OWNER_PATH)
+        fleet_claim = load_beside('fleet_claim', FLEET_CLAIM_PATH)
+        settings = load_repo_script('config').load()
+        trust = load_repo_script('trust')
+        lists = trust.load_trust(settings, run=gh_read)
+        fleet = fleet_owner.local_fleet()
+        allowed, holder = fleet_claim.claim_issue(gh_read, issue, fleet, lists, utc_clock())
+    except Exception as err:
+        reason = ' '.join(str(err).split())[:200]
+        raise SeniorRefused(f'claim refused: issue {issue}: {reason}')
+    if not allowed:
+        raise SeniorRefused(f'claim refused: issue {issue} is claimed by {holder}')
+
+
 def proof_modules():
     """`(stale, classes, security)`: `script/stale_lanes`, `script/senior_model` and
     `script/security_senior.py` as modules, the first reading the review trust through this
@@ -5194,6 +5246,8 @@ def start_run(args, admitted, held):
         refuse_new_lane(orchestrator, issue)
     if proof_issue or (seat_session is not None and issue is not None):
         refuse_second_senior(issue, session)
+    if args.detach and issue is not None and role in LANE_ROLES:
+        claim_start(issue)
     if admitted is None:
         try:
             policy = orchestrator.load_policy()

@@ -1527,6 +1527,18 @@ both rests and puts its repository first, for up to two seats that end.
 An open issue which an open pull request waits for, itself or through a chain of blockers, puts its
 repository next, for up to two seats in 24 hours, and the cap on unfinished pull requests does not
 hold its lane when the wait is direct or through a chain of at most three native links.
+Before a detached issue start, the fleet claims the issue on GitHub (`script/fleet_claim.py`): a
+comment on the issue itself. It reads the live claims first: when the earliest is this fleet's it
+posts nothing and goes on; when it is another fleet's it posts nothing and refuses; otherwise it
+posts a claim, reads the comments back, and deletes its own comment when another fleet's is older.
+A claim counts for 60 minutes from its comment's time; it is not renewed or released, and a handover
+leaves the old fleet's claims live until they end. A refused claim exits 2 before admission. A
+non-detached start reads no claim. A claim is made before admission, so a start that is then
+refused, queued or fails leaves its claim until its 60 minutes end. Another fleet does not start the
+work in that time; the same fleet can. A queued start claims again when `drain` starts it, and is
+dropped when another fleet holds the claim by then or when GitHub cannot be read. A start that goes
+on with a live claim of its own fleet does not renew it. When that claim ends before the lane has a
+pull request that closes the issue, another fleet can claim the issue and start it too.
 A ready issue that only merged lane pull requests hold, each saying `Part of` it, gives its
 repository a seat to close it or file the work that is left, and again only after something newer
 or 7 days.

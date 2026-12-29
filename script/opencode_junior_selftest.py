@@ -32,7 +32,7 @@ def gh_stand_in(tmp):
     os.makedirs(bindir, exist_ok=True)
     path = os.path.join(bindir, 'gh')
     script = '''#!/usr/bin/env python3
-import json, os, sys
+import datetime, json, os, re, sys
 args = sys.argv[1:]
 here = os.path.dirname(os.path.abspath(__file__))
 try:
@@ -60,6 +60,28 @@ def write_state():
     os.makedirs(os.path.dirname(target['path']), exist_ok=True)
     with open(target['path'], 'w') as f:
         json.dump(target['state'], f)
+
+def claims_path():
+    return os.path.join(here, 'claims.json')
+
+def load_claims():
+    try:
+        with open(claims_path()) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+def save_claims(claims):
+    with open(claims_path(), 'w') as f:
+        json.dump(claims, f)
+
+def next_comment_id(claims):
+    ids = [c.get('id') for value in claims.values() for c in value
+           if isinstance(c, dict) and type(c.get('id')) is int]
+    return max(ids + [0]) + 1
+
+def now_stamp():
+    return datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 if args[:2] == ['api', 'graphql']:
     if 'fragment refusals on Issue' in query:
@@ -102,6 +124,48 @@ if args[:2] == ['api', 'graphql']:
             'comments': {'nodes': []}, 'reviews': {'nodes': []},
             'headRefOid': '0' * 40, 'changedFiles': 0}}}}))
     sys.exit(0)
+if (len(args) == 4 and args[:3] == ['api', '--paginate', '--slurp']
+        and args[3].startswith('repos/')):
+    match = re.match(r'^repos/([^/]+/[^/]+)/issues/([0-9]+)/comments[?]per_page=100$', args[3])
+    if match:
+        if os.path.exists(os.path.join(here, 'gh-fails')):
+            print('gh: no', file=sys.stderr)
+            sys.exit(1)
+        key = match.group(1) + '#' + match.group(2)
+        print(json.dumps([load_claims().get(key, [])]))
+        sys.exit(0)
+if (len(args) == 6 and args[:3] == ['api', '-X', 'POST']
+        and args[3].startswith('repos/') and args[4] == '-f'
+        and args[5].startswith('body=')):
+    match = re.match(r'^repos/([^/]+/[^/]+)/issues/([0-9]+)/comments$', args[3])
+    if match:
+        if os.path.exists(os.path.join(here, 'gh-fails')):
+            print('gh: no', file=sys.stderr)
+            sys.exit(1)
+        claims = load_claims()
+        key = match.group(1) + '#' + match.group(2)
+        comment = {'id': next_comment_id(claims), 'body': args[5][len('body='):],
+                   'created_at': now_stamp(),
+                   'user': {'login': 'member', 'type': 'User'}}
+        claims.setdefault(key, []).append(comment)
+        save_claims(claims)
+        print(json.dumps(comment))
+        sys.exit(0)
+if (len(args) == 4 and args[:3] == ['api', '-X', 'DELETE']
+        and args[3].startswith('repos/')):
+    match = re.match(r'^repos/([^/]+/[^/]+)/issues/comments/([0-9]+)$', args[3])
+    if match:
+        if os.path.exists(os.path.join(here, 'gh-fails')):
+            print('gh: no', file=sys.stderr)
+            sys.exit(1)
+        claims = load_claims()
+        repository, cid = match.group(1), int(match.group(2))
+        for key in list(claims):
+            if key.startswith(repository + '#'):
+                claims[key] = [c for c in claims[key] if c.get('id') != cid]
+        save_claims(claims)
+        print('{}')
+        sys.exit(0)
 if args[:2] == ['api', '--paginate']:
     print('member')
     sys.exit(0)
@@ -1161,6 +1225,33 @@ def selftest_seat_lanes(expect):
             os.makedirs(out)
             host = local_host()
             watched = []
+            fleet_claim = load_beside('fleet_claim', FLEET_CLAIM_PATH)
+            fleet = load_beside('fleet_owner', FLEET_OWNER_PATH).local_fleet()
+
+            def claims():
+                try:
+                    with open(os.path.join(gh_bin, 'claims.json'), encoding='utf-8') as f:
+                        return json.load(f)
+                except (OSError, ValueError):
+                    return {}
+
+            def put_claims(data):
+                with open(os.path.join(gh_bin, 'claims.json'), 'w', encoding='utf-8') as f:
+                    json.dump(data, f)
+
+            def clear_claims():
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(os.path.join(gh_bin, 'claims.json'))
+
+            def stamp_of(moment):
+                return moment.strftime('%Y-%m-%dT%H:%M:%SZ')
+
+            def claim_comment(target, fleet_name, minutes, cid=1):
+                moment = utc_clock() - datetime.timedelta(minutes=minutes)
+                return {'id': cid,
+                        'body': fleet_claim.claim_text('issue', target, fleet_name),
+                        'created_at': stamp_of(moment),
+                        'user': {'login': 'member', 'type': 'User'}}
 
             def run(*args, **extra):
                 step_env = dict(env)
@@ -1277,6 +1368,14 @@ def selftest_seat_lanes(expect):
                         'queue 0' in text('status2').split('\n')),
                        ('1', f'opencode_junior: not admitted (per_owner cap 2/2 for {owner}); '
                              f'a seat lane is never queued', 'slots 3/4', True))
+                admitted_claim = claims().get('o/r#9', [])
+                expect('claim issue: a start refused at admission still claimed',
+                       (len(admitted_claim),
+                        bool(admitted_claim) and (
+                            f'<!-- fleet-claim: kind=issue target=o/r#9 fleet={fleet} -->'
+                            in admitted_claim[0].get('body', '')),
+                        admitted_claim[0].get('user') if admitted_claim else None),
+                       (1, True, {'login': 'member', 'type': 'User'}))
                 expect('seat lane 5 another repository is refused',
                        (first('other.code'), first('other.err')),
                        ('1', "opencode_junior: --issue o/other#1 is not this seat's "
@@ -1485,6 +1584,72 @@ def selftest_seat_lanes(expect):
                         sound_state is not None and sound_state.get('issue') == 'o/r#7'
                         and sound_state.get('seat_session') is None),
                        ((0, True, True, True, None), 0, True, True))
+
+                def start_issue():
+                    r = ordinary_start()
+                    session = session_of_text(r.stdout)
+                    watched.append(session)
+                    if session:
+                        run('wait', session, '--timeout', '30')
+                        give_up = time.monotonic() + 30
+                        while launcher_running(session) and time.monotonic() < give_up:
+                            time.sleep(0.05)
+                    return r, session
+
+                clear_claims()
+                r, session = start_issue()
+                comments7 = claims().get('o/r#7', [])
+                expect('claim issue',
+                       (r.returncode, bool(session), len(comments7),
+                        bool(comments7) and (
+                            f'<!-- fleet-claim: kind=issue target=o/r#7 fleet={fleet} -->'
+                            in comments7[0].get('body', '')),
+                        comments7[0].get('user') if comments7 else None),
+                       (0, True, 1, True, {'login': 'member', 'type': 'User'}))
+
+                clear_claims()
+                put_claims({'o/r#7': [claim_comment('o/r#7', fleet, 30)]})
+                r, session = start_issue()
+                expect('claim issue: own live claim posts nothing',
+                       (r.returncode, bool(session), len(claims().get('o/r#7', []))),
+                       (0, True, 1))
+
+                clear_claims()
+                put_claims({'o/r#7': [claim_comment('o/r#7', 'other', 30)]})
+                before_states = state_files()
+                before_rows = len(ids.read_rows(ledger))
+                before_claims = claims()
+                r = ordinary_start()
+                expect('claim issue: another fleet refuses',
+                       (r.returncode, r.stderr.split('\n')[0], session_of_text(r.stdout),
+                        state_files() == before_states, len(ids.read_rows(ledger)) - before_rows,
+                        claims() == before_claims),
+                       (2, 'opencode_junior: claim refused: issue o/r#7 is claimed by other',
+                        None, True, 0, True))
+
+                clear_claims()
+                put_claims({'o/r#7': [claim_comment('o/r#7', 'other', 61)]})
+                r, session = start_issue()
+                expect('claim issue: stale claim is ignored',
+                       (r.returncode, bool(session), len(claims().get('o/r#7', []))),
+                       (0, True, 2))
+
+                clear_claims()
+                fail_path = os.path.join(gh_bin, 'gh-fails')
+                with open(fail_path, 'w'):
+                    pass
+                before_states = state_files()
+                try:
+                    r = ordinary_start()
+                finally:
+                    with contextlib.suppress(FileNotFoundError):
+                        os.unlink(fail_path)
+                expect('claim read failure refuses',
+                       (r.returncode,
+                        r.stderr.split('\n')[0].startswith(
+                            'opencode_junior: claim refused: issue o/r#7: '),
+                        session_of_text(r.stdout), state_files() == before_states),
+                       (2, True, None, True))
 
                 junior_done = os.path.join(tmp, 'junior.done')
                 forged_home = os.path.join(tmp, 'forged')
@@ -3464,14 +3629,89 @@ def selftest_seat_requests(expect):
         tree, brief, bindir = mark('tree'), mark('brief.md'), mark('bin')
         os.mkdir(tree)
         os.mkdir(bindir)
+        gh_script = '''#!/usr/bin/env python3
+import datetime, json, os, re, sys
+args = sys.argv[1:]
+here = os.path.dirname(os.path.abspath(__file__))
+
+def now_stamp():
+    return datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+def claims_path():
+    return os.path.join(here, 'claims.json')
+
+def load_claims():
+    try:
+        with open(claims_path()) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+def save_claims(claims):
+    with open(claims_path(), 'w') as f:
+        json.dump(claims, f)
+
+def next_comment_id(claims):
+    ids = [c.get('id') for value in claims.values() for c in value
+           if isinstance(c, dict) and type(c.get('id')) is int]
+    return max(ids + [0]) + 1
+
+if (len(args) == 5 and args[:2] == ['api', '--paginate']
+        and args[2].startswith('orgs/') and args[2].endswith('/members?per_page=100')
+        and args[3] == '--jq' and args[4] == '.[].login'):
+    print('member')
+    sys.exit(0)
+if (len(args) == 4 and args[:3] == ['api', '--paginate', '--slurp']
+        and args[3].startswith('repos/')):
+    match = re.match(r'^repos/([^/]+/[^/]+)/issues/([0-9]+)/comments[?]per_page=100$', args[3])
+    if match:
+        key = match.group(1) + '#' + match.group(2)
+        print(json.dumps([load_claims().get(key, [])]))
+        sys.exit(0)
+if (len(args) == 6 and args[:3] == ['api', '-X', 'POST']
+        and args[3].startswith('repos/') and args[4] == '-f'
+        and args[5].startswith('body=')):
+    match = re.match(r'^repos/([^/]+/[^/]+)/issues/([0-9]+)/comments$', args[3])
+    if match:
+        claims = load_claims()
+        key = match.group(1) + '#' + match.group(2)
+        comment = {'id': next_comment_id(claims), 'body': args[5][len('body='):],
+                   'created_at': now_stamp(),
+                   'user': {'login': 'member', 'type': 'User'}}
+        claims.setdefault(key, []).append(comment)
+        save_claims(claims)
+        print(json.dumps(comment))
+        sys.exit(0)
+if (len(args) == 4 and args[:3] == ['api', '-X', 'DELETE']
+        and args[3].startswith('repos/')):
+    match = re.match(r'^repos/([^/]+/[^/]+)/issues/comments/([0-9]+)$', args[3])
+    if match:
+        claims = load_claims()
+        repository, cid = match.group(1), int(match.group(2))
+        for key in list(claims):
+            if key.startswith(repository + '#'):
+                claims[key] = [c for c in claims[key] if c.get('id') != cid]
+        save_claims(claims)
+        print('{}')
+        sys.exit(0)
+if len(args) == 2 and args[0] == 'api' and re.fullmatch(r'repos/[^/]+/[^/]+', args[1]):
+    print(json.dumps({'private': False}))
+    sys.exit(0)
+joined = ' '.join(args)
+if 'issues(first' in joined:
+    with open('@ISSUES@') as f:
+        sys.stdout.write(f.read())
+    sys.exit(0)
+if 'timelineItems' in joined:
+    with open('@TEST4@') as f:
+        sys.stdout.write(f.read())
+    sys.exit(0)
+sys.exit(1)
+'''
+        gh_script = gh_script.replace('@ISSUES@', mark('issues.json'))
+        gh_script = gh_script.replace('@TEST4@', mark('test4.json'))
         with open(os.path.join(bindir, 'gh'), 'w') as f:
-            f.write(f'#!/bin/sh\n'
-                    f'case "$2" in\n'
-                    f'  repos/*/issues/*) ;;\n'
-                    f'  repos/*/*) printf \'%s\\n\' \'{{"private": false}}\'; exit 0;;\n'
-                    f'esac\ncase "$*" in\n'
-                    f'*"issues(first"*) exec cat {q(mark("issues.json"))};;\n'
-                    f'*timelineItems*) exec cat {q(mark("test4.json"))};;\nesac\nexit 1\n')
+            f.write(gh_script)
         os.chmod(os.path.join(bindir, 'gh'), 0o755)
         env = {k: v for k, v in os.environ.items() if not k.startswith(('FAKE_OPENCODE_', 'GIT_'))
                and k not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID')}
@@ -7838,6 +8078,8 @@ def selftest_orchestrator(expect):
     admission and the queue, disk remediation, the credit read and reserve, status and drain, and
     the depth refusal. No network and no real opencode."""
     orchestrator = load_orchestrator()
+    fleet_claim = load_beside('fleet_claim', FLEET_CLAIM_PATH)
+    fleet_owner = load_beside('fleet_owner', FLEET_OWNER_PATH)
     real_loader = globals()['load_orchestrator']
     globals()['load_orchestrator'] = lambda: orchestrator
     names = ('XDG_STATE_HOME', 'AGENT_WORKFLOW_ORCHESTRATOR', 'OPENROUTER_API_KEY',
@@ -9685,6 +9927,19 @@ def selftest_orchestrator(expect):
                         return json.dumps({'private': False})
                     if fail is not None and fail in ' '.join(words):
                         raise Failure(reason)
+                    if (len(words) == 4 and words[:3] == ('api', '--paginate', '--slurp')
+                            and words[3].startswith('repos/')):
+                        match = re.fullmatch(
+                            r'repos/([^/]+/[^/]+)/issues/([0-9]+)/comments\?per_page=100',
+                            words[3])
+                        if match:
+                            target = f'{match.group(1)}#{int(match.group(2))}'
+                            return json.dumps([[{
+                                'id': 1,
+                                'body': fleet_claim.claim_text(
+                                    'issue', target, fleet_owner.local_fleet()),
+                                'created_at': utc_clock().strftime(fleet_claim.TIME_FORMAT),
+                                'user': {'login': 'm', 'type': 'User'}}]])
                     if words[1] == '--paginate':
                         return 'm\n'
                     nodes = [{'number': n, 'body': '**Lane:** x\n' + body,
