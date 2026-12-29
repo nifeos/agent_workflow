@@ -1587,6 +1587,14 @@ A pass also adds the text of `seat-briefs/all.md` and `seat-briefs/<owner>--<rep
 the policy file, to the brief of each owner that it seats. The text lifts no hold or limit
 (`skills/queue/SKILL.md`, "Seating owners").
 
+### Issue status
+
+GitHub's [About issue statuses](https://docs.github.com/en/issues/tracking-your-work-with-issues/learning-about-issues/about-issue-statuses)
+defines what each issue status means. `script/issue_status` records what GitHub cannot see: a pull
+request opened with `gh pr create` in a session gives `In progress` to its `Part of` issues and, in
+a private repository, to the closing issues of another repository, and work given up with nothing
+merged goes back to `Todo`.
+
 ### The token ceiling
 
 Every opencode run that `start`, `continue`, `drain` or `junior-start` makes is ended when its

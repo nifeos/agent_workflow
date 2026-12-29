@@ -101,7 +101,8 @@ Agents never poll. `script/pr_wait <owner>/<repo>#<N>` polls for them and exits 
 event. Its header holds the contract: at least 300 seconds between polls, GraphQL only except one
 branch rules read for the pull request's base branch with
 `gh api repos/<owner>/<repo>/rules/branches/<base>`, `mergeQueueEntry { state }` for the queue,
-never `gh run watch`, and it changes nothing. Exit 0 prints `merged <target> <sha>`. Exit 2 prints
+never `gh run watch`, and it changes nothing but the status of the issues of a closed pull request.
+Exit 0 prints `merged <target> <sha>`. Exit 2 prints
 `event <target> <kind> <detail>`, and `<kind>` keys the table below. Start it again after acting on
 its event.
 

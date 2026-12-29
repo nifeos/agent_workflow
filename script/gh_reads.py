@@ -14,7 +14,8 @@ call change anything with it. A write never moves. The launcher puts the program
 their own, and the command in the README that starts the orchestrator's own session does it there.
 
 THE RULE. `moves` is True only when every test holds, and an argument it does not know means
-False. A call that stays runs exactly as it does today, so the safe answer is always False.
+False. A call that stays runs as it does today, except `pr create` and `pr close` (THE RUN), so the
+safe answer is always False.
 
 1. No argument names something whose answer depends on who asks, or can be shorter with no error:
    the viewer, an author's association, `@me`, members, an organization or user lookup, a search,
@@ -41,7 +42,15 @@ state to keep. An answer that holds the token or an author's association is thro
 for the rate limit goes on to the other allowance. Every other failure, a missing configuration
 included, runs the call again with the login and prints nothing of the try: reads are safe to
 repeat, and the caller sees what it sees today. The token goes to the real `gh` in its environment
-only, never in an argument, a message or a file.
+only, never in an argument, a message or a file. The two writes that stay, `pr create` and `pr
+close`, run with the login and record issue status through `script/issue_status` after the real
+`gh` succeeds: `pr create` calls `pull_request_opened` with the last line of its output that is a
+pull request URL, and `pr close` calls `pull_request_closed` with the closed pull request. Every
+exception from that note call is swallowed, and no exception changes what the caller sees or its
+exit code. Only `pr create` and `pr close` are noted, and `pr close` only with a number and a
+repository: `pr create` records nothing when it has `--dry-run` or `--web`, runs on a terminal, or
+prints no line that is a pull request URL; `pr close` records nothing when `pr view` cannot resolve
+the repository. A broken pipe on `pr create`'s output still records and exits 141.
 
 BUGS. A filter that changes the token's text before it prints it would pass the check on the answer,
 and only `env` in test 1 of the rule stops it. A filter that prints the association's bare value
@@ -55,9 +64,14 @@ BUGS), so this adds no reach. The first read after a token runs out also mints o
 (1.65 to 2.15 s, against 0.54 to 0.59 s with the login), so a caller with a short limit may give up
 on it. Two calls for two pages of one list may go to two installations that leave out different
 entries, so an entry at the boundary can be missed.
-The names `gh_reads`, `session_path` and `github-reads` are provisional.
+The names `gh_reads`, `session_path` and `github-reads` are provisional. `PR_URL`,
+`load_issue_status`, `_pr_write`, `_issue_status_run` and `_run_pr_write` are provisional, minted
+2026-12-29 (UTC) by lane/960-issue-status-hooks in nifeos/agent_workflow#960.
 """
 
+import importlib.machinery
+import importlib.util
+import json
 import os
 import random
 import re
@@ -112,6 +126,8 @@ COMMANDS = {
 OWNER_NAME = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 # An issue, pull request or run by number; never a URL or a branch.
 NUMBER = re.compile(r"[0-9]+")
+# A pull request URL on GitHub, as `gh pr create` prints it.
+PR_URL = re.compile(r'https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([0-9]+)')
 # The JSON fields whose entries carry the author's association.
 ASSOCIATED = frozenset({"comments", "reviews", "latestReviews"})
 
@@ -262,12 +278,142 @@ def _deliver(out, err):
     return 0
 
 
+def load_issue_status():
+    """Load the sibling `script/issue_status`, writing no `__pycache__` beside the script."""
+    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'issue_status')
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader = importlib.machinery.SourceFileLoader('issue_status', path)
+        spec = importlib.util.spec_from_loader('issue_status', loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = saved
+    return module
+
+
+def _pr_write(arguments):
+    """`('create', None)` or `('close', '<owner>/<repo>#<number>')` for a noted write, else None."""
+    if arguments[:2] == ['pr', 'create']:
+        return ('create', None)
+    if arguments[:2] != ['pr', 'close']:
+        return None
+    repository = None
+    positional = None
+    rest = iter(arguments[2:])
+    for argument in rest:
+        if argument in ('-R', '--repo', '-c', '--comment'):
+            value = next(rest, None)
+            if value is None or value == '':
+                return None
+            if argument in ('-R', '--repo'):
+                repository = value
+        elif argument.startswith('--repo='):
+            value = argument[len('--repo='):]
+            if not value:
+                return None
+            repository = value
+        elif argument.startswith('--comment='):
+            if not argument[len('--comment='):]:
+                return None
+        elif argument.startswith('-R='):
+            value = argument[len('-R='):]
+            if not value:
+                return None
+            repository = value
+        elif argument.startswith('-R') and len(argument) > 2:
+            repository = argument[2:]
+        elif argument in ('-d', '--delete-branch') or argument.startswith('--delete-branch='):
+            continue
+        elif argument.startswith('-'):
+            return None
+        elif positional is None:
+            positional = argument
+    if positional is None:
+        return None
+    match = PR_URL.fullmatch(positional)
+    if match:
+        repository, number = match.group(1), match.group(2)
+    elif NUMBER.fullmatch(positional):
+        number = positional
+        if repository is None:
+            real = real_gh()
+            if real is None:
+                return None
+            try:
+                completed = subprocess.run(
+                    [real, 'pr', 'view', number, '--json', 'url'],
+                    capture_output=True, text=True)
+            except OSError:
+                return None
+            if completed.returncode != 0:
+                return None
+            try:
+                url = json.loads(completed.stdout).get('url')
+            except (ValueError, TypeError, AttributeError):
+                return None
+            if not isinstance(url, str):
+                return None
+            found = PR_URL.fullmatch(url)
+            if not found:
+                return None
+            repository = found.group(1)
+    else:
+        return None
+    if not repository or not OWNER_NAME.fullmatch(repository):
+        return None
+    return ('close', f'{repository}#{number}')
+
+
+def _issue_status_run(real):
+    """A `run` for `script/issue_status` that runs the real `gh`, not the session's wrapper."""
+    def run(*arguments):
+        completed = subprocess.run(
+            [real, *arguments], capture_output=True, text=True, timeout=30)
+        if completed.returncode != 0:
+            raise RuntimeError(completed.stderr or f'gh exited {completed.returncode}')
+        return completed.stdout
+    return run
+
+
+def _run_pr_write(real, arguments, write):
+    """Run a noted `pr create` or `pr close` with the login and record its issue status."""
+    kind, ref = write
+    if kind == 'close':
+        status = subprocess.run([real, *arguments]).returncode
+        if status == 0:
+            try:
+                load_issue_status().pull_request_closed(ref, run=_issue_status_run(real))
+            except Exception:
+                pass
+        return status
+    completed = subprocess.run([real, *arguments], stdout=subprocess.PIPE)
+    status = completed.returncode
+    broken = _deliver(completed.stdout, b'') == 141
+    if (status == 0 and '--dry-run' not in arguments and '--web' not in arguments):
+        text = completed.stdout.decode('utf-8', errors='replace')
+        for line in reversed(text.splitlines()):
+            match = PR_URL.fullmatch(line.strip())
+            if match:
+                try:
+                    load_issue_status().pull_request_opened(
+                        f'{match.group(1)}#{match.group(2)}', run=_issue_status_run(real))
+                except Exception:
+                    pass
+                break
+    return 141 if broken else status
+
+
 def run(arguments):
     """Run `gh <arguments>` and return the exit status, unless the login's `gh` takes over."""
     real = real_gh()
     if real is None:
         print("gh: not found", file=sys.stderr)
         return 127
+    write = _pr_write(arguments)
+    if write and not (write[0] == 'create' and os.isatty(1)):
+        return _run_pr_write(real, arguments, write)
     if (not moves(arguments) or any(name in os.environ for name in LOGIN_VARIABLES)
             or os.isatty(1)):
         _login(real, arguments)

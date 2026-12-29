@@ -12,12 +12,15 @@ Exit 1 on bad usage, or when GitHub has not answered three polls in a row.
 Name: provisional, minted 2026-12-12 (UTC) by lane/first-agents-and-skills. Considered `pr-watch`
 (reads as `gh pr checks --watch`, which a polling hook refuses) and extending nife's
 helpers/nanny.py (that one watches nife's whole queue and enqueues; this one watches one pull
-request in any repository and changes nothing). `RUNNING_CHECK_STATUSES`, `RUNNING_STATUS_STATES`
+request in any repository and changes nothing but the status of the issues of a closed pull
+request). `RUNNING_CHECK_STATUSES`, `RUNNING_STATUS_STATES`
 and `running_checks`: provisional, minted 2026-12-22 (UTC) by lane/328-stale-remote-owner (#399).
 `PASSING_CONCLUSIONS`, `RULES_CACHE`, `branch_requirements`, `required_checks_green`,
 `read_rules`, the `threads-open` event and the snapshot fields `base`, `open_threads`,
 `requires_thread_resolution` and `required_green`: provisional, minted 2026-12-22 (UTC) by
 lane/432-review-threads (#432).
+`load_issue_status` and `note_issue_status`: provisional, minted 2026-12-29 (UTC) by
+lane/960-issue-status-hooks in nifeos/agent_workflow#960.
 
 # THE WATCHER CONTRACT
 
@@ -33,7 +36,8 @@ watcher. It holds four promises, and an agent may rely on each:
    base branch once per branch with `gh api repos/<owner>/<repo>/rules/branches/<base>` to learn
    whether review thread resolution is required. It reads merge-queue state as
    `mergeQueueEntry { state }`. It never runs `gh run watch` or `gh pr checks --watch`.
-3. It changes nothing: no re-run, no arm, no enqueue, no label. Acting is the agent's job.
+3. It changes nothing except the issue status it records through script/issue_status: no re-run,
+   no arm, no enqueue, no label. Acting is the agent's job.
 4. It exits on the first event, so the agent waiting on it is woken with one line that names the
    event: under Claude Code the session that started it in the background, and under opencode the
    turn that runs it in the foreground, since a background command's exit reaches nobody once an
@@ -81,6 +85,10 @@ armed pull request that is not a draft; an unarmed pull request with open thread
 rulesets are read: thread resolution required by classic branch protection is not seen.
 """
 
+import contextlib
+import importlib.machinery
+import importlib.util
+import io
 import json
 import os
 import re
@@ -104,6 +112,29 @@ autoMergeRequest{enabledAt} mergeQueueEntry{state}
 commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{__typename
 ... on CheckRun{name status conclusion startedAt annotations(first:5){nodes{title message}}} ... on StatusContext{context state}}}}}}}}}}'''
 RULES_CACHE = {}
+
+
+def load_issue_status():
+    """Load the sibling `script/issue_status`, writing no `__pycache__` beside the script."""
+    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'issue_status')
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader = importlib.machinery.SourceFileLoader('issue_status', path)
+        spec = importlib.util.spec_from_loader('issue_status', loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = saved
+    return module
+
+
+def note_issue_status(name, label):
+    """Record an issue status through `script/issue_status`; every failure is swallowed."""
+    try:
+        getattr(load_issue_status(), name)(label)
+    except Exception:
+        pass
 
 
 def parse_target(text):
@@ -368,6 +399,8 @@ def classify(snap, memory, now, unarmed_minutes):
 
 
 def selftest():
+    global load_issue_status, snapshot, note_issue_status
+
     def snap(**kw):
         base = {'state': 'OPEN', 'draft': False, 'merge_state': 'BLOCKED', 'merge_commit': None,
                 'armed': False, 'queue': None, 'failed': [], 'running': False, 'base': 'main',
@@ -629,11 +662,67 @@ def selftest():
         print(f'pr_wait selftest: review threads past the first page: got {outcome!r}, '
               f'want {want!r}', file=sys.stderr)
         bad += 1
+
+    hook_cases = 0
+    saved_loader = load_issue_status
+    recorded = []
+
+    class ClosedStub:
+        def pull_request_closed(self, ref):
+            recorded.append(ref)
+
+    try:
+        load_issue_status = lambda: ClosedStub()
+        note_issue_status('pull_request_closed', 'o/r#1')
+        hook_cases += 1
+        if recorded != ['o/r#1']:
+            print(f'pr_wait selftest: note_issue_status recorded {recorded!r}', file=sys.stderr)
+            bad += 1
+
+        def broken_loader():
+            raise RuntimeError('no issue_status')
+
+        load_issue_status = broken_loader
+        hook_cases += 1
+        try:
+            note_issue_status('pull_request_closed', 'o/r#1')
+        except Exception as error:
+            print(f'pr_wait selftest: note_issue_status raised {error!r}', file=sys.stderr)
+            bad += 1
+    finally:
+        load_issue_status = saved_loader
+
+    saved_snapshot = snapshot
+    saved_note = note_issue_status
+    calls = []
+    try:
+        snapshot = lambda owner, name, number: {'state': 'CLOSED'}
+        note_issue_status = lambda name, label: calls.append((name, label))
+        with contextlib.redirect_stdout(io.StringIO()):
+            status = main(['pr_wait', 'o/r#1'])
+        hook_cases += 1
+        if status != 2 or calls != [('pull_request_closed', 'o/r#1')]:
+            print(f'pr_wait selftest: a closed event gave {status!r} and {calls!r}',
+                  file=sys.stderr)
+            bad += 1
+        calls.clear()
+        snapshot = lambda owner, name, number: {'state': 'MERGED', 'merge_commit': 'abc'}
+        with contextlib.redirect_stdout(io.StringIO()):
+            status = main(['pr_wait', 'o/r#1'])
+        hook_cases += 1
+        if status != 0 or calls:
+            print(f'pr_wait selftest: a merged event gave {status!r} and {calls!r}',
+                  file=sys.stderr)
+            bad += 1
+    finally:
+        snapshot = saved_snapshot
+        note_issue_status = saved_note
+
     if bad:
         sys.exit(1)
     total = (len(cases) + 3 + 6 + len(fixture_cases) + len(running) + len(polls) + 1
              + len(sequences) + len(details) + len(requirements) + len(greens)
-             + len(thread_cases) + 1)
+             + len(thread_cases) + 1 + hook_cases)
     print(f'pr_wait selftest: {total} cases pass')
 
 
@@ -687,6 +776,8 @@ def main(argv):
                 print(f'merged {label} {outcome[1]}')
                 return 0
             if outcome:
+                if outcome[0] == 'event' and outcome[1] == 'closed':
+                    note_issue_status('pull_request_closed', label)
                 print(f'event {label} {outcome[1]} {outcome[2]}')
                 return 2
         if now - start >= opts['--timeout']:
