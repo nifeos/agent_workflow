@@ -495,7 +495,7 @@ class Step:
                      'Take each `Blocked on:` or `Blocked-by:` line that names only these out of '
                      'the body.',
                      '',
-                     'Take the lane as `skills/queue/SKILL.md` says, read the specification, the '
+                     'Take the lane as `skills/queue/senior.md` says, read the specification, the '
                      'comments and the branch, and go on from where it stands. End with the lane '
                      'finished, handed off, or on a `WAITING` or `Ask:` line that names what it '
                      'waits on.']

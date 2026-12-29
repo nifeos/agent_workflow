@@ -117,7 +117,7 @@ BUGS. A senior started with `--issue` that set the owner line to `none` is not f
 whose launcher died without writing its end is left to nifeos/agent_workflow#387. A `subagent` call
 that a sweep or another shepherd begins after the second ask, or on a lane that the pass has just
 returned, and a senior that has written no owner line `SUBAGENT_MINUTES` after its launch row, are
-seen only by the owner line: the second senior stops at a live owner (`skills/queue/SKILL.md`, "The
+seen only by the owner line: the second senior stops at a live owner (`skills/queue/senior.md`, "The
 owner line"). A `subagent` senior whose parent is itself a `subagent` run, a Claude session or on
 another host is still seen only by its owner line. The state of a `subagent` senior names no
 worktree, so its lane is found only when another session state on the host names that repository
@@ -481,7 +481,7 @@ def brief(pull_request, last, owner, items):
                  f'from it (`script/pull_request_body owner {pull_request} --from {owner} --to '
                  '<your owner>`).\n\n')
     return text + (
-        'Take the lane as `skills/queue/SKILL.md` says, read the specification, the comments and '
+        'Take the lane as `skills/queue/senior.md` says, read the specification, the comments and '
         'the branch, and go on from where it stands. End with the lane finished, handed off, or on '
         'a `WAITING` or `Ask:` line that names what it waits on. A lane that ends with none of '
         'these is returned at most twice in 24 hours.\n\n')

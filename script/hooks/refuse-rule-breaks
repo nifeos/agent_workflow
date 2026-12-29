@@ -89,7 +89,7 @@
 # path that the hook cannot work out, or that git cannot read, passes.
 #
 # Owner check. After the rules above pass, a `git commit` or `git push` is compared with the
-# `**Owner:**` on the first line of its worktree's open pull request (skills/queue/SKILL.md, "The
+# `**Owner:**` on the first line of its worktree's open pull request (skills/queue/senior.md, "The
 # owner line"). The hook knows who is calling from the event: under Claude Code, `agent_id` for a
 # subagent, else `session-<session_id>` for a top-level session; under opencode (`"harness":
 # "opencode"`), the `session_id` itself. A `junior-engineer` works under its senior's ownership on
@@ -1196,25 +1196,26 @@ def _owner_message(clash, harness, ours, host, view):
         return (f"refuse-rule-breaks [owner]: this worktree's pull request is owned by {named}, "
                 f"not by {you}. Why: two agents committing to one lane write competing commits "
                 "(nifeos/nife#4851). Instead: stop and report the owner line; the orchestrator or "
-                "the shepherd releases a lane (skills/queue, \"The owner line\"). " + SEE)
+                "the shepherd releases a lane (skills/queue/senior.md, \"The owner line\"). " + SEE)
     if named == f"{harness}@{host}/{ours}":
         return (f"refuse-rule-breaks [owner]: this worktree's pull request names its owner "
                 f"{named} by your handle, but this machine's agent ledger knows you as {you}. "
                 "Why: an owner line names its agent by the UUID in the ledger, so that a junior "
                 "can be checked against its senior (#47). Instead: take the line again with the "
-                "string `: lane-owner` gives (skills/queue, \"The owner line\"). " + SEE)
+                "string `: lane-owner` gives (skills/queue/senior.md, \"The owner line\"). " + SEE)
     if not _UUID_FORM.match(named.rsplit("/", 1)[-1]):
         return (f"refuse-rule-breaks [owner]: this worktree's pull request names the owner {named} "
                 "by a handle, so the line is missing that agent's UUID in this machine's agent "
                 "ledger. Why: an owner line names its agent by the UUID in the ledger, so that a "
                 "junior can be checked against its senior (#47). Instead: the agent whose handle "
                 "that is takes the line again with the string `: lane-owner` gives; anyone else "
-                "stops and reports the owner line (skills/queue, \"The owner line\"). " + SEE)
+                "stops and reports the owner line "
+                "(skills/queue/senior.md, \"The owner line\"). " + SEE)
     return (f"refuse-rule-breaks [owner]: this worktree's pull request names the owner {named}, "
             "which is not an agent in this machine's agent ledger. Why: an owner line names its "
             "agent by the UUID in the ledger, so that a junior can be checked against its senior "
             "(#47). Instead: stop and report the owner line; the orchestrator or the shepherd "
-            "releases it (skills/queue, \"The owner line\"). " + SEE)
+            "releases it (skills/queue/senior.md, \"The owner line\"). " + SEE)
 
 
 def owner_refusal(command, cwd, event, host, lookup, cache_dir=None, now=None, read_view=None):
@@ -1260,12 +1261,12 @@ def lane_owner_answer(command, host, event, read_view=None):
         who = "The hook sees no agent or session id, so it cannot tell your lane owner string."
     elif me is not None:
         who = (f"Your lane owner string is {harness}@{host}/{me}. Write it on the pull "
-               "request's **Lane:** line as skills/queue says, and in the lane's own "
+               "request's **Lane:** line as skills/queue/senior.md says, and in the lane's own "
                "worktree, never in the main checkout, set git config --worktree lane.owner to it.")
     else:
         who = (f"Your lane owner string is {harness}@{host}/{agent}, your handle: this machine's "
                "agent ledger has no ID for you (README, \"Agent IDs\"). Write it on the pull "
-               "request's **Lane:** line as skills/queue says, and in the lane's own "
+               "request's **Lane:** line as skills/queue/senior.md says, and in the lane's own "
                "worktree, never in the main checkout, set git config --worktree lane.owner to it.")
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": who}}
 

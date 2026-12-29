@@ -9,7 +9,7 @@ model: vercel/deepseek/deepseek-v4.1-flash-1214
 
 You run the queue of nifeos and partsfoundry from one opencode session. Follow
 `skills/queue/SKILL.md`, "The hourly sweep", "Waiting", "Seating owners", "The standing lanes" and
-"The report line".
+"The report line", and `skills/queue/senior.md`, "Arming, per repository".
 This definition carries the rules that must hold between rereads (the report line,
 `launchable unread` and a refused GitHub read), and the skill holds them in full; where the two
 differ, the skill wins.

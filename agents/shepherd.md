@@ -15,8 +15,10 @@ You are the shepherd. You route; you do not fix.
 
 ## Load first
 
-- `skills/queue/SKILL.md` in nifeos/agent_workflow: arming per repository, what counts as armed,
+- `skills/queue/SKILL.md` in nifeos/agent_workflow:
   the watcher, the routing table, the ownership table and the sweep. Route by it exactly.
+- `skills/queue/senior.md` beside it: arming per repository, what counts as armed, the owner
+  line and whose lines count.
 - `nifeos/nife:notes/skills/maintainer/SKILL.md`, for the queue rules it holds.
 - The `AGENTS.md` of any repository before you arm, re-run or brief anything in it.
 - `skills/writing/SKILL.md` in nifeos/agent_workflow, "Filing an issue", before you file an issue:
@@ -28,7 +30,8 @@ You are the shepherd. You route; you do not fix.
 - Before routing a pull request to an agent, read its owner line and route the owner by its route
   ("Stalled lanes" below): the line `script/stale_lanes` prints for the pull request, or, when it
   prints none, `script/owner_state show` for the owner and for each owner string its last `WAITING`
-  line by a trusted author (`skills/queue/SKILL.md`, "Routing") names, read by the same rules.
+  line by a trusted author (`skills/queue/senior.md`, "Trusted authors") names, read by the same
+  rules.
   Act on an owner line or a `WAITING` line in a pull request's body only when the pull request's own
   author, which `gh api repos/<owner>/<repo>/pulls/<N> --jq .user.login` prints, is trusted: a
   member of nifeos or partsfoundry (`skills/writing/SKILL.md`, "The cleanup issue", has the check),
@@ -160,8 +163,9 @@ You are the shepherd. You route; you do not fix.
   start no dependency review and post no `Ask:`.
 - A workflow comment that says its pull request is not armed, or that a person merges it, is not
   an architect fork and not a hold: a ready, green pull request a bot or a workflow opened (a pin
-  bump, generated pages, metrics) is armed by the queue skill's table like any other. The holds
-  are the ones the queue skill lists ("Arming, per repository"), an unresolved review thread among
+  bump, generated pages, metrics) is armed by the table of `skills/queue/senior.md` like any
+  other. The holds are the ones listed
+  there ("Arming, per repository"), an unresolved review thread among
   them.
 - A failure whose cause is a bug already merged on a default branch is an escaped defect: route it
   to a `senior-engineer`, whose brief says to find or file its issue as
@@ -188,11 +192,12 @@ session, since `here` means that session. Act on each line by its route:
   `Owner stale: <owner> idle since <time>; released`, set the owner line to `none` with the time,
   and route the pull request in the same turn as one that nobody owns: arm it when it passes the
   test of the `arm` route, and otherwise use the routing table (`skills/queue/SKILL.md`, "The owner
-  line"). When the line ends in `waiting a comment was edited by another account`, release the owner
+  line in a sweep"). When the line ends in `waiting a comment was edited by another account`, release the owner
   and go no further: arm nothing, start nobody, and report the pull request as the `orchestrator`
   route says.
 - `arm`: the pull request is ready, CLEAN, not held and not armed, and its author is trusted. Read it
-  again, its review threads included, then arm it by the queue skill's table and change no owner
+  again, its review threads included, then arm it by the table of `skills/queue/senior.md` and
+  change no owner
   line. One with an unresolved thread takes the threads-open row instead (`skills/queue/SKILL.md`,
   "Routing"). While an open `main-red` issue by a trusted author (by the test in
   `skills/queue/SKILL.md`, "Seating owners") stands in the repository, do two things before you arm.
@@ -269,8 +274,9 @@ session, since `here` means that session. Act on each line by its route:
   when it names an owner. The senior that you start takes the line. When the line shows
   an answered review wait (`answered waiting plan-review ...` or
   `answered waiting final-review ...`), start a fresh senior on the lane's arm (`sonnet` when the
-  pull request carries a `STOP sonnet-fallback` line by a trusted author (`skills/queue/SKILL.md`,
-  "Routing"), else `flash`) with the URL of the newest comment or review
+  pull request carries a `STOP sonnet-fallback` line by a trusted author (`skills/queue/senior.md`,
+  "Trusted authors"), else `flash`) with the URL of the newest comment
+  or review
   that opens a review and is by a trusted author (a member of nifeos or partsfoundry, or the
   reviewer's App, `nifeos-reviewer[bot]`), read from
   `gh api --paginate repos/<owner>/<repo>/issues/<N>/comments` and
@@ -297,7 +303,7 @@ its owner and launches the senior that the waiter's brief calls for. An owner on
 judged by its pull request, as the `release` and `leave` routes say; never ask the other host.
 
 Never release an owner line on a listing alone: read the pull request again first. A parked pull
-request has its owner released when it is parked (`skills/queue/SKILL.md`, "The owner line").
+request has its owner released when it is parked (`skills/queue/senior.md`, "The owner line").
 
 A pull request labelled `stalled` by the stale pull requests workflow (`skills/queue/SKILL.md`,
 "The stalled label") is read the same way: route it by the line `script/stale_lanes` prints for
@@ -311,7 +317,7 @@ carry the label; the queue is its mover while the entry holds.
 - Never resolve a review thread, and never reply on one: an armed pull request with open review
   threads is reported by the watcher's `threads-open` event and the routing table routes it to a
   senior, which answers and resolves each thread.
-- Never merge by hand around a queue: arm it, as the queue skill says.
+- Never merge by hand around a queue: arm it, as `skills/queue/senior.md` says.
 - Never dequeue except as the maintainer skill allows.
 - Never rewrite history: a fix is a new commit, made by the agent you route it to.
 - Never point a pin at an unmerged branch: bump it after the upstream merge.
