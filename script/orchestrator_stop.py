@@ -917,6 +917,44 @@ def selftest(expect, junior, module, going, run_line, say, scratch, person):
                    (code, module.snapshot()['gate'], lines[0], sessions_of(made)),
                    (0, before_gate, first_line, [session]))
 
+    with fleet() as made:
+        session = name('a')
+        made.run(session, SEAT_PID)
+        calls, reply = [], [None]
+
+        def fake(argv):
+            calls.append(list(argv))
+            return reply[0]
+
+        options = {'command': fake, 'table': lambda: dict(made.table), 'kill': made.kill,
+                   'clock': lambda: made.now, 'sleep': made.sleep}
+        for label, answer in (('running', (0, 'running\n', '')),
+                              ('degraded', (1, 'degraded\n', '')),
+                              ('a missing command', (127, '', 'no systemctl'))):
+            reply[0] = answer
+            calls.clear()
+            before = module.snapshot()
+            code, out, err = say('shutdown', shutdown=options, **person)
+            expect(f'a shutdown that is not stopping: {label}',
+                   (code, out, err, calls, made.sent, made.entries(),
+                    'gate' in module.snapshot(), made.now, module.snapshot() == before),
+                   (0, 'the host is not stopping; the fleet is left alone\n', '',
+                    [['systemctl', 'is-system-running']], [], [], False, 0.0, True))
+
+        reply[0] = (1, 'stopping\n', '')
+        calls.clear()
+        code, out, err = say('shutdown', shutdown=options, **person)
+        gate = module.snapshot()['gate']
+        lines = out.splitlines()
+        expect('a shutdown that is stopping stops the fleet',
+               (code, err, calls, made.sent, sessions_of(made), gate.get('reason'),
+                lines[0], lines[-1], made.now),
+               (0, '', [['systemctl', 'is-system-running']],
+                [(SEAT_PID, signal.SIGTERM, 0.0)], [session], 'shutdown',
+                f"stopped since {gate.get('stopped')} (shutdown)",
+                'nothing that the launcher started is running; the shutdown goes on',
+                0.0))
+
 
 def selftest_launchers(expect, junior, say, scratch, person):
     """Two real detached launchers of the stand-in, stopped with the real `os.kill`. The table is
