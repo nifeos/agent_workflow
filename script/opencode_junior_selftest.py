@@ -1795,9 +1795,15 @@ def selftest_hand_off(expect):
                         '--pull-request', 'o/r#3', FAKE_OPENCODE_SAY='done',
                         FAKE_OPENCODE_RUN=f'sh {q(path)}', FAKE_OPENCODE_RUN_DONE=done)
                 session = session_of_text(r.stdout)
+                if session is None:
+                    raise RuntimeError(f'{name}: start exited {r.returncode}: '
+                                       + r.stderr.split('\n')[0])
                 watched.append(session)
                 if wait:
-                    run('wait', session, '--timeout', '60')
+                    r = run('wait', session, '--timeout', '60')
+                    if r.returncode != 0:
+                        raise RuntimeError(f'{name}: wait exited {r.returncode}: '
+                                           + (r.stderr or r.stdout).split('\n')[0])
                 return session
 
             def offer(session, pull_request='o/r#3', where=tree):
@@ -1996,9 +2002,11 @@ def selftest_hand_off(expect):
                    (0, FLASH, FLASH, trailer_note(trailer(FLASH)),
                     f'opencode_junior: {junior} ran on {gateway}, which has no trailer row here; '
                     f'it goes on with {FLASH}\n'))
-            # a seat lane's state names its issue and no pull request
-            seat_lane = ('import json, sys; p = sys.argv[1]; s = json.load(open(p)); '
-                         's.update(pull_request=None, issue="o/r#9"); json.dump(s, open(p, "w"))')
+            # A seat lane's state names its issue and no pull request. The new state replaces the file
+            # in one step: `wait` reads the file at any moment, and one it finds empty ends it (#674).
+            seat_lane = ('import json, os, sys; p = sys.argv[1]; s = json.load(open(p)); '
+                         's.update(pull_request=None, issue="o/r#9"); f = open(p + ".new", "w"); '
+                         'json.dump(s, f); f.close(); os.replace(p + ".new", p)')
             inside('lane', 'seat', [
                 f'python3 -I -c {q(seat_lane)} '
                 f'{q(session_path("", ""))}$FAKE_OPENCODE_SESSION.json',
@@ -3547,10 +3555,19 @@ def selftest_flash_host(expect):
             return r, given
 
         def waited(session, *args):
-            """What opencode was given by the detached run `args` of `session`."""
-            run(*args)
-            subprocess.run([script, 'wait', session, '--timeout', '30'], env=env,
-                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+            """What opencode was given by the detached run `args` of `session`. A run that did not
+            start or end raises with what the launcher said."""
+            r = run(*args)[0]
+            if r.returncode == 0:
+                r = subprocess.run([script, 'wait', session, '--timeout', '30'], env=env,
+                                   stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                   timeout=60)
+            if r.returncode != 0:
+                said = (r.stderr or r.stdout).split('\n')[0] + '\n'
+                with contextlib.suppress(OSError), open(
+                        os.path.join(cache, session + '.launcher'), encoding='utf-8') as f:
+                    said += f.read()
+                raise RuntimeError(f'{r.args[1]} of {session} exited {r.returncode}: {said}')
             if not os.path.exists(seen):
                 return None
             with open(seen, encoding='utf-8') as f:
@@ -13807,7 +13824,12 @@ def selftest_cases(part=None):
     for name, run in SELFTEST_PARTS:
         if part in (None, name):
             labels.clear()
-            run(expect)
+            try:
+                run(expect)
+            except Exception:
+                # The cases before it are printed too: what they found is often the cause (#674).
+                failures.append(f'{name}: ended early: {traceback.format_exc()}')
+                continue
             failures += [f'{name}: a case on its list did not run: {label}'
                          for label in selftest_missing(name, labels)]
 
