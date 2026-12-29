@@ -16,7 +16,7 @@ it loads. Procedures shared between roles live in `../skills/`; rules live in
 | `organization-steward` | DeepSeek V4.1 Flash 1214 under opencode, or sonnet | Bash, Read, Edit, Write, Glob, Grep, ToolSearch, WebFetch | runs the partsfoundry organization steward through the read-only app; reads the private policy, inventories the organization, and reports drift and proposals | nothing; its brief names the `partsfoundry/org-policy` checkout |
 | `executive` | inherit | chosen at launch | the architect's partner session: measures the fleet and its host, files fixes as issues, sets the fleet's dials within limits; hands off, so it never commits, reviews, arms, merges or starts fleet sessions | `writing`, `escaped-defects` |
 | `repo-owner` | opus | Bash, Read, Write, Agent, SendMessage, ToolSearch, WebFetch | the single-threaded owner of one repository: its roadmap, dependencies, configuration and own record; delegates to lanes and never writes code | `queue`, `writing` |
-| `stranger` | sonnet | set by `script/stranger_run` | tests a repository from its public text alone, as an outside developer | nothing; run only by script/stranger_run |
+| `stranger` | sonnet | set by `script/stranger_run` | a competent outside developer who needs what a repository offers for a project of their own: finds out whether it can use it and whether it trusts it, and uses it in a small program, as a witness | nothing; run only by script/stranger_run |
 | `intake` | sonnet, never started there | `intake_read`, `intake_titles`, `intake_write` | gives an outside issue its first answer: reads it as a person sees it and posts one comment that a script builds; a maintainer decides | nothing; no launcher starts it yet (#170) |
 | `bench-operator` | opus | every tool (no `tools` line) | runs one hardware bench session with the architect at the desk: one physical step at a time, consoles logged, the desk put back, raw results kept private | nothing; its brief names the machine-local files |
 
@@ -119,10 +119,43 @@ are in the script's docstring. A bug found in merged code is filed and traced as
 `stranger` is never launched as a subagent. A subagent inherits the session's instructions, memory
 and checkouts, and a stranger that knows them is not one. `script/stranger_run <owner>/<repo> --out
 <path>` runs it in a fresh stock Ubuntu container, with no user memory, no workspace instructions
-and no MCP servers, and writes its report to `<path>`. The calling lane commits that report beside
-the repository's `docs/stranger-test.md`, sets `Last run:` there and summarizes the result, and
-files each finding in that repository as `skills/writing/SKILL.md`, "Filing an issue", says.
-`script/stranger_run --probe` checks the isolation alone.
+and no MCP servers, and writes its report to `<path>`. The stranger runs with a purpose and no
+checklist: it finds out whether it can use the repository and whether it trusts it, and uses it in a
+small program. After the run the calling lane's `senior-engineer`, on whatever model that lane's
+senior runs on (`agents/README.md`, "Model routing"), does the second step. It reads the journal
+that `script/stranger_run` leaves in its logs directory (`journal.md`), the report at `--out` and
+the repository's `docs/stranger-test.md`, and in a workspace the page of each package the stranger
+used and the root page. It records the assessment as a `| Point | Outcome | Why |` table in the pull
+request that records the run, or after the `Result of that run:` paragraph of
+`docs/stranger-test.md`, files each finding of the report, and each `missed` or `went wrong` point
+that the report does not hold, in that repository as `skills/writing/SKILL.md`, "Filing an issue",
+says, and never changes the stranger's report, which is committed as written. The calling lane
+commits that report beside the repository's `docs/stranger-test.md`, sets `Last run:` there only
+after the second step is written, and summarizes the result. `script/stranger_run --probe` checks
+the isolation alone.
+
+A point is one thing the page says a run must reach, or one thing it says the README must name;
+the steps for setting up and recording the run are not points. In a workspace the assessment scores
+the page of each package the stranger used and the root page, and a step counts as named when the
+root README or a document that it links gives it. Each row's outcome is one of:
+
+- `found alone`: the journal or report shows the stranger found or did it without being told;
+- `missed`: the Why column begins with `text absent`, `text hard to find` or `text there and not
+  followed`;
+- `went wrong`: the stranger tried it and the command failed, the answer was wrong, or the text
+  misled it;
+- `not tried`: the stranger did not try it, and that is no failure of the run.
+
+For a point that says what the README or a document must name, first read the clone and decide
+whether the text is there. If it is not there, the outcome is `missed`, `text absent`, whatever the
+stranger did, and the Why column says what the stranger did without it. If it is there, score what
+the stranger did: `found alone`, `went wrong`, `missed` (it needed the step and did not find or
+follow it), or `not tried`. `not tried` is only for a point whose text is there, or a point about an
+action, that the stranger's purpose never led it to. A mechanical point that nobody tried names the
+repository's own check run at the same commit (workflow and run identifier or URL), or says that no
+such run was found. The assessment says whether the journal or report shows the stranger opened
+`docs/stranger-test.md` (a command naming the path or a quotation of its text counts), or that the
+repository has no such file.
 
 `bench-operator` is not launched as a subagent either. It waits on the architect at every
 physical step, and a subagent cannot talk with the person at the desk. The architect starts it as
