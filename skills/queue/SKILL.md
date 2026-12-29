@@ -470,7 +470,9 @@ A private report is different. Where the repository is private and the lane is s
 repository is the private fork of an advisory, the launcher answers `senior refused: <reason>; the
 principal starts the senior of a private report`. Report it to the orchestrator as a step of the
 principal, without the text of the report. The principal starts that senior on Claude Opus, in a
-Claude Code session of its own, and not through the launcher. Any other `senior refused: <reason>` is no private report. Fuzz findings that are not public keep the same route.
+Claude Code session of its own, and not through the launcher. When the reason begins `it cannot be
+shown to be public or ordinary work`, the lane may still be a private report: start it again later,
+and quote nothing of it in public text. Fuzz findings that are not public keep the same route.
 
 ## The junior waiter
 
