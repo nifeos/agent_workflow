@@ -25,6 +25,11 @@ unfinished_exempt = ["o/r", "o/r#7"]
 # A checkout older than this key refuses the file ("unknown key").
 # README.md, "What serves the Flash routes", has the steps.
 # flash_host = "token-pass-then-deepinfra"
+# The most memory that one run may use, commands in it included, `16G` when absent. At the limit the
+# kernel ends that run alone. README.md, "The memory limit of a run", has the details. A checkout
+# older than this key refuses the file ("unknown key"), so add it only once every checkout on the
+# host that starts runs has it, and take it out before one goes back.
+# run_memory = "16G"
 
 [remediate]
 prune_command = "python3 helpers/prune_worktrees.py --remove && python3 helpers/prune_build_output.py --remove"
@@ -50,7 +55,8 @@ starts_per_day = 200
 # The next three say where passes seat repository owners. A checkout older than these keys refuses
 # the file ("unknown key"), so add them only once each checkout that starts runs has them.
 # Repositories that a pass seats before the others, in this order, save a repository with a due
-# `main-red` issue, which comes first; [] when absent.
+# `main-red` issue, which comes first, and one with an issue that open pull requests wait for,
+# which comes after it; [] when absent.
 seat_first = ["o/r"]
 # Repositories that a pass never seats, and starts no lane from an issue in; [] when absent.
 seat_skip = ["o/s"]
@@ -66,5 +72,11 @@ seats_max = 4
 # ends the run and refuses to continue it; 150000000 when absent. A checkout older than this
 # section refuses the whole file ("unknown section"), so add it only once every checkout on the
 # host that starts runs has this code, and take it out before one goes back behind it.
+# The limit in seconds of a short call in a Flash session; 110 when absent, and 0 turns short
+# calls off. A checkout that knows [budget] and not this key refuses the whole file ("unknown
+# key"), so add it only once every checkout on the host that starts runs has this code. The
+# default needs no line in a policy file, and 0 is the way back if seniors end their turn
+# instead of calling again.
 # [budget]
 # session_tokens = 150000000
+# call_seconds = 110

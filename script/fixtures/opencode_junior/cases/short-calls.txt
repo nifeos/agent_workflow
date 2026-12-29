@@ -1,0 +1,21 @@
+short calls a Flash run gets both variables
+short calls a gateway role on the same snapshot gets both
+short calls a run on FLASH_EARLIER gets neither
+short calls call_seconds = 0 gives neither
+short calls a probe gets neither
+short calls a Claude run gets neither
+short calls a run that is left prints left waiting
+short calls the folder of the records is gone
+short calls no process of a left run is alive
+short calls wait returns at the limit
+short calls wait --timeout 0 asks for nothing
+short calls wait with a shorter --timeout asks for nothing
+short calls wait of an ended session gives the brief
+short calls policy defaults to 110
+short calls policy reads the value
+short calls policy reads 0
+short calls policy refuses negative
+short calls policy refuses a bool
+short calls policy refuses a float
+short calls policy refuses text
+short calls status names call_seconds before session_tokens

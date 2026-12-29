@@ -111,7 +111,8 @@ until these are put back`.
 
 `pass` does one round and exits. It first moves its checkout with `script/stable_worktree move`, and
 ends there when it moved it. Then it starts the waiting reviews, the juniors whose hand-offs wait on
-this host, oldest first, the starts that the launcher queued, a senior for each junior that ended
+this host, highest level first, then oldest, the starts that the launcher queued, a senior for each
+junior that ended
 and that nobody took, and the Claude Sonnet senior of each lane that is due
 (`script/orchestrator_sonnets.py`), then a senior for each lane whose senior ended with nothing
 to wait for, or with a wait whose named items have all ended (`script/orchestrator_idle.py`;
@@ -223,10 +224,10 @@ runs the code of this checkout as root, so run it only from the fleet's checkout
 `origin/main`, with no local change (`git status`), and it refuses a checkout on a branch and one
 whose git state cannot be read. A cancelled shutdown or a restart of the service alone leaves the
 fleet alone. The shutdown command gives up after 50 seconds and the unit's `TimeoutStopSec=60` ends
-it within 60 seconds. A run started from a login session is in that session's scope, which systemd
-stops at the same time as this service, so it can end before the list is written and be missing
-from it, while runs that a pass started are listed. The unit's `PATH` is the one `sudo` gives the
-command, which on Ubuntu is its `secure_path` and not the `PATH` of the shell.
+it within 60 seconds. The launcher of a run started from a login session is in that session's scope,
+which systemd stops at the same time as this service, so it can end before the list is written and
+be missing from it, while runs that a pass started are listed. The unit's `PATH` is the one `sudo`
+gives the command, which on Ubuntu is its `secure_path` and not the `PATH` of the shell.
 
 Name: provisional, minted 2026-12-22 (UTC) by lane/387-fleet-gate, with its subcommands and the
 state key gate; `pass` is provisional, minted 2026-12-22 (UTC) by lane/388-orchestrator-pass,

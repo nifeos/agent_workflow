@@ -9,7 +9,7 @@ variable is unset, the policy is `$XDG_CONFIG_HOME/agent_workflow/orchestrator.t
 `DEFAULTS` and says so once on stderr. A found file overlays `DEFAULTS` key by key; an unknown
 section or key, or a value of the wrong type or range, is refused. The keys are `slots`,
 `per_owner`, `disk_floor_gb`, `reserve_usd`, `unfinished_limit`, `unfinished_exempt`,
-`claude_seniors`, `claude_standard_until`, `flash_host`, `prune_command`, `order`,
+`claude_seniors`, `claude_standard_until`, `flash_host`, `run_memory`, `prune_command`, `order`,
 `minutes_per_rank`, `starts_per_day`, `seat_first`, `seat_skip`, `seats_max`, `new_work_status` and
 `session_tokens`; `load_policy` adds `source`, the path it read or `built-in-defaults`.
 
@@ -45,6 +45,13 @@ a whole policy file that holds it (`unknown key`), so a person adds it only once
 the host that starts runs has this code, and takes it out before one goes back behind it. The name
 `flash_host`, its values and `FLASH_HOSTS` are provisional, minted by lane/429-provider-setting.
 
+`[host]` `run_memory` is the most memory that one run of the launcher may use, a size such as `16G`
+or `512M` in units of 1024 (`MemoryMax` of systemd), and is `16G` when absent, from `CAP_DEFAULTS`.
+A checkout older than the key refuses a whole policy file that holds it (`unknown key`), so a person
+adds it only once every checkout on the host that starts runs has this code, and takes it out before
+one goes back behind it. The name `run_memory` is provisional, minted 2026-12-28 (UTC) by
+lane/629-run-memory-limit.
+
 `[pass]` `starts_per_day` is read by `script/orchestrator pass` and `chain`, is an integer at least 0
 (0 means that neither starts anything) and is 200 when absent, from `PASS_DEFAULTS`. It counts the
 starts that passes and chains made in the last 24 hours. It does not count what a started run starts
@@ -61,7 +68,8 @@ are provisional.
 repository owners it seats, from `PASS_DEFAULTS`. `seat_first` and `seat_skip` are lists of
 `<owner>/<repo>` strings, compared without case, and are `[]` when absent: a pass seats the
 repositories of `seat_first` before the others, in that order, save a repository with a due
-`main-red` issue, which comes before them, and seats none of `seat_skip`, which wins over
+`main-red` issue, which comes before them, and one with an issue that open pull requests wait for,
+which comes after it, and seats none of `seat_skip`, which wins over
 `seat_first`. `seat_skip` also keeps a pass from starting a lane from an issue there.
 The launcher does not read it, so a start by hand is not refused for it.
 `script/opencode_junior status --line` leaves the repositories of `seat_skip` out of its launchable
@@ -89,10 +97,17 @@ and 1 counted alone). A launcher from a checkout older than the one that added `
 whole policy file that holds it (`unknown section`), so a person adds it only once every checkout
 on the host that starts runs has this code, and takes it out before one goes back behind it.
 
+`[budget]` `call_seconds` is the limit in seconds of a short call in a Flash session, 110 when
+absent, from `BUDGET_DEFAULTS`; 0 turns short calls off. A checkout that knows `[budget]` and not
+this key refuses the whole file (`unknown key`), so a person adds it only once every checkout on
+the host that starts runs has this code. The default needs no line in a policy file, and 0 is the
+way back if seniors end their turn instead of calling again.
+
 Name: provisional, `starts_per_day`, minted 2026-12-22 (UTC) by lane/388-orchestrator-pass;
 `seat_first`, `seat_skip` and `seats_max`, minted 2026-12-23 (UTC) by lane/388-pass-seat-policy;
 `new_work_status`, minted 2026-12-26 (UTC) by lane/696-hold-new-work; `[budget]` and
-`session_tokens`, minted 2026-12-26 (UTC) by lane/375-spend-limits; `SHUTDOWN_REASON`,
+`session_tokens`, minted 2026-12-26 (UTC) by lane/375-spend-limits; `call_seconds`, minted
+2026-12-29 (UTC) by lane/763-short-calls; `SHUTDOWN_REASON`,
 `set_shutdown`, `stopped_reason` and the gate key `reason` with its value `shutdown`, minted
 2026-12-29 (UTC) by lane/849-shutdown.
 
@@ -284,18 +299,20 @@ PASS_DEFAULTS = {'starts_per_day': 200, 'seat_first': [], 'seat_skip': [], 'seat
                  'new_work_status': None}
 # The launcher's bounds, apart from DEFAULTS for the same reason.
 CAP_DEFAULTS = {'unfinished_limit': 24, 'unfinished_exempt': [], 'claude_seniors': 0,
-                'claude_standard_until': None, 'flash_host': 'token-pass'}
-# The launcher's token ceiling, apart from DEFAULTS for the same reason.
-# Name: provisional, minted 2026-12-26 (UTC) by lane/375-spend-limits.
-BUDGET_DEFAULTS = {'session_tokens': 150000000}
+                'claude_standard_until': None, 'flash_host': 'token-pass', 'run_memory': '16G'}
+# The launcher's token ceiling and short-call limit, apart from DEFAULTS for the same reason.
+# Names: provisional, minted 2026-12-26 (UTC) by lane/375-spend-limits, and `call_seconds`
+# minted 2026-12-29 (UTC) by lane/763-short-calls.
+BUDGET_DEFAULTS = {'session_tokens': 150000000, 'call_seconds': 110}
 UNFINISHED_ENTRY = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(#[1-9][0-9]*)?')
 SECTIONS = {
     'host': ('slots', 'per_owner', 'disk_floor_gb', 'reserve_usd', 'unfinished_limit',
-             'unfinished_exempt', 'claude_seniors', 'claude_standard_until', 'flash_host'),
+             'unfinished_exempt', 'claude_seniors', 'claude_standard_until', 'flash_host',
+             'run_memory'),
     'remediate': ('prune_command',),
     'queue': ('order', 'minutes_per_rank'),
     'pass': ('starts_per_day', 'seat_first', 'seat_skip', 'seats_max', 'new_work_status'),
-    'budget': ('session_tokens',),
+    'budget': ('session_tokens', 'call_seconds'),
 }
 ORDER = 'oldest-waiting-first'
 DEADLINE_ORDER = 'earliest-deadline-first'
@@ -403,6 +420,9 @@ def _check_value(path, key, value):
     elif key == 'session_tokens':
         if not _is_int(value) or value < 1:
             raise Error(f'{path}: session_tokens must be an integer at least 1')
+    elif key == 'call_seconds':
+        if not _is_int(value) or value < 0:
+            raise Error(f'{path}: call_seconds must be an integer at least 0')
     elif key in ('seat_first', 'seat_skip'):
         if not isinstance(value, list) or not all(
                 isinstance(entry, str) and '#' not in entry and UNFINISHED_ENTRY.fullmatch(entry)
@@ -433,6 +453,9 @@ def _check_value(path, key, value):
         if not isinstance(value, str) or value not in FLASH_HOSTS:
             raise Error(f'{path}: flash_host must be one of '
                         + ', '.join(repr(host) for host in FLASH_HOSTS))
+    elif key == 'run_memory':
+        if not isinstance(value, str) or not re.fullmatch(r'[1-9][0-9]{0,5}[MG]', value):
+            raise Error(f'{path}: run_memory must be a size such as "16G" or "512M"')
     elif key == 'unfinished_limit':
         if not _is_int(value) or value < 0:
             raise Error(f'{path}: unfinished_limit must be an integer at least 0')

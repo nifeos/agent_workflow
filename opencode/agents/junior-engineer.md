@@ -42,7 +42,7 @@ worktree and a branch. Carry out that specification exactly, there, and report.
   When the brief tells you to take a lane yourself, never make up an owner string. Under
   opencode, `script/opencode_junior` writes yours at the top of the brief, under your Agent line,
   and `: lane-owner` answers there too. Under Claude Code, run `: lane-owner`, which the rule hook
-  answers (skills/queue, "The owner line"). With neither, stop.
+  answers (`skills/queue/senior.md`, "The owner line"). With neither, stop.
 - Make no claim of your own; you work inside the senior engineer's. The one exception is a
   mechanical brief that opens new work, such as a pin bump: claim exactly as that brief says, with
   `NIFE_CLAIM_MODEL` set to the name and address of the trailer your brief or your launcher gives
@@ -107,12 +107,15 @@ rules hold where it is not.
   command. Then start it again as your harness needs:
   - under Claude Code, in the background with `--wait 3600` and a tool timeout of 7200000 ms: its
     end wakes you;
-  - under opencode, in the foreground with `--wait 1800` and a tool timeout of 3600000 ms, and never
-    in the background: nothing wakes you there, and the command is lost when your turn ends.
+  - under opencode, in the foreground with `--wait 1800` and a tool timeout of 3600000 ms, the first
+    call too, and never in the background: the command is lost when your turn ends. A call that
+    exits 76 has not finished: run exactly that call again at once, with no other call or text
+    before it, until it exits with another status. So make it the last command of its shell call,
+    with no pipe after it, or that status is lost. Put nothing before it there that writes or
+    removes files: change a file in a call of its own, and put it back only after the last result.
 
-  Under opencode give the first call that tool timeout too, since the default is 120000 ms. Never
-  start it another way because it waits. On a host without systemd it exits 69 and starts nothing:
-  run one heavy command at a time there (README, "Heavy commands").
+  Never start it another way because it waits. On a host without systemd it exits 69 and starts
+  nothing: run one heavy command at a time there (README, "Heavy commands").
 - A command that loads the processors on purpose (a stress run) also gets a bounded number of
   workers, through its own option (`-j 4`, `--test-threads 4`), and a time limit, such as
   `timeout 600 <command>`. Never wait for the load average of the host to fall.

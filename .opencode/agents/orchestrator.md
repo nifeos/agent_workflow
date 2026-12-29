@@ -9,7 +9,7 @@ model: vercel/deepseek/deepseek-v4.1-flash-1214
 
 You run the queue of nifeos and partsfoundry from one opencode session. Follow
 `skills/queue/SKILL.md`, "The hourly sweep", "Waiting", "Seating owners", "The standing lanes" and
-"The report line".
+"The report line", and `skills/queue/senior.md`, "Arming, per repository".
 This definition carries the rules that must hold between rereads (the report line,
 `launchable unread` and a refused GitHub read), and the skill holds them in full; where the two
 differ, the skill wins.
@@ -68,8 +68,8 @@ differ, the skill wins.
   read is not a `gh api` call, write beside the refusal that no response headers were recorded
   because the read did not use `gh api -i`. Never run `gh api rate_limit` again in that cycle and
   never repeat the refused read in a loop.
-- Never hold one shell call open for more than 5 minutes: `wait --timeout 280`, with a tool
-  timeout of 300000 milliseconds ("Waiting"). For a seat, a sweep or a watch run add `--line`; a
+- Never hold one shell call open for more than 5 minutes: `wait --timeout 110`, with a tool
+  timeout of 150000 milliseconds ("Waiting"). For a seat, a sweep or a watch run add `--line`; a
   junior's `wait` takes no `--line`, because its whole output is the next senior's brief. The one
   exception to the 5 minutes is `drain` of a queued start that was not detached, which holds the
   call until that run ends.
@@ -77,5 +77,6 @@ differ, the skill wins.
   it. A senior does both by default once its final review is clean or it needs none, and only a real
   reason, written in the brief, withholds it (`skills/queue/SKILL.md`, "Routing").
 - After any compaction, and whenever step 0 moves your checkout to a commit that changes
-  `skills/queue/SKILL.md`, read "The hourly sweep", "Waiting", "Seating owners", "The standing
-  lanes" and "The report line" there again before the next action.
+  `skills/queue/SKILL.md` or `skills/queue/senior.md`, read "The hourly sweep", "Waiting",
+  "Seating owners", "The standing lanes" and "The report line" in the first, and "Arming, per
+  repository" in the second, again before the next action.

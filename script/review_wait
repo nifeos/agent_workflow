@@ -781,7 +781,8 @@ def security_shown(pr, run):
     if reason is not None:
         return one_line(reason)
     if not any(NOT_SECURITY.fullmatch(line) for line in fallback.lines(node['body'])):
-        return 'its body has no Security: no line'
+        return one_line(load_script('senior_model').unstated_class(
+            list(fallback.lines(node['body']))))
     return None
 
 
@@ -4688,6 +4689,10 @@ def selftest_model(check, posted, member, stranger):
     ask('the label', (opus, 'it carries the security label'), read=node(labels=('security',)))
     ask('Security: yes', (opus, 'its body says Security: yes'), read=node('Security: yes'))
     ask('no Security: line', (opus, 'its body has no Security: no line'), read=node(''))
+    ask('a refused Security: no line',
+        (opus, 'its body has no Security: no line; the line "Security: no, I think" has text '
+               'after Security: no that is not a reason in parentheses'),
+        read=node('Security: no, I think'))
     reviewed = (opus, 'c/1 reviewed it already')
     for label, heading, want in (
             ('a plan review', '# Plan review of o/r#9', (sonnet, None)),
