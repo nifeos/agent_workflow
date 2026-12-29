@@ -72,7 +72,7 @@ and a fix that makes code do what a standing rule already says.
 
 First decide whether the finding needs an issue. A mechanical change in the same repository that the
 open pull request itself needs goes into that pull request, unless it would make the lane a security
-lane (`agents/senior-engineer.md`, "Work", step 5, "A small blocker in the same repository"). Each
+lane (`agents/tasks/senior-engineer/specify.md`, step 5). Each
 issue costs a triage, a lane, a review and a merge, so take the first of these that fits:
 
 1. **Its own issue**, when the finding gives a wrong result, is a security matter, blocks other
@@ -81,7 +81,7 @@ issue costs a triage, a lane, a review and a merge, so take the first of these t
    "Security findings", says.
 2. **The open pull request**, when the finding is small and in a file that the pull request already
    changes: fix it there. A nit from a final review that has only nits is the exception
-   (`agents/senior-engineer.md`, step 8).
+   (`agents/tasks/senior-engineer/judge.md`).
 3. **The cleanup issue**, for any other small finding ("The cleanup issue" below).
 
 A finding is small when no result, permission or merge is wrong because of it: a stale comment, a
@@ -131,7 +131,7 @@ that lacks any gets a `Triage: missing` comment naming the missing fields, and w
   line in its body (`deps.py` also reads `Blocked on:`), since GitHub has no native form
   (nifeos/record §201 (one roadmap until a citation has to cross, and the blocked side declares
   the dependency)); a pull request that cannot merge until the wait ends is closed
-  (`agents/senior-engineer.md`, step 9).
+  (`agents/tasks/senior-engineer/ready-and-arm.md`).
 
 An agent that files an issue records its agent ID, the UUIDv7 from the `Agent:` line of its brief,
 on a line `Agent ID: <uuid>` in the issue body, so the repository owner can complete the fields when
@@ -171,7 +171,7 @@ narrows work that a person asked for.
 
    `script/review_wait kind` makes the choice from what is on the pull request, except for what the
    later commits do, which the reviewer judges. The limits on plan send-backs are separate
-   (`agents/senior-engineer.md`, "Work").
+   (`agents/tasks/senior-engineer/answer-a-review.md`, "Review wait and send-back").
 3. **Allow "will not fix".** A true finding that shows no harm by rule 1 may be left unfixed. It gets
    one line in the tool's `BUGS` section, or on the cleanup issue when the file has none, and its
    issue, if it has one, is closed as not planned with a link to that line. The repository's owner

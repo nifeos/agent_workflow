@@ -222,8 +222,8 @@ session, since `here` means that session. Act on each line by its route:
   row. For a pull request that repairs main, a removal from before its newest commit does not count:
   arm it. `script/stale_lanes` reads neither the record nor the removal, so it still prints `arm`.
   When the line ends in `answered waiting ...`, read that review before you arm. For such a line,
-  arm only when the final review is clean on the current head (`agents/senior-engineer.md`, "Ready
-  and arm"). A plan review never is one. Otherwise arm nothing, and start a fresh senior on that
+  arm only when the final review is clean on the current head
+  (`agents/tasks/senior-engineer/ready-and-arm.md`, "Ready and arm"). A plan review never is one. Otherwise arm nothing, and start a fresh senior on that
   review as the `new-lane` route below says, or, when the owner line names an agent that still runs,
   leave the review to that agent. When a body line or a comment by a trusted author keeps the arming
   for someone, whatever its line ends in, arm nothing and report it to the orchestrator.

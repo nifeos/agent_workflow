@@ -38,8 +38,8 @@ in force, once, plainly, and pass every prose gate.
 
 - Write judgment prose yourself. A mechanical sweep (a phrase across many files, a citation format)
   goes to a `junior-engineer` with a specification at the top of the pull request body, as
-  `agents/senior-engineer.md` describes. That junior, and every agent you launch, gets your UUID as
-  its parent, as `agents/senior-engineer.md` says under "Work".
+  `agents/tasks/senior-engineer/specify.md`, steps 3 and 4 describe. That junior, and every agent you
+  launch, gets your UUID as its parent, as `agents/senior-engineer.md`, "Agents" says.
 - Edit a pull request's body only with `script/pull_request_body` (`skills/queue/senior.md`, "The
   owner line").
 - Run the gates `skills/writing` names for the repository before every push, and fix what they say.

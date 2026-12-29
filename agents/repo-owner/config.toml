@@ -90,7 +90,7 @@ label_writes_per_run = 30
 pull_request_reads_per_run = 20
 
 # The opencode routes. `script/senior_model` picks a senior's model by the lane's class (its
-# docstring states the security test); `agents/senior-engineer.md` step 5 states the reviews.
+# docstring states the security test); `agents/tasks/senior-engineer/specify.md` step 5 states the reviews.
 [models.routes]
 repo-owner = "vercel/deepseek/deepseek-v4.1-flash-1214"
 senior-engineer = "vercel/deepseek/deepseek-v4.1-flash-1214"
