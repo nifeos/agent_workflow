@@ -286,8 +286,8 @@ needs the configured decision-maker's approval.
 
 `security` adds the label `security` to an issue, creating the label first when the repository has
 none, and prints `#<N>: security`. A repository owner runs it when the issue's lane is security
-work (`agents/repo-owner.md`, test 6), and `script/opencode_junior` then refuses an opencode senior
-on the issue where its host runs Claude seniors. It takes no `--label` and no `--dry-run`.
+work (`agents/repo-owner.md`, test 6); the label picks the reviewers (`script/senior_model`). It
+takes no `--label` and no `--dry-run`.
 `release --label security` takes the label off again.
 
 `script/orchestrator pass` reads `for_owner`, not `stale`, and starts a full owner run, never a
@@ -2102,8 +2102,7 @@ def main(argv):
             return 0
         if args.command == 'security':
             ensure_label(args.repo, 'security', palette.color('security'),
-                         'Security work: its lane takes a Claude Opus senior '
-                         '(script/senior_model).')
+                         'Security work: Claude Opus reviews it (script/senior_model).')
             gh('issue', 'edit', str(args.number), '-R', args.repo, '--add-label', 'security')
             print(f'#{args.number}: security')
             return 0
@@ -2337,7 +2336,7 @@ def selftest():
          (0, '#4: security\n',
           [('label', 'create', 'security', '-R', 'o/r', '--color', palette.color('security'),
             '--description',
-            'Security work: its lane takes a Claude Opus senior (script/senior_model).'),
+            'Security work: Claude Opus reviews it (script/senior_model).'),
            ('issue', 'edit', '4', '-R', 'o/r', '--add-label', 'security')])))
     cases.append(
         ('security refuses no number, --label and --dry-run',

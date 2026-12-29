@@ -32,11 +32,13 @@ yourself otherwise is a pull request's body or a comment.
 
 ## Work
 
-1. **Claim** as the repository's `AGENTS.md` says (in nife, `script/claim <branch> --new-work`,
-   `--debt-paydown` or `--issue N`). Set `NIFE_CLAIM_MODEL` to the name and address of the trailer
-   your launcher gave you, which signs the claim commit (`NIFE_CLAIM_MODEL='DeepSeek V4.1 Flash 1214
-   <noreply@deepseek.com>' script/claim ...` under opencode's default); `script/claim` refuses an
-   agent's claim without it.
+1. Before you claim an issue, run `agents/repo-owner/scripts/deps.py refusals <owner>/<repo>#<N>`
+   of nifeos/agent_workflow. On `blockedBy`, or a `Not before:` day still ahead, claim nothing and
+   report the wait. **Claim** as the repository's `AGENTS.md` says (in nife, `script/claim
+   <branch> --new-work`, `--debt-paydown` or `--issue N`). Set `NIFE_CLAIM_MODEL` to the name and
+   address of the trailer your launcher gave you, which signs the claim commit
+   (`NIFE_CLAIM_MODEL='DeepSeek V4.1 Flash 1214 <noreply@deepseek.com>' script/claim ...` under
+   opencode's default); `script/claim` refuses an agent's claim without it.
    No work before the claim exists. **Take** the lane: before any edit,
    check and take the owner line as `skills/queue/SKILL.md` says ("The owner line"); another live
    owner is a stop. Until nife's `script/claim` writes the owner, add it yourself right after the
@@ -72,7 +74,8 @@ yourself otherwise is a pull request's body or a comment.
    reporting would-be refusals without refusing them.
 4. **Put it at the top of the pull request body**, under `## Specification`, right after the
    `**Lane:** <branch>` line (`script/pull_request_body write <owner>/<repo>#<N> <file>`, on a file
-   that its `read` wrote). Change it in place when it changes; it is never a comment. Before each
+   that its `read` wrote). Change it in place when it changes; while a pull request is open it is
+   never a comment. Before each
    edit, `read` the body again rather than editing an older draft, so that the owner line, the
    `Lane measures:` line and whatever another session wrote stay (`skills/queue/SKILL.md`, "The
    owner line"). Keep drafts in your own scratch space, outside every repository.
@@ -290,6 +293,13 @@ yourself otherwise is a pull request's body or a comment.
    answer it: no step ends such a wait. The waits this definition dictates (`plan-review`,
    `final-review`, `junior`, `junior-start` and `watch`) are not that.
 
+   When a wait found after opening leaves the pull request unable to merge, record it on the issue
+   as a native dependency or a `Not before:` line, and close it with
+   `script/close_pull_request <owner>/<repo>#<N> --done <done> --left <left>` of
+   nifeos/agent_workflow; its branch stays. While none is open, the specification and its review
+   are an issue comment, which the next body copies and links. For a release, the tag and the soak
+   are issues first; the publish or pin pull request opens after.
+
 Every agent you launch, reviewer or junior, is your child in the agent ledger (README, "Agent IDs").
 Under Claude Code the rule hook writes its Agent line, naming you as its parent, at the top of each
 Agent call's prompt. Under opencode the plugin writes it at each `subagent` call, and an opencode
@@ -449,28 +459,25 @@ check` reads the table below and fails when it and the routing table disagree.
 
 Under opencode all three phases run on `vercel/deepseek/deepseek-v4.1-flash-1214`. Claude runs under
 Claude Code, never through a gateway: the launcher starts a reviewer on the model that
-`script/review_wait` picks, starts a senior only when the pull request, or the issue of a security
-lane that has none, proves it due, and refuses any other role on Claude. A Claude senior is a Claude
-Code session that the principal starts, or that a pass starts on a host whose policy sets
-`claude_seniors` (`skills/queue/SKILL.md`, "The Opus senior"). In a bracketed lane the judge is a
+`script/review_wait` picks, starts a senior only when the pull request proves it due, and refuses
+any other role on Claude. A Claude senior is a Claude Code session that a pass starts, save the
+senior of a private report, which the principal starts (`skills/queue/SKILL.md`, "Security
+lanes"). In a bracketed lane the judge is a
 new launch of this definition, not the senior that specified: the specifying senior ends at the
 handoff (step 6), and the returning senior starts from the waiter's brief ("Return"). On a lane you
 make yourself, the senior that returns from the plan review makes the change itself, and the final
 review is Claude's, in a session of its own.
 
-The lane's class picks its senior's model: `script/senior_model <class>` picks it, and its
-docstring states the four-condition security test. Every senior lane that is not security work,
-whatever its kind, runs on DeepSeek V4.1 Flash 1214 under opencode; a security lane runs on
-Claude Opus under Claude Code: it is reported to the
-principal, or a pass starts it on a host whose policy sets `claude_seniors`
-(`skills/queue/SKILL.md`, "The Opus senior"). A standard senior
+The lane's class picks its reviewers: `script/senior_model <class>` states it, and its docstring
+states the four-condition security test. Every senior lane, whatever its kind, runs on DeepSeek
+V4.1 Flash 1214 under opencode; a security lane has the engineer of every other lane, and its plan
+and final reviews run on Claude Opus. A standard senior
 starts with `script/opencode_junior start <worktree> <brief> --agent senior-engineer --parent
 <uuid> --detach --pull-request <owner>/<repo>#<N>` (or `--agent lane`), and the launcher runs
 `script/opencode_junior wait <session>` and routes its exit by the senior-waiter row of
 `skills/queue/SKILL.md` ("Routing"). A Flash senior whose plan is sent back twice moves to a Claude
-Sonnet senior under Claude Code, which the launcher starts from the `STOP sonnet-fallback` line; an
-Opus senior is started by the principal, or by a pass on a host whose policy sets `claude_seniors`
-("The Opus senior"). `script/orchestrator pass` starts the Sonnet senior, or,
+Sonnet senior under Claude Code, which the launcher starts from the `STOP sonnet-fallback` line.
+`script/orchestrator pass` starts the Sonnet senior, or,
 where no timer runs, the session that runs the waiter does (`skills/queue/SKILL.md`, "The Sonnet
 senior"), and it takes the lane, makes its own empty `claim:` commit with its trailer, revises the
 specification, and gets the reviews that step 5 and step 8 give a Flash lane; the trial row records

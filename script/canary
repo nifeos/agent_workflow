@@ -1379,8 +1379,8 @@ with sqlite3.connect({self.store!r}, timeout={WAIT_SECONDS}) as store:
 
     def handing_off(self, junior='true', **keywords):
         """A chain whose lane mints a junior, claims `o/r#1` for it and hands it off."""
-        self.write('body.in', '**Lane:** `lane/x` · **Owner:** `$OWNER` since 2026-01-01T00:00Z'
-                   '\n\nText.')
+        self.write('body.in', '**Lane:** `lane/x` · **Fleet:** `h` · **Owner:** `$OWNER` '
+                   'since 2026-01-01T00:00Z\n\nText.')
         script = self.write('lane.sh', f'''"{sys.executable}" -I "{self.path('row.py')}"
 AGENT=$("{ROOT}/script/agent_id" show "$FAKE_OPENCODE_SESSION" | awk '$1 == "agent" {{ print $2 }}')
 "{LAUNCHER}" mint --parent "$AGENT" > "{self.path('mint')}"
@@ -2568,6 +2568,10 @@ def selftest():
             os.makedirs(os.path.join(tmp, 'bin'))
             calls = os.path.join(tmp, 'gh.calls')
             gh = (f'#!/bin/sh\necho "$@" >> "{calls}"\n'
+                  'if [ "$1" = api ] && [ "$2" = "repos/o/r" ]; then\n'
+                  '  printf \'%s\\n\' \'{"private": false}\'\n'
+                  '  exit 0\n'
+                  'fi\n'
                   '[ -n "${FAKE_GH:-}" ] && exec sh "$FAKE_GH" "$@"\nexit 1\n')
             for name, text in (('gh', gh),
                                ('claude', FAKE_CLAUDE)):
@@ -2596,7 +2600,8 @@ def selftest():
                 with open(calls, encoding='utf-8') as f:
                     made = f.read()
             expect(15, 'gh was called on o/r alone', [line for line in made.splitlines()
-                if not re.match(r'pr (list|view|edit) (.* )?(-R|--repo) o/r( |$)', line)], [])
+                if not re.match(r'pr (list|view|edit) (.* )?(-R|--repo) o/r( |$)|api repos/o/r$',
+                                line)], [])
     finally:
         START_SECONDS, GH_SECONDS = saved_seconds
         os.environ.clear()
