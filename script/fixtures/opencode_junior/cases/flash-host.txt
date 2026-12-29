@@ -27,6 +27,8 @@ flash_host session_config, the provider on deepinfra
 flash_host session_config, no models
 flash_host session_config, a model on deepinfra
 flash_host session_config, a model with no body
+flash_host session_config at deepinfra, the provider on deepinfra
+flash_host session_config at token-pass-then-deepinfra, the provider on deepinfra
 flash_host session-config at None
 flash_host session-config at token-pass
 flash_host session-config at token-pass-then-deepinfra
