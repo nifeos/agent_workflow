@@ -263,17 +263,10 @@ the recipe for the harness, and only once it has started:
   wait "$w"
   ```
 
-  The call stays in the foreground until `wait` returns the event line, so the shell call does not
-  return while the watcher runs.
+  The call stays in the foreground until `wait` returns the event line.
 - Under **Claude Code**, run the same commands as the one background command of the turn, then
-  end the turn:
-
-  ```sh
-  script/pr_wait <owner>/<repo>#<M> --timeout 3000 & w=$!; script/ownership_table set watcher <owner>/<repo>#<N> --target <owner>/<repo>#<M> --by <own owner string> --pid "$w" --host <host part of the owner string> --start "$(date -u +%Y-%m-%dT%H:%MZ)" || { kill "$w"; echo 'watcher not recorded'; }; wait "$w"
-  ```
-
-  `$!` is the watcher's own pid, so no `pgrep` pid lookup is used; the harness wakes the session
-  when `wait` returns the watcher's exit.
+  end the turn. `$!` is the watcher's own pid; the harness wakes the session when `wait` returns the
+  watcher's exit.
 
 If `set watcher` fails, the `||` stops the watcher so it does not run unrecorded, and the shepherd
 reports `watcher not recorded` to the orchestrator.
@@ -323,8 +316,7 @@ script/opencode_junior start <checkout> <brief-file> --agent shepherd --parent <
 A start that prints `session <session>` has a watch run. The watch run starts `script/pr_wait
 <owner>/<repo>#<N> --timeout 3000` in the foreground of its turn and records the row `watcher on
 <owner>/<repo>#<N> by <its owner string>` in the same shell call that starts the watcher, by the
-harness recipe in "The watcher": run `script/pr_wait <owner>/<repo>#<N> --timeout 3000 & w=$!`, run
-`script/ownership_table set watcher ... --pid "$w" ...`, then run `wait "$w"`. A start that prints
+harness recipe in "The watcher". A start that prints
 `orchestrator: queued <position> (<reason>)` leaves a request that `script/opencode_junior drain`
 starts later, and no command removes it: record that pull request's row `parked: sweep (watch
 queued)` in the local state with `script/ownership_table set parked <owner>/<repo>#<N> sweep "watch
@@ -376,11 +368,11 @@ When that review has to wait, it releases the line as step 5 there says.
 A session started for one pull request may hand off on another that it, or an agent under it,
 opened, when the owner line was written at the claim, with the owner in backticks.
 
-The session outside starts it: the one running the orchestrator, a Claude Code session or a shell on
-that host. It finds the hand-off by any of three ways: the `WAITING junior-start` line in the report
-of a session it launched, a `hand-off <session> ...` line of `script/opencode_junior status`, or the
-`junior-start` route of `script/stale_lanes`, whose cause names the session. It runs, from a
-checkout of nifeos/agent_workflow:
+When the senior ends, its launcher starts the junior (README, "The chain"). What it leaves, a pass
+starts, or a Claude Code session or a shell on that host, which finds it in the report of a session
+it launched, in `script/opencode_junior status`, or by the `junior-start` route of
+`script/stale_lanes`, whose cause names the session. It runs, from a checkout of
+nifeos/agent_workflow:
 
 ```
 script/opencode_junior junior-start <session>
@@ -392,6 +384,8 @@ starts nothing unless the pull request is open and its owner line still names th
 owner line keeps the lane from the hand-off on. By what it prints:
 
 - `no hand-off waits`: the hand-off has been started already, which is not a failure.
+- `another junior-start has taken`: the launcher or a pass is starting it; look at `status` again,
+  and report it only when the record still says `hand-off-starting`.
 - `still runs`: run it again once the session that the message names has ended.
 - `not admitted (<reason>)`: no slot is free. Nothing is queued and the hand-off waits; run it again
   at the next sweep.
@@ -614,7 +608,7 @@ threads-open row instead of arming it. List the threads with the first query in
 | a decision, an architect fork included | the item carries an ask (`skills/writing/SKILL.md`, "Asking for a ruling"); put one on it when it has none. With `needs-architect`, park it `parked: architect <the ask's URL>`; without, the repository owner reviews it at its next turn, and the row is `parked: sweep (owner ask)`. Never route it to a lane before its ruling |
 | a credential, a bench session or a crates.io step | report to the orchestrator, which takes it to the architect, and park it; never route these to a lane. A bench session runs under `bench-operator` (`agents/bench-operator.md`), with the architect at the desk |
 | a senior ended on an open draft and left no `WAITING`, `STOP` or open `Ask:` line, or left a wait whose named items have all ended | a pass on its host starts the next senior ten minutes later, where the draft has no hold and its owner line names nobody else (`script/orchestrator_idle.py`). For a lane with a `STOP sonnet-fallback` or a security lane, a pass starts its Claude senior on such a wait too (`script/sonnet_fallback.py`, "WHAT ENDS A WAIT"). The repeats end at two such starts in 24 hours, or at six senior starts of any kind |
-| the waiter on a session started with `--agent senior-engineer` or `--agent lane` exits 0 (`script/agent_id show <session>` names its `agent_type`) | first, before any line is read: when the waiter's output says `Claude Code did not start the <who>`, record `parked: sweep (sonnet start)` and start nothing in this turn. Then, when the pull request is armed or has merged, do nothing, whatever its older lines say; otherwise read its newest `WAITING` or `STOP` line by a trusted author (below) that is newer than the start the output's last line names ("The junior waiter"): `WAITING junior-start <session>` starts that junior ("The junior hand-off"); `WAITING junior <session>` starts that junior's waiter; `WAITING watch <owner>/<repo>#<N>` starts a watch run ("The watch run"); `WAITING plan-review` or `WAITING final-review` does nothing, since the `review` route takes it; `STOP sonnet-fallback` starts the Sonnet senior ("The Sonnet senior"), which a pass does too, so do it only where no timer runs; anything else goes to the orchestrator |
+| the waiter on a session started with `--agent senior-engineer` or `--agent lane` exits 0 (`script/agent_id show <session>` names its `agent_type`) | first, before any line is read: when the waiter's output says `Claude Code did not start the <who>`, record `parked: sweep (sonnet start)` and start nothing in this turn. Then, when the pull request is armed or has merged, do nothing, whatever its older lines say; otherwise read its newest `WAITING` or `STOP` line by a trusted author (below) that is newer than the start the output's last line names ("The junior waiter"): `WAITING junior-start <session>`: its launcher starts that junior; start it yourself only when `status` still lists the hand-off ("The junior hand-off"); `WAITING junior <session>` starts that junior's waiter; `WAITING watch <owner>/<repo>#<N>` starts a watch run ("The watch run"); `WAITING plan-review` or `WAITING final-review` does nothing, since the `review` route takes it; `STOP sonnet-fallback` starts the Sonnet senior ("The Sonnet senior"), which a pass does too, so do it only where no timer runs; anything else goes to the orchestrator |
 | the waiter on a session started with `--agent shepherd` exits 0 (`script/agent_id show <session>` names its `agent_type` `shepherd`) | read its last message as a shepherd report: start each `WAITING watch` line and each `WAITING junior-start` line it names, start the Sonnet senior for each `STOP sonnet-fallback on <pull request>` line ("The Sonnet senior") where no timer runs, since a pass does it otherwise, and act on every `ORCHESTRATOR` line as "The roles" says; where no timer runs passes, each `orchestrator: queued` line in the report means running `script/opencode_junior drain` as "Seating owners" says, with a waiter for each `session` it prints; no other senior is launched from a report |
 | the junior waiter exits 0 (`junior <session> done`, `stopped`, `failed` or `refused`) | run `script/orchestrator take <session>` ("The junior waiter"), and only when "The junior waiter" lets you go on: release the junior's owner (`none`, with the time), then launch a fresh `senior-engineer` on the lane's arm (`sonnet` when the pull request carries a `STOP sonnet-fallback` line, `opus` for a security lane, else `flash`) with the waiter's whole output as its brief, and nothing about marking ready or arming (below the table); a `sonnet` arm starts as "The Sonnet senior" says, where no timer runs, since a pass starts it otherwise; a shepherd under opencode reports a security lane's senior, or an `opus` arm, to the orchestrator as a step of the principal instead of launching it; or a pass does it, for an end that nobody took in ten minutes, or whose taker started no senior within five, and starts the `sonnet` arm, or the `flash` arm on a lane that a Flash senior specified, the latter with a brief that says when that senior may mark ready and arm ("The junior waiter"); a returning Flash senior's start that is queued or finds its worktree busy waits for the next sweep, as "The junior waiter" says |
 | the junior waiter exits 2 (`running`) | not an event; start the waiter again |
@@ -675,7 +669,8 @@ sweep stays the backstop for a session that died before it could act. A caller t
 takes the other way, `script/review_wait add <owner>/<repo>#<N> plan|final <worktree> --parent
 <uuid>`, which puts the review on the review queue and starts nothing. A pass runs it for a
 `plan-review` or `final-review` wait that is ten minutes old and that nobody queued
-(`script/orchestrator_idle.py`, `THE REVIEWS`).
+(`script/orchestrator_idle.py`, `THE REVIEWS`). A senior's launcher does so
+when the senior ends.
 
 ## Dependency reviews
 
@@ -716,7 +711,7 @@ on its row instead, so that no review is started and no `Ask:` is posted for an 
 | `none`, with `no-review` or `older-head` | launch a `pull-request-reviewer` with the brief `dependency <pull request URL>`; the mover is `lane <its agent id>`; when it ends, run `read` again. A reviewer start refused for a slot is not queued: start it again at the next check. One review per head: when a reviewer you launched for this head has ended and `read` still gives `none`, report the pull request to the orchestrator and launch no other |
 | `none`, with `malformed`: the newest review at the head has no verdict line, or another account edited it last | report the review's URL to the orchestrator; launch no second review |
 | `nothing-flagged` | first withdraw an overtaken ask, as below the table; then when the repository calls the arm workflow (`gh api repos/<owner>/<repo>/contents/.github/workflows/arm.yml` succeeds), arm at the commit it names: `gh pr merge <N> -R <owner>/<repo> --auto --<method> --match-head-commit <sha>`, with `--merge` or `--squash` as the table under "Arming, per repository" gives; then start `script/pr_wait` where its exit reaches you ("The watcher"), and the mover is `queue`. Otherwise, or in a repository whose row there is not a `gh pr merge` command, report it to the orchestrator instead: without the arm workflow nothing disarms the pull request when Dependabot pushes a newer version to it |
-| `flagged` | never arm it on the verdict. First look for a ruling that covers the head `read` prints. A ruling counts when its `Ruling:` line is by a trusted person, has no `(provisional)` mark, is newer than the trusted `Ask:` it answers and than every other trusted `Ask:` for a flagged review on the pull request, and the item carries `architect-ruled`. It covers the head that ask names, and a newer head whose own `flagged` review names the same dependencies, old and new versions, checksums or commits, and flagged items. An ask with no ruling yet covers a newer head by the same test: comment the new review's URL and head, post no second ask, and change no label. When neither a ruling nor a waiting ask covers the head, post one (`skills/writing/SKILL.md`, "Asking for a ruling") with `Fails the two-way test: security and trust; <why>` and a `Standing rulings:` line. The ask gives the review's URL, the head, each dependency with its old and new version and checksum or commit, and each flagged item, and asks whether to accept the bump at that head or to close the pull request; then add `blocked`. When an ask waits for its ruling, route it as "a decision" in "Routing". When it accepts and covers the head `read` prints: when the review has a section `## Work for a lane`, act as the `needs-lane` row says; otherwise mark the pull request ready if it is a draft, remove `blocked` when no other hold in "Arming" explains it, and act as the `nothing-flagged` row says. Any other newer head needs a new review and a new ask. When the ruling that answers the newest such ask says to close the pull request, close it. Any other ruling is the repository owner's to carry out |
+| `flagged` | never arm it on the verdict. First look for a ruling that covers the head `read` prints. A ruling counts when its `Ruling:` line is by a trusted person, has no `(provisional)` mark, is newer than the trusted `Ask:` it answers and than every other trusted `Ask:` for a flagged review on the pull request, and the item carries `architect-ruled`. It covers the head that ask names, and a newer head whose own `flagged` review names the same dependencies, old and new versions, checksums or commits, and flagged items. An ask with no ruling yet covers a newer head by the same test: comment the new review's URL and head, post no second ask, and change no label. When neither a ruling nor a waiting ask covers the head, post one (`skills/writing/SKILL.md`, "Asking for a ruling") with `Fails the two-way test: security and trust; <why>` and a `Standing rulings:` line. The ask gives the review's URL, the head, each dependency with its old and new version and checksum or commit, and each flagged item, and asks whether to accept the bump at that head or to close the pull request; then add `blocked`. When an ask waits for its ruling, route it as "a decision" in "Routing". When it accepts and covers the head `read` prints: when the review has a section `## Work for a lane`, act as the `needs-lane` row says; otherwise mark the pull request ready if it is a draft, remove `blocked` when no other hold in "Arming" explains it, and act as the `nothing-flagged` row says ("A draft waits one sweep", below). Any other newer head needs a new review and a new ask. When the ruling that answers the newest such ask says to close the pull request, close it. Any other ruling is the repository owner's to carry out |
 | `needs-lane` | nothing is flagged, and callers in this repository must change for the new version. First withdraw an overtaken ask, as below the table. Never arm it, never push to it and never park it as `architect`. When no trusted comment on it opens `Dependency lane:`, file an issue in its repository with the Work form: it links the pull request and the review, names each dependency with its new version and `Cargo.lock` checksum or commit, and orders a lane to make the bump and fix the callers in a pull request of its own. Copy no upstream text into it. Then comment `Dependency lane: <the issue's URL> for <the review's URL>`. When such a comment is there but its newest names another review, comment the new versions, checksums or commits and the new review's URL on that issue, or file a new one if it is closed, and post the line again with the new review's URL. The row is `parked: sweep (lane issue)`; Dependabot closes its pull request once the default branch has the version |
 | `refused` | report it to the orchestrator: Dependabot did not open it; never arm it by this table |
 | `closed` | drop the row |
@@ -736,10 +731,10 @@ each overtaken ask with a comment of its own:
 with the URL exactly as GitHub gives it, since `ruling.py asks` reads this line and lists the ask no
 more. When no other ask waits, remove `needs-architect` unless it is a labeler hold
 (`agents/repo-owner.md`, "Asks"), and remove `blocked` when no other hold in "Arming" explains it.
-On `nothing-flagged`, then mark the pull request ready if it is a draft, before arming it. An ask
-about anything else is not overtaken, and holds the pull request as before. A withdrawn ask neither
-waits nor covers a head. A ruling that comes after the withdrawal is the repository owner's to carry
-out.
+On `nothing-flagged`, then mark the pull request ready if it is a draft ("A draft waits one sweep",
+below), before arming it. An ask about anything else is not overtaken, and holds the pull request as
+before. A withdrawn ask neither waits nor covers a head. A ruling that comes after the withdrawal is
+the repository owner's to carry out.
 
 An ask that is already ruled is not withdrawn, and its hold still has to come off. This paragraph
 never applies while the first paragraph above holds a flagged item: the `flagged` row alone decides
@@ -750,7 +745,14 @@ it answers a flagged review and says neither to accept nor to close, it is the r
 carry out: change no label, arm nothing and stop. A ruling to accept an older version, or about a
 stalled command, has nothing left to do at this head. Then, when no other ask waits, remove
 `blocked` when no other hold in "Arming" explains it and, on `nothing-flagged`, mark the pull
-request ready if it is a draft, before arming it.
+request ready if it is a draft ("A draft waits one sweep", below), before arming it.
+
+**A draft waits one sweep.** Where the repository calls the arm workflow, never arm a pull request
+in the turn that marks it ready: the mark can start an arm run, which takes off an arm that is set
+before it ends. Finish the other steps, record `parked: sweep (arm run)` and stop. Start no watcher
+and ask for no watch run. The next sweep routes it from `stall` on, as one that is already ready, and
+parks it again on `wait`. Where the caller does not start on `ready_for_review`, do the same: no run
+starts, and that sweep arms it.
 
 On a pull request that `read` judges, leave the label on: a push disarms the pull request and needs
 a new review, which `read` reports as `older-head`. Arm a pull request with the label on only by
