@@ -106,7 +106,7 @@ yourself otherwise is a pull request's body or a comment.
    report it and start no second reviewer for that wait), `review-queued` when no slot is free,
    when no entry of the capability can answer, or when a first `plan-review` entry or low-risk run
    left no review with too little time for the next entry (in all cases the review starts without
-   you: post the wait and release the owner line, as below), and `review-refused` when the launcher
+   you: post the wait, release the owner line and end, as below), and `review-refused` when the launcher
    started none for another reason. A review starts again on the next entry of its capability when
    one leaves no review or cannot answer, including a low-risk review that left the class while it
    ran.
@@ -416,10 +416,10 @@ every commit after the one it read is one of these three:
   review describes without giving its text, nor any other edit in the same commit, however trivial.
   When you cannot tell, it is not this.
 
-Every final review says so in a line under its heading, `This pull request is low-risk, and
-<model name> reviewed it.`, or in a comment that you put there, whatever the model. It is clean
-only while `script/review_wait class <owner>/<repo>#<N>` prints `low-risk` at the current head.
-When that prints anything else, the final review runs again first, whatever the commits are.
+A final review with the line `This pull request is low-risk, and <model name> reviewed it.`, under
+its heading or in a comment that you put there, whatever the model, is clean only while
+`script/review_wait class <owner>/<repo>#<N>` prints `low-risk` at the current head. When that
+prints anything else, the final review runs again first, whatever the commits are.
 
 After any other commit, a merge with a resolved conflict included, the final review runs again
 first. `ruling.py release` still needs a review at the current head (`skills/writing/SKILL.md`,
