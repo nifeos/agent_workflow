@@ -21,9 +21,9 @@ whether it trusts it, and writes /work/report.md and /work/journal.md. A debrief
 session and asks what the agent knew. The report is written to `--out`, with a section the script
 adds that says how the run was isolated. The calling lane's `senior-engineer` does the second step:
 after the run it reads the journal that the script leaves in its logs directory (`journal.md`), the
-report and the repository's `docs/stranger-test.md`, writes the assessment, and files a missed or
-went wrong point that the report does not hold as a finding. The container is removed after the run
-unless `--keep`.
+report and the repository's `docs/stranger-test.md`, writes the assessment, and files each finding
+of the report, and each missed or went wrong point that the report does not hold, as a finding. The
+container is removed after the run unless `--keep`.
 
 CREDENTIAL. The container holds none. It gets `ANTHROPIC_UNIX_SOCKET`, `ANTHROPIC_BASE_URL` and a
 fixed placeholder in `CLAUDE_CODE_OAUTH_TOKEN` (for a login or an OAuth token) or
@@ -651,12 +651,12 @@ def selftest():
                                             "result": "None.\nCLEAN\n"}) + "\n")
                     return True
                 if out_path.endswith("stream.jsonl"):
-                    if run_timeout:
-                        return False
                     with open(out_path, "w") as f:
                         f.write(json.dumps({"type": "system", "subtype": "init",
                                             "tools": TOOLS.split(","), "mcp_servers": [],
                                             "claude_code_version": "2.0.0"}) + "\n")
+                        if run_timeout:
+                            return False
                         f.write(json.dumps({"type": "result", "result": "done",
                                             "total_cost_usd": 0.1, "num_turns": 1}) + "\n")
                     return True
