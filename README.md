@@ -53,7 +53,8 @@ could not be read. CI runs it on every pull request, and a pull request merges o
 `script/lane_tokens --selftest`, `script/dependency_verdict --selftest`,
 `script/merge_records --selftest`, `script/block_edit --selftest`, `script/trial_cost --selftest`,
 `script/pin_drift --selftest`, `script/permission_probe --selftest`,
-`script/pull_request_body --selftest`, `script/fleet_owner.py --selftest`,
+`script/pull_request_body --selftest`, `script/post_review --selftest`,
+`script/fleet_owner.py --selftest`,
 `script/close_pull_request --selftest`,
 `script/installation_token --selftest`, `script/app_installations --selftest`,
 `script/sandbox --selftest`, `script/sandbox_egress.py --selftest`,
@@ -66,6 +67,7 @@ could not be read. CI runs it on every pull request, and a pull request merges o
 `script/scratch_sweep --selftest`, `script/run_scratch.py --selftest`,
 `script/low_risk_review.py --selftest`, `script/trial_review.py --selftest`,
 `script/executive_checks --selftest`,
+`script/issue_status --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
 The self-test of `script/opencode_junior` runs as one check for each of its parts, at the same time as
 the others: `script/opencode_junior --selftest <part>`. The parts are in
@@ -78,12 +80,6 @@ name `script/orchestrator` for it. For `script/lint` itself, run `script/lint --
 that asks for a review still needs the full `script/lint`, and CI always runs it.
 `script/lint` runs `script/owners check` too, so an action script with no registered owner, a
 duplicate action or a missing owner definition is a red run.
-CI also runs self-tests on macOS, in two jobs: `opencode-junior-macos` runs
-`script/opencode_junior --selftest`, and `orchestrator-macos` runs the `--selftest` of
-`script/orchestrator`, `script/stable_worktree`, `script/trial_log`, `script/owner_state`,
-`script/stale_lanes` and `script/installation_token`. There a detached
-junior's double fork, `setsid` and lock must behave as on Linux, `fcntl.flock` must behave as it
-does there (across an `exec` too), and so must the `ps` output `script/owner_state` reads.
 `script/stranger_run --selftest` checks the stranger runner's verdicts without starting a container.
 `script/rule_hook_plugin_test` checks that the opencode plugin refuses what the rule hook refuses, and
 refuses every call when the hook cannot run.
@@ -147,15 +143,6 @@ is left behind. `script/rehearsal --list` prints its scenarios:
   are kept for it, and a third lane started when the first has ended is queued behind the second.
   It fails when a pass does not count waiting work, when new work takes a kept slot, or when a
   queued start does not get it.
-- `rework-report-macos`: `script/rework_report --selftest` runs with a stand-in `git` that answers a
-  `grep -E` pattern containing `\b` as macOS git does, with no match. It fails when the milestone
-  status pattern again relies on GNU `\b`, as on macOS where a finished roadmap file would be
-  reported as `None.` and self-test case 10 would fail.
-- `sandbox-macos`: the self-tests of `script/sandbox_token.py` and `script/sandbox_egress.py` run
-  with stand-ins for the macOS socket answers and Python 3.9 timeouts: a full backlog refuses with
-  ECONNREFUSED, `shutdown()` on a listening Unix socket raises ENOTCONN, `socket.timeout` is not
-  `TimeoutError`, the interpreter adds an environment variable of its own, and a connect to
-  127.0.0.2 waits before it times out. It fails when either fix is reverted.
 - `hand-off-number`: a senior hands its junior off with the number of the issue, then with that of
   its pull request, and a record that names the issue is put in the place of the second
   (nifeos/agent_workflow#554). It fails when the first is recorded, or when `junior-start` leaves
@@ -169,8 +156,7 @@ its exit status is 0 only when every scenario passes. `jq` must be on `PATH`.
 
 What runs for real: `script/opencode_junior` with its orchestrator state and queue,
 `script/agent_id`, the repo-owner scripts `lease.py`, `triage.py`, `ledger.py`, `trust.py` and
-`deps.py`, `script/pr_wait`, `script/review_wait`, `script/rework_report`,
-`script/sandbox_token.py`, `script/sandbox_egress.py`, `script/orchestrator status` and
+`deps.py`, `script/pr_wait`, `script/review_wait`, `script/orchestrator status` and
 `script/orchestrator pass --dry-run`. Each runs as a process under a scratch home, state folder and
 cache, so no token or configuration of the host reaches it. The scenarios are in `script/rehearsal`
 and the role scripts are in `script/fixtures/rehearsal/`.
@@ -181,9 +167,7 @@ What is stood in for: opencode is `script/fixtures/opencode_junior/fake_opencode
 `gh` is `script/fixtures/rehearsal/gh`, which keeps one JSON file of state and answers only the
 calls the scenario makes. Any other call, any unknown GraphQL query and any unknown repository or
 number is refused and fails the scenario, so a new call in a script is never answered with an empty
-success. In `rework-report-macos`, a stand-in `git` gives macOS's answer to `\b` in a `grep -E`
-pattern and runs the real `git` otherwise. In `sandbox-macos`, stand-ins give the macOS socket and
-Python 3.9 timeout answers and run the real scripts otherwise. Each of those shell scripts, and
+success. Each of those shell scripts, and
 `claude`, marks each command it takes from a definition with `# from <file>: <text>`, and a
 scenario fails before it runs when that text is no longer in the file.
 
@@ -904,6 +888,15 @@ list changes, and a match closes it. The issue names each installation's setting
 repositories to add and to remove, and it counts private repositories without naming them. It
 holds no run time, so a mismatch that persists leaves it alone, and a failed read touches no issue.
 The repo owner of that repository runs it at most once a day.
+
+### The final review
+
+`script/post_review` posts a final review in nifeos or partsfoundry, taking the event from the
+review text: `merge as is` is an approval; a Blocking finding or `do not merge until the blocking
+items are fixed` is a request for changes; `merge after the should-fix items` or `needs the
+architect`, with no Blocking finding, is a comment. The review posts through the reviewer App, and
+a later review dismisses an earlier approval or request for changes that it contradicts. The login
+never approves: without an App token it posts a comment. Nothing requires the approval yet (#686).
 
 ## Heavy commands
 
@@ -1770,8 +1763,11 @@ It costs one point of the GraphQL allowance, whatever the number of checkouts.
 
 `script/pull_request_body` reads and writes a pull request's body, and refuses a write when the
 body changed since the read, so an edit from an old copy does not erase an owner line or another
-session's text. GitHub has no conditional write of a body, so a window of about a second is left
-(BUGS in the script). `owner`, and the pass when it writes an owner line, add the `**Fleet:**`
+session's text. It also refuses a body line that holds a closing keyword a negation precedes and an
+issue number follows, such as `does not close #99999`, names the line and sends nothing, because
+GitHub ignores the negation and closes the issue at the merge; fenced and inline code is ignored.
+GitHub has no conditional write of a body, so a window of about a second is left (BUGS in the
+script). `owner`, and the pass when it writes an owner line, add the `**Fleet:**`
 field (`script/fleet_owner.py`) when the line has none.
 
 ## Closing an unmerged pull request

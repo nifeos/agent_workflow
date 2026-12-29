@@ -16,9 +16,9 @@ names the real file take the same lock and edit the same file.
 
 The lock is `fcntl.flock(LOCK_EX)` on the sidecar `<log>.lock`, not on the log itself: `set`
 replaces the log by rename, and a lock on the old inode would protect nothing. `fcntl.flock` is in
-the Python standard library on Linux and macOS (macOS has no util-linux `flock(1)`). The sidecar is
-created empty, never written to and never deleted; it is not part of the repository, and the
-person who commits the log leaves it out of the commit. The wait for the lock retries
+the Python standard library. The sidecar is created empty, never written to and never deleted; it
+is not part of the repository, and the person who commits the log leaves it out of the commit. The
+wait for the lock retries
 `LOCK_EX | LOCK_NB` every 0.05 seconds and refuses once `--lock-timeout` whole seconds (default 30)
 pass, with `trial_log: could not lock <path>.lock within <n> seconds`.
 

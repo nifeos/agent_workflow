@@ -777,8 +777,7 @@ def main(argv):
     try:
         if "OPENCODE_JUNIOR_CALL_SECONDS" in os.environ:
             import short_wait
-            if (short_wait.call_seconds(os.environ) is not None
-                    and sys.platform.startswith("linux")):
+            if short_wait.call_seconds(os.environ) is not None:
                 _memory, _wait, command = parse_call(arguments)
                 return short_wait.run([sys.executable, SCRIPT, *arguments], "heavy",
                                       shown(command))
