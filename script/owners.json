@@ -245,6 +245,11 @@
     "owner": "repo-owner",
     "description": "Check a lane's class and print its senior engineer's model, flash for both; the class picks the reviewers."
   },
+  "model_capabilities": {
+    "script": "script/model_capabilities",
+    "owner": "repo-owner",
+    "description": "Read the ordered capability settings and choose the first model that can answer for a capability."
+  },
   "review_wait": {
     "script": "script/review_wait",
     "owner": "shepherd",
@@ -283,7 +288,7 @@
   "trial_review": {
     "script": "script/trial_review.py",
     "owner": "executive",
-    "description": "Take the simple code changes that DeepSeek reviews beside Claude, and keep the score of the pairs."
+    "description": "Have DeepSeek review simple code changes beside Claude, post the pairs and keep their score."
   },
   "starting_context": {
     "script": "script/starting_context",

@@ -49,9 +49,8 @@ Use `gh`. Never use `gh run watch` or a sleep loop.
 
 ## Time limit
 
-A run is ended at its time limit, and what is not posted by then is lost. The senior engineer starts
-a reviewer with a limit of 3,000 seconds; another start can give another limit. Run this first,
-before you load anything:
+A run is ended at its time limit, and what is not posted by then is lost. Run this first, before you
+load anything:
 
     p=$$
     date -u +%H:%M:%SZ
@@ -78,11 +77,10 @@ minute, and compare. These rules hold for a plan review and a code review alike:
 1. **Post early.** When the full review is not posted by the early time, post what you have then as
    one comment on the pull request, whose first line is `# Unfinished review of <owner>/<repo>#<N>`
    or `# Unfinished plan review of <owner>/<repo>#<N>`: the findings so far, and what is not checked
-   yet. Post it sooner, before the first command that can take more than five minutes. No script and
-   no senior takes a comment with that first line for a review, so nothing acts on it. That line
+   yet. Post it sooner, before the first command that can take more than five minutes. That line
    replaces the heading of the review: no other line of the comment begins `# Review of`, `# Plan
    review of` or `# Plan re-review of`. No line of it begins with `WAITING`, with or without a list
-   or quote mark before it. If the run ends too soon, it is what remains of your work.
+   or quote mark before it.
 2. **Add to it** when you have a new finding: write the whole text to a file and replace the
    comment's body with `gh api -X PATCH repos/<o>/<r>/issues/comments/<id> -F body=@<file>`.
 3. **Post the full review by the latest time**, as "Plan mode" or "Posting" says, with what was
@@ -90,8 +88,10 @@ minute, and compare. These rules hold for a plan review and a code review alike:
    `Unfinished review, replaced by <the review's URL>.`
 4. **Start no command that can run past the latest time.** Give each long one a limit of its own
    that ends before it (`timeout <seconds>`, or the harness's), and stop your own that still run
-   then. Start the longest first: under Claude Code in the background, and read while it runs; under
-   opencode in the foreground.
+   then: after a call that exited 76,
+   for p in "$OPENCODE_JUNIOR_CALLS"/*/pid; do kill -- "-$(cat "$p")"; done
+   One under `timeout` ends at its own limit. Start the longest first: under Claude Code in the
+   background, and read while it runs; under opencode in the foreground.
 5. **A review cut short is never clean.** A step of "Method" or an item of the plan checklist that
    is not done by the latest time is a Blocking finding: it names what is left, and says that a new
    review must do it. A command that did not finish goes under "Not checked", with the result of the
@@ -165,14 +165,18 @@ names is not the pull request's code when you run it from nifeos/agent_workflow'
   command. Then start it again as your harness needs:
   - under Claude Code, in the background with `--wait 3600` and a tool timeout of 7200000 ms: its
     end wakes you;
-  - under opencode, in the foreground with `--wait 1800` and a tool timeout of 3600000 ms, and never
-    in the background: nothing wakes you there, and the command is lost when your turn ends.
+  - under opencode, in the foreground with `--wait 1800` and a tool timeout of 3600000 ms, the first
+    call too, and never in the background: the command is lost when your turn ends. A call that
+    exits 76 has not finished: run exactly that call again at once, with no other call or text
+    before it, until it exits with another status. So make it the last command of its shell call,
+    with no pipe after it, or that status is lost. Put nothing before it there that writes or
+    removes files: change a file in a call of its own, and put it back only after the last result.
 
-  Under opencode give the first call that tool timeout too, since the default is 120000 ms. Shorten
-  the wait and the timeout so that both end before the latest time ("Time limit"). Never start it
-  another way because it waits. On a host without systemd it exits 69 and starts nothing: run one
-  heavy command at a time there (README, "Heavy commands"). If the repository's own rules forbid
-  local verification in review (tgoskits does), do not run any; read CI instead.
+  Shorten the wait, and give the command `timeout <seconds>` after the `--`, so that both end
+  before the latest time ("Time limit"). Never start it another way because it waits. On a host
+  without systemd it exits 69 and starts nothing: run one heavy command at a time there (README,
+  "Heavy commands"). If the repository's own rules forbid local verification in review (tgoskits
+  does), do not run any; read CI instead.
 - Never read secrets, tokens, credentials or the fuzz host's held findings.
 - Private material: machine-local facts the maintainers keep off-tree never appear in posted text.
   Do not quote them, link them or name their paths. Posted text follows the documentation
@@ -181,8 +185,7 @@ names is not the pull request's code when you run it from nifeos/agent_workflow'
   `kill "$(cat <your pid file>)"`, the harness's own stop, or, for a group you started under
   `setsid`, `kill -- -$!` or `kill -- "-$(cat <your pid file>)"`.
 - Leave nothing undone in your context: every finding goes in the one full review, and
-  anything you could not check is named under Not checked; a finding left in your context is not
-  a review.
+  anything you could not check is named under Not checked.
 
 ## Method
 
@@ -246,7 +249,7 @@ nifeos/agent_workflow at current `main`, and review the head it prints.
    A new finding elsewhere in the change is Blocking only when it is a security matter, or gives a
    wrong result that has happened in use or plausibly would in normal use, and the finding says
    which. Report any other as a Nit that begins `Outside this round:`, and leave it out of the
-   verdict. The verdict is one of the usual ones, for the current head.
+   verdict.
 4. **Correctness.** Hunt for real defects: wrong results, panics, overflow, unsoundness in `unsafe`,
    lost errors, races, crash-consistency and persistence gaps, untrusted-input handling, off-by-one
    at boundaries, behavior the docs promise but the code does not give. For each candidate, build
@@ -338,8 +341,8 @@ does not run a whole suite of them: no full `cargo kani`, no whole falsification
 test suite. The junior's gates and CI run those, and a suite left to them is not a gap in the
 review. Where a finding rests on a result, run the least that gives it (one harness, one
 falsification patch, one test or one short gate), with a limit that ends before the latest time
-("Time limit"). When it does not finish, say so in the finding's `Tested:` line; how long it takes
-is a question for the lane's gates, so do not run it again.
+("Time limit"). When it does not finish, say so in the finding's `Tested:` line, and do not run it
+again.
 
 Each finding says what the junior would have to guess, where in the specification, the evidence (a
 file and line at the base, a ruling, a rule) and the specification text that would settle it. A
@@ -373,8 +376,7 @@ specification yourself.
 A verdict of `needs the architect` names a question that fails the two-way test, and the category it
 fails on (`skills/writing/SKILL.md`, "Asking for a ruling"), and that no ruling of the architect
 answers by naming the exact change. The senior puts it on the pull request as an ask, and the
-question is never brought to a person in chat. This review came before the ask, so it is not the
-independent review of it.
+question is never brought to a person in chat.
 
 ## Dependency mode
 

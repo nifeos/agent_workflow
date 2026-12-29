@@ -9,7 +9,7 @@ variable is unset, the policy is `$XDG_CONFIG_HOME/agent_workflow/orchestrator.t
 `DEFAULTS` and says so once on stderr. A found file overlays `DEFAULTS` key by key; an unknown
 section or key, or a value of the wrong type or range, is refused. The keys are `slots`,
 `per_owner`, `disk_floor_gb`, `reserve_usd`, `unfinished_limit`, `unfinished_exempt`,
-`claude_seniors`, `claude_standard_until`, `flash_host`, `prune_command`, `order`,
+`claude_seniors`, `claude_standard_until`, `flash_host`, `run_memory`, `prune_command`, `order`,
 `minutes_per_rank`, `starts_per_day`, `seat_first`, `seat_skip`, `seats_max`, `new_work_status` and
 `session_tokens`; `load_policy` adds `source`, the path it read or `built-in-defaults`.
 
@@ -44,6 +44,13 @@ value outside `FLASH_HOSTS` makes the whole policy file bad. A checkout older th
 a whole policy file that holds it (`unknown key`), so a person adds it only once every checkout on
 the host that starts runs has this code, and takes it out before one goes back behind it. The name
 `flash_host`, its values and `FLASH_HOSTS` are provisional, minted by lane/429-provider-setting.
+
+`[host]` `run_memory` is the most memory that one run of the launcher may use, a size such as `16G`
+or `512M` in units of 1024 (`MemoryMax` of systemd), and is `16G` when absent, from `CAP_DEFAULTS`.
+A checkout older than the key refuses a whole policy file that holds it (`unknown key`), so a person
+adds it only once every checkout on the host that starts runs has this code, and takes it out before
+one goes back behind it. The name `run_memory` is provisional, minted 2026-12-28 (UTC) by
+lane/629-run-memory-limit.
 
 `[pass]` `starts_per_day` is read by `script/orchestrator pass` and `chain`, is an integer at least 0
 (0 means that neither starts anything) and is 200 when absent, from `PASS_DEFAULTS`. It counts the
@@ -89,10 +96,17 @@ and 1 counted alone). A launcher from a checkout older than the one that added `
 whole policy file that holds it (`unknown section`), so a person adds it only once every checkout
 on the host that starts runs has this code, and takes it out before one goes back behind it.
 
+`[budget]` `call_seconds` is the limit in seconds of a short call in a Flash session, 110 when
+absent, from `BUDGET_DEFAULTS`; 0 turns short calls off. A checkout that knows `[budget]` and not
+this key refuses the whole file (`unknown key`), so a person adds it only once every checkout on
+the host that starts runs has this code. The default needs no line in a policy file, and 0 is the
+way back if seniors end their turn instead of calling again.
+
 Name: provisional, `starts_per_day`, minted 2026-12-22 (UTC) by lane/388-orchestrator-pass;
 `seat_first`, `seat_skip` and `seats_max`, minted 2026-12-23 (UTC) by lane/388-pass-seat-policy;
 `new_work_status`, minted 2026-12-26 (UTC) by lane/696-hold-new-work; `[budget]` and
-`session_tokens`, minted 2026-12-26 (UTC) by lane/375-spend-limits; `SHUTDOWN_REASON`,
+`session_tokens`, minted 2026-12-26 (UTC) by lane/375-spend-limits; `call_seconds`, minted
+2026-12-29 (UTC) by lane/763-short-calls; `SHUTDOWN_REASON`,
 `set_shutdown`, `stopped_reason` and the gate key `reason` with its value `shutdown`, minted
 2026-12-29 (UTC) by lane/849-shutdown.
 
@@ -179,16 +193,20 @@ An entry is a dict: `pull_request` (`<owner>/<repo>#<N>`, unique in the list), `
 UTF-8), `requested` (when this review was last asked for), `queued` (when the pull request first
 entered the list, which sets the order), `accepted` (true once a start that found no slot (the
 launcher answered `not admitted`) or `add` has put it there), `pid` and `held` (the process that
-runs it and since when, both null while it waits), `failures`, `failed_at` (when it failed) and
-`rest_until` (a UTC time string (`%Y-%m-%dT%H:%M:%SZ`) that a review holds after a GitHub rate-limit
-refusal instead of counting a failure). An entry is held while its `pid` is alive and `held` is less
-than its `timeout` plus `REVIEW_GRACE_SECONDS` ago, the time bound so that a reused pid cannot hold
-it for ever. One that is not held and is accepted waits.
-`hold_review` takes an entry for a direct run, `return_review` puts it back and `drop_review`
-removes it. `start_reviews` removes the damaged and the never accepted, counts a failure for a
-holder that is gone, and starts the waiting entries, oldest first, while `slots` and `per_owner`
-allow, counting the live rows and what it has started. An entry is removed at `REVIEW_TRIES`
-failures.
+runs it and since when, both null while it waits), `failures`, `failed_at` (when it failed),
+`capability` (the capability name chosen for the review), `waiting` (why no model can answer for
+the capability, a non-empty string while the review waits for a model; `model` is null then),
+`tried` (the list of entry keys already run for this review) and `rest_until` (a UTC time string
+(`%Y-%m-%dT%H:%M:%SZ`) that a review holds after a GitHub rate-limit refusal or while it waits for
+a model, instead of counting a failure). An entry is held while its `pid` is alive and `held` is
+less than its `timeout` plus `REVIEW_GRACE_SECONDS` ago, the time bound so that a reused pid cannot
+hold it for ever. One that is not held and is accepted waits.
+`hold_review` takes an entry for a direct run, `return_review` puts it back, `drop_review` removes
+it and `store_review` replaces the model, capability, tried and waiting fields of the entry a pid
+holds. `start_reviews` removes the damaged and the never accepted, counts a failure for a holder
+that is gone, and starts the waiting entries without a `waiting` text first and those with one
+after, each group in its present order, while `slots` and `per_owner` allow, counting the live rows
+and what it has started. An entry is removed at `REVIEW_TRIES` failures.
 
 A failed review rests `REVIEW_REST_MINUTES` before its next try (`review_rests`), so that a Claude
 limit or another failure does not use all its tries in minutes. A failure that `script/review_wait`
@@ -201,7 +219,8 @@ look at the rest, so a direct run may start a resting review.
 
 Name: provisional, `REVIEW_REST_MINUTES`, `review_rests`, `startable_reviews` and `failed_at`,
 minted 2026-12-22 (UTC) by lane/451-pass-order; `rest_until`, minted 2026-12-28 (UTC) by
-lane/797-rate-limit-rest.
+lane/797-rate-limit-rest; `store_review`, `capability`, `waiting` and `tried`, minted 2026-12-28
+(UTC) by lane/858-capability-models.
 
 THE DISK. `disk_free_gb` measures the state file's directory. Below `disk_floor_gb`, a configured
 `prune_command` runs once and the disk is measured again. If it is now above the floor, admission
@@ -279,18 +298,20 @@ PASS_DEFAULTS = {'starts_per_day': 200, 'seat_first': [], 'seat_skip': [], 'seat
                  'new_work_status': None}
 # The launcher's bounds, apart from DEFAULTS for the same reason.
 CAP_DEFAULTS = {'unfinished_limit': 24, 'unfinished_exempt': [], 'claude_seniors': 0,
-                'claude_standard_until': None, 'flash_host': 'token-pass'}
-# The launcher's token ceiling, apart from DEFAULTS for the same reason.
-# Name: provisional, minted 2026-12-26 (UTC) by lane/375-spend-limits.
-BUDGET_DEFAULTS = {'session_tokens': 150000000}
+                'claude_standard_until': None, 'flash_host': 'token-pass', 'run_memory': '16G'}
+# The launcher's token ceiling and short-call limit, apart from DEFAULTS for the same reason.
+# Names: provisional, minted 2026-12-26 (UTC) by lane/375-spend-limits, and `call_seconds`
+# minted 2026-12-29 (UTC) by lane/763-short-calls.
+BUDGET_DEFAULTS = {'session_tokens': 150000000, 'call_seconds': 110}
 UNFINISHED_ENTRY = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(#[1-9][0-9]*)?')
 SECTIONS = {
     'host': ('slots', 'per_owner', 'disk_floor_gb', 'reserve_usd', 'unfinished_limit',
-             'unfinished_exempt', 'claude_seniors', 'claude_standard_until', 'flash_host'),
+             'unfinished_exempt', 'claude_seniors', 'claude_standard_until', 'flash_host',
+             'run_memory'),
     'remediate': ('prune_command',),
     'queue': ('order', 'minutes_per_rank'),
     'pass': ('starts_per_day', 'seat_first', 'seat_skip', 'seats_max', 'new_work_status'),
-    'budget': ('session_tokens',),
+    'budget': ('session_tokens', 'call_seconds'),
 }
 ORDER = 'oldest-waiting-first'
 DEADLINE_ORDER = 'earliest-deadline-first'
@@ -398,6 +419,9 @@ def _check_value(path, key, value):
     elif key == 'session_tokens':
         if not _is_int(value) or value < 1:
             raise Error(f'{path}: session_tokens must be an integer at least 1')
+    elif key == 'call_seconds':
+        if not _is_int(value) or value < 0:
+            raise Error(f'{path}: call_seconds must be an integer at least 0')
     elif key in ('seat_first', 'seat_skip'):
         if not isinstance(value, list) or not all(
                 isinstance(entry, str) and '#' not in entry and UNFINISHED_ENTRY.fullmatch(entry)
@@ -428,6 +452,9 @@ def _check_value(path, key, value):
         if not isinstance(value, str) or value not in FLASH_HOSTS:
             raise Error(f'{path}: flash_host must be one of '
                         + ', '.join(repr(host) for host in FLASH_HOSTS))
+    elif key == 'run_memory':
+        if not isinstance(value, str) or not re.fullmatch(r'[1-9][0-9]{0,5}[MG]', value):
+            raise Error(f'{path}: run_memory must be a size such as "16G" or "512M"')
     elif key == 'unfinished_limit':
         if not _is_int(value) or value < 0:
             raise Error(f'{path}: unfinished_limit must be an integer at least 0')
@@ -1120,8 +1147,10 @@ def review_rests(entry, now=None):
 
 
 def startable_reviews(state):
-    """The waiting reviews that do not rest after a failure, the first queued first."""
-    return [entry for entry in waiting_reviews(state) if not review_rests(entry)]
+    """The waiting reviews that do not rest, entries without a `waiting` text first."""
+    ready = [entry for entry in waiting_reviews(state) if not review_rests(entry)]
+    return ([entry for entry in ready if not entry.get('waiting')]
+            + [entry for entry in ready if entry.get('waiting')])
 
 
 def _failures(entry):
@@ -1177,7 +1206,9 @@ def return_review(pull_request, pid, failed=False, entry=None, path=None, rest_u
                 new['failures'] = held['failures']
             if isinstance(held.get('failed_at'), str):
                 new['failed_at'] = held['failed_at']
-            if isinstance(held.get('rest_until'), str) and 'rest_until' not in new:
+            waiting_text = held.get('waiting')
+            if isinstance(held.get('rest_until'), str) and 'rest_until' not in new \
+                    and not (isinstance(waiting_text, str) and waiting_text):
                 new['rest_until'] = held['rest_until']
             held = entries[index] = new
         held.update(pid=None, held=None)
@@ -1196,6 +1227,23 @@ def return_review(pull_request, pid, failed=False, entry=None, path=None, rest_u
             if waiting.get('pull_request') == pull_request:
                 return position
         return None
+
+
+def store_review(pull_request, pid, entry, path=None):
+    """Replace the model, capability, tried and waiting fields of the entry `pid` holds."""
+    path = default_state_path() if path is None else path
+    with locked(path):
+        state = load_state(path)
+        entries = reviews(state)
+        for held in entries:
+            if held.get('pull_request') == pull_request and held.get('pid') == pid:
+                for field in ('model', 'capability', 'tried'):
+                    if field in entry:
+                        held[field] = entry[field]
+                held.pop('waiting', None)
+                save_state(path, state)
+                return True
+        return False
 
 
 def drop_review(pull_request, pid, path=None):

@@ -35,10 +35,10 @@ not the variables of the shell. A changed unit file reaches a host only when a p
 start anything. The `PATH` in the unit is the `PATH` that `sudo` gives the command, which on Ubuntu
 is `secure_path` and not the `PATH` of the shell. `shutdown install` runs the code of this checkout
 as root, so run it only from the fleet's checkout, at a commit of `origin/main`, with no local
-change (`git status`); it refuses a checkout on a branch and one whose git state cannot be read. A
-run that was started from a login session is in that session's scope, which systemd stops at the
-same time as this service, so it can end before the list is written and be missing from it, while
-runs that a pass started are listed.
+change (`git status`); it refuses a checkout on a branch and one whose git state cannot be read.
+The launcher of a run that was started from a login session is in that session's scope, which
+systemd stops at the same time as this service, so it can end before the list is written and be
+missing from it, while runs that a pass started are listed.
 
 Name: provisional, minted 2026-12-29 (UTC) by lane/849-shutdown, with the module, its functions and
 constants, the unit `agent-workflow-shutdown.service`, the subcommands `shutdown` and

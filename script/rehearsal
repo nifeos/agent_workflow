@@ -135,8 +135,7 @@ FIELDS = ('Customer: a person filing the issue\n'
           'Driver: the rehearsal\n'
           'Scope: {scope}\n'
           'Acceptance: the lane merges it\n'
-          'Dependencies: none\n'
-          'Priority: medium\n')
+          'Dependencies: none\n')
 LEASE_BODY = ('# Repo owners\n\n'
               '| repository | owner | since (UTC) | heartbeat (UTC) |\n'
               '|---|---|---|---|\n')
@@ -181,14 +180,17 @@ class Scenario:
 
 
 def item(number, kind, title, body, labels, created='2026-12-22T00:00:00Z',
-         updated=None, comments=None, blocked_by=None):
-    return {
+         updated=None, comments=None, blocked_by=None, priority=None):
+    found = {
         'number': number, 'kind': kind, 'title': title, 'body': body, 'labels': labels,
         'state': 'OPEN', 'state_reason': None, 'closed_at': None, 'author': 'calef',
         'assignees': [], 'created_at': created, 'updated_at': updated or created,
         'comments': list(comments or ()), 'blocked_by': list(blocked_by or ()),
         'is_draft': False, 'head': '', 'merge_commit': None,
     }
+    if priority is not None:
+        found['priority'] = priority
+    return found
 
 
 def github_state(repositories):
@@ -224,10 +226,10 @@ def filed_state():
                 ledger_item('nifeos/example'),
                 item(2, 'issue', 'a triaged issue',
                      FIELDS.format(scope='nifeos/example#2'), ['triaged'],
-                     created='2026-12-21T00:00:00Z'),
+                     created='2026-12-21T00:00:00Z', priority='Medium'),
                 item(3, 'issue', 'an issue just filed',
                      FIELDS.format(scope='nifeos/example#3'), [],
-                     created='2026-12-22T00:00:00Z'),
+                     created='2026-12-22T00:00:00Z', priority='Medium'),
             ],
         },
     })
@@ -241,7 +243,7 @@ def triaged_repository(repo):
         'items': [ledger_item(repo)] + [
             item(number, 'issue', 'a triaged issue',
                  FIELDS.format(scope=f'{repo}#{number}'), ['triaged'],
-                 created=f'2026-12-21T00:0{number}:00Z')
+                 created=f'2026-12-21T00:0{number}:00Z', priority='Medium')
             for number in (2, 3)],
     }
 
@@ -266,7 +268,8 @@ def bundled_state():
             'items': [ledger_item(repo)] + [
                 item(number, 'issue', title,
                      filed_by + FIELDS.format(scope=f'{repo}#{number}'), ['triaged'],
-                     created=f'2026-12-21T00:0{number}:00Z')
+                     created=f'2026-12-21T00:0{number}:00Z',
+                     priority='Medium' if number != 5 else None)
                 for number, title, filed_by in issues],
         },
     })
@@ -602,10 +605,11 @@ def filed_to_merged(scenario, tmp, out, env):
     found = [one for one in example_items(state) if one['number'] == 3]
     labels = found[0]['labels'] if found else None
     scenario.expect('#3 is labelled triaged', labels is not None and 'triaged' in labels, True)
-    # the Priority of its body in FIELDS, and no `escaped-defect` label
-    scenario.expect('#3 has the native Priority of its body and type Task',
-                    (found[0].get('priority'), found[0].get('type')) if found else None,
-                    ('Medium', 'Task'))
+    # the native Priority field is set and the body has no Priority line
+    scenario.expect('#3 has the native Priority field set, and no Priority line in its body',
+                    (found[0].get('priority'), found[0].get('type'),
+                     'Priority:' in (found[0].get('body') or '')) if found else None,
+                    ('Medium', 'Task', False))
 
     closed = {one['number']: (one['state'], one['state_reason'])
               for one in example_items(state) if one['number'] in (2, 3)}
@@ -913,7 +917,8 @@ def revisited_state():
         'Acceptance: the address types build in moho_abi and the driver crates\n'
         'Dependencies: none\n'
         'Priority: high\n',
-        ['triaged'], created='2026-12-05T04:02:50Z', updated='2026-12-11T00:00:00Z')
+        ['triaged'], created='2026-12-05T04:02:50Z', updated='2026-12-11T00:00:00Z',
+        priority='High')
     still['assignees'] = ['calef']
     return github_state({
         'partsfoundry/line_editor': {
@@ -963,7 +968,8 @@ If `line_editor` is published to crates.io, consider an `embedded-io` integratio
 The `script/senior_model <class>` item may land earlier, citing nifeos/agent_workflow#184's merge commit, so the launcher's procedure stops naming the refused interface while #185 is open.
 
 """, ['documentation'],
-                     created='2026-12-04T22:35:12Z', updated='2026-12-06T06:19:06Z'),
+                     created='2026-12-04T22:35:12Z', updated='2026-12-06T06:19:06Z',
+                     priority='Medium'),
                 still,
             ],
         },
@@ -1001,7 +1007,8 @@ The `script/senior_model <class>` item may land earlier, citing nifeos/agent_wor
 Opened by the repo owner of partsfoundry/jh7110_audio_output. The target repository's owner owns the decision to
 accept, defer or decline this request.
 """, ['triaged', 'needs-bench', 'request'],
-                     created='2026-12-07T09:08:28Z', updated='2026-12-07T09:08:28Z'),
+                     created='2026-12-07T09:08:28Z', updated='2026-12-07T09:08:28Z',
+                     priority='High'),
             ],
         },
         'partsfoundry/jh7110_audio_output': {
@@ -1022,7 +1029,8 @@ Condition 3 of [the first-publish appendix](https://github.com/nifeos/record/blo
 
 Journey 5, step 36 ([the journey](https://github.com/nifeos/record/blob/main/design/journeys/05-crates-released-on-their-own.md)). Filed by the journey 5 tasks lane (nifeos/record#723).""",
                      ['triaged'], created='2026-12-05T04:03:11Z',
-                     updated='2026-12-07T09:08:33Z', blocked_by=['nifeos/record#752']),
+                     updated='2026-12-07T09:08:33Z', blocked_by=['nifeos/record#752'],
+                     priority='High'),
             ],
         },
     })
@@ -1091,9 +1099,11 @@ def issues_revisited(scenario, tmp, out, env):
                      'nifeos/agent_workflow' in rewritten['body']),
                     ('Maintainer skill: replace the ended senior-model trial with a pointer to '
                      'nifeos/agent_workflow', True, True, True, True))
-    for label in ('Customer', 'Driver', 'Scope', 'Acceptance', 'Dependencies', 'Priority'):
+    for label in ('Customer', 'Driver', 'Scope', 'Acceptance', 'Dependencies'):
         scenario.expect(f'#5109 body has the {label} section',
                         f'### {label}' in rewritten['body'], True)
+    scenario.expect('#5109 body has no Priority section',
+                    '### Priority' in rewritten['body'], False)
     scenario.expect('#5109 Scope points to the senior definition',
                     ('script/senior_model' in rewritten['body']
                      and 'agents/senior-engineer.md' in rewritten['body']
@@ -1169,7 +1179,8 @@ def followed_state():
             'next': 3,
             'items': [ledger_item(repo),
                       item(2, 'issue', 'a triaged issue', FIELDS.format(scope=f'{repo}#2'),
-                           ['triaged'], created='2026-12-21T00:00:00Z')],
+                           ['triaged'], created='2026-12-21T00:00:00Z',
+                           priority='Medium')],
         }
         for repo in REFILLED})
     state['deployments'] = []
@@ -1495,6 +1506,10 @@ def reviewer_refused(scenario, tmp, out, env):
     scenario.expect('step 7: the body records the review',
                     f'Code review: {reviews[0].get("html_url")}; each finding answered.'
                     in numbered(3).get('body', ''), True)
+    choices = [one.get('body', '').strip() for one in numbered(3).get('comments') or []
+               if one.get('body', '').startswith('Model choice for ')]
+    scenario.expect('step 7: the model choice is posted on the pull request', choices,
+                    ['Model choice for security-review: claude-code/claude-opus-5.6 ran.'])
     status = Status(scenario, out, env, 'step-7-status')
     scenario.expect('step 7: slots 1/2, one queued and no review',
                     (status.used, 'queue 1' in status.lines,

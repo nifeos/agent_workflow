@@ -1,0 +1,686 @@
+#!/usr/bin/env python3
+"""Read the ordered capability settings and choose the first model that can answer for a capability.
+
+The settings are `[models.capabilities]` of the repo-owner configuration
+(`agents/repo-owner/config.toml`, or `REPO_OWNER_CONFIG`). Each capability lists, in order, entry
+tables with `model` or `route`, `non_public` and `runs`. This module resolves a route to the
+model of `[models.routes]`, checks whether an entry may see text that is not public, whether its
+run limit is reached, and whether its provider takes calls and has allowance left.
+
+Names provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#858: the capability names
+`plan-review`, `plan-review-again`, `code-review`, `security-review`, `low-risk-review`,
+`security-engineer` and `senior-fallback`; the config key `[models.capabilities]` and entry keys
+`model`, `route`, `non_public` and `runs`; `script/model_capabilities`, its functions `settings`,
+`entries`, `first_model`, `choose`, `availability`, `provider_reason`, `listed`, `listed_models`,
+`work_non_public` and `choice_text`, and its names `Waiting`, `ADVISORY_FORK`, `CLAUDE_USAGE_HOURS`,
+`only_lasting` and the reason kinds `run-limit`, `privacy`, `snapshot` and `sonnet`; the reason kind
+`provider`; and the words `no model can answer for`, `it may see public text only`,
+`its limit of <n> run(s) is reached`, `it is not the low-risk snapshot`,
+`it works only as the first entry of plan-review until #876`,
+`the Claude subscription allowance is used up` and `that snapshot already ran`.
+
+BUGS:
+
+- `script/opencode_junior`'s "THE CLAUDE LIMIT" does not yet say that a review also reads the
+  Claude usage record and skips a Claude entry when a record under 2 hours old says rejected or a
+  full week (#876).
+- `week` also counts a limit that one model has to itself, so a full Opus limit skips Sonnet too.
+- No log has been read that shows whether a Claude Code run refused at the limit writes a
+  `rate_limit_event` with `status = "rejected"`; if it writes none, this check never sees the
+  limit and `carry`'s rule for such a refusal (C) never matches.
+"""
+
+import datetime
+import importlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CONFIG_PATH = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'config.py')
+PROVIDER_HOLD_PATH = os.path.join(ROOT, 'script', 'provider_hold.py')
+ORCHESTRATOR_PATH = os.path.join(ROOT, 'script', 'orchestrator.py')
+LAUNCHER_PATH = os.path.join(ROOT, 'script', 'opencode_junior')
+LOW_RISK_FLASH = 'vercel/deepseek/deepseek-v4.1-flash-1214'
+CLAUDE_SONNET = 'claude-code/claude-sonnet-5.6'
+CLAUDE_USAGE_HOURS = 2
+CLAUDE_STATUSES = ('allowed', 'allowed_warning', 'rejected')
+LASTING_KINDS = ('run-limit', 'privacy', 'snapshot', 'sonnet')
+ADVISORY_FORK = re.compile(r'-ghsa(?:-[0-9a-z]{4}){3}$', re.IGNORECASE)
+UTC_TIME = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z')
+
+
+class Failure(Exception):
+    """A message for stderr."""
+
+
+class Waiting(Exception):
+    """No entry of a capability can answer now."""
+
+    def __init__(self, capability, reasons):
+        self.capability = capability
+        self.reasons = list(reasons)
+        kinds = [kind for _label, _reason, kind in self.reasons]
+        self.only_lasting = bool(kinds) and 'run-limit' in kinds \
+            and all(kind in LASTING_KINDS for kind in kinds)
+        if self.reasons:
+            said = '; '.join(f'{label}: {reason}' for label, reason, _kind in self.reasons)
+            message = f'no entry for {capability} can answer: {said}'
+        else:
+            message = f'no entry lists a model for {capability}'
+        super().__init__(message)
+
+
+_loaded = {}
+
+
+def _load(name, path):
+    if name in _loaded:
+        return _loaded[name]
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader = importlib.machinery.SourceFileLoader('model_capabilities_' + name, path)
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+    except Exception as err:
+        raise Failure(f'cannot load {path}: {err}')
+    finally:
+        sys.dont_write_bytecode = saved
+    _loaded[name] = module
+    return module
+
+
+def _config():
+    return _load('config', CONFIG_PATH)
+
+
+def _provider_hold():
+    return _load('provider_hold', PROVIDER_HOLD_PATH)
+
+
+def _orchestrator():
+    return _load('orchestrator', ORCHESTRATOR_PATH)
+
+
+def _launcher():
+    return _load('launcher', LAUNCHER_PATH)
+
+
+def _settings(env=None):
+    env = os.environ if env is None else env
+    launcher = _launcher()
+    try:
+        routes, trailers = launcher.resolve_models(env)
+    except launcher.Failure as err:
+        raise Failure(str(err))
+    except Exception as err:
+        raise Failure(str(err))
+    config = _config()
+    try:
+        values = config.load(env=env)
+    except config.Failure as err:
+        raise Failure(str(err))
+    except Exception as err:
+        raise Failure(str(err))
+    return {'routes': routes, 'trailers': trailers,
+            'capabilities': values['models']['capabilities']}
+
+
+def settings(env=None):
+    """The routes, trailers and capabilities the environment's configuration names."""
+    return _settings(env)
+
+
+def entries(capability, settings=None, env=None):
+    """The ordered normalised entries of `capability`; [] when it names none."""
+    st = _settings(env) if settings is None else settings
+    if capability not in st['capabilities']:
+        return []
+    found = []
+    for raw in st['capabilities'][capability]:
+        route_role = raw.get('route')
+        if route_role is not None:
+            if route_role not in st['routes']:
+                raise Failure(f'no model route for role {route_role!r}')
+            model = st['routes'][route_role]
+        else:
+            model = raw['model']
+        found.append({
+            'kind': 'model',
+            'model': model,
+            'effort': None,
+            'non_public': bool(raw.get('non_public', False)),
+            'runs': int(raw.get('runs', 1)),
+            'key': model,
+            'label': model,
+            'route_role': route_role,
+        })
+    return found
+
+
+def first_model(capability, non_public_work=False, env=None):
+    """The model of the first entry of `capability` that may see the work."""
+    found = entries(capability, env=env)
+    for entry in found:
+        if not non_public_work or entry['non_public']:
+            return entry['model']
+    if not found:
+        raise Failure(f'no entry lists a model for {capability}')
+    raise Failure(f'no entry for {capability} may see this work')
+
+
+def _trailer(model, st):
+    """The trailer of `model`, or None when the launcher refuses its row."""
+    try:
+        return _launcher().trailer(model, st['trailers'])
+    except _launcher().Failure:
+        return None
+
+
+def _low_risk_snapshot_ok(entry, st):
+    wanted = _trailer(LOW_RISK_FLASH, st)
+    got = _trailer(entry['model'], st)
+    return wanted is not None and got is not None and got == wanted
+
+
+def _same_trailer(first, second, st):
+    one = _trailer(first, st)
+    two = _trailer(second, st)
+    return one is not None and two is not None and one == two
+
+
+def _utc_now():
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def _claude_usage_record(env=None):
+    """The valid `claude-usage.json` record beside the state file, or None."""
+    env = os.environ if env is None else env
+    path = os.path.join(os.path.dirname(_orchestrator().default_state_path(env)),
+                        'claude-usage.json')
+    try:
+        with open(path, encoding='utf-8') as f:
+            record = json.load(f)
+    except (OSError, ValueError, RecursionError):
+        return None
+    if not isinstance(record, dict):
+        return None
+    read, status, week = record.get('read'), record.get('status'), record.get('week')
+    if not isinstance(read, str) or not UTC_TIME.fullmatch(read):
+        return None
+    try:
+        parsed = datetime.datetime.strptime(read, '%Y-%m-%dT%H:%M:%SZ').replace(
+            tzinfo=datetime.timezone.utc)
+    except ValueError:
+        return None
+    now = _utc_now()
+    if parsed > now or now - parsed >= datetime.timedelta(hours=CLAUDE_USAGE_HOURS):
+        return None
+    if status not in CLAUDE_STATUSES:
+        return None
+    if not (week is None or (isinstance(week, (int, float)) and not isinstance(week, bool))):
+        return None
+    return record
+
+
+def provider_reason(model, env=None, providers=None):
+    """Why `model`'s provider cannot take calls now, or None."""
+    if isinstance(providers, dict):
+        if model in providers:
+            return providers[model]
+        return providers.get(model.split('/', 1)[0])
+    if model.startswith('vercel/'):
+        orchestrator = _orchestrator()
+        try:
+            policy = orchestrator.load_policy(env, announce=False)
+            host = policy['flash_host']
+        except Exception as err:
+            raise Failure(str(err))
+        try:
+            hold = _provider_hold()
+            state_path = orchestrator.default_state_path(env)
+            record = hold.standing(hold.path(state_path), host)
+        except Exception as err:
+            raise Failure(str(err))
+        if record is not None:
+            word = record['word']
+            return f'provider {host} held {word}: {hold.TEXTS[word]}'
+        return None
+    if model.startswith('claude-code/'):
+        record = _claude_usage_record(env)
+        if record is None:
+            return None
+        status, week = record.get('status'), record.get('week')
+        if status == 'rejected' or (week is not None and week >= 1):
+            return 'the Claude subscription allowance is used up'
+        return None
+    return None
+
+
+def availability(capability, entry, *, non_public_work=False, tried=(), providers=None, env=None):
+    """None when `entry` can answer, else `(reason, kind)` for its first reason."""
+    st = _settings(env)
+    if capability == 'low-risk-review' and entry.get('route_role') == 'pull-request-reviewer':
+        if not _low_risk_snapshot_ok(entry, st):
+            return 'it is not the low-risk snapshot', 'snapshot'
+    if capability == 'low-risk-review':
+        for key in tried:
+            if key == entry['key']:
+                continue
+            if _same_trailer(key, entry['model'], st):
+                return 'that snapshot already ran', 'run-limit'
+    if entry['model'] == CLAUDE_SONNET:
+        found = entries(capability, settings=st)
+        first = found[0] if found else None
+        if capability != 'plan-review' or entry != first:
+            return 'it works only as the first entry of plan-review until #876', 'sonnet'
+    if non_public_work and not entry['non_public']:
+        return 'it may see public text only', 'privacy'
+    if list(tried).count(entry['key']) >= entry['runs']:
+        return f'its limit of {entry["runs"]} run(s) is reached', 'run-limit'
+    reason = provider_reason(entry['model'], env, providers)
+    if reason is not None:
+        return reason, 'provider'
+    return None
+
+
+def choose(capability, *, non_public_work=False, tried=(), providers=None, env=None):
+    """The first entry that can answer, as a choice dict; Waiting when none can."""
+    found = entries(capability, env=env)
+    skipped = []
+    reasons = []
+    for entry in found:
+        result = availability(capability, entry, non_public_work=non_public_work, tried=tried,
+                              providers=providers, env=env)
+        if result is None:
+            return {'capability': capability, 'entry': entry, 'model': entry['model'],
+                    'skipped': skipped}
+        reason, kind = result
+        skipped.append({'entry': entry, 'label': entry['label'], 'reason': reason})
+        reasons.append((entry['label'], reason, kind))
+    error = Waiting(capability, reasons)
+    error.tried = list(tried)
+    raise error
+
+
+def listed(capability, model, non_public_work=False, env=None):
+    """Whether `model` is listed in an entry of `capability` that may see the work."""
+    st = _settings(env)
+    for entry in entries(capability, settings=st):
+        if entry['model'] != model:
+            continue
+        if non_public_work and not entry['non_public']:
+            continue
+        if capability == 'low-risk-review' \
+                and entry.get('route_role') == 'pull-request-reviewer' \
+                and not _low_risk_snapshot_ok(entry, st):
+            continue
+        return True
+    return False
+
+
+def listed_models(env=None, capability=None):
+    """Every model listed in any capability, or in the named one, ignoring `non_public`."""
+    st = _settings(env)
+    names = [capability] if capability is not None else list(st['capabilities'])
+    found = []
+    for name in names:
+        for entry in entries(name, settings=st):
+            if entry['model'] not in found:
+                found.append(entry['model'])
+    return found
+
+
+def _default_run():
+    """`trust.gh` of `agents/repo-owner/scripts/trust.py`."""
+    module = sys.modules.get('trust')
+    if module is None:
+        folder = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts')
+        if folder not in sys.path:
+            sys.path.insert(0, folder)
+        module = importlib.import_module('trust')
+    return module.gh
+
+
+def work_non_public(reference, run=None):
+    """Whether the work named by `reference` may see text that is not public. Fails closed."""
+    if not isinstance(reference, str):
+        return True
+    repository = reference.split('#', 1)[0]
+    if '/' not in repository:
+        return True
+    owner, repo = repository.split('/', 1)
+    if not owner or not repo:
+        return True
+    if ADVISORY_FORK.search(repo):
+        return True
+    try:
+        if run is None:
+            run = _default_run()
+        answer = run('api', f'repos/{owner}/{repo}')
+        data = answer if isinstance(answer, dict) else json.loads(answer)
+    except Exception:
+        return True
+    return not (isinstance(data, dict) and data.get('private') is False)
+
+
+def choice_text(choice):
+    """The pull request comment that names the model chosen for a review run."""
+    text = f'Model choice for {choice["capability"]}: {choice["model"]} ran.'
+    skipped = choice.get('skipped') or []
+    if skipped:
+        said = '; '.join(f'{item["label"]}: {item["reason"]}' for item in skipped)
+        text += f' Earlier entries did not answer: {said}'
+    return text
+
+
+def main(argv):
+    if argv == ['--selftest']:
+        return selftest()
+    print('model_capabilities: usage: script/model_capabilities --selftest', file=sys.stderr)
+    return 2
+
+
+def selftest():
+    bad = 0
+
+    def check(label, got, want):
+        nonlocal bad
+        if got != want:
+            print(f'model_capabilities selftest: {label}: got {got!r}, want {want!r}',
+                  file=sys.stderr)
+            bad += 1
+
+    def raises_waiting(capability, **kwargs):
+        try:
+            choose(capability, **kwargs)
+        except Waiting as err:
+            return err
+        return None
+
+    def write_config(tmp, name, text):
+        path = os.path.join(tmp, name)
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(text)
+        return path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base_env = {'XDG_STATE_HOME': os.path.join(tmp, 'state'),
+                    'XDG_CONFIG_HOME': os.path.join(tmp, 'config'),
+                    'XDG_CACHE_HOME': os.path.join(tmp, 'cache')}
+
+        # Default entries and first models.
+        defaults = settings(env={})
+        routes = defaults['routes']
+        for role in ('repo-owner', 'senior-engineer', 'lane', 'pull-request-reviewer',
+                     'junior-engineer', 'research-gatherer', 'shepherd', 'technical-writer',
+                     'organization-steward'):
+            found = entries(role, env={})
+            check(f'default entry of {role}', [(e['model'], e['route_role']) for e in found],
+                  [(routes[role], role)])
+        for capability, first in (
+                ('security-engineer', 'claude-code/claude-opus-5.6'),
+                ('senior-fallback', 'claude-code/claude-sonnet-5.6'),
+                ('plan-review', 'claude-code/claude-sonnet-5.6'),
+                ('plan-review-again', 'claude-code/claude-opus-5.6'),
+                ('code-review', 'claude-code/claude-opus-5.6'),
+                ('security-review', 'claude-code/claude-opus-5.6'),
+                ('low-risk-review', LOW_RISK_FLASH)):
+            check(f'default first model of {capability}', entries(capability, env={})[0]['model'],
+                  first)
+
+        chosen = choose('code-review', env={})
+        check('first entry answers',
+              (chosen['model'], chosen['skipped']), ('claude-code/claude-opus-5.6', []))
+
+        # Providers dict: first used up, second runs with the skipped reason.
+        chosen = choose('code-review', env={},
+                        providers={'claude-code/claude-opus-5.6':
+                                   'the Claude subscription allowance is used up'})
+        check('first provider used up',
+              (chosen['model'], [(s['label'], s['reason']) for s in chosen['skipped']]),
+              ('claude-code/claude-opus-5.5',
+               [('claude-code/claude-opus-5.6',
+                 'the Claude subscription allowance is used up')]))
+
+        # Private work skips a public-only entry; public work chooses it.
+        private_config = write_config(
+            tmp, 'private.toml',
+            '[[models.capabilities.private-work]]\nmodel = "gateway/one"\n'
+            'non_public = false\n'
+            '[[models.capabilities.private-work]]\nmodel = "claude-code/claude-opus-5.5"\n'
+            'non_public = true\n')
+        private_env = {**base_env, 'REPO_OWNER_CONFIG': private_config}
+        public = choose('private-work', non_public_work=False, env=private_env)
+        private = choose('private-work', non_public_work=True, env=private_env)
+        check('public work chooses a public-only entry', public['model'], 'gateway/one')
+        check('private work skips a public-only entry',
+              (private['model'], private['skipped'][0]['reason'] if private['skipped'] else None),
+              ('claude-code/claude-opus-5.5', 'it may see public text only'))
+        check('listed public', listed('private-work', 'gateway/one', False, private_env), True)
+        check('listed private', listed('private-work', 'gateway/one', True, private_env), False)
+        check('listed private on a public-capable entry',
+              listed('private-work', 'claude-code/claude-opus-5.5', True, private_env), True)
+        check('listed_models ignores non_public',
+              listed_models(private_env, 'private-work'),
+              ['gateway/one', 'claude-code/claude-opus-5.5'])
+        check('first_model with private work',
+              first_model('private-work', non_public_work=True, env=private_env),
+              'claude-code/claude-opus-5.5')
+
+        # Run limits and mixed reasons.
+        runs_config = write_config(
+            tmp, 'runs.toml',
+            '[[models.capabilities.runs]]\nmodel = "gateway/a"\nruns = 1\n'
+            '[[models.capabilities.runs]]\nmodel = "gateway/b"\nruns = 2\n'
+            '[[models.capabilities.runs]]\nmodel = "gateway/c"\nruns = 1\n')
+        runs_env = {**base_env, 'REPO_OWNER_CONFIG': runs_config}
+        check('a tried key skips a runs=1 entry',
+              choose('runs', tried=['gateway/a'], env=runs_env)['model'], 'gateway/b')
+        check('a runs=2 entry answers after one run',
+              choose('runs', tried=['gateway/a', 'gateway/b'], env=runs_env)['model'],
+              'gateway/b')
+        blocked = raises_waiting(
+            'runs', tried=['gateway/a', 'gateway/b', 'gateway/b', 'gateway/c'], env=runs_env)
+        check('run limits alone are lasting',
+              (blocked is not None, blocked.only_lasting,
+               'gateway/a: its limit of 1 run(s) is reached' in str(blocked),
+               'gateway/b: its limit of 2 run(s) is reached' in str(blocked)),
+              (True, True, True, True))
+
+        mixed_config = write_config(
+            tmp, 'mixed.toml',
+            '[[models.capabilities.mixed]]\nmodel = "gateway/pub"\nnon_public = false\n'
+            '[[models.capabilities.mixed]]\nmodel = "claude-code/claude-sonnet-5.6"\n'
+            'non_public = true\n'
+            '[[models.capabilities.mixed]]\nmodel = "claude-code/claude-opus-5.5"\n'
+            'non_public = true\nruns = 1\n')
+        mixed_env = {**base_env, 'REPO_OWNER_CONFIG': mixed_config}
+        mixed = raises_waiting('mixed', non_public_work=True,
+                               tried=['claude-code/claude-opus-5.5'], env=mixed_env)
+        check('mixed privacy, sonnet and run-limit reasons are lasting',
+              (mixed is not None, mixed.only_lasting, len(mixed.reasons)), (True, True, 3))
+        privacy_only = write_config(
+            tmp, 'privacy-only.toml',
+            '[[models.capabilities.privacy-only]]\nmodel = "gateway/pub"\nnon_public = false\n')
+        only = raises_waiting('privacy-only', non_public_work=True,
+                              env={**base_env, 'REPO_OWNER_CONFIG': privacy_only})
+        check('privacy alone is not lasting', (only is not None, only.only_lasting), (True, False))
+
+        # Low-risk snapshot and same-snapshot tried rule.
+        snapshot_config = write_config(
+            tmp, 'snapshot.toml',
+            '[models.routes]\npull-request-reviewer = "vercel/deepseek/deepseek-v4.1-flash-1017"\n')
+        snapshot_env = {**base_env, 'REPO_OWNER_CONFIG': snapshot_config}
+        snapshot_entries = entries('low-risk-review', env=snapshot_env)
+        host_model = snapshot_entries[0]['model']
+        check('host route model of another snapshot is not listed',
+              listed('low-risk-review', host_model, env=snapshot_env), False)
+        check('availability skips the route on another snapshot',
+              availability('low-risk-review', snapshot_entries[0], env=snapshot_env),
+              ('it is not the low-risk snapshot', 'snapshot'))
+        snapshot_only = write_config(
+            tmp, 'snapshot-only.toml',
+            '[models.routes]\npull-request-reviewer = "vercel/deepseek/deepseek-v4.1-flash-1017"\n'
+            '[[models.capabilities.low-risk-review]]\nroute = "pull-request-reviewer"\n'
+            'non_public = true\n')
+        snapshot_only_error = raises_waiting(
+            'low-risk-review', env={**base_env, 'REPO_OWNER_CONFIG': snapshot_only})
+        check('another snapshot alone is not lasting',
+              (snapshot_only_error is not None, snapshot_only_error.only_lasting), (True, False))
+
+        snapshot_mix = write_config(
+            tmp, 'snapshot-mix.toml',
+            '[models.routes]\npull-request-reviewer = "vercel/deepseek/deepseek-v4.1-flash-1017"\n'
+            '[[models.capabilities.low-risk-review]]\nroute = "pull-request-reviewer"\n'
+            'non_public = true\n'
+            '[[models.capabilities.low-risk-review]]\nmodel = "claude-code/claude-opus-5.5"\n'
+            'non_public = true\nruns = 1\n')
+        mixed_snapshot = raises_waiting('low-risk-review',
+                                        tried=['claude-code/claude-opus-5.5'],
+                                        env={**base_env, 'REPO_OWNER_CONFIG': snapshot_mix})
+        check('snapshot with a run limit is lasting',
+              (mixed_snapshot is not None, mixed_snapshot.only_lasting), (True, True))
+
+        gateway_config = write_config(
+            tmp, 'gateway.toml',
+            '[models.routes]\npull-request-reviewer = "gateway/deepseek-v4.1-flash"\n'
+            '[models.trailers."gateway/deepseek-v4.1-flash"]\nname = "DeepSeek V4.1 Flash"\n'
+            'address = "noreply@deepseek.com"\nsnapshot = "1214"\n')
+        gateway_env = {**base_env, 'REPO_OWNER_CONFIG': gateway_config}
+        gateway_entries = entries('low-risk-review', env=gateway_env)
+        check('gateway route trailer matches the Flash snapshot',
+              (gateway_entries[0]['model'], _low_risk_snapshot_ok(gateway_entries[0],
+                                                                  settings(gateway_env))),
+              ('gateway/deepseek-v4.1-flash', True))
+        check('a tried snapshot skips the same-snapshot entry',
+              availability('low-risk-review', gateway_entries[1],
+                           tried=['gateway/deepseek-v4.1-flash'], env=gateway_env),
+              ('that snapshot already ran', 'run-limit'))
+        chosen = choose('low-risk-review', tried=['gateway/deepseek-v4.1-flash'],
+                        env=gateway_env)
+        check('gateway route then skips same snapshot for Opus',
+              (chosen['model'], [s['reason'] for s in chosen['skipped']]),
+              ('claude-code/claude-opus-5.6', ['its limit of 1 run(s) is reached',
+                                               'that snapshot already ran']))
+
+        # Sonnet only as the first entry of plan-review.
+        sonnet_config = write_config(
+            tmp, 'sonnet.toml',
+            '[[models.capabilities.plan-review]]\nmodel = "claude-code/claude-opus-5.6"\n'
+            '[[models.capabilities.plan-review]]\nmodel = "claude-code/claude-sonnet-5.6"\n'
+            '[[models.capabilities.security-review]]\nmodel = "claude-code/claude-sonnet-5.6"\n')
+        sonnet_env = {**base_env, 'REPO_OWNER_CONFIG': sonnet_config}
+        plan_entries = entries('plan-review', env=sonnet_env)
+        check('Sonnet second in plan-review is skipped',
+              availability('plan-review', plan_entries[1], env=sonnet_env),
+              ('it works only as the first entry of plan-review until #876', 'sonnet'))
+        security_entries = entries('security-review', env=sonnet_env)
+        check('Sonnet first in another review is skipped',
+              availability('security-review', security_entries[0], env=sonnet_env),
+              ('it works only as the first entry of plan-review until #876', 'sonnet'))
+
+        # Run-limited entry plus a held provider waits.
+        held_config = write_config(
+            tmp, 'held.toml',
+            '[[models.capabilities.held]]\nmodel = "gateway/a"\nruns = 1\n'
+            '[[models.capabilities.held]]\nmodel = "gateway/b"\n')
+        held_env = {**base_env, 'REPO_OWNER_CONFIG': held_config}
+        held = raises_waiting('held', tried=['gateway/a'],
+                              providers={'gateway/b': 'the provider is held'},
+                              env=held_env)
+        check('a run limit plus a held provider waits',
+              (held is not None, held.only_lasting,
+               [(label, kind) for label, _reason, kind in held.reasons]),
+              (True, False, [('gateway/a', 'run-limit'), ('gateway/b', 'provider')]))
+
+        unknown = raises_waiting('unknown', env={})
+        check('unknown capability', (unknown is not None, str(unknown)),
+              (True, 'no entry lists a model for unknown'))
+
+        # choice_text
+        check('choice text without skipped',
+              choice_text({'capability': 'code-review', 'model': 'claude-code/claude-opus-5.6',
+                           'skipped': []}),
+              'Model choice for code-review: claude-code/claude-opus-5.6 ran.')
+        check('choice text with skipped',
+              choice_text({'capability': 'code-review',
+                           'model': 'claude-code/claude-opus-5.5',
+                           'skipped': [{'entry': 'x', 'label': 'claude-code/claude-opus-5.6',
+                                        'reason': 'its limit of 1 run(s) is reached'}]}),
+              'Model choice for code-review: claude-code/claude-opus-5.5 ran. Earlier entries did '
+              'not answer: claude-code/claude-opus-5.6: its limit of 1 run(s) is reached')
+
+        # Provider hold and Claude usage records.
+        state_dir = os.path.join(tmp, 'state', 'agent_workflow')
+        os.makedirs(state_dir, exist_ok=True)
+        policy_path = os.path.join(tmp, 'policy.toml')
+        with open(policy_path, 'w', encoding='utf-8') as f:
+            f.write('[host]\nflash_host = "token-pass"\n')
+        provider_env = {**base_env, 'AGENT_WORKFLOW_ORCHESTRATOR': policy_path}
+        hold = _provider_hold()
+        hold.write(os.path.join(state_dir, 'provider.json'), {
+            'host': 'token-pass', 'word': 'month-used', 'session': 'ses_x',
+            'since': '2026-12-28T00:00:00Z', 'earlier': []})
+        check('month-used reason for vercel',
+              provider_reason('vercel/deepseek/deepseek-v4.1-flash-1214', env=provider_env),
+              f'provider token-pass held month-used: {hold.TEXTS["month-used"]}')
+
+        usage_path = os.path.join(state_dir, 'claude-usage.json')
+        now = _utc_now()
+        with open(usage_path, 'w', encoding='utf-8') as f:
+            json.dump({'read': now.strftime('%Y-%m-%dT%H:%M:%SZ'), 'status': 'rejected',
+                       'week': None}, f)
+        check('Claude rejected record', provider_reason('claude-code/claude-opus-5.6',
+                                                        env=provider_env),
+              'the Claude subscription allowance is used up')
+        old = now - datetime.timedelta(hours=CLAUDE_USAGE_HOURS)
+        with open(usage_path, 'w', encoding='utf-8') as f:
+            json.dump({'read': old.strftime('%Y-%m-%dT%H:%M:%SZ'), 'status': 'rejected',
+                       'week': 1}, f)
+        check('old rejected Claude record ignored',
+              provider_reason('claude-code/claude-opus-5.6', env=provider_env), None)
+        with open(usage_path, 'w', encoding='utf-8') as f:
+            json.dump({'read': now.strftime('%Y-%m-%dT%H:%M:%SZ'), 'status': 'allowed',
+                       'week': 1}, f)
+        check('full week Claude record', provider_reason('claude-code/claude-opus-5.6',
+                                                         env=provider_env),
+              'the Claude subscription allowance is used up')
+
+        bad_policy_env = {**base_env,
+                          'AGENT_WORKFLOW_ORCHESTRATOR': os.path.join(tmp, 'missing.toml')}
+        try:
+            provider_reason('vercel/deepseek/deepseek-v4.1-flash-1214', env=bad_policy_env)
+            policy_error = None
+        except Failure as err:
+            policy_error = str(err)
+        check('a policy error is a Failure', policy_error is not None, True)
+
+        # work_non_public
+        check('advisory fork is non-public',
+              work_non_public('o/r-ghsa-abcd-1234-wxyz',
+                              run=lambda *a: '{"private": false}'), True)
+        check('private repository is non-public',
+              work_non_public('o/r', run=lambda *a: '{"private": true}'), True)
+        check('public repository is public',
+              work_non_public('o/r#1', run=lambda *a: '{"private": false}'), False)
+        check('missing private fails closed',
+              work_non_public('o/r', run=lambda *a: '{}'), True)
+        check('a failed read fails closed',
+              work_non_public('o/r', run=lambda *a: (_ for _ in ()).throw(ValueError('no'))),
+              True)
+
+    if bad:
+        return 1
+    print('model_capabilities selftest: pass')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
