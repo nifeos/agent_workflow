@@ -64,7 +64,8 @@ could not be read. CI runs it on every pull request, and a pull request merges o
 `script/heavy --selftest`, `script/short_wait.py --selftest`, `script/reproduction --selftest`,
 `script/rework_report --selftest`,
 `script/scratch_sweep --selftest`, `script/run_scratch.py --selftest`,
-`script/low_risk_review.py --selftest`, `script/executive_checks --selftest`,
+`script/low_risk_review.py --selftest`, `script/trial_review.py --selftest`,
+`script/executive_checks --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
 The self-test of `script/opencode_junior` runs as one check for each of its parts, at the same time as
 the others: `script/opencode_junior --selftest <part>`. The parts are in
@@ -1806,6 +1807,23 @@ the row's `notes` (`senior_tokens=<n>`, `provider=<openrouter|vercel>` for a Fla
 `review_model=<MODEL>`, `review_tokens=<TOKENS>`) so the analysis can recompute the share and the
 input-equivalent figures when a weight changes.
 The rule and its assumptions are at the top of `script/trial_cost`.
+
+## The trial reviews
+
+`script/trial_review.py` keeps the trial of nifeos/agent_workflow#762, in which DeepSeek V4.1 Flash
+1214 reviews simple code changes beside Claude. `script/review_wait` offers it each pull request
+whose first final review by Claude has landed, and it keeps the commit, the base and the body of
+those that count. `script/trial_review.py status` lists the pairs and says how the trial stands.
+Claude's verdict stands, and no review changes its model by it. The top of the script says what is
+taken, what the numbers mean and what ends the trial. It starts no review yet
+(nifeos/agent_workflow#925).
+
+The executive reads both reviews of a posted pair and gives its numbers, outside every launched
+session:
+
+```sh
+script/trial_review.py score <owner>/<repo>#<N> --claude 1 --deepseek 0 --missed 1 --wrong-claude 0 --wrong-deepseek 2
+```
 
 ## Stalled lanes
 
