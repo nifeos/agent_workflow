@@ -158,7 +158,7 @@ def check(settings, trusted=None, run=None, now=None):
                     f'release {ref} waits for {target} {tag}, which is cut',
                     [issue_repository])
 
-    blocked_by_edge = {blocked.lower() for _blocker, blocked in waiting['edges']}
+    blocked_by_edge = {blocked.lower() for _blocker, blocked, _native in waiting['edges']}
     for issue in sorted(issues.values(), key=lambda item: item['ref'].lower()):
         if not issue.get('accepted'):
             continue
@@ -184,7 +184,7 @@ def check(settings, trusted=None, run=None, now=None):
             f"hold {issue['ref']} ({', '.join(parts)}) names no readable wait",
             [issue['repository']])
 
-    for blocker_ref, blocked_ref in waiting['edges']:
+    for blocker_ref, blocked_ref, _native in waiting['edges']:
         blocker = issues.get(blocker_ref.lower())
         if blocker is None or not blocker.get('accepted'):
             continue

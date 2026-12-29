@@ -5429,6 +5429,47 @@ def selftest(junior, module):
     unstarted_step = junior.load_beside('orchestrator_unstarted', os.path.join(
         os.path.dirname(os.path.abspath(__file__)), 'orchestrator_unstarted.py'))
     board_text, open_board_text = sonnets_step.BOARD, sonnets_step.OPEN_BOARD
+    chain_ends = junior.load_beside('orchestrator_blockers', os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), 'orchestrator_blockers.py')).chain_ends
+    blocker_issued = {key: {'accepted': True}
+                      for key in ('o/r#1', 'o/r#2', 'o/r#3')}
+    blocker_edges = [('o/r#2', 'o/r#1', True), ('o/r#3', 'o/r#2', True)]
+    blocker_graph = {'issues': blocker_issued, 'edges': blocker_edges}
+    expect('blocker chain ends: a chain of three',
+           chain_ends(['o/r#1'], blocker_graph, lambda key, issue: False),
+           {'o/r#3': ('o/r#1', 'o/r#2')})
+    blocker_refused = dict(blocker_issued)
+    blocker_refused['o/r#4'] = {'accepted': False}
+    blocker_refused_graph = {'issues': blocker_refused, 'edges': blocker_edges}
+    expect('blocker chain ends: a taken issue, a non-accepted issue and a missing issue',
+           (chain_ends(['o/r#1'], blocker_graph, lambda key, issue: key == 'o/r#2'),
+            chain_ends(['o/r#4'], blocker_refused_graph, lambda key, issue: False),
+            chain_ends(['o/r#9'], blocker_graph, lambda key, issue: False)),
+           ({}, {}, {}))
+    blocker_circle_graph = {
+        'issues': {key: {'accepted': True} for key in ('o/r#1', 'o/r#2')},
+        'edges': [('o/r#2', 'o/r#1', True), ('o/r#1', 'o/r#2', True)]}
+    expect('blocker chain ends: a circle',
+           chain_ends(['o/r#1'], blocker_circle_graph, lambda key, issue: False), {})
+    expect('blocker chain ends: missing parts',
+           (chain_ends(['o/r#1'], {}, lambda key, issue: False),
+            chain_ends(['o/r#1'], {'issues': {}}, lambda key, issue: False),
+            chain_ends(['o/r#1'], {'edges': []}, lambda key, issue: False)),
+           ({}, {}, {}))
+    expect('blocker chain ends: letter case, two items, two blockers and no blocker',
+           (chain_ends(['O/R#1'], {'issues': blocker_issued,
+                                   'edges': [('O/R#2', 'O/R#1', True)]},
+                       lambda key, issue: False),
+            chain_ends(['o/r#2', 'o/r#1'], blocker_graph, lambda key, issue: False),
+            chain_ends(['o/r#1'], {'issues': blocker_issued,
+                                   'edges': [('o/r#2', 'o/r#1', True),
+                                             ('o/r#3', 'o/r#1', False)]},
+                       lambda key, issue: False),
+            chain_ends(['o/r#3'], blocker_graph, lambda key, issue: False)),
+           ({'o/r#2': ('o/r#1',)},
+            {'o/r#3': ('o/r#1', 'o/r#2')},
+            {'o/r#2': ('o/r#1',), 'o/r#3': ('o/r#1',)},
+            {'o/r#3': ()}))
     comments_query = 'query=' + junior.load_beside('orchestrator_opus_issues', os.path.join(
         os.path.dirname(os.path.abspath(__file__)), 'orchestrator_opus_issues.py')).COMMENTS_QUERY
 
