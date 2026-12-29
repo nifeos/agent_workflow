@@ -16452,6 +16452,12 @@ def selftest(junior, module):
                 'armed edited': listed_of(
                     draft=False, edited=two_hours, auto_merge=steps_auto,
                     comments=edited_last(said('WAITING a soak', 10, 0), an_app)),
+                'armed item': listed_of(
+                    draft=False, edited=two_hours, auto_merge=steps_auto,
+                    comments=[said('WAITING nifeos/soak#2', 10, 0)]),
+                'armed link': listed_of(
+                    draft=False, edited=two_hours, auto_merge=steps_auto,
+                    comments=[said('WAITING https://github.com/nifeos/soak/issues/2', 10, 0)]),
             }
             steps_wait_item = listed_of(
                 {'began': 240}, edited=over,
@@ -16468,6 +16474,10 @@ def selftest(junior, module):
                         'it is ready and conflicts with its base', at='10:00')],
                      'failed': [row_of('it is ready and a check failed', at='10:00')],
                      'armed edited': [row_of(
+                         'it is armed and has not merged', at='10:00')],
+                     'armed item': [row_of(
+                         'it is armed and has not merged', at='10:00')],
+                     'armed link': [row_of(
                          'it is armed and has not merged', at='10:00')]},
                     [row_of('it waits for `nifeos/soak#2`', at='09:00')],
                     [row_of(steps_reason, at='10:00')]))

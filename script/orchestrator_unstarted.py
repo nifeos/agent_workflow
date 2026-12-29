@@ -160,7 +160,8 @@ among them, is listed only after three hours; a label `needs-architect` that was
 its ruling keeps a lane off the list for three hours (#820); a step line stands until a later
 `WAITING` line; a ready, clean, unarmed pull request whose `WAITING` line names a step still gets a
 ready watch run, and is off the list while the pass moves it (`script/orchestrator_idle.py` does
-not change).
+not change). A line naming several steps gives only the one that comes first in `STEPS`, whatever
+the order in the line.
 
 Name: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544: this module, `unstarted`,
 `NAME` and the word `unstarted`; `UNSTARTED_MINUTES`, `UNSTARTED_HOURS`, `UNSTARTED_ROWS`,
