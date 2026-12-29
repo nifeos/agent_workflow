@@ -125,10 +125,11 @@ order. The repository's owner triages on the fields the form asks for (`agents/r
   GitHub refuses a cross-repository native add. An issue that waits on a pull request is blocked
   natively by the issue that pull request closes; when the pull request closes no other issue, file
   one that it closes and depend on that (`agents/repo-owner.md`, "What holds an issue"). A pull
-  request that waits on anything carries a
-  `Blocked-by: <owner>/<repo>#<N>` line in its body (`deps.py` also reads `Blocked on:`), since
-  GitHub has no native form (nifeos/record §201 (one roadmap until a citation has to cross, and the
-  blocked side declares the dependency)).
+  request that can still merge a part while it waits carries a `Blocked-by: <owner>/<repo>#<N>`
+  line in its body (`deps.py` also reads `Blocked on:`), since GitHub has no native form
+  (nifeos/record §201 (one roadmap until a citation has to cross, and the blocked side declares
+  the dependency)); a pull request that cannot merge until the wait ends is closed
+  (`agents/senior-engineer.md`, step 9).
 
 An agent that files an issue records its agent ID, the UUIDv7 from the `Agent:` line of its brief,
 on a line `Agent ID: <uuid>` in the issue body, so the repository owner can complete the fields when

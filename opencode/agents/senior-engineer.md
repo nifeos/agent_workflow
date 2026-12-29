@@ -39,11 +39,13 @@ yourself otherwise is a pull request's body or a comment.
 
 ## Work
 
-1. **Claim** as the repository's `AGENTS.md` says (in nife, `script/claim <branch> --new-work`,
-   `--debt-paydown` or `--issue N`). Set `NIFE_CLAIM_MODEL` to the name and address of the trailer
-   your launcher gave you, which signs the claim commit (`NIFE_CLAIM_MODEL='DeepSeek V4.1 Flash 1214
-   <noreply@deepseek.com>' script/claim ...` under opencode's default); `script/claim` refuses an
-   agent's claim without it.
+1. Before you claim an issue, run `agents/repo-owner/scripts/deps.py refusals <owner>/<repo>#<N>`
+   of nifeos/agent_workflow. On `blockedBy`, or a `Not before:` day still ahead, claim nothing and
+   report the wait. **Claim** as the repository's `AGENTS.md` says (in nife, `script/claim
+   <branch> --new-work`, `--debt-paydown` or `--issue N`). Set `NIFE_CLAIM_MODEL` to the name and
+   address of the trailer your launcher gave you, which signs the claim commit
+   (`NIFE_CLAIM_MODEL='DeepSeek V4.1 Flash 1214 <noreply@deepseek.com>' script/claim ...` under
+   opencode's default); `script/claim` refuses an agent's claim without it.
    No work before the claim exists. **Take** the lane: before any edit,
    check and take the owner line as `skills/queue/SKILL.md` says ("The owner line"); another live
    owner is a stop. Until nife's `script/claim` writes the owner, add it yourself right after the
@@ -79,7 +81,8 @@ yourself otherwise is a pull request's body or a comment.
    reporting would-be refusals without refusing them.
 4. **Put it at the top of the pull request body**, under `## Specification`, right after the
    `**Lane:** <branch>` line (`script/pull_request_body write <owner>/<repo>#<N> <file>`, on a file
-   that its `read` wrote). Change it in place when it changes; it is never a comment. Before each
+   that its `read` wrote). Change it in place when it changes; while a pull request is open it is
+   never a comment. Before each
    edit, `read` the body again rather than editing an older draft, so that the owner line, the
    `Lane measures:` line and whatever another session wrote stay (`skills/queue/SKILL.md`, "The
    owner line"). Keep drafts in your own scratch space, outside every repository.
@@ -297,6 +300,13 @@ yourself otherwise is a pull request's body or a comment.
    A `WAITING` line never makes the pull request wait on itself, or on a role that no step has
    answer it: no step ends such a wait. The waits this definition dictates (`plan-review`,
    `final-review`, `junior`, `junior-start` and `watch`) are not that.
+
+   When a wait found after opening leaves the pull request unable to merge, record it on the issue
+   as a native dependency or a `Not before:` line, and close it with
+   `script/close_pull_request <owner>/<repo>#<N> --done <done> --left <left>` of
+   nifeos/agent_workflow; its branch stays. While none is open, the specification and its review
+   are an issue comment, which the next body copies and links. For a release, the tag and the soak
+   are issues first; the publish or pin pull request opens after.
 
 Every agent you launch, reviewer or junior, is your child in the agent ledger (README, "Agent IDs").
 Under Claude Code the rule hook writes its Agent line, naming you as its parent, at the top of each

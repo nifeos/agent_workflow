@@ -2259,6 +2259,7 @@ def hand_off_number(scenario, tmp, out, env):
     with open(brief, 'w', encoding='utf-8') as f:
         f.write('Carry out the specification.\n')
     for words in (['init', '--quiet', '-b', 'lane/2-example', worktree],
+                  ['-C', worktree, 'remote', 'add', 'origin', f'https://github.com/{repo}.git'],
                   ['-C', worktree, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
                    'commit', '--quiet', '--allow-empty', '-m', 'one']):
         made = run(['git', *words], env)

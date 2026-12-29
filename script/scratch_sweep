@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Remove the folders of ended reviews from the two places a review writes (#633).
+"""Remove the folders of ended reviews from the places where a review writes (#633).
 
     script/scratch_sweep              print what it would remove, and remove nothing
     script/scratch_sweep --delete     remove it
     script/scratch_sweep --selftest
 
-It takes no path. It looks at `pr-review` in the scratch root,
-`${TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/tmp}`, and at `/tmp/pr-review`, and nowhere else. One of
-the two that is a symbolic link, has another owner or lets everyone write is refused.
+It takes no path. It looks at `pr-review` in `${XDG_CACHE_HOME:-$HOME/.cache}/tmp`, in `TMPDIR` when
+that is set, and in `/tmp`, and nowhere else. The first holds what outlives a run of the launcher,
+whose `TMPDIR` is a folder of its own. One of them that is a symbolic link, has another owner or
+lets everyone write is refused.
 
 Of the entries directly in them it removes a real folder of the caller whose name ends `-<number>`.
 It keeps one that holds `.keep`, that has anything changed (content or status) in the last 24 hours,
@@ -17,9 +18,9 @@ Exits: 0 done, 1 a folder refused or a removal failed, 2 usage, 69 no /proc, so 
 
 BUGS. A process of another user, or one that hides itself from /proc, is not seen. A review that
 comes back to its folder between the last look and the removal loses it, which the day makes
-unlikely. A loose file beside the folders is left. The parent repository of a removed worktree keeps
-its record until `git worktree prune`. A bind mount of the same file system is not told from a
-folder, and what it holds is removed.
+unlikely. A loose file beside the folders, such as the text of a review, is left. The parent
+repository of a removed worktree keeps its record until `git worktree prune`. A bind mount of the
+same file system is not told from a folder, and what it holds is removed.
 
 Name: provisional, minted 2026-12-25 (UTC) by lane/633-scratch-on-disk.
 """
@@ -41,11 +42,11 @@ USAGE = "usage: scratch_sweep [--delete | --selftest]"
 
 
 def places(environment):
-    """The two folders where reviews write: in the scratch root, and where they wrote before."""
+    """The folders where reviews write: on disk, in `TMPDIR`, and where they wrote before."""
     cache = environment.get("XDG_CACHE_HOME") or os.path.join(
         environment.get("HOME") or os.path.expanduser("~"), ".cache")
-    root = environment.get("TMPDIR") or os.path.join(cache, "tmp")
-    return [os.path.abspath(os.path.join(root, "pr-review")), "/tmp/pr-review"]
+    roots = [os.path.join(cache, "tmp"), environment.get("TMPDIR"), "/tmp"]
+    return [os.path.abspath(os.path.join(root, "pr-review")) for root in roots if root]
 
 
 def refusal(status, uid):
@@ -367,7 +368,8 @@ def selftest():
     check("the scratch root without TMPDIR is on disk",
           places({"HOME": "/h", "TMPDIR": ""})[0], "/h/.cache/tmp/pr-review")
     check("XDG_CACHE_HOME moves it", places({"XDG_CACHE_HOME": "/c"})[0], "/c/tmp/pr-review")
-    check("TMPDIR is the scratch root", places({"TMPDIR": "/t"})[0], "/t/pr-review")
+    check("a TMPDIR is looked at beside the folder on disk", places({"HOME": "/h", "TMPDIR": "/t"}),
+          ["/h/.cache/tmp/pr-review", "/t/pr-review", "/tmp/pr-review"])
     for line in bad:
         print(f"scratch_sweep selftest: {line}", file=sys.stderr)
     if not bad:

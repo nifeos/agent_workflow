@@ -868,8 +868,9 @@ owner line, running checks and the merge queue, over a far shorter idle time.
 ## The stuck label
 
 The same workflow puts a second label on a pull request that conflicts with its base, is armed and
-BEHIND, is armed with a failing required check, or is a draft whose body has no `Blocked on:` line.
-It takes the label off when none of these holds. The caller's `blocked-label` input names the label.
+BEHIND, is armed with a failing required check, or is a draft whose body has no visible
+`Blocked on:` line. It takes the label off when none of these holds. The caller's `blocked-label`
+input names the label.
 
 - **The sweep puts `stuck`** where the caller passes `stuck`, as `nifeos/agent_workflow` does, or
   names no label and pins a crate-workflows release after v36. There `stuck` holds nothing, and
@@ -900,8 +901,8 @@ nor the arm workflow reads the label.
 ## The stalled draft
 
 Neither `stuck` nor `blocked` alone means that a draft is parked, since the workflow puts its label
-on every draft whose body has no `Blocked on:` line ("The stuck label"). A draft is stalled when all
-of these hold:
+on every draft whose body has no visible `Blocked on:` line ("The stuck label"). A draft is stalled
+when all of these hold:
 
 - it carries `stuck` or `blocked`, and no `needs-architect` or `needs-bench`;
 - no blocker is active: `agents/repo-owner/scripts/deps.py graph <owner>/<repo>` prints no edge

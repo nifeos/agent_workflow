@@ -9,6 +9,7 @@
     script/review_wait carry <owner>/<repo>#<N>        (started by `next` only)
     script/review_wait kind <owner>/<repo>#<N>
     script/review_wait class <owner>/<repo>#<N>
+    script/review_wait simple <owner>/<repo>#<N>
     script/review_wait --selftest
 
 Name: provisional, minted 2026-12-21 (UTC) by lane/298-start-on-reviewer-exit
@@ -206,17 +207,17 @@ read again does not answer the entry. It stays, on Opus, whatever stops the next
 slot, a pause, another refusal, an exception or too little time. `run` and `carry` keep its place
 and its failures.
 
-`add` puts one review on the queue and starts nothing, so it works while the fleet is paused.
-`next` starts it, as it does one that found no slot. It takes no launcher arguments: the brief is
-`plan <pull request URL>` or `final <pull request URL>` and a newline, the model is what
-`chosen_model` gives once the caller and the parked row have been checked, and the timeout is
-`ADD_TIMEOUT` seconds. Outside a launched session anyone may add.
-Inside one, only the senior, lane or shepherd that `--parent` names may, or a repository owner's
-seat for its own repository; a junior and a reviewer may not. Adding twice keeps one entry with
-its place, failures and rest, and renews `requested`. While the ownership table's local state
-holds `parked: sweep (review missing)` for the pull request and that row is under `PARKED_HOURS`
-hours old, `add` refuses, since a reviewer that ended without a review is a failure someone must
-read; `run` does not look.
+`add` puts one review on the queue and starts nothing, so it works while the fleet is paused. `next`
+starts it, as it does one that found no slot. It takes no launcher arguments: the brief is `plan
+<pull request URL>` or `final <pull request URL>` and a newline, the model is what `chosen_model`
+gives once the caller and the parked row have been checked, and the timeout is `ADD_TIMEOUT`
+seconds. Outside a launched session anyone may add. Inside one, only the senior, lane or shepherd
+that `--parent` names may, or a repository owner's seat for its own repository; a junior and a
+reviewer may not. Adding twice keeps one entry with its place, failures and rest, and renews
+`requested`. While the ownership table's local state holds `parked: sweep (review missing)` for the
+pull request and that row is under `PARKED_HOURS` hours old, `add` refuses, since a reviewer that
+ended without a review is a failure someone must read; `run` does not look. `add` also refuses a
+worktree in the scratch folder of a run (`script/run_scratch.py`), with exit 1, and queues nothing.
 
 `next` removes what it must, starts the waiting reviews that fit, oldest first, and returns at
 once: `event <pr> review-dropped <cause>`, `event <pr> review-started`, then `reviews waiting <n>`,
@@ -251,6 +252,10 @@ does not:
 A read that fails is `not low-risk: the class cannot be read: <error>`: in doubt the change gets the
 stronger review (the ruling of nifeos/agent_workflow#750). The class chooses the model of a final
 review (THE MODEL) and changes the kind of a later one (below).
+
+`simple <owner>/<repo>#<N>` prints `simple`, or `not simple: <why>`, and exits 0: whether the pull
+request is a simple code change, the class of the trial of nifeos/agent_workflow#762. The tests are
+the same, with `simple_refusal` in place of `refusal` in 5. No review changes its model by it.
 
 # THE KIND OF A FINAL REVIEW
 
@@ -403,7 +408,8 @@ USAGE = (
     '       script/review_wait add <owner>/<repo>#<N> plan|final <worktree> --parent <uuid>\n'
     '       script/review_wait next\n'
     '       script/review_wait kind <owner>/<repo>#<N>\n'
-    '       script/review_wait class <owner>/<repo>#<N>')
+    '       script/review_wait class <owner>/<repo>#<N>\n'
+    '       script/review_wait simple <owner>/<repo>#<N>')
 # The last line of a final review's brief, and what it says when `kind` fails.
 KIND_LINE = 'Review kind: {}'
 KIND_UNREAD = 'full: it could not be read'
@@ -709,9 +715,11 @@ def first_models():
     return load_launcher().CLAUDE_SONNET, *flash_models()
 
 
-def class_refusal(pr, run=None):
+def class_refusal(pr, run=None, test='refusal'):
     """Why `pr` is not low-risk at its head now, in one line, or None. A read that fails is a
-    reason, and nothing is raised. `run` stands in for `trust.gh`."""
+    reason, and nothing is raised. `run` stands in for `trust.gh`. `test` names the function of
+    `script/low_risk_review.py` that judges the files: `simple_refusal` asks for a simple code
+    change instead."""
     try:
         run = run or load_stale_lanes().trusted_authors()[0].trust.gh
         why = security_shown(pr, run)
@@ -726,8 +734,8 @@ def class_refusal(pr, run=None):
             return 'its base is not the default branch'
         if SENIOR_MADE.search(pull['body'] or ''):
             return 'its body says that the senior made the change'
-        why = load_script('low_risk_review.py').refusal(repository, base['ref'],
-                                                        pull['head']['sha'], run)
+        judge = getattr(load_script('low_risk_review.py'), test)
+        why = judge(repository, base['ref'], pull['head']['sha'], run)
         return None if why is None else one_line(why)
     except Exception as error:
         return 'the class cannot be read: ' + one_line(str(error) or type(error).__name__)
@@ -1324,7 +1332,12 @@ def add(pr, kind, worktree, parent):
     contract says."""
     owner, repo, number = PULL_REQUEST.fullmatch(pr).groups()
     url = f'https://github.com/{owner}/{repo}/pull/{number}'
-    entry = review_entry(pr, worktree, parent, load_launcher().CLAUDE_OPUS, ADD_TIMEOUT,
+    launcher = load_launcher()
+    try:
+        launcher.refuse_scratch(worktree)
+    except launcher.Failure as err:
+        raise Failure(f'review_wait: {err}')
+    entry = review_entry(pr, worktree, parent, launcher.CLAUDE_OPUS, ADD_TIMEOUT,
                          f'{kind} {url}\n')
     if entry is None:
         raise Failure('review_wait: this review cannot be queued')
@@ -1493,6 +1506,13 @@ def main(argv):
             return 1
         why = class_refusal(argv[2])
         print('low-risk' if why is None else f'not low-risk: {why}')
+        return 0
+    if argv[1:2] == ['simple']:
+        if len(argv) != 3 or not PULL_REQUEST.fullmatch(argv[2]):
+            print(USAGE, file=sys.stderr)
+            return 1
+        why = class_refusal(argv[2], test='simple_refusal')
+        print('simple' if why is None else f'not simple: {why}')
         return 0
     if len(argv) < 5 or argv[1] != 'run' or '--' not in argv:
         print(USAGE, file=sys.stderr)
@@ -2562,6 +2582,13 @@ def selftest_queue(check, home):
             code, out, err = call('add', *argv)
             wanted = 'usage:' if usage else 'this review cannot be queued'
             check(f'31: {label}', (code, out, wanted in err, entries()), (1, [], True, []))
+        fresh()
+        scratch_worktree = os.path.join(launcher.load_run_scratch().root(os.environ), 'ses_x',
+                                        'clone')
+        code, out, err = call('add', pr, 'plan', scratch_worktree, '--parent', parents[0])
+        check('31: a worktree in a scratch folder',
+              (code, out, 'is in the scratch folder of a run' in err, entries()),
+              (1, [], True, []))
         real_review_model = review_model
         globals()['review_model'] = lambda brief, pr=None: (launcher.CLAUDE_SONNET, None)
         try:
@@ -3318,6 +3345,20 @@ def selftest_class(check):
                       'path': 'README.md', **changes})
         check(f'class_refusal: {label}', class_refusal(pr, run), want)
 
+    for label, want, changes in (
+            ('source', None, {}),
+            ('a document alone', 'it changes no source and no test', {'path': 'README.md'}),
+            ('Security: yes', 'its body says Security: yes', {'body': 'Security: yes'}),
+            ('the senior made the change', 'its body says that the senior made the change',
+             {'body': 'Security: no\nSenior made the change: yes, without a junior (#768).'}),
+            ('the files cannot be read', 'the class cannot be read: no answer at all',
+             {'path': None})):
+        state.update({'body': 'Security: no', 'path': 'src/lib.rs', **changes})
+        check(f'class_refusal: simple, {label}', class_refusal(pr, run, 'simple_refusal'), want)
+    state.update(path='src/lib.rs')
+    check('class_refusal: source is not low-risk', class_refusal(pr, run),
+          'it changes src/lib.rs, which is no document, form or pin')
+
     brief = 'final https://github.com/nifeos/basalt/pull/9'
     state.update(body='Security: no', path='README.md')
     check('review_model: a low-risk final review', review_model(brief, run, pr),
@@ -3327,16 +3368,19 @@ def selftest_class(check):
 
     real = class_refusal
     try:
-        for why, want in ((None, 'low-risk\n'), ('x', 'not low-risk: x\n')):
-            class_refusal = lambda _pr, why=why: why  # noqa: E731
-            out = io.StringIO()
-            with contextlib.redirect_stdout(out):
-                code = main(['review_wait', 'class', pr])
-            check(f'class: {why}', (code, out.getvalue()), (0, want))
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err):
-            code = main(['review_wait', 'class', 'basalt#9'])
-        check('class: a bad pull request', (code, err.getvalue()), (1, USAGE + '\n'))
+        for command, test, word in (('class', 'refusal', 'low-risk'),
+                                    ('simple', 'simple_refusal', 'simple')):
+            for why, want in ((None, f'{word}\n'), ('x', f'not {word}: x\n')):
+                class_refusal = (lambda _pr, test='refusal', why=why, asked=test:  # noqa: E731
+                                 why if test == asked else 'the wrong test')
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    code = main(['review_wait', command, pr])
+                check(f'{command}: {why}', (code, out.getvalue()), (0, want))
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code = main(['review_wait', command, 'basalt#9'])
+            check(f'{command}: a bad pull request', (code, err.getvalue()), (1, USAGE + '\n'))
     finally:
         class_refusal = real
 
