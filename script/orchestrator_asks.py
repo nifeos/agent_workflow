@@ -170,7 +170,7 @@ def sonnet_text(key, event, opus):
         paragraphs.append('Fails the two-way test: security and trust; only a person starts the '
                           'senior of a security lane.')
     paragraphs.append(STANDING_LINE)
-    take_over = ('A person takes the lane over, with a Claude Opus senior for a security lane, and '
+    take_over = ('A person takes the lane over, and '
                  'puts the new owner on the owner line before the ruling is posted. Cost to '
                  'reverse: nothing outside this pull request.')
     if security and opus:

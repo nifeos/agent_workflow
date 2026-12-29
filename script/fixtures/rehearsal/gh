@@ -688,6 +688,9 @@ def api(state, words):
         return emit(create_label(state, match.group(1), words[2][len('name='):]))
     if len(words) == 1 and words[0].startswith('repos/'):
         path = words[0][len('repos/'):]
+        if re.fullmatch(r'[^/?]+/[^/?]+', path):
+            repository(state, path)
+            return emit({'private': False}, jq=None)
         query = None
         if '?' in path:
             path, query = path.split('?', 1)

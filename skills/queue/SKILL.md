@@ -30,8 +30,8 @@ Three names say who acts, and a text uses the one it means:
 - the **orchestrator** is the session that runs the queue: it seats lanes, arms pull requests and
   rules two-way doors. An ask on an item is ruled by the owner of its repository
   (`skills/writing/SKILL.md`, "Asking for a ruling");
-- the **principal** is the session that starts what the orchestrator cannot, such as an Opus senior
-  under Claude Code;
+- the **principal** is the session that starts what the orchestrator cannot, such as the senior of
+  a private report;
 - the **architect** is the person who rules one-way doors. He also does what only a person can, such
   as a credential, a crates.io step or the desk of a bench session.
 
@@ -426,8 +426,8 @@ The brief gives the event and, on a first start, the URLs of the two send-backs.
 the newest review by a trusted author (a member of nifeos or partsfoundry, or the reviewer's App,
 `nifeos-reviewer[bot]`); when it answers the lane's wait, the brief's first line is `plan-review
 <review URL> <owner>/<repo>#<N>` or `final-review <review URL> <owner>/<repo>#<N>`. The launcher
-starts the senior only when the pull request proves it due, and never for a security lane
-(`script/sonnet_fallback.py`), and the launcher refuses a start while another senior runs or waits
+starts the senior only when the pull request proves it due (`script/sonnet_fallback.py`), and the
+launcher refuses a start while another senior runs or waits
 on the pull request. A session which the launcher started cannot start
 it: it ends its report with `STOP sonnet-fallback on <owner>/<repo>#<N>` instead. When the first
 event was lost, the `sonnet` route of `script/stale_lanes` finds such a lane at each sweep.
@@ -439,8 +439,8 @@ SENIORS"). After a refusal, a run that Claude Code did not start, or a lane it h
 after 60 minutes, and the reason is in `pass.log`. When only a person or another agent can clear the
 reason, a pass also posts one `Ask:` on the pull request and adds `blocked`
 (`script/orchestrator_asks.py`), and the lane waits for its ruling. The repository owner reads it as
-any other ask: it clears a cause that an agent can clear, such as a missing `Security: no` line, by
-the test in `script/senior_model`, and then posts the ruling. A pass records no row. The table is
+any other ask: it clears a cause that an agent can clear, such as a missing worktree, and then posts
+the ruling. A pass records no row. The table is
 for a start that a session, a shell or a shepherd makes:
 
 | outcome | next |
@@ -448,68 +448,31 @@ for a start that a session, a shell or a shepherd makes:
 | started | run `script/opencode_junior wait <session>`, never with `--line`, which can cut off why Claude Code did not start; its exit is the senior-waiter row |
 | `orchestrator: queued` | record `parked: sweep (sonnet start)`. `drain` starts it, and tests the pull request again. The next sweep clears the row when the owner line names the senior, leaves it while `script/opencode_junior status` prints the queued line, and otherwise runs the command again |
 | `the <role> <session> still runs in <directory>; nothing started` | leave the owner line as it is, and record `parked: sweep (sonnet start)`; the next sweep runs the command again |
-| `sonnet senior refused` for a missing `Security: no` line | apply the test in `script/senior_model`; add the line and start again, or report a security lane to the orchestrator as a step of the principal |
 | `sonnet senior refused` for a cause that ends without this start: another senior runs or waits there; the owner line names an agent; it waits on `needs-architect` or `needs-bench`; an `Ask:` waits for its ruling; it waits on a review that nobody has answered, on a named wait that has not ended, or on a junior that still runs on this host; or GitHub could not be read | leave the lane as it is, and record `parked: sweep (sonnet start)`, unless its row already reads `parked: architect` or `parked: bench` |
 | `sonnet senior refused: it is not an open draft`, and the pull request is closed or merged | clear its row |
-| any other `sonnet senior refused`, such as a security lane, a ready pull request, a list longer than one read shows, 10 starts in 24 hours, or a wait on a junior for which `script/opencode_junior wait <session> --timeout 0` prints `no detached session` | report it to the orchestrator with the reason, and name the principal when it is a security lane, clear any `parked: sweep (sonnet start)` row, and record none. The `sonnet` route lists the lane again at each sweep while its STOP stands, unless the body was edited after a review that followed the STOP: then record `parked: sweep (sonnet start)` instead of clearing it. Do not start it again for a cause that still holds: name it in the report with that cause |
+| any other `sonnet senior refused`, such as private security work, a ready pull request, a list longer than one read shows, 10 starts in 24 hours, or a wait on a junior for which `script/opencode_junior wait <session> --timeout 0` prints `no detached session` | report it to the orchestrator with the reason, and name the principal when the reason ends `the principal starts the senior of a private report`, clear any `parked: sweep (sonnet start)` row, and record none. The `sonnet` route lists the lane again at each sweep while its STOP stands, unless the body was edited after a review that followed the STOP: then record `parked: sweep (sonnet start)` instead of clearing it. Do not start it again for a cause that still holds: name it in the report with that cause |
 | ended with `Claude Code did not start the senior-engineer` | record `parked: sweep (sonnet start)`; the next sweep runs the command again |
 
-## The Opus senior
+## Security lanes
 
-Over a `claude_seniors` of 0 in the host policy's `[host]` (0 when absent),
-`script/orchestrator pass` starts the Claude Opus senior of a security lane, one labelled `security`
-or whose body states `Security: yes`, after an answered plan or final review, after its junior's end
-and after the end of a named wait (`script/sonnet_fallback.py`, "WHAT ENDS A WAIT"), and releases
-the owner line of an ended junior first (`script/orchestrator_sonnets.py`, "THE OPUS SENIORS").
-At 0 the principal starts it as before. In `pass.log`, `claude-rests` says that a
-Claude senior did not start within the last 60 minutes, so the pass starts none; `opus-bound` that
-as many Claude seniors run as the host allows; `opus-held` why the pass holds the lane or the
-issue. For an issue that has no pull request, `opus-rests` says that it was tried or refused within
-the last 60 minutes, `opus-failed` that its proof or its start failed, and `opus-owner-cap` that the
-pass's own owner has no admission to spare. The launcher
-refuses a second senior on the pull request. When only a person or another agent can clear what
-holds the lane (no worktree on this host, two runs that did not move it, three refused starts, or a
-list on the pull request that is longer than one read shows), a pass also posts one `Ask:` on the
-pull request and adds `blocked`, and the lane waits for its ruling, which the repository owner gives
-as for any other ask.
+A security lane has the engineer, the junior, the returns and the limits of every other lane. Its
+class picks its reviewers: `script/review_wait` gives its plan review and its final review to Claude
+Opus, and the launcher refuses a reviewer on another model when the brief names the pull request in
+a form that it reads. The class is the test in the docstring of
+`script/senior_model`; a lane in doubt is a security lane.
 
-A sweep still reports such a lane to the orchestrator as a step of the principal. On a host whose
-policy sets `claude_seniors`, the principal leaves it to the pass, save a lane that the pass will
-not start, whose senior the principal still starts by hand, after taking the owner line. Such a lane
-is, for example, security work only by a file or by the issue it closes, until it has the label
-`security`; or its owner line names an ended senior; or the pass holds it (`opus-held`) and no
-`Ask:` on it waits for a ruling; or the pass counts it as `opus-elsewhere`, since this host has no
-session or worktree of it, and no pass on its own host starts it. While an `Ask:` waits, the
-principal starts the senior only to take its option B: the new owner goes on the owner line first,
-and the ruling is posted after that. `script/orchestrator pass --dry-run` prints `skip opus` with
-the reason for a lane that is not due or whose owner line names an agent.
+When a listed file or the closed issue shows the class, the agent that routes the lane adds the label
+`security` with `gh api -X POST repos/<owner>/<repo>/issues/<N>/labels -f 'labels[]=security'`, after
+`agents/repo-owner/scripts/palette.py create <owner>/<repo> security` where the repository has no such
+label.
 
-On such a host, the agent that routes an `opus` arm, or whose start with `--pull-request` the
-launcher answers with `senior refused: <reason>; a security lane takes a Claude Opus senior`, makes
-the lane one that a pass finds. When a listed file or the closed issue shows the class
-(`it changes <path>`, `its issue is <issue>`, or `it carries the security label` where only the
-issue has it), it adds the label with
-`gh api -X POST repos/<owner>/<repo>/issues/<N>/labels -f 'labels[]=security'`, after
-`agents/repo-owner/scripts/palette.py create <owner>/<repo> security` where the repository has no
-such label. When the reason
-is `its body says Security: yes` and the body does not state the class on one line of its own
-(`Security: yes`, with nothing more than a full stop or a reason in parentheses), it adds no label:
-it applies the test in `script/senior_model` and puts one such line, `Security: yes` or
-`Security: no` (`no` takes a reason in parentheses and no full stop), in the body, in place of any
-other line that states the class. After `Security: no`
-it runs the refused start again in the same turn, since the edit hides the lane from the next sweep.
-It still names the lane in its report.
-
-An issue that is security work and has no pull request carries the label `security`, which a
-repository owner sets (`agents/repo-owner.md`, test 6). Over a `claude_seniors` of 0 the launcher
-refuses an opencode senior on it, and that label, set by a trusted account, is the proof for its
-first Opus senior. A pass alone starts it on such a host (`script/orchestrator_opus_issues.py`), one
-in a pass and at most two runs for one labelling. Then, as after three refused starts, the pass posts
-an `Ask:` on the issue and adds `needs-owner`. Setting the label again permits two more runs:
-`triage.py release <owner>/<repo> <N> --label security`, then `triage.py security <owner>/<repo>
-<N>`, since GitHub records no event for a label that is already there. A lane that a pass started
-from an issue is counted `opus-elsewhere` after its first draft when no session state on the host
-names a clone of its repository; the principal starts its next senior.
+A private report is different. Where the repository is private and the lane is security work, or the
+repository is the private fork of an advisory, the launcher answers `senior refused: <reason>; the
+principal starts the senior of a private report`. Report it to the orchestrator as a step of the
+principal, without the text of the report. The principal starts that senior on Claude Opus, in a
+Claude Code session of its own, and not through the launcher. When the reason begins `it cannot be
+shown to be public or ordinary work`, the lane may still be a private report: start it again later,
+and quote nothing of it in public text. Fuzz findings that are not public keep the same route.
 
 ## The junior waiter
 
@@ -528,13 +491,12 @@ and releases and starts as the junior-waiter row of "Routing"
 says, with a brief that repeats the rule of "Ready and arm" in `agents/senior-engineer.md`, and that
 refuses to let the senior mark ready or arm a pull request labelled `needs-architect` or
 `needs-bench` (nifeos/agent_workflow#489). These returns start only a Flash senior, on a lane that a
-Flash senior specified.
+Flash or a Claude Opus engineer specified.
 It holds, with the owner line as it is, or with the junior's owner written back where a pass had
-released it, a lane whose junior a Claude agent or an unknown one launched, a pull request labelled
-`security`, one with a `STOP sonnet-fallback` line, a junior whose worktree is gone, and a pull
-request on which six seniors started in 24 hours. The pass's next step releases and starts a lane
-with that line ("The Sonnet senior"), and a security lane on a host whose policy sets
-`claude_seniors` ("The Opus senior"), and the next sweep routes any other held lane. A lane whose
+released it, a lane whose junior a Claude agent or an unknown one launched, one with a `STOP
+sonnet-fallback` line, a junior whose worktree is gone, and a pull request on which six seniors
+started in 24 hours. The pass's next step releases and starts a lane with that line ("The Sonnet
+senior"), and the next sweep routes any other held lane. A lane whose
 returned senior ended without taking it gets the junior's owner back too, and the pass starts no
 other senior for that end.
 
@@ -606,10 +568,10 @@ threads-open row instead of arming it. List the threads with the first query in
 | a draft | read its hold paragraph (`Held on`, `Blocked on:`, `Blocked-by:`, `needs-architect` and its `Ask:` comment); every item it waits on needs a mover. A stalled draft ("The stalled draft") gets an ask, never a lane. A reviewed draft is never held for demand: route it to finish and merge |
 | a decision, an architect fork included | the item carries an ask (`skills/writing/SKILL.md`, "Asking for a ruling"); put one on it when it has none. With `needs-architect`, park it `parked: architect <the ask's URL>`; without, the repository owner reviews it at its next turn, and the row is `parked: sweep (owner ask)`. Never route it to a lane before its ruling |
 | a credential, a bench session or a crates.io step | report to the orchestrator, which takes it to the architect, and park it; never route these to a lane. A bench session runs under `bench-operator` (`agents/bench-operator.md`), with the architect at the desk |
-| a senior ended on an open draft and left no `WAITING`, `STOP` or open `Ask:` line, or left a wait whose named items have all ended | a pass on its host starts the next senior ten minutes later, where the draft has no hold and its owner line names nobody else (`script/orchestrator_idle.py`). For a lane with a `STOP sonnet-fallback` or a security lane, a pass starts its Claude senior on such a wait too (`script/sonnet_fallback.py`, "WHAT ENDS A WAIT"). The repeats end at two such starts in 24 hours, or at six senior starts of any kind |
+| a senior ended on an open draft and left no `WAITING`, `STOP` or open `Ask:` line, or left a wait whose named items have all ended | a pass on its host starts the next senior ten minutes later, where the draft has no hold and its owner line names nobody else (`script/orchestrator_idle.py`). For a lane with a `STOP sonnet-fallback`, a pass starts its Claude senior on such a wait too (`script/sonnet_fallback.py`, "WHAT ENDS A WAIT"). The repeats end at two such starts in 24 hours, or at six senior starts of any kind |
 | the waiter on a session started with `--agent senior-engineer` or `--agent lane` exits 0 (`script/agent_id show <session>` names its `agent_type`) | first, before any line is read: when the waiter's output says `Claude Code did not start the <who>`, record `parked: sweep (sonnet start)` and start nothing in this turn. Then, when the pull request is armed or has merged, do nothing, whatever its older lines say; otherwise read its newest `WAITING` or `STOP` line by a trusted author (below) that is newer than the start the output's last line names ("The junior waiter"): `WAITING junior-start <session>`: its launcher starts that junior; start it yourself only when `status` still lists the hand-off ("The junior hand-off"); `WAITING junior <session>` starts that junior's waiter; `WAITING watch <owner>/<repo>#<N>` starts a watch run ("The watch run"); `WAITING plan-review` or `WAITING final-review` does nothing, since the `review` route takes it; `STOP sonnet-fallback` starts the Sonnet senior ("The Sonnet senior"), which a pass does too, so do it only where no timer runs; anything else goes to the orchestrator |
 | the waiter on a session started with `--agent shepherd` exits 0 (`script/agent_id show <session>` names its `agent_type` `shepherd`) | read its last message as a shepherd report: start each `WAITING watch` line and each `WAITING junior-start` line it names, start the Sonnet senior for each `STOP sonnet-fallback on <pull request>` line ("The Sonnet senior") where no timer runs, since a pass does it otherwise, and act on every `ORCHESTRATOR` line as "The roles" says; where no timer runs passes, each `orchestrator: queued` line in the report means running `script/opencode_junior drain` as "Seating owners" says, with a waiter for each `session` it prints; no other senior is launched from a report |
-| the junior waiter exits 0 (`junior <session> done`, `stopped`, `failed` or `refused`) | run `script/orchestrator take <session>` ("The junior waiter"), and only when "The junior waiter" lets you go on: release the junior's owner (`none`, with the time), then launch a fresh `senior-engineer` on the lane's arm (`sonnet` when the pull request carries a `STOP sonnet-fallback` line, `opus` for a security lane, else `flash`) with the waiter's whole output as its brief, and nothing about marking ready or arming (below the table); a `sonnet` arm starts as "The Sonnet senior" says, where no timer runs, since a pass starts it otherwise; a shepherd under opencode reports a security lane's senior, or an `opus` arm, to the orchestrator as a step of the principal instead of launching it; or a pass does it, for an end that nobody took in ten minutes, or whose taker started no senior within five, and starts the `sonnet` arm, or the `flash` arm on a lane that a Flash senior specified, the latter with a brief that says when that senior may mark ready and arm ("The junior waiter"); a returning Flash senior's start that is queued or finds its worktree busy waits for the next sweep, as "The junior waiter" says |
+| the junior waiter exits 0 (`junior <session> done`, `stopped`, `failed` or `refused`) | run `script/orchestrator take <session>` ("The junior waiter"), and only when "The junior waiter" lets you go on: release the junior's owner (`none`, with the time), then launch a fresh `senior-engineer` on the lane's arm (`sonnet` when the pull request carries a `STOP sonnet-fallback` line, else `flash`) with the waiter's whole output as its brief, and nothing about marking ready or arming (below the table); a `sonnet` arm starts as "The Sonnet senior" says, where no timer runs, since a pass starts it otherwise; or a pass does it, for an end that nobody took in ten minutes, or whose taker started no senior within five, and starts the `sonnet` arm, or the `flash` arm on a lane that a Flash or a Claude Opus engineer specified, the latter with a brief that says when that senior may mark ready and arm ("The junior waiter"); a returning Flash senior's start that is queued or finds its worktree busy waits for the next sweep, as "The junior waiter" says |
 | the junior waiter exits 2 (`running`) | not an event; start the waiter again |
 | `script/review_wait` prints `review-landed <url>` (exit 0), or a shepherd's brief opens `review-ended <owner>/<repo>#<N> landed <url>` | the reviewer ended and its review is on the pull request: take the `new-lane` route for that one pull request in the same turn, without waiting for the sweep or for the lane to read as idle, and read no other pull request |
 | `script/review_wait` prints `review-missing <result line>` (exit 2), or a brief opens `review-ended <owner>/<repo>#<N> missing` | the reviewer ended and left no review that counts: it posted none, or another account edited it last. It is a failure, never an answered wait. A review that Opus 5.6 declined has already run once more on Opus 5.5 when its time allowed, and a Sonnet or DeepSeek run that left no review that counts has already run once more on Opus, or waits for it as `review-queued`, so start no second reviewer for this wait; record `parked: sweep (review missing)` and report the result line to the orchestrator |
@@ -638,7 +600,8 @@ wait stays on the line and the sweep leaves it standing until the limit resets, 
 waits and is tried again as a review is. The docstring of `script/opencode_junior`
 ("THE CLAUDE LIMIT") states the test.
 A pass tries a Sonnet senior again after 60 minutes. On a host whose policy sets
-`claude_seniors`, a pass that has seen a refusal starts no Claude senior for 60 minutes.
+`claude_seniors` over 0, a pass that has seen a refusal starts no Claude Sonnet senior for 60
+minutes; it bounds nothing else until nifeos/agent_workflow#867.
 Do not assume the state; see the refusal. A review answers the wait as
 `script/stale_lanes` ("RULE 5") says. Only a review by a member of a trusted organization or by the
 reviewer's App counts; any other leaves the wait standing. The shepherd puts the reviewer on the
@@ -1247,7 +1210,7 @@ when it seats. A repository's best startable issue takes the effective Priority 
 behind it, and more issues behind break the tie before waiting time (`script/orchestrator_pass.py`,
 "THE SEATS").
 While the gateway's status that `[pass] new_work_status` names says to start no new work, a pass
-seats only for a red `main` and starts no first senior of a security issue ("NEW WORK" there).
+seats only for a red `main` ("NEW WORK" there).
 
 The executive says which work goes first in the directions file, `directions.md` beside the host's
 policy file (`agents/executive.md`, "Dials"). The orchestrator's session looks at it at the start of

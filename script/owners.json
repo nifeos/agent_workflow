@@ -228,7 +228,7 @@
   "senior_model": {
     "script": "script/senior_model",
     "owner": "repo-owner",
-    "description": "Pick the senior engineer's model from the lane's class: flash for standard, opus for security."
+    "description": "Check a lane's class and print its senior engineer's model, flash for both; the class picks the reviewers."
   },
   "review_wait": {
     "script": "script/review_wait",
