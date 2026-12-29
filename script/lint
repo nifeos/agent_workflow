@@ -99,7 +99,7 @@ When `script/hooks/refuse-rule-breaks` exists, it must be executable and pass it
 `script/visible_text`,
 `script/orchestrator`, `script/gh_reads`, `script/stable`,
 `script/stable_worktree`, `script/canary`, `script/close_pull_request`, `script/pull_request_body`,
-`script/pull_request_figures`, `script/heavy`,
+`script/fleet_owner.py`, `script/pull_request_figures`, `script/heavy`,
 `script/short_wait.py`, `script/reproduction`, `script/rework_report`, `script/standard_senior.py`,
 `script/low_risk_review.py`, `script/trial_review.py`, `script/review_wait`,
 `script/run_scratch.py`, `script/scratch_sweep` or `script/executive_checks` exists, it must be executable and `--selftest` must exit 0, and
@@ -515,7 +515,7 @@ SELFTESTED = (
     "pin_drift", "permission_probe", "ownership_table", "installation_token", "app_installations",
     "sandbox", "sandbox_egress.py", "sandbox_model.py", "sandbox_token.py", "visible_text",
     "owners", "review_wait", "model_capabilities", "orchestrator", "gh_reads", "stable",
-    "stable_worktree", "canary", "close_pull_request", "pull_request_body",
+    "stable_worktree", "canary", "close_pull_request", "pull_request_body", "fleet_owner.py",
     "pull_request_figures", "heavy", "short_wait.py", "reproduction", "rework_report",
     "standard_senior.py", "low_risk_review.py", "trial_review.py", "scratch_sweep",
     "run_scratch.py", "executive_checks")

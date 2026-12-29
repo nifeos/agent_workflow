@@ -1379,8 +1379,8 @@ with sqlite3.connect({self.store!r}, timeout={WAIT_SECONDS}) as store:
 
     def handing_off(self, junior='true', **keywords):
         """A chain whose lane mints a junior, claims `o/r#1` for it and hands it off."""
-        self.write('body.in', '**Lane:** `lane/x` · **Owner:** `$OWNER` since 2026-01-01T00:00Z'
-                   '\n\nText.')
+        self.write('body.in', '**Lane:** `lane/x` · **Fleet:** `h` · **Owner:** `$OWNER` '
+                   'since 2026-01-01T00:00Z\n\nText.')
         script = self.write('lane.sh', f'''"{sys.executable}" -I "{self.path('row.py')}"
 AGENT=$("{ROOT}/script/agent_id" show "$FAKE_OPENCODE_SESSION" | awk '$1 == "agent" {{ print $2 }}')
 "{LAUNCHER}" mint --parent "$AGENT" > "{self.path('mint')}"
