@@ -1651,17 +1651,24 @@ check and installs or removes the timers:
 ```
 script/executive_checks dial
 script/executive_checks waits
+script/executive_checks set <dial> <value>
 script/executive_checks timer on
 script/executive_checks timer off
 ```
 
 Each run reads its written procedure in `skills/executive-checks/SKILL.md` (`The hourly dial check`
 or `The daily waits check`), starts `opencode` with the definition `agents/executive.md` and the
-model `vercel/deepseek/deepseek-v4.1-flash-1214` (until item 1 of nifeos/agent_workflow#864), and
-has a limit of 840 seconds. It runs even when the fleet is paused and does not depend on the fleet
-gate or `agent-workflow-pass.timer`. A check changes only what its procedure names, writes its
-line to `dial-log.md`, and appends a line to `executive-message.md` only when something needs the
-architect.
+model from the host's route file (`OPENCODE_CONFIG`), with `vercel/deepseek/deepseek-v4.1-flash-1214`
+as the shipped default when no route file is named, and has a limit of 840 seconds. It runs even
+when the fleet is paused and does not depend on the fleet gate or `agent-workflow-pass.timer`. A
+check changes only what its procedure names, writes its line to `dial-log.md`, and appends a line
+to `executive-message.md` only when something needs the architect.
+
+A check changes a dial of the host policy file only through `script/executive_checks set <dial>
+<value>`, which checks the dial's limit, refuses a dial that a hold names, checks that the new
+policy loads and keeps a copy `orchestrator.toml.bak-<UTC time>`. A hold is a bullet under
+`## Holds` at the top of `directions.md`; both checks read that section first, and a hold stops a
+check changing that dial until its event has come.
 
 `timer on` installs four systemd user units from `script/systemd/`:
 `agent-workflow-executive-dial.service`, `agent-workflow-executive-dial.timer`,
@@ -1680,12 +1687,15 @@ Before `timer on`, delete the two scheduled jobs in the open executive session a
 instruction to create them from its handoff file.
 
 The names are provisional, minted in this lane (nifeos/agent_workflow#864): `script/executive_checks`
-with its commands `dial`, `waits`, `timer on` and `timer off`; `skills/executive-checks/SKILL.md`
-with the heading `The executive's checks` and the sections `The hourly dial check` and `The daily
-waits check`; the four unit files `agent-workflow-executive-dial.service`,
-`agent-workflow-executive-dial.timer`, `agent-workflow-executive-waits.service` and
-`agent-workflow-executive-waits.timer`; `executive-message.md`; and in `script/orchestrator`,
-`executive_message_lines`, `MESSAGE_FILE` and `MESSAGE_SIZE_MAX`.
+with its commands `dial`, `waits`, `set <dial> <value>`, `timer on` and `timer off`, and the names
+`MAX_MODEL_KEY`, `route_file`, `route_model`, `DIALS`, `holds_keys`, `held_keys`, `parse_dial`,
+`replace_dial`, `set_dial` and `inside_set`;
+`skills/executive-checks/SKILL.md` with the heading `The executive's checks` and the sections `The
+hourly dial check` and `The daily waits check`; the `## Holds` section of `directions.md`; the four
+unit files `agent-workflow-executive-dial.service`, `agent-workflow-executive-dial.timer`,
+`agent-workflow-executive-waits.service` and `agent-workflow-executive-waits.timer`;
+`executive-message.md`; and in `script/orchestrator`, `executive_message_lines`, `MESSAGE_FILE` and
+`MESSAGE_SIZE_MAX`.
 
 ## The promoted commit
 
