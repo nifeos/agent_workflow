@@ -2084,6 +2084,7 @@ def selftest_cases():
             expect('shutdown install reports a refusal',
                    (told[0], told[2]), (1, 'orchestrator: no luck\n'))
 
+        helper_selftest(expect, module, scratch, empty, row)
         prune_selftest(expect, module, scratch, empty, row)
         review_selftest(expect, module, scratch, empty)
         load_stop().selftest(expect, _junior, module, going, run_line, say, scratch, person)
@@ -2108,6 +2109,47 @@ def selftest_cases():
         return 1
     print(f'orchestrator selftest: {cases} cases pass')
     return 0
+
+
+def helper_selftest(expect, module, scratch, empty, row):
+    """The `helpers_per_slot` key, and helpers in `reclaim_stale` and `release`."""
+    def value_of(text):
+        with open(os.environ['AGENT_WORKFLOW_ORCHESTRATOR'], 'w', encoding='utf-8') as f:
+            f.write(text)
+        try:
+            return module.load_policy(announce=False)['helpers_per_slot']
+        except module.Error as err:
+            return str(err).split(': ', 1)[1]
+
+    base = ('[host]\nslots = 4\nper_owner = 1\ndisk_floor_gb = 0\nreserve_usd = 1.0\n\n'
+            '[remediate]\nprune_command = ""\n\n[queue]\norder = "oldest-waiting-first"\n')
+    with scratch():
+        expect('helpers_per_slot policy key',
+               (value_of(base), value_of(base.replace('[host]\n', '[host]\nhelpers_per_slot = 2\n')),
+                value_of(base.replace('[host]\n', '[host]\nhelpers_per_slot = 0\n'))),
+               (0, 2, 0))
+        expect('helpers_per_slot policy key refused',
+               [value_of(base.replace('[host]\n', f'[host]\nhelpers_per_slot = {value}\n'))
+                for value in ('-1', 'true', '"5"')],
+               ['helpers_per_slot must be an integer at least 0'] * 3)
+    with scratch():
+        path = module.default_state_path()
+        live, gone, slot = ('ses_' + letter * 26 for letter in 'hgs')
+        module.save_state(path, empty(helpers=[
+            dict(row(live, os.getpid(), 'o', 'l'), slot=slot),
+            dict(row(gone, 0, 'o', 'l'), slot=slot)]))
+        out = io.StringIO()
+        state = module.load_state(path)
+        dropped = module.reclaim_stale(state, out=out)
+        module.save_state(path, state)
+        expect('reclaim_stale treats helpers as rows',
+               (dropped, out.getvalue(),
+                [entry['session'] for entry in module.snapshot()['helpers']]),
+               (1, f'orchestrator: reclaimed stale row {gone} (pid 0 gone)\n', [live]))
+        expect('release treats helpers as rows',
+               (module.release(live, path), module.release(live, path),
+                module.snapshot().get('helpers')),
+               (True, False, []))
 
 
 def review_selftest(expect, module, scratch, empty):

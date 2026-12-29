@@ -2255,7 +2255,7 @@ def lane_runs(junior, module, state, each, states, ids, records, caller=None):
             return (isinstance(directory, str) and bool(directory)
                     and os.path.realpath(directory) == here)
 
-        for row in state['rows']:
+        for row in module.live_rows(state):
             session = row.get('session')
             if (isinstance(session, str) and session != caller and same(row.get('dir'))
                     and (module.is_alive(row.get('pid')) or junior.launcher_running(session))):
@@ -11210,6 +11210,13 @@ def selftest(junior, module):
                                        {'session': b, 'pull_request': pull_request})
                 return arrange
 
+            def helper_in_worktree():
+                state = module.snapshot()
+                state.setdefault('helpers', []).append(dict(
+                    module._row(sid('h'), 'o', 'l', os.getpid()), slot=sid('a'),
+                    dir=worktree_of()))
+                module.save_state(module.default_state_path(), state)
+
             def queued_beside_a_sweep():
                 queued_sweep()
 
@@ -11219,8 +11226,9 @@ def selftest(junior, module):
                     blocked(lambda: hand_off(a, pull_request=pr)),
                     blocked(starting_of(pr)),
                     blocked(lambda: None, lock=parent_of('j')),
-                    blocked(lambda: None, lock=sid('j'))],
-                   [(0, 0, [])] * 6)
+                    blocked(lambda: None, lock=sid('j')),
+                    blocked(helper_in_worktree)],
+                   [(0, 0, [])] * 7)
             expect('return beside a sweep',
                    [blocked(lambda: None, lock=previous)[:2],
                     blocked(queued_beside_a_sweep, lock=previous)[:2]],
