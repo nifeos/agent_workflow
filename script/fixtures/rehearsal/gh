@@ -56,6 +56,8 @@ SET_PRIORITY_MUTATION = '36778f020ed7598f832bdd19fd542bcb3f8c1f1dd12cfb1a3250c65
 SET_TYPE_MUTATION = 'd53e32d86c40006773d1208810ed4b465c919e06db9281119254d5689e6d875b'
 # QUERY in script/pr_wait
 PR_WAIT_QUERY = 'ba9422e1bcbc63dc1b8d540640765bb1e6193e09c32bd5a46605488d7e694202'
+# PR_QUERY in script/issue_status
+ISSUE_STATUS_PR_QUERY = '6d2dc2cf602a34ac6e1afd37eb14abd7f7f54b0129e6670c9f2c3889c1d9cda8'
 # QUERY in script/post_review
 POST_REVIEW_QUERY = '05082e17ce162808f0c696a893dc1f40b5c4350f67969a95dc9c068cdc8bb422'
 # PENDING in script/post_review
@@ -95,6 +97,7 @@ REFUSALS_CALL = ([], {'owner': '-f', 'name': '-f', 'number': '-F'})  # deps.refu
 WAITING_CALL = (['--paginate', '--slurp'], {'search': '-f'})  # deps.waiting_graph
 REFUSALS_OF_CALL = ([], {'owner': '-f', 'name': '-f'})  # deps.read_refusals_of
 PR_WAIT_CALL = ([], {'owner': '-F', 'name': '-F', 'n': '-F'})  # snapshot; no page follows here
+ISSUE_STATUS_PR_CALL = ([], {'owner': '-f', 'name': '-f', 'number': '-F'})  # issue_status
 POST_REVIEW_CALL = ([], {'owner': '-f', 'name': '-f', 'number': '-F'})  # post_review.read
 POST_REVIEW_PENDING_CALL = ([], {'o': '-f', 'r': '-f', 'n': '-F'})  # post_review.pending_lines
 DELETE_LABEL_CALL = ([], {'id': '-f'})  # drop_lock
@@ -505,7 +508,8 @@ def graphql(state, words, jq):
         raise Unmatched('graphql without -f query')
     known = digest(ISSUES_RUN.sub('ISSUES', query))
     calls = {ISSUES_QUERY: ISSUES_CALL,
-             PR_WAIT_QUERY: PR_WAIT_CALL, DELETE_LABEL_QUERY: DELETE_LABEL_CALL,
+             PR_WAIT_QUERY: PR_WAIT_CALL, ISSUE_STATUS_PR_QUERY: ISSUE_STATUS_PR_CALL,
+             DELETE_LABEL_QUERY: DELETE_LABEL_CALL,
              UNFINISHED_QUERY: UNFINISHED_CALL, BOARD_QUERY: BOARD_CALL, LANE_QUERY: LANE_CALL,
              REFUSALS_QUERY: REFUSALS_CALL, REFUSALS_OF_QUERY: REFUSALS_OF_CALL,
              WAITING_QUERY: WAITING_CALL,
@@ -580,6 +584,16 @@ def graphql(state, words, jq):
         return {'data': {'repository': {
             f'i{number}': test_four(state, name, number)['data']['repository']['issue']
             for number in numbers}}}
+    if known == ISSUE_STATUS_PR_QUERY:
+        found = pull_request_item(state, name, int(values['number']))
+        return {'data': {'repository': {
+            'isPrivate': False,
+            'pullRequest': {
+                'state': found['state'],
+                'body': found['body'],
+                'closingIssuesReferences': {'nodes': [
+                    {'number': int(number), 'repository': {'nameWithOwner': name}}
+                    for number in CLOSES.findall(found['body'] or '')]}}}}}
     return pull_request(state, name, int(values['n']))
 
 

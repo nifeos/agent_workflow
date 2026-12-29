@@ -42,19 +42,19 @@ lane/853-order-and-status: `issue_status` (with `Failure`, `gh_run`, `state_path
 `is_started` and the constants `IN_PROGRESS`, `IN_REVIEW`, `TODO`, `STARTED`, `CLEANUP_TITLE`,
 `LEDGER_LABEL`, `STATE_NAME`, `ISSUE_QUERY`, `PR_QUERY`, `SET_MUTATION`, `GH_TIMEOUT`).
 
-It runs under Python 3.9. No program calls this module yet and no daily check exists yet (part 4 of
-#853). It exits 0 on success, 1 when `--selftest` fails, 2 on bad usage.
+It runs under Python 3.9. `script/pr_wait` and `script/gh_reads.py` call it; no daily check exists
+yet (part 4 of [#853](https://github.com/nifeos/agent_workflow/issues/853)). It exits 0 on success,
+1 when `--selftest` fails, 2 on bad usage.
 
-BUGS. Until the callers and the daily check land (part 4 and the next pull request), no status is
-set, and a status that failed to be set stays; an issue keeps its old status until an event
-touches it; a pull request that only cites an issue without saying `Part of` or closing it is not
-served by the status updates; when `deps.py` cannot be loaded, as on Python 3.9 before `tomllib`,
-`given_up` leaves the status as it is; `given_up` sees a `Part of` pull request only when it is a
-lane's (its body opens with `**Lane:**`), so it can set `Todo` after such a part merged outside a
-lane, or while one is open; prose such as `no part of #N` counts as a part; a run of backticks
-with no matching run removes the rest of the body, so a later `Part of` is lost; the ledger label
-is the default `repo-ledger`, though a setting can change it; `given_up` sets `Todo` also for an
-issue that was in `Backlog` before the pull request, so part 6 of
+BUGS. Until the daily check lands, a status that failed to be set stays; an issue keeps its old
+status until an event touches it; a pull request that only cites an issue without saying `Part of`
+or closing it is not served by the status updates; when `deps.py` cannot be loaded, as on Python
+3.9 before `tomllib`, `given_up` leaves the status as it is; `given_up` sees a `Part of` pull
+request only when it is a lane's (its body opens with `**Lane:**`), so it can set `Todo` after such
+a part merged outside a lane, or while one is open; prose such as `no part of #N` counts as a part;
+a run of backticks with no matching run removes the rest of the body, so a later `Part of` is lost;
+the ledger label is the default `repo-ledger`, though a setting can change it; `given_up` sets
+`Todo` also for an issue that was in `Backlog` before the pull request, so part 6 of
 [#853](https://github.com/nifeos/agent_workflow/issues/853) would read it as accepted; `Part of`
 with the number of a pull request, or of an issue whose viewer cannot set its status, records the
 status as unavailable until the next good read.
