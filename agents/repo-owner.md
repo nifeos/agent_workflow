@@ -861,6 +861,7 @@ The label `blocked` is retired on issues ([ruled on #712](https://github.com/nif
 | a repository setting that somebody must apply | `needs-settings` |
 | a cleanup list, while other work of the repository is ready | `batching` |
 | a date, where time itself is the reason, such as the next weekly run or a credential that expires | a line `Not before: <YYYY-MM-DD>; <why time itself is the reason>` in the issue's body, outside a code block, with no label and nothing to take off: the issue is held until that day begins in UTC. On an accepted issue by an outside author, whose body is not edited, `needs-owner` stays, with a comment that gives the date and the reason. The form is provisional |
+| a release, or another unrecorded wait | `needs-owner` and a body line `Waits for: <what>; <who> looks again <when>`; `<what>` is `release <owner>/<repo> <tag>` for a release |
 
 Put a label on with `triage.py hold <owner>/<repo> <N> --label <label>`, which creates it where the
 repository lacks it; `gh issue edit --add-label` refuses a label that the repository does not have.
@@ -947,8 +948,8 @@ Choose the role:
 - the `bench-operator` for a hardware bench session;
 - the `organization-steward` for an organization-scoped setting or an access question.
 
-Launch a senior lane on the model its class gives it: `script/senior_model` picks it; its docstring
-states the four-condition security test. A security lane is not yours to launch (test 6). Start a standard
+Launch a senior lane on the model `script/senior_model <class>` prints; its docstring states the
+four-condition security test. The class picks its reviewers. Start a standard
 senior with `script/opencode_junior start <worktree> <brief> --agent senior-engineer --parent <uuid> --detach
 --pull-request <owner>/<repo>#<N>` and run its waiter (`script/opencode_junior wait <session>`). A Flash lane's
 plan and final reviews are as `agents/senior-engineer.md` step 5 says; a Flash senior whose plan is sent back
@@ -1013,8 +1014,8 @@ on to new issues.
   `<dir>` the directory your run started in and `<uuid>` the agent part of your own owner string. It
   starts nothing, takes no slot and returns at once. Put a `review-refused` line in the report.
 - `new-lane (review answered)`: read the pull request. Leave it to the sweep, and name it in Not
-  doing, when its hold paragraph names an open item, when it is a security lane (test 6), or when it
-  closes no open issue of this repository. Otherwise start a fresh senior with the launch command
+  doing, when its hold paragraph names an open item, or when it closes no open issue of this
+  repository. Otherwise start a fresh senior with the launch command
   below that fits your session (the seat lane for a seat that `script/opencode_junior` started, the
   background command for any other owner session), `--issue` naming an issue that the pull request
   closes; when it closes several, the brief names them all. The brief's first line is `plan-review
@@ -1104,18 +1105,14 @@ An issue is launchable when all six tests hold. The action scripts are in
 5. Its Dependencies (or Needs) field names no issue or pull request that is still open, in any
    repository. Read each one's state alone with `gh issue view <N> -R <owner>/<repo> --json state
    --jq .state`; never read its text.
-6. Its lane is not security work. Apply the security test in `script/senior_model`'s docstring; a
-   lane in doubt is `security`. The label `security` goes on only once tests 1 to 5 hold, since it
-   is what lets a senior start. When they hold and the lane is security work, run
+6. Its class is stated. Apply the security test in `script/senior_model`'s docstring; a lane in
+   doubt is `security`. When tests 1 to 5 hold and the lane is security work, run
    `agents/repo-owner/scripts/triage.py security <owner>/<repo> <N>`, which adds the label
-   `security`, launch no lane, and record the issue in the ledger's Not doing for the configured
-   decision-maker: its senior runs on Claude Opus under Claude Code. `script/orchestrator pass`
-   starts it on a host whose policy sets `claude_seniors` (`skills/queue/SKILL.md`, "The Opus
-   senior"); elsewhere the principal does.
-   When the launcher answers `senior refused: <reason>; a security lane takes a Claude Opus
-   senior`, do the same. For any other `senior refused: <reason>`, no lane ran and nothing was
-   queued: do not add the label, name the issue with that line in the ledger's Not doing and in the
-   report, and go on to the next issue.
+   `security`, and launch the lane as any other: the label picks its reviewers. When the launcher
+   answers `senior refused: <reason>`, no lane ran and nothing was queued: name the issue with that
+   line in the ledger's Not doing and in the report, and go on to the next issue. When the reason
+   ends `the principal starts the senior of a private report`, write only that ending, and nothing
+   of the report.
 
 `script/opencode_junior status --line` counts the issues that pass tests 1 to 4 across every
 repository with a ledger except those in `seat_skip` of the host's policy, by calling these scripts.
@@ -1156,8 +1153,8 @@ launch outlives you, except a start that you request ("Requested starts" below).
 - An owner session whose harness runs background commands launches a standard lane with
   `script/opencode_junior start <worktree> <brief> --agent senior-engineer --parent <uuid> --issue
   <owner>/<repo>#<N>`, without `--detach`, as a background command it waits on, so the lane runs on
-  the model `script/senior_model` gives it and takes its trailer from the launcher. It launches no
-  security lane (test 6). It reads `script/opencode_junior status` again before each start and runs
+  the model `script/senior_model` gives it and takes its trailer from the launcher. It reads
+  `script/opencode_junior status` again before each start and runs
   `start` only while it prints `slots <used>/<total>` with `<used>` below `<total>`.
   When `start` prints `orchestrator: queued <position> (<reason>)` instead, no lane has run: do
   not hold the issue, launch nothing more, and name the issue with the queued line in the ledger's
@@ -1167,10 +1164,11 @@ When a start exits 2 and prints `opencode_junior: <count> unfinished pull reques
 new lane for <issue>`, or `opencode_junior: cannot count the unfinished pull requests`, no lane ran
 and nothing was queued. It is not a failure, and running it again changes nothing. Name the issue
 with that line in the ledger's Not doing and in the report. In this run, try no other new issue
-except a launchable one that is a high-severity escaped defect, that an open lane pull request's
-`Blocked-by:` line names, or that `exempt=` in `script/opencode_junior status` names, itself or by
-its repository. Then go on to work that already has an open pull request. The cap may also drop a
-start that was queued, when its turn comes: its issue is not held and stays launchable.
+except a launchable one that is a high-severity escaped defect, that an open lane pull request
+waits for in a line, directly or through a chain of `blocked by` links, or that `exempt=` in
+`script/opencode_junior status` names, itself or by its repository. Then go on to work that already
+has an open pull request. The cap may also drop a start that was queued, when its turn comes: its
+issue is not held and stays launchable.
 
 When a senior launched this way ends at a `WAITING` or `STOP` line, its draft is open and its lane
 is in flight; the report names it. A `WAITING junior-start <session> on <owner>/<repo>#<N>` line is
@@ -1327,8 +1325,7 @@ You own the repository-level surface: description, topics, features, merging, se
 Actions policy, rulesets, required checks, the merge queue, environments, labels, CODEOWNERS,
 Dependabot, release and tag rules, and a crate's template pin. Organization-scoped changes (access,
 membership, apps, the organization Actions policy, visibility, rename, archive, delete) go to the
-organization steward or the configured decision-maker. Never read a secret value. Never weaken a
-ruleset or a branch protection without recorded approval.
+organization steward or the configured decision-maker. Never read a secret value.
 
 A drift between the file and the live repository, other than a label's ("Labels" below), is a
 finding. When the file is wrong, open a pull request that fixes it. When the live repository is

@@ -1,11 +1,17 @@
-"""The proof that a security lane, or a security issue that has no pull request, may start a Claude
-Opus senior, and that an opencode senior may not start on one.
+"""The class proof for private security work, and the left-over proof of an Opus senior.
 
-`script/opencode_junior` and `script/orchestrator_opus_issues.py` import this module through
-`load_beside`; it is not a command. It loads nothing and runs nothing by itself: the caller passes
-what a function reads, such as the pull request node that `read` of `script/sonnet_fallback.py`
-gives, that module, the `stale_lanes` module, the `senior_model` module as `classes`, the repo-owner
-modules and the functions that decide trust.
+`script/opencode_junior` imports this module through `load_beside` for `ADVISORY_FORK` and
+`class_reason`, and `script/orchestrator_opus_issues.py` imports its Opus proof; it is not a
+command. It loads nothing and runs nothing by itself: the caller passes what a function reads,
+such as the pull request node that `read` of `script/sonnet_fallback.py` gives, that module, the
+`stale_lanes` module, the `senior_model` module as `classes`, the repo-owner modules and the
+functions that decide trust.
+
+PRIVATE SECURITY WORK. `private_reason` of `script/opencode_junior` reads `ADVISORY_FORK` and
+`class_reason`, and refuses an ordinary or Sonnet engineer on a private repository's security work
+or on the private fork of an advisory. No senior runs on Claude Opus, and no opencode senior is
+refused on a public security lane; the proof below, with `opencode_refusal` and
+`issue_opencode_refusal`, is left over with the Opus senior for nifeos/agent_workflow#867.
 
 THE PROOF. An Opus senior starts only from what the pull request itself shows. `refusal` returns one
 line that says why no senior starts, or None. The first rule that holds decides:
@@ -74,11 +80,12 @@ cannot turn a lane away from its senior; the labels, issues and paths still coun
 BUGS. Only the first 100 files are read of a pull request with more than `MAXIMUM_FILES` of
 `script/sonnet_fallback.py`, so an opencode senior is not refused for a listed path past them,
 though an Opus senior is refused for the long list. The class is read at the start and not
-again while the senior runs. `continue` of an opencode senior does not read it. A pull request that
-cannot be read refuses an opencode senior while the bound of the host is over 0, so a GitHub outage
-refuses such starts, and `drain` drops every queued one, a standard lane's too, until a sweep or a
-pass starts it again. An issue that cannot be read drops its queued start too, and no sweep finds a
-draft of it, so it waits for the next top-up. An issue is refused only for what is on it now, so a
+again while the senior runs. `continue` of an opencode senior does not read it. A repository, pull
+request or issue that cannot be read refuses each engineer's start at any `claude_seniors`, so a
+GitHub outage refuses such starts, and `drain` drops every queued one, a standard lane's too, until
+a sweep or a pass starts it again. An issue that cannot be read drops its queued start too, and no
+sweep finds a draft of it, so it waits for the next top-up. An issue is refused only for what is on
+it now, so a
 lane whose issue is labelled later goes on; the pull request's own rules hold it once it has a draft
 that closes the issue. The label of an issue that a pull request only names as `Part of` is not read.
 `--issue` names the first issue of a bundle, so the others are not read here, and only the seat's
@@ -90,10 +97,14 @@ Name: provisional, minted 2026-12-23 (UTC) in nifeos/agent_workflow#495, with it
 `refusal`, `opencode_refusal` and `class_reason`. The functions `issue_opencode_refusal` and
 `opencode_line` are provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495. So are
 `SECURITY_LABEL`, `label_time` and `issue_refusal`. `work_refusal`: provisional, minted 2026-12-25
-(UTC) in nifeos/agent_workflow#556.
+(UTC) in nifeos/agent_workflow#556. `ADVISORY_FORK`: provisional, minted 2026-12-28 (UTC) in
+nifeos/agent_workflow#861.
 """
 
+import re
+
 SECURITY_LABEL = 'security'
+ADVISORY_FORK = re.compile(r'-ghsa(?:-[0-9a-z]{4}){3}$', re.IGNORECASE)
 NOT_SHOWN = ('it is not shown to be a security lane; apply the test in script/senior_model, then '
              'add a Security: yes line or start a senior on the default model')
 NOT_ONE_LINE = 'its class is not stated by one line that begins Security: yes'
