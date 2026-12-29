@@ -1957,6 +1957,8 @@ def carry(pr):
             if waiting.only_lasting:
                 orchestrator.drop_review(pr, pid)
                 log_line(f'event {pr} review-missing {one_line(str(waiting))}')
+                rest = wake_shepherd(wake, pr, f'review-ended {pr} missing')
+                log_line(rest.lstrip())
                 return 2
             log_line(f'review_wait: {pr} waits: {waiting}')
             entry.update(waiting_copy(waiting))
@@ -3666,13 +3668,14 @@ def selftest_choice(check, queue):
     """The capability choice, named models, waits and keeps, with the fakes and helpers of
     `selftest_queue`, whose locals are `queue`."""
     (launcher, orchestrator, pr, pr2, pr3, reviewed, member, old, between, full, done, ran,
-     replies, reads, states_of_review, asked_gh, pull_labels, fresh, save, entry, entries,
-     arguments, run, call, queue_one, add, park, missing, posted_choices, repo_private,
+     shepherds, replies, reads, states_of_review, asked_gh, pull_labels, fresh, save, entry,
+     entries, arguments, run, call, queue_one, add, park, missing, posted_choices, repo_private,
      pull_body) = (queue[name] for name in (
          'launcher', 'orchestrator', 'pr', 'pr2', 'pr3', 'reviewed', 'member', 'old',
-         'between', 'full', 'done', 'ran', 'replies', 'reads', 'states_of_review', 'asked_gh',
-         'pull_labels', 'fresh', 'save', 'entry', 'entries', 'arguments', 'run', 'call',
-         'queue_one', 'add', 'park', 'missing', 'posted_choices', 'repo_private', 'pull_body'))
+         'between', 'full', 'done', 'ran', 'shepherds', 'replies', 'reads', 'states_of_review',
+         'asked_gh', 'pull_labels', 'fresh', 'save', 'entry', 'entries', 'arguments', 'run',
+         'call', 'queue_one', 'add', 'park', 'missing', 'posted_choices', 'repo_private',
+         'pull_body'))
     sonnet, opus, opus_55, flash = (launcher.CLAUDE_SONNET, launcher.CLAUDE_OPUS,
                                     launcher.CLAUDE_OPUS_FALLBACK, launcher.FLASH)
     plan = 'plan https://github.com/o/r/pull/1\n'
@@ -3942,6 +3945,13 @@ def selftest_choice(check, queue):
               (code, [line for line in out if 'review-missing' in line] != [],
                models(), entries()),
               (2, True, ['gateway/x'], []))
+        fresh()
+        queue_one(model='gateway/x', brief='review it\n', tried=['gateway/x'])
+        code, out, _err = call('carry', pr)
+        check('every entry run-limited, carry waiting',
+              (code, [line for line in out if 'review-missing' in line] != [],
+               [text for _a, text in shepherds], models(), entries()),
+              (2, True, [f'review-ended {pr} missing\n'], [], []))
 
     # A route on another snapshot with the other entry run-limited: review-missing and dropped.
     with config('[models.routes]\npull-request-reviewer = '
