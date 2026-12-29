@@ -180,6 +180,11 @@
     "owner": "senior-engineer",
     "description": "Read and write a pull request's body, and refuse a write that would undo a change made since the read."
   },
+  "close_pull_request": {
+    "script": "script/close_pull_request",
+    "owner": "senior-engineer",
+    "description": "Close an unmerged pull request once its issue names the branch and what is left."
+  },
   "rehearsal": {
     "script": "script/rehearsal",
     "owner": "senior-engineer",

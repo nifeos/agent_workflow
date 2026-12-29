@@ -54,6 +54,7 @@ could not be read. CI runs it on every pull request, and a pull request merges o
 `script/merge_records --selftest`, `script/block_edit --selftest`, `script/trial_cost --selftest`,
 `script/pin_drift --selftest`, `script/permission_probe --selftest`,
 `script/pull_request_body --selftest`,
+`script/close_pull_request --selftest`,
 `script/installation_token --selftest`, `script/app_installations --selftest`,
 `script/sandbox --selftest`, `script/sandbox_egress.py --selftest`,
 `script/sandbox_model.py --selftest`, `script/sandbox_token.py --selftest`,
@@ -1705,6 +1706,17 @@ It costs one point of the GraphQL allowance, whatever the number of checkouts.
 body changed since the read, so an edit from an old copy does not erase an owner line or another
 session's text. GitHub has no conditional write of a body, so a window of about a second is left
 (BUGS in the script).
+
+## Closing an unmerged pull request
+
+`script/close_pull_request <owner>/<repo>#<N>` closes a lane pull request that cannot merge
+before its work is done, and leaves its branch. It refuses unless the pull request is open and
+unmerged and names at least one issue through its closing references, `Part of #N` or
+`Part of <owner>/<repo>#N` in its body, or `--issue <owner>/<repo>#<M>`. With `--done <text>
+--left <text>` it posts one comment with the `Branch:`, `Done:` and `Left:` lines on every linked
+issue before it closes the pull request. Without them it reads every linked issue and its
+comments, and refuses unless a trusted author's issue body or comment carries a matching `Branch:`,
+`Done:` and `Left:` block in one text. Dependabot pull requests are not changed by this command.
 
 ## Merge records
 
