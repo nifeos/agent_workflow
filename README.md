@@ -63,7 +63,8 @@ could not be read. CI runs it on every pull request, and a pull request merges o
 `script/stable --selftest`, `script/stable_worktree --selftest`, `script/canary --selftest`,
 `script/heavy --selftest`, `script/short_wait.py --selftest`, `script/reproduction --selftest`,
 `script/rework_report --selftest`,
-`script/scratch_sweep --selftest`, `script/run_scratch.py --selftest`, `script/low_risk_review.py --selftest`,
+`script/scratch_sweep --selftest`, `script/run_scratch.py --selftest`,
+`script/low_risk_review.py --selftest`, `script/executive_checks --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
 The self-test of `script/opencode_junior` runs as one check for each of its parts, at the same time as
 the others: `script/opencode_junior --selftest <part>`. The parts are in
@@ -1390,7 +1391,9 @@ no pass starts anything until these are put back`, and the second of them wrote 
 `pass.log` as an `ORCHESTRATOR` line. Last it prints the `standing` line of the standing lanes and
 then one `task` or `waits` line for each, oldest first, with its reason. After those lines it
 prints one `task <session> <m>m lane=<lane> has given no output` line for each live run with no
-output for an hour, oldest first, computed afresh on each call.
+output for an hour, oldest first, computed afresh on each call. Finally it prints `message <line>`
+for each non-empty line of `executive-message.md` beside the policy file, in order, or `message
+unread` when that file cannot be read.
 
 A pass that leaves work waiting with no slot free keeps the slots that this work needs: for 10
 minutes the launcher refuses new work those slots, so that a new lane does not take one before the
@@ -1584,6 +1587,51 @@ review, other than the Claude seniors above and a senior whose lane was left wit
 repository owner's turn or the next sweep starts; a run that a reboot or a signal cut short (nifeos/agent_workflow#387); where
 `claude_seniors` is 0, a senior on Claude for a security lane or issue; and anything that waits on a
 person's ruling. It merges nothing itself: the runs it starts arm pull requests by their own rules.
+
+## The executive's checks
+
+The executive's hourly dial check and daily waits check run from systemd user timers of the host,
+not from the executive session. `script/executive_checks` starts one short executive run for a
+check and installs or removes the timers:
+
+```
+script/executive_checks dial
+script/executive_checks waits
+script/executive_checks timer on
+script/executive_checks timer off
+```
+
+Each run reads its written procedure in `skills/executive-checks/SKILL.md` (`The hourly dial check`
+or `The daily waits check`), starts `opencode` with the definition `agents/executive.md` and the
+model `vercel/deepseek/deepseek-v4.1-flash-1214` (until item 1 of nifeos/agent_workflow#864), and
+has a limit of 840 seconds. It runs even when the fleet is paused and does not depend on the fleet
+gate or `agent-workflow-pass.timer`. A check changes only what its procedure names, writes its
+line to `dial-log.md`, and appends a line to `executive-message.md` only when something needs the
+architect.
+
+`timer on` installs four systemd user units from `script/systemd/`:
+`agent-workflow-executive-dial.service`, `agent-workflow-executive-dial.timer`,
+`agent-workflow-executive-waits.service` and `agent-workflow-executive-waits.timer`. The dial timer
+fires hourly at `*:13` UTC and the waits timer daily at `06:41` UTC. Both timers have
+`Persistent=true`, so a run missed while the host is off runs when it starts again, and both
+services load the optional gateway environment file
+`EnvironmentFile=-%h/.config/agent_workflow/gateway/environment`; a host whose gateway files are
+elsewhere adds a drop-in to each service as it does for the pass unit. `timer on` refuses a
+checkout on a branch, a shell that differs from the systemd user manager, and a missing `gh` or
+`git`, and warns when lingering is off: without `loginctl enable-linger`, no check runs while you
+are logged out, and logging out ends a check that is running. `timer off` disables and stops each
+check timer that exists.
+
+Before `timer on`, delete the two scheduled jobs in the open executive session and remove the
+instruction to create them from its handoff file.
+
+The names are provisional, minted in this lane (nifeos/agent_workflow#864): `script/executive_checks`
+with its commands `dial`, `waits`, `timer on` and `timer off`; `skills/executive-checks/SKILL.md`
+with the heading `The executive's checks` and the sections `The hourly dial check` and `The daily
+waits check`; the four unit files `agent-workflow-executive-dial.service`,
+`agent-workflow-executive-dial.timer`, `agent-workflow-executive-waits.service` and
+`agent-workflow-executive-waits.timer`; `executive-message.md`; and in `script/orchestrator`,
+`executive_message_lines`, `MESSAGE_FILE` and `MESSAGE_SIZE_MAX`.
 
 ## The promoted commit
 

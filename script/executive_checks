@@ -1,0 +1,853 @@
+#!/usr/bin/env python3
+"""Run the executive's hourly dial check or daily waits check as a short run, or turn their systemd user timers on or off.
+
+    script/executive_checks dial
+    script/executive_checks waits
+    script/executive_checks timer on
+    script/executive_checks timer off
+    script/executive_checks --selftest
+
+`dial` starts one short run of `agents/executive.md` with the written procedure "The hourly dial
+check" from `skills/executive-checks/SKILL.md`; `waits` starts one with "The daily waits check".
+The short run is `opencode run --standalone --agent executive --model
+vercel/deepseek/deepseek-v4.1-flash-1214 --format json --session <new> --title <title> -- <prompt>`,
+in the repository root, with the child environment `child_environment` builds and a limit of
+`RUN_TIMEOUT_SECONDS` (840) seconds. A nonzero exit code is returned as it is. A failed run appends
+`<UTC> <name>: the run failed (<reason>)` to `executive-message.md` beside the host's policy file.
+
+`timer on` installs the four systemd user units `agent-workflow-executive-dial.service`,
+`agent-workflow-executive-dial.timer`, `agent-workflow-executive-waits.service` and
+`agent-workflow-executive-waits.timer` from `script/systemd/`, rendered with the checkout and the
+clean `PATH`; the timers run the dial check hourly at *:13 UTC and the waits check daily at 06:41
+UTC, both with `Persistent=true`, and the services load the optional gateway environment file
+`-%h/.config/agent_workflow/gateway/environment`. `timer off` disables and stops each timer file
+that exists. `timer on` and `timer off` refuse a session the launcher started, before reading or
+writing anything, and `timer on` refuses a checkout that is on a branch or unread, missing `gh` or
+`git`, no systemd user manager, or a `SHARED` variable that differs from the manager's.
+
+The child environment keeps the caller's variables except `OPENCODE_CONFIG_CONTENT`,
+`OPENCODE_JUNIOR_LAUNCHED` and `OPENCODE_SESSION_ID`; it sets `OPENCODE_CONFIG_CONTENT` from
+`script/opencode_junior.run_config` for the policy's `flash_host` and the project instructions, sets
+`OPENCODE_CONFIG_DIR` to `opencode/`, `OPENCODE_CONFIG_PROJECT_DISABLE` to `1` and `PWD` to the
+repository root, and puts `script/session_path` first on `PATH`. A refusal or failure prints
+`executive_checks: <message>` on stderr and exits 1; the guard for a launched session prints
+`executive_checks: only a person or a timer runs this; this is a session the launcher started` and
+exits 2.
+
+BUGS. A check run depends on the host's `exec-scripts/reading.sh` and `waits.py` when present. The
+run holds every permission until item 4 of nifeos/agent_workflow#864 lands. The command refuses a
+launched session by environment or ledger, as `script/opencode_junior.inside_lane_session` does,
+and a session that unset the launcher's variables and is no descendant of a launcher reads as a
+person. The host must enable lingering for a user timer to run while nobody is logged in. A
+changed unit file reaches a host only when a person runs `timer on` again. A check run neither
+reads nor writes a provider hold. A nonzero exit may be a run that recovered from an error and
+finished, so the run's line in `dial-log.md` shows whether it finished.
+
+Name: provisional, minted 2026-12-28 (UTC) by lane/864-executive-checks (nifeos/agent_workflow#864):
+`script/executive_checks` with commands `dial`, `waits`, `timer on` and `timer off` and the names
+`ROOT`, `SKILL`, `CHECKS`, `MODEL`, `RUN_TIMEOUT_SECONDS`, `CheckError`, `find_opencode`,
+`load_skill`, `procedure`, `child_environment`, `run_check`, `inside`, `inside_session`,
+`message_path`, `note_failure`, `checkout_word`, `turn_on`, `turn_off`, `main` and `selftest`;
+`skills/executive-checks/SKILL.md` with the heading `The executive's checks` and the sections `The
+hourly dial check` and `The daily waits check`; the files
+`agent-workflow-executive-dial.service`, `agent-workflow-executive-dial.timer`,
+`agent-workflow-executive-waits.service` and `agent-workflow-executive-waits.timer`;
+`executive-message.md`; and in `script/orchestrator`, `executive_message_lines`, `MESSAGE_FILE` and
+`MESSAGE_SIZE_MAX`.
+"""
+
+import datetime
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import contextlib
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SKILL = os.path.join(ROOT, 'skills', 'executive-checks', 'SKILL.md')
+MODEL = 'vercel/deepseek/deepseek-v4.1-flash-1214'
+RUN_TIMEOUT_SECONDS = 840
+CHECKS = {'dial': ('The hourly dial check', 'hourly dial check', 'executive dial check'),
+          'waits': ('The daily waits check', 'daily waits check', 'executive waits check')}
+GUARD = ("executive_checks: only a person or a timer runs this; this is a session the launcher "
+         "started")
+_TIMERS = ('agent-workflow-executive-dial.timer', 'agent-workflow-executive-waits.timer')
+_UNITS = ('agent-workflow-executive-dial.service', 'agent-workflow-executive-dial.timer',
+          'agent-workflow-executive-waits.service', 'agent-workflow-executive-waits.timer')
+_MODULES = {}
+
+
+class CheckError(Exception):
+    """A refusal or a failed check; its message says why."""
+
+
+def _load_module(name, path):
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader = importlib.machinery.SourceFileLoader(name, path)
+        spec = importlib.util.spec_from_loader(name, loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = saved
+    return module
+
+
+def _timer_module():
+    if 'timer' not in _MODULES:
+        _MODULES['timer'] = _load_module(
+            'orchestrator_timer', os.path.join(ROOT, 'script', 'orchestrator_timer.py'))
+    return _MODULES['timer']
+
+
+def load_skill(root=ROOT):
+    """The text of the checks skill under `root`; a missing or unreadable file is a CheckError."""
+    path = os.path.join(root, 'skills', 'executive-checks', 'SKILL.md')
+    try:
+        with open(path, encoding='utf-8') as f:
+            return f.read()
+    except (OSError, UnicodeDecodeError) as err:
+        raise CheckError(f'cannot read {path}: {err}')
+
+
+def procedure(text, heading):
+    """`text` with its frontmatter and everything outside the `## <heading>` section removed."""
+    lines = text.splitlines()
+    if lines and lines[0] == '---':
+        for index in range(1, len(lines)):
+            if lines[index] == '---':
+                lines = lines[index + 1:]
+                break
+    first = next((i for i, line in enumerate(lines) if line.startswith('## ')), len(lines))
+    common = '\n'.join(lines[:first])
+    target = f'## {heading}'
+    start = next((i for i, line in enumerate(lines) if line == target), None)
+    if start is None:
+        raise CheckError(f'no section {target!r} in the checks skill')
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith('## ')),
+               len(lines))
+    section = '\n'.join(lines[start:end])
+    return common.rstrip() + '\n\n' + section.strip() + '\n'
+
+
+def child_environment(root, env):
+    """The environment of one short check run in `root`."""
+    child = dict(env)
+    for name in ('OPENCODE_CONFIG_CONTENT', 'OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID'):
+        child.pop(name, None)
+    junior = _load_module('opencode_junior', os.path.join(root, 'script', 'opencode_junior'))
+    try:
+        orchestrator = junior.load_orchestrator()
+    except junior.Failure as err:
+        raise CheckError(str(err))
+    try:
+        host = orchestrator.load_policy(env, announce=False)['flash_host']
+        config = junior.run_config(root, junior.host_override(host))
+    except (junior.Failure, orchestrator.Error) as err:
+        raise CheckError(str(err))
+    if config is None:
+        child.pop('OPENCODE_CONFIG_CONTENT', None)
+    else:
+        child['OPENCODE_CONFIG_CONTENT'] = config
+    child['OPENCODE_CONFIG_DIR'] = os.path.join(root, 'opencode')
+    child['OPENCODE_CONFIG_PROJECT_DISABLE'] = '1'
+    child['PWD'] = root
+    session_path = os.path.join(root, 'script', 'session_path')
+    rest = child.get('PATH', '')
+    child['PATH'] = session_path + (os.pathsep + rest if rest else '')
+    return child
+
+
+def find_opencode(env, which=shutil.which):
+    """The opencode binary: OPENCODE_BIN, then `which`, then `~/.opencode/bin/opencode`."""
+    binary = env.get('OPENCODE_BIN')
+    if binary and os.path.isfile(binary) and os.access(binary, os.X_OK):
+        return binary
+    found = which('opencode', path=env.get('PATH', ''))
+    if found:
+        return found
+    home = env.get('HOME') or os.path.expanduser('~')
+    fallback = os.path.join(home, '.opencode', 'bin', 'opencode')
+    if os.path.isfile(fallback) and os.access(fallback, os.X_OK):
+        return fallback
+    raise CheckError('opencode not found')
+
+
+def message_path(env):
+    """The path of `executive-message.md` beside the host's policy file."""
+    module = _load_module('orchestrator', os.path.join(ROOT, 'script', 'orchestrator.py'))
+    return os.path.join(os.path.dirname(module.policy_path(env)), 'executive-message.md')
+
+
+def note_failure(name, reason, env=None):
+    """Append one line for the failed run to `executive-message.md`; report a write error."""
+    env = os.environ if env is None else env
+    path = message_path(env)
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%MZ')
+    try:
+        folder = os.path.dirname(path)
+        if folder:
+            os.makedirs(folder, exist_ok=True)
+        with open(path, 'a', encoding='utf-8') as f:
+            f.write(f'{stamp} {name}: the run failed ({reason})\n')
+    except OSError as err:
+        print(f'executive_checks: cannot write {path}: {err}', file=sys.stderr)
+
+
+def run_check(name, env=None, root=ROOT, runner=None, which=shutil.which):
+    """Run one check's short executive run and return its exit code."""
+    env = os.environ if env is None else env
+    heading, label, title = CHECKS[name]
+    text = procedure(load_skill(root), heading)
+    prompt = (f"The executive's {label} runs now as a short run of its own, with no executive "
+              "session open.\n\n"
+              f"{text.rstrip()}\n\n"
+              "Follow only this written procedure. Skip the definition's `At the start` section, "
+              "and never clear `executive-message.md`. A pause of the fleet does not stop this "
+              "check.")
+    session = 'ses_' + secrets.token_hex(13)
+    binary = find_opencode(env, which)
+    argv = [binary, 'run', '--standalone', '--agent', 'executive', '--model', MODEL,
+            '--format', 'json', '--session', session, '--title', title, '--', prompt]
+    child = child_environment(root, env)
+    if runner is None:
+        def runner(args, **options):
+            return subprocess.run(args, **options).returncode
+    try:
+        return runner(argv, cwd=root, env=child, stdin=subprocess.DEVNULL,
+                      timeout=RUN_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        raise CheckError(f'the run timed out after {RUN_TIMEOUT_SECONDS} seconds')
+    except OSError as err:
+        raise CheckError(str(err))
+
+
+def inside(env):
+    """Whether this process belongs to a session the launcher started."""
+    junior = _load_module('opencode_junior', os.path.join(ROOT, 'script', 'opencode_junior'))
+    return junior.inside_lane_session(env)
+
+
+def checkout_word(root=ROOT):
+    """What `script/orchestrator_pass.checkout_word` says of `root`."""
+    module = _load_module('orchestrator_pass',
+                          os.path.join(ROOT, 'script', 'orchestrator_pass.py'))
+    return module.checkout_word(root)
+
+
+def turn_on(checkout, env, command, word, which):
+    """Write and enable the executive's check timers."""
+    times = _timer_module()
+    if word == 'on-branch':
+        raise CheckError('the checkout is on a branch; run this from the checkout that the fleet '
+                         'runs from')
+    if word is not None:
+        raise CheckError('the checkout cannot be read')
+    path = times.clean_path(env.get('PATH', ''))
+    for name in ('gh', 'git'):
+        if which(name, path=path) is None:
+            raise CheckError(f'{name} is not on PATH')
+    code, out, err = command(['systemctl', '--user', 'show-environment'])
+    if code != 0:
+        raise CheckError(f'no systemd user manager answers: {times.first_line(err)}')
+    manager = dict(line.split('=', 1) for line in out.split('\n') if '=' in line)
+    for name in times.SHARED:
+        if env.get(name, '') != manager.get(name, ''):
+            raise CheckError(f'{name} differs between this shell and the systemd user manager; a '
+                             'check would use other files than this shell does')
+    folder = times.unit_folder(env)
+    units = []
+    for name in _UNITS:
+        with open(os.path.join(ROOT, 'script', 'systemd', name), encoding='utf-8') as f:
+            units.append((name, times.render(f.read(), checkout, path)))
+    if not os.path.isdir(folder):
+        os.makedirs(folder)
+        os.chmod(folder, 0o755)
+    for name, text in units:
+        times.write_unit(folder, name, text)
+    commands = (['systemctl', '--user', 'daemon-reload'],
+                ['systemctl', '--user', 'enable', _TIMERS[0]],
+                ['systemctl', '--user', 'restart', _TIMERS[0]],
+                ['systemctl', '--user', 'enable', _TIMERS[1]],
+                ['systemctl', '--user', 'restart', _TIMERS[1]])
+    for argv in commands:
+        try:
+            times.checked(command, argv)
+        except times.TimerError as err:
+            raise CheckError(str(err))
+    print(f"timer on: the executive's checks run from {checkout}")
+    _code, out, _err = command(['loginctl', 'show-user', str(os.getuid()),
+                                '--property=Linger', '--value'])
+    if out.strip() != 'yes':
+        print('no check runs while you are logged out, and logging out ends a check that is '
+              'running; to change that: loginctl enable-linger')
+
+
+def turn_off(env, command):
+    """Disable and stop every check timer whose unit file exists."""
+    times = _timer_module()
+    folder = times.unit_folder(env)
+    existing = [name for name in _TIMERS if os.path.exists(os.path.join(folder, name))]
+    if not existing:
+        print(f'timer off: no timer file in {folder}')
+        return
+    for name in existing:
+        times.checked(command, ['systemctl', '--user', 'disable', '--now', name])
+    print('timer off')
+
+
+def main(argv, env=None, command=None, which=shutil.which, runner=None, inside_session=None,
+         word=None):
+    env = os.environ if env is None else env
+    args = argv[1:]
+    if args == ['--selftest']:
+        return selftest()
+    if args not in (['dial'], ['waits'], ['timer', 'on'], ['timer', 'off']):
+        print(__doc__.split('\n\n')[1], file=sys.stderr)
+        return 2
+    if inside_session is None:
+        inside_session = inside
+    if inside_session(env):
+        print(GUARD, file=sys.stderr)
+        return 2
+    times = _timer_module()
+    if command is None:
+        command = times.run_command
+    try:
+        if args in (['dial'], ['waits']):
+            name = args[0]
+            try:
+                code = run_check(name, env, ROOT, runner, which)
+            except CheckError as err:
+                note_failure(name, str(err), env)
+                print(f'executive_checks: {err}', file=sys.stderr)
+                return 1
+            if code != 0:
+                note_failure(
+                    name, f'exit {code}; the run may have recovered and finished, see dial-log.md',
+                    env)
+                return code
+            return 0
+        if args == ['timer', 'on']:
+            if word is None:
+                word = lambda: checkout_word(ROOT)
+            turn_on(ROOT, env, command, word(), which)
+            return 0
+        turn_off(env, command)
+        return 0
+    except (CheckError, times.TimerError) as err:
+        print(f'executive_checks: {err}', file=sys.stderr)
+        return 1
+
+
+def selftest():
+    """The cases of this script over scratch folders, with no real command or network."""
+    failures = []
+
+    def expect(label, got, want):
+        nonlocal cases
+        cases += 1
+        if got != want:
+            failures.append(f'{label}: got {got!r}, want {want!r}')
+
+    cases = 0
+    junior = _load_module('opencode_junior', os.path.join(ROOT, 'script', 'opencode_junior'))
+    files = junior.project_instructions(ROOT)
+    ending = ("Follow only this written procedure. Skip the definition's `At the start` section, "
+              "and never clear `executive-message.md`. A pause of the fleet does not stop this "
+              "check.")
+    warning = ('no check runs while you are logged out, and logging out ends a check that is '
+               'running; to change that: loginctl enable-linger\n')
+    done = f"timer on: the executive's checks run from {ROOT}\n"
+
+    @contextlib.contextmanager
+    def scratch():
+        with tempfile.TemporaryDirectory() as home:
+            env = {'HOME': home,
+                   'XDG_CONFIG_HOME': os.path.join(home, 'config'),
+                   'XDG_STATE_HOME': os.path.join(home, 'state'),
+                   'XDG_CACHE_HOME': os.path.join(home, 'cache'),
+                   'PATH': '/usr/bin:/bin'}
+            yield home, env
+
+    def executable(home, name='bin-opencode'):
+        path = os.path.join(home, name)
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write('#!/bin/sh\n')
+        os.chmod(path, 0o755)
+        return path
+
+    def call(argv, env, **options):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(['executive_checks', *argv], env=env, **options)
+        return code, out.getvalue(), err.getvalue()
+
+    def message_lines(path):
+        try:
+            with open(path, encoding='utf-8') as f:
+                return f.read().splitlines()
+        except FileNotFoundError:
+            return []
+
+    def config_files(content):
+        if content is None:
+            return None
+        return json.loads(content).get('instructions')
+
+    def stamp_line(name, reason):
+        return re.compile(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z ' + re.escape(name) +
+                          r': the run failed \(' + re.escape(reason) + r'\)')
+
+    def recording_command(argv):
+        if argv == ['systemctl', '--user', 'show-environment']:
+            return 0, f"XDG_CONFIG_HOME={os.environ.get('HOME', '')}\n", ''
+        return 0, '', ''
+
+    def which_found(name, path=None):
+        return '/usr/bin/' + name
+
+    # 1. dial through main
+    with scratch() as (home, env):
+        binary = executable(home)
+        env = dict(env, OPENCODE_BIN=binary, OPENCODE_CONFIG='/keep/opencode.json',
+                   REPO_OWNER_CONFIG='/keep/owner.toml', OPENCODE_JUNIOR_LAUNCHED='1',
+                   OPENCODE_SESSION_ID='ses_old', OPENCODE_CONFIG_CONTENT='inherited')
+        seen, commands = [], []
+
+        def runner(argv, **options):
+            seen.append((argv, options))
+            return 0
+
+        def command(argv):
+            commands.append(argv)
+            return 0, '', ''
+
+        code, out, err = call(['dial'], env, runner=runner, which=which_found,
+                              command=command, inside_session=lambda _env: False)
+        args, options = seen[0]
+        prompt = args[14]
+        child = options['env']
+        content = child.get('OPENCODE_CONFIG_CONTENT')
+        expect('dial argv', (code, out, err, len(seen), commands),
+               (0, '', '', 1, []))
+        expect('dial argv shape',
+               (args[0], args[1:10], args[11:14], len(args)),
+               (binary,
+                ['run', '--standalone', '--agent', 'executive', '--model', MODEL, '--format',
+                 'json', '--session'],
+                ['--title', 'executive dial check', '--'], 15))
+        expect('dial session is fresh', bool(re.fullmatch(r'ses_[0-9a-f]{26}', args[10])), True)
+        expect('dial prompt',
+               (prompt.startswith("The executive's hourly dial check runs now as a short run of "
+                                  "its own, with no executive session open.\n\n"),
+                "# The executive's checks" in prompt,
+                '# The hourly dial check' in prompt, 'dial-log.md' in prompt,
+                'executive-message.md' in prompt, prompt.endswith(ending),
+                'The daily waits check' in prompt),
+               (True, True, True, True, True, True, False))
+        expect('dial runner call',
+               (options['cwd'], options['stdin'], options['timeout']),
+               (ROOT, subprocess.DEVNULL, RUN_TIMEOUT_SECONDS))
+        expect('dial child environment',
+               (child.get('OPENCODE_CONFIG_DIR'), child.get('OPENCODE_CONFIG_PROJECT_DISABLE'),
+                child.get('PWD'), child['PATH'].split(os.pathsep)[0],
+                'OPENCODE_JUNIOR_LAUNCHED' in child, 'OPENCODE_SESSION_ID' in child,
+                child.get('OPENCODE_CONFIG'), child.get('REPO_OWNER_CONFIG')),
+               (os.path.join(ROOT, 'opencode'), '1', ROOT,
+                os.path.join(ROOT, 'script', 'session_path'), False, False,
+                '/keep/opencode.json', '/keep/owner.toml'))
+        expect('dial config contents',
+               config_files(content)
+               if files else ('OPENCODE_CONFIG_CONTENT' in child),
+               files if files else False)
+
+    # 2. waits through main, both a failure and a second fresh session
+    with scratch() as (home, env):
+        binary = executable(home)
+        env = dict(env, OPENCODE_BIN=binary)
+        seen = []
+        commands = []
+
+        def failing(argv, **options):
+            seen.append((argv, options))
+            return 7
+
+        def succeeding(argv, **options):
+            seen.append((argv, options))
+            return 0
+
+        def command(argv):
+            commands.append(argv)
+            return 0, '', ''
+
+        code, out, err = call(['waits'], env, runner=failing, which=which_found,
+                              command=command, inside_session=lambda _env: False)
+        message = message_path(env)
+        lines = message_lines(message)
+        args = seen[0][0]
+        prompt = args[14]
+        expect('waits failure exit and message',
+               (code, err, len(lines),
+                bool(stamp_line('waits', 'exit 7; the run may have recovered and finished, see '
+                                'dial-log.md').fullmatch(lines[0])) if lines else False),
+               (7, '', 1, True))
+        expect('waits title and prompt',
+               (args[12], '# The daily waits check' in prompt,
+                'The hourly dial check' in prompt, prompt.endswith(ending)),
+               ('executive waits check', True, False, True))
+        first_session = args[10]
+        code2, _out2, _err2 = call(['waits'], env, runner=succeeding, which=which_found,
+                                   command=command, inside_session=lambda _env: False)
+        second_session = seen[1][0][10]
+        expect('waits fresh session', (code2,
+                                       bool(re.fullmatch(r'ses_[0-9a-f]{26}', second_session)),
+                                       second_session != first_session),
+               (0, True, True))
+
+    # 3. child_environment
+    with scratch() as (home, env):
+        env = dict(env, OPENCODE_CONFIG='/keep/opencode.json',
+                   REPO_OWNER_CONFIG='/keep/owner.toml', OPENCODE_CONFIG_CONTENT='inherited',
+                   OPENCODE_JUNIOR_LAUNCHED='1', OPENCODE_SESSION_ID='ses_old',
+                   PATH='/usr/bin')
+        child = child_environment(ROOT, env)
+        content = child.get('OPENCODE_CONFIG_CONTENT')
+        expect('child_environment removes and sets variables',
+               ('OPENCODE_JUNIOR_LAUNCHED' in child, 'OPENCODE_SESSION_ID' in child,
+                child.get('OPENCODE_CONFIG'), child.get('REPO_OWNER_CONFIG'),
+                child.get('OPENCODE_CONFIG_DIR'), child.get('OPENCODE_CONFIG_PROJECT_DISABLE'),
+                child.get('PWD'), child['PATH'],
+                config_files(content) if files else ('OPENCODE_CONFIG_CONTENT' in child)),
+               (False, False, '/keep/opencode.json', '/keep/owner.toml',
+                os.path.join(ROOT, 'opencode'), '1', ROOT,
+                os.path.join(ROOT, 'script', 'session_path') + os.pathsep + '/usr/bin',
+                files if files else False))
+        policy_dir = os.path.join(env['XDG_CONFIG_HOME'], 'agent_workflow')
+        os.makedirs(policy_dir, exist_ok=True)
+        policy = os.path.join(policy_dir, 'orchestrator.toml')
+        with open(policy, 'w', encoding='utf-8') as f:
+            f.write('[host]\nslots = 4\nflash_host = "deepinfra"\n')
+        with open(os.path.join(ROOT, 'opencode', 'opencode.json'), encoding='utf-8') as f:
+            models = list(json.load(f)['providers']['vercel']['models'])
+        pinned = child_environment(ROOT, env)
+        parsed = json.loads(pinned['OPENCODE_CONFIG_CONTENT'])
+        want_models = {name: {'body': {'providerOptions': {'gateway': {'only': ['deepinfra']}}}}
+                       for name in models}
+        expect('child_environment pins deepinfra',
+               (parsed['providers']['vercel']['models'] == want_models,
+                parsed.get('instructions') == files if files else True),
+               (True, True))
+        with open(policy, 'w', encoding='utf-8') as f:
+            f.write('[host]\nslots = 4\n')
+        plain = child_environment(ROOT, env)
+        plain_content = plain.get('OPENCODE_CONFIG_CONTENT')
+        expect('child_environment without flash_host names no provider',
+               (plain_content is None
+                or ('providers' not in json.loads(plain_content)
+                    and 'providerOptions' not in plain_content),
+                (config_files(plain_content) == files) if files else
+                ('OPENCODE_CONFIG_CONTENT' not in plain)),
+               (True, True))
+
+    # 4. find_opencode
+    with scratch() as (home, env):
+        binary = executable(home, 'my-opencode')
+        expect('find_opencode OPENCODE_BIN',
+               find_opencode(dict(env, OPENCODE_BIN=binary),
+                             which=lambda _name, path=None: '/other/opencode'),
+               binary)
+        searched = []
+
+        def which(name, path=None):
+            searched.append((name, path))
+            return '/opt/oc/opencode'
+
+        expect('find_opencode which',
+               (find_opencode(dict(env, PATH='/custom/bin'), which=which), searched),
+               ('/opt/oc/opencode', [('opencode', '/custom/bin')]))
+        fallback = os.path.join(home, '.opencode', 'bin', 'opencode')
+        os.makedirs(os.path.dirname(fallback), exist_ok=True)
+        with open(fallback, 'w', encoding='utf-8') as f:
+            f.write('#!/bin/sh\n')
+        os.chmod(fallback, 0o755)
+        expect('find_opencode home fallback',
+               find_opencode(env, which=lambda _name, path=None: None), fallback)
+    with scratch() as (_home, env):
+        try:
+            find_opencode(env, which=lambda _name, path=None: None)
+            missing = None
+        except CheckError as err:
+            missing = str(err)
+        expect('find_opencode absent', missing, 'opencode not found')
+
+    # 5. load_skill, procedure and usage
+    with scratch() as (home, env):
+        root = os.path.join(home, 'missing')
+        try:
+            load_skill(root)
+            missing_skill = None
+        except CheckError as err:
+            missing_skill = str(err)
+        path = os.path.join(root, 'skills', 'executive-checks', 'SKILL.md')
+        expect('load_skill missing names path',
+               missing_skill is not None and path in missing_skill, True)
+        try:
+            procedure(load_skill(), 'No such heading')
+            missing_section = None
+        except CheckError as err:
+            missing_section = str(err)
+        expect('procedure missing heading', missing_section is not None, True)
+        code, out, err = call(['nonsense'], env, command=recording_command, which=which_found,
+                              runner=lambda _argv, **options: 0,
+                              inside_session=lambda _env: False)
+        expect('unknown argument prints usage',
+               (code, out, 'script/executive_checks dial' in err), (2, '', True))
+
+    # 6. failures through main
+    with scratch() as (home, env):
+        code, out, err = call(['dial'], env, runner=lambda _argv, **options: 0,
+                              which=lambda _name, path=None: None,
+                              command=recording_command, inside_session=lambda _env: False)
+        lines = message_lines(message_path(env))
+        expect('missing opencode fails',
+               (code, err, out, len(lines),
+                bool(stamp_line('dial', 'opencode not found').fullmatch(lines[0]))
+                if lines else False),
+               (1, 'executive_checks: opencode not found\n', '', 1, True))
+    with scratch() as (home, env):
+        env = dict(env, OPENCODE_BIN=executable(home))
+
+        def timed_out(_argv, **options):
+            raise subprocess.TimeoutExpired(['opencode'], RUN_TIMEOUT_SECONDS)
+
+        code, out, err = call(['dial'], env, runner=timed_out, which=which_found,
+                              command=recording_command, inside_session=lambda _env: False)
+        lines = message_lines(message_path(env))
+        expect('timeout fails',
+               (code, err, out, len(lines),
+                bool(stamp_line('dial', 'the run timed out after 840 seconds').fullmatch(lines[0]))
+                if lines else False),
+               (1, 'executive_checks: the run timed out after 840 seconds\n', '', 1, True))
+    with scratch() as (home, env):
+        env = dict(env, OPENCODE_BIN=executable(home))
+
+        def broken(_argv, **options):
+            raise OSError('boom')
+
+        code, out, err = call(['dial'], env, runner=broken, which=which_found,
+                              command=recording_command, inside_session=lambda _env: False)
+        lines = message_lines(message_path(env))
+        expect('OSError fails',
+               (code, err, out, len(lines),
+                bool(stamp_line('dial', 'boom').fullmatch(lines[0])) if lines else False),
+               (1, 'executive_checks: boom\n', '', 1, True))
+
+    # 7. the guard against a session the launcher started
+    with scratch() as (home, env):
+        seen, commands = [], []
+
+        def runner(argv, **options):
+            seen.append(argv)
+            return 0
+
+        def command(argv):
+            commands.append(argv)
+            return 0, '', ''
+
+        results = []
+        for words in (['dial'], ['waits'], ['timer', 'on'], ['timer', 'off']):
+            code, out, err = call(words, env, runner=runner, command=command,
+                                  which=which_found, inside_session=lambda _env: True,
+                                  word=lambda: None)
+            results.append((code, out, err))
+        expect('inside refuses every command',
+               results, [(2, '', GUARD + '\n')] * 4)
+        expect('inside refuses before calls', (seen, commands), ([], []))
+        launched = dict(env, OPENCODE_JUNIOR_LAUNCHED='1')
+        code, out, err = call(['dial'], launched, runner=runner, command=command,
+                              which=which_found)
+        expect('inside real with OPENCODE_JUNIOR_LAUNCHED',
+               (code, out, err), (2, '', GUARD + '\n'))
+
+    # 8. timer on
+    def timer_on_harness(home, env, linger_line):
+        calls = []
+        searched = []
+
+        def command(argv):
+            calls.append(argv)
+            if argv == ['systemctl', '--user', 'show-environment']:
+                shared = ('XDG_STATE_HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME')
+                return 0, ''.join(f'{name}={env[name]}\n' for name in shared
+                                  if env.get(name)), ''
+            if argv[:2] == ['loginctl', 'show-user']:
+                return 0, linger_line, ''
+            return 0, '', ''
+
+        def which(name, path=None):
+            searched.append((name, path))
+            return '/usr/bin/' + name
+
+        return calls, searched, command, which
+
+    with scratch() as (home, env):
+        env = dict(env, PATH='/opt/a/bin::rel:/usr/bin')
+        calls, searched, command, which = timer_on_harness(home, env, 'no\n')
+        code, out, err = call(['timer', 'on'], env, command=command, which=which,
+                              word=lambda: None, inside_session=lambda _env: False)
+        folder = os.path.join(env['XDG_CONFIG_HOME'], 'systemd', 'user')
+        written = {}
+        if os.path.isdir(folder):
+            for name in sorted(os.listdir(folder)):
+                path = os.path.join(folder, name)
+                with open(path, encoding='utf-8') as f:
+                    written[name] = (f.read(), os.stat(path).st_mode & 0o777)
+        expected_calls = [
+            ['systemctl', '--user', 'show-environment'],
+            ['systemctl', '--user', 'daemon-reload'],
+            ['systemctl', '--user', 'enable', 'agent-workflow-executive-dial.timer'],
+            ['systemctl', '--user', 'restart', 'agent-workflow-executive-dial.timer'],
+            ['systemctl', '--user', 'enable', 'agent-workflow-executive-waits.timer'],
+            ['systemctl', '--user', 'restart', 'agent-workflow-executive-waits.timer'],
+            ['loginctl', 'show-user', str(os.getuid()), '--property=Linger', '--value'],
+        ]
+        expect('timer on writes and enables',
+               (code, out, err, calls, searched, sorted(written),
+                os.stat(folder).st_mode & 0o777 if os.path.isdir(folder) else None),
+               (0, done + warning, '', expected_calls,
+                [('gh', '/opt/a/bin:/usr/bin'), ('git', '/opt/a/bin:/usr/bin')],
+                sorted(_UNITS), 0o755))
+        expect('timer on renders all units',
+               (all(mode == 0o644 for _text, mode in written.values()),
+                all('@' not in text for text, _mode in written.values()),
+                f'ExecStart={ROOT}/script/executive_checks dial' in
+                written.get(_UNITS[0], ('', 0))[0],
+                f'ExecStart={ROOT}/script/executive_checks waits' in
+                written.get(_UNITS[2], ('', 0))[0],
+                'Environment="PATH=/opt/a/bin:/usr/bin"' in
+                written.get(_UNITS[0], ('', 0))[0],
+                'OnCalendar=*-*-* *:13:00 UTC' in written.get(_UNITS[1], ('', 0))[0],
+                'OnCalendar=*-*-* 06:41:00 UTC' in written.get(_UNITS[3], ('', 0))[0],
+                'Persistent=true' in written.get(_UNITS[1], ('', 0))[0]),
+               (True, True, True, True, True, True, True, True))
+    with scratch() as (home, env):
+        calls, _searched, command, which = timer_on_harness(home, env, 'yes\n')
+        code, out, err = call(['timer', 'on'], env, command=command, which=which,
+                              word=lambda: None, inside_session=lambda _env: False)
+        expect('timer on without linger warning', (code, out, err), (0, done, ''))
+
+    # 9. timer on refusals
+    def refusal(label, message, word_value, which, command, expected_calls, env_extra=None):
+        with scratch() as (_home, env):
+            env = dict(env, **(env_extra or {}))
+            calls = []
+
+            def record(argv):
+                calls.append(argv)
+                return command(argv, env)
+
+            code, out, err = call(['timer', 'on'], env, command=record, which=which,
+                                  word=lambda: word_value, inside_session=lambda _env: False)
+            folder = os.path.join(env['XDG_CONFIG_HOME'], 'systemd', 'user')
+            written = os.listdir(folder) if os.path.isdir(folder) else []
+            expect(f'timer on refuses: {label}',
+                   (code, out, err, written, calls),
+                   (1, '', 'executive_checks: ' + message + '\n', [], expected_calls))
+
+    def no_command(_argv, _env):
+        raise AssertionError('command was called')
+
+    def differing_manager(argv, env):
+        if argv == ['systemctl', '--user', 'show-environment']:
+            shared = ('XDG_STATE_HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME')
+            values = {name: env.get(name, '') for name in shared}
+            values['XDG_STATE_HOME'] = '/other'
+            return 0, ''.join(f'{name}={value}\n' for name, value in values.items()
+                              if value), ''
+        return 0, '', ''
+
+    refusal('on a branch',
+            'the checkout is on a branch; run this from the checkout that the fleet runs from',
+            'on-branch', which_found, no_command, [])
+    refusal('unread checkout', 'the checkout cannot be read', 'checkout-unread',
+            which_found, no_command, [])
+    refusal('no gh', 'gh is not on PATH', None,
+            lambda name, path=None: None if name == 'gh' else '/usr/bin/' + name,
+            no_command, [])
+    refusal('no git', 'git is not on PATH', None,
+            lambda name, path=None: None if name == 'git' else '/usr/bin/' + name,
+            no_command, [])
+    refusal('no user manager', 'no systemd user manager answers: Failed to connect to bus',
+            None, which_found,
+            lambda _argv, _env: (1, '', 'Failed to connect to bus\nmore\n'),
+            [['systemctl', '--user', 'show-environment']])
+    refusal('a differing shared variable',
+            'XDG_STATE_HOME differs between this shell and the systemd user manager; a check '
+            'would use other files than this shell does',
+            None, which_found, differing_manager,
+            [['systemctl', '--user', 'show-environment']])
+
+    # 10. timer off
+    with scratch() as (home, env):
+        calls = []
+
+        def command(argv):
+            calls.append(argv)
+            return 0, '', ''
+
+        folder = os.path.join(env['XDG_CONFIG_HOME'], 'systemd', 'user')
+        code, out, err = call(['timer', 'off'], env, command=command, which=which_found,
+                              inside_session=lambda _env: False)
+        expect('timer off with no file',
+               (code, out, err, calls),
+               (0, f'timer off: no timer file in {folder}\n', '', []))
+        os.makedirs(folder, exist_ok=True)
+        for name in _TIMERS:
+            with open(os.path.join(folder, name), 'w', encoding='utf-8') as f:
+                f.write('x')
+        code, out, err = call(['timer', 'off'], env, command=command, which=which_found,
+                              inside_session=lambda _env: False)
+        expect('timer off disables both timers',
+               (code, out, err, calls),
+               (0, 'timer off\n', '',
+                [['systemctl', '--user', 'disable', '--now', _TIMERS[0]],
+                 ['systemctl', '--user', 'disable', '--now', _TIMERS[1]]]))
+
+    # 11. dial runs while the fleet is paused
+    with scratch() as (home, env):
+        state_path = os.path.join(env['XDG_STATE_HOME'], 'agent_workflow', 'orchestrator.json')
+        os.makedirs(os.path.dirname(state_path), exist_ok=True)
+        with open(state_path, 'w', encoding='utf-8') as f:
+            json.dump({'rows': [], 'queue': [], 'last_prune': None,
+                       'gate': {'state': 'paused', 'since': '2026-01-01T00:00:00Z'}}, f)
+        env = dict(env, OPENCODE_BIN=executable(home))
+        seen = []
+
+        def runner(argv, **options):
+            seen.append(argv)
+            return 0
+
+        code, out, err = call(['dial'], env, runner=runner, which=which_found,
+                              command=recording_command, inside_session=lambda _env: False)
+        expect('dial runs while the fleet is paused',
+               (code, out, err, len(seen)), (0, '', '', 1))
+
+    if failures:
+        for failure in failures:
+            print(f'executive_checks selftest: {failure}', file=sys.stderr)
+        return 1
+    print(f'executive_checks selftest: {cases} cases pass')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))
