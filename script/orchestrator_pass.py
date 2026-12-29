@@ -16964,9 +16964,38 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                 idle_senior('p', worktree=gone('idle-changed'), minutes=180)
                 r = passing(Board(idle_lane_of(branch=loose_branch)),
                             ChangedBetween(loose_tree))
-                expect('idle loose worktree changed before the switch',
+                expect('idle loose worktree changed before the fresh read',
                        (idle_starts_in(r), branch_of(loose_tree), idle_parts(r)),
                        ([], None, ['idle-skipped 1 (none-due)']))
+
+            class ChangedBeforeSettle(Commands):
+                """A file of `tree` changes after the fresh idle_lane read and before put_back's
+                status (the judge, the standing report, the fresh read, then put_back)."""
+
+                def __init__(self, tree):
+                    super().__init__()
+                    self.tree = tree
+                    self.statuses = 0
+
+                def __call__(self, argv, seconds, stop_seconds):
+                    if argv[3:] == ['--no-optional-locks', 'status', '--porcelain']:
+                        self.statuses += 1
+                        if self.statuses == 4:
+                            with open(os.path.join(self.tree, 'f'), 'w',
+                                      encoding='utf-8') as fh:
+                                fh.write('changed\n')
+                    return super().__call__(argv, seconds, stop_seconds)
+
+            with lanes(seniors=False):
+                loose_clone, loose_tree, loose_branch = loose('idle-switch')
+                idle_senior('o', pull_request='nifeos/r#9', worktree=loose_clone)
+                idle_senior('p', worktree=gone('idle-switch'), minutes=180)
+                r = passing(Board(idle_lane_of(branch=loose_branch)),
+                            ChangedBeforeSettle(loose_tree))
+                expect('idle loose worktree changed before the switch',
+                       (idle_starts_in(r), branch_of(loose_tree), idle_parts(r)),
+                       ([], None, [f'idle-loose 1 ({sonnet_pr})',
+                                   'idle-skipped 1 (none-due)']))
 
             # -- new work while only a dearer route is open (#696) --
 
