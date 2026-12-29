@@ -713,6 +713,7 @@ def idle(round_, passing, sonnets, report, free, limit, allowed):
 
     try:
         nodes = sonnets.read_board(round_, passing, stale, sonnets.OPEN_BOARD)
+        round_.board = nodes
         open_here = {sonnets.pull_request_of(node).lower() for node in nodes}
         drafts = [node for node in nodes if node['isDraft'] is True]
         due, reviews, ready = round_.read(judge, nodes)

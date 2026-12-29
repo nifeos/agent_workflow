@@ -1109,13 +1109,14 @@ issues, and on nothing else there (`script/orchestrator_directions.py`):
 Issues first: <owner>/<repo>#<N> <owner>/<repo>#<N>
 ```
 
-A pass seats the repositories of that line in its order, after those with a due `main-red` issue and
-those of `seat_first`. The seat's brief then has these lines after the others, with the issues of
-its own repository in the line's order:
+A pass seats the repositories of that line in its order, after those with a due `main-red` issue or
+an issue that open pull requests wait for, and those of `seat_first`. The seat's brief then has these
+lines after the others, with the issues of its own repository in the line's order:
 
 ```
 The directions file orders these issues: put them first in Next, in this order, after a main-red
-issue and a high-severity escaped defect. This lifts no test, hold or limit: <issues>
+issue, the issues that open pull requests wait for and a high-severity escaped defect. This lifts
+no test, hold or limit: <issues>
 ```
 
 The orchestrator's session, where it seats, puts the repositories of that line in the same order and
@@ -1163,6 +1164,10 @@ lane before any other.
 
 The orchestrator's session, where it seats, does the same.
 
+A pass also seats a repository for an issue that an open pull request waits for, after those with a
+due `main-red` issue (`script/orchestrator_pass.py`, "A blocker of open work"). The brief then has
+the lines of `BLOCKER_BRIEF` there.
+
 A repository also gets its owner when tests 1 and 2 hold and `agents/repo-owner/scripts/ruling.py
 asks <owner>/<repo>` prints a line whose second word is `owner` or `review`, whatever test 4
 says: an ask waits on the owner. So does a checklist failure that a sweep reports by the `check` row
@@ -1202,8 +1207,8 @@ Only when `wait` prints `repo-owner <session> succeeded`, `failed` or `refused` 
 next repository. With a `seats_max` over 1 in the host's policy, the orchestrator's session does not wait
 for that: it may check and seat the next repository while fewer than `seats_max` owner seats run or
 are queued, and it runs `wait` for each seat that it started. The seat's brief names no item, save
-that of a repository with a due `main-red` issue, those of the directions file, those that only
-merged parts hold and those of the `check` row:
+that of a repository with a due `main-red` issue, those that open pull requests wait for, those of
+the directions file, those that only merged parts hold and those of the `check` row:
 
 ```
 Take the seat for <owner>/<repo> and run one turn as agents/repo-owner.md says: the start of
