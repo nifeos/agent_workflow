@@ -1166,9 +1166,9 @@ When a start exits 2 and prints `opencode_junior: <count> unfinished pull reques
 new lane for <issue>`, or `opencode_junior: cannot count the unfinished pull requests`, no lane ran
 and nothing was queued. It is not a failure, and running it again changes nothing. Name the issue
 with that line in the ledger's Not doing and in the report. In this run, try no other new issue
-except a launchable one that is a high-severity escaped defect, that an open lane pull request's
-`Blocked-by:` line names, or that `exempt=` in `script/opencode_junior status` names, itself or by
-its repository. Then go on to work that already has an open pull request. The cap may also drop a
+except a launchable one that is a high-severity escaped defect, that an open lane pull request
+waits for in a line, directly or through a chain of `blocked by` links, or that `exempt=` in
+`script/opencode_junior status` names, itself or by its repository. Then go on to work that already has an open pull request. The cap may also drop a
 start that was queued, when its turn comes: its issue is not held and stays launchable.
 
 When a senior launched this way ends at a `WAITING` or `STOP` line, its draft is open and its lane
