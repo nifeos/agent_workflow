@@ -219,9 +219,7 @@ USR_LINKS = ("bin", "sbin", "lib", "lib32", "lib64", "libx32")
 SYSTEM_TREES = ("/run", "/proc", "/sys", "/dev", "/etc", "/usr", "/var", "/boot", "/bin",
                 "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/opt", "/srv", "/mnt",
                 "/media", "/root", "/snap")
-# /tmp, and what it resolves to: macOS makes /tmp a link to /private/tmp, so a check that
-# compares a resolved path against the bare name never matches there.
-TEMPORARY_TREES = frozenset(("/tmp", os.path.realpath("/tmp")))
+TEMPORARY_TREES = frozenset(("/tmp",))
 PODMAN = "/usr/bin/podman"
 CONMON = "/usr/bin/conmon"
 CRUN = "/usr/bin/crun"
@@ -1753,7 +1751,6 @@ def selftest():
         check("case 10", _case_environment)
         check("case 11", _case_private_paths)
         check("case 12", _case_verdicts)
-        check("case 13", _case_temporary_alias)
         check("case 14", _case_container)
         check("case 15", _case_child_signal)
         check("case 16", _case_egress)
@@ -1763,7 +1760,7 @@ def selftest():
         shutil.rmtree(temporary, ignore_errors=True)
     if failures:
         return 1
-    print("sandbox selftest: 18 cases pass")
+    print("sandbox selftest: 17 cases pass")
     return 0
 
 
@@ -2326,7 +2323,7 @@ def _case_refusals(temporary):
     probe_home = os.path.join(temporary, "probe-home")
     probe_repository = os.path.join(probe_home, "repo")
     os.makedirs(probe_repository, exist_ok=True)
-    if sys.platform.startswith("linux") and os.uname().machine in MACHINES:
+    if os.uname().machine in MACHINES:
         tcp_calls = []
         unix_calls = []
 
@@ -2404,7 +2401,7 @@ def _case_refusals(temporary):
                 os.environ.pop(name, None)
             else:
                 os.environ[name] = value
-    host_files = sys.platform.startswith("linux") and os.uname().machine in MACHINES
+    host_files = os.uname().machine in MACHINES
     for path in (PODMAN, CONMON, CRUN, CATATONIT, SECCOMP_SOURCE):
         if not _check_system_file(path):
             host_files = False
@@ -2446,7 +2443,7 @@ def _case_refusals(temporary):
                 name.startswith(failure_session + "-")
                 for name in os.listdir(environment_dir)):
             return "a failed start left its environment file"
-    if sys.platform.startswith("linux") and os.uname().machine in MACHINES:
+    if os.uname().machine in MACHINES:
         signal_root = os.path.join(temporary, "signal-root")
         signal_session = "selftest-signal-" + os.urandom(4).hex()
         plan = dataclasses.replace(_case_plan(temporary), root=signal_root,
@@ -2571,7 +2568,7 @@ def _start_quietly(plan, home):
 
 
 def _case_egress(temporary):
-    if not (sys.platform.startswith("linux") and os.uname().machine in MACHINES):
+    if os.uname().machine not in MACHINES:
         return None
     home = os.path.join(temporary, "home")
     root = os.path.join(temporary, "egress-root")
@@ -2728,7 +2725,7 @@ sys.exit(module.main(sys.argv[1:]))
 
 
 def _case_token(temporary):
-    if not (sys.platform.startswith("linux") and os.uname().machine in MACHINES):
+    if os.uname().machine not in MACHINES:
         return None
     base = tempfile.mkdtemp(prefix="t-", dir=temporary)
     home = os.path.join(base, "home")
@@ -2985,34 +2982,6 @@ def _case_container(temporary):
                 return f"{outcomes}: standard error is {errors.getvalue()!r}"
     finally:
         subprocess.run = saved
-    return None
-
-
-def _case_temporary_alias(temporary):
-    """A resolved path that is a second TEMPORARY_TREES entry, as /private/tmp is on macOS."""
-    global TEMPORARY_TREES
-    home, root, private = _make_home(temporary)
-    alias = os.path.join(home, "private-tmp")
-    os.makedirs(alias, exist_ok=True)
-    saved = TEMPORARY_TREES
-    try:
-        TEMPORARY_TREES = frozenset((*saved, alias))
-        try:
-            check_read_only(alias, home=home, root=root, private=private)
-        except Refusal as refusal:
-            if "system tree" not in str(refusal):
-                return f"the temporary alias was refused for the wrong reason: {refusal}"
-        else:
-            return "the temporary alias was accepted"
-        try:
-            _passwd_home(alias)
-        except Refusal as refusal:
-            if "system tree" not in str(refusal):
-                return f"_passwd_home refused the temporary alias for the wrong reason: {refusal}"
-        else:
-            return "_passwd_home accepted the temporary alias"
-    finally:
-        TEMPORARY_TREES = saved
     return None
 
 

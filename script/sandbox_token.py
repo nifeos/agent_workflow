@@ -77,13 +77,11 @@ it an environment of its own, as `script/sandbox` does. The broker cannot check 
 sandbox mounts. The host's clock decides expiry, so a clock set back can serve a dead token, and a
 clock set forward can leave a live token that `stop()` does not revoke and does not report. The
 role's row is read at each mint, so a change to `script/role_permissions.toml` in the broker's
-checkout reaches a running session at its next renewal. The broker has run on Linux alone. Its
-self-test has met the macOS answers only from stand-ins in `script/rehearsal`. On macOS `fetch`
-waits `FETCH_TIMEOUT` for a socket whose broker is gone. On Python 3.10, 3.11 and 3.12, and on
+checkout reaches a running session at its next renewal. On Python 3.10, 3.11 and 3.12, and on
 3.9.25, a `stop()` that is called again, after a signal handler that raised ended the first call,
 can return `False` before the broker's thread has revoked the tokens, and self-test case 5 fails
-there; 3.9.6, 3.13 and 3.14 wait for the thread. Self-test case 8 does not run on Python before 3.11
-because `installation_tokens` imports `tomllib`. Python may add `LC_CTYPE` to the
+there; 3.9.6, 3.13 and 3.14 wait for the thread. Self-test cases 8 and 12 do not run on Python
+before 3.11 because `installation_tokens` imports `tomllib`. Python may add `LC_CTYPE` to the
 environment that COMMAND gets, when no locale is set. `run` gives COMMAND the
 token that lives when it starts, so a command that runs longer than that token fails then. The token
 is in the environment of COMMAND and of every process that it starts, and so in a core dump of one.
@@ -127,8 +125,6 @@ USAGE = """usage: script/sandbox_token.py --selftest
        script/sandbox_token.py run --socket PATH -- COMMAND [ARG]...
        script/sandbox_token.py serve --log PATH --socket PATH ROLE OWNER/NAME"""
 BLOCKED_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGQUIT)
-# What connect() raises for a full queue. macOS answers as for a socket with no listener.
-QUEUE_FULL = (BlockingIOError, ConnectionRefusedError) if sys.platform == "darwin" else BlockingIOError
 
 
 class TokenBroker:
@@ -177,7 +173,7 @@ class TokenBroker:
                 raise OSError("the broker was stopped")
             self._renew()
             listener.listen(64)
-            # This lets `stop()` wake `accept()` on macOS too.
+            # The timeout lets `stop()` wake `accept()`.
             listener.settimeout(0.1)
             self._listener = listener
             thread = threading.Thread(target=self._run, args=(listener,), daemon=True)
@@ -317,7 +313,7 @@ def fetch(path):
             try:
                 connection.connect(path)
                 break
-            except QUEUE_FULL:  # the queue is full
+            except BlockingIOError:  # the queue is full
                 if time.monotonic() >= deadline:
                     raise
                 time.sleep(0.1)
@@ -584,7 +580,7 @@ def _case_answer(directory):
         probe.setblocking(False)
         try:
             probe.connect(rig.path)
-        except QUEUE_FULL:
+        except BlockingIOError:
             return True
         return False
 
@@ -1218,6 +1214,8 @@ def _expect_ready(process):
 
 
 def _expect_end(process, home, code, err=b"", revocations=1):
+    if process.stdin.closed:
+        process.stdin = None  # before Python 3.13, `communicate` flushes it and fails
     out, found = process.communicate(timeout=WAIT)  # closes standard input
     _expect((process.returncode, out, found) == (code, b"", err),
             f"{os.path.basename(home)}: {process.returncode} {out} {found}")
@@ -1227,8 +1225,8 @@ def _expect_end(process, home, code, err=b"", revocations=1):
 
 
 def _case_serve(directory):
-    if not sys.platform.startswith("linux"):
-        return
+    if sys.version_info < (3, 11):
+        return  # as in case 8, `installation_tokens` imports `tomllib`
     fixture = os.path.join(directory, "serve.py")
     with open(fixture, "w", encoding="utf-8") as handle:
         handle.write(f"MODULE = {os.path.abspath(__file__)!r}{_SERVE_FIXTURE}")

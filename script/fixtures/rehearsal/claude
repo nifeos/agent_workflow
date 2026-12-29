@@ -28,13 +28,18 @@ while :; do
     sleep 0.1
 done
 
-# from agents/pull-request-reviewer.md: # Review of <owner>/<repo>#<N> at <head7> (base <base7>)
-BODY=$(printf '# Review of %s#%s at 0000000 (base 0000000)\n\nNo finding.' "$REPO" "$PR")
-# from agents/pull-request-reviewer.md: gh api repos/<o>/<r>/pulls/<N>/reviews`, with
-# `commit_id` set to the head SHA
+# from agents/pull-request-reviewer.md: In a code review in nifeos or partsfoundry, first
+# run `script/post_review start <owner>/<repo>#<N> <start file>` from a checkout of
+# nifeos/agent_workflow at current `main`, and review the head it prints.
+# from agents/pull-request-reviewer.md: A code review in nifeos or partsfoundry: run `script/post_review post <owner>/<repo>#<N>
+#   <start file> <review file> [<comments file>]`, never `gh`.
 # rehearsal: the stand-in for GitHub keeps no commits, so the head is 40 zeros
-gh api "repos/$REPO/pulls/$PR/reviews" -f commit_id=0000000000000000000000000000000000000000 \
-    -f event=COMMENT -f "body=$BODY" > "$OUT/review-post" 2>&1
+printf '# Review of %s#%s at 0000000 (base 0000000)\n\n**Verdict:** merge as is\n\n## Verification\nCI on the head passed.\n## Not checked\nNothing was run locally.\n' \
+    "$REPO" "$PR" > "$OUT/review-body"
+{
+    "$REHEARSAL_ROOT/script/post_review" start "$REPO#$PR" "$OUT/review-start"
+    "$REHEARSAL_ROOT/script/post_review" post "$REPO#$PR" "$OUT/review-start" "$OUT/review-body"
+} > "$OUT/review-post" 2>&1
 
 printf '{"type":"result","is_error":false,"num_turns":2,"result":"Result: reviewed %s#%s",' \
     "$REPO" "$PR"

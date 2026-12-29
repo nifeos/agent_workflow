@@ -8,10 +8,13 @@
 
 A session that writes a body from an old copy removes what another wrote since, such as its owner
 line. `read` writes the body to FILE and to FILE.base. `write` sends FILE, and refuses when the
-body is no longer the text in FILE.base, when FILE names another owner than FILE.base does, or when
-FILE holds text the rule hook refuses in `gh pr edit --body-file`; after it, FILE.base holds FILE.
+body is no longer the text in FILE.base, when FILE names another owner than FILE.base does, when
+FILE holds text the rule hook refuses in `gh pr edit --body-file`, or when FILE holds a closing
+keyword a negation precedes and an issue number follows (fenced and inline code excepted), naming
+the line; after it, FILE.base holds FILE.
 `owner` changes only the owner and its time on the first line, and only from the owner `--from`
-names. OWNER is `none` or `<harness>@<host>/<agent>`; a line with no owner part counts as `none`.
+names; it also adds the `**Fleet:**` field when the line has none, and never changes one. OWNER is
+`none` or `<harness>@<host>/<agent>`; a line with no owner part counts as `none`.
 Two texts are the same when they are equal after CRLF becomes LF and white space at the end is
 dropped.
 
@@ -24,9 +27,18 @@ which `write` and `owner` make just before they send, and the send is still lost
 not the minutes between an agent's own read and its write. Two sessions that take a free lane in
 that second both read success, so read the line again after taking it. An edit made on
 github.com, or with `gh pr edit`, is not checked. `write` compares the whole body, so a change
-anywhere refuses it: it does not merge.
+anywhere refuses it: it does not merge. The closing-keyword check reads only the body and the
+negations `not`, `never`, `cannot`, `no longer` and contractions ending in `n't`; a closing keyword
+in the title or a commit message, or after another negation such as `fails to`, passes. A negation
+anywhere earlier in the same sentence counts, so `It does not change the gate and closes #N` is
+refused too: split the sentence. Bold around the keyword or the number, an issue URL, `GH-N` and a
+sentence wrapped across quote lines also pass. A code span between two or more backticks is not
+ignored. The full stop of an abbreviation such as `e.g.` ends the sentence, so a negation before it
+is missed.
 
 The name `pull_request_body` is provisional.
+
+Name: provisional, `negated_closings`, `_FENCE`, `_INLINE`, `_CLOSING`, `_NEGATION`, `_SENTENCE_END`, `_LIST_START`, `_KEYWORD_LINE` and `_ALONE_LINE`, minted 2026-12-29 (UTC) by lane/916-negated-closing-keyword (nifeos/agent_workflow#916).
 """
 
 import contextlib
@@ -49,6 +61,17 @@ OWNER_PART = re.compile(r'\*\*Owner:\*\*[ \t]*`?([^`\s]+)`?'
                         r'(?:[ \t]+since[ \t]+[0-9][0-9TZ:.+\-]*'
                         r'(?:[ \t]+[0-9]{2}:[0-9]{2}(?::[0-9]{2})?Z?)?'
                         r'|[ \t]+\(released [^)\r\n]*\))?')
+_FENCE = re.compile(r'^[ \t]*(`{3,}|~{3,}).*?^[ \t]*\1', re.M | re.S)
+_INLINE = re.compile(r'`[^`\n]*`')
+_CLOSING = re.compile(
+    r'(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b'
+    r'(?:\s*:\s*|\s+)'
+    r'(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+')
+_NEGATION = re.compile(r"(?i)\b(?:not|never|cannot|no\s+longer)\b|\b\w*n['\u2019]t\b")
+_SENTENCE_END = re.compile(r'[.!?;](?:\s+|$)')
+_LIST_START = re.compile(r'^\s*(?:[-*+]|\d+[.)])\s+')
+_KEYWORD_LINE = re.compile(r'^\s*(?:Close[sd]?|Fix(?:e[sd])?|Resolve[sd]?)\b')
+_ALONE_LINE = re.compile(r'^\s*#{1,6}(?:\s|$)|^\s*[|>]')
 
 
 def loaded_hook():
@@ -61,6 +84,20 @@ def loaded_hook():
         spec = importlib.util.spec_from_loader('refuse_rule_breaks', loader)
         module = importlib.util.module_from_spec(spec)
         loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = saved
+    return module
+
+
+def loaded_fleet_owner():
+    """`script/fleet_owner.py` as a module, without writing `__pycache__`."""
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        path = os.path.join(HERE, 'fleet_owner.py')
+        spec = importlib.util.spec_from_file_location('fleet_owner', path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
     finally:
         sys.dont_write_bytecode = saved
     return module
@@ -99,6 +136,51 @@ def owner_of(body):
     return matched.group(1) if matched else None
 
 
+def negated_closings(text):
+    """(line number, line) for each line holding a closing keyword a negation precedes."""
+    original = text.replace('\r\n', '\n').split('\n')
+    text = _FENCE.sub(lambda m: '\n' * m.group(0).count('\n'), text.replace('\r\n', '\n'))
+    lines = [_INLINE.sub(lambda m: ' ' * len(m.group(0)), line) for line in text.split('\n')]
+    found, block = [], []
+
+    def check(pieces):
+        if not pieces:
+            return
+        joined, starts = '', []
+        for number, line in pieces:
+            if joined:
+                joined += ' '
+            starts.append((len(joined), number))
+            joined += line
+        begin = 0
+        ends = [m.end() for m in _SENTENCE_END.finditer(joined)] + [len(joined)]
+        for end in ends:
+            sentence = joined[begin:end]
+            for hit in _CLOSING.finditer(sentence):
+                if _NEGATION.search(sentence[:hit.start()]):
+                    offset = begin + hit.start()
+                    number = [n for start, n in starts if start <= offset][-1]
+                    if not any(n == number for n, _ in found):
+                        found.append((number, original[number - 1]))
+            begin = end
+        block.clear()
+
+    for number, line in enumerate(lines, 1):
+        if not line.strip():
+            check(block)
+        elif _ALONE_LINE.match(line):
+            check(block)
+            block.append((number, line))
+            check(block)
+        elif _LIST_START.match(line) or _KEYWORD_LINE.match(line):
+            check(block)
+            block.append((number, line))
+        else:
+            block.append((number, line))
+    check(block)
+    return found
+
+
 def load(path):
     with open(path, encoding='utf-8', newline='') as source:
         return source.read()
@@ -133,6 +215,12 @@ def command_write(target, path, gh):
         return fail(1, hook.message('attribution'))
     if hook.trailer_mismatch(text):
         return fail(1, hook.message('trailer-address'))
+    closing = negated_closings(text)
+    if closing:
+        for number, line in closing:
+            print(f'pull_request_body: line {number}: a closing keyword follows a negation, and '
+                  f'GitHub closes the issue at the merge: {line.strip()}', file=sys.stderr)
+        return 3
     if owner_of(base) and owner_of(text) != owner_of(base):
         return fail(3, f'{path} names owner {owner_of(text) or "missing"}, and the body it was '
                        f'read from names {owner_of(base)}: change the owner with `owner`')
@@ -163,6 +251,13 @@ def command_owner(target, old, new, gh):
     matched = OWNER_PART.search(line)
     owner = matched.group(1) if matched else 'none'
     if owner == new:
+        if new != 'none':
+            fleet = loaded_fleet_owner()
+            edited = fleet.with_fleet(body, fleet.fleet_for(owner, new))
+            if edited != body:
+                send(target, edited, gh)
+                print(f'{target} names {new}')
+                return 0
         print(f'{target} already names {new}')
         return 0
     if owner != old:
@@ -174,7 +269,8 @@ def command_owner(target, old, new, gh):
     else:
         end = '\r' if line.endswith('\r') else ''
         line = f'{line.removesuffix(end)} · {part}{end}'
-    send(target, line + newline + rest, gh)
+    fleet = loaded_fleet_owner()
+    send(target, fleet.with_fleet(line + newline + rest, fleet.fleet_for(owner, new)), gh)
     print(f'{target} names {new}, was {owner}')
     return 0
 
@@ -231,7 +327,8 @@ def selftest():
     """Exercise the three commands against a fake `gh`; 0 when every case holds."""
     target = 'o/r#1'
     mine, theirs = 'claude-code@host/mine', 'opencode@host/theirs'
-    first = f'**Lane:** `lane/x` · **Owner:** `{mine}` since 2026-01-01T00:00Z'
+    first = (f'**Lane:** `lane/x` · **Fleet:** `host` · **Owner:** `{mine}` '
+             f'since 2026-01-01T00:00Z')
     body = first + '\n\n## Specification\n\nOne.\n'
     stamp = re.compile(r'since \S+Z')
     checks = []
@@ -303,24 +400,54 @@ def selftest():
 
         for label, before, after in (
                 ('no owner part', '**Lane:** `lane/x`\n\nOne.\n',
-                 f'**Lane:** `lane/x` · **Owner:** `{mine}` since T\n\nOne.\n'),
+                 f'**Lane:** `lane/x` · **Fleet:** `host` · **Owner:** `{mine}` since T\n\nOne.\n'),
                 ('none without backticks',
                  '**Lane:** `lane/x` · **Owner:** none since 2026-01-01T00:00Z, kept\nOne.',
-                 f'**Lane:** `lane/x` · **Owner:** `{mine}` since T, kept\nOne.'),
+                 f'**Lane:** `lane/x` · **Fleet:** `host` · **Owner:** `{mine}` since T, kept\nOne.'),
                 ('a released time',
                  '**Lane:** `lane/x` · **Owner:** none (released 2026-12-24T22:04Z)\nOne.',
-                 f'**Lane:** `lane/x` · **Owner:** `{mine}` since T\nOne.'),
+                 f'**Lane:** `lane/x` · **Fleet:** `host` · **Owner:** `{mine}` since T\nOne.'),
                 ('a date and a time',
                  '**Lane:** `lane/x` · **Owner:** none since 2026-12-24 21:39Z\nOne.',
-                 f'**Lane:** `lane/x` · **Owner:** `{mine}` since T\nOne.'),
+                 f'**Lane:** `lane/x` · **Fleet:** `host` · **Owner:** `{mine}` since T\nOne.'),
                 ('CRLF',
                  '**Lane:** `lane/x` · **Owner:** `none` since 2026-01-01T00:00Z\r\nOne.\r\n',
-                 f'**Lane:** `lane/x` · **Owner:** `{mine}` since T\r\nOne.\r\n'),
+                 f'**Lane:** `lane/x` · **Fleet:** `host` · **Owner:** `{mine}` since T\r\nOne.\r\n'),
                 ('CRLF and no owner part', '**Lane:** `lane/x`\r\nOne.\r\n',
-                 f'**Lane:** `lane/x` · **Owner:** `{mine}` since T\r\nOne.\r\n')):
+                 f'**Lane:** `lane/x` · **Fleet:** `host` · **Owner:** `{mine}` since T\r\nOne.\r\n')):
             fake = FakeGitHub(before)
             check(f'case 8: {label}: done', take(fake, 'none', mine)[0], 0)
             check(f'case 8: {label}: the body', stamp.sub('since T', fake.body), after)
+
+        for label, before, old, new, after in (
+                ('a line with another fleet keeps it',
+                 f'**Lane:** `lane/x` · **Fleet:** `elsewhere` · **Owner:** `{mine}` since '
+                 '2026-01-01T00:00Z\nOne.',
+                 mine, theirs,
+                 f'**Lane:** `lane/x` · **Fleet:** `elsewhere` · **Owner:** `{theirs}` since T\nOne.'),
+                ('a release to none adds the host of the old owner',
+                 f'**Lane:** `lane/x` · **Owner:** `{mine}` since 2026-01-01T00:00Z\nOne.',
+                 mine, 'none',
+                 f'**Lane:** `lane/x` · **Fleet:** `host` · **Owner:** `none` since T\nOne.'),
+                ('a take from none adds the host of the new owner',
+                 '**Lane:** `lane/x` · **Owner:** `none` since 2026-01-01T00:00Z\nOne.',
+                 'none', theirs,
+                 f'**Lane:** `lane/x` · **Fleet:** `host` · **Owner:** `{theirs}` since T\nOne.')):
+            fake = FakeGitHub(before)
+            check(f'case 12: {label}: done', take(fake, old, new)[0], 0)
+            check(f'case 12: {label}: the body', stamp.sub('since T', fake.body), after)
+
+        fake = FakeGitHub(f'**Lane:** `lane/x` · **Owner:** `{mine}` since 2026-01-01T00:00Z\nOne.')
+        status, out, _err = take(fake, 'none', mine)
+        check('case 13: an existing owner with no field gets it',
+              (status, out, fake.body),
+              (0, f'{target} names {mine}\n',
+               f'**Lane:** `lane/x` · **Fleet:** `host` · **Owner:** `{mine}` since '
+               '2026-01-01T00:00Z\nOne.'))
+        before = '**Lane:** `lane/x` · **Owner:** `none` since 2026-01-01T00:00Z\nOne.'
+        fake = FakeGitHub(before)
+        check('case 14: none with no field is left alone',
+              (take(fake, 'none', 'none')[0], fake.body, fake.sent), (0, before, []))
 
         fake = FakeGitHub('One.\n' + first)
         check('case 9: no Lane line', (take(fake, mine, theirs)[0], fake.sent), (1, []))
@@ -351,6 +478,48 @@ def selftest():
                   (status, err.count('\n'), fake.sent), (1, 1, []))
         check('case 11: a malformed target', call(fake, 'read', 'o/r', path)[0], 2)
         check('case 11: a malformed OWNER', take(fake, mine, 'somebody')[0], 2)
+
+        check('case 12: empty text', negated_closings(''), [])
+        check('case 12: leading blank lines', negated_closings('\n\nOne.'), [])
+        refused = (
+            ('does not close', 'It does not close #99999: items 1, 4, 5 and 6 stay on the issue.', 'line 5'),
+            ('wrapped', 'It does not\nclose #99999.', 'line 6'),
+            ('contraction', "This doesn't close #99999.", 'line 5'),
+            ('not fix', 'It will not fix #99999.', 'line 5'),
+            ('no longer resolves', 'No longer resolves owner/repo#7.', 'line 5'),
+            ('colon', 'It cannot close: #99999.', 'line 5'),
+            ('two on one line', 'It does not close #99999 and does not fix #99998.', 'line 5'),
+        )
+        for label, text, line_name in refused:
+            fake = fresh()
+            calls = fake.calls
+            save(path, body.replace('One.', text))
+            status, _, err = call(fake, 'write', target, path)
+            check(f'case 12: {label}: refused', (status, fake.sent, fake.calls), (3, [], calls))
+            check(f'case 12: {label}: the line is named',
+                  (err.count(line_name), text.split('\n')[-1].strip() in err), (1, True))
+        allowed = (
+            ('a closing keyword', 'Closes #916.'),
+            ('a part', 'Part of #864.'),
+            ('an issue after other words', 'It does not close the issue (#99999).'),
+            ('a code span', '`does not close #99999`'),
+            ('a fenced block', '```\ndoes not close #99999\n```'),
+            ('a Closes line under an unpunctuated line', 'Security: no (it does not add a token)\nCloses #916.'),
+            ('another sentence', 'It is not the case. It closes #916.'),
+            ('another clause', 'It is not the case; it closes #916.'),
+            ('no closing keyword', 'It does not touch #99999.'),
+            ('list items apart', '- It does not touch #99999.\n- It closes #916.'),
+        )
+        for label, text in allowed:
+            fake = fresh()
+            save(path, body.replace('One.', text))
+            check(f'case 12: {label}: written', call(fake, 'write', target, path)[0], 0)
+            check(f'case 12: {label}: one send', len(fake.sent), 1)
+        fake = fresh()
+        save(path, body.replace('One.', 'It does not close #99999.\n\nIt does not fix #99998.'))
+        status, _, err = call(fake, 'write', target, path)
+        check('case 12: each line is named',
+              (status, 'line 5' in err, 'line 7' in err), (3, True, True))
 
     bad = 0
     for label, got, want in checks:

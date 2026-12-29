@@ -13,8 +13,8 @@ sonnet review 4: a junior on Sonnet is refused
 sonnet review 5: with no script/review_wait to ask, the start is refused
 sonnet 2 with no STOP nothing starts
 sonnet 3 the STOP line and its author
-sonnet 4 a security lane is refused
-sonnet 4 a security issue is refused
+sonnet 4 a security lane is not refused
+sonnet 4 a security issue is not refused
 sonnet 5 the pull request itself
 sonnet 6 a stale or answered STOP
 sonnet 7 a second start while the first runs is refused
@@ -35,60 +35,35 @@ sonnet 17c what starts Sonnet holds the pass
 sonnet 18 the start form and continue are refused
 sonnet 19 the lock of a start is no session
 sonnet 15 each Claude model has its roles
-opus 1 a proven pull request starts an Opus senior
-opus 1 the exact command
-opus 1 the notes above the brief
-opus 2 at a bound of 0 the start is refused as before
-opus 2 at a bound of 0 an opencode senior reads nothing
-opus 2 a bound that is no count is refused
 opus 3 the class needs a positive reason
 opus 3 the label, the issue and a listed path decide
 opus 4 only a trusted author
 opus 4 only a trusted review answers a wait
 opus 5 the pull request itself
-opus 6 the bound holds while a senior runs and no longer
-opus 6 a bound of 2 runs both
-opus 6 a live Sonnet senior counts
-opus 6 a held slot over a lowered bound counts
-opus 7 a Sonnet senior starts when the bound is full
-opus 8 one senior on one pull request
-opus 9 the usage limit changes nothing
-opus 9 the tenth start is allowed and the eleventh refused
-opus 10 a declined run names no fallback
-opus 11 a security lane takes no opencode senior
-opus 11 the label and a listed path refuse
-opus 11 what shows no security lane does not refuse
-opus 11 an unreadable pull request refuses
-opus 11 a junior and a watch run are not read
-opus 12 the form of an Opus start
-opus 12 an issue in place of the pull request is a form
-opus 12 no other model and no other role
-opus 13 drain drops a lane that is no longer security
-opus 13 drain drops an Opus start once the bound is 0
-opus 14 an Opus senior starts no reviewer and no senior
-issue 1 a security issue takes no opencode senior
 issue 2 what shows no security issue does not refuse
 issue 3 at a bound of 0 the issue is not read
-issue 4 a seat lane is refused too
 issue 4 drain drops a labelled issue and starts the one behind it
 issue 5 --issue is for a senior or lane only
-issue opus 2 a labelled issue starts an Opus senior
-issue opus 4 a second start while the first runs is refused
-issue opus 6 the return brief of the run
-issue opus 6 wait prints it
-issue opus 3 the proof of an issue refuses a start
-issue opus 4 a running senior on the issue holds the start
-issue opus 4 a queued senior on the issue holds the start
-issue opus 4 the tenth start is allowed and the eleventh refused
-issue opus 4 the full bound refuses before any read
-issue opus 5 at a bound of 0 it is refused and nothing is read
-issue opus 5 drain drops an issue once the bound is 0
-issue opus 5 drain drops an issue once its label is gone
-issue opus 7 the Opus form is refused inside a seat
 one senior 1 an opencode senior does not start beside a Claude senior
-one senior 2 a queued Claude senior holds an opencode start
 one senior 3 two opencode seniors on one issue both start
-one senior 4 a Claude senior does not start beside an opencode senior
-one senior 5 at a bound of 0 nothing is looked at
 one senior 6 a queue that cannot be read refuses and closes the lock
+security 1 a labelled pull request gets the ordinary senior
+security 2 a labelled issue gets the ordinary senior
+security 3 a senior on Claude Opus is refused
+security 3 a queued Opus start is dropped and the next starts
+security 4 a STOP on a security lane starts the Sonnet senior
+security 5 a private report is refused
+security 5 a private report is refused for a listed path
+security 5 a private report is refused for Security: yes
+security 5 an advisory fork is refused
+security 5 a private pull request with no class line is refused
+security 5 a private issue is refused
+security 6 a private lane that is not security work starts
+security 6 a private issue with no class line starts
+security 7 an unreadable repository is refused
+security 8 a DeepSeek review of a security lane is refused
+security 9 other DeepSeek reviews start
+security 9 a dependency brief with a second line is refused
+security 10 an Opus review of a security lane starts
+security 11 no second senior beside an Opus one
 configuration a refused Claude Code run is a launcher error

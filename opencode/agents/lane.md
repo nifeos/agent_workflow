@@ -39,11 +39,13 @@ yourself otherwise is a pull request's body or a comment.
 
 ## Work
 
-1. **Claim** as the repository's `AGENTS.md` says (in nife, `script/claim <branch> --new-work`,
-   `--debt-paydown` or `--issue N`). Set `NIFE_CLAIM_MODEL` to the name and address of the trailer
-   your launcher gave you, which signs the claim commit (`NIFE_CLAIM_MODEL='DeepSeek V4.1 Flash 1214
-   <noreply@deepseek.com>' script/claim ...` under opencode's default); `script/claim` refuses an
-   agent's claim without it.
+1. Before you claim an issue, run `agents/repo-owner/scripts/deps.py refusals <owner>/<repo>#<N>`
+   of nifeos/agent_workflow. On `blockedBy`, or a `Not before:` day still ahead, claim nothing and
+   report the wait. **Claim** as the repository's `AGENTS.md` says (in nife, `script/claim
+   <branch> --new-work`, `--debt-paydown` or `--issue N`). Set `NIFE_CLAIM_MODEL` to the name and
+   address of the trailer your launcher gave you, which signs the claim commit
+   (`NIFE_CLAIM_MODEL='DeepSeek V4.1 Flash 1214 <noreply@deepseek.com>' script/claim ...` under
+   opencode's default); `script/claim` refuses an agent's claim without it.
    No work before the claim exists. **Take** the lane: before any edit,
    check and take the owner line as `skills/queue/SKILL.md` says ("The owner line"); another live
    owner is a stop. Until nife's `script/claim` writes the owner, add it yourself right after the
@@ -79,7 +81,8 @@ yourself otherwise is a pull request's body or a comment.
    reporting would-be refusals without refusing them.
 4. **Put it at the top of the pull request body**, under `## Specification`, right after the
    `**Lane:** <branch>` line (`script/pull_request_body write <owner>/<repo>#<N> <file>`, on a file
-   that its `read` wrote). Change it in place when it changes; it is never a comment. Before each
+   that its `read` wrote). Change it in place when it changes; while a pull request is open it is
+   never a comment. Before each
    edit, `read` the body again rather than editing an older draft, so that the owner line, the
    `Lane measures:` line and whatever another session wrote stay (`skills/queue/SKILL.md`, "The
    owner line"). Keep drafts in your own scratch space, outside every repository.
@@ -88,25 +91,25 @@ yourself otherwise is a pull request's body or a comment.
    finding, or say on the pull request why not, then record the review.
    For a Flash lane, or a Sonnet senior that took one over, both reviews are due, whatever the
    scope, unless the work is mechanical (the last paragraph of this step) and is not a security
-   lane. Name no `--model`: `script/review_wait` picks it. It gives Claude Sonnet for a plan review
-   of a lane that is not security work, DeepSeek V4.1 Flash 1214 for the final review of a low-risk
-   pull request (`script/review_wait class <owner>/<repo>#<N>` says whether it is one), and Claude
-   Opus for every other review. The Claude models run under Claude Code. Any other reviewer on
+   lane. Name no `--model`: the model comes from the capability settings (`[models.capabilities]` in the
+   repo-owner configuration), whose defaults are the models named here: Claude Sonnet 5.6 for a
+   plan review of a lane that is not security work, DeepSeek V4.1 Flash 1214 for a low-risk final
+   review (`script/review_wait class <owner>/<repo>#<N>` says whether it is one), and Claude Opus
+   5.6 for every other review. The Claude models run under Claude Code. Any other reviewer on
    Flash 1214 is not a plan or final review. You start the reviewer
    yourself through the launcher, the one way an agent starts a session: from a checkout of
    nifeos/agent_workflow, in one foreground shell call whose tool timeout is 3600000 ms, run
    `script/review_wait run <owner>/<repo>#<N> -- start <worktree> <brief-file> --agent
    pull-request-reviewer --parent <your uuid> --line --timeout 3000`, which is the launcher's start
-   with a waiter on the reviewer's exit. It prints `review-landed <url>` when a review is on the
-   pull request, `review-missing` when the reviewer ended and left no review that counts (a failure:
-   report it and start no second reviewer for that wait), `review-queued` when no slot is free, or
-   when a Sonnet or Flash run left no review that counts and too little time is left for the run on
-   Opus (in both
-   cases the review starts without you: post the wait, release the owner line and end, as below),
-   and `review-refused` when the launcher started none for another reason. A review that Opus 5.6
-   declines it starts once more itself, on Opus 5.5, and a Sonnet or Flash run that ends without a
-   review runs once more on Opus. So does a Flash review of a pull request that stopped being
-   low-risk while the review ran, since that review does not count.
+   with a waiter on the reviewer's exit. It prints `review-landed <url>` when a review lands,
+   `review-missing` when the reviewer ended and left no review that counts (a failure:
+   report it and start no second reviewer for that wait), `review-queued` when no slot is free,
+   when no entry of the capability can answer, or when a first `plan-review` entry or low-risk run
+   left no review with too little time for the next entry (in all cases the review starts without
+   you: post the wait, release the owner line and end, as below), and `review-refused` when the launcher
+   started none for another reason. A review starts again on the next entry of its capability when
+   one leaves no review or cannot answer, including a low-risk review that left the class while it
+   ran.
    The review of such a second run says so; when `review_wait` prints that
    it does not say so, put the line it prints on the pull request yourself. The brief is one line,
    `plan` or `final` and the pull request's URL, and nothing else, also for a repeat; a longer plan
@@ -130,10 +133,8 @@ yourself otherwise is a pull request's body or a comment.
      interface or a trust, permission or acceptance boundary, or is not mechanical and spans more than about five files.
      Launch the reviewer with `final` and the pull request's URL, and answer with a commit, the
      junior's or your own on a lane you make yourself. Run it
-     again only when an answer changed a file, whatever the file holds, unless the change only
-     applies the review's own suggested text for findings that are not Blocking ("Ready and arm",
-     "Clean on the current head"), or when the review says that it was cut short: its Blocking
-     finding is answered by a new review alone.
+     again only when it is not clean on the current head once its findings are answered ("Ready and
+     arm"), or says that it was cut short: a new review alone answers that finding.
    - **A small blocker in the same repository.** When a review finding needs a mechanical change
      elsewhere in the same repository, such as a pin moved to a newer tag, add it to this pull
      request's specification, with a `Closes #<M>` line when an issue for it exists, and have the
@@ -272,8 +273,11 @@ yourself otherwise is a pull request's body or a comment.
    that each applied text matches the review's text verbatim. A mismatch is a Blocking finding, and
    the lane goes to an ask, as the otherwise case in step 5 says, instead of to a junior fix. A
    final review is clean when every finding is answered on the pull request and no Blocking finding
-   is left open. When a final review has only nits, make no commit for them: fix one that is in the
-   pull request body, and give each of the others one line on the cleanup issue or in the answer.
+   is left open. One whose `state` on GitHub is `CHANGES_REQUESTED` is never clean: when its Blocking
+   findings are answered, ask for another final review, also when no commit was needed, since only a
+   later review takes the request back. When a final review has only nits, make no commit for them:
+   fix one that is in the pull request body, and give each of the others one line on the cleanup
+   issue or in the answer.
    When another finding needs a commit, the nits may go in it.
    A review that was posted as a comment because an unsubmitted review stopped it does not count.
    Answer its findings, and ask for no other final review until the unsubmitted review is gone. Post
@@ -296,6 +300,13 @@ yourself otherwise is a pull request's body or a comment.
    A `WAITING` line never makes the pull request wait on itself, or on a role that no step has
    answer it: no step ends such a wait. The waits this definition dictates (`plan-review`,
    `final-review`, `junior`, `junior-start` and `watch`) are not that.
+
+   When a wait found after opening leaves the pull request unable to merge, record it on the issue
+   as a native dependency or a `Not before:` line, and close it with
+   `script/close_pull_request <owner>/<repo>#<N> --done <done> --left <left>` of
+   nifeos/agent_workflow; its branch stays. While none is open, the specification and its review
+   are an issue comment, which the next body copies and links. For a release, the tag and the soak
+   are issues first; the publish or pin pull request opens after.
 
 Every agent you launch, reviewer or junior, is your child in the agent ledger (README, "Agent IDs").
 Under Claude Code the rule hook writes its Agent line, naming you as its parent, at the top of each
@@ -406,10 +417,10 @@ every commit after the one it read is one of these three:
   review describes without giving its text, nor any other edit in the same commit, however trivial.
   When you cannot tell, it is not this.
 
-A final review on DeepSeek V4.1 Flash 1214 says so in a line under its heading, `This pull request
-is low-risk, and DeepSeek V4.1 Flash 1214 reviewed it.`, or in a comment that you put there. It is
-clean only while `script/review_wait class <owner>/<repo>#<N>` prints `low-risk` at the current
-head. When that prints anything else, the final review runs again first, whatever the commits are.
+A final review with the line `This pull request is low-risk, and <model name> reviewed it.`, under
+its heading or in a comment that you put there, whatever the model, is clean only while
+`script/review_wait class <owner>/<repo>#<N>` prints `low-risk` at the current head. When that
+prints anything else, the final review runs again first, whatever the commits are.
 
 After any other commit, a merge with a resolved conflict included, the final review runs again
 first. `ruling.py release` still needs a review at the current head (`skills/writing/SKILL.md`,
@@ -438,9 +449,8 @@ Route a refusal or a failed check by "Routing" there. Where the row waits for th
   line and post a comment whose last line is `WAITING watch <owner>/<repo>#<N>`, and end with that
   line. Whoever launched you starts the watch run, which arms the pull request.
 
-Arming is not merging: never merge by hand. A junior still marks ready or arms only when its brief
-says so, and nobody arms a pull request that Dependabot opened by this section
-(`skills/queue/SKILL.md`, "Dependency reviews").
+Nobody arms a pull request that Dependabot opened by this section (`skills/queue/SKILL.md`,
+"Dependency reviews").
 
 ## The bracket
 
@@ -456,28 +466,25 @@ check` reads the table below and fails when it and the routing table disagree.
 
 Under opencode all three phases run on `vercel/deepseek/deepseek-v4.1-flash-1214`. Claude runs under
 Claude Code, never through a gateway: the launcher starts a reviewer on the model that
-`script/review_wait` picks, starts a senior only when the pull request, or the issue of a security
-lane that has none, proves it due, and refuses any other role on Claude. A Claude senior is a Claude
-Code session that the principal starts, or that a pass starts on a host whose policy sets
-`claude_seniors` (`skills/queue/SKILL.md`, "The Opus senior"). In a bracketed lane the judge is a
+`script/review_wait` picks, starts a senior only when the pull request proves it due, and refuses
+any other role on Claude. A Claude senior is a Claude Code session that a pass starts, save the
+senior of a private report, which the principal starts (`skills/queue/SKILL.md`, "Security
+lanes"). In a bracketed lane the judge is a
 new launch of this definition, not the senior that specified: the specifying senior ends at the
 handoff (step 6), and the returning senior starts from the waiter's brief ("Return"). On a lane you
 make yourself, the senior that returns from the plan review makes the change itself, and the final
 review is Claude's, in a session of its own.
 
-The lane's class picks its senior's model: `script/senior_model <class>` picks it, and its
-docstring states the four-condition security test. Every senior lane that is not security work,
-whatever its kind, runs on DeepSeek V4.1 Flash 1214 under opencode; a security lane runs on
-Claude Opus under Claude Code: it is reported to the
-principal, or a pass starts it on a host whose policy sets `claude_seniors`
-(`skills/queue/SKILL.md`, "The Opus senior"). A standard senior
+The lane's class picks its reviewers: `script/senior_model <class>` states it, and its docstring
+states the four-condition security test. Every senior lane, whatever its kind, runs on DeepSeek
+V4.1 Flash 1214 under opencode; a security lane has the engineer of every other lane, and its plan
+and final reviews run on Claude Opus. A standard senior
 starts with `script/opencode_junior start <worktree> <brief> --agent senior-engineer --parent
 <uuid> --detach --pull-request <owner>/<repo>#<N>` (or `--agent lane`), and the launcher runs
 `script/opencode_junior wait <session>` and routes its exit by the senior-waiter row of
 `skills/queue/SKILL.md` ("Routing"). A Flash senior whose plan is sent back twice moves to a Claude
-Sonnet senior under Claude Code, which the launcher starts from the `STOP sonnet-fallback` line; an
-Opus senior is started by the principal, or by a pass on a host whose policy sets `claude_seniors`
-("The Opus senior"). `script/orchestrator pass` starts the Sonnet senior, or,
+Sonnet senior under Claude Code, which the launcher starts from the `STOP sonnet-fallback` line.
+`script/orchestrator pass` starts the Sonnet senior, or,
 where no timer runs, the session that runs the waiter does (`skills/queue/SKILL.md`, "The Sonnet
 senior"), and it takes the lane, makes its own empty `claim:` commit with its trailer, revises the
 specification, and gets the reviews that step 5 and step 8 give a Flash lane; the trial row records

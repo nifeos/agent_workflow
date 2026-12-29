@@ -55,9 +55,9 @@ The line is `<owner> <state> <minutes>m since <time>`, the whole minutes from th
 now, rounded down and never below zero, and ` here` is added for `running` and `idle` when the
 session's process is one of the caller's own.
 
-THE PROCESSES. On Linux the start is field 22 of `/proc/<pid>/stat`, ticks since boot, which a clock
-step does not move; off Linux it is `ps -o lstart`. The harness process is the hook's parent, or the
-parent of a shell that is its parent, which is how Claude Code 2.1 runs a hook. `alive` returns
+THE PROCESSES. The start is field 22 of `/proc/<pid>/stat`, ticks since boot, which a clock step
+does not move. The harness process is the hook's parent, or the parent of a shell that is its
+parent, which is how Claude Code 2.1 runs a hook. `alive` returns
 True, False or None: None means it could not look (another pid namespace, no start time), and reads
 `unknown`, never `ended`.
 
@@ -76,10 +76,7 @@ BUGS.
   which is how Claude Code 2.1 runs a hook and not a documented promise.
 - The events were measured under `claude -p`; an interactive session is taken to fire the same
   ones.
-- A reader in another pid namespace than the hook's reads `unknown`, and off Linux nothing checks
-  the namespace.
-- Off Linux the start is `ps -o lstart`, which has one-second resolution and is computed from the
-  wall clock, so a clock step can make a living session read `ended`.
+- A reader in another pid namespace than the hook's reads `unknown`.
 - An opencode owner reads `unknown` from its `mint` until its run takes the lock unless its
   session's last record is already `idle` and no `job.background` row names its session, no
   `session_inbox` row is pending for it and the store has no `job` table, which reads `ended`;
@@ -128,7 +125,6 @@ OPENCODE_FORM = re.compile(r"^ses_[0-9A-Za-z]{26}$")
 OWNER_FORM = re.compile(r"^(claude-code|opencode)@([^/\s]+)/(\S+)$")
 SHELLS = ("sh", "bash", "zsh", "dash")
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
-LINUX = os.path.exists("/proc/self/stat")
 RECORD_KEYS = ("owner", "agent", "session", "state", "time", "pid", "pid_start",
                "pid_namespace", "agent_type")
 EVENTS = ("SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "Interrupt", "SessionEnd",
@@ -292,56 +288,31 @@ def _stat_fields(pid):
     return text.rsplit(")", 1)[1].split()
 
 
-def _ps(args):
-    run = subprocess.run(["ps"] + args, stdin=subprocess.DEVNULL, capture_output=True,
-                         text=True, env=dict(os.environ, LC_ALL="C", TZ="UTC0"), timeout=10)
-    if run.returncode != 0 or not run.stdout.strip():
-        return None
-    return run.stdout
-
-
 def process_start(pid):
     try:
-        if LINUX:
-            return _stat_fields(pid)[19]
-        out = _ps(["-o", "lstart=", "-p", str(pid)])
-        if out is None:
-            return None
-        return re.sub(r"\s+", " ", out).strip()
-    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return _stat_fields(pid)[19]
+    except (OSError, ValueError, IndexError):
         return None
 
 
 def process_parent(pid):
     try:
-        if LINUX:
-            return int(_stat_fields(pid)[1])
-        out = _ps(["-o", "ppid=", "-p", str(pid)])
-        if out is None:
-            return None
-        return int(out.strip())
-    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return int(_stat_fields(pid)[1])
+    except (OSError, ValueError, IndexError):
         return None
 
 
 def process_name(pid):
     try:
-        if LINUX:
-            with open("/proc/%d/comm" % pid, encoding="utf-8", errors="replace") as handle:
-                return handle.read().strip()
-        out = _ps(["-o", "comm=", "-p", str(pid)])
-        if out is None:
-            return None
-        return os.path.basename(out.strip()).lstrip("-")
-    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        with open("/proc/%d/comm" % pid, encoding="utf-8", errors="replace") as handle:
+            return handle.read().strip()
+    except (OSError, ValueError, IndexError):
         return None
 
 
 def pid_namespace():
     try:
-        if LINUX:
-            return os.readlink("/proc/self/ns/pid")
-        return None
+        return os.readlink("/proc/self/ns/pid")
     except OSError:
         return None
 
@@ -1154,25 +1125,6 @@ def selftest():
                  second)
             check("63 a Stop that lists no running subagent reconciles",
                   (state(second, "a13"), state(second, "session-s10")), ("idle", "idle"))
-
-            saved_linux = globals()["LINUX"]
-            saved_tz = os.environ.get("TZ")
-            had_tz = "TZ" in os.environ
-            try:
-                globals()["LINUX"] = False
-                os.environ["TZ"] = "PST8PDT"
-                start_pst = process_start(os.getpid())
-                os.environ["TZ"] = "UTC0"
-                start_utc = process_start(os.getpid())
-            finally:
-                globals()["LINUX"] = saved_linux
-                if had_tz:
-                    os.environ["TZ"] = saved_tz
-                else:
-                    os.environ.pop("TZ", None)
-            check("64 ps reads the start in UTC",
-                  (start_pst, start_pst is not None, start_pst == start_utc),
-                  (start_utc, True, True))
 
             try:
                 values = (alive("123", H[1]), alive(True, H[1]), alive(H[0], 7),

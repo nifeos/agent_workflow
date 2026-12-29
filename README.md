@@ -48,21 +48,26 @@ could not be read. CI runs it on every pull request, and a pull request merges o
 `script/hooks/refuse-rule-breaks --selftest`, `script/lane_measures --selftest`,
 `script/starting_context --selftest`, `script/opencode_junior --selftest`,
 `script/opencode_junior check`, `script/orchestrator --selftest`, `script/agent_id --selftest`,
-`script/senior_model --selftest`,
+`script/senior_model --selftest`, `script/pull_request_figures --selftest`,
 `script/stale_lanes --selftest`, `script/review_wait --selftest`, `script/trial_log --selftest`, `script/owner_state --selftest`,
 `script/lane_tokens --selftest`, `script/dependency_verdict --selftest`,
 `script/merge_records --selftest`, `script/block_edit --selftest`, `script/trial_cost --selftest`,
 `script/pin_drift --selftest`, `script/permission_probe --selftest`,
-`script/pull_request_body --selftest`,
+`script/pull_request_body --selftest`, `script/post_review --selftest`,
+`script/fleet_owner.py --selftest`,
+`script/close_pull_request --selftest`,
 `script/installation_token --selftest`, `script/app_installations --selftest`,
 `script/sandbox --selftest`, `script/sandbox_egress.py --selftest`,
-`script/sandbox_token.py --selftest`,
+`script/sandbox_model.py --selftest`, `script/sandbox_token.py --selftest`,
 `script/ownership_table --selftest`,
 `script/visible_text --selftest`, `script/owners --selftest`, `script/gh_reads --selftest`,
 `script/stable --selftest`, `script/stable_worktree --selftest`, `script/canary --selftest`,
 `script/heavy --selftest`, `script/short_wait.py --selftest`, `script/reproduction --selftest`,
 `script/rework_report --selftest`,
-`script/scratch_sweep --selftest`, `script/low_risk_review.py --selftest`,
+`script/scratch_sweep --selftest`, `script/run_scratch.py --selftest`,
+`script/low_risk_review.py --selftest`, `script/trial_review.py --selftest`,
+`script/executive_checks --selftest`,
+`script/issue_status --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
 The self-test of `script/opencode_junior` runs as one check for each of its parts, at the same time as
 the others: `script/opencode_junior --selftest <part>`. The parts are in
@@ -75,12 +80,6 @@ name `script/orchestrator` for it. For `script/lint` itself, run `script/lint --
 that asks for a review still needs the full `script/lint`, and CI always runs it.
 `script/lint` runs `script/owners check` too, so an action script with no registered owner, a
 duplicate action or a missing owner definition is a red run.
-CI also runs self-tests on macOS, in two jobs: `opencode-junior-macos` runs
-`script/opencode_junior --selftest`, and `orchestrator-macos` runs the `--selftest` of
-`script/orchestrator`, `script/stable_worktree`, `script/trial_log`, `script/owner_state`,
-`script/stale_lanes` and `script/installation_token`. There a detached
-junior's double fork, `setsid` and lock must behave as on Linux, `fcntl.flock` must behave as it
-does there (across an `exec` too), and so must the `ps` output `script/owner_state` reads.
 `script/stranger_run --selftest` checks the stranger runner's verdicts without starting a container.
 `script/rule_hook_plugin_test` checks that the opencode plugin refuses what the rule hook refuses, and
 refuses every call when the hook cannot run.
@@ -144,27 +143,20 @@ is left behind. `script/rehearsal --list` prints its scenarios:
   are kept for it, and a third lane started when the first has ended is queued behind the second.
   It fails when a pass does not count waiting work, when new work takes a kept slot, or when a
   queued start does not get it.
-- `rework-report-macos`: `script/rework_report --selftest` runs with a stand-in `git` that answers a
-  `grep -E` pattern containing `\b` as macOS git does, with no match. It fails when the milestone
-  status pattern again relies on GNU `\b`, as on macOS where a finished roadmap file would be
-  reported as `None.` and self-test case 10 would fail.
-- `sandbox-macos`: the self-tests of `script/sandbox_token.py` and `script/sandbox_egress.py` run
-  with stand-ins for the macOS socket answers and Python 3.9 timeouts: a full backlog refuses with
-  ECONNREFUSED, `shutdown()` on a listening Unix socket raises ENOTCONN, `socket.timeout` is not
-  `TimeoutError`, the interpreter adds an environment variable of its own, and a connect to
-  127.0.0.2 waits before it times out. It fails when either fix is reverted.
 - `hand-off-number`: a senior hands its junior off with the number of the issue, then with that of
   its pull request, and a record that names the issue is put in the place of the second
   (nifeos/agent_workflow#554). It fails when the first is recorded, or when `junior-start` leaves
   the other waiting for the next pass.
+- `instructions-reordered`: a session that was told its two `AGENTS.md` files in another order than
+  the launcher names them in is continued (nifeos/agent_workflow#738). It fails when the stand-in
+  for opencode refuses the order, as opencode does, or when the session does not keep its own.
 
 A run prints `rehearsal <scenario>: pass (<seconds> s)` or `FAIL` with each failed expectation, and
 its exit status is 0 only when every scenario passes. `jq` must be on `PATH`.
 
 What runs for real: `script/opencode_junior` with its orchestrator state and queue,
 `script/agent_id`, the repo-owner scripts `lease.py`, `triage.py`, `ledger.py`, `trust.py` and
-`deps.py`, `script/pr_wait`, `script/review_wait`, `script/rework_report`,
-`script/sandbox_token.py`, `script/sandbox_egress.py`, `script/orchestrator status` and
+`deps.py`, `script/pr_wait`, `script/review_wait`, `script/orchestrator status` and
 `script/orchestrator pass --dry-run`. Each runs as a process under a scratch home, state folder and
 cache, so no token or configuration of the host reaches it. The scenarios are in `script/rehearsal`
 and the role scripts are in `script/fixtures/rehearsal/`.
@@ -175,15 +167,14 @@ What is stood in for: opencode is `script/fixtures/opencode_junior/fake_opencode
 `gh` is `script/fixtures/rehearsal/gh`, which keeps one JSON file of state and answers only the
 calls the scenario makes. Any other call, any unknown GraphQL query and any unknown repository or
 number is refused and fails the scenario, so a new call in a script is never answered with an empty
-success. In `rework-report-macos`, a stand-in `git` gives macOS's answer to `\b` in a `grep -E`
-pattern and runs the real `git` otherwise. In `sandbox-macos`, stand-ins give the macOS socket and
-Python 3.9 timeout answers and run the real scripts otherwise. Each of those shell scripts, and
+success. Each of those shell scripts, and
 `claude`, marks each command it takes from a definition with `# from <file>: <text>`, and a
 scenario fails before it runs when that text is no longer in the file.
 
 What it cannot show: whether a model follows its definition, or which issues it judges to belong
-together. No junior runs: `hand-off-number` rehearses the request for one, and a start that is
-refused. Of `script/orchestrator pass` only the
+together. No junior does a lane's work in any scenario: `hand-off-number` rehearses the request and
+a start that is refused, and the junior of `instructions-reordered` only starts, ends and is
+continued. Of `script/orchestrator pass` only the
 dry run is run, in `provider-refuses`, `local-fault` and `slots-kept`, since a real pass refuses
 to run inside a session the launcher started and a scenario must pass there; `reviewer-refused` runs
 `script/review_wait next` and `script/opencode_junior drain` in place of a pass. Its returning
@@ -219,10 +210,10 @@ do.
 ## Model routing
 
 `script/opencode_junior` holds the routing table in `ROUTES`. Every role runs on DeepSeek V4.1
-Flash 1214 (`vercel/deepseek/deepseek-v4.1-flash-1214`) (#621). A lane's class picks its senior's
-model as `script/senior_model`'s docstring says, including the four-condition security test: every
-senior lane that is not security work, whatever its kind, runs on DeepSeek V4.1 Flash 1214 under
-opencode (`standard`), and a security lane's senior runs on Claude Opus under Claude Code (`opus`).
+Flash 1214 (`vercel/deepseek/deepseek-v4.1-flash-1214`) (#621). A lane's class picks its reviewers
+as `script/senior_model`'s docstring says, including the four-condition security test: every senior
+lane, whatever its kind, runs on DeepSeek V4.1 Flash 1214 under opencode (`standard`); a security
+lane gets the engineer of every other lane, and its plan and final reviews run on Claude Opus.
 A senior lane is still bracketed (#42): the senior writes the specification, the junior carries it
 out, and a fresh senior judges the result, except a small lane that the trial of #768 picks, where
 the senior makes the change itself (`agents/senior-engineer.md`, "Making the change itself"). A
@@ -235,6 +226,23 @@ The launcher writes each route into `opencode/agents/<role>.md`, and `script/ope
 fails when a role has no route, when a routed model has no `TRAILERS` row, or when
 `opencode/opencode.json` does not pin it to one host. A role or model outside the table is refused,
 never replaced by a default. `agents/README.md` carries the same table.
+
+Which model serves a review comes from `[models.capabilities]` in the repo-owner configuration
+(`agents/repo-owner/config.toml`, and a host's own file). Its keys are capability names: each role
+of `ROLES` (`repo-owner`, `senior-engineer`, `lane`, `pull-request-reviewer`, `junior-engineer`,
+`research-gatherer`, `shepherd`, `technical-writer`, `organization-steward`), `security-engineer`,
+`senior-fallback`, and the review capabilities `plan-review`, `plan-review-again`, `code-review`,
+`security-review` and `low-risk-review`. Each capability is an ordered list of entries, each with
+`model` or `route` (a role of `[models.routes]`), `non_public` (default false: public work only)
+and `runs` (default 1). `script/model_capabilities` reads the ordered list and chooses the first
+entry that can answer: it may see the work, its runs are not used up, its provider takes calls
+(`vercel/` while `script/provider_hold.py` holds the policy's `flash_host`, and `claude-code/`
+while `claude-usage.json` under two hours old says rejected or a full week), and a low-risk review
+uses the low-risk snapshot. `script/review_wait` asks it for a review's capability and model and
+posts the model choice on the pull request; when no entry can answer the review waits, and
+`script/orchestrator status` prints `review wait <pull request> <waiting>` with its reason. The
+defaults keep every role's model and the review models named below; the launcher, effort and panels
+are #876.
 
 ## What serves the Flash routes
 
@@ -898,6 +906,15 @@ repositories to add and to remove, and it counts private repositories without na
 holds no run time, so a mismatch that persists leaves it alone, and a failed read touches no issue.
 The repo owner of that repository runs it at most once a day.
 
+### The final review
+
+`script/post_review` posts a final review in nifeos or partsfoundry, taking the event from the
+review text: `merge as is` is an approval; a Blocking finding or `do not merge until the blocking
+items are fixed` is a request for changes; `merge after the should-fix items` or `needs the
+architect`, with no Blocking finding, is a comment. The review posts through the reviewer App, and
+a later review dismisses an earlier approval or request for changes that it contradicts. The login
+never approves: without an App token it posts a comment. Nothing requires the approval yet (#686).
+
 ## Heavy commands
 
 Every heavy command of the fleet (a build, clippy, a whole lint or test suite, a proof, fuzzing,
@@ -954,18 +971,25 @@ The exit statuses, and what the limit does not count, are in the docstring of `s
 
 A clone, a `target` folder or other large scratch file goes under
 `${TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/tmp}`, which is on disk when `TMPDIR` is unset or names
-a disk. `/tmp` is memory on many hosts. A host whose runs come from a timer should give them a
-`TMPDIR` on disk.
+a disk. `/tmp` is memory on many hosts. A run of `script/opencode_junior` has a `TMPDIR` of its
+own on disk, `<cache>/tmp/runs/<session>`, where `<cache>` is `$XDG_CACHE_HOME` and else `~/.cache`
+(`script/run_scratch.py`). The launcher removes it when the run ends, except that the folder of a
+`junior-engineer` run that no signal and no token ceiling ended stays, with `<session>.kept` beside
+it, for a day so that `continue` finds it. A clone or worktree that must outlive the run, such as
+the one a lane works in, goes outside it, since `start` and `hand-off` refuse a worktree in
+`<cache>/tmp/runs` and `script/review_wait add` refuses one too. `script/opencode_junior status`
+prints the size and the running, kept and dead folders.
 
 ```
 script/scratch_sweep              print what it would remove, and remove nothing
 script/scratch_sweep --delete     remove it
 ```
 
-It removes folders whose names end `-<number>` in `pr-review`, in the scratch root and in
-`/tmp/pr-review`. It keeps one that holds `.keep`, has anything changed in the last 24 hours, cannot
-be read in full, reaches another file system, or is used by a process of yours. Nothing runs it by
-itself.
+It removes folders whose names end `-<number>` in `pr-review`, in
+`${XDG_CACHE_HOME:-$HOME/.cache}/tmp`, in `TMPDIR` when that is set, and in `/tmp`. It keeps one
+that holds `.keep`, has anything changed in the last 24 hours, cannot be read in full, reaches
+another file system, or is used by a process of yours. Nothing runs it by itself. The review files
+beside those folders stay until a person removes them.
 
 ## The sandbox
 
@@ -1026,6 +1050,17 @@ one. `serve` runs the broker in a process of its own, which writes `ready`, serv
 input ends and then revokes, so a launcher that is killed leaves no token live and never holds one.
 `serve` ignores `SIGTERM`, `SIGINT`, `SIGHUP` and `SIGQUIT`, and keeps the token out of a core dump
 and its memory from other processes of the user. `script/sandbox run --token` starts it.
+
+`script/sandbox_model.py` is a proxy for outside the sandbox that holds one model credential,
+listens on a Unix socket and passes model calls to one fixed provider. Its three routes are `vercel`
+to the Vercel AI Gateway, with the `vercel` key from opencode's store; `claude` to Anthropic, with
+the access token of Claude Code's login; and `gateway` to the address in the host's
+`opencode.json`, with the key file that the same file names. A session gets an address on its
+loopback and no credential, and the proxy does not read the body, so a provider feature that
+fetches an address on its own can send out what the session can read. `serve` runs the proxy in a
+process of its own, which writes `ready`, serves until its standard input ends and keeps the
+credential out of a core dump and its memory from other processes of the user. Nothing starts it
+yet (#773).
 
 Everything a sandbox writes is tainted: a process outside a sandbox never runs git, opencode, an
 editor or anything else that reads repository configuration or hooks in a session directory,
@@ -1178,18 +1213,19 @@ Some work stays on Claude:
   V4.1 Flash 1214 juniors through `script/opencode_junior`.
 - The Claude Sonnet senior of a lane whose plan was sent back twice. It runs under Claude Code,
   and `script/opencode_junior` starts it from `STOP sonnet-fallback` when the pull request proves it
-  due (`skills/queue/SKILL.md`, "The Sonnet senior"); a security lane is always refused.
-- The Claude plan and final reviews of a Flash lane, and the senior and reviews of a security
-  lane. They run under Claude Code on the subscription, never through a gateway. A plan review runs
-  on Claude Sonnet 5.6 unless the lane is security work, and every other review on Claude Opus 5.6,
-  save the final review of a low-risk pull request (documents, issue forms and pins of our own
-  repositories), which runs on DeepSeek V4.1 Flash 1214 (#750). `script/review_wait` picks the
-  model, and reads the class from the pull request at its head.
-  The launcher runs a reviewer on Claude Opus and refuses
-  every other role on it save the senior of a security lane, or of a security issue that has no
-  pull request, within the host's `claude_seniors`, 0 when absent. At 0 the principal starts that
-  senior; over 0 a pass does, from the pull request of the lane or, where it has none, from the
-  issue (`skills/queue/SKILL.md`, "The Opus senior"). The launcher also accepts Claude Sonnet 5.6
+  due (`skills/queue/SKILL.md`, "The Sonnet senior").
+- The Claude plan and final reviews of a Flash lane, and the plan and final reviews of a security
+  lane. They run under Claude Code on the subscription, never through a gateway. The model comes
+  from `[models.capabilities]` in the repo-owner configuration, whose defaults are the models named
+  here: a plan review runs on Claude Sonnet 5.6 unless the lane is security work, and every other
+  review on Claude Opus 5.6, save the final review of a low-risk pull request (documents, issue
+  forms and pins of our own repositories), which runs on DeepSeek V4.1 Flash 1214 (#750).
+  `script/review_wait` picks the model from the capability settings, and reads the class from the
+  pull request at its head.
+  The launcher runs a reviewer on Claude Opus and refuses every other role on it. The senior of a
+  private report is started by the principal on Claude Opus, in a Claude Code session of its own,
+  not through the launcher (`skills/queue/SKILL.md`, "Security lanes"). The launcher also accepts
+  Claude Sonnet 5.6
   for a plan review of a lane that is not security work, and refuses it for every other review. A
   review that Opus 5.6 declines runs once more on Opus 5.5 (`script/review_wait`). The brief of a
   final review gets a last line, `Review kind: <line>`, that says whether the review is short or
@@ -1288,8 +1324,9 @@ interactive sessions. Only a person runs `pause`, `stop` and `start`: all three 
 session the launcher started, and `status` is allowed there, since it changes nothing. A damaged
 gate, which refuses every start and every command of `script/orchestrator`, is repaired by removing
 the `gate` key from the orchestrator's state file while no launcher runs; no key means started.
-`script/orchestrator timer off` and `script/orchestrator take` are the two commands that a damaged
-gate does not refuse.
+`script/orchestrator timer off`, `script/orchestrator take` and `script/orchestrator shutdown
+install` are the commands that a damaged gate does not refuse, and `script/orchestrator shutdown`
+reads it only when the host is stopping.
 
 To power cycle at once, a person runs `script/orchestrator stop`. It refuses new starts as a pause
 does, waits 10 minutes for the runs that go to finish by themselves, then ends each one that is left
@@ -1310,6 +1347,39 @@ pass returns a senior for a junior that `stop` ended, within the limits of
 `script/orchestrator_pass.py`, and the next sweep queues an interrupted review again. No pass
 returns a run listed as `lost`: a person continues it or starts it again.
 
+To stop the fleet in a hurry, run `script/orchestrator stop --now`: it refuses new starts, signals
+each run at once, and writes the interrupted list before the first signal. For a shutdown of the
+host, a service can do it without a person:
+
+First disable and remove any other unit on the host that runs `script/orchestrator stop` at shutdown
+(`systemctl disable --now <unit>`). With two, the gate can lose its reason.
+
+The service needs root, so a person installs it from the checkout that the fleet runs from with
+`sudo script/orchestrator shutdown install`. It writes
+`/etc/systemd/system/agent-workflow-shutdown.service` with that checkout, the user who ran sudo,
+that user's home and the `PATH` that `sudo` gives the command, which on Ubuntu is its `secure_path`
+and not the `PATH` of the shell, runs `systemctl daemon-reload`, enables it and restarts it, and
+prints `shutdown on`. A refusal prints `orchestrator: <message>` and exits 1.
+`shutdown install` runs the code of this checkout as root, so run it only from the fleet's
+checkout, at a commit of `origin/main`, with no local change (`git status`). It refuses a checkout
+on a branch and one whose git state cannot be read. `script/orchestrator status` prints `shutdown
+on`, `shutdown off`, `shutdown unread` or `<UnitFileState> and <ActiveState>` for it; `shutdown off`
+without a unit file runs no command. Run `shutdown install` again when the checkout, the `PATH` or
+the unit file changes.
+
+The service runs `script/orchestrator shutdown` in its `ExecStop`, ordered after
+`user@<uid>.service` and `network-online.target`, so on shutdown it is stopped before both, with
+`TimeoutStopSec=60`. It does nothing unless `systemctl is-system-running` says `stopping`, so a
+restart of the service alone and a shutdown that is cancelled leave the fleet alone. Otherwise it
+stops the fleet as `stop --now` does, and writes what it prints to the journal
+(`journalctl -u agent-workflow-shutdown`). The command gives up after 50 seconds and the unit's
+`TimeoutStopSec=60` ends the service within 60. The interrupted list is written before the first
+signal; when the command gives up the shutdown goes on, and the runs that had not ended stay listed.
+A run started from a login session is in that session's scope, which systemd stops at the same time
+as this service, so it can end before the list is written and be missing from it; runs that a pass
+started are listed. The gate says `stopped since <time> (shutdown)` after it. A pause or stop by a
+person that was already there stays as it was.
+
 ### One pass
 
 A senior engineer that the launcher started may not start its junior, so it leaves a hand-off record
@@ -1320,29 +1390,28 @@ sweep or an earlier pass queued (`script/review_wait next`), the juniors whose h
 starts that the launcher queued (`script/opencode_junior drain`, once for each), a senior for each
 junior that ended and that nobody took in ten minutes, or whose taker started no senior within
 five, the Claude Sonnet senior of each lane that is
-due and, over a `claude_seniors` of 0, the Claude Opus senior of each security lane that is due, a
+due, a
 senior for each lane whose senior ended with nothing to wait for, or with a wait whose named items
 have all ended (`script/orchestrator_idle.py`; `script/sonnet_fallback.py`, "WHAT ENDS A WAIT"), the
-hourly sweep when it is due, the watch runs that an ended sweep, shepherd or senior asks for, over a
-`claude_seniors` of 0 the first Claude Opus senior of one security issue that has no pull request,
+hourly sweep when it is due, the watch runs that an ended sweep, shepherd or senior asks for,
 and then a repository owner in each repository that passes the seating tests of
 `skills/queue/SKILL.md`, while two slots are free for each. A sweep is due when the previous one
 began an hour ago or longer and none runs or is queued, and it needs one slot. The two free slots
 are for the owner and its first lane. A running owner that has no lane keeps the second one, in
 later passes too, and only new owners are held back by it. Reviews run on the Claude subscription,
 so they start whatever the credit word of the fleet's provider is, save the final review of a
-low-risk pull request, which runs on DeepSeek V4.1 Flash 1214: the launcher refuses it while that
-provider holds its starts. Under `order =
+low-risk pull request, which runs on the first entry of `low-risk-review` that can answer
+(DeepSeek V4.1 Flash 1214 by default): while that provider holds its starts, `script/review_wait`
+skips that entry and runs the next one, or waits. Under `order =
 "earliest-deadline-first"` a hand-off behind an earlier queued deadline waits for a later pass. For
-an ended junior, a pass returns a senior only where a Flash senior specified the lane, and it releases the junior's
-owner first (`script/orchestrator_pass.py`, "THE RETURNS"). It starts the Sonnet senior of a lane
+an ended junior, a pass returns a senior only where a Flash or a Claude Opus engineer specified the
+lane, and it releases the junior's owner first (`script/orchestrator_pass.py`, "THE RETURNS"). It
+starts the Sonnet senior of a lane
 with `STOP sonnet-fallback` on the STOP, after an answered review, after its junior's end and after
-the end of a named wait (`script/orchestrator_sonnets.py`, "THE SONNET SENIORS"), and, over a
-`claude_seniors` of 0, the Opus senior of a security lane after an answered review, after its
-junior's end and after the end of a named wait ("THE OPUS SENIORS" there).
-It starts the first Opus senior of a security issue from the issue, once a trusted
-account has labelled it `security` (`script/orchestrator_opus_issues.py`). Where only a person or
-another agent can clear what stops the start of a Claude senior, Sonnet or Opus, it asks on the pull
+the end of a named wait (`script/orchestrator_sonnets.py`, "THE SONNET SENIORS"). Before it
+starts one, it can put a clean worktree that is on no branch back on the branch of the lane.
+Where only a person or
+another agent can clear what stops the start of a Claude Sonnet senior, it asks on the pull
 request, or on the issue where there is none. It returns a senior for an ended junior while a sweep
 runs too, and one for an idle lane too. The latter leaves the owner line, so a pass starts none
 while a senior that a `subagent` call began in the last 10 minutes has no session state and does not
@@ -1370,7 +1439,14 @@ no pass starts anything until these are put back`, and the second of them wrote 
 `pass.log` as an `ORCHESTRATOR` line. Last it prints the `standing` line of the standing lanes and
 then one `task` or `waits` line for each, oldest first, with its reason. After those lines it
 prints one `task <session> <m>m lane=<lane> has given no output` line for each live run with no
-output for an hour, oldest first, computed afresh on each call.
+output for an hour, oldest first, computed afresh on each call. Finally it prints `message <line>`
+for each non-empty line of `executive-message.md` beside the policy file, in order, or `message
+unread` when that file cannot be read. It also prints a `finding <days>d <text>` line for each
+finding of the daily wait check (`agents/repo-owner/scripts/findings.py`) that is still present two
+days after it was first seen, and `findings: unread` when its state cannot be read, and
+`findings: last checked <YYYY-MM-DD>` when its state is two days old or more. A pass runs that
+check at most once a UTC day, records its findings in `findings.json` in the pass folder, and notes
+`findings <n>` on its line when it found any.
 
 A pass that leaves work waiting with no slot free keeps the slots that this work needs: for 10
 minutes the launcher refuses new work those slots, so that a new lane does not take one before the
@@ -1398,16 +1474,13 @@ and about 1 for a small remainder, and once an hour 1 search request; at a pass 
 is 288 REST requests a day and 288 times those GraphQL points. With a slot free, a start left and
 the credit, it also
 reads the draft pull requests for the Sonnet seniors, about 3 GraphQL points for each 50, and, while
-a lane has a STOP or waits for a review of itself or, over a `claude_seniors` of 0, a security lane
-is open, 2 REST requests for the member lists. Only while a senior ended here
+a lane has a STOP or waits for a review of itself, 2 REST requests for the member lists. Only while a senior ended here
 within a day, it reads the drafts once more for the
 idle lanes and the reviews, about 3 GraphQL points for each 50, with a sweep running too, and one
 GraphQL request for each review that it asks for, with one more for each further 100 files of that
 pull request. It also makes one REST request for each item that
 a lane waits for, once in a pass: for an idle lane that is otherwise due, and for a lane of a Claude
-senior whose wait names items. Over a
-`claude_seniors` of 0, each pass that has a slot free makes one search
-request more, and for each labelled issue that it looks at, the reads of the seating tests. It also
+senior whose wait names items. It also
 costs one `git fetch`, and, where following `stable` is on, one more GraphQL request to read the
 record. A pass that has a new junior end to read costs one GraphQL point more. When GitHub does not
 know one of those pull requests, it costs one more for each. The full check of a repository runs at
@@ -1460,8 +1533,7 @@ that runs away and is not a budget. 200 is above the
 roughly 165 starts that the 24 hours before it was chosen would have made, with 99 senior runs and
 65 owner seats on one host. Passes stop seating owners at 80 percent of it, so that the rest of the
 day's starts finish work that is already open: reviews, juniors, queued starts, returns, Claude
-seniors, sweeps and watch runs. The first Claude senior of a security issue is new work, and still
-starts. The line of the pass, which `script/orchestrator status` prints, then says when seats or
+seniors, sweeps and watch runs. The line of the pass, which `script/orchestrator status` prints, then says when seats or
 starts come back. That share is 160 of the default 200, so a host whose passes and chains make
 more than that in a day seats no owner for part of it. For seats all day, set
 the value above the day's starts
@@ -1481,8 +1553,8 @@ names are provisional.
 
 `[pass]` may also hold `new_work_status`, the `http://` or `https://` address of the gateway's
 status; absent is no address. A pass in which a new lane could still start asks it once. While it
-answers `start_new_work` false, the pass starts no Claude Opus senior of a security issue and seats
-owners only for a red `main`, and its line ends with `cheap-routes-busy` unless the seats ended it
+answers `start_new_work` false, the pass seats owners only for a red `main`, and its line ends with
+`cheap-routes-busy` unless the seats ended it
 with another word; work that is under way still starts, and a start that already waits in the queue
 goes on. After two hours of false in a row the pass starts new work again, and a status that cannot
 be read holds nothing. The key belongs in the file only once every checkout that this host runs from
@@ -1556,14 +1628,67 @@ login GraphQL points.
 A pass starts, within the limits above: the plan and final reviews that wait for a slot; the juniors
 whose hand-offs wait; the senior that follows a junior; the starts that the launcher queued; the
 hourly sweep; the Claude Sonnet senior of a lane after a second send-back, which
-`script/opencode_junior` starts when the pull request proves it due; over a `claude_seniors` of 0,
-the Claude Opus senior of a security lane that is due, and the first one of a security issue that
-has no pull request; the watch runs that an ended sweep, shepherd or senior asks for; and a
-repository owner in each repository that has work. It does not start: the senior that answers a
-review, other than the Claude seniors above and a senior whose lane was left with no line, which a
-repository owner's turn or the next sweep starts; a run that a reboot or a signal cut short (nifeos/agent_workflow#387); where
-`claude_seniors` is 0, a senior on Claude for a security lane or issue; and anything that waits on a
-person's ruling. It merges nothing itself: the runs it starts arm pull requests by their own rules.
+`script/opencode_junior` starts when the pull request proves it due; the watch runs that an ended
+sweep, shepherd or senior asks for; and a repository owner in each repository that has work. It does
+not start: the senior that answers a review, other than the Sonnet senior above and a senior whose
+lane was left with no line, which a repository owner's turn or the next sweep starts; a run that a
+reboot or a signal cut short (nifeos/agent_workflow#387); and anything that waits on a person's
+ruling. It merges nothing itself: the runs it starts arm pull requests by their own rules.
+
+## The executive's checks
+
+The executive's hourly dial check and daily waits check run from systemd user timers of the host,
+not from the executive session. `script/executive_checks` starts one short executive run for a
+check and installs or removes the timers:
+
+```
+script/executive_checks dial
+script/executive_checks waits
+script/executive_checks set <dial> <value>
+script/executive_checks timer on
+script/executive_checks timer off
+```
+
+Each run reads its written procedure in `skills/executive-checks/SKILL.md` (`The hourly dial check`
+or `The daily waits check`), starts `opencode` with the definition `agents/executive.md` and the
+model from the host's route file (`OPENCODE_CONFIG`), with `vercel/deepseek/deepseek-v4.1-flash-1214`
+as the shipped default when no route file is named, and has a limit of 840 seconds. It runs even
+when the fleet is paused and does not depend on the fleet gate or `agent-workflow-pass.timer`. A
+check changes only what its procedure names, writes its line to `dial-log.md`, and appends a line
+to `executive-message.md` only when something needs the architect.
+
+A check changes a dial of the host policy file only through `script/executive_checks set <dial>
+<value>`, which checks the dial's limit, refuses a dial that a hold names, checks that the new
+policy loads and keeps a copy `orchestrator.toml.bak-<UTC time>`. A hold is a bullet under
+`## Holds` at the top of `directions.md`; both checks read that section first, and a hold stops a
+check changing that dial until its event has come.
+
+`timer on` installs four systemd user units from `script/systemd/`:
+`agent-workflow-executive-dial.service`, `agent-workflow-executive-dial.timer`,
+`agent-workflow-executive-waits.service` and `agent-workflow-executive-waits.timer`. The dial timer
+fires hourly at `*:13` UTC and the waits timer daily at `06:41` UTC. Both timers have
+`Persistent=true`, so a run missed while the host is off runs when it starts again, and both
+services load the optional gateway environment file
+`EnvironmentFile=-%h/.config/agent_workflow/gateway/environment`; a host whose gateway files are
+elsewhere adds a drop-in to each service as it does for the pass unit. `timer on` refuses a
+checkout on a branch, a shell that differs from the systemd user manager, and a missing `gh` or
+`git`, and warns when lingering is off: without `loginctl enable-linger`, no check runs while you
+are logged out, and logging out ends a check that is running. `timer off` disables and stops each
+check timer that exists.
+
+Before `timer on`, delete the two scheduled jobs in the open executive session and remove the
+instruction to create them from its handoff file.
+
+The names are provisional, minted in this lane (nifeos/agent_workflow#864): `script/executive_checks`
+with its commands `dial`, `waits`, `set <dial> <value>`, `timer on` and `timer off`, and the names
+`MAX_MODEL_KEY`, `route_file`, `route_model`, `DIALS`, `holds_keys`, `held_keys`, `parse_dial`,
+`replace_dial`, `set_dial` and `inside_set`;
+`skills/executive-checks/SKILL.md` with the heading `The executive's checks` and the sections `The
+hourly dial check` and `The daily waits check`; the `## Holds` section of `directions.md`; the four
+unit files `agent-workflow-executive-dial.service`, `agent-workflow-executive-dial.timer`,
+`agent-workflow-executive-waits.service` and `agent-workflow-executive-waits.timer`;
+`executive-message.md`; and in `script/orchestrator`, `executive_message_lines`, `MESSAGE_FILE` and
+`MESSAGE_SIZE_MAX`.
 
 ## The promoted commit
 
@@ -1636,8 +1761,23 @@ It costs one point of the GraphQL allowance, whatever the number of checkouts.
 
 `script/pull_request_body` reads and writes a pull request's body, and refuses a write when the
 body changed since the read, so an edit from an old copy does not erase an owner line or another
-session's text. GitHub has no conditional write of a body, so a window of about a second is left
-(BUGS in the script).
+session's text. It also refuses a body line that holds a closing keyword a negation precedes and an
+issue number follows, such as `does not close #99999`, names the line and sends nothing, because
+GitHub ignores the negation and closes the issue at the merge; fenced and inline code is ignored.
+GitHub has no conditional write of a body, so a window of about a second is left (BUGS in the
+script). `owner`, and the pass when it writes an owner line, add the `**Fleet:**`
+field (`script/fleet_owner.py`) when the line has none.
+
+## Closing an unmerged pull request
+
+`script/close_pull_request <owner>/<repo>#<N>` closes a lane pull request that cannot merge
+before its work is done, and leaves its branch. It refuses unless the pull request is open and
+unmerged and names at least one issue through its closing references, `Part of #N` or
+`Part of <owner>/<repo>#N` in its body, or `--issue <owner>/<repo>#<M>`. With `--done <text>
+--left <text>` it posts one comment with the `Branch:`, `Done:` and `Left:` lines on every linked
+issue before it closes the pull request. Without them it reads every linked issue and its
+comments, and refuses unless a trusted author's issue body or comment carries a matching `Branch:`,
+`Done:` and `Left:` block in one text. Dependabot pull requests are not changed by this command.
 
 ## Merge records
 
@@ -1688,6 +1828,23 @@ the row's `notes` (`senior_tokens=<n>`, `provider=<openrouter|vercel>` for a Fla
 `review_model=<MODEL>`, `review_tokens=<TOKENS>`) so the analysis can recompute the share and the
 input-equivalent figures when a weight changes.
 The rule and its assumptions are at the top of `script/trial_cost`.
+
+## The trial reviews
+
+`script/trial_review.py` keeps the trial of nifeos/agent_workflow#762, in which DeepSeek V4.1 Flash
+1214 reviews simple code changes beside Claude. `script/review_wait` offers it each pull request
+whose first final review by Claude has landed, and it keeps the commit, the base and the body of
+those that count. `script/trial_review.py status` lists the pairs and says how the trial stands.
+Claude's verdict stands, and no review changes its model by it. The top of the script says what is
+taken, what the numbers mean and what ends the trial. It starts no review yet
+(nifeos/agent_workflow#925).
+
+The executive reads both reviews of a posted pair and gives its numbers, outside every launched
+session:
+
+```sh
+script/trial_review.py score <owner>/<repo>#<N> --claude 1 --deepseek 0 --missed 1 --wrong-claude 0 --wrong-deepseek 2
+```
 
 ## Stalled lanes
 
@@ -1992,6 +2149,19 @@ review runs it in item 7 and makes each `refused` line Blocking
 nifeos/record checkout: `--record <path>`, or `$NIFE_RECORD`, or `../record`. The rules, the
 output and the exit codes are at the top of the script.
 
+## Pull request figures
+
+`script/pull_request_figures` prints the last 7 days' merge time figures and the open pull requests
+over 6 hours with their causes. It only reads GitHub with `gh api graphql`, runs no model and
+changes nothing. Its first line is `merged last 7 days: n=<N> median=<median> p90=<p90>`, its
+second `open over 6 hours: <k6>; over 24 hours: <k24>`, and each line after them names one open
+pull request over 6 hours, oldest first, as `  <owner>/<repo>#<N> <age>h <cause>`. The cause is the
+first that holds, in this order: a hold label, a fork, a draft, a merge queue entry, auto-merge, a
+conflict with the base, a failed check, running checks, and otherwise `nobody armed it`. The hourly
+sweep runs it and puts its lines in the report (`skills/queue/SKILL.md`, step 11).
+`script/opencode_junior wait --line` does not pass these lines, and `wait <session>` without
+`--line` does. The script's header states the query cost and exit codes.
+
 ## Stale pull requests
 
 `.github/workflows/stale-pull-requests.yml` in partsfoundry/crate-workflows is a reusable workflow
@@ -2014,8 +2184,8 @@ decides, so the rules have a selftest there. A second label, which the caller na
 `blocked-label` (`stuck` by default after v36 and `blocked` up to it; this repository passes
 `stuck`), marks the shapes that stall a merge candidate without looking idle: a conflicted branch, a
 BEHIND branch while armed, an armed branch whose required check fails, and a draft whose body
-carries no `Blocked on:` line. The same run opens one issue while the runner pool is starved and
-closes it once the pool runs again.
+carries no visible `Blocked on:` line. The same run opens one issue while the runner pool is starved
+and closes it once the pool runs again.
 
 The workflow lives in partsfoundry/crate-workflows, not here, because the crate repositories allow
 only GitHub's own actions, `taiki-e/install-action` and
@@ -2052,12 +2222,16 @@ jobs:
       contents: read
       issues: write
       pull-requests: write
-    uses: partsfoundry/crate-workflows/.github/workflows/stale-pull-requests.yml@<commit> # v27
+    uses: partsfoundry/crate-workflows/.github/workflows/stale-pull-requests.yml@<commit> # v37
     # Only for a repository with a message or hold labels of its own:
     with:
       message: Reports or releases the lane, please.
       exempt-labels: bump-blocked
 ```
+
+From v37 the called job names no permission of its own and takes what the calling job grants, so the
+`permissions:` block of the caller is the only limit on its token. Grant exactly these three: with
+less, a label or a comment is refused, and with more, the called workflow holds more than it needs.
 
 Limits:
 

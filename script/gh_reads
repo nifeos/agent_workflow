@@ -326,7 +326,7 @@ def check_login(harness):
             arguments, _plan(login={"out": b"login\n"}), environment)
         if (status, out) != (0, b"login\n") or _tokens(calls) != [token]:
             return f"{arguments!r} with {environment!r}: {status}, {out!r}, {calls!r}"
-    # The stand-in prints nothing: output nobody drains can hold a terminal open on macOS.
+    # The stand-in prints nothing, so output nobody drains does not hold a terminal open.
     status, _out, err, calls = harness.run(READ, stdout="terminal")
     if status != 0 or _tokens(calls) != [None]:
         return f"a terminal: {status}, {err!r}, {calls!r}"

@@ -75,7 +75,7 @@ THE CONTRACT OF `run`.
    st_ino]` of the working directory, inside a repository or not. `changed` compares it first, also
    when `top` is null, and returns `the working directory`. The comparison of `folder` takes `born`
    with it: the text that `stat -c %w .` prints, the time the folder was made, or null when that
-   command fails or is absent, as on macOS. When either differs, the working directory changed. The
+   command fails or is absent. When either differs, the working directory changed. The
    inode number alone is not enough: once the run has ended, ext4 can give the number of the
    deleted folder to the new one. `top` is the folder that `git rev-parse --show-toplevel` names.
    `head` is `git rev-parse HEAD`. `tree` is the SHA-256 of `git diff HEAD --binary --no-ext-diff
@@ -141,6 +141,8 @@ BUGS.
 - A process that the command starts in a session of its own is not in the group.
 - Standard input, and each other descriptor that the command inherits, is that of the call that
   starts the run. None is part of the key, so a later call with other input gets the first result.
+  One that is a copy of the call's own output, such as `3>&1`, keeps the shell call open until the
+  command ends.
 - A command that itself exits 76 is delivered as 76 with no message, so a session that follows the
   status alone runs it again without end.
 - The output comes at the end and not while the command runs.

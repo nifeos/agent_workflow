@@ -8,7 +8,6 @@ A scenario builds one temporary directory, from nothing: a home, a cache, a stat
 configuration folder, a data folder, a scratch orchestrator policy and the stand-in for `gh`. It
 then runs the real `script/opencode_junior`, its orchestrator state and queue, `script/agent_id`,
 `lease.py`, `triage.py`, `ledger.py`, `trust.py`, `deps.py`, `script/pr_wait`, `script/review_wait`,
-`script/rework_report`, `script/sandbox_token.py`, `script/sandbox_egress.py`,
 `script/orchestrator status` and `script/orchestrator pass --dry-run`, each as a process, with
 `script/fixtures/opencode_junior/fake_opencode` in place of opencode,
 `script/fixtures/rehearsal/claude` in place of Claude Code and `script/fixtures/rehearsal/gh` in
@@ -48,18 +47,14 @@ seat. `host-restarts` fails when an interrupted run is counted as going, is not 
 slot, or when a queued start is lost. In `slots-kept` a lane holds the only slot and a second is
 queued, a dry pass counts it, the slots are kept for it, and a third lane started when the first has
 ended is queued behind the second. `slots-kept` fails when a pass does not count waiting work, when
-new work takes a kept slot, or when a queued start does not get it. In `rework-report-macos`,
-`script/rework_report --selftest` runs with a stand-in `git` that answers a `grep -E` pattern with
-`\\b` as macOS git does, with no match. It fails when a milestone status pattern again relies on GNU
-`\\b`, or when the report stops matching the exact statuses. In `sandbox-macos`, the self-tests of
-`script/sandbox_token.py` and `script/sandbox_egress.py` run with stand-ins for the macOS socket
-answers and Python 3.9 timeouts: a full backlog refuses with ECONNREFUSED, `shutdown()` on a
-listening Unix socket raises ENOTCONN, `socket.timeout` is not `TimeoutError`, the interpreter adds
-an environment variable of its own, and a connect to 127.0.0.2 waits before it times out. It fails
-when either fix is reverted. In `hand-off-number`, a senior hands its junior off with the number of
-the issue and then with that of its pull request, and a record that names the issue is put in the
-place of the second (nifeos/agent_workflow#554). It fails when the first is recorded, or when
-`junior-start` leaves the other waiting for the next pass.
+new work takes a kept slot, or when a queued start does not get it. In `hand-off-number`, a senior
+hands its junior off with the number of the issue and then with that of its pull request, and a
+record that names the issue is put in the place of the second (nifeos/agent_workflow#554). It fails
+when the first is recorded, or when `junior-start` leaves the other waiting for the next pass. In
+`instructions-reordered`, a session
+that was told its two `AGENTS.md` files in another order than the launcher names them in is
+continued (nifeos/agent_workflow#738). It fails when the stand-in for opencode refuses the order, as
+opencode does, or when the session does not keep its own.
 
 Each scenario prints `rehearsal <name>: pass (<seconds> s)` or `rehearsal <name>: FAIL`, then one
 line for each failed expectation with what it got and wanted, then the output files of the role
@@ -76,8 +71,8 @@ is still in its file, with runs of white space in both made one space, and fails
 rehearsal instead of passing a command nobody runs.
 
 BUGS.
-- No junior runs in any scenario: `hand-off-number` rehearses the request and a start that is
-  refused, and not one that starts a junior.
+- No junior does a lane's work in any scenario: `hand-off-number` rehearses the request and a start
+  that is refused, and the junior of `instructions-reordered` only starts, ends and is continued.
 - Which issues belong together is a model's judgment and is not rehearsed: `issues-bundled` names
   them.
 - The refill comes from the next seat. A seat that has filled the pool does not launch again when
@@ -106,12 +101,14 @@ BUGS.
 
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 import re
 import shlex
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -255,10 +252,6 @@ def refilled_state():
 
 def one_example_state():
     return github_state({'nifeos/example': triaged_repository('nifeos/example')})
-
-
-def empty_state():
-    return github_state({})
 
 
 def bundled_state():
@@ -1496,9 +1489,16 @@ def reviewer_refused(scenario, tmp, out, env):
                     (issue.get('state'), issue.get('state_reason')), ('CLOSED', 'completed'))
     scenario.expect('step 7: the owner of the pull request is `none`', owner_released(), True)
     reviews = numbered(3).get('reviews') or [{}]
+    scenario.expect('step 7: the review-post output says no approval',
+                    '; no approval: ' in read_text(os.path.join(folder, 'review-post')), True)
+    scenario.expect('step 7: the review is COMMENTED', reviews[0].get('state'), 'COMMENTED')
     scenario.expect('step 7: the body records the review',
                     f'Code review: {reviews[0].get("html_url")}; each finding answered.'
                     in numbered(3).get('body', ''), True)
+    choices = [one.get('body', '').strip() for one in numbered(3).get('comments') or []
+               if one.get('body', '').startswith('Model choice for ')]
+    scenario.expect('step 7: the model choice is posted on the pull request', choices,
+                    ['Model choice for security-review: claude-code/claude-opus-5.6 ran.'])
     status = Status(scenario, out, env, 'step-7-status')
     scenario.expect('step 7: slots 1/2, one queued and no review',
                     (status.used, 'queue 1' in status.lines,
@@ -2093,162 +2093,6 @@ def host_restarts(scenario, tmp, out, env):
     scenario.expect('step 8: refused is empty', state['refused'], [])
 
 
-_TOKEN_MACOS = r'''import errno, importlib.util, os, shlex, socket, sys
-
-class MacSocket(socket.socket):
-    def connect(self, *args, **kwargs):
-        try:
-            return super().connect(*args, **kwargs)
-        except BlockingIOError:
-            raise ConnectionRefusedError(
-                errno.ECONNREFUSED, os.strerror(errno.ECONNREFUSED)) from None
-
-    def shutdown(self, how):
-        if (self.family == socket.AF_UNIX
-                and self.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN)):
-            raise OSError(errno.ENOTCONN, os.strerror(errno.ENOTCONN))
-        return super().shutdown(how)
-
-socket.socket = MacSocket
-here = os.path.dirname(os.path.abspath(__file__))
-python_cf = os.path.join(here, "python-cf")
-with open(python_cf, "w", encoding="ascii") as handle:
-    handle.write("#!/bin/sh\nexport __CF_USER_TEXT_ENCODING=made-up\n"
-                 "exec " + shlex.quote(sys.executable) + ' "$@"\n')
-os.chmod(python_cf, 0o755)
-spec = importlib.util.spec_from_file_location("sandbox_token", sys.argv[1])
-module = importlib.util.module_from_spec(spec)
-sys.modules[spec.name] = module
-platform = sys.platform
-sys.platform = "darwin"
-try:
-    spec.loader.exec_module(module)
-finally:
-    sys.platform = platform
-module.STOP_TIMEOUT = 2
-sys.executable = python_cf
-sys.exit(module.main(["--selftest"]))
-'''
-
-_EGRESS_MACOS = r'''import errno, importlib.util, os, socket, sys, tempfile
-
-class SocketTimeout(OSError):
-    pass
-
-original_timeout = socket.timeout
-socket.timeout = SocketTimeout
-
-class Python39Socket(socket.socket):
-    def recv(self, *args, **kwargs):
-        try:
-            return super().recv(*args, **kwargs)
-        except (TimeoutError, original_timeout):
-            raise SocketTimeout("timed out") from None
-
-    def recv_into(self, *args, **kwargs):
-        try:
-            return super().recv_into(*args, **kwargs)
-        except (TimeoutError, original_timeout):
-            raise SocketTimeout("timed out") from None
-
-    def accept(self):
-        try:
-            return super().accept()
-        except (TimeoutError, original_timeout):
-            raise SocketTimeout("timed out") from None
-
-    def shutdown(self, how):
-        if (self.family == socket.AF_UNIX
-                and self.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN)):
-            raise OSError(errno.ENOTCONN, os.strerror(errno.ENOTCONN))
-        return super().shutdown(how)
-
-socket.socket = Python39Socket
-here = os.path.dirname(os.path.abspath(__file__))
-python_mac = os.path.join(here, "python-mac")
-patch = (
-    "import socket, time\n"
-    "_create = socket.create_connection\n"
-    "def create_connection(address, *args, **kwargs):\n"
-    "    if address[0] == '127.0.0.2':\n"
-    "        time.sleep(kwargs.get('timeout', 5) + 0.5)\n"
-    "        raise TimeoutError('timed out')\n"
-    "    return _create(address, *args, **kwargs)\n"
-    "socket.create_connection = create_connection")
-with open(python_mac, "w", encoding="ascii") as handle:
-    handle.write(
-        "#!/usr/bin/env python3\n"
-        "import os, sys\n"
-        f"REAL = {sys.executable!r}\n"
-        f"PATCH = {patch!r}\n"
-        "args = sys.argv[1:]\n"
-        "if '-c' in args:\n"
-        "    index = args.index('-c') + 1\n"
-        "    if index < len(args):\n"
-        "        args[index] = PATCH + '\\n' + args[index]\n"
-        "os.execv(REAL, [REAL] + args)\n")
-os.chmod(python_mac, 0o755)
-spec = importlib.util.spec_from_file_location("sandbox_egress", sys.argv[1])
-module = importlib.util.module_from_spec(spec)
-sys.modules[spec.name] = module
-spec.loader.exec_module(module)
-sys.executable = python_mac
-sys.exit(module.main(["--selftest"]))
-'''
-
-
-def sandbox_macos(scenario, tmp, out, env):
-    """The sandbox scripts' self-tests under stand-ins for the macOS socket answers."""
-    token_sim = os.path.join(tmp, 'token-mac-sim.py')
-    egress_sim = os.path.join(tmp, 'egress-mac-sim.py')
-    with open(token_sim, 'w', encoding='utf-8') as f:
-        f.write(_TOKEN_MACOS)
-    with open(egress_sim, 'w', encoding='utf-8') as f:
-        f.write(_EGRESS_MACOS)
-    script_dir = os.path.join(env['REHEARSAL_ROOT'], 'script')
-    result = run([sys.executable, token_sim, os.path.join(script_dir, 'sandbox_token.py')],
-                 env, timeout=180)
-    scenario.write(out, 'sandbox-token-macos', result.stdout + result.stderr)
-    scenario.expect('sandbox_token selftest passes under macOS socket semantics',
-                    (result.returncode, first_line(result.stdout)),
-                    (0, 'sandbox_token selftest: 12 cases pass'))
-    result = run([sys.executable, egress_sim, os.path.join(script_dir, 'sandbox_egress.py')],
-                 env, timeout=180)
-    scenario.write(out, 'sandbox-egress-macos', result.stdout + result.stderr)
-    scenario.expect('sandbox_egress selftest passes under macOS socket and Python 3.9 timeout semantics',
-                    (result.returncode, first_line(result.stdout)),
-                    (0, 'sandbox_egress selftest: 19 cases pass'))
-
-
-def rework_report_macos(scenario, tmp, out, env):
-    """`script/rework_report --selftest` with a `git` that answers `\\b` as macOS does."""
-    bin_dir = os.path.join(tmp, 'bin')
-    os.makedirs(bin_dir, exist_ok=True)
-    real_git = shutil.which('git', path=env['PATH'])
-    if real_git is None:
-        scenario.failures.append('git is on PATH: got None, want a git binary')
-        return
-    stand_in = os.path.join(bin_dir, 'git')
-    with open(stand_in, 'w', encoding='utf-8') as f:
-        f.write('#!/bin/sh\n'
-                'after_grep=0\n'
-                'for arg in "$@"; do\n'
-                '    if [ "$after_grep" = 1 ]; then\n'
-                "        case \"$arg\" in *'\\b'*) exit 1 ;; esac\n"
-                '    fi\n'
-                '    [ "$arg" = grep ] && after_grep=1\n'
-                'done\n'
-                f'exec {shlex.quote(real_git)} "$@"\n')
-    os.chmod(stand_in, 0o755)
-    result = run([sys.executable, os.path.join(env['REHEARSAL_ROOT'], 'script',
-                                               'rework_report'), '--selftest'],
-                 env, extra={'PATH': bin_dir + os.pathsep + env['PATH']})
-    scenario.write(out, 'rework-report-selftest', result.stdout + result.stderr)
-    scenario.expect('rework_report selftest passes under a git grep with no \\b boundary',
-                    (result.returncode, first_line(result.stdout)),
-                    (0, 'rework_report selftest: 29 cases pass'))
-
-
 def hand_off_number(scenario, tmp, out, env):
     """A hand-off that names an issue as its pull request, asked for and already recorded."""
     repo = 'nifeos/example'
@@ -2256,6 +2100,7 @@ def hand_off_number(scenario, tmp, out, env):
     with open(brief, 'w', encoding='utf-8') as f:
         f.write('Carry out the specification.\n')
     for words in (['init', '--quiet', '-b', 'lane/2-example', worktree],
+                  ['-C', worktree, 'remote', 'add', 'origin', f'https://github.com/{repo}.git'],
                   ['-C', worktree, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
                    'commit', '--quiet', '--allow-empty', '-m', 'one']):
         made = run(['git', *words], env)
@@ -2337,6 +2182,83 @@ def hand_off_number(scenario, tmp, out, env):
     scenario.expect('refused is empty', load_json(env['REHEARSAL_GITHUB'])['refused'], [])
 
 
+def instructions_reordered(scenario, tmp, out, env):
+    """A continued session keeps the instruction files in the order opencode's store holds for it,
+    though the launcher names them from the outermost folder inwards (nifeos/agent_workflow#738)."""
+    home = os.path.realpath(env['HOME'])
+    worktree = os.path.join(home, 'worktree')
+    brief = os.path.join(tmp, 'brief.md')
+    with open(brief, 'w', encoding='utf-8') as f:
+        f.write('Carry out the specification.\n')
+    for words in (['init', '--quiet', '-b', 'lane/4-example', worktree],
+                  ['-C', worktree, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
+                   'commit', '--quiet', '--allow-empty', '-m', 'one']):
+        made = run(['git', *words], env)
+        if made.returncode != 0:
+            scenario.failures.append(f'the worktree: got {made.stderr!r}, want a repository')
+            return
+    home_rules = os.path.join(home, 'AGENTS.md')
+    worktree_rules = os.path.join(worktree, 'AGENTS.md')
+    with open(home_rules, 'w', encoding='utf-8') as f:
+        f.write('home rules\n')
+    with open(worktree_rules, 'w', encoding='utf-8') as f:
+        f.write('worktree rules\n')
+    store = os.path.join(tmp, 'opencode.db')
+    env.update(OPENCODE_DB=store, FAKE_OPENCODE_INSTRUCTIONS='1',
+               FAKE_OPENCODE_EXPORT='1', FAKE_OPENCODE_SAY='done')
+    launcher = junior_of(env)
+
+    def stored(session):
+        with contextlib.closing(sqlite3.connect(store)) as db:
+            row = db.execute(
+                'select b.value from instruction_state s join instruction_blob b on b.hash = '
+                "json_extract(s.current_values, '$.\"core/instructions\"') "
+                'where s.session_id = ?', (session,)).fetchone()
+        return [entry['path'] for entry in json.loads(row[0])] if row else []
+
+    def reverse(session):
+        with contextlib.closing(sqlite3.connect(store)) as db, db:
+            row = db.execute(
+                'select b.value from instruction_state s join instruction_blob b on b.hash = '
+                "json_extract(s.current_values, '$.\"core/instructions\"') "
+                'where s.session_id = ?', (session,)).fetchone()
+            value = json.dumps(list(reversed(json.loads(row[0]))))
+            digest = hashlib.sha256(value.encode('utf-8')).hexdigest()
+            db.execute('insert or replace into instruction_blob (hash, value) values (?, ?)',
+                       (digest, value))
+            db.execute('insert or replace into instruction_state (session_id, current_values) '
+                       'values (?, ?)', (session, json.dumps({'core/instructions': digest})))
+
+    started = run([launcher, 'start', worktree, brief, '--parent', 'none', '--detach',
+                   '--pull-request', 'nifeos/example#4'], env)
+    scenario.write(out, 'start', started.stdout + started.stderr)
+    session = session_of(started.stdout)
+    if session is None:
+        scenario.failures.append(f'the junior starts: got {started.stdout!r}, want a session')
+        return
+    waited = run([launcher, 'wait', session, '--timeout', str(scenario.limit())], env)
+    scenario.write(out, 'start-wait', waited.stdout + waited.stderr)
+    lines = waited.stdout.splitlines()
+    scenario.expect('start ends well',
+                    (waited.returncode, 'exit 0' in lines,
+                     [line for line in lines if line.startswith('error ')], stored(session)),
+                    (0, True, [], [home_rules, worktree_rules]))
+    # rehearsal: reverse the list to the order a session was told before #718
+    reverse(session)
+    continued = run([launcher, 'continue', worktree, session, brief, '--detach'], env)
+    scenario.write(out, 'continue', continued.stdout + continued.stderr)
+    if continued.returncode != 0:
+        scenario.failures.append(f'the junior continues: got {continued.returncode}, want 0')
+        return
+    waited = run([launcher, 'wait', session, '--timeout', str(scenario.limit())], env)
+    scenario.write(out, 'continue-wait', waited.stdout + waited.stderr)
+    lines = waited.stdout.splitlines()
+    scenario.expect('continue ends well',
+                    (waited.returncode, 'exit 0' in lines,
+                     [line for line in lines if line.startswith('error ')], stored(session)),
+                    (0, True, [], [worktree_rules, home_rules]))
+
+
 # name: (function, orchestrator policy, first GitHub state)
 SCENARIOS = {
     'slots-kept': (slots_kept, POLICY.format(slots=1), followed_state),
@@ -2354,9 +2276,9 @@ SCENARIOS = {
                          one_example_state),
     'local-fault': (local_fault, POLICY.format(slots=3), one_example_state),
     'host-restarts': (host_restarts, POLICY.format(slots=2), followed_state),
-    'rework-report-macos': (rework_report_macos, POLICY.format(slots=1), empty_state),
-    'sandbox-macos': (sandbox_macos, POLICY.format(slots=1), empty_state),
     'hand-off-number': (hand_off_number, POLICY.format(slots=1), one_example_state),
+    'instructions-reordered': (instructions_reordered, POLICY.format(slots=1),
+                               one_example_state),
 }
 
 

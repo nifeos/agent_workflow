@@ -7,6 +7,8 @@
 low-risk, and otherwise one line saying why not. `run` is the command the caller passes, `trust.gh`
 or a stand-in; this script loads no other script and starts no process.
 
+`simple_refusal` answers the same way whether they are a simple code change (below).
+
 THE CLASS. A low-risk pull request changes only documents, issue forms, or pins of our own
 repositories: a workflow pin that moves one commit of an action of ours, a `Cargo.toml` dependency
 line that moves one pin of ours, or a `Cargo.lock` package line that moves one pin of ours. A pin's
@@ -23,9 +25,31 @@ included. A repository of instructions, policy or drafts is never low-risk, and 
 states a contract is never low-risk. In doubt it is not low-risk: the ruling of
 nifeos/agent_workflow#750 sends an uncertain pull request to Claude Opus.
 
+THE SIMPLE CODE CHANGE. The class of nifeos/agent_workflow#762, for a trial in which DeepSeek
+reviews code beside Claude. The files are a simple code change when all of these hold, and in doubt
+they are not:
+
+- each file is source, a test, a document, a `Cargo.toml`, a `Cargo.lock`, or a file that THE
+  CLASS allows, a pin included;
+- at least one is source or a test;
+- source and `Cargo.toml` files have at most `SOURCE_LINES` changed lines, added and removed.
+  Tests, documents, lock files and pins do not count;
+- none is a file of nife's kernel or components (`KERNEL_PATHS`): the two folders, the packages
+  outside them whose program an image ships or boots from, the folders that hold code those link,
+  all of `crates/` included, and the manifest and lock file at the root, which set how they are
+  built and from which versions;
+- none can hold instructions that agents follow: a file in a folder of `RULE_FOLDERS`, a file or
+  folder whose name begins with a dot, a file of `RULE_NAMES`, or Markdown in a repository of
+  `RULE_REPOSITORIES`;
+- none is under `.github/`, save what THE CLASS allows and the lists in `TEST_LISTS`;
+- no `Cargo.toml` or `Cargo.lock` is added, moved or removed, and none names a dependency that it
+  did not name at the merge base (`dependencies`). A new version of the same one is not new. A git
+  pin of ours that moves alone in its file is a pin of THE CLASS and is looked up. One that moves
+  with other lines of the file counts as a new dependency, since nothing looks it up.
+
 This reads the files alone: `Security: no`, the labels, the author and the base branch are the
-caller's. `refusal` lets every exception of `run`, `json` and a missing key through: the caller
-must read any exception as not low-risk.
+caller's. `refusal` and `simple_refusal` let every exception of `run`, `json`, `tomllib` and a
+missing key through: the caller must read any exception as a refusal.
 
 BUGS.
 - A page under `docs/`, `notes/` or `design/` is never low-risk, although many are no contract: a
@@ -46,12 +70,29 @@ BUGS.
 - A tag is not resolved: the lock file beside it holds the commit, and a crate without a lock file
   has none to read.
 - The commit of a pin can be an older one. The reviewer judges that.
+- A test inside a source file, such as a `mod tests` or a script's `--selftest`, counts as source: a
+  comparison does not say which lines are tests.
+- A file of a kind that `simple_refusal` does not know, such as `deny.toml`, `pins.toml` or a data
+  file, makes the change not simple, although many are harmless.
+- `simple_refusal` finds a dependency only in Cargo's files. A script that starts to import a
+  package or to call a program that the repository did not use is left to the reviewer.
+- A document can state a contract, and a simple code change may change one beside its source.
+- A brief or another instruction that a script holds as a string, such as `SEAT_BRIEF` in
+  `script/orchestrator_pass.py`, counts as source: a path does not say that it is there. The
+  reviewer judges that.
+- All of nife's `crates/` refuses, although some crates are only test fixtures or host tools. A new
+  package at the root of nifeos/nife whose code ships must be added to `KERNEL_PATHS` by hand.
 
 Name: provisional, minted 2026-12-27 (UTC) by lane/750-low-risk-review: for the module
 `low_risk_review`, its functions `refusal`, `files_refusal`, `document`, `blocks`, `workflow_pin`,
 `manifest_pin` and `lock_pin`, and its constants `OURS`, `FILES`, `NEVER_REPOSITORIES`,
 `CONTRACT_READMES`, `NEVER_FOLDERS`, `INSTRUCTION_NAMES`, `DOCUMENT_NAMES`, `FORM`, `WORKFLOW`,
 `USES`, `DEPENDENCY`, `SOURCE` and `VERSION`.
+
+Name: provisional, minted 2026-12-28 (UTC) by lane/762-trial-review (#762): `simple_refusal`,
+`simple_file`, `pins_refusal`, `dependencies`, `SOURCE_LINES`, `KERNEL_PATHS`,
+`RULE_REPOSITORIES`, `RULE_FOLDERS`, `RULE_NAMES`, `TEST_FOLDERS`, `TEST_LISTS`, `TEST_NAME`,
+`SOURCE_NAME`, `SCRIPT_FOLDERS`, `DEPENDENCY_TABLE` and `RAW`.
 """
 
 import contextlib
@@ -59,6 +100,8 @@ import io
 import json
 import re
 import sys
+import tomllib
+import urllib.parse
 
 # A repository of ours, as a Cargo source names it.
 OURS = r'https://github\.com/(?:nifeos|partsfoundry)/[A-Za-z0-9_-][A-Za-z0-9_.-]*'
@@ -95,6 +138,30 @@ DEPENDENCY = re.compile(r'[A-Za-z0-9_-]+ = \{ [^{}#]*\}')
 SOURCE = re.compile(
     r'source = "git\+(' + OURS + r')\?(?:rev|tag)=[A-Za-z0-9_.+-]+#([0-9a-f]{40})"')
 VERSION = re.compile(r'version = "[A-Za-z0-9_.+-]+"')
+# The most changed lines of source, added and removed, of a simple code change.
+SOURCE_LINES = 100
+# What the paths of files that are never part of a simple code change begin with, by repository, all
+# in lower case.
+KERNEL_PATHS = {'nifeos/nife': (
+    'kernel/', 'components/', 'c_library/', 'jig/', 'mdr/', 'redoxfs_server/', 'uefi_loader/',
+    'crates/', 'vendor/', 'patches/', 'cryptography_provider/', 'entropy_backend/',
+    'pinned_tls_client/', 'cargo.toml', 'cargo.lock')}
+# The repositories, in lower case, whose Markdown agents follow or build from.
+RULE_REPOSITORIES = (*NEVER_REPOSITORIES, 'nifeos/record')
+# The folders and the file names, in lower case and at any depth, that hold instructions for agents.
+RULE_FOLDERS = frozenset(('agents', 'skills', 'opencode', 'briefs'))
+RULE_NAMES = INSTRUCTION_NAMES | {'contributing.md', 'architects.md', 'stranger-test.md'}
+# What is a test: a file in a folder, in lower case and at any depth, that has one of these names or
+# whose name ends in `falsifications`; one of the lists that the crate checks read; or a file name.
+TEST_FOLDERS = frozenset(('tests', 'fixtures', 'benches', 'fuzz', 'system_tests'))
+TEST_LISTS = frozenset(('.github/mutants-exempts', '.github/kani-harness-seconds'))
+TEST_NAME = re.compile(r'tests?\.rs|[a-z0-9_]+_tests?\.(?:rs|py)|test_[a-z0-9_]+\.py')
+# What is source: a file name, in lower case, or a name without a dot in one of these folders.
+SOURCE_NAME = re.compile(r'.+\.(?:rs|py|sh|c|h|s|ld|ts|js)')
+SCRIPT_FOLDERS = frozenset(('script', 'scripts', 'helpers', 'tools'))
+DEPENDENCY_TABLE = re.compile(r'(?:dev[-_]|build[-_])?dependencies')
+# The header that makes GitHub answer with the text of a file.
+RAW = 'Accept: application/vnd.github.raw+json'
 USAGE = 'usage: script/low_risk_review.py --selftest'
 
 
@@ -252,12 +319,130 @@ def refusal(repository, base, commit, run):
     why, pins = files_refusal(repository, files)
     if why is not None:
         return why
+    return pins_refusal(pins, run)
+
+
+def pins_refusal(pins, run):
+    """None when each `(owner/repo, commit)` of `pins` is in the history of its repository's default
+    branch, else why."""
     for owner_repo, pinned in sorted(pins):
         status = run('api', f'repos/{owner_repo}/compare/HEAD...{pinned}',
                      '--jq', '.status').strip()
         if status not in ('behind', 'identical'):
             return f'{owner_repo}@{pinned[:12]} is not in the history of its default branch'
     return None
+
+
+def dependencies(text, lock):
+    """The dependencies that `text`, a `Cargo.toml` or with `lock` a `Cargo.lock`, names, as a set
+    of `(name, source)`. A source holds the revision, tag or branch of a git dependency, and no
+    version. In a manifest every dependency table counts, whatever table it is in, and each entry of
+    `patch` and `replace` counts whole."""
+    data = tomllib.loads(text)
+    if lock:
+        return {(package['name'], package.get('source', ''))
+                for package in data.get('package', ())}
+    found = set()
+
+    def walk(table):
+        for key, value in table.items():
+            if not isinstance(value, dict):
+                continue
+            if key in ('patch', 'replace'):
+                found.update((f'{key} {name}', json.dumps(given, sort_keys=True))
+                             for name, given in value.items())
+            elif DEPENDENCY_TABLE.fullmatch(key):
+                for name, given in value.items():
+                    given = given if isinstance(given, dict) else {}
+                    source = {part: given.get(part) for part in
+                              ('git', 'rev', 'tag', 'branch', 'path', 'registry',
+                               'registry-index', 'workspace')}
+                    found.add((given.get('package', name), json.dumps(source)))
+            else:
+                walk(value)
+
+    walk(data)
+    return found
+
+
+def simple_file(repository, file, read):
+    """`(why, kinds)` of one file that THE CLASS does not allow: why it cannot be part of a simple
+    code change, or None, and which of `source`, `test`, `document`, `manifest` and `lock` its paths
+    are. `read(path, head)` gives the text of `path` at the head or, with `head` false, at the merge
+    base."""
+    kinds = set()
+    for path in filter(None, (file['filename'], file.get('previous_filename'))):
+        lower = path.lower()
+        *folders, name = lower.split('/')
+        if lower in TEST_LISTS:
+            kinds.add('test')
+            continue
+        if folders[:1] == ['.github']:
+            return f'it changes {path}, which is no form and no pin of ours', kinds
+        if name in RULE_NAMES or name.startswith('.') \
+                or any(part in RULE_FOLDERS or part.startswith('.') for part in folders) \
+                or (name.endswith('.md') and repository.lower() in RULE_REPOSITORIES):
+            return f'it changes {path}, which can hold instructions or settings', kinds
+        if name in ('cargo.toml', 'cargo.lock'):
+            if file['status'] != 'modified':
+                return f'it adds, moves or removes {path}', kinds
+            lock = name == 'cargo.lock'
+            new = dependencies(read(path, True), lock) - dependencies(read(path, False), lock)
+            if new:
+                return f'{path} names a new dependency, {min(new)[0]}', kinds
+            kinds.add('lock' if lock else 'manifest')
+        elif any(part in TEST_FOLDERS or part.endswith('falsifications') for part in folders) \
+                or TEST_NAME.fullmatch(name):
+            kinds.add('test')
+        elif name.endswith('.md'):
+            kinds.add('document')
+        elif SOURCE_NAME.fullmatch(name) \
+                or ('.' not in name and any(part in SCRIPT_FOLDERS for part in folders)):
+            if not file['changes'] and file['status'] != 'renamed':
+                return f'the change of {path} cannot be read', kinds
+            kinds.add('source')
+        else:
+            return f'it changes {path}, which is no source, test or document', kinds
+    return None, kinds
+
+
+def simple_refusal(repository, base, commit, run):
+    """None when the files of `commit` against `base` are a simple code change, else why."""
+    data = json.loads(run('api', f'repos/{repository}/compare/{base}...{commit}'))
+    files = data['files']
+    if not files:
+        return 'it changes no file'
+    if len(files) >= FILES:
+        return 'it changes more files than one read shows'
+
+    def read(path, head):
+        at = commit if head else data['merge_base_commit']['sha']
+        return run('api', '-H', RAW,
+                   f'repos/{repository}/contents/{urllib.parse.quote(path)}?ref={at}')
+
+    kernel = KERNEL_PATHS.get(repository.lower(), ())
+    pins, kinds, lines = set(), set(), 0
+    for file in files:
+        # Before the pins, since a pin in the kernel's own manifest is a change of the kernel.
+        for path in filter(None, (file['filename'], file.get('previous_filename'))):
+            if path.lower().startswith(kernel):
+                return f'it changes {path}, a file of the kernel or the components'
+        why, found = files_refusal(repository, [file])
+        markdown = file['filename'].lower().endswith('.md')
+        if why is None and not (markdown and repository.lower() in RULE_REPOSITORIES):
+            pins |= found
+            continue
+        why, seen = simple_file(repository, file, read)
+        if why is not None:
+            return why
+        kinds |= seen
+        if seen & {'source', 'manifest'}:
+            lines += file['changes']
+    if not kinds & {'source', 'test'}:
+        return 'it changes no source and no test'
+    if lines > SOURCE_LINES:
+        return f'it changes {lines} lines of source, over {SOURCE_LINES}'
+    return pins_refusal(pins, run)
 
 
 def selftest():
@@ -593,6 +778,139 @@ def selftest():
             {'files': [changed(hold_path, ([hold_old], [hold_new]))]})}
     check('comparison of a pin cannot be read raises OSError',
           raised(lambda: refusal('nifeos/ext4', 'base', 'head', runner(pin_table))), 'OSError')
+
+    def simple(files, repository='nifeos/ext4', texts=(), statuses=()):
+        table = {f'repos/{repository}/compare/base...head': json.dumps(
+            {'files': files, 'merge_base_commit': {'sha': 'fork'}})}
+        table.update((f'repos/{owner_repo}/compare/HEAD...{pinned}', status)
+                     for owner_repo, pinned, status in statuses)
+        for path, before, after in texts:
+            table[f'repos/{repository}/contents/{path}?ref=fork'] = before
+            table[f'repos/{repository}/contents/{path}?ref=head'] = after
+        answers = runner(table)
+        return simple_refusal(repository, 'base', 'head', lambda *args: answers(
+            'api', args[3] if args[1:3] == ('-H', RAW) else args[1]))
+
+    lib = 'src/lib.rs'
+    check('simple: 100 lines of source', simple([plain(lib, changes=60),
+                                                 plain('src/a.rs', changes=40)]), None)
+    check('simple: 101 lines of source',
+          simple([plain(lib, changes=60), plain('src/a.rs', changes=41)]),
+          'it changes 101 lines of source, over 100')
+    check('simple: tests, documents and lists do not count',
+          simple([plain(lib, changes=100)] + [plain(path, changes=900) for path in (
+              'tests/a.rs', 'src/tests.rs', 'helpers/test_a.py', 'fuzz/a.rs',
+              'host-test-falsifications/a.patch', '.github/mutants-exempts', 'README.md',
+              'docs/format.md', 'changelog.d/1-x.md')]), None)
+    check('simple: a script without a suffix', simple([plain('script/lint', changes=101)]),
+          'it changes 101 lines of source, over 100')
+    check('simple: tests alone', simple([plain('tests/a.rs', changes=900)]), None)
+    for label, files in (('documents', ['README.md', 'docs/format.md']),
+                         ('a document of THE CLASS', ['README.md'])):
+        check(f'simple: {label} alone', simple([plain(path) for path in files]),
+              'it changes no source and no test')
+    for path in ('kernel/src/revoke.rs', 'components/src/a.rs', 'kernel/falsifications/a.patch',
+                 'c_library/src/lib.rs', 'jig/src/main.rs', 'mdr/src/main.rs',
+                 'redoxfs_server/src/block.rs', 'uefi_loader/src/lib.rs',
+                 'crates/memory_regions/src/lib.rs', 'vendor/redoxfs/src/lib.rs', 'Cargo.toml',
+                 'Cargo.lock'):
+        check(f'simple: nife {path}', simple([plain(path)], 'NifeOS/nife'),
+              f'it changes {path}, a file of the kernel or the components')
+    check('simple: a pin in the manifest of the kernel', simple(
+        [plain(lib), changed('kernel/Cargo.toml', ([dep_old], [dep_new]))], 'nifeos/nife',
+        statuses=moho_statuses),
+        'it changes kernel/Cargo.toml, a file of the kernel or the components')
+    check('simple: a kernel folder of another repository', simple([plain('kernel/a.rs')]), None)
+    check('simple: a file moved out of the kernel', simple(
+        [plain('xtask/src/a.rs', status='renamed', before='kernel/src/a.rs')], 'nifeos/nife'),
+        'it changes kernel/src/a.rs, a file of the kernel or the components')
+    for repository, path in (
+            ('nifeos/ext4', 'AGENTS.md'), ('nifeos/ext4', 'CONTRIBUTING.md'),
+            ('nifeos/ext4', 'docs/stranger-test.md'),
+            ('nifeos/nife', 'ARCHITECTS.md'), ('nifeos/nife', 'briefs/a.md'),
+            ('nifeos/nife', 'notes/skills/x/check.py'),
+            ('nifeos/nife', '.githooks/commit-msg'), ('nifeos/ext4', '.kani-version'),
+            ('nifeos/agent_workflow', 'agents/repo-owner/scripts/triage.py'),
+            ('nifeos/agent_workflow', 'README.md'), ('nifeos/record', 'README.md'),
+            ('nifeos/record', 'design/naming.md')):
+        check(f'simple: instructions {repository}:{path}',
+              simple([plain(lib), plain(path)], repository),
+              f'it changes {path}, which can hold instructions or settings')
+    for path in ('.github/repository-settings.toml', '.github/dependabot.yml',
+                 '.github/tests/a.py', '.github/workflows/ci.yml'):
+        check(f'simple: {path}', simple([plain(lib), plain(path)]),
+              f'it changes {path}, which is no form and no pin of ours')
+    for path in ('deny.toml', 'pins.toml', 'package.json', 'data.bin', 'LICENSE'):
+        check(f'simple: {path}', simple([plain(lib), plain(path)]),
+              f'it changes {path}, which is no source, test or document')
+    check('simple: source with no changed line', simple([plain(lib, changes=0)]),
+          f'the change of {lib} cannot be read')
+    check('simple: source that only moved',
+          simple([plain(lib, status='renamed', before='src/a.rs', changes=0)]), None)
+    hold = changed(hold_path, ([hold_old], [hold_new]))
+    for status, want in (('identical', None), ('diverged', not_on_branch)):
+        check(f'simple: a workflow pin, {status}', simple([plain(lib), hold], statuses=(
+            ('partsfoundry/crate-workflows', hold_commit, status),)), want)
+
+    toml = '[dependencies]\nserde = "1.0.1"\n'
+    for label, after, new in (
+            ('a new version', '[dependencies]\nserde = "1.0.2"\n', None),
+            ('a feature', toml + '[features]\na = []\n', None),
+            ('a table for one', '[dependencies.serde]\nversion = "1"\nfeatures = ["a"]\n', None),
+            ('a new one', toml + 'libc = "1"\n', 'libc'),
+            ('a development one', toml + '[dev-dependencies]\nlibc = "1"\n', 'libc'),
+            ('one for a target', toml + "[target.'cfg(unix)'.dependencies]\nlibc = '1'\n",
+             'libc'),
+            ('another package under the name',
+             '[dependencies]\nserde = { version = "1", package = "libc" }\n', 'libc'),
+            ('another source', '[dependencies]\nserde = { git = "https://x.example/a" }\n',
+             'serde'),
+            ('a patch', toml + '[patch.crates-io]\nserde = { path = "a" }\n', 'patch crates-io')):
+        check(f'simple: Cargo.toml with {label}',
+              simple([plain(lib), plain('Cargo.toml')], texts=[('Cargo.toml', toml, after)]),
+              new and f'Cargo.toml names a new dependency, {new}')
+    pinned = '[dependencies]\nmoho_abi = {{ git = "https://github.com/nifeos/moho_abi", {} }}\n{}'
+    pinned = pinned.format
+    for label, pin in (('revision', f'rev = "{new_rev}"'), ('tag', 'tag = "v2"'),
+                       ('branch', 'branch = "x"')):
+        check(f'simple: Cargo.toml with a feature and another {label}', simple(
+            [plain(lib), plain('Cargo.toml')],
+            texts=[('Cargo.toml', pinned(f'rev = "{old_rev}"', ''),
+                    pinned(pin, '[features]\na = []\n'))]),
+            'Cargo.toml names a new dependency, moho_abi')
+    package = '[[package]]\nname = "{}"\nversion = "{}"\nsource = "{}"\n'.format
+    ours = 'git+https://github.com/nifeos/moho_abi?rev={0}#{0}'.format
+    for label, after, new in (
+            ('a new version', package('a', '2', ours(old_rev)), None),
+            ('a new version and commit', package('a', '2', ours(new_rev)), 'a'),
+            ('a new package', package('a', '1', ours(old_rev)) + package('b', '1', 'r'), 'b'),
+            ('another source', package('a', '1', 'git+https://x.example/a#1'), 'a')):
+        check(f'simple: Cargo.lock with {label}', simple(
+            [plain(lib), plain('Cargo.lock', changes=900)],
+            texts=[('Cargo.lock', package('a', '1', ours(old_rev)), after)]),
+            new and f'Cargo.lock names a new dependency, {new}')
+    check('simple: lines of Cargo.toml count',
+          simple([plain(lib, changes=60), plain('Cargo.toml', changes=41)],
+                 texts=[('Cargo.toml', toml, toml)]), 'it changes 101 lines of source, over 100')
+    check('simple: Cargo.toml added', simple([plain('fuzz/Cargo.toml', status='added')]),
+          'it adds, moves or removes fuzz/Cargo.toml')
+    check('simple: no file', simple([]), 'it changes no file')
+    check('simple: 300 files', simple([plain(f'src/{n}.rs') for n in range(300)]),
+          'it changes more files than one read shows')
+    pushed = runner({
+        f'repos/nifeos/ext4/compare/base...{commit}': json.dumps(
+            {'files': [plain(lib, changes=count)]})
+        for commit, count in (('first', 100), ('next', 101))})
+    check('simple: a push that leaves the class',
+          [simple_refusal('nifeos/ext4', 'base', commit, pushed) for commit in ('first', 'next')],
+          [None, 'it changes 101 lines of source, over 100'])
+    for label, action, want in (
+            ('the comparison', lambda: simple_refusal('nifeos/ext4', 'base', 'head', runner({})),
+             'OSError'),
+            ('a manifest', lambda: simple([plain('Cargo.toml')]), 'OSError'),
+            ('the text of a manifest', lambda: simple(
+                [plain('Cargo.toml')], texts=[('Cargo.toml', toml, '<<<<')]), 'TOMLDecodeError')):
+        check(f'simple: {label} cannot be read', raised(action), want)
 
     def run_main(args):
         out, err = io.StringIO(), io.StringIO()

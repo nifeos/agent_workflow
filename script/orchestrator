@@ -11,6 +11,8 @@ the timer of the passes on or off.
     script/orchestrator chain <session>
     script/orchestrator timer on
     script/orchestrator timer off
+    script/orchestrator shutdown
+    script/orchestrator shutdown install
     script/orchestrator --selftest
 
 The fleet is what this machine's launcher, `script/opencode_junior`, runs. The gate is the `gate`
@@ -36,12 +38,30 @@ the fleet again while `stop` runs, it prints `the fleet was started again; do no
 host` in place of that last answer and exits 1; after a `start` in the grace period it signals
 nothing. `script/orchestrator_stop.py` says each step.
 
+`shutdown` is what the host's shutdown service runs in its `ExecStop`
+(`script/systemd/agent-workflow-shutdown.service`, installed by `shutdown install`). It asks
+`systemctl is-system-running` and, unless the answer says `stopping`, prints `the host is not
+stopping; the fleet is left alone` and exits 0, reading and writing no state. Otherwise it stops
+the fleet as `stop --now` does with `shutdown=True`, gives up waiting after 50 seconds, prints the
+gate as `stopped since <time> (shutdown)`, and ends with `nothing that the launcher started is
+running; the shutdown goes on` or `the shutdown goes on: <n> still running`, exit 0.
+`script/orchestrator_shutdown.py` says each step.
+
+`shutdown install` is run with sudo from the fleet user's shell: it needs root and `SUDO_USER`
+other than root, refuses a checkout on a branch and one whose git state cannot be read, renders
+`script/systemd/agent-workflow-shutdown.service` with this checkout, that user's home, uid and the
+`PATH` that `sudo` gives the command, writes
+`/etc/systemd/system/agent-workflow-shutdown.service` (the folder created 0755), runs `systemctl
+daemon-reload`, `enable` and `restart` in that order, and prints `shutdown on`. A refusal prints
+`orchestrator: <message>` and exits 1.
+
 `start` writes the gate as started and prints `started since <since>`, or `started` when the
 state held no gate, which is already started, and nothing was written; with a queue that is not
 empty it then prints `queued <n>; script/opencode_junior drain starts the next one`, since a pause
 keeps the queue and starts nothing from it, and last, when a run was cut short,
 `interrupted <n>; script/orchestrator status lists them`; it resumes none of them. `status` prints
-the gate as `started`, `started since <since>`, `paused since <since>` or `stopped since <time>`;
+the gate as `started`, `started since <since>`, `paused since <since>` or `stopped since <time>`,
+with ` (shutdown)` when the host's shutdown closed it;
 then what `script/opencode_junior status --line` prints, its
 stderr with it, through `run_status`, but with the kept launchable count and its age, however old,
 and `launchable unread` when none is kept: only `status --refresh` reads the count when it is due
@@ -65,45 +85,48 @@ oldest <pull request> <m>m, read <at>` or `standing: no pass has read the lanes`
 unread`, and then a `task` or a `waits` line for each lane, oldest first, with its reason. After
 the standing lines it prints one `task <session> <m>m lane=<lane> has given no output` line for
 each live run that has given no output for `SILENT_MINUTES` minutes, oldest first, computed from
-the host's files on every call (`script/orchestrator_silent.py`).
+the host's files on every call (`script/orchestrator_silent.py`). After those lines it prints one
+`finding <days>d <text>` line for each finding of the daily wait check that is still present two
+days after it was first seen (`agents/repo-owner/scripts/findings.py`), and `findings: unread` when
+its state cannot be read, and `findings: last checked <YYYY-MM-DD>` when its state is two days old
+or more. Finally, `status` prints `message <line>` for each non-empty line of `executive-message.md`
+beside the policy file, in order, or `message unread` when that file cannot be read.
 
 After the gate line, `status` also prints `last pass <the last line of pass.log>`, or `last pass
-none`, and then `timer <word>`: `off`, `on`, `unread`, or `<UnitFileState> and <ActiveState>` as
-systemd gives them; on a host with no timer file it runs no command for this. Only for the reasons
-on `interrupted` lines it opens `pass.json`, so a damaged one does not stop it, reads the agent
-ledger, and runs `ps`, which can take up to 30 seconds. It does not see the rest after a start that
-failed: it can say `next sweep due now` while a pass says `sweep-rests`. Right after the last pass
-it prints `checkout not moved since <time> (<why>)` when the newest lines of `pass.log` have said
-`not-moved` for more than `NOT_MOVED_MINUTES` of `script/orchestrator_pass.py`; the line does not
-say that the checkout is behind main, since `script/stable_worktree move` looks for a run in the
-checkout before it compares commits. When the last pass ended `on-branch`, it prints there `checkout
-on a branch since <time>: no pass starts anything`, with the time of the first of the newest passes
-that all ended so. When the last two passes or more all ended `checkout-changed`, it prints there
-`checkout changed since <time>: <files>; no pass starts anything until these are put back`.
+none`, then `timer <word>`: `off`, `on`, `unread`, or `<UnitFileState> and <ActiveState>` as systemd
+gives them; on a host with no timer file it runs no command for this, and then `shutdown <word>`
+with the same words for the shutdown service, whose unit file is
+`/etc/systemd/system/agent-workflow-shutdown.service`, running no command when it is absent. Only
+for the reasons on `interrupted` lines it opens `pass.json`, so a damaged one does not stop it,
+reads the agent ledger, and runs `ps`, which can take up to 30 seconds. It does not see the rest
+after a start that failed: it can say `next sweep due now` while a pass says `sweep-rests`. Right
+after the last pass it prints `checkout not moved since <time> (<why>)` when the newest lines of
+`pass.log` have said `not-moved` for more than `NOT_MOVED_MINUTES` of `script/orchestrator_pass.py`;
+the line does not say that the checkout is behind main, since `script/stable_worktree move` looks
+for a run in the checkout before it compares commits. When the last pass ended `on-branch`, it
+prints there `checkout on a branch since <time>: no pass starts anything`, with the time of the
+first of the newest passes that all ended so. When the last two passes or more all ended
+`checkout-changed`, it prints there `checkout changed since <time>: <files>; no pass starts anything
+until these are put back`.
 
 `pass` does one round and exits. It first moves its checkout with `script/stable_worktree move`, and
 ends there when it moved it. Then it starts the waiting reviews, the juniors whose hand-offs wait on
 this host, oldest first, the starts that the launcher queued, a senior for each junior that ended
-and that nobody took, and the Claude Sonnet senior of each lane that is due, and, over a
-`claude_seniors` of 0 in the policy's `[host]`, the Claude Opus senior of each security lane that is
-due (`script/orchestrator_sonnets.py`), then a senior for each lane whose senior ended with nothing
+and that nobody took, and the Claude Sonnet senior of each lane that is due
+(`script/orchestrator_sonnets.py`), then a senior for each lane whose senior ended with nothing
 to wait for, or with a wait whose named items have all ended (`script/orchestrator_idle.py`;
-`script/sonnet_fallback.py`, "WHAT ENDS A WAIT"), and, over a bound of 0, the first Opus senior of a
-security issue that has no pull request (`script/orchestrator_opus_issues.py`), which `[pass]`
-`seat_skip` keeps out of the repositories it lists, within the limits of
+`script/sonnet_fallback.py`, "WHAT ENDS A WAIT"), within the limits of
 `script/orchestrator_pass.py`, which says each step, its limits and its files. It then starts a
 repository owner in each repository that passes the seating tests of `skills/queue/SKILL.md`, within
 the policy's `[pass]` `seat_first`, `seat_skip` and `seats_max` and the cap on unfinished pull
 requests ("THE SEATS" in `script/orchestrator_pass.py`). While the gateway's status at `[pass]`
-`new_work_status` holds new work, it starts no first Opus senior of a security issue, and owners
-only for a red `main` ("NEW WORK" there). It calls no model, except in the small run that asks a
+`new_work_status` holds new work, it seats owners only for a red `main` ("NEW WORK" there). It calls no model, except in the small run that asks a
 held provider, and it waits for no other run. It prints `review <pull request>` for each review it
 starts, one line for each record, `junior <session> <pull request>` or `skip <session> <reason>`,
 `queued <session> <lane>` or `queued foreground <lane>` for each queued start, `return <session>
 <pull request>` for each senior it returns to a lane, `sonnet <session> <pull request>` for each
 Sonnet senior, `idle <session> <pull request>` for each senior of an idle lane, `review-asked <pull
-request> <kind>` for each review it queues for a waiting lane, `opus <session> <pull request>` for
-each Opus senior of a lane and `opus <session> <issue>` for one of an issue, `asked <pull request or
+request> <kind>` for each review it queues for a waiting lane, `asked <pull request or
 issue> <cause>` for each ask it posts about a Claude senior, `sweep <session>` for the sweep that
 was due, `watch <session> <pull request>` for each watch run it starts, `hold <repository>#<number>`
 for each repository it puts on hold, one line `seat <session> <repository>` for each owner it
@@ -112,10 +135,8 @@ prints what a pass would do, as `would start review <pull request>`, `would star
 <pull request>`, `would start queued <owner> <lane>`, `would return <pull request>` or `skip return
 <pull request> <why>`, `would start sonnet <pull request>`, `would release <pull request>`, `skip
 sonnet <pull request> <reason>`, `would return idle <pull request>`, `would ask review
-<pull request> <kind>`, `would start opus <pull
-request>`, `skip opus <pull request>
-<reason>`, `would start opus <issue>`, `skip opus <issue> <reason>`, `would ask <pull request or
-issue> <cause>`, `would sweep` or `skip sweep <word>`, `would watch
+<pull request> <kind>`, `would ask <pull request or issue> <cause>`, `would sweep` or
+`skip sweep <word>`, `would watch
 <pull request>`, `would hold <repository> (<session> <session>)`, `would seat <repository>
 (<reference>)`, `would hold back <what>`, `skip <repository> <reason>` and a last line that begins
 `dry-run`; it starts nothing and writes no file of the pass.
@@ -146,8 +167,9 @@ and each file. `timer on` reads the gate first, so a damaged one refuses it, and
 paused it prints `<state line>; a pass starts nothing until script/orchestrator start`. `timer off`
 does not read the gate. A refusal of either prints `orchestrator: <message>` and exits 1.
 
-Only a person changes the fleet's state. `pause`, `stop`, `start`, `pass`, `chain`, `timer on` and
-`timer off` are refused inside a session the launcher started, before anything is read or written,
+Only a person changes the fleet's state. `pause`, `stop`, `start`, `pass`, `chain`, `timer on`,
+`timer off`, `shutdown` and `shutdown install` are refused inside a session the launcher started,
+before anything is read or written,
 with
 `orchestrator: only a person changes the fleet's state; this is a session the launcher started` on
 stderr and exit 2. The test is the launcher's `inside_lane_session`, run with `OPENCODE_BIN` left
@@ -164,8 +186,8 @@ argument list prints the usage on stderr and exits 2, and an `Error` or a `Failu
 `orchestrator: <message>` on stderr and exits 1. `--selftest` runs the command in process over a
 scratch `XDG_STATE_HOME`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME` and `AGENT_WORKFLOW_ORCHESTRATOR`,
 with no network, and prints `orchestrator selftest: <n> cases pass`, the cases of
-`script/orchestrator_pass.py`, `script/orchestrator_timer.py` and `script/orchestrator_stop.py`
-among them.
+`script/orchestrator_pass.py`, `script/orchestrator_timer.py`, `script/orchestrator_stop.py` and
+`script/orchestrator_shutdown.py` among them.
 
 BUGS. A launcher from a checkout older than this change does not read the gate, so it starts while
 the fleet is paused. A person who works inside a launched session is refused too, since the launcher
@@ -177,9 +199,9 @@ command. A run that passed the admission test just before a pause can start afte
 before the host is powered off run `stop`, and power it off only when its last line says that it
 can. A changed unit file reaches a host only when a
 person runs `timer on` again. A run that the timer starts gets no variable of the person's shell but
-`PATH`. The timer is systemd only, so a macOS host runs `pass` by hand or from a job of its own. An
-agent outside a launched session is not refused `timer on` or `timer off`, as with `pause` and
-`start`. `timer off` and `status` judge by the file in this shell's configuration folder, while
+`PATH`. The timer is systemd only. An agent outside a launched session is not refused `timer on`
+or `timer off`, as with `pause` and `start`. `timer off` and `status` judge by the file in this
+shell's configuration folder, while
 `systemctl --user list-timers` shows what the manager runs. A foreground run that a power loss cut
 short is not listed: it has no state file, and its caller ended with it. A foreground `continue`
 that `stop` ended is listed, though nothing but its caller can say what it was for. A run that a
@@ -193,9 +215,18 @@ was cut short stays listed until `INTERRUPTED_DAYS` pass, since a foreground `co
 state file. A review that `stop` ended stays listed until `INTERRUPTED_DAYS` pass, also after it was
 queued again and posted: it runs in the foreground, has no state file and cannot be continued. A
 launcher of `script/canary` is in no row of the fleet, so `stop` names it as still running and does
-not end it; `script/canary stop` does. On macOS a job that left its run's process tree is not found.
-A detached run that ends by itself in the moment between the read of the process table and the read
-of its state file keeps its entry, so `status` can list a finished run as `stopped`.
+not end it; `script/canary stop` does. A detached run that ends by itself in the moment between the
+read of the process table and the read of its state file keeps its entry, so `status` can list a
+finished run as `stopped`. The shutdown
+service is systemd only. The install needs root and runs the service as the user who ran sudo and
+runs the code of this checkout as root, so run it only from the fleet's checkout, at a commit of
+`origin/main`, with no local change (`git status`), and it refuses a checkout on a branch and one
+whose git state cannot be read. A cancelled shutdown or a restart of the service alone leaves the
+fleet alone. The shutdown command gives up after 50 seconds and the unit's `TimeoutStopSec=60` ends
+it within 60 seconds. A run started from a login session is in that session's scope, which systemd
+stops at the same time as this service, so it can end before the list is written and be missing
+from it, while runs that a pass started are listed. The unit's `PATH` is the one `sudo` gives the
+command, which on Ubuntu is its `secure_path` and not the `PATH` of the shell.
 
 Name: provisional, minted 2026-12-22 (UTC) by lane/387-fleet-gate, with its subcommands and the
 state key gate; `pass` is provisional, minted 2026-12-22 (UTC) by lane/388-orchestrator-pass,
@@ -205,8 +236,19 @@ Provisional, minted 2026-12-23 (UTC) by lane/387-stop: `stop`, `--now`, `--grace
 its names; and by lane/387-status-reasons: `script/orchestrator_resume.py` with its names.
 `load_unstarted`: provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#689.
 `load_silent`: provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#819.
+`load_findings`: provisional, minted 2026-12-28 (UTC) by lane/852-daily-waits-check.
 Provisional, minted 2026-12-28 (UTC) by lane/774-app-reads: `status --refresh` and
 `use_session_gh`.
+Provisional, minted 2026-12-28 (UTC) by lane/864-executive-checks (nifeos/agent_workflow#864):
+`executive_message_lines`, `MESSAGE_FILE` and `MESSAGE_SIZE_MAX`; and `script/executive_checks`
+with its commands `dial`, `waits`, `timer on` and `timer off` and its names, the heading `The
+executive's checks` and the sections `The hourly dial check` and `The daily waits check` of
+`skills/executive-checks/SKILL.md`, the files `agent-workflow-executive-dial.service`,
+`agent-workflow-executive-dial.timer`, `agent-workflow-executive-waits.service` and
+`agent-workflow-executive-waits.timer`, and `executive-message.md`.
+Provisional, minted 2026-12-29 (UTC) by lane/849-shutdown: `shutdown`, `shutdown install`,
+`script/orchestrator_shutdown.py` with its names, `script/systemd/agent-workflow-shutdown.service`
+and the status line `shutdown <word>`.
 """
 
 import contextlib
@@ -221,6 +263,7 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -242,13 +285,17 @@ TIMER_PATH = os.path.join(ROOT, 'script', 'orchestrator_timer.py')
 RESUME_PATH = os.path.join(ROOT, 'script', 'orchestrator_resume.py')
 UNSTARTED_PATH = os.path.join(ROOT, 'script', 'orchestrator_unstarted.py')
 SILENT_PATH = os.path.join(ROOT, 'script', 'orchestrator_silent.py')
+FINDINGS_PATH = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'findings.py')
 STOP_PATH = os.path.join(ROOT, 'script', 'orchestrator_stop.py')
+SHUTDOWN_PATH = os.path.join(ROOT, 'script', 'orchestrator_shutdown.py')
 GUARD = ("orchestrator: only a person changes the fleet's state; this is a session the launcher "
          "started")
 COMMANDS = ('pause', 'start', 'status', 'pass', 'stop')
 TIMER_COMMANDS = ('timer on', 'timer off')
 TIME_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
 LOCK_SUFFIX = '.lock'
+MESSAGE_FILE = 'executive-message.md'
+MESSAGE_SIZE_MAX = 16 * 1024
 
 _MODULES = {}
 
@@ -300,6 +347,13 @@ def load_stop():
     return _MODULES['stop']
 
 
+def load_shutdown():
+    """`script/orchestrator_shutdown.py` as a module, read once."""
+    if 'shutdown' not in _MODULES:
+        _MODULES['shutdown'] = load_file('orchestrator_shutdown', SHUTDOWN_PATH)
+    return _MODULES['shutdown']
+
+
 def load_unstarted():
     """`script/orchestrator_unstarted.py` as a module, read once."""
     if 'unstarted' not in _MODULES:
@@ -312,6 +366,13 @@ def load_silent():
     if 'silent' not in _MODULES:
         _MODULES['silent'] = load_file('orchestrator_silent', SILENT_PATH)
     return _MODULES['silent']
+
+
+def load_findings():
+    """`agents/repo-owner/scripts/findings.py` as a module, read once."""
+    if 'findings' not in _MODULES:
+        _MODULES['findings'] = load_file('findings', FINDINGS_PATH)
+    return _MODULES['findings']
 
 
 def modules():
@@ -376,12 +437,39 @@ def run_line(session, row, now=None):
 
 def state_line(module, state):
     """The gate as `started`, `started since <since>`, `paused since <since>` or `stopped since
-    <time>`."""
-    word, since = module.gate(state)
-    stopped = module.stopped_since(state)
-    if stopped is not None:
-        return f'stopped since {stopped}'
-    return 'started' if since is None else f'{word} since {since}'
+    <time>`, with ` (<reason>)` for a shutdown."""
+    return load_stop().gate_line(module, state)
+
+
+def executive_message_lines(module):
+    """The lines of `executive-message.md` beside the policy file, or `message unread`."""
+    path = os.path.join(os.path.dirname(module.policy_path()), MESSAGE_FILE)
+    try:
+        handle = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return []
+    except OSError:
+        return ['message unread']
+    try:
+        try:
+            info = os.fstat(handle)
+            if not stat.S_ISREG(info.st_mode) or info.st_size > MESSAGE_SIZE_MAX:
+                return ['message unread']
+            parts, total = [], 0
+            while True:
+                chunk = os.read(handle, 65536)
+                if not chunk:
+                    break
+                parts.append(chunk)
+                total += len(chunk)
+                if total > MESSAGE_SIZE_MAX:
+                    return ['message unread']
+            text = b''.join(parts).decode('utf-8')
+        except (OSError, UnicodeDecodeError):
+            return ['message unread']
+    finally:
+        os.close(handle)
+    return ['message ' + line.strip() for line in text.splitlines() if line.strip()]
 
 
 def command_pause(module):
@@ -436,9 +524,10 @@ def use_session_gh(junior):
     os.environ['PATH'] = junior.with_session_path(os.environ.get('PATH'))
 
 
-def command_status(junior, module, count=None, timer=None, refresh=False):
-    """Print the gate, the last pass, the timer, the launcher's status line, when the next sweep is
-    due, each run going and each run that was cut short."""
+def command_status(junior, module, count=None, timer=None, refresh=False, shutdown=None):
+    """Print the gate, the last pass, the timer, the shutdown service, the launcher's status line,
+    a line for each review waiting for a model (`review wait <pull request> <waiting>`), when the
+    next sweep is due, each run going and each run that was cut short."""
     state = module.snapshot()
     print(state_line(module, state))
     print(f'last pass {load_pass().last_pass(junior, module) or "none"}')
@@ -459,7 +548,18 @@ def command_status(junior, module, count=None, timer=None, refresh=False):
     except times.TimerError:
         word = 'unread'
     print(f'timer {word}')
+    shutting = load_shutdown()
+    if shutdown is None:
+        shutdown_path, shutdown_runner = shutting.UNIT_PATH, shutting.run_command
+    else:
+        shutdown_path = shutdown.get('path', shutting.UNIT_PATH)
+        shutdown_runner = shutdown.get('command', shutting.run_command)
+    print(f'shutdown {shutting.word(shutdown_path, shutdown_runner)}')
     junior.run_status(junior.parse(['status', '--line'])[1], count=count, refresh=refresh)
+    for entry in module.reviews(state):
+        waiting = entry.get('waiting')
+        if isinstance(waiting, str) and waiting:
+            print(f"review wait {entry.get('pull_request')} {waiting}")
     held = junior.provider_line(module, module.load_policy(announce=False)['flash_host'])
     if held is not None:
         print(held)
@@ -486,19 +586,25 @@ def command_status(junior, module, count=None, timer=None, refresh=False):
         print(line)
     for line in load_silent().status_lines(junior, module, state, now):
         print(line)
+    for line in load_findings().status_lines(passes.folder(module), now):
+        print(line)
+    for line in executive_message_lines(module):
+        print(line)
     return 0
 
 
 def run(command, env=None, table=None, pid=None, count=None, dry=False, timer=None,
-        session=None, grace=None, stop=None, refresh=False):
+        session=None, grace=None, stop=None, refresh=False, shutdown=None):
     """Carry out `command`, with the paths read from the environment; its exit code.
 
-    `grace` is that of `stop`, in minutes, and `stop` holds a case's `table`, `kill`, `clock` and
-    `sleep`."""
+    `grace` is that of `stop`, in minutes; `stop` holds a case's `table`, `kill`, `clock` and
+    `sleep`, and `shutdown` a case's `command`, `folder`, `euid`, `lookup` and the `stop`
+    options."""
     junior, module = modules()
     env = os.environ if env is None else env
     try:
-        if (command in ('pause', 'start', 'stop', 'chain', *TIMER_COMMANDS)
+        if (command in ('pause', 'start', 'stop', 'chain', 'shutdown', 'shutdown install',
+                        *TIMER_COMMANDS)
                 or command == 'pass' and not dry) and inside(env, table, pid):
             print(GUARD, file=sys.stderr)
             return 2
@@ -511,10 +617,30 @@ def run(command, env=None, table=None, pid=None, count=None, dry=False, timer=No
             return stopping.stop(junior, module, going, run_line,
                                  stopping.GRACE_MINUTES if grace is None else grace,
                                  **(stop or {}))
+        if command == 'shutdown':
+            shutting = load_shutdown()
+            options = dict(shutdown or {})
+            runner = options.pop('command', shutting.run_command)
+            if not shutting.is_stopping(runner):
+                print(shutting.HOST_RUNNING)
+                return 0
+            return load_stop().stop(junior, module, going, run_line, 0, shutdown=True,
+                                    **options)
+        if command == 'shutdown install':
+            shutting = load_shutdown()
+            options = dict(shutdown or {})
+            runner = options.pop('command', shutting.run_command)
+            word = options.pop('word', load_pass().checkout_word(ROOT))
+            try:
+                shutting.turn_on(ROOT, os.environ, runner, word, **options)
+            except shutting.ShutdownError as err:
+                print(f'orchestrator: {err}', file=sys.stderr)
+                return 1
+            return 0
         if command == 'status':
             if refresh:
                 use_session_gh(junior)
-            return command_status(junior, module, count, timer, refresh)
+            return command_status(junior, module, count, timer, refresh, shutdown)
         if command in TIMER_COMMANDS:
             return command_timer(command, module, timer)
         if command == 'pass':
@@ -558,6 +684,10 @@ def main(argv):
         return run('chain', session=argv[2])
     if argv[1:] in (['timer', 'on'], ['timer', 'off']):
         return run(' '.join(argv[1:]))
+    if argv[1:] == ['shutdown']:
+        return run('shutdown')
+    if argv[1:] == ['shutdown', 'install']:
+        return run('shutdown install')
     print(USAGE, file=sys.stderr)
     return 2
 
@@ -594,6 +724,8 @@ def selftest():
     real = times.run_command
     stopping = load_stop()
     real_kill = stopping.kill_process
+    shutting = load_shutdown()
+    real_shutdown = shutting.run_command
 
     def unkillable(pid, signum):
         raise RuntimeError(f'the self-test reached the real kill: {pid}')
@@ -602,12 +734,14 @@ def selftest():
         raise RuntimeError(f'the self-test reached the real command: {argv}')
 
     times.run_command = out_of_reach
+    shutting.run_command = out_of_reach
     stopping.kill_process = unkillable
     try:
         with compiled_once():
             return selftest_cases()
     finally:
         times.run_command = real
+        shutting.run_command = real_shutdown
         stopping.kill_process = real_kill
 
 
@@ -620,6 +754,8 @@ def selftest_cases():
              'AGENT_WORKFLOW_LEDGER', 'OPENCODE_DB', 'PATH')
     saved = {name: os.environ.get(name) for name in names}
     _junior, module = modules()
+    shutting = load_shutdown()
+    saved_unit_path = shutting.UNIT_PATH
     failures = []
     cases = 0
 
@@ -658,6 +794,7 @@ def selftest_cases():
             for name in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID', 'OPENCODE_BIN',
                          'AGENT_WORKFLOW_LEDGER'):
                 os.environ.pop(name, None)
+            shutting.UNIT_PATH = os.path.join(home, 'systemd', shutting.SERVICE)
             yield home
 
     def say(command, **options):
@@ -725,9 +862,60 @@ def selftest_cases():
         with scratch():
             code, out, _err = say('status', count=lambda: 0, refresh=True, **person)
             expect('no state file reads started',
-                   (code, out.split('\n')[:4]),
-                   (0, ['started', 'last pass none', 'timer off',
+                   (code, out.split('\n')[:5]),
+                   (0, ['started', 'last pass none', 'timer off', 'shutdown off',
                         f'slots 0/4 {separator} launchable 0 {separator} queued 0']))
+
+        with scratch() as home:
+            message_file = os.path.join(home, 'executive-message.md')
+            missing = say('status', count=lambda: 0, **person)
+            with open(message_file, 'w', encoding='utf-8') as f:
+                f.write('first\n \nsecond\n')
+            filled = say('status', count=lambda: 0, **person)
+            os.unlink(message_file)
+            os.mkdir(message_file)
+            unread = say('status', count=lambda: 0, **person)
+            os.rmdir(message_file)
+            with open(message_file, 'w', encoding='utf-8') as f:
+                f.write('')
+            empty_file = say('status', count=lambda: 0, **person)
+
+            def message_out(told):
+                return [line for line in told[1].split('\n') if line.startswith('message ')]
+
+            expect('status prints executive-message lines',
+                   (missing[0], message_out(missing), filled[0], message_out(filled),
+                    unread[0], message_out(unread), empty_file[0], message_out(empty_file)),
+                   (0, [], 0, ['message first', 'message second'], 0, ['message unread'], 0, []))
+            os.unlink(message_file)
+            with open(message_file, 'wb') as f:
+                f.write(b'\xff\n')
+            bad_utf8 = say('status', count=lambda: 0, **person)
+            os.unlink(message_file)
+            with open(message_file, 'wb') as f:
+                f.write(b'x' * (MESSAGE_SIZE_MAX + 1))
+            too_big = say('status', count=lambda: 0, **person)
+            os.unlink(message_file)
+            os.symlink(message_file, message_file)
+            loop = say('status', count=lambda: 0, **person)
+            os.unlink(message_file)
+            expect('status prints unread executive-message lines',
+                   (bad_utf8[0], message_out(bad_utf8), too_big[0], message_out(too_big),
+                    loop[0], message_out(loop)),
+                   (0, ['message unread'], 0, ['message unread'], 0, ['message unread']))
+
+        with scratch():
+            path = module.default_state_path()
+            write(path, empty(reviews=[
+                {'pull_request': 'o/r#1',
+                 'waiting': 'no entry for code-review can answer: x: its limit of 1 run(s) is '
+                            'reached'},
+                {'pull_request': 'o/r#2', 'model': 'claude-code/claude-opus-5.6'}]))
+            told = say('status', count=lambda: 0, **person)
+            waits = [line for line in told[1].split('\n') if line.startswith('review wait ')]
+            expect('status names a waiting review', (told[0], waits),
+                   (0, ['review wait o/r#1 no entry for code-review can answer: x: its limit of '
+                        '1 run(s) is reached']))
 
         with scratch():
             path = module.default_state_path()
@@ -801,6 +989,78 @@ def selftest_cases():
                     '2026-02-01T00:00:00Z', True))
 
         with scratch():
+            path = module.default_state_path()
+
+            def held():
+                with open(path, 'rb') as f:
+                    return f.read()
+
+            first = module.set_shutdown()
+            from_none = module.load_state(path)['gate']
+            write(path, empty(gate={'state': 'paused', 'since': '2026-01-01T00:00:00Z'}))
+            before_bytes = held()
+            from_pause = module.set_shutdown()
+            paused_bytes = held() == before_bytes
+            write(path, empty(gate={'state': 'paused', 'since': '2026-01-01T00:00:00Z',
+                                    'stopped': '2026-02-01T00:00:00Z'}))
+            before_bytes = held()
+            from_stop = module.set_shutdown()
+            stopped_bytes = held() == before_bytes
+            expect('set_shutdown from no gate, from a pause and from a stop',
+                   (first, from_none, from_pause, paused_bytes, from_stop, stopped_bytes),
+                   (first, {'state': 'paused', 'since': first, 'stopped': first,
+                            'reason': 'shutdown'},
+                    '2026-01-01T00:00:00Z', True, '2026-02-01T00:00:00Z', True))
+
+        with scratch():
+            path = module.default_state_path()
+            first = module.set_shutdown()
+            before_bytes = None
+
+            def held():
+                with open(path, 'rb') as f:
+                    return f.read()
+
+            before_bytes = held()
+            again = module.set_shutdown()
+            unchanged = held() == before_bytes
+            write(path, empty(gate={'state': 'paused', 'since': '2026-01-01T00:00:00Z',
+                                    'stopped': first, 'reason': 'shutdown'}))
+            paused = module.set_gate(module.PAUSED)
+            after_pause = module.load_state(path)['gate']
+            write(path, empty(gate={'state': 'paused', 'since': '2026-01-01T00:00:00Z',
+                                    'stopped': first, 'reason': 'shutdown'}))
+            stopped = module.set_stopped()
+            after_stop = module.load_state(path)['gate']
+            expect('a person pauses or stops a shutdown gate',
+                   (again, unchanged, paused, after_pause, stopped, after_stop),
+                   (first, True, (module.PAUSED, '2026-01-01T00:00:00Z', True),
+                    {'state': 'paused', 'since': '2026-01-01T00:00:00Z', 'stopped': first},
+                    first,
+                    {'state': 'paused', 'since': '2026-01-01T00:00:00Z', 'stopped': first}))
+
+        with scratch():
+            path = module.default_state_path()
+            write(path, empty(gate={'state': 'paused', 'since': 'x', 'stopped': 'y',
+                                    'reason': 'shutdown'}))
+            shutdown_reason = module.stopped_reason(module.snapshot())
+            write(path, empty(gate={'state': 'paused', 'since': 'x'}))
+            pause_reason = module.stopped_reason(module.snapshot())
+            write(path, empty(gate={'state': 'paused', 'since': 'x', 'stopped': 'y'}))
+            stop_reason = module.stopped_reason(module.snapshot())
+            write(path, empty(gate={'state': 'started', 'since': 'x'}))
+            started_reason = module.stopped_reason(module.snapshot())
+            expect('stopped_reason', (shutdown_reason, pause_reason, stop_reason, started_reason),
+                   ('shutdown', None, None, None))
+
+        with scratch():
+            module.set_shutdown()
+            started = say('start', **person)
+            gate = module.snapshot()['gate']
+            expect('a shutdown gate starts again',
+                   (started[0], sorted(gate), gate['state']), (0, ['since', 'state'], 'started'))
+
+        with scratch():
             module.set_stopped()
             try:
                 since = module.gate(module.snapshot())[1]
@@ -848,6 +1108,26 @@ def selftest_cases():
                         os.path.exists(os.path.dirname(module.default_state_path()))),
                        (2, GUARD, False))
 
+        for label, inside_session in (('a launched environment',
+                                       dict(person, env={'OPENCODE_JUNIOR_LAUNCHED': '1'})),
+                                      ('a launcher', {'env': {}, 'table': launched, 'pid': 50})):
+            with scratch():
+                real_on = shutting.turn_on
+
+                def reached(*_args, **_options):
+                    raise RuntimeError('a refused session reached turn_on')
+
+                shutting.turn_on = reached
+                try:
+                    told = [say(command, **inside_session)
+                            for command in ('shutdown', 'shutdown install')]
+                finally:
+                    shutting.turn_on = real_on
+                expect(f'shutdown inside a session: {label}',
+                       ([(case[0], case[2].split('\n')[0]) for case in told],
+                        os.path.exists(os.path.dirname(module.default_state_path()))),
+                       ([(2, GUARD), (2, GUARD)], False))
+
         with scratch():
             real_run, asked = globals()['run'], []
             globals()['run'] = lambda command, **options: asked.append((command, options)) or 0
@@ -871,9 +1151,23 @@ def selftest_cases():
                     [('stop', {}), ('stop', {'grace': 0}), ('stop', {'grace': 3}),
                      ('stop', {'grace': 0})], 4, [stopping.GRACE_MINUTES, 0, 3]))
 
+        with scratch():
+            real_run, asked = globals()['run'], []
+            globals()['run'] = lambda command, **options: asked.append((command, options)) or 0
+            try:
+                with contextlib.redirect_stderr(io.StringIO()) as err:
+                    codes = [main(['orchestrator', *words]) for words in (
+                        ['shutdown'], ['shutdown', 'install'], ['shutdown', 'up'])]
+            finally:
+                globals()['run'] = real_run
+            expect('shutdown usage', (codes, asked, err.getvalue().count(USAGE)),
+                   ([0, 0, 2], [('shutdown', {}), ('shutdown install', {})], 1))
+
         for label, value in (('an unknown word', {'state': 'holding', 'since': 'x'}),
                              ('a missing since', {'state': 'paused'}),
-                             ('a list', ['paused'])):
+                             ('a list', ['paused']),
+                             ('a reason that is not a string',
+                              {'state': 'paused', 'since': 'x', 'stopped': 'y', 'reason': 5})):
             with scratch():
                 path = module.default_state_path()
                 write(path, empty(gate=value))
@@ -1035,7 +1329,7 @@ def selftest_cases():
                 """The exit code and the line that follows the launcher's status line."""
                 told = say('status', count=lambda: 0, **person)
                 lines = told[1].split('\n')
-                return (told[0], lines[4] if len(lines) > 4 else None)
+                return (told[0], lines[5] if len(lines) > 5 else None)
 
             never = next_line()
             began = minutes_ago(10)
@@ -1114,7 +1408,7 @@ def selftest_cases():
                     runs[0].split(' ')[2] in ('125m', '126m') if runs else False,
                     runs[0].endswith('owner=opencode@h/l lane=lane-l') if runs else False,
                     unreadable[0],
-                    'launchable unread' in unreadable[1].split('\n')[3],
+                    'launchable unread' in unreadable[1].split('\n')[4],
                     unreadable[2].strip()),
                    ([live], True, True, 0, True,
                     'opencode_junior: launchable unread: RuntimeError: no network'))
@@ -1134,7 +1428,7 @@ def selftest_cases():
             older = say('status', count=unread, refresh=True, **person)
             expect('status prints an older count when a refresh is refused',
                    (kept_count[0], older[0],
-                    'launchable 0 (6 min old)' in older[1].split('\n')[3],
+                    'launchable 0 (6 min old)' in older[1].split('\n')[4],
                     older[2].strip()),
                    (0, 0, True,
                     'opencode_junior: launchable count not refreshed: '
@@ -1460,6 +1754,44 @@ def selftest_cases():
                             f'task {second_session} 65m lane=nifeos/r#2 has given no output']))
 
         with scratch():
+            passes = load_pass()
+            directory = passes.folder(module)
+            os.makedirs(directory, mode=0o700, exist_ok=True)
+            path = os.path.join(directory, 'findings.json')
+            now = datetime.datetime.now(datetime.timezone.utc)
+            text = 'circle o/r#1 -> o/r#2 -> o/r#1'
+
+            def findings_status(first_seen, checked_at):
+                with open(path, 'w', encoding='utf-8') as f:
+                    json.dump({'checked_at': checked_at, 'findings': {
+                        'circle:o/r#1->o/r#2': {
+                            'text': text, 'repositories': ['o/r'],
+                            'first_seen': first_seen, 'handed': {}}}}, f)
+                code, out, _err = say('status', count=lambda: 0, **person)
+                return code, out.split('\n')
+
+            code, lines = findings_status(
+                (now - datetime.timedelta(days=2, minutes=1)).strftime(TIME_FORMAT),
+                now.strftime(TIME_FORMAT))
+            found_line = (code, f'finding 2d {text}' in lines)
+            code, lines = findings_status(
+                (now - datetime.timedelta(days=1)).strftime(TIME_FORMAT),
+                now.strftime(TIME_FORMAT))
+            no_finding = (code, [line for line in lines if line.startswith('finding ')])
+            checked = now - datetime.timedelta(days=2)
+            code, lines = findings_status(
+                (now - datetime.timedelta(days=1)).strftime(TIME_FORMAT),
+                checked.strftime(TIME_FORMAT))
+            last_checked = (code, f"findings: last checked {checked.strftime('%Y-%m-%d')}" in lines)
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write('{')
+            code, out, _err = say('status', count=lambda: 0, **person)
+            unread = (code, 'findings: unread' in out.split('\n'))
+            expect('status findings',
+                   (found_line, no_finding, last_checked, unread),
+                   ((0, True), (0, []), (0, True), (0, True)))
+
+        with scratch():
             path = module.default_state_path()
             write(path, empty())
             kept = _junior.launchable_path(module)
@@ -1474,8 +1806,8 @@ def selftest_cases():
             _junior.write_launchable(kept, record)
             old = say('status', count=unasked, **person)
             expect('status alone reads no count',
-                   (absent[0], absent[1].split('\n')[3], absent[2].strip(), made, old[0],
-                    old[1].split('\n')[3], old[2], _junior.read_launchable(kept)),
+                   (absent[0], absent[1].split('\n')[4], absent[2].strip(), made, old[0],
+                    old[1].split('\n')[4], old[2], _junior.read_launchable(kept)),
                    (0, f'slots 0/4 {separator} launchable unread {separator} queued 0',
                     'opencode_junior: launchable unread: no count is kept; '
                     'script/opencode_junior status --line reads one', False, 0,
@@ -1652,6 +1984,34 @@ def selftest_cases():
             expect('status timer word', (told[0], told[1].split('\n')[2], len(timer.calls)),
                    (0, 'timer on', 1))
 
+        with scratch() as home:
+            write(module.default_state_path(), empty())
+            unit = os.path.join(home, shutting.SERVICE)
+            with open(unit, 'w', encoding='utf-8') as f:
+                f.write('x')
+            calls = []
+
+            def shown(argv):
+                calls.append(argv)
+                return 0, 'ActiveState=active\nUnitFileState=enabled\n', ''
+
+            active = say('status', count=lambda: 0,
+                         shutdown={'path': unit, 'command': shown}, **person)
+            show = [['systemctl', 'show', shutting.SERVICE, '--property=ActiveState',
+                     '--property=UnitFileState']]
+            expect('status shutdown on at line 3',
+                   (active[0], active[1].split('\n')[3], calls),
+                   (0, 'shutdown on', show))
+
+            def refused(argv):
+                raise AssertionError('status ran a command with no unit file')
+
+            absent = say('status', count=lambda: 0,
+                         shutdown={'path': os.path.join(home, 'absent', shutting.SERVICE),
+                                   'command': refused}, **person)
+            expect('status shutdown off without a file',
+                   (absent[0], absent[1].split('\n')[3]), (0, 'shutdown off'))
+
         with timed():
             home = os.environ.pop('HOME', None)
             os.environ['XDG_CONFIG_HOME'] = ''
@@ -1688,11 +2048,48 @@ def selftest_cases():
                    (before, code, seen, reached),
                    ([], 0, [ROOT, (ROOT, True, True, 'on-branch', True)], [True, True]))
 
+        with scratch():
+            passes = load_pass()
+            real_on, real_word, seen = shutting.turn_on, passes.checkout_word, []
+
+            def record(checkout, env, command, word, **options):
+                seen.append((checkout, env is os.environ, command is shutting.run_command,
+                             word, options))
+
+            shutting.turn_on = record
+            passes.checkout_word = lambda checkout: seen.append(checkout) or 'on-branch'
+            try:
+                refused = say('shutdown install',
+                              **dict(person, env={'OPENCODE_JUNIOR_LAUNCHED': '1'}))
+                before = list(seen)
+                told = say('shutdown install', **person)
+            finally:
+                shutting.turn_on, passes.checkout_word = real_on, real_word
+            expect('shutdown install through the command',
+                   (refused[0], before, told, seen),
+                   (2, [], (0, '', ''), [ROOT, (ROOT, True, True, 'on-branch', {})]))
+
+        with scratch():
+            real_on = shutting.turn_on
+
+            def refuse(*_args, **_options):
+                raise shutting.ShutdownError('no luck')
+
+            shutting.turn_on = refuse
+            try:
+                told = say('shutdown install', **person)
+            finally:
+                shutting.turn_on = real_on
+            expect('shutdown install reports a refusal',
+                   (told[0], told[2]), (1, 'orchestrator: no luck\n'))
+
         prune_selftest(expect, module, scratch, empty, row)
+        review_selftest(expect, module, scratch, empty)
         load_stop().selftest(expect, _junior, module, going, run_line, say, scratch, person)
         load_resume().selftest(expect, _junior, module, load_pass(), load_stop(), say, scratch,
                                person)
     finally:
+        shutting.UNIT_PATH = saved_unit_path
         for name, value in saved.items():
             if value is None:
                 os.environ.pop(name, None)
@@ -1703,12 +2100,54 @@ def selftest_cases():
     cases += pass_cases
     failures += pass_failures
     load_timer().selftest(expect)
+    load_shutdown().selftest(expect)
     if failures:
         for failure in failures:
             print(f'orchestrator selftest: {failure}', file=sys.stderr)
         return 1
     print(f'orchestrator selftest: {cases} cases pass')
     return 0
+
+
+def review_selftest(expect, module, scratch, empty):
+    """The review queue's waiting order and its waiting `rest_until`."""
+    with scratch():
+        path = module.default_state_path()
+        module.save_state(path, empty(reviews=[
+            {'pull_request': 'o/r#1', 'owner': 'o', 'requested': '2026-12-01T00:00:00Z',
+             'queued': '2026-12-01T00:00:00Z', 'accepted': True, 'failures': 0, 'timeout': 3000,
+             'waiting': 'no entry for code-review can answer: x',
+             'rest_until': '2020-01-01T00:00:00Z'},
+            {'pull_request': 'o/r#2', 'owner': 'o', 'requested': '2026-12-01T00:01:00Z',
+             'queued': '2026-12-01T00:01:00Z', 'accepted': True, 'failures': 0,
+             'timeout': 3000},
+        ]))
+        started = []
+        result = module.start_reviews(
+            {'slots': 4, 'per_owner': 1},
+            lambda pull_request: started.append(pull_request) or 4242, path)
+        expect('start_reviews starts the entry without a waiting text before a waiting one',
+               (result, started),
+               ((['o/r#2'], [], 1, 'per_owner cap 1/1 for o'), ['o/r#2']))
+
+    with scratch():
+        path = module.default_state_path()
+        pid = os.getpid()
+        module.save_state(path, empty(reviews=[
+            {'pull_request': 'o/r#1', 'owner': 'o', 'requested': '2026-12-01T00:00:00Z',
+             'queued': '2026-12-01T00:00:00Z', 'accepted': True, 'failures': 0, 'timeout': 3000,
+             'pid': pid, 'held': module.utc_now(), 'model': None, 'capability': 'code-review',
+             'waiting': 'no entry for code-review can answer: x',
+             'rest_until': '2098-01-01T00:00:00Z'},
+        ]))
+        new = {'pull_request': 'o/r#1', 'owner': 'o', 'requested': '2026-12-01T00:01:00Z',
+               'queued': '2026-12-01T00:01:00Z', 'accepted': False, 'failures': 0, 'timeout': 3000,
+               'model': 'claude-code/claude-opus-5.6', 'capability': 'code-review'}
+        position = module.return_review('o/r#1', pid, entry=new, path=path)
+        after = module.reviews(module.load_state(path))[0]
+        expect('the slot refusal over a waiting entry leaves no rest_until',
+               (position, 'rest_until' in after, after.get('model'), after.get('accepted')),
+               (1, False, 'claude-code/claude-opus-5.6', True))
 
 
 def prune_selftest(expect, module, scratch, empty, row):
