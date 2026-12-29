@@ -524,17 +524,18 @@ when the senior ends.
 
 The arm workflow of partsfoundry/crate-workflows (`arm.yml`) labels a Dependabot pull request it
 cannot arm `dependency-review`, and never arms one while the label is on: it disarms it at each
-push. The shepherd moves every Dependabot pull request that is not armed, labelled or not, since a
-repository without the arm workflow, or a pull request whose label is missing or was removed, has
-no other mover that reads the code.
+push. The shepherd moves every unarmed Dependabot pull request, labelled or not: a repository
+without the arm workflow, or one whose label is missing or was removed, has no other mover that
+reads the code.
 
-An update whose every change is ours needs no review ([ruled on
+An update that is all ours needs no review ([ruled on
 crate-workflows#205](https://github.com/partsfoundry/crate-workflows/issues/205)): the arm workflow
-judges that and arms it, and it alone does both. Such an update can still be unarmed for another
-reason, and that reason is what you route. So, from a checkout of nifeos/agent_workflow, after
-`stall` (below) prints `clear`, first run `script/dependency_verdict arm-run <owner>/<repo>#<N>`,
-which reads the arm workflow's own judgment of this head. Act on the first word it prints. Never
-judge from a dependency's name whether it is ours, and never arm on this table:
+judges that and arms it. A dependency review covers only packages its program does not judge as
+ours, and a commit author in our repositories raises no question. When such an update is unarmed,
+route its reason. From a nifeos/agent_workflow checkout, after `stall` (below) prints `clear`, run
+`script/dependency_verdict arm-run <owner>/<repo>#<N>`, the arm workflow's judgment at this head,
+and act on its first word. Never judge whether a package is ours by its name, and never arm on this
+table:
 
 | first word | action |
 |---|---|
