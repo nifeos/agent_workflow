@@ -50,7 +50,7 @@ could not be read. CI runs it on every pull request, and a pull request merges o
 `script/starting_context --selftest`, `script/opencode_junior --selftest`,
 `script/opencode_junior check`, `script/orchestrator --selftest`, `script/agent_id --selftest`,
 `script/senior_model --selftest`, `script/pull_request_figures --selftest`,
-`script/stale_lanes --selftest`, `script/review_wait --selftest`, `script/trial_log --selftest`, `script/owner_state --selftest`,
+`script/stale_lanes --selftest`, `script/review_wait --selftest`, `script/helper --selftest`, `script/trial_log --selftest`, `script/owner_state --selftest`,
 `script/lane_tokens --selftest`, `script/dependency_verdict --selftest`,
 `script/merge_records --selftest`, `script/block_edit --selftest`, `script/trial_cost --selftest`,
 `script/pin_drift --selftest`, `script/permission_probe --selftest`,
@@ -1268,6 +1268,28 @@ fleet, or when the launcher died. `chain.log`, beside `pass.log`, has one line f
 what started or `left to a pass: <why>`. The end of a junior or of a review still waits for a pass,
 a shepherd or the session that launched it. `script/orchestrator_pass.py`, "THE CHAIN", states the
 rules.
+
+### Helpers in a slot
+
+With `helpers_per_slot` over 0 in `[host]` of the host's policy file, a detached senior can get a
+plan or final review without ending its session (#890):
+
+```
+script/helper review plan <owner>/<repo>#<N> <worktree>
+script/helper review final <owner>/<repo>#<N> <worktree>
+```
+
+The call asks the helper server beside the senior's session, which runs the review in the senior's
+slot and outside its session. The call prints what `script/review_wait run` prints and exits with
+its status. When the review still runs after 110 seconds, the call exits 76 and asks for the same
+command again; a refusal is `helper: <why>` on standard error, exit 3. A senior that is continued
+or a seat's lane has no server, and neither has a foreground start.
+
+The setting is 0 when absent, so no server starts and nothing changes until a person sets it. Turn
+it off by setting it back to 0, or by removing the key. A checkout older than the key refuses the
+whole policy file (`unknown key`), so every checkout of the host needs this code before a person
+sets it. After that a person may set it to 2 on one host as a trial; #892 turns it on for the
+fleet. Helpers for juniors and the role texts follow in #891 and #892.
 
 ## The orchestrator
 
