@@ -288,7 +288,7 @@
   "trial_review": {
     "script": "script/trial_review.py",
     "owner": "executive",
-    "description": "Take the simple code changes that DeepSeek reviews beside Claude, and keep the score of the pairs."
+    "description": "Have DeepSeek review simple code changes beside Claude, post the pairs and keep their score."
   },
   "starting_context": {
     "script": "script/starting_context",

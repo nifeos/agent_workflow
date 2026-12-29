@@ -949,10 +949,12 @@ start it again depends on the harness:
 - **Claude Code**: in the background with `--wait 3600` and a tool timeout of 7200000 ms, the most
   that an unattended session allows. Without the timeout such a session stops the command after 10
   or 30 minutes. The end of the command wakes the session.
-- **opencode**: in the foreground with `--wait 1800` and a tool timeout of 3600000 ms, which leaves
-  the command 30 minutes. Never in the background: nothing wakes the session, and the command is
-  lost when the run ends. The default tool timeout is 120000 ms, so the first call needs the longer
-  one too. opencode states no maximum.
+- **opencode**: in the foreground with `--wait 1800` and a tool timeout of 3600000 ms, the first
+  call too, and never in the background: the command is lost when your turn ends. A call that exits
+  76 has not finished: run exactly that call again at once, with no other call or text before it,
+  until it exits with another status. So make it the last command of its shell call, with no pipe
+  after it, or that status is lost. Put nothing before it there that writes or removes files:
+  change a file in a call of its own, and put it back only after the last result.
 
 Under either harness a run of `script/opencode_junior` ends after 7200 seconds unless `--timeout`
 says otherwise, and the command ends with it.
@@ -1395,7 +1397,8 @@ five, the Claude Sonnet senior of each lane that is
 due, a
 senior for each lane whose senior ended with nothing to wait for, or with a wait whose named items
 have all ended (`script/orchestrator_idle.py`; `script/sonnet_fallback.py`, "WHAT ENDS A WAIT"), the
-hourly sweep when it is due, the watch runs that an ended sweep, shepherd or senior asks for,
+hourly sweep when it is due, the watch runs that an ended sweep, shepherd or senior asks for, the
+trial review that is due ("The trial reviews"),
 and then a repository owner in each repository that passes the seating tests of
 `skills/queue/SKILL.md`, while two slots are free for each. A sweep is due when the previous one
 began an hour ago or longer and none runs or is queued, and it needs one slot. The two free slots
@@ -1600,6 +1603,37 @@ To see whether a change of effort worked, compare `per_step` of one role on one 
 after it. Do not compare two providers: a run on `vercel/` records 0 reasoning tokens, whatever the
 model did. `reasoning unread` means that opencode's store could not be read.
 
+### Short calls
+
+In a session on DeepSeek V4.1 Flash 1214 that `script/opencode_junior` started (including a role on
+the host's gateway whose trailer names the same snapshot), `script/heavy` and
+`script/opencode_junior wait` return early after `[budget] call_seconds` seconds, 110 when the
+policy does not set it, so that a long call does not lose the prompt cache (#763). `call_seconds` is
+an integer at least 0, and 0 turns short calls off. The launcher sets `OPENCODE_JUNIOR_CALL_SECONDS`
+and `OPENCODE_JUNIOR_CALLS` for those runs, and drops an inherited pair from every other run, so a
+probe, a Claude Code run and a run on another snapshot get neither.
+
+`script/heavy` returns with status 76 while its command goes on, and the next identical call
+returns to it; the command outlives the call (#834). `script/opencode_junior wait` returns exit 2
+at the limit and prints on standard error `opencode_junior: <session> still runs. Run exactly the
+same command again now, with no other call and no text before it.` In both cases run exactly the
+same command again at once, with no other call or text before it. Make it the last command of its
+shell call, with no pipe after it, or the status is lost, and put nothing before it there that
+writes or removes files: change a file in a call of its own, and put it back only after the last
+result.
+
+After a run ends, the launcher reads the records left in `<log base>.calls`, removes the folder,
+and prints `left waiting <label>` through `collapse` right after the `commands` line of its
+summary, one for each record left, including a run that finished and whose result no call
+collected. A session's end also ends the run, since the launcher is its subreaper and kills every
+descendant. A 76 in a command line counts among the `failed` of the `commands` line.
+
+A checkout that knows `[budget]` and not `call_seconds` refuses the whole policy file (`unknown
+key`), so add the key only once every checkout on the host that starts runs has this code. The
+default needs no line in a policy file, and 0 is the way back if seniors end their turn instead of
+calling again. `script/opencode_junior status` prints `call_seconds=<n>` before
+`session_tokens=<n>` on its `policy` line, with `session_tokens` last.
+
 ### The timer
 
 `script/orchestrator timer on` makes this host run a pass every 5 minutes, and `script/orchestrator
@@ -1631,11 +1665,12 @@ A pass starts, within the limits above: the plan and final reviews that wait for
 whose hand-offs wait; the senior that follows a junior; the starts that the launcher queued; the
 hourly sweep; the Claude Sonnet senior of a lane after a second send-back, which
 `script/opencode_junior` starts when the pull request proves it due; the watch runs that an ended
-sweep, shepherd or senior asks for; and a repository owner in each repository that has work. It does
-not start: the senior that answers a review, other than the Sonnet senior above and a senior whose
-lane was left with no line, which a repository owner's turn or the next sweep starts; a run that a
-reboot or a signal cut short (nifeos/agent_workflow#387); and anything that waits on a person's
-ruling. It merges nothing itself: the runs it starts arm pull requests by their own rules.
+sweep, shepherd or senior asks for; the trial review that is due; and a repository owner in each
+repository that has work. It does not start: the senior that answers a review, other than the
+Sonnet senior above and a senior whose lane was left with no line, which a repository owner's turn
+or the next sweep starts; a run that a reboot or a signal cut short (nifeos/agent_workflow#387); and
+anything that waits on a person's ruling. It merges nothing itself: the runs it starts arm pull
+requests by their own rules.
 
 ## The executive's checks
 
@@ -1851,20 +1886,34 @@ The rule and its assumptions are at the top of `script/trial_cost`.
 
 ## The trial reviews
 
-`script/trial_review.py` keeps the trial of nifeos/agent_workflow#762, in which DeepSeek V4.1 Flash
-1214 reviews simple code changes beside Claude. `script/review_wait` offers it each pull request
-whose first final review by Claude has landed, and it keeps the commit, the base and the body of
-those that count. `script/trial_review.py status` lists the pairs and says how the trial stands.
-Claude's verdict stands, and no review changes its model by it. The top of the script says what is
-taken, what the numbers mean and what ends the trial. It starts no review yet
-(nifeos/agent_workflow#925).
+`script/trial_review.py` runs the trial of nifeos/agent_workflow#762: DeepSeek V4.1 Flash 1214 at
+reasoning effort `max` reviews simple code changes at the commit that Claude's first final review
+read, and neither sees the other's review. Claude's verdict stands. `script/review_wait` notes each
+pair, a pass runs one trial review at a time, and each is posted on #762 beside the link to
+Claude's. The top of the script says what is taken, when a run is thrown away and what ends the
+trial.
 
-The executive reads both reviews of a posted pair and gives its numbers, outside every launched
-session:
+The host needs the model in its two files ("A gateway of the host"): `deepseek-v4.1-flash-max` under
+`models` of `opencode.json`, and in `repo-owner.toml`:
+
+```toml
+[models.trailers."gateway/deepseek-v4.1-flash-max"]
+name = "DeepSeek V4.1 Flash"
+address = "noreply@deepseek.com"
+snapshot = "1214"
+```
+
+Name it under no role: only the trial uses it. Until both are there, the line of a pass has
+`trial-waits` with what is missing. `script/trial_review.py status` lists the pairs and says how the
+trial stands. The executive reads both reviews of a posted pair and gives its numbers, outside every
+launched session:
 
 ```sh
 script/trial_review.py score <owner>/<repo>#<N> --claude 1 --deepseek 0 --missed 1 --wrong-claude 0 --wrong-deepseek 2
 ```
+
+`status` then prints `trial pass` or `trial fail` once the pairs are enough. A pair that is `held`
+had three runs thrown away; `script/trial_review.py again <owner>/<repo>#<N>` gives it three more.
 
 ## Stalled lanes
 

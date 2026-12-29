@@ -484,9 +484,9 @@ when a background command ends, and in the foreground of a turn where the harnes
 under opencode (the orchestrator's session waits as "Waiting" says). It reads only a local file, so
 it can run for hours without a network. It exits 0 when the junior ends, and its first line is
 `junior <session> <done|stopped|failed|refused>` and then the pull request, as
-`<owner>/<repo>#<N>`. It
-exits 2, printing `running`, at its timeout; start it again. Its output is the next senior's brief:
-never trim it, and never add the junior's log to it. `script/orchestrator pass` takes an end that
+`<owner>/<repo>#<N>`. It exits 2, printing `running`, at its timeout; start it again at once. Its
+output is the next senior's brief: never trim it, and never add the junior's log to it.
+`script/orchestrator pass` takes an end that
 nobody has taken after ten minutes, or whose taker started no senior within five,
 and releases and starts as the junior-waiter row of "Routing"
 says, with a brief that repeats the rule of "Ready and arm" in `agents/senior-engineer.md`, and that
@@ -1095,14 +1095,14 @@ The orchestrator never holds one shell call open for more than 5 minutes, becaus
 delivers a message from the architect only between calls. The one exception is `drain` of a queued
 start that was not detached, which holds the call until that run ends. It waits on any run it
 started (a seat, a sweep, a watch run or a junior) with `script/opencode_junior wait <session>
---timeout 280`, in a shell call whose tool timeout is 300000 milliseconds, because opencode ends a
-foreground call after 120000 by default, and runs it again on exit 2. For a seat, a sweep or a watch
-run the command takes `--line` too. A junior's `wait` takes no `--line`, because its whole output is
-the next senior's brief ("The junior waiter"). While several runs are up, it waits on one and reads
-the others with `--timeout 0` between calls. It answers a message that arrived before it waits
-again. The repeated calls are one wait: the report line comes before the first of them. The `wait`
-that ends prints the run's report. A sweep whose `wait` was cut short is read with
-`script/opencode_junior wait <session> --line --timeout 0`.
+--timeout 110`, since a longer call can lose the prompt cache (#763), in a shell call whose tool
+timeout is 150000 milliseconds (the default is 120000), and runs it again at once on exit 2. For a
+seat, a sweep or a watch run the command takes `--line` too. A junior's `wait` takes no `--line`,
+because its whole output is the next senior's brief ("The junior waiter"). While several runs are
+up, it waits on one and reads the others with `--timeout 0` between calls. It answers a message
+that arrived before it waits again. The repeated calls are one wait: the report line comes before
+the first of them. The `wait` that ends prints the run's report. A sweep whose `wait` was cut
+short is read with `script/opencode_junior wait <session> --line --timeout 0`.
 
 ### Settings requests
 
@@ -1311,8 +1311,8 @@ It seats one owner at a time, save as this paragraph says below, and only while
 `script/opencode_junior status` prints `slots <used>/<total>` with `<used>` below `<total>`; when
 the slots are full, the pass ends. It starts the seat with `script/opencode_junior start <checkout>
 <brief> --agent repo-owner --repository <owner>/<repo> --parent <uuid|none> --detach` and runs
-`script/opencode_junior wait <session> --line --timeout 280`, in a shell call whose tool timeout is
-300000 milliseconds. Exit 2 (`repo-owner <session> running <owner>/<repo>`) means run `wait` again.
+`script/opencode_junior wait <session> --line --timeout 110`, in a shell call whose tool timeout is
+150000 milliseconds. Exit 2 (`repo-owner <session> running <owner>/<repo>`) means run `wait` again.
 Only when `wait` prints `repo-owner <session> succeeded`, `failed` or `refused` does it check the
 next repository. With a `seats_max` over 1 in the host's policy, the orchestrator's session does not wait
 for that: it may check and seat the next repository while fewer than `seats_max` owner seats run or

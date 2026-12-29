@@ -19,7 +19,3 @@ this issue.
 ### Dependencies
 
 none
-
-### Priority
-
-medium
