@@ -83,7 +83,7 @@ SCRIPT_PROGRAMS = frozenset(('opencode_junior', 'executive_checks', 'executive_g
                              'orchestrator', 'orchestrator.py', 'triage.py', 'trial_review.py',
                              'post_review'))
 GRAPHQL_QUERY_INPUT = re.compile(r"""query["']?=["']?[@$`]""", re.IGNORECASE)
-TMUX_TEXT = re.compile(r"""\btmux\b(?:'[^']*'|"[^"]*"|\\.|[^;|&\n'"\\])*""")
+TMUX_TEXT = re.compile(r"""\btmux\b(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[<>]&|&>|[^;|&\n'"\\])*""", re.DOTALL)
 TMUX_SEPARATOR = re.compile(r"""\\;|;["']""")
 GIT_READ_SUBS = frozenset(('status', 'log', 'diff', 'show', 'rev-parse', 'rev-list', 'cat-file',
                            'ls-files', 'ls-tree', 'blame', 'describe', 'grep', 'merge-base',
@@ -723,6 +723,7 @@ def selftest():
             "tmux list-panes -a -F '#{pane_id} #{pane_title}'",
             "tmux ls -F '#{session_name}'",
             'tmux capture-pane -p -t "$p"',
+            'tmux capture-pane -p -t x \\\n  -S -200',
             'script/opencode_junior status',
             'script/orchestrator status', 'script/orchestrator pass --dry-run',
             'python3 script/orchestrator.py status',
@@ -775,6 +776,9 @@ def selftest():
             ('tmux capture-pane -p -t x \\; send-keys -t x y Enter', START),
             ('tmux capture-pane -p -t x\\; send-keys -t x y Enter', START),
             ("tmux capture-pane -p ';' send-keys -t x y", START),
+            ('tmux capture-pane -p -t x \\\n    \\; send-keys -t x y Enter', START),
+            ('tmux capture-pane -p -t x 2>&1 \\; send-keys -t x y Enter', START),
+            ('tmux capture-pane -p -t "a\\"b" \\; send-keys -t x y', START),
             ('git commit -m x', 'the executive does not change a repository (git commit)'),
             ('git -C . push', 'the executive does not change a repository (git push)'),
             ('git merge origin/main', 'the executive does not change a repository (git merge)'),
