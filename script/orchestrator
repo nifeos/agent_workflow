@@ -2150,6 +2150,34 @@ def helper_selftest(expect, module, scratch, empty, row):
                (module.release(live, path), module.release(live, path),
                 module.snapshot().get('helpers')),
                (True, False, []))
+        try:
+            module.helpers({'helpers': 'x'})
+            malformed = None
+        except module.Error as err:
+            malformed = str(err)
+        expect('helpers refuses a value that is not a list of objects', malformed,
+               "the state's helpers are not a list of objects")
+        slot = 'ses_' + 's' * 26
+        module.save_state(path, empty(rows=[row(slot, os.getpid(), 'o', 'l')]))
+        base = dict(module.load_policy(announce=False), helpers_per_slot=1, disk_floor_gb=20)
+        low_out = io.StringIO()
+        try:
+            module.admit_helper(dict(base, prune_command=''), path, 'h1', slot, 'o', 'l',
+                                os.getpid(), measure=lambda _path: 5.0,
+                                run_shell=lambda command: None, out=low_out)
+            no_prune = None
+        except module.Error as err:
+            no_prune = (type(err).__name__, str(err))
+        space = [5.0, 50.0]
+        pruned = module.admit_helper(dict(base, prune_command='true'), path, 'h2', slot, 'o',
+                                     'l', os.getpid(), measure=lambda _path: space.pop(0),
+                                     run_shell=lambda command: subprocess.CompletedProcess(
+                                         command, 0, '', ''),
+                                     out=io.StringIO())
+        expect('admit_helper checks the disk and retries after a prune',
+               (no_prune, pruned, [entry['session'] for entry in module.snapshot()['helpers']],
+                list(space)),
+               (('Error', 'disk below floor'), {'admitted': True}, ['h2'], []))
 
 
 def review_selftest(expect, module, scratch, empty):

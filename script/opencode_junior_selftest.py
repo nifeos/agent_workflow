@@ -15030,13 +15030,15 @@ def selftest_helpers(expect):
             wrong_parent = run('start', worktree, review_brief, '--agent',
                                'pull-request-reviewer', '--parent', 'none', '--model',
                                CLAUDE_OPUS, '--slot', senior, '--line')
+            wrong_command = run('status', '--slot', senior)
             expect('helper 7 --slot is refused inside a session, detached, for another role, '
-                   'and for another parent',
+                   'for another parent, and outside start',
                    (r.returncode, started, senior_agent is not None,
                     inside.returncode, inside.stderr.split('\n')[0],
                     detached.returncode, detached.stderr.split('\n')[0],
                     wrong_role.returncode, wrong_role.stderr.split('\n')[0],
-                    wrong_parent.returncode, wrong_parent.stderr.split('\n')[0]),
+                    wrong_parent.returncode, wrong_parent.stderr.split('\n')[0],
+                    wrong_command.returncode, wrong_command.stderr.split('\n')[0]),
                    (0, True, True,
                     1, 'opencode_junior: --slot is for the helper server of a slot, outside '
                        'every session',
@@ -15045,7 +15047,9 @@ def selftest_helpers(expect):
                     1, 'opencode_junior: --slot needs a foreground start of a '
                        'pull-request-reviewer',
                     1, f'opencode_junior: --slot needs --parent {senior_agent}, the agent of '
-                       'that slot'))
+                       'that slot',
+                    1, 'opencode_junior: --slot needs a foreground start of a '
+                       'pull-request-reviewer'))
 
             release_one = os.path.join(tmp, 'release-one')
             claude_one = os.path.join(tmp, 'claude-one.pid')
@@ -15410,6 +15414,72 @@ def selftest_helpers(expect):
                     fourteen_wait.returncode if fourteen_wait else 1,
                     (fourteen_end or {}).get('status'), (fourteen_end or {}).get('exit')),
                    (0, True, True, True, 0, 'ended', 0))
+
+            missing_policy = os.path.join(tmp, 'absent-policy.toml')
+            saved_policy = os.environ['AGENT_WORKFLOW_ORCHESTRATOR']
+            os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = missing_policy
+            limit_failure = None
+            try:
+                helper_limit(orchestrator)
+            except Failure as err:
+                limit_failure = str(err)
+            finally:
+                os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = saved_policy
+            expect('helper 13 helper_limit reports a policy error', limit_failure,
+                   f'{missing_policy}: no such policy file')
+
+            real_run = subprocess.run
+
+            def broken_run(*_args, **_kwargs):
+                raise OSError('no helper')
+
+            subprocess.run = broken_run
+            server_error = io.StringIO()
+            try:
+                with contextlib.redirect_stderr(server_error):
+                    start_helper_server({'session': 'ses_' + '0' * 26})
+            finally:
+                subprocess.run = real_run
+            patched_module = load_orchestrator()
+            real_live = patched_module.live_rows
+
+            def broken_live(_state):
+                raise patched_module.Error('live rows broken')
+
+            patched_module.live_rows = broken_live
+            real_load = globals()['load_orchestrator']
+            globals()['load_orchestrator'] = lambda *args, **kwargs: patched_module
+            status_failure = None
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    try:
+                        run_status(None)
+                    except Failure as err:
+                        status_failure = str(err)
+                ids = load_agent_id()
+                ledger = ids.default_ledger()
+                stop_parent = ids.mint(ledger, None, 'opencode')
+                stop_session = 'ses_' + 'f' * 26
+                ids.mint(ledger, stop_parent, 'opencode', handle=stop_session, model=FLASH,
+                         agent_type=AGENT)
+                real_running = globals()['launcher_running']
+                globals()['launcher_running'] = lambda _session: True
+                stop_failure = None
+                try:
+                    try:
+                        run_stop(types.SimpleNamespace(session=stop_session,
+                                                       parent=stop_parent))
+                    except Failure as err:
+                        stop_failure = str(err)
+                finally:
+                    globals()['launcher_running'] = real_running
+            finally:
+                globals()['load_orchestrator'] = real_load
+                patched_module.live_rows = real_live
+            expect('helper 14 the server, status and stop report their errors',
+                   (server_error.getvalue(), status_failure, stop_failure),
+                   ('opencode_junior: helper server did not start: no helper\n',
+                    'live rows broken', 'live rows broken'))
     finally:
         for proc in procs:
             if proc.poll() is None:

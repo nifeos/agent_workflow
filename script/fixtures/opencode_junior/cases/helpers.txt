@@ -1,4 +1,4 @@
-helper 7 --slot is refused inside a session, detached, for another role, and for another parent
+helper 7 --slot is refused inside a session, detached, for another role, for another parent, and outside start
 helper 8 a helper takes no slot, and status shows it beside its senior
 helper 9 a second helper at the limit is refused, and nothing is queued
 helper 11 a paused fleet refuses a helper
@@ -13,3 +13,5 @@ helper 13 limit 0 serves no helpers
 helper 13 a foreground senior has no server and no note
 helper 13 a continue has no server and no note
 helper 14 a server that cannot start leaves the senior running, with the reason in its launcher log
+helper 13 helper_limit reports a policy error
+helper 14 the server, status and stop report their errors
