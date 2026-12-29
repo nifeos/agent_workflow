@@ -45,9 +45,8 @@ touch models, review rules, individual pull requests or running sessions; file f
 issues on nifeos/agent_workflow, on an existing issue where one fits. Use as few calls as you can.
 
 Append one line to `dial-log.md` with the time, the reading numbers, the decision and the next
-merged-since time, also when no dial changed. When a dial changed, something is wrong, or
-something needs the architect, append one line to `executive-message.md`; otherwise do not touch
-that file.
+merged-since time, also when no dial changed. When something needs the architect, append one line
+to `executive-message.md`; otherwise do not touch that file.
 
 ## The daily waits check
 

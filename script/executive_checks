@@ -40,7 +40,8 @@ launched session by environment or ledger, as `script/opencode_junior.inside_lan
 and a session that unset the launcher's variables and is no descendant of a launcher reads as a
 person. The host must enable lingering for a user timer to run while nobody is logged in. A
 changed unit file reaches a host only when a person runs `timer on` again. A check run neither
-reads nor writes a provider hold.
+reads nor writes a provider hold. A nonzero exit may be a run that recovered from an error and
+finished, so the run's line in `dial-log.md` shows whether it finished.
 
 Name: provisional, minted 2026-12-28 (UTC) by lane/864-executive-checks (nifeos/agent_workflow#864):
 `script/executive_checks` with commands `dial`, `waits`, `timer on` and `timer off` and the names
@@ -330,7 +331,9 @@ def main(argv, env=None, command=None, which=shutil.which, runner=None, inside_s
                 print(f'executive_checks: {err}', file=sys.stderr)
                 return 1
             if code != 0:
-                note_failure(name, f'exit {code}', env)
+                note_failure(
+                    name, f'exit {code}; the run may have recovered and finished, see dial-log.md',
+                    env)
                 return code
             return 0
         if args == ['timer', 'on']:
@@ -494,7 +497,8 @@ def selftest():
         prompt = args[14]
         expect('waits failure exit and message',
                (code, err, len(lines),
-                bool(stamp_line('waits', 'exit 7').fullmatch(lines[0])) if lines else False),
+                bool(stamp_line('waits', 'exit 7; the run may have recovered and finished, see '
+                                'dial-log.md').fullmatch(lines[0])) if lines else False),
                (7, '', 1, True))
         expect('waits title and prompt',
                (args[12], '# The daily waits check' in prompt,

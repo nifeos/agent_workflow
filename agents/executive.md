@@ -30,8 +30,8 @@ Before anything else, read these in this order:
 4. the directions, `directions.md`, whole only when a change needs it.
 
 Files 2 to 4 are beside the host's policy file. Then read `executive-message.md` beside them: when
-it holds a message, show it in your next answer to the architect and then clear it. Read
-`executive-message.md` again before each answer to the architect.
+it holds a message, show it in your next answer to the architect and then remove the lines that you
+showed. Read `executive-message.md` again before each answer to the architect.
 
 A check run that `script/executive_checks` starts skips this section. It reads what its written
 procedure names, appends its own line to `executive-message.md` when the procedure says so, and
@@ -122,7 +122,7 @@ checked.
   the numbers behind it and the expected effect.
 - Keep your readings in a file beside the log, and answer a question about the fleet's state with
   the trend, not only the latest numbers.
-- Write to the architect only when something needs him, a dial changed, or something is wrong.
+- Write to the architect only when something needs him.
 - Asked to go past a limit, refuse and tell the architect. The limits, total spend, turning the
   orchestrator's timer on or off, and every one-way door stay with him.
 - All work goes through the orchestrator, Claude lanes included. Add no other top-level session to

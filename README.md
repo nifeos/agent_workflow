@@ -1602,7 +1602,8 @@ checkout on a branch, a shell that differs from the systemd user manager, and a 
 are logged out, and logging out ends a check that is running. `timer off` disables and stops each
 check timer that exists.
 
-Before timer on, delete the two scheduled jobs in the open executive session and remove the instruction to create them from its handoff file.
+Before `timer on`, delete the two scheduled jobs in the open executive session and remove the
+instruction to create them from its handoff file.
 
 The names are provisional, minted in this lane (nifeos/agent_workflow#864): `script/executive_checks`
 with its commands `dial`, `waits`, `timer on` and `timer off`; `skills/executive-checks/SKILL.md`
