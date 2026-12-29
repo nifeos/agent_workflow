@@ -53,7 +53,8 @@ could not be read. CI runs it on every pull request, and a pull request merges o
 `script/lane_tokens --selftest`, `script/dependency_verdict --selftest`,
 `script/merge_records --selftest`, `script/block_edit --selftest`, `script/trial_cost --selftest`,
 `script/pin_drift --selftest`, `script/permission_probe --selftest`,
-`script/pull_request_body --selftest`, `script/fleet_owner.py --selftest`,
+`script/pull_request_body --selftest`, `script/post_review --selftest`,
+`script/fleet_owner.py --selftest`,
 `script/close_pull_request --selftest`,
 `script/installation_token --selftest`, `script/app_installations --selftest`,
 `script/sandbox --selftest`, `script/sandbox_egress.py --selftest`,
@@ -887,6 +888,15 @@ list changes, and a match closes it. The issue names each installation's setting
 repositories to add and to remove, and it counts private repositories without naming them. It
 holds no run time, so a mismatch that persists leaves it alone, and a failed read touches no issue.
 The repo owner of that repository runs it at most once a day.
+
+### The final review
+
+`script/post_review` posts a final review in nifeos or partsfoundry, taking the event from the
+review text: `merge as is` is an approval; a Blocking finding or `do not merge until the blocking
+items are fixed` is a request for changes; `merge after the should-fix items` or `needs the
+architect`, with no Blocking finding, is a comment. The review posts through the reviewer App, and
+a later review dismisses an earlier approval or request for changes that it contradicts. The login
+never approves: without an App token it posts a comment. Nothing requires the approval yet (#686).
 
 ## Heavy commands
 
@@ -1731,8 +1741,11 @@ It costs one point of the GraphQL allowance, whatever the number of checkouts.
 
 `script/pull_request_body` reads and writes a pull request's body, and refuses a write when the
 body changed since the read, so an edit from an old copy does not erase an owner line or another
-session's text. GitHub has no conditional write of a body, so a window of about a second is left
-(BUGS in the script). `owner`, and the pass when it writes an owner line, add the `**Fleet:**`
+session's text. It also refuses a body line that holds a closing keyword a negation precedes and an
+issue number follows, such as `does not close #99999`, names the line and sends nothing, because
+GitHub ignores the negation and closes the issue at the merge; fenced and inline code is ignored.
+GitHub has no conditional write of a body, so a window of about a second is left (BUGS in the
+script). `owner`, and the pass when it writes an owner line, add the `**Fleet:**`
 field (`script/fleet_owner.py`) when the line has none.
 
 ## Closing an unmerged pull request

@@ -126,10 +126,8 @@ yourself otherwise is a pull request's body or a comment.
      interface or a trust, permission or acceptance boundary, or is not mechanical and spans more than about five files.
      Launch the reviewer with `final` and the pull request's URL, and answer with a commit, the
      junior's or your own on a lane you make yourself. Run it
-     again only when an answer changed a file, whatever the file holds, unless the change only
-     applies the review's own suggested text for findings that are not Blocking ("Ready and arm",
-     "Clean on the current head"), or when the review says that it was cut short: its Blocking
-     finding is answered by a new review alone.
+     again only when it is not clean on the current head once its findings are answered ("Ready and
+     arm"), or says that it was cut short: a new review alone answers that finding.
    - **A small blocker in the same repository.** When a review finding needs a mechanical change
      elsewhere in the same repository, such as a pin moved to a newer tag, add it to this pull
      request's specification, with a `Closes #<M>` line when an issue for it exists, and have the
@@ -268,8 +266,11 @@ yourself otherwise is a pull request's body or a comment.
    that each applied text matches the review's text verbatim. A mismatch is a Blocking finding, and
    the lane goes to an ask, as the otherwise case in step 5 says, instead of to a junior fix. A
    final review is clean when every finding is answered on the pull request and no Blocking finding
-   is left open. When a final review has only nits, make no commit for them: fix one that is in the
-   pull request body, and give each of the others one line on the cleanup issue or in the answer.
+   is left open. One whose `state` on GitHub is `CHANGES_REQUESTED` is never clean: when its Blocking
+   findings are answered, ask for another final review, also when no commit was needed, since only a
+   later review takes the request back. When a final review has only nits, make no commit for them:
+   fix one that is in the pull request body, and give each of the others one line on the cleanup
+   issue or in the answer.
    When another finding needs a commit, the nits may go in it.
    A review that was posted as a comment because an unsubmitted review stopped it does not count.
    Answer its findings, and ask for no other final review until the unsubmitted review is gone. Post
@@ -441,9 +442,8 @@ Route a refusal or a failed check by "Routing" there. Where the row waits for th
   line and post a comment whose last line is `WAITING watch <owner>/<repo>#<N>`, and end with that
   line. Whoever launched you starts the watch run, which arms the pull request.
 
-Arming is not merging: never merge by hand. A junior still marks ready or arms only when its brief
-says so, and nobody arms a pull request that Dependabot opened by this section
-(`skills/queue/SKILL.md`, "Dependency reviews").
+Nobody arms a pull request that Dependabot opened by this section (`skills/queue/SKILL.md`,
+"Dependency reviews").
 
 ## The bracket
 

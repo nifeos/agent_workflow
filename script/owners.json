@@ -185,6 +185,11 @@
     "owner": "repo-owner",
     "description": "Report every crate whose crate-workflows pin is behind the newest tag."
   },
+  "post_review": {
+    "script": "script/post_review",
+    "owner": "pull-request-reviewer",
+    "description": "Post a final review through the reviewer App, as an approval, a request for changes or a comment."
+  },
   "pull_request_body": {
     "script": "script/pull_request_body",
     "owner": "senior-engineer",
