@@ -326,7 +326,7 @@ def check_login(harness):
             arguments, _plan(login={"out": b"login\n"}), environment)
         if (status, out) != (0, b"login\n") or _tokens(calls) != [token]:
             return f"{arguments!r} with {environment!r}: {status}, {out!r}, {calls!r}"
-    # The stand-in prints nothing: output nobody drains can hold a terminal open on macOS.
+    # The stand-in prints nothing, so output nobody drains does not hold a terminal open.
     status, _out, err, calls = harness.run(READ, stdout="terminal")
     if status != 0 or _tokens(calls) != [None]:
         return f"a terminal: {status}, {err!r}, {calls!r}"
@@ -434,6 +434,268 @@ def check_association(harness):
     return None
 
 
+def check_pr_write(harness):
+    cases = [
+        (['pr', 'create'], ('create', None)),
+        (['pr', 'close', '7', '-R', 'o/n'], ('close', 'o/n#7')),
+        (['pr', 'close', '7', '--repo=o/n'], ('close', 'o/n#7')),
+        (['pr', 'close', '7', '-Ro/n'], ('close', 'o/n#7')),
+        (['pr', 'close', '7', '-R=o/n'], ('close', 'o/n#7')),
+        (['pr', 'close', 'https://github.com/o/n/pull/7', '-R', 'x/y'],
+         ('close', 'o/n#7')),
+        (['pr', 'close', '7', '-R', 'o/n', '-c', 'done'], ('close', 'o/n#7')),
+        (['pr', 'close', '7', '-R', 'o/n', '--comment', 'done'], ('close', 'o/n#7')),
+        (['pr', 'close', '7', '-R', 'o/n', '--comment=done'], ('close', 'o/n#7')),
+        (['pr', 'close', '7', '-R', 'o/n', '-d'], ('close', 'o/n#7')),
+        (['pr', 'close', '7', '-R', 'o/n', '--delete-branch'], ('close', 'o/n#7')),
+        (['pr', 'close', '7', '-R', 'o/n', '--delete-branch=true'], ('close', 'o/n#7')),
+    ]
+    refused = [
+        ['pr', 'close'],
+        ['pr', 'close', '-R', 'o/n'],
+        ['pr', 'close', '7', '--repo='],
+        ['pr', 'close', '7', '-R='],
+        ['pr', 'close', '7', '-R', 'o/n', '--comment='],
+        ['pr', 'close', '7', '-R', ''],
+        ['pr', 'close', '7', '-R'],
+        ['pr', 'close', 'branch', '-R', 'o/n'],
+        ['pr', 'close', '7', '-R', 'host/o/n'],
+        ['pr', 'close', '7', '-R', 'o/n', '--help'],
+        ['pr', 'close', '7', '-R', 'o/n', '-c'],
+        ['pr', 'merge', '7', '-R', 'o/n'],
+    ]
+    for arguments, want in cases:
+        got = gh_reads._pr_write(arguments)
+        if got != want:
+            return f"{arguments!r}: got {got!r}, want {want!r}"
+    for arguments in refused:
+        got = gh_reads._pr_write(arguments)
+        if got is not None:
+            return f"{arguments!r}: got {got!r}, want None"
+    saved = gh_reads.real_gh
+    gh_reads.real_gh = lambda: None
+    try:
+        got = gh_reads._pr_write(['pr', 'close', '7'])
+    finally:
+        gh_reads.real_gh = saved
+    if got is not None:
+        return f"no repository gave {got!r}"
+    saved = gh_reads.real_gh
+    gh_reads.real_gh = lambda: os.path.join(harness.directory, 'no-such-gh')
+    try:
+        got = gh_reads._pr_write(['pr', 'close', '7'])
+    finally:
+        gh_reads.real_gh = saved
+    if got is not None:
+        return f"a missing gh gave {got!r}"
+    path_cases = [
+        (_plan(login={'out': b'{"url":"https://github.com/o/n/pull/7"}'}),
+         ('close', 'o/n#7')),
+        (_plan(login={'exit': 1}), None),
+        (_plan(login={'out': b'not json\n', 'exit': 0}), None),
+        (_plan(login={'out': b'{"url":5}\n', 'exit': 0}), None),
+        (_plan(login={'out': b'{"url":"https://github.com/o/n/issues/7"}\n', 'exit': 0}),
+         None),
+    ]
+    saved_environment = {name: os.environ.get(name)
+                         for name in ('PATH', 'STAND_IN_LOG', 'STAND_IN_PLAN')}
+    try:
+        os.environ['PATH'] = harness.bin + os.pathsep + (
+            saved_environment['PATH'] or os.defpath)
+        os.environ['STAND_IN_LOG'] = os.path.join(harness.directory, 'path.log')
+        for plan, want in path_cases:
+            os.environ['STAND_IN_PLAN'] = plan
+            got = gh_reads._pr_write(['pr', 'close', '7'])
+            if got != want:
+                return f"the stand-in PATH gave {got!r}, want {want!r}"
+    finally:
+        for name, value in saved_environment.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+    return None
+
+
+def check_pr_write_hooks(harness):
+    log = os.path.join(harness.directory, 'recorded')
+    environment = {'XDG_STATE_HOME': harness.directory}
+
+    def record(function, ref):
+        with open(log, 'a', encoding='utf-8') as handle:
+            handle.write(f'{function} {ref}\n')
+
+    class Stub:
+        def pull_request_opened(self, ref, run=None):
+            record('pull_request_opened', ref)
+
+        def pull_request_closed(self, ref, run=None):
+            record('pull_request_closed', ref)
+
+    def recorded():
+        return _contents(log).decode('utf-8', errors='replace').splitlines()
+
+    def reset():
+        if os.path.exists(log):
+            os.unlink(log)
+
+    saved = gh_reads.load_issue_status
+    gh_reads.load_issue_status = lambda: Stub()
+    try:
+        reset()
+        plan = _plan(login={'out': b'closed output\n', 'err': b'closed error\n', 'exit': 0})
+        status, out, err, calls = harness.run(
+            ['pr', 'close', '7', '-R', 'o/n'], plan, environment)
+        if (status, out, err) != (0, b'closed output\n', b'closed error\n'):
+            return f"close gave {(status, out, err)!r}"
+        if _tokens(calls) != [None]:
+            return f"close ran with {_tokens(calls)!r}"
+        if recorded() != ['pull_request_closed o/n#7']:
+            return f"close recorded {recorded()!r}"
+
+        reset()
+        plan = _plan(login={'out': b'closed failed\n', 'err': b'close error\n', 'exit': 3})
+        status, out, err, calls = harness.run(
+            ['pr', 'close', '7', '-R', 'o/n'], plan, environment)
+        if (status, out, err) != (3, b'closed failed\n', b'close error\n'):
+            return f"close failure gave {(status, out, err)!r}"
+        if _tokens(calls) != [None]:
+            return f"close failure ran with {_tokens(calls)!r}"
+        if recorded() != []:
+            return f"close failure recorded {recorded()!r}"
+
+        reset()
+        url = b'https://github.com/o/n/pull/7\n'
+        plan = _plan(login={'out': url, 'err': b'create error\n', 'exit': 0})
+        status, out, err, calls = harness.run(
+            ['pr', 'create', '--title', 't', '--body', 'b'], plan, environment)
+        if (status, out, err) != (0, url, b'create error\n'):
+            return f"create gave {(status, out, err)!r}"
+        if _tokens(calls) != [None]:
+            return f"create ran with {_tokens(calls)!r}"
+        if recorded() != ['pull_request_opened o/n#7']:
+            return f"create recorded {recorded()!r}"
+
+        reset()
+        plan = _plan(login={'out': url, 'err': b'create failed\n', 'exit': 5})
+        status, out, err, calls = harness.run(
+            ['pr', 'create', '--title', 't', '--body', 'b'], plan, environment)
+        if (status, out, err) != (5, url, b'create failed\n'):
+            return f"create failure gave {(status, out, err)!r}"
+        if recorded() != []:
+            return f"create failure recorded {recorded()!r}"
+
+        reset()
+        cited = b'https://github.com/x/y/pull/1\n' + url
+        plan = _plan(login={'out': cited, 'err': b'', 'exit': 0})
+        status, out, err, calls = harness.run(
+            ['pr', 'create', '--title', 't', '--body', 'b'], plan, environment)
+        if (status, out, err) != (0, cited, b''):
+            return f"create with a cited URL gave {(status, out, err)!r}"
+        if recorded() != ['pull_request_opened o/n#7']:
+            return f"create with a cited URL recorded {recorded()!r}"
+
+        for flag in ('--dry-run', '--dry-run=true', '--web'):
+            reset()
+            plan = _plan(login={'out': url, 'err': b'', 'exit': 0})
+            status, out, err, calls = harness.run(
+                ['pr', 'create', '--title', 't', '--body', 'b', flag], plan, environment)
+            if (status, out, err) != (0, url, b''):
+                return f"create {flag} gave {(status, out, err)!r}"
+            if recorded() != []:
+                return f"create {flag} recorded {recorded()!r}"
+
+        reset()
+        plan = _plan(login={'out': url, 'err': b'', 'exit': 0})
+        status, _out, _err, calls = harness.run(
+            ['pr', 'create', '--title', 't', '--body', 'b'], plan, environment,
+            stdout='closed')
+        if status != 141:
+            return f"closed stdout gave status {status}"
+        if _tokens(calls) != [None]:
+            return f"closed stdout ran with {_tokens(calls)!r}"
+        if recorded() != ['pull_request_opened o/n#7']:
+            return f"closed stdout recorded {recorded()!r}"
+
+        def raising_loader():
+            raise RuntimeError('no issue_status')
+
+        gh_reads.load_issue_status = raising_loader
+        reset()
+        plan = _plan(login={'out': b'closed output\n', 'err': b'closed error\n', 'exit': 0})
+        status, out, err, calls = harness.run(
+            ['pr', 'close', '7', '-R', 'o/n'], plan, environment)
+        if (status, out, err) != (0, b'closed output\n', b'closed error\n'):
+            return f"close with a raising loader gave {(status, out, err)!r}"
+        if _tokens(calls) != [None]:
+            return f"close with a raising loader ran with {_tokens(calls)!r}"
+        if recorded() != []:
+            return f"close with a raising loader recorded {recorded()!r}"
+
+        reset()
+        plan = _plan(login={'out': url, 'err': b'create error\n', 'exit': 0})
+        status, out, err, calls = harness.run(
+            ['pr', 'create', '--title', 't', '--body', 'b'], plan, environment)
+        if (status, out, err) != (0, url, b'create error\n'):
+            return f"create with a raising loader gave {(status, out, err)!r}"
+        if _tokens(calls) != [None]:
+            return f"create with a raising loader ran with {_tokens(calls)!r}"
+        if recorded() != []:
+            return f"create with a raising loader recorded {recorded()!r}"
+        gh_reads.load_issue_status = lambda: Stub()
+    finally:
+        gh_reads.load_issue_status = saved
+
+    expected = {'data': {'repository': {'isPrivate': False, 'pullRequest': {
+        'state': 'CLOSED', 'body': '', 'closingIssuesReferences': {'nodes': []}}}}}
+    plan = _plan(login={'out': json.dumps(expected).encode(), 'err': b'', 'exit': 0})
+    status, out, err, calls = harness.run(
+        ['pr', 'close', '7', '-R', 'o/n'], plan, {'XDG_STATE_HOME': harness.directory})
+    if status != 0 or err != b'':
+        return f"the real loader gave status {status} and stderr {err!r}"
+    try:
+        actual = json.loads(out)
+    except (ValueError, TypeError):
+        return f"the real loader output is not JSON: {out!r}"
+    if actual != expected:
+        return f"the real loader output is {actual!r}"
+    if len(calls) != 2:
+        return f"the real loader made {len(calls)} calls: {calls!r}"
+    if _tokens(calls) != [None, None]:
+        return f"the real loader ran with {_tokens(calls)!r}"
+    if calls[0]['arguments'] != ['pr', 'close', '7', '-R', 'o/n']:
+        return f"the first call is {calls[0]!r}"
+    second = calls[1]['arguments']
+    if second[:8] != ['api', 'graphql', '-f', 'owner=o', '-f', 'name=n', '-F', 'number=7']:
+        return f"the second call is {calls[1]!r}"
+    if len(second) != 10 or second[8] != '-f' or not second[9].startswith('query='):
+        return f"the second call is {calls[1]!r}"
+    if os.path.exists(os.path.join(harness.directory, 'agent_workflow', 'issue-status.json')):
+        return "issue_status wrote a failure state"
+
+    saved_environment = {name: os.environ.get(name)
+                         for name in ('STAND_IN_LOG', 'STAND_IN_PLAN')}
+    try:
+        os.environ['STAND_IN_LOG'] = os.path.join(harness.directory, 'runner.log')
+        os.environ['STAND_IN_PLAN'] = _plan(
+            login={'out': b'', 'err': b'boom\n', 'exit': 1})
+        runner = gh_reads._issue_status_run(os.path.join(harness.bin, 'gh'))
+        try:
+            runner('api', 'graphql')
+        except RuntimeError as error:
+            if 'boom' not in str(error):
+                return f"the runner error was {error!r}"
+        else:
+            return "the runner did not raise RuntimeError"
+    finally:
+        for name, value in saved_environment.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+    return None
+
+
 CHECKS = (
     ("1 moves", check_moves),
     ("2 a read", check_read),
@@ -445,6 +707,8 @@ CHECKS = (
     ("8 the token stays", check_token_stays),
     ("9 the row", check_row),
     ("10 association", check_association),
+    ("11 pr write", check_pr_write),
+    ("12 pr write hooks", check_pr_write_hooks),
 )
 
 

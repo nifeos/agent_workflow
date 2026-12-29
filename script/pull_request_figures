@@ -1,0 +1,594 @@
+#!/usr/bin/env python3
+"""Print the last 7 days' merge time figures and the open pull requests over 6 hours with their
+causes.
+
+    script/pull_request_figures
+    script/pull_request_figures --selftest
+
+It prints exactly these lines: the 7-day merge time summary, the count of open pull requests over
+6 and over 24 hours, and one indented line for each open pull request over 6 hours, oldest first:
+
+    merged last 7 days: n=<N> median=<median> p90=<p90>
+    open over 6 hours: <k6>; over 24 hours: <k24>
+      <owner>/<repo>#<N> <age>h <cause>
+
+`<median>` and `<p90>` are `-` with no merged pull request in the window, else one decimal place
+and the `h` suffix. `<age>` is likewise one decimal place and `h`. The causes, in priority order,
+are: the first label of `HOLD_LABELS` present, `it has the label <label>` with backticks around the
+label; `it is from a fork`; `it is a draft`; `it is in the merge queue`; `it is armed and has not
+merged`; `it conflicts with its base`; `a check failed`; `its checks run`; and otherwise `nobody
+armed it`.
+
+It runs no model and changes nothing on GitHub: it only reads with `gh api graphql`. Its cost is
+one GraphQL query for each page of 100 results: one to three pages for each of the 8 UTC days at
+the current rate for the merged search, which costs about 1 point a page, plus the pages of the
+open search, which costs about 3 points a page.
+
+Exit 0 with the report, 1 on a GitHub failure with one line on stderr and no report on stdout, and
+2 on bad usage.
+
+`--selftest` runs no network call and prints `pull_request_figures selftest: <n> cases pass`, or one
+line per failing case on stderr, and exits 1 on a failure.
+
+Name: provisional, minted 2026-12-29 (UTC) by lane/866-pull-request-figures (#866).
+"""
+
+import contextlib
+import datetime
+import importlib.machinery
+import importlib.util
+import io
+import json
+import math
+import os
+import statistics
+import subprocess
+import sys
+import tempfile
+import types
+
+DAYS = 7
+OVER_HOURS = 6
+OVER_LONG_HOURS = 24
+HOLD_LABELS = ('needs-architect', 'needs-bench', 'blocked', 'held-by-lane', 'held-for-red-trunk',
+               'needs-owner', 'needs-settings', 'stuck', 'stalled')
+FAILED_STATES = frozenset(('FAILURE', 'ERROR', 'TIMED_OUT', 'STARTUP_FAILURE', 'ACTION_REQUIRED'))
+RUNNING_STATES = frozenset(('IN_PROGRESS', 'PENDING', 'QUEUED', 'WAITING'))
+MERGED_QUERY = (
+    'query($q:String!,$after:String){search(query:$q,type:ISSUE,first:100,after:$after){'
+    'issueCount pageInfo{hasNextPage endCursor} nodes{... on PullRequest{'
+    'number repository{nameWithOwner} createdAt mergedAt}}}}'
+)
+SEARCH_QUERY = (
+    'query($q:String!,$after:String){search(query:$q,type:ISSUE,first:100,after:$after){'
+    'issueCount pageInfo{hasNextPage endCursor} nodes{... on PullRequest{'
+    'number repository{nameWithOwner} createdAt mergedAt isDraft isCrossRepository '
+    'mergeStateStatus autoMergeRequest{enabledAt} mergeQueueEntry{state} '
+    'labels(first:50){nodes{name}} '
+    'commits(last:1){nodes{commit{statusCheckRollup{contexts(first:1){'
+    'checkRunCountsByState{state count} statusContextCountsByState{state count}}}}}}}}}}'
+)
+USAGE = 'usage: script/pull_request_figures | script/pull_request_figures --selftest'
+
+
+def parse_time(text):
+    """The UTC datetime `text` names, in GitHub's `2026-12-29T12:00:00Z` form."""
+    return datetime.datetime.strptime(text, '%Y-%m-%dT%H:%M:%SZ').replace(
+        tzinfo=datetime.timezone.utc)
+
+
+def hours(later, earlier):
+    """The difference from `earlier` to `later` in hours, as a float."""
+    return (later - earlier).total_seconds() / 3600.0
+
+
+def median_hours(values):
+    """The median of `values`, as one decimal place and `h`, or `-` when none."""
+    if not values:
+        return '-'
+    return f'{statistics.median(values):.1f}h'
+
+
+def p90_hours(values):
+    """The nearest-rank 90th percentile of `values`, as one decimal place and `h`, or `-`."""
+    if not values:
+        return '-'
+    ordered = sorted(values)
+    value = ordered[math.ceil(0.9 * len(ordered)) - 1]
+    return f'{value:.1f}h'
+
+
+def target(node):
+    """`<owner>/<repo>#<N>` of `node`."""
+    return f"{node['repository']['nameWithOwner']}#{node['number']}"
+
+
+def collect(fetch, q, query=SEARCH_QUERY):
+    """Every node from all pages `fetch` serves for the search `q` and GraphQL `query`.
+
+    `fetch(q, after, query)` takes the cursor (None for the first page) and returns the `data`
+    object of one search page, or raises `RuntimeError`. Nodes that are not dicts are skipped.
+    """
+    nodes = []
+    after = None
+    while True:
+        data = fetch(q, after, query)
+        search = data['search']
+        for node in search.get('nodes') or []:
+            if isinstance(node, dict):
+                nodes.append(node)
+        info = search.get('pageInfo') or {}
+        if not info.get('hasNextPage'):
+            break
+        after = info.get('endCursor')
+    return nodes
+
+
+def live_fetch(q, after, query=SEARCH_QUERY):
+    """The `data` dict of one `gh api graphql` search page, or `RuntimeError` with one line."""
+    cmd = ['gh', 'api', 'graphql', '-f', 'query=' + query, '-f', 'q=' + q]
+    if after is not None:
+        cmd += ['-f', 'after=' + after]
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True)
+    except OSError as error:
+        text = ' '.join(str(error).split()) or type(error).__name__
+        raise RuntimeError(text)
+    if out.returncode != 0:
+        text = out.stderr.strip() or out.stdout.strip() or f'gh exited {out.returncode}'
+        raise RuntimeError(' '.join(text.split()))
+    try:
+        answer = json.loads(out.stdout)
+    except ValueError:
+        text = out.stderr.strip() or out.stdout.strip() or 'output that is not JSON'
+        raise RuntimeError(' '.join(text.split()))
+    if not isinstance(answer, dict):
+        raise RuntimeError('gh returned no data')
+    if answer.get('errors'):
+        raise RuntimeError(' '.join(str(answer['errors']).split()))
+    data = answer.get('data')
+    if not isinstance(data, dict):
+        text = out.stderr.strip() or 'gh returned no data'
+        raise RuntimeError(' '.join(text.split()))
+    return data
+
+
+def status_contexts(node):
+    """The status check rollup contexts of `node` as a dict, or `{}` when any part is missing."""
+    commits = node.get('commits') or {}
+    if not isinstance(commits, dict):
+        return {}
+    nodes = commits.get('nodes') or []
+    if not nodes or not isinstance(nodes[0], dict):
+        return {}
+    commit = nodes[0].get('commit')
+    if not isinstance(commit, dict):
+        return {}
+    rollup = commit.get('statusCheckRollup')
+    if not isinstance(rollup, dict):
+        return {}
+    contexts = rollup.get('contexts')
+    return contexts if isinstance(contexts, dict) else {}
+
+
+def failed_checks(node):
+    """True when a positive count of a check or status context of `node` is in FAILED_STATES."""
+    contexts = status_contexts(node)
+    for field in ('checkRunCountsByState', 'statusContextCountsByState'):
+        for item in contexts.get(field) or []:
+            if (isinstance(item, dict) and item.get('state') in FAILED_STATES
+                    and (item.get('count') or 0) > 0):
+                return True
+    return False
+
+
+def running_checks(node):
+    """True when a positive count of a check run of `node` is in RUNNING_STATES, or a positive
+    count of a status context is PENDING."""
+    contexts = status_contexts(node)
+    for item in contexts.get('checkRunCountsByState') or []:
+        if (isinstance(item, dict) and item.get('state') in RUNNING_STATES
+                and (item.get('count') or 0) > 0):
+            return True
+    for item in contexts.get('statusContextCountsByState') or []:
+        if (isinstance(item, dict) and item.get('state') == 'PENDING'
+                and (item.get('count') or 0) > 0):
+            return True
+    return False
+
+
+def cause(node):
+    """The first cause that holds for `node`, in priority order."""
+    names = []
+    labels = node.get('labels')
+    if isinstance(labels, dict):
+        for label in labels.get('nodes') or []:
+            if isinstance(label, dict) and isinstance(label.get('name'), str):
+                names.append(label['name'])
+    for label in HOLD_LABELS:
+        if label in names:
+            return f'it has the label `{label}`'
+    if node.get('isCrossRepository') is not False:
+        return 'it is from a fork'
+    if node.get('isDraft') is True:
+        return 'it is a draft'
+    if node.get('mergeQueueEntry') is not None:
+        return 'it is in the merge queue'
+    if node.get('autoMergeRequest') is not None:
+        return 'it is armed and has not merged'
+    if node.get('mergeStateStatus') == 'DIRTY':
+        return 'it conflicts with its base'
+    if failed_checks(node):
+        return 'a check failed'
+    if running_checks(node):
+        return 'its checks run'
+    return 'nobody armed it'
+
+
+def merged_window(now, fetch):
+    """The hours from creation to merge of each distinct pull request merged in the 7-day window."""
+    start = now - datetime.timedelta(days=DAYS)
+    day = start.date()
+    last_day = now.date()
+    seen = set()
+    values = []
+    while day <= last_day:
+        q = (f'is:pr is:merged is:public org:nifeos org:partsfoundry '
+             f'merged:{day.isoformat()}..{day.isoformat()}')
+        for node in collect(fetch, q, MERGED_QUERY):
+            try:
+                key = target(node)
+            except (KeyError, TypeError):
+                continue
+            if key in seen:
+                continue
+            seen.add(key)
+            merged_at = node.get('mergedAt')
+            created_at = node.get('createdAt')
+            if merged_at is None or created_at is None:
+                continue
+            merged = parse_time(merged_at)
+            if merged < start or merged > now:
+                continue
+            values.append(hours(merged, parse_time(created_at)))
+        day += datetime.timedelta(days=1)
+    return values
+
+
+def open_over(now, fetch):
+    """The open pull requests strictly over 6 hours old at `now`, oldest first."""
+    q = 'is:pr is:open is:public archived:false org:nifeos org:partsfoundry'
+    kept = []
+    for node in collect(fetch, q, SEARCH_QUERY):
+        created_at = node.get('createdAt')
+        if created_at is None:
+            continue
+        if hours(now, parse_time(created_at)) > OVER_HOURS:
+            kept.append(node)
+    kept.sort(key=lambda node: (parse_time(node['createdAt']), target(node)))
+    return kept
+
+
+def report_lines(merged_hours, open_nodes, now):
+    """The exact report lines for `merged_hours` and `open_nodes` at `now`."""
+    lines = [
+        f'merged last 7 days: n={len(merged_hours)} '
+        f'median={median_hours(merged_hours)} p90={p90_hours(merged_hours)}',
+    ]
+    aged = []
+    for node in open_nodes:
+        created_at = node.get('createdAt')
+        if created_at is None:
+            continue
+        aged.append((hours(now, parse_time(created_at)), node))
+    over6 = [(age, node) for age, node in aged if age > OVER_HOURS]
+    over24 = [(age, node) for age, node in aged if age > OVER_LONG_HOURS]
+    lines.append(f'open over 6 hours: {len(over6)}; over 24 hours: {len(over24)}')
+    over6.sort(key=lambda item: (parse_time(item[1]['createdAt']), target(item[1])))
+    for age, node in over6:
+        lines.append(f'  {target(node)} {age:.1f}h {cause(node)}')
+    return lines
+
+
+def main(argv, fetch=None, now=None):
+    """Print the report or run `--selftest`; return 0, 1 on a GitHub failure or 2 on bad usage."""
+    args = list(argv[1:]) if argv else []
+    if args == ['--selftest']:
+        return selftest()
+    if args:
+        print(USAGE, file=sys.stderr)
+        return 2
+    if fetch is None:
+        fetch = live_fetch
+    if now is None:
+        now = datetime.datetime.now(datetime.timezone.utc)
+    try:
+        lines = report_lines(merged_window(now, fetch), open_over(now, fetch), now)
+    except RuntimeError as error:
+        text = ' '.join(str(error).split()) or 'GitHub gave no answer'
+        print(f'pull_request_figures: {text}', file=sys.stderr)
+        return 1
+    print('\n'.join(lines))
+    return 0
+
+
+def _load_unstarted():
+    """`script/orchestrator_unstarted.py` from this checkout, writing no `__pycache__`."""
+    root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+    path = os.path.join(root, 'script', 'orchestrator_unstarted.py')
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader = importlib.machinery.SourceFileLoader('orchestrator_unstarted', path)
+        spec = importlib.util.spec_from_loader('orchestrator_unstarted', loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = saved
+    return module
+
+
+def selftest():
+    """Exercise the figures, causes and agreement with `status_lines`; 0 when every case holds."""
+    now = datetime.datetime(2026, 12, 29, 12, 0, tzinfo=datetime.timezone.utc)
+    checks = []
+
+    def check(label, got, want):
+        checks.append((label, got, want))
+
+    def stamp(when):
+        return when.strftime('%Y-%m-%dT%H:%M:%SZ')
+
+    def node(repo='nifeos/r', number=1, created_at=None, **fields):
+        value = {'number': number, 'repository': {'nameWithOwner': repo},
+                 'createdAt': stamp(created_at) if isinstance(created_at, datetime.datetime)
+                 else created_at,
+                 'mergedAt': None, 'labels': {'nodes': []},
+                 'isCrossRepository': False, 'isDraft': False,
+                 'mergeStateStatus': 'CLEAN', 'mergeQueueEntry': None,
+                 'autoMergeRequest': None, 'commits': {'nodes': []}}
+        value.update(fields)
+        return value
+
+    def labelled(*names):
+        return {'nodes': [{'name': name} for name in names]}
+
+    def rollup(check_runs=(), statuses=()):
+        contexts = {}
+        if check_runs:
+            contexts['checkRunCountsByState'] = [
+                {'state': state, 'count': count} for state, count in check_runs]
+        if statuses:
+            contexts['statusContextCountsByState'] = [
+                {'state': state, 'count': count} for state, count in statuses]
+        return {'nodes': [{'commit': {'statusCheckRollup': {'contexts': contexts}}}]}
+
+    # Median and p90 for 0, 1 and 3 values.
+    check('median of none', median_hours([]), '-')
+    check('p90 of none', p90_hours([]), '-')
+    check('median of one', median_hours([3.0]), '3.0h')
+    check('p90 of one', p90_hours([3.0]), '3.0h')
+    check('median of three', median_hours([1.0, 2.0, 10.0]), '2.0h')
+    check('p90 of three', p90_hours([1.0, 2.0, 10.0]), '10.0h')
+
+    # merged_window: window, dedupe and day queries.
+    start = now - datetime.timedelta(days=DAYS)
+    at_start = node('nifeos/r', 3, created_at=start - datetime.timedelta(hours=3),
+                    mergedAt=stamp(start))
+    before = node('nifeos/r', 4, created_at=start - datetime.timedelta(hours=5),
+                  mergedAt=stamp(start - datetime.timedelta(seconds=1)))
+    duplicate = node('nifeos/r', 1, created_at=now - datetime.timedelta(hours=4),
+                     mergedAt=stamp(now - datetime.timedelta(hours=2)))
+    after = node('nifeos/r', 5, created_at=now - datetime.timedelta(hours=5),
+                 mergedAt=stamp(now + datetime.timedelta(minutes=1)))
+    at_now = node('nifeos/r', 6, created_at=now - datetime.timedelta(hours=4),
+                  mergedAt=stamp(now))
+    no_merge = node('nifeos/r', 7, created_at=now - datetime.timedelta(hours=1))
+    no_created = node('nifeos/r', 8, created_at=None, mergedAt=stamp(now))
+    queried = []
+
+    def merged_fetch(q, after_cursor, query=SEARCH_QUERY):
+        assert after_cursor is None
+        queried.append((q, query))
+        day = q.rsplit('merged:', 1)[1].split('..', 1)[0]
+        found = []
+        if day == start.date().isoformat():
+            found = [before, at_start]
+        elif day == (start.date() + datetime.timedelta(days=6)).isoformat():
+            found = [duplicate]
+        elif day == now.date().isoformat():
+            found = [duplicate, after, at_now, no_merge, no_created]
+        return {'search': {'issueCount': len(found), 'nodes': found,
+                           'pageInfo': {'hasNextPage': False, 'endCursor': None}}}
+
+    merged = merged_window(now, merged_fetch)
+    check('merged_window hours', sorted(merged), [2.0, 3.0, 4.0])
+    days = [start.date() + datetime.timedelta(days=offset)
+            for offset in range(DAYS + 1)]
+    want_queries = [('is:pr is:merged is:public org:nifeos org:partsfoundry '
+                     f'merged:{day.isoformat()}..{day.isoformat()}', MERGED_QUERY)
+                    for day in days]
+    check('merged_window queries', queried, want_queries)
+
+    # collect follows the cursor through two pages and skips a node that is not a dict.
+    pages = [
+        {'search': {'issueCount': 3, 'pageInfo': {'hasNextPage': True, 'endCursor': 'c1'},
+                    'nodes': [{'number': 1}, 'skip', None]}},
+        {'search': {'issueCount': 3, 'pageInfo': {'hasNextPage': False, 'endCursor': None},
+                    'nodes': [{'number': 2}]}},
+    ]
+    calls = []
+
+    def page_fetch(q, after_cursor, query=SEARCH_QUERY):
+        calls.append((q, after_cursor, query))
+        return pages[len(calls) - 1]
+
+    check('collect pages', collect(page_fetch, 'q'),
+          [{'number': 1}, {'number': 2}])
+    check('collect cursors', calls,
+          [('q', None, SEARCH_QUERY), ('q', 'c1', SEARCH_QUERY)])
+
+    # Open pull requests at 5.9, 6.0, 7.0, 24.0 and 25.0 hours.
+    open_ages = [5.9, 6.0, 7.0, 24.0, 25.0]
+    open_nodes = [
+        node('nifeos/r', int(hours_ * 10), created_at=now - datetime.timedelta(hours=hours_),
+             isDraft=True)
+        for hours_ in open_ages
+    ]
+    count_lines = report_lines([], open_nodes, now)
+    check('over 6 and over 24 counts', count_lines[1],
+          'open over 6 hours: 3; over 24 hours: 1')
+    check('over 6 order oldest first',
+          [line.strip().split(' ', 1)[0] for line in count_lines[2:]],
+          ['nifeos/r#250', 'nifeos/r#240', 'nifeos/r#70'])
+
+    open_recorded = []
+
+    def open_fetch(q, after_cursor, query=SEARCH_QUERY):
+        open_recorded.append((q, after_cursor, query))
+        return {'search': {'issueCount': len(open_nodes), 'nodes': open_nodes,
+                           'pageInfo': {'hasNextPage': False, 'endCursor': None}}}
+
+    opened = open_over(now, open_fetch)
+    check('open_over query', open_recorded,
+          [('is:pr is:open is:public archived:false org:nifeos org:partsfoundry', None,
+            SEARCH_QUERY)])
+    check('open_over filters and sorts', [target(item) for item in opened],
+          ['nifeos/r#250', 'nifeos/r#240', 'nifeos/r#70'])
+
+    # Exact output for a small fixture.
+    draft = node('nifeos/r', 2, created_at=now - datetime.timedelta(hours=7), isDraft=True)
+    check('exact report lines', report_lines([2.0, 10.0], [draft], now), [
+        'merged last 7 days: n=2 median=6.0h p90=10.0h',
+        'open over 6 hours: 1; over 24 hours: 0',
+        '  nifeos/r#2 7.0h it is a draft',
+    ])
+
+    # Every cause branch in priority order.
+    check('hold label beats a fork',
+          cause(node(labels=labelled('needs-bench'), isCrossRepository=True)),
+          'it has the label `needs-bench`')
+    check('needs-architect beats stalled',
+          cause(node(labels=labelled('stalled', 'needs-architect'))),
+          'it has the label `needs-architect`')
+    check('fork beats a draft',
+          cause(node(isCrossRepository=True, isDraft=True)), 'it is from a fork')
+    check('draft beats the merge queue',
+          cause(node(isDraft=True, mergeQueueEntry={'state': 'QUEUED'})), 'it is a draft')
+    check('merge queue beats auto-merge',
+          cause(node(mergeQueueEntry={'state': 'QUEUED'},
+                     autoMergeRequest={'enabledAt': stamp(now)})),
+          'it is in the merge queue')
+    check('auto-merge beats DIRTY',
+          cause(node(autoMergeRequest={'enabledAt': stamp(now)}, mergeStateStatus='DIRTY')),
+          'it is armed and has not merged')
+    check('DIRTY beats a failed check',
+          cause(node(mergeStateStatus='DIRTY',
+                     commits=rollup(check_runs=[('FAILURE', 1)]))),
+          'it conflicts with its base')
+    check('a failed check-run beats running checks',
+          cause(node(commits=rollup(check_runs=[('FAILURE', 1), ('IN_PROGRESS', 1)]))),
+          'a check failed')
+    check('a failed status context beats running checks',
+          cause(node(commits=rollup(check_runs=[('IN_PROGRESS', 1)],
+                                    statuses=[('ERROR', 1), ('PENDING', 1)]))),
+          'a check failed')
+    check('an IN_PROGRESS check-run is running',
+          cause(node(commits=rollup(check_runs=[('IN_PROGRESS', 1)]))), 'its checks run')
+    check('a PENDING status context is running',
+          cause(node(commits=rollup(statuses=[('PENDING', 1)]))), 'its checks run')
+    check('a ready clean unarmed node',
+          cause(node()), 'nobody armed it')
+    check('missing rollup gives no check cause',
+          cause(node(commits={'nodes': [{'commit': {'statusCheckRollup': None}}]})),
+          'nobody armed it')
+    check('missing commits gives no check cause',
+          cause({k: v for k, v in node().items() if k != 'commits'}), 'nobody armed it')
+    check('zero counts give no check cause',
+          cause(node(commits=rollup(check_runs=[('FAILURE', 0), ('IN_PROGRESS', 0)],
+                                    statuses=[('PENDING', 0)]))),
+          'nobody armed it')
+
+    # A failed fetch returns 1 with one line on stderr and no report on stdout.
+    def failing_fetch(q, after_cursor, query=SEARCH_QUERY):
+        raise RuntimeError('github down')
+
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = main(['pull_request_figures'], fetch=failing_fetch, now=now)
+    check('failed fetch exit', code, 1)
+    check('failed fetch stdout', out.getvalue(), '')
+    check('failed fetch stderr', err.getvalue().splitlines(),
+          ['pull_request_figures: github down'])
+
+    # Bad usage returns 2 and prints USAGE.
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        code = main(['pull_request_figures', '--bogus'], fetch=failing_fetch, now=now)
+    check('bad usage exit', code, 2)
+    check('bad usage prints USAGE', USAGE in err.getvalue(), True)
+
+    # A successful run through main.
+    def okay_fetch(q, after_cursor, query=SEARCH_QUERY):
+        if 'is:open' in q:
+            return {'search': {'issueCount': 1, 'nodes': [draft],
+                               'pageInfo': {'hasNextPage': False, 'endCursor': None}}}
+        return {'search': {'issueCount': 0, 'nodes': [],
+                           'pageInfo': {'hasNextPage': False, 'endCursor': None}}}
+
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = main(['pull_request_figures'], fetch=okay_fetch, now=now)
+    check('main success exit', code, 0)
+    check('main success stdout', out.getvalue().splitlines(), [
+        'merged last 7 days: n=0 median=- p90=-',
+        'open over 6 hours: 1; over 24 hours: 0',
+        '  nifeos/r#2 7.0h it is a draft',
+    ])
+    check('main success stderr', err.getvalue(), '')
+
+    # script/orchestrator status and script/pull_request_figures agree on the fixture.
+    unstarted = _load_unstarted()
+    stamped_now = stamp(now)
+    since = stamp(now - datetime.timedelta(hours=7))
+    with tempfile.TemporaryDirectory() as folder:
+        with open(os.path.join(folder, unstarted.FILE_NAME), 'w', encoding='utf-8') as handle:
+            json.dump({'at': stamped_now,
+                       'lanes': [{'pull_request': 'nifeos/r#7', 'since': since,
+                                  'reason': 'it is a draft', 'task': True}]}, handle)
+        passes = types.SimpleNamespace(folder=lambda _module: folder, parse_time=parse_time)
+        status = unstarted.status_lines(passes, None, now)
+    agreement_node = node('nifeos/r', 7, created_at=now - datetime.timedelta(hours=7),
+                          isDraft=True)
+    figures = report_lines([], [agreement_node], now)
+    check('agreement figures lines', figures, [
+        'merged last 7 days: n=0 median=- p90=-',
+        'open over 6 hours: 1; over 24 hours: 0',
+        '  nifeos/r#7 7.0h it is a draft',
+    ])
+    check('agreement status lines', status, [
+        f'standing 1, oldest nifeos/r#7 420m, read {stamped_now}',
+        'task nifeos/r#7 420m it is a draft',
+    ])
+    figure_parts = figures[2].strip().split(' ', 2)
+    status_parts = status[1].split(' ', 3)
+    check('agreement target, cause and age',
+          (figure_parts[0], figure_parts[2], round(float(figure_parts[1][:-1]) * 60),
+           status_parts[1], status_parts[3], int(status_parts[2][:-1])),
+          ('nifeos/r#7', 'it is a draft', 420, 'nifeos/r#7', 'it is a draft', 420))
+
+    failures = []
+    for label, got, want in checks:
+        if got != want:
+            failures.append(
+                f'pull_request_figures selftest: {label}: got {got!r}, want {want!r}')
+    for failure in failures:
+        print(failure, file=sys.stderr)
+    if failures:
+        return 1
+    print(f'pull_request_figures selftest: {len(checks)} cases pass')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

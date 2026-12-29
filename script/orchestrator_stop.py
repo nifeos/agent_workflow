@@ -2,15 +2,19 @@
 
 `script/orchestrator` imports this module for `stop`, `status` and `start`; it is not a command.
 
-`stop(junior, module, going, run_line, grace, table, kill, clock, sleep)` returns the exit code of
-`script/orchestrator stop`. `going` and `run_line` are that command's functions, `grace` is in
-minutes, `table` returns a process table as `junior.process_arguments` does, and `kill`, `clock` and
-`sleep` are `kill_process`, `time.monotonic` and `time.sleep` when not given. In order:
+`stop(junior, module, going, run_line, grace, table, kill, clock, sleep, shutdown)` returns the exit
+code of `script/orchestrator stop`. `going` and `run_line` are that command's functions, `grace` is
+in minutes, `table` returns a process table as `junior.process_arguments` does, and `kill`, `clock`
+and `sleep` are `kill_process`, `time.monotonic` and `time.sleep` when not given. With `shutdown`
+true it is the host's shutdown that asks, and every printed line is flushed. In order:
 
-1. It marks the gate stopped (`module.set_stopped`) and prints `stopped since <time>`. From here no
-   start is admitted.
+1. It marks the gate stopped (`module.set_stopped`), or with `shutdown` `module.set_shutdown`, and
+   prints `gate_line` of it: `stopped since <time>` (with ` (<reason>)` for a shutdown that closed a
+   started fleet), or the pause or stop a person made before. From here no start is admitted.
 2. With `grace` above 0 it waits that long for the runs to end by themselves. When the gate then no
-   longer has the mark of step 1, a person started the fleet again: it signals nothing and exits 1.
+   longer has the pause of step 1, a person started the fleet again: it signals nothing and exits
+   1. `still_stopped` compares `state`, `since` and, when step 1 had one, `stopped`, and ignores a
+   reason, so a person's `stop` during the wait does not read as a start.
 3. For each run that is left it takes the first of these that the table shows as a launcher run:
    the row's pid, the `launcher_pid` of a state file that says `running`, and the one `continue`
    that names the session. A run with none of them is out of reach and gets no signal.
@@ -21,12 +25,22 @@ minutes, `table` returns a process table as `junior.process_arguments` does, and
    and one that is killed leaves the tree alive with nobody to end it. A lane that its seat ends
    gets none, since a second signal would arrive inside the launcher's handler, and neither does a
    launcher that a `stop` less than `ENDING_SECONDS` ago told to end.
-6. It waits up to `ENDING_SECONDS`, more than the time a seat waits for its lanes.
+6. It waits up to `ENDING_SECONDS`, more than the time a seat waits for its lanes. With `shutdown`
+   it waits only until `SHUTDOWN_SECONDS` (50) have passed since the entry of `stop`, so that the
+   unit's `TimeoutStopSec=60` leaves room to finish.
 7. It drops the entries of the runs that finished by themselves.
 8. It prints the line of each entry that is left.
 9. It says what still runs, from the runs going and the process table: exit 0 and that the host can
    be powered off, else exit 1. It reads the gate again before that answer, and for another mark it
-   says that the fleet was started again, exit 1.
+   says that the fleet was started again, exit 1. With `shutdown` it reads the table once, with no
+   `LAST_READS` retry sleeps: exit 0 and `the process table cannot be read...` when the table is
+   unreadable; exit 1 and the started-again line when the gate changed; exit 0 and `nothing that
+   the launcher started is running; the shutdown goes on` when nothing is left; else the
+   `still running` lines and `the shutdown goes on: <n> still running`, exit 0. Runs that did not
+   end stay in the state's `interrupted` list.
+
+`gate_line(module, state)` is the gate as `status` prints it: `stopped since <time>`, with
+` (<reason>)` when the closed gate has a reason, else `started` or `<word> since <time>`.
 
 A keyboard interrupt ends the waiting: in the grace period nothing is ended and the exit code is
 130, and after the signals it goes on with step 7.
@@ -39,8 +53,14 @@ lost run are listed for `INTERRUPTED_DAYS`. `interrupted_line(entry)` is the lin
 `selftest` runs over scratch folders. Every case but the one that starts its own launchers passes a
 made-up process table and a recording `kill`.
 
+BUGS. A shutdown stop gives up waiting after `SHUTDOWN_SECONDS` and exits 0 even while runs are
+left, since the shutdown goes on; the runs that had not ended stay in the state's `interrupted`
+list. The unit's `TimeoutStopSec` ends the service within 60 seconds.
+
 Name: provisional, minted 2026-12-23 (UTC) by lane/387-stop, with the module, its functions and
-constants, and the state key `interrupted`.
+constants, and the state key `interrupted`. `SHUTDOWN_SECONDS`, `gate_line`, the `shutdown`
+parameter of `stop`, `nothing that the launcher started is running; the shutdown goes on` and `the
+shutdown goes on: <n> still running`: provisional, minted 2026-12-29 (UTC) by lane/849-shutdown.
 """
 
 import contextlib
@@ -51,13 +71,15 @@ import os
 import re
 import signal
 import subprocess
-import sys
 import time
 import uuid
 
 GRACE_MINUTES = 10
 # More than the launcher's `SEAT_LANE_GRACE`, since a seat waits that long for its lanes.
 ENDING_SECONDS = 150.0
+# The time from the entry of a shutdown `stop` after which it stops waiting; the unit's 60 seconds
+# leave it room to finish.
+SHUTDOWN_SECONDS = 50.0
 POLL_SECONDS = 1.0
 INTERRUPTED_DAYS = 7
 # The reads of the last answer after the first one that names something.
@@ -232,9 +254,32 @@ def still_running(junior, module, going, table):
     return found
 
 
-def still_stopped(module, mark):
-    """Whether the gate still has the mark of this `stop`: a `start` since then drops it."""
-    return module.stopped_since(module.snapshot()) == mark
+def gate_line(module, state):
+    """The gate as `script/orchestrator status` prints it, with a shutdown reason when it has one."""
+    word, since = module.gate(state)
+    stopped = module.stopped_since(state)
+    if stopped is not None:
+        reason = module.stopped_reason(state)
+        suffix = f' ({reason})' if reason is not None else ''
+        return f'stopped since {stopped}{suffix}'
+    return 'started' if since is None else f'{word} since {since}'
+
+
+def still_stopped(module, gate):
+    """Whether the gate still has the pause that `gate` captured: a `start` since then drops it.
+
+    It compares `state`, `since` and, when `gate` has `stopped`, that `stopped` too; a reason is
+    ignored.
+    """
+    value = module.snapshot().get('gate')
+    if not isinstance(value, dict) or not isinstance(gate, dict):
+        return False
+    word, since = module.gate({'gate': value})
+    if word != module.PAUSED or since != gate.get('since'):
+        return False
+    if 'stopped' in gate:
+        return module.stopped_since({'gate': value}) == gate.get('stopped')
+    return True
 
 
 def wait_for_end(module, going, seconds, clock, sleep):
@@ -245,24 +290,31 @@ def wait_for_end(module, going, seconds, clock, sleep):
 
 
 def stop(junior, module, going, run_line, grace, table=None, kill=None, clock=time.monotonic,
-         sleep=time.sleep):
+         sleep=time.sleep, shutdown=False):
     """Stop the fleet and print what happened; the exit code. The steps are above."""
+    started = clock()
     table = junior.process_arguments if table is None else table
     kill = kill_process if kill is None else kill
-    mark = module.set_stopped()
-    print(f'stopped since {mark}', flush=True)
+    if shutdown:
+        module.set_shutdown()
+    else:
+        module.set_stopped()
+    gate = module.snapshot().get('gate')
+    print(gate_line(module, module.snapshot()), flush=True)
 
     if grace > 0 and going(module):
-        print(f'{len(going(module))} runs still going; waiting up to {grace} minutes', flush=True)
+        print(f'{len(going(module))} runs still going; waiting up to {grace} minutes',
+              flush=True)
         try:
             wait_for_end(module, going, grace * 60, clock, sleep)
         except KeyboardInterrupt:
-            rest = (' and no new one starts' if still_stopped(module, mark)
+            rest = (' and no new one starts' if still_stopped(module, gate)
                     else f'; {STARTED_AGAIN}')
-            print(f'stopped waiting; {len(going(module))} runs still going{rest}')
+            print(f'stopped waiting; {len(going(module))} runs still going{rest}',
+                  flush=shutdown)
             return 130
-        if not still_stopped(module, mark):
-            print(STARTED_AGAIN)
+        if not still_stopped(module, gate):
+            print(STARTED_AGAIN, flush=shutdown)
             return 1
 
     runs = going(module)
@@ -282,12 +334,31 @@ def stop(junior, module, going, run_line, grace, table=None, kill=None, clock=ti
         with contextlib.suppress(ProcessLookupError, PermissionError):
             kill(pid, signal.SIGTERM)
 
+    wait_seconds = (max(0.0, SHUTDOWN_SECONDS - (clock() - started))
+                    if shutdown else ENDING_SECONDS)
     with contextlib.suppress(KeyboardInterrupt):
-        wait_for_end(module, going, ENDING_SECONDS, clock, sleep)
+        wait_for_end(module, going, wait_seconds, clock, sleep)
     drop_finished(junior, module, entries, was_running)
     for session, entry in sorted(entries.items()):
         print(interrupted_line((session, 'stopped', entry.get('owner'), entry.get('lane'),
-                                entry.get('started'))))
+                                entry.get('started'))), flush=shutdown)
+
+    if shutdown:
+        processes = table()
+        if not processes:
+            print(UNREADABLE, flush=True)
+            return 0
+        if not still_stopped(module, gate):
+            print(STARTED_AGAIN, flush=True)
+            return 1
+        left = still_running(junior, module, going, processes)
+        if not left:
+            print('nothing that the launcher started is running; the shutdown goes on', flush=True)
+            return 0
+        for session, pid in left:
+            print(f"still running {session or '-'} pid={pid or '-'}", flush=True)
+        print(f'the shutdown goes on: {len(left)} still running', flush=True)
+        return 0
 
     for read in range(LAST_READS + 1):
         if read:
@@ -299,7 +370,7 @@ def stop(junior, module, going, run_line, grace, table=None, kill=None, clock=ti
     if not processes:
         print(UNREADABLE)
         return 1
-    if not still_stopped(module, mark):
+    if not still_stopped(module, gate):
         print(STARTED_AGAIN)
         return 1
     if not left:
@@ -358,7 +429,7 @@ def interrupted_line(entry):
 
 # ---- the self-test -----------------------------------------------------------------------------
 
-# Above the largest pid that Linux and macOS give, so no made-up pid names a process.
+# Above the largest pid that Linux gives, so no made-up pid names a process.
 SEAT_PID, LANE_PID, CONTINUE_PID = 900000001, 900000002, 900000003
 
 
@@ -376,6 +447,18 @@ def ago(**span):
             - datetime.timedelta(**span)).strftime(TIME_FORMAT)
 
 
+class CountingOutput(io.StringIO):
+    """A stream that counts its `flush` calls."""
+
+    def __init__(self):
+        super().__init__()
+        self.flushes = 0
+
+    def flush(self):
+        self.flushes += 1
+        return super().flush()
+
+
 class Fleet:
     """Made-up runs: held session locks, state files, a process table, a clock and a recording
     `kill`."""
@@ -386,6 +469,7 @@ class Fleet:
         self.table = {os.getpid(): (1, ['sh', 'orchestrator-selftest'])}
         self.locks, self.on_kill = {}, {}
         self.sent, self.slept, self.now, self.on_sleep = [], 0, 0.0, None
+        self.flushes = 0
 
     def write(self, session, **state):
         self.junior.write_state(self.junior.session_path(session, '.json'),
@@ -440,7 +524,7 @@ class Fleet:
         given = dict(table=lambda: dict(self.table), kill=self.kill, clock=lambda: self.now,
                      sleep=self.sleep)
         given.update(options)
-        out = io.StringIO()
+        out = CountingOutput()
         with contextlib.redirect_stdout(out):
             try:
                 code = stop(self.junior, self.module, self.going, self.run_line, grace, **given)
@@ -448,6 +532,7 @@ class Fleet:
                 # as `run` does, so that a damaged gate fails its case and not the self-test
                 print(f'orchestrator: {err}')
                 code = 1
+        self.flushes = out.flushes
         return code, out.getvalue().splitlines()
 
     def entries(self):
@@ -741,6 +826,168 @@ def selftest(expect, junior, module, going, run_line, say, scratch, person):
                     made.slept >= 3 if not signals else True),
                    (0, signals, not signals, [SEAT_PID], True))
 
+    with fleet() as made:
+        session = name('a')
+        made.run(session, SEAT_PID)
+        saved = []
+        made.on_kill[SEAT_PID] = lambda: saved.extend(sessions_of(made))
+        before = module.utc_now()
+        code, lines = made.stop(shutdown=True)
+        after = module.utc_now()
+        gate = module.snapshot()['gate']
+        expect('a run that ignores its signal: the shutdown stop gives up after 50 seconds',
+               (code, made.slept, made.now, saved, sessions_of(made), gate.get('state'),
+                gate.get('reason'), gate.get('since') == gate.get('stopped'),
+                before <= gate.get('since') <= after, lines[0],
+                f'still running {session} pid={SEAT_PID}' in lines, lines[-1],
+                made.flushes == len(lines), len(lines)),
+               (0, 50, 50.0, [session], [session], 'paused', 'shutdown', True, True,
+                f"stopped since {gate.get('stopped')} (shutdown)", True,
+                'the shutdown goes on: 1 still running', True, 4))
+
+    with fleet() as made:
+        session = name('a')
+        made.run(session, SEAT_PID)
+        made.on_kill[SEAT_PID] = lambda: None
+        once, kept = [], []
+
+        def person_stops(current):
+            if not once:
+                once.append(module.set_stopped())
+                kept.append(dict(module.snapshot()['gate']))
+
+        made.on_sleep = person_stops
+        code, lines = made.stop(shutdown=True)
+        gate = module.snapshot()['gate']
+        expect("a person's stop during the shutdown wait",
+               (code, STARTED_AGAIN not in lines, bool(kept) and gate == kept[0],
+                bool(kept) and once == [kept[0]['stopped']], sorted(gate),
+                gate.get('since') == gate.get('stopped'), 'reason' in gate),
+               (0, True, True, True, ['since', 'state', 'stopped'], True, False))
+
+    with fleet() as made:
+        session = name('a')
+        module.set_gate(module.PAUSED)
+        paused_since = module.snapshot()['gate']['since']
+        made.run(session, SEAT_PID)
+        made.on_kill[SEAT_PID] = lambda: None
+        once, kept = [], []
+
+        def person_stops(current):
+            if not once:
+                once.append(module.set_stopped())
+                kept.append(dict(module.snapshot()['gate']))
+
+        made.on_sleep = person_stops
+        code, lines = made.stop(shutdown=True)
+        gate = module.snapshot()['gate']
+        expect('a person stops over a pause during the shutdown wait',
+               (code, STARTED_AGAIN not in lines, lines[0], bool(kept) and gate == kept[0],
+                gate.get('since') == paused_since, bool(kept) and once == [gate.get('stopped')],
+                'reason' in gate, lines[-1]),
+               (0, True, f'paused since {paused_since}', True, True, True, False,
+                'the shutdown goes on: 1 still running'))
+
+    with fleet() as made:
+        session = name('a')
+        made.run(session, SEAT_PID)
+        code, lines = made.stop(shutdown=True)
+        gate = module.snapshot()['gate']
+        status = say('status', count=lambda: 0, **person)[1].split('\n')[0]
+        expect('a shutdown stop whose run ends says the shutdown goes on',
+               (code, sessions_of(made), gate.get('reason'), lines[-1], status,
+                made.flushes == len(lines), len(lines)),
+               (0, [session], 'shutdown',
+                'nothing that the launcher started is running; the shutdown goes on',
+                f"stopped since {gate.get('stopped')} (shutdown)", True, 3))
+
+    with fleet() as stopped_made:
+        stopped_made.stop()
+        stop_gate = module.snapshot()['gate']
+    with fleet() as paused_made:
+        say('pause', **person)
+        pause_gate = module.snapshot()['gate']
+    with fleet() as shut_made:
+        shut_made.run(name('a'), SEAT_PID)
+        shut_made.stop(shutdown=True)
+        shutdown_gate = module.snapshot()['gate']
+    expect("the shutdown gate differs from a person's close",
+           (shutdown_gate.get('reason'), 'stopped' in stop_gate, 'reason' in stop_gate,
+            'stopped' in pause_gate, 'reason' in pause_gate),
+           ('shutdown', True, False, False, False))
+
+    for label, before_gate, first_line in (
+            ('a person pauses', {'state': 'paused', 'since': '2026-01-01T00:00:00Z'},
+             'paused since 2026-01-01T00:00:00Z'),
+            ('a person stops', {'state': 'paused', 'since': '2026-01-01T00:00:00Z',
+                                'stopped': '2026-02-01T00:00:00Z'},
+             'stopped since 2026-02-01T00:00:00Z')):
+        with fleet() as made:
+            session = name('a')
+            module.save_state(module.default_state_path(),
+                              dict(module.empty_state(), gate=dict(before_gate)))
+            made.run(session, SEAT_PID)
+            code, lines = made.stop(shutdown=True)
+            expect(f'a shutdown leaves a gate that {label} before it alone',
+                   (code, module.snapshot()['gate'], lines[0], sessions_of(made)),
+                   (0, before_gate, first_line, [session]))
+
+    with fleet() as made:
+        module.set_gate(module.PAUSED)
+        expect('still_stopped is false for a gate that is not a dictionary',
+               still_stopped(module, 'paused'), False)
+
+    with fleet() as made:
+        code, lines = made.stop(shutdown=True, table=dict)
+        expect('a shutdown stop with an empty process table cannot read it',
+               (code, made.sent, lines[-1]), (0, [], UNREADABLE))
+
+    with fleet() as made:
+        made.run(name('a'), SEAT_PID)
+        end = made.on_kill[SEAT_PID]
+        made.on_kill[SEAT_PID] = lambda: (end(), module.set_gate(module.STARTED))
+        code, lines = made.stop(shutdown=True)
+        expect('a shutdown stop started again while the runs end',
+               (code, made.pids(), lines[-1]), (1, [SEAT_PID], STARTED_AGAIN))
+
+    with fleet() as made:
+        session = name('a')
+        made.run(session, SEAT_PID)
+        calls, reply = [], [None]
+
+        def fake(argv):
+            calls.append(list(argv))
+            return reply[0]
+
+        options = {'command': fake, 'table': lambda: dict(made.table), 'kill': made.kill,
+                   'clock': lambda: made.now, 'sleep': made.sleep}
+        for label, answer in (('running', (0, 'running\n', '')),
+                              ('degraded', (1, 'degraded\n', '')),
+                              ('a missing command', (127, '', 'no systemctl'))):
+            reply[0] = answer
+            calls.clear()
+            before = module.snapshot()
+            code, out, err = say('shutdown', shutdown=options, **person)
+            expect(f'a shutdown that is not stopping: {label}',
+                   (code, out, err, calls, made.sent, made.entries(),
+                    'gate' in module.snapshot(), made.now, module.snapshot() == before),
+                   (0, 'the host is not stopping; the fleet is left alone\n', '',
+                    [['systemctl', 'is-system-running']], [], [], False, 0.0, True))
+
+        reply[0] = (1, 'stopping\n', '')
+        calls.clear()
+        code, out, err = say('shutdown', shutdown=options, **person)
+        gate = module.snapshot()['gate']
+        lines = out.splitlines()
+        expect('a shutdown that is stopping stops the fleet',
+               (code, err, calls, made.sent, sessions_of(made), gate.get('reason'),
+                lines[0], lines[-1], made.now),
+               (0, '', [['systemctl', 'is-system-running']],
+                [(SEAT_PID, signal.SIGTERM, 0.0)], [session], 'shutdown',
+                f"stopped since {gate.get('stopped')} (shutdown)",
+                'nothing that the launcher started is running; the shutdown goes on',
+                0.0))
+
 
 def selftest_launchers(expect, junior, say, scratch, person):
     """Two real detached launchers of the stand-in, stopped with the real `os.kill`. The table is
@@ -782,7 +1029,7 @@ def selftest_launchers(expect, junior, say, scratch, person):
                 pid_files.append(os.path.join(home, f'{number}.pid'))
                 extra = {'FAKE_OPENCODE_PID_FILE': pid_files[-1]}
                 # an orphan is found only where the launcher is a subreaper
-                if number == 2 and sys.platform.startswith('linux'):
+                if number == 2:
                     extra['FAKE_OPENCODE_ORPHAN'] = '1'
                 done = subprocess.run(
                     [script, 'start', folder, brief, '--parent', 'none', '--detach',

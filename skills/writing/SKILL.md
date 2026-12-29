@@ -107,9 +107,11 @@ design, a decision or more than the pin move, for example whether the crate supp
 targets.
 
 File an issue with the repository's issue form; the body is that form's `### <label>` sections, in
-order. The repository's owner triages on the fields the form asks for (`agents/repo-owner.md`,
-"Triage"): an issue that carries every field gets the ready label, and one that lacks any gets a
-`Triage: missing` comment naming the missing fields, and waits.
+order, and states no Priority level. Whoever files an issue for the fleet sets its native `Priority`
+field in the same step with `triage.py set-priority` by `agents/repo-owner/priority.md` (in
+nifeos/agent_workflow). The repository's owner triages on the fields the form asks for
+(`agents/repo-owner.md`, "Triage"): an issue that carries every field gets the ready label, and one
+that lacks any gets a `Triage: missing` comment naming the missing fields, and waits.
 
 - On GitHub's new-issue page the repository's forms are offered directly. From a command line,
   read `.github/ISSUE_TEMPLATE/work.yml` in the repository that owns the issue, and write its
@@ -125,10 +127,11 @@ order. The repository's owner triages on the fields the form asks for (`agents/r
   GitHub refuses a cross-repository native add. An issue that waits on a pull request is blocked
   natively by the issue that pull request closes; when the pull request closes no other issue, file
   one that it closes and depend on that (`agents/repo-owner.md`, "What holds an issue"). A pull
-  request that waits on anything carries a
-  `Blocked-by: <owner>/<repo>#<N>` line in its body (`deps.py` also reads `Blocked on:`), since
-  GitHub has no native form (nifeos/record §201 (one roadmap until a citation has to cross, and the
-  blocked side declares the dependency)).
+  request that can still merge a part while it waits carries a `Blocked-by: <owner>/<repo>#<N>`
+  line in its body (`deps.py` also reads `Blocked on:`), since GitHub has no native form
+  (nifeos/record §201 (one roadmap until a citation has to cross, and the blocked side declares
+  the dependency)); a pull request that cannot merge until the wait ends is closed
+  (`agents/senior-engineer.md`, step 9).
 
 An agent that files an issue records its agent ID, the UUIDv7 from the `Agent:` line of its brief,
 on a line `Agent ID: <uuid>` in the issue body, so the repository owner can complete the fields when
@@ -178,8 +181,9 @@ narrows work that a person asked for.
 
 Each repository has at most one open cleanup issue, titled `Cleanup: small findings`. Find it with
 `gh issue list -R <owner>/<repo> --search 'in:title "Cleanup: small findings"'`. When none is open,
-open it with the Work form's fields, Priority `low`. When two are open, the one with the lower
-number stands, and the owner moves the other's lines to it and closes the other.
+open it with the Work form's fields and set its native Priority field to `low` with `triage.py
+set-priority` in the same step. When two are open, the one with the lower number stands, and the
+owner moves the other's lines to it and closes the other.
 
 Add a finding as a comment that holds one checklist line, with the file, what is wrong and the
 change. A comment, not an edit of the body, so that two agents that write at once lose nothing:

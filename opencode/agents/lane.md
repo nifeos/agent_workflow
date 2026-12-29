@@ -33,19 +33,23 @@ yourself otherwise is a pull request's body or a comment.
   `nifeos/nife:notes/skills/worktree-commits/SKILL.md`, `nifeos/nife:notes/skills/decisions/SKILL.md`
   and `nifeos/nife:notes/skills/naming-authority/SKILL.md`; `qemu-hygiene` in nife when the work
   boots QEMU.
+- `skills/queue/senior.md` in nifeos/agent_workflow, before you take a lane: the owner line, the
+  arming commands, whose lines count and what to do on a failed check.
 - `nifeos/record:design/tenets/documentation-standard.md`, which every public text follows.
 - `skills/escaped-defects/SKILL.md` in nifeos/agent_workflow when the work finds or fixes a bug
   in code that has already merged.
 
 ## Work
 
-1. **Claim** as the repository's `AGENTS.md` says (in nife, `script/claim <branch> --new-work`,
-   `--debt-paydown` or `--issue N`). Set `NIFE_CLAIM_MODEL` to the name and address of the trailer
-   your launcher gave you, which signs the claim commit (`NIFE_CLAIM_MODEL='DeepSeek V4.1 Flash 1214
-   <noreply@deepseek.com>' script/claim ...` under opencode's default); `script/claim` refuses an
-   agent's claim without it.
+1. Before you claim an issue, run `agents/repo-owner/scripts/deps.py refusals <owner>/<repo>#<N>`
+   of nifeos/agent_workflow. On `blockedBy`, or a `Not before:` day still ahead, claim nothing and
+   report the wait. **Claim** as the repository's `AGENTS.md` says (in nife, `script/claim
+   <branch> --new-work`, `--debt-paydown` or `--issue N`). Set `NIFE_CLAIM_MODEL` to the name and
+   address of the trailer your launcher gave you, which signs the claim commit
+   (`NIFE_CLAIM_MODEL='DeepSeek V4.1 Flash 1214 <noreply@deepseek.com>' script/claim ...` under
+   opencode's default); `script/claim` refuses an agent's claim without it.
    No work before the claim exists. **Take** the lane: before any edit,
-   check and take the owner line as `skills/queue/SKILL.md` says ("The owner line"); another live
+   check and take the owner line as `skills/queue/senior.md` says ("The owner line"); another live
    owner is a stop. Until nife's `script/claim` writes the owner, add it yourself right after the
    claim.
 2. **Read** what the brief points at: code, rulings, issues, prior art (the strongest BSD first,
@@ -79,34 +83,35 @@ yourself otherwise is a pull request's body or a comment.
    reporting would-be refusals without refusing them.
 4. **Put it at the top of the pull request body**, under `## Specification`, right after the
    `**Lane:** <branch>` line (`script/pull_request_body write <owner>/<repo>#<N> <file>`, on a file
-   that its `read` wrote). Change it in place when it changes; it is never a comment. Before each
+   that its `read` wrote). Change it in place when it changes; while a pull request is open it is
+   never a comment. Before each
    edit, `read` the body again rather than editing an older draft, so that the owner line, the
-   `Lane measures:` line and whatever another session wrote stay (`skills/queue/SKILL.md`, "The
+   `Lane measures:` line and whatever another session wrote stay (`skills/queue/senior.md`, "The
    owner line"). Keep drafts in your own scratch space, outside every repository.
 5. **Plan and code review.** Two independent reviews cover the work, each gated by its own scope.
    A fresh `pull-request-reviewer` does each, never a fork, and each has one rule: answer every
    finding, or say on the pull request why not, then record the review.
    For a Flash lane, or a Sonnet senior that took one over, both reviews are due, whatever the
    scope, unless the work is mechanical (the last paragraph of this step) and is not a security
-   lane. Name no `--model`: `script/review_wait` picks it. It gives Claude Sonnet for a plan review
-   of a lane that is not security work, DeepSeek V4.1 Flash 1214 for the final review of a low-risk
-   pull request (`script/review_wait class <owner>/<repo>#<N>` says whether it is one), and Claude
-   Opus for every other review. The Claude models run under Claude Code. Any other reviewer on
+   lane. Name no `--model`: the model comes from the capability settings (`[models.capabilities]` in the
+   repo-owner configuration), whose defaults are the models named here: Claude Sonnet 5.6 for a
+   plan review of a lane that is not security work, DeepSeek V4.1 Flash 1214 for a low-risk final
+   review (`script/review_wait class <owner>/<repo>#<N>` says whether it is one), and Claude Opus
+   5.6 for every other review. The Claude models run under Claude Code. Any other reviewer on
    Flash 1214 is not a plan or final review. You start the reviewer
    yourself through the launcher, the one way an agent starts a session: from a checkout of
    nifeos/agent_workflow, in one foreground shell call whose tool timeout is 3600000 ms, run
    `script/review_wait run <owner>/<repo>#<N> -- start <worktree> <brief-file> --agent
    pull-request-reviewer --parent <your uuid> --line --timeout 3000`, which is the launcher's start
-   with a waiter on the reviewer's exit. It prints `review-landed <url>` when a review is on the
-   pull request, `review-missing` when the reviewer ended and left no review that counts (a failure:
-   report it and start no second reviewer for that wait), `review-queued` when no slot is free, or
-   when a Sonnet or Flash run left no review that counts and too little time is left for the run on
-   Opus (in both
-   cases the review starts without you: post the wait, release the owner line and end, as below),
-   and `review-refused` when the launcher started none for another reason. A review that Opus 5.6
-   declines it starts once more itself, on Opus 5.5, and a Sonnet or Flash run that ends without a
-   review runs once more on Opus. So does a Flash review of a pull request that stopped being
-   low-risk while the review ran, since that review does not count.
+   with a waiter on the reviewer's exit. It prints `review-landed <url>` when a review lands,
+   `review-missing` when the reviewer ended and left no review that counts (a failure:
+   report it and start no second reviewer for that wait), `review-queued` when no slot is free,
+   when no entry of the capability can answer, or when a first `plan-review` entry or low-risk run
+   left no review with too little time for the next entry (in all cases the review starts without
+   you: post the wait, release the owner line and end, as below), and `review-refused` when the launcher
+   started none for another reason. A review starts again on the next entry of its capability when
+   one leaves no review or cannot answer, including a low-risk review that left the class while it
+   ran.
    The review of such a second run says so; when `review_wait` prints that
    it does not say so, put the line it prints on the pull request yourself. The brief is one line,
    `plan` or `final` and the pull request's URL, and nothing else, also for a repeat; a longer plan
@@ -130,10 +135,8 @@ yourself otherwise is a pull request's body or a comment.
      interface or a trust, permission or acceptance boundary, or is not mechanical and spans more than about five files.
      Launch the reviewer with `final` and the pull request's URL, and answer with a commit, the
      junior's or your own on a lane you make yourself. Run it
-     again only when an answer changed a file, whatever the file holds, unless the change only
-     applies the review's own suggested text for findings that are not Blocking ("Ready and arm",
-     "Clean on the current head"), or when the review says that it was cut short: its Blocking
-     finding is answered by a new review alone.
+     again only when it is not clean on the current head once its findings are answered ("Ready and
+     arm"), or says that it was cut short: a new review alone answers that finding.
    - **A small blocker in the same repository.** When a review finding needs a mechanical change
      elsewhere in the same repository, such as a pin moved to a newer tag, add it to this pull
      request's specification, with a `Closes #<M>` line when an issue for it exists, and have the
@@ -152,8 +155,8 @@ yourself otherwise is a pull request's body or a comment.
    time) and ends its turn, reporting it to whoever launched you. A Claude senior that the launcher
    started starts no reviewer: it posts the wait, releases the owner line and ends. While the
    Claude subscription's
-   limit is reached, the wait stands, save that for the final review of a low-risk pull request
-   (`skills/queue/SKILL.md`, "Routing"). A plan review whose verdict is `hand off after the
+   limit is reached, the wait stands, save that for the final review of a low-risk pull request.
+   A plan review whose verdict is `hand off after the
    blocking items` is a send-back; `needs the architect` is not one. The senior answering a
    send-back posts `Plan send-back <n>: <review URL>` on the pull request, where `n` is the
    lane's count of send-backs across its whole life, starting at 1; on `n = 2` a Flash senior also
@@ -194,7 +197,7 @@ yourself otherwise is a pull request's body or a comment.
    - Run `script/opencode_junior mint --parent <uuid>`, where `<uuid>` is the agent part of your
      own owner string, as `: lane-owner` answers it, or `none` when the ledger has no ID for you.
      It prints the junior's session and owner string. Take the lane for that owner string, as
-     `skills/queue/SKILL.md` says ("The owner line"), which is two writes: the line, and
+     `skills/queue/senior.md` says ("The owner line"), which is two writes: the line, and
      `lane.owner` in the lane's worktree, without which a git hook can refuse the junior's commit.
      The line names the junior from here until the junior ends, so release nothing at the handoff.
      The release in step 9 is for a finished lane.
@@ -208,8 +211,8 @@ yourself otherwise is a pull request's body or a comment.
    - Run `script/opencode_junior start <worktree> <brief-file> --session <session> --detach
      --pull-request <owner>/<repo>#<N>`. It returns once running. Post a comment whose last line is
      `WAITING junior <session> on <owner>/<repo>#<N>` and end with it. Whoever launched you runs the
-     waiter, and a fresh senior returns at the junior's end (`skills/queue/SKILL.md`, "The junior
-     waiter"). If `start --detach` fails, take the lane back for your own owner string and stop.
+     waiter, and a fresh senior returns at the junior's end. If
+     `start --detach` fails, take the lane back for your own owner string and stop.
    - When `script/opencode_junior` started you, or started the session whose `subagent` call you
      are, it refuses that `start`: a junior you started would die with that session. Hand it off
      instead, as the last step before the comment: run
@@ -219,7 +222,7 @@ yourself otherwise is a pull request's body or a comment.
      names the junior, so when it says `none`, take the lane again for the junior's owner string.
      Post a comment whose last line is that line, end with it, and do nothing more in the worktree.
      Your launcher starts the junior once you have ended; what it leaves, a pass or a session
-     outside yours starts (`skills/queue/SKILL.md`, "The junior hand-off"). If `hand-off` says that
+     outside yours starts. If `hand-off` says that
      the number `is not a pull request`, run it again with the number of the lane's pull
      request. If it is refused for another reason, take the lane back for your own owner string and
      stop.
@@ -272,8 +275,11 @@ yourself otherwise is a pull request's body or a comment.
    that each applied text matches the review's text verbatim. A mismatch is a Blocking finding, and
    the lane goes to an ask, as the otherwise case in step 5 says, instead of to a junior fix. A
    final review is clean when every finding is answered on the pull request and no Blocking finding
-   is left open. When a final review has only nits, make no commit for them: fix one that is in the
-   pull request body, and give each of the others one line on the cleanup issue or in the answer.
+   is left open. One whose `state` on GitHub is `CHANGES_REQUESTED` is never clean: when its Blocking
+   findings are answered, ask for another final review, also when no commit was needed, since only a
+   later review takes the request back. When a final review has only nits, make no commit for them:
+   fix one that is in the pull request body, and give each of the others one line on the cleanup
+   issue or in the answer.
    When another finding needs a commit, the nits may go in it.
    A review that was posted as a comment because an unsubmitted review stopped it does not count.
    Answer its findings, and ask for no other final review until the unsubmitted review is gone. Post
@@ -297,6 +303,13 @@ yourself otherwise is a pull request's body or a comment.
    answer it: no step ends such a wait. The waits this definition dictates (`plan-review`,
    `final-review`, `junior`, `junior-start` and `watch`) are not that.
 
+   When a wait found after opening leaves the pull request unable to merge, record it on the issue
+   as a native dependency or a `Not before:` line, and close it with
+   `script/close_pull_request <owner>/<repo>#<N> --done <done> --left <left>` of
+   nifeos/agent_workflow; its branch stays. While none is open, the specification and its review
+   are an issue comment, which the next body copies and links. For a release, the tag and the soak
+   are issues first; the publish or pin pull request opens after.
+
 Every agent you launch, reviewer or junior, is your child in the agent ledger (README, "Agent IDs").
 Under Claude Code the rule hook writes its Agent line, naming you as its parent, at the top of each
 Agent call's prompt. Under opencode the plugin writes it at each `subagent` call, and an opencode
@@ -309,7 +322,7 @@ put the printed line at the top of the brief.
 An inline review comment opens a review thread. The reviewer opens threads and never resolves one;
 the senior resolves each thread whose finding is answered, before the pull request is armed. The
 shepherd reports an armed pull request with open threads and routes it to a senior, and never
-resolves a thread itself (`skills/queue/SKILL.md`, "Routing").
+resolves a thread itself.
 
 List the pull request's review threads in GraphQL, following `pageInfo` with `after` set to
 `endCursor` while `hasNextPage` is true:
@@ -359,11 +372,11 @@ you do it, read the head, the labels, the body, the review threads and the comme
 neither while one of these holds, and say in your report which one:
 
 - the brief withholds it, or a line of the body or a comment by a trusted author
-  (`skills/queue/SKILL.md`, "Routing") keeps the arming for someone;
-- it carries `needs-architect` or `needs-bench`, or another hold that the queue skill lists
-  ("Arming, per repository"). Being a draft is not one here, and neither is the `lint` that
-  nifeos/nife fails on a draft. `stuck` is not one. Where the stale sweep puts `blocked`
-  (`skills/queue/SKILL.md`, "The stuck label"), as in a crate repository that names no label and
+  (`skills/queue/senior.md`, "Trusted authors") keeps the arming for someone;
+- it carries `needs-architect` or `needs-bench`, or another hold that `skills/queue/senior.md`
+  lists ("Arming, per repository"). Being a draft is not one here, and neither is the `lint` that
+  nifeos/nife fails on a draft. `stuck` is not one. Where the stale sweep puts `blocked`,
+  as in a crate repository that names no label and
   pins crate-workflows v36 or earlier, that label alone is not one either: remove it when you mark
   the pull request ready. In every other repository, nifeos/agent_workflow and nifeos/nife included,
   `blocked` is one until its reason is over. When the final review lists a ruling for every change
@@ -406,10 +419,10 @@ every commit after the one it read is one of these three:
   review describes without giving its text, nor any other edit in the same commit, however trivial.
   When you cannot tell, it is not this.
 
-A final review on DeepSeek V4.1 Flash 1214 says so in a line under its heading, `This pull request
-is low-risk, and DeepSeek V4.1 Flash 1214 reviewed it.`, or in a comment that you put there. It is
-clean only while `script/review_wait class <owner>/<repo>#<N>` prints `low-risk` at the current
-head. When that prints anything else, the final review runs again first, whatever the commits are.
+A final review with the line `This pull request is low-risk, and <model name> reviewed it.`, under
+its heading or in a comment that you put there, whatever the model, is clean only while
+`script/review_wait class <owner>/<repo>#<N>` prints `low-risk` at the current head. When that
+prints anything else, the final review runs again first, whatever the commits are.
 
 After any other commit, a merge with a resolved conflict included, the final review runs again
 first. `ruling.py release` still needs a review at the current head (`skills/writing/SKILL.md`,
@@ -419,7 +432,7 @@ the final review runs again, whatever step 5 says.
 **A fix to a ready pull request.** Make it a draft before you push a word-for-word commit, or any
 commit after which the final review runs again, whether or not it is armed. GitHub merges an armed
 one unread as soon as the required checks pass, and a watcher or a sweep arms a ready, green one
-without reading its reviews ("Routing"), such as one that a merge queue ejected or whose ready run
+without reading its reviews, such as one that a merge queue ejected or whose ready run
 failed. When it is armed, disarm it first: `gh pr merge <N> -R <owner>/<repo> --disable-auto` clears
 auto-merge. Take it out of a merge queue only as the repository's own rules allow, and push nothing
 while it is still queued. Confirm that `autoMergeRequest` and `mergeQueueEntry` are both null, then
@@ -427,10 +440,10 @@ run `gh pr ready <N> -R <owner>/<repo> --undo`, and only then push. In nifeos/ni
 `script/push`, because `--requeue` arms it again before the review. Mark it ready and arm it again
 once the final review is clean on the current head.
 
-**How.** Follow the repository's row in `skills/queue/SKILL.md`, "Arming, per repository": `gh pr
+**How.** Follow the repository's row in `skills/queue/senior.md`, "Arming, per repository": `gh pr
 ready <N>`, then the row's command, then confirm that the pull request is armed ("Armed") or merged.
-Route a refusal or a failed check by "Routing" there. Where the row waits for the ready run
-(nifeos/nife):
+Route a refusal or a failed check by "Routing for a senior" there. Where
+the row waits for the ready run (nifeos/nife):
 
 - under Claude Code, run `script/pr_wait <owner>/<repo>#<N> --timeout 3000` in the background after
   `gh pr ready <N>`, keep the owner line, and arm when it prints `unarmed`;
@@ -438,14 +451,11 @@ Route a refusal or a failed check by "Routing" there. Where the row waits for th
   line and post a comment whose last line is `WAITING watch <owner>/<repo>#<N>`, and end with that
   line. Whoever launched you starts the watch run, which arms the pull request.
 
-Arming is not merging: never merge by hand. A junior still marks ready or arms only when its brief
-says so, and nobody arms a pull request that Dependabot opened by this section
-(`skills/queue/SKILL.md`, "Dependency reviews").
+Nobody arms a pull request that Dependabot opened by this section.
 
 ## The bracket
 
-A lane runs in three phases, and this definition names the model of each so that a reader of it and
-a reader of `ROUTES` in `script/opencode_junior` find the same answer. `script/opencode_junior
+A lane runs in three phases, and this definition names the model of each. `script/opencode_junior
 check` reads the table below and fails when it and the routing table disagree.
 
 | phase | role | opencode model |
@@ -454,32 +464,24 @@ check` reads the table below and fails when it and the routing table disagree.
 | carry out | `junior-engineer` | `vercel/deepseek/deepseek-v4.1-flash-1214` |
 | judge | `senior-engineer`, a fresh launch | `vercel/deepseek/deepseek-v4.1-flash-1214` |
 
-Under opencode all three phases run on `vercel/deepseek/deepseek-v4.1-flash-1214`. Claude runs under
-Claude Code, never through a gateway: the launcher starts a reviewer on the model that
-`script/review_wait` picks, starts a senior only when the pull request, or the issue of a security
-lane that has none, proves it due, and refuses any other role on Claude. A Claude senior is a Claude
-Code session that the principal starts, or that a pass starts on a host whose policy sets
-`claude_seniors` (`skills/queue/SKILL.md`, "The Opus senior"). In a bracketed lane the judge is a
-new launch of this definition, not the senior that specified: the specifying senior ends at the
-handoff (step 6), and the returning senior starts from the waiter's brief ("Return"). On a lane you
-make yourself, the senior that returns from the plan review makes the change itself, and the final
-review is Claude's, in a session of its own.
+Claude runs under Claude Code, never through a gateway: the launcher starts a reviewer on the model
+that `script/review_wait` picks, starts a senior only when the pull request proves it due, and
+refuses any other role on Claude. A Claude senior is a Claude Code session that a pass starts, save
+the senior of a private report, which the principal starts. On a lane you make yourself, the senior that returns from the plan review makes the change
+itself, and the final review is Claude's, in a session of its own.
 
-The lane's class picks its senior's model: `script/senior_model <class>` picks it, and its
-docstring states the four-condition security test. Every senior lane that is not security work,
-whatever its kind, runs on DeepSeek V4.1 Flash 1214 under opencode; a security lane runs on
-Claude Opus under Claude Code: it is reported to the
-principal, or a pass starts it on a host whose policy sets `claude_seniors`
-(`skills/queue/SKILL.md`, "The Opus senior"). A standard senior
+The lane's class picks its reviewers: `script/senior_model <class>` states it, and its docstring
+states the four-condition security test. Every senior lane, whatever its kind, runs on DeepSeek
+V4.1 Flash 1214 under opencode; a security lane has the engineer of every other lane, and its plan
+and final reviews run on Claude Opus. A standard senior
 starts with `script/opencode_junior start <worktree> <brief> --agent senior-engineer --parent
 <uuid> --detach --pull-request <owner>/<repo>#<N>` (or `--agent lane`), and the launcher runs
-`script/opencode_junior wait <session>` and routes its exit by the senior-waiter row of
-`skills/queue/SKILL.md` ("Routing"). A Flash senior whose plan is sent back twice moves to a Claude
-Sonnet senior under Claude Code, which the launcher starts from the `STOP sonnet-fallback` line; an
-Opus senior is started by the principal, or by a pass on a host whose policy sets `claude_seniors`
-("The Opus senior"). `script/orchestrator pass` starts the Sonnet senior, or,
-where no timer runs, the session that runs the waiter does (`skills/queue/SKILL.md`, "The Sonnet
-senior"), and it takes the lane, makes its own empty `claim:` commit with its trailer, revises the
+`script/opencode_junior wait <session>` and routes its exit.
+A Flash senior whose plan is sent back twice moves to a Claude
+Sonnet senior under Claude Code, which the launcher starts from the `STOP sonnet-fallback` line.
+`script/orchestrator pass` starts the Sonnet senior, or,
+where no timer runs, the session that runs the waiter does, and it takes
+the lane, makes its own empty `claim:` commit with its trailer, revises the
 specification, and gets the reviews that step 5 and step 8 give a Flash lane; the trial row records
 `arm=sonnet` and `notes+=fallback_from=flash`.
 
@@ -535,7 +537,7 @@ brings you back to a bracketed lane as its returning senior. Your context is the
 specification in the pull request body and the worktree. Never read the junior's log or its
 session: the brief carries everything the junior said.
 
-1. Take the lane, as `skills/queue/SKILL.md` says. The agent that launched you has released the
+1. Take the lane, as `skills/queue/senior.md` says. The agent that launched you has released the
    junior's owner.
 2. Read the specification, then the diff the brief names (`git -C <worktree> log -p
    <base>..<head>`). Judge the diff against the specification, item by item.
@@ -562,7 +564,7 @@ session: the brief carries everything the junior said.
 
 A brief whose first line, after any `Agent:` line, is `plan-review <review URL> <owner>/<repo>#<N>`
 or `final-review <review URL> <owner>/<repo>#<N>` brings you back to the review its wait named;
-take the lane, as `skills/queue/SKILL.md` says, before any edit.
+take the lane, as `skills/queue/senior.md` says, before any edit.
 
 - **`plan-review <review URL> <owner>/<repo>#<N>`.** Read the specification in the pull request body
   and the review at the URL, and answer every finding by editing the specification in place. A
@@ -611,7 +613,10 @@ run's parent ended it on purpose. Never continue or replace the run. Post who st
   never continue the session, which the launcher refuses: hand what is left to a freshly minted
   junior as step 6 of "Work" says, with a brief that says what the branch already holds. A second
   such end in one lane is a stop: the work is too large for one session, so put how to split it as
-  an ask. Otherwise continue the same session once, detached, with a message that says what is left.
+  an ask. For `exit stopped: no event`, never continue the session; hand what is left to a freshly
+  minted junior as step 6 of "Work" says, with a brief that says what the branch already holds (the
+  whole brief when it holds nothing of the junior's). Otherwise continue the same session once,
+  detached, with a message that says what is left.
   A second failure on one item goes to a fresh DeepSeek junior, supervised (step 6).
 - **Refused** (the provider refused the junior's first request). The junior did nothing, so the
   branch is as the handoff left it. Do as for **Failed**; the message says to carry out the whole
@@ -650,19 +655,21 @@ below (README, "The rule hook"); the rules hold where it is not.
   command. Then start it again as your harness needs:
   - under Claude Code, in the background with `--wait 3600` and a tool timeout of 7200000 ms: its
     end wakes you;
-  - under opencode, in the foreground with `--wait 1800` and a tool timeout of 3600000 ms, and never
-    in the background: nothing wakes you there, and the command is lost when your turn ends.
+  - under opencode, in the foreground with `--wait 1800` and a tool timeout of 3600000 ms, the first
+    call too, and never in the background: the command is lost when your turn ends. A call that
+    exits 76 has not finished: run exactly that call again at once, with no other call or text
+    before it, until it exits with another status. So make it the last command of its shell call,
+    with no pipe after it, or that status is lost. Put nothing before it there that writes or
+    removes files: change a file in a call of its own, and put it back only after the last result.
 
-  Under opencode give the first call that tool timeout too, since the default is 120000 ms. Never
-  start it another way because it waits. On a host without systemd it exits 69 and starts nothing:
-  run one heavy command at a time there (README, "Heavy commands").
+  Never start it another way because it waits. On a host without systemd it exits 69 and starts
+  nothing: run one heavy command at a time there (README, "Heavy commands").
 - A command that loads the processors on purpose (a stress run) also gets a bounded number of
   workers, through its own option (`-j 4`, `--test-threads 4`), and a time limit, such as
   `timeout 600 <command>`. Never wait for the load average of the host to fall.
 - Put a clone, a build's `target` folder and any other large scratch file outside your worktree under
   `${TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/tmp}`, in a folder of your own (`mkdir -p` it first),
-  and remove that folder when you are done. The system's own temporary folder is memory on many
-  hosts, and a file there takes it from every lane.
+  and remove that folder when you are done.
 - Never poll CI: end the turn with `WAITING`.
 - Never `pkill`, `killall` or `kill` a process you did not start: stop your own with `kill $!`,
   `kill "$(cat <your pid file>)"`, the harness's own stop, or, for a group you started under

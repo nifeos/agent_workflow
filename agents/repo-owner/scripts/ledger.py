@@ -48,10 +48,8 @@ definition, so it excludes ready, claimed, closed-label, ledger-label and ignore
 medium and low, by `triage.priority_for`, so an issue with no level is counted in none. It
 counts the same set as `open issues`, so an issue that trust did not accept counts too; a
 repository where most issues are `high` stands out. An issue carrying a label in `labels.closed` is
-not listed in Next and is not counted in Health's `ready` count, as `triage.ready` excludes it. An
-issue a `Not before:` line holds is listed under Blocked as `- #<N> <title>: Not before <day>`
-(with the ISO date) or `- #<N> <title>: Not before line has no valid date`, and is not in Next or in
-Health's `ready` count.
+not listed in Next and is not counted in Health's `ready` count, as `triage.ready` excludes it, nor
+is an issue that a `Not before:` line holds.
 `Now` lists assigned issues and every lane: an open pull request whose body starts with the owner
 line, draft or ready, whatever owner it names. Open issues are read through `triage.py`'s
 paginated `issues()`, so every open issue is read.
@@ -637,22 +635,33 @@ def selftest():
         ('next is in priority order',
          sections('o/r', [
              {'number': number, 'title': title, 'labels': [{'name': 'triaged'}],
-              'assignees': [], 'body': body}
-             for number, title, body in ((20, 'none', ''), (21, 'low', '**Priority:** low'),
-                                         (22, 'high', '**Priority:** high'))
+              'assignees': [], 'body': body, **({'priority': priority} if priority else {})}
+             for number, title, body, priority in (
+                 (20, 'none', '', None), (21, 'low', '**Priority:** low', 'low'),
+                 (22, 'high', '**Priority:** high', 'high'))
          ], [], labels, everyone).split('## Next (ordered)\n')[1].split('\n\n')[0],
          '- #22 high\n- #21 low\n- #20 none'),
         ('health counts open issues at each Priority level',
          '- priority: urgent 1, high 1, medium 1, low 1' in sections('o/r', [
              {'number': 30, 'title': 'urgent', 'labels': [{'name': 'escaped-defect'}],
-              'assignees': [], 'body': 'Severity: high\n'},
+              'assignees': [], 'body': 'Severity: high\n', 'priority': 'urgent'},
              {'number': 31, 'title': 'high', 'labels': [], 'assignees': [],
               'body': '', 'priority': 'high'},
              {'number': 32, 'title': 'medium', 'labels': [], 'assignees': [],
-              'body': '**Priority:** medium\n'},
+              'body': '**Priority:** medium\n', 'priority': 'medium'},
              {'number': 33, 'title': 'low', 'labels': [], 'assignees': [],
-              'body': '**Priority:** low\n'},
+              'body': '**Priority:** low\n', 'priority': 'low'},
              {'number': 34, 'title': 'none', 'labels': [], 'assignees': [], 'body': ''},
+         ], [], labels, everyone), True),
+        ('health counts a body Priority line with a medium field as medium',
+         '- priority: urgent 0, high 0, medium 1, low 0' in sections('o/r', [
+             {'number': 35, 'title': 'text high field medium', 'labels': [],
+              'assignees': [], 'body': '**Priority:** high\n', 'priority': 'medium'},
+         ], [], labels, everyone), True),
+        ('health counts a body Priority line with no field in none',
+         '- priority: urgent 0, high 0, medium 0, low 0' in sections('o/r', [
+             {'number': 36, 'title': 'text high no field', 'labels': [],
+              'assignees': [], 'body': '**Priority:** high\n'},
          ], [], labels, everyone), True),
         ('default ledger label', labels['ledger'], 'repo-ledger'),
         ('default ledger title', labels['ledger_title'], 'Repo ledger'),

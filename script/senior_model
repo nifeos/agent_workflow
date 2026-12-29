@@ -4,13 +4,13 @@
     script/senior_model <class>
     script/senior_model --selftest
 
-<class> is required, one word. `standard` prints `flash` and a newline, exit 0: DeepSeek V4.1
-Flash 1214 under opencode, the default for every senior lane that is not security work, whatever
-its kind (kernel, crates or tooling), including wire formats, on-disk layouts, upstream
-submissions, publish preparation and `needs-architect`. `security` prints `opus` and a newline,
-exit 0: Claude Opus under Claude Code, started by the principal, or by the launcher on a host
-whose policy allows it (`script/security_senior.py`); the launcher starts a Claude Sonnet senior
-from a `STOP sonnet-fallback` line (`script/opencode_junior`).
+<class> is required, one word. Both `standard` and `security` print `flash` and a newline, exit 0:
+DeepSeek V4.1 Flash 1214 under opencode, the default for every senior lane, whatever its kind
+(kernel, crates or tooling), including wire formats, on-disk layouts, upstream submissions,
+publish preparation and `needs-architect`. The class picks the reviewers
+(`script/review_wait`), and the launcher starts a Claude Sonnet senior from a
+`STOP sonnet-fallback` line (`script/opencode_junior`). The senior of a private report is the
+exception: the principal starts it on Claude Opus (`skills/queue/SKILL.md`, "Security lanes").
 
 THE SECURITY TEST. A lane is `security` when any of these holds:
 
@@ -23,17 +23,21 @@ THE SECURITY TEST. A lane is `security` when any of these holds:
       `script/opencode_junior` (which holds `ROLES`, the role permission lists and the
       nested-start guard), `script/opencode_junior_selftest.py` (which the launcher runs in its own
       names), and `script/senior_model` (the security routing: changing it is a security change);
+    - the executive's guard: `script/executive_guard`, `opencode/plugins/executive_guard/`;
     - workflow permissions and tokens: `.github/workflows/`;
     - the outbox approver: the `[outbox]` table of `agents/repo-owner/config.toml`, the `outbox`
       default in `agents/repo-owner/scripts/config.py`, and `agents/repo-owner/scripts/outbound.py`;
-    - the arming and dependency-review rules: the `## Arming, per repository`, `## Armed` and
+    - the arming and dependency-review rules: the `## Arming, per repository` and `## Armed`
+      sections in `skills/queue/senior.md` only, the `## Armed by the sweep` and
       `## Dependency reviews` sections, and step 6 of `## The hourly sweep`, in
-      `skills/queue/SKILL.md` only, and `script/dependency_verdict`; a change elsewhere in that
-      file does not count;
+      `skills/queue/SKILL.md` only, and `script/dependency_verdict`; a change elsewhere in those
+      two files does not count;
     - the permission and trust guard files: `script/role_permissions.py`,
       `script/role_permissions.toml`, `script/permission_probe`,
       `agents/repo-owner/scripts/trust.py`, `script/sonnet_fallback.py`,
-      `script/security_senior.py`, `script/standard_senior.py` and `script/low_risk_review.py`,
+      `script/security_senior.py`, `script/standard_senior.py`, `script/low_risk_review.py`,
+      `script/trial_review.py`, `script/post_review`, `script/sandbox`,
+      `script/sandbox_egress.py`, `script/sandbox_model.py` and `script/sandbox_token.py`,
       unconditionally, and the `[trust]` table of `agents/repo-owner/config.toml`, since it names
       who is trusted;
   - in nifeos/nife:
@@ -57,21 +61,25 @@ When the four conditions leave a doubt, the lane is `security`, the stricter opt
 grows as security files merge.
 
 THE SECURITY LINE. A specification carries a line of its own, `Security: yes (<why>)` or
-`Security: no`, the class by the test above. `no` may be followed by a reason in parentheses.
-`security_refusal` refuses a pull request whose body does not carry `Security: no`, so an unstated
-class is read as `security`, the stricter option. `security_reason` gives only a positive reason for
-the class, so an unstated class gives none: it is what `script/security_senior.py` reads before it
-grants a costlier model. A line that begins `Security: yes` followed by nothing, a full stop or a
-reason in parentheses states the class for an Opus senior. `SECURITY_PATHS` holds the files, folders
-and name patterns of condition (c); the entries that name only a section or a table are not in it,
-so the line decides for them.
+`Security: no`, the class by the test above. `no` may be followed by a reason in parentheses; the
+reason may go on over the next lines of the same paragraph until a blank line, its parentheses
+must close in that paragraph, and only spaces may follow the closing parenthesis. A line that
+begins `Security: no` and states no class is refused with a message that quotes the line, shortened
+to 80 characters when it is longer, and says what is wrong with it. `security_refusal` refuses a
+pull request whose body does not carry `Security: no`, so an unstated class is read as `security`,
+the stricter option.
+`security_reason` gives only a positive reason for the class, so an unstated class gives none:
+`private_reason` of `script/opencode_junior` reads it for an issue of a private repository. A
+line that begins `Security: yes` followed by nothing, a full stop or a reason in parentheses
+states the class. `SECURITY_PATHS` holds the files, folders and name patterns of condition (c);
+the entries that name only a section or a table are not in it, so the line decides for them.
 
 THE SONNET FALLBACK. A send-back is a plan review whose verdict is `hand off after the blocking
 items` (a `needs the architect` verdict is not a send-back). When a Flash senior's plan is sent
 back twice, the lane moves to a Claude Sonnet senior: the pull request carries
 `STOP sonnet-fallback`, and `script/opencode_junior start` starts the senior when
-`script/sonnet_fallback.py` finds that the pull request proves it due. A security lane is always
-refused. This script's command prints no `sonnet`.
+`script/sonnet_fallback.py` finds that the pull request proves it due. This script's command
+prints no `sonnet`.
 
 A refusal prints one problem line on stderr, starting `senior_model: `, then
 `usage: script/senior_model <class>`, writes nothing on stdout and exits 1. It refuses no
@@ -83,7 +91,9 @@ argument, more than one argument, any word other than the exact lower-case `stan
 `senior_model selftest: <n> cases pass`.
 
 Name: provisional, minted 2026-12-13 (UTC) by lane/trial-setup (#60); the class rule and the
-security test replaced the coin in lane/senior-routing (#176).
+security test replaced the coin in lane/senior-routing (#176). `CLASS_NO_START`,
+`unstated_class` and `class_statements`: provisional, minted 2026-12-29 (UTC) in
+nifeos/agent_workflow#905.
 """
 
 import contextlib
@@ -92,7 +102,7 @@ import io
 import re
 import sys
 
-MODELS = {'standard': 'flash', 'security': 'opus'}
+MODELS = {'standard': 'flash', 'security': 'flash'}
 
 USAGE = 'usage: script/senior_model <class>'
 
@@ -102,6 +112,8 @@ SECURITY_PATHS = {
     'nifeos/agent_workflow': (
         'script/hooks/*',
         'opencode/plugins/rule_hook/*',
+        'script/executive_guard',
+        'opencode/plugins/executive_guard/*',
         'script/opencode_junior',
         'script/opencode_junior_selftest.py',
         'script/senior_model',
@@ -116,6 +128,12 @@ SECURITY_PATHS = {
         'script/security_senior.py',
         'script/standard_senior.py',
         'script/low_risk_review.py',
+        'script/trial_review.py',
+        'script/post_review',
+        'script/sandbox',
+        'script/sandbox_egress.py',
+        'script/sandbox_model.py',
+        'script/sandbox_token.py',
     ),
     'nifeos/nife': (
         'kernel/src/system_call.rs',
@@ -150,9 +168,10 @@ SECURITY_ISSUES = (156, 158, 160)
 ISSUE_REPOSITORY = 'nifeos/agent_workflow'
 NAMED_ISSUE = re.compile(r'\b(?:part of|closes|fixes|resolves)\s+nifeos/agent_workflow#([0-9]+)',
                          re.IGNORECASE)
-CLASS_NO = re.compile(r'Security: no(?: \(.*\))?\s*')
-# A reason in parentheses may wrap to the next line. Names: provisional, minted 2026-12-23 (UTC).
 CLASS_YES = re.compile(r'Security: yes(?: \(.*|\.)?\s*')
+# A Security: no line; its reason in parentheses may go on over the next lines of the same
+# paragraph. Names: provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#905.
+CLASS_NO_START = re.compile(r'Security: no\b(.*)')
 SAYS_YES = 'its body says Security: yes'
 
 
@@ -178,27 +197,104 @@ def security_reason(repository, body, labels, issues, issue_labels, paths):
     return None
 
 
+def class_statements(body_lines):
+    """`(yes, no, malformed)`: whether `body_lines` state `Security: yes` and `Security: no`, and
+    the first line that begins `Security: no` without stating the class, as `(line, problem)` or
+    None. A `Security: no` reason in parentheses may go on over the next lines of the same
+    paragraph, must close in that paragraph and have only spaces after the close.
+    `body_lines` is as `security_refusal` takes it. Name: provisional, minted 2026-12-29 (UTC)
+    in nifeos/agent_workflow#905."""
+    paragraphs, paragraph = [], []
+    for line in list(body_lines):
+        if line.strip():
+            paragraph.append(line)
+        elif paragraph:
+            paragraphs.append(paragraph)
+            paragraph = []
+    if paragraph:
+        paragraphs.append(paragraph)
+
+    def reason_end(paragraph, index, after):
+        depth, text = 1, after
+        for offset in range(index, len(paragraph)):
+            chunk = text if offset == index else paragraph[offset].rstrip()
+            for at, char in enumerate(chunk):
+                if char == '(':
+                    depth += 1
+                elif char == ')':
+                    depth -= 1
+                    if depth == 0:
+                        trailing = chunk[at + 1:]
+                        return 'ok' if not trailing.strip() else ('trailing', trailing.strip())
+            text = ''
+        return 'unclosed'
+
+    yes = any(CLASS_YES.fullmatch(line) for paragraph in paragraphs for line in paragraph)
+    no = False
+    malformed = None
+    for paragraph in paragraphs:
+        for index, line in enumerate(paragraph):
+            text = line.rstrip()
+            found = CLASS_NO_START.match(text)
+            if found is None:
+                continue
+            after = found.group(1)
+            if not after.strip():
+                no = True
+            elif after.startswith(' ('):
+                closed = reason_end(paragraph, index, after[2:])
+                if closed == 'ok':
+                    no = True
+                elif malformed is None:
+                    if closed == 'unclosed':
+                        problem = 'has a reason in parentheses that does not close in its paragraph'
+                    else:
+                        trailing = closed[1]
+                        if len(trailing) > 80:
+                            trailing = trailing[:77] + '...'
+                        problem = ('has text after its reason in parentheses: '
+                                   f'"{trailing}"')
+                    malformed = (line, problem)
+            elif malformed is None:
+                malformed = (line, 'has text after Security: no that is not a reason in '
+                                   'parentheses')
+    return yes, no, malformed
+
+
+def unstated_class(body_lines):
+    """The refusal text for a body with no `Security: no` line, quoting the first `Security: no`
+    line that states no class and what is wrong with it. Name: provisional, minted 2026-12-29
+    (UTC) in nifeos/agent_workflow#905."""
+    _yes, _no, malformed = class_statements(body_lines)
+    text = 'its body has no Security: no line'
+    if malformed is not None:
+        line, problem = malformed
+        if len(line) > 80:
+            line = line[:77] + '...'
+        text += f'; the line "{line}" {problem}'
+    return text
+
+
 def security_refusal(repository, body, body_lines, labels, issues, issue_labels, paths):
     """The first line that says a pull request is a security lane, or None: `security_reason`, and
-    then an unstated class. `body_lines` is what `lines(body)` of `script/sonnet_fallback.py`
+    then an unstated class. A line that begins `Security: no` and states no class is quoted with
+    what is wrong with it. `body_lines` is what `lines(body)` of `script/sonnet_fallback.py`
     gives; the other arguments are as `security_reason` takes them. Name: provisional, minted
     2026-12-22 (UTC) in nifeos/agent_workflow#418, with `SECURITY_PATHS` and `SECURITY_ISSUES`."""
     reason = security_reason(repository, body, labels, issues, issue_labels, paths)
     if reason is not None:
         return reason
-    if not any(CLASS_NO.fullmatch(line) for line in body_lines):
-        return ('its body has no Security: no line; apply the test in script/senior_model, then '
-                'add the line or start an Opus senior')
-    return None
+    _yes, no, _malformed = class_statements(body_lines)
+    if no:
+        return None
+    return unstated_class(body_lines) + '; apply the test in script/senior_model, then add the line'
 
 
 def class_line(body_lines):
     """The class that the lines of a body state: `yes`, `no`, `both`, or None when no line states
     one. `body_lines` is as `security_refusal` takes it. Name: provisional, minted 2026-12-23
     (UTC) in nifeos/agent_workflow#495."""
-    body_lines = list(body_lines)
-    yes = any(CLASS_YES.fullmatch(line) for line in body_lines)
-    no = any(CLASS_NO.fullmatch(line) for line in body_lines)
+    yes, no, _malformed = class_statements(body_lines)
     if yes and no:
         return 'both'
     return 'yes' if yes else 'no' if no else None
@@ -230,7 +326,7 @@ def selftest():
             print(f'senior_model selftest: {label}: got {got}, want {want}', file=sys.stderr)
 
     check('standard', run(['standard']), (0, 'flash\n', []))
-    check('security', run(['security']), (0, 'opus\n', []))
+    check('security', run(['security']), (0, 'flash\n', []))
     check('the security test names script/senior_model',
           'and `script/senior_model`' in (__doc__ or ''), True)
 
@@ -275,14 +371,49 @@ def selftest():
           [f'it changes {path}, which the security test lists' for path in
            ('script/hooks/refuse-rule-breaks', 'kernel/src/user/disk_grant.rs',
             'script/sonnet_fallback.py')])
+    check('security 3 script/executive_guard',
+          refused(paths=['script/executive_guard']),
+          'it changes script/executive_guard, which the security test lists')
+    check('security 3 opencode/plugins/executive_guard',
+          refused(paths=['opencode/plugins/executive_guard/index.ts']),
+          'it changes opencode/plugins/executive_guard/index.ts, which the security test lists')
     check('security 4 the body says yes',
           refused(body='Security: no\nSecurity: yes (a token)'), 'its body says Security: yes')
     unstated = ('its body has no Security: no line; apply the test in script/senior_model, then '
-                'add the line or start an Opus senior')
+                'add the line')
+
+    def quoted(line, problem):
+        return (f'its body has no Security: no line; the line "{line}" {problem}; apply the '
+                'test in script/senior_model, then add the line')
+
+    long_line = 'Security: no. ' + 'x' * 100
     check('security 5 no line says no',
           [refused(body=body) for body in ('', 'Security: not decided', 'Security: no, I think',
-                                           'Security: no (texts only)')],
-          [unstated, unstated, unstated, None])
+                                           'Security: no (texts only)', long_line)],
+          [unstated, unstated,
+           quoted('Security: no, I think',
+                  'has text after Security: no that is not a reason in parentheses'), None,
+           quoted(long_line[:77] + '...',
+                  'has text after Security: no that is not a reason in parentheses')])
+    check('security 5 a wrapped reason',
+          refused(body='Security: no (it adds a module\nand adds more)'), None)
+    check('security 5 an unclosed parenthesis',
+          [refused(body=body) for body in (
+              'Security: no (it adds a module',
+              'Security: no (it adds a module\n\nand closes in another paragraph)')],
+          [quoted('Security: no (it adds a module',
+                  'has a reason in parentheses that does not close in its paragraph')] * 2)
+    check('security 5 text after the reason',
+          [refused(body=body) for body in (
+              'Security: no (it adds a module) extra',
+              'Security: no (it adds a module\nand adds more).',
+              'Security: no (it adds a module\nand adds more) ' + 'y' * 100)],
+          [quoted('Security: no (it adds a module) extra',
+                  'has text after its reason in parentheses: "extra"'),
+           quoted('Security: no (it adds a module',
+                  'has text after its reason in parentheses: "."'),
+           quoted('Security: no (it adds a module',
+                  'has text after its reason in parentheses: "' + 'y' * 77 + '..."')])
     check('security none for nifeos/agent_workflow',
           refused(paths=['README.md', 'skills/queue/SKILL.md', 'kernel/src/revoke.rs']), None)
     check('security none for nifeos/nife',
@@ -298,16 +429,20 @@ def selftest():
           [reason(body=''), reason(), reason(body='Security: not decided')], [None, None, None])
     shown = [{'labels': ['security']}, {'issues': [('nifeos/agent_workflow', 156)]},
              {'paths': ['script/security_senior.py']}, {'paths': ['script/standard_senior.py']},
-             {'paths': ['script/low_risk_review.py']},
+             {'paths': ['script/low_risk_review.py']}, {'paths': ['script/trial_review.py']},
              {'body': 'Security: yes (a token)'}]
     check('security reason the same line as security_refusal',
           [(reason(**one), reason(**one) is not None) for one in shown],
           [(refused(**one), True) for one in shown])
     check('security class line',
           [class_line(body.split('\n')) for body in (
-              'Security: yes', 'Security: yes.', 'Security: yes (a', 'Security: yes, I think',
-              'Security: no', 'Security: yes\nSecurity: no', '')],
-          ['yes', 'yes', 'yes', None, 'no', 'both', None])
+              'Security: yes', 'Security: yes.', 'Security: yes (a', 'Security: yes (a). It b.',
+              'Security: yes, I think', 'Security: yes (a\nb)', 'Security: no',
+              'Security: no (a\nb)', 'Security: no (a\n\nb)', 'Security: no (a (b)\nc)',
+              'Security: no (a (b)', 'Security: no, I think',
+              'Security: yes\nSecurity: no', 'Security: no\nSecurity: yes (a', '')],
+          ['yes', 'yes', 'yes', 'yes', None, 'yes', 'no', 'no', None, 'no', None, None, 'both',
+           'both', None])
 
     # Condition (c) and SECURITY_PATHS name the same files. A folder whose entry is a name
     # pattern has its file-name forms here, each as condition (c) backquotes it.
@@ -315,7 +450,8 @@ def selftest():
              'system_tests/src/user/': {stem: f'*{stem}*' for stem in (
                  'capab', 'system_call', 'confin', 'revo', 'authority', 'grant', 'credential',
                  'el0_boundary', 'escape', 'usurper')}}
-    section_only = ('skills/queue/SKILL.md', 'agents/repo-owner/config.toml',
+    section_only = ('skills/queue/SKILL.md', 'skills/queue/senior.md',
+                    'agents/repo-owner/config.toml',
                     'agents/repo-owner/scripts/config.py')
     condition = (__doc__ or '').partition('- (c) ')[2].partition('- (d) ')[0]
     agent_workflow, _, nife = condition.partition('- in nifeos/nife:')

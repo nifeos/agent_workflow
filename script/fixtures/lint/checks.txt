@@ -18,23 +18,30 @@ script/installation_token --selftest
 script/app_installations --selftest
 script/sandbox --selftest
 script/sandbox_egress.py --selftest
+script/sandbox_model.py --selftest
 script/sandbox_token.py --selftest
 script/visible_text --selftest
 script/owners --selftest
 script/review_wait --selftest
+script/model_capabilities --selftest
 script/orchestrator --selftest
 script/gh_reads --selftest
 script/stable --selftest
 script/stable_worktree --selftest
 script/canary --selftest
 script/pull_request_body --selftest
+script/post_review --selftest
 script/heavy --selftest
 script/short_wait.py --selftest
 script/reproduction --selftest
 script/rework_report --selftest
 script/standard_senior.py --selftest
 script/low_risk_review.py --selftest
+script/trial_review.py --selftest
 script/scratch_sweep --selftest
+script/run_scratch.py --selftest
+script/executive_checks --selftest
+script/executive_guard --selftest
 agents/intake/scripts/intake_read.py --selftest
 agents/intake/scripts/intake_sessions.py --selftest
 agents/intake/scripts/intake_write.py --selftest
@@ -72,6 +79,7 @@ script/opencode_junior --selftest run-configuration
 script/opencode_junior --selftest seat-lanes
 script/opencode_junior --selftest seat-requests
 script/opencode_junior --selftest shepherd-seniors
+script/opencode_junior --selftest short-calls
 script/opencode_junior --selftest signals
 script/opencode_junior --selftest sonnet-senior
 script/opencode_junior --selftest stable

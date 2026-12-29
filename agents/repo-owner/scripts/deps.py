@@ -95,10 +95,13 @@ nifeos/agent_workflow#757. `trusted_close` and `closed_by_another` are provision
 
 The waiting graph is every open issue of the trusted organizations, read with one search query,
 `WAITING_QUERY`. `waiting_graph` reads it once with `gh api graphql --paginate --slurp` and returns
-`issues`, `order` and `cycles`; `waiting_order` is the pure computation over accepted issue dicts
-and `(blocker, blocked)` edges. An accepted open issue waits on each accepted open issue it is
-blocked by through its native `blockedBy` nodes whose state is `OPEN` and the `Blocked-by:` and
-`Blocks:` text lines, as `refs` and `edge` map them. In `order`, an issue's `level` is the highest
+`issues`, `order` and `cycles`, and `edges`, the sorted list of accepted active
+`(blocker, blocked, native)` triples it computed: `native` is true when a native `blockedBy` link
+states the edge, also when a `Blocked-by:` or `Blocks:` line states it too, and false when only a
+text line states it. Each issue carries `updatedAt`; `waiting_order` is the pure computation over
+accepted issue dicts and `(blocker, blocked)` edges. An accepted open issue waits on each accepted
+open issue it is blocked by through its native `blockedBy` nodes whose state is `OPEN` and the
+`Blocked-by:` and `Blocks:` text lines, as `refs` and `edge` map them. In `order`, an issue's `level` is the highest
 Priority of itself and every accepted open issue behind it, `behind` counts those issues, and
 `source` names the highest-Priority one behind it when that raises the issue's own Priority.
 `a private repository` stands in place of the ref when the issue behind is private and this one is
@@ -106,9 +109,13 @@ public. An issue carrying `needs-bench` or `needs-architect`, or whose title is 
 does not count and is not walked through. `cycles` holds one tuple of display refs for each strongly
 connected group of two or more accepted open issues and one for each self edge. It holds the refs of
 private issues too, so a caller prints a cycle with `circle_text`, which puts `a private repository`
-in place of each. `WAITING_QUERY`, `waiting_graph` and `waiting_order` are provisional, minted
+in place of each. A graph whose distinct issues over all pages are not the `issueCount` of the last
+page is incomplete and raises `Failure`. `WAITING_QUERY`, `waiting_graph` and `waiting_order` are provisional, minted
 2026-12-26 (UTC) by lane/706-waiting-issues. `circle_text` and `PRIVATE_REF` are provisional, minted
-2026-12-28 (UTC) by lane/475-cleanup-third-batch.
+2026-12-28 (UTC) by lane/475-cleanup-third-batch. The key `edges` of `waiting_graph` is provisional,
+minted 2026-12-28 (UTC) by lane/852-daily-waits-check. The third field `native` of an edge of
+`waiting_graph` is provisional, minted 2026-12-28 (UTC) in
+[#843](https://github.com/nifeos/agent_workflow/issues/843).
 
 Every command but `refusals` reads at most 1000 open issues and 1000 open pull requests of the
 repository.
@@ -181,7 +188,9 @@ query($search: String!, $endCursor: String) {
     issueCount
     pageInfo { hasNextPage endCursor }
     nodes { ... on Issue {
-      number title state body
+      number title state body createdAt updatedAt
+      status { name }
+      subIssues(first: 100) { totalCount nodes { state } }
       repository { nameWithOwner isPrivate }
       author { __typename login }
       labels(first: 100) { nodes { name } }
@@ -557,9 +566,13 @@ def waiting_order(issues, edges):
 def waiting_graph(settings, trusted=None, run=gh):
     """The open issues of the trusted organizations and their waiting order and circles.
 
-    Returns `{'issues': ..., 'order': ..., 'cycles': ...}` as the module docstring describes.
-    Raises `Failure` when the answer is malformed or has more open issues than GitHub search
-    returns."""
+    Returns `{'issues': ..., 'order': ..., 'cycles': ..., 'edges': ...}` as the module docstring
+    describes; `edges` is the sorted list of `(blocker, blocked, native)` triples, `native` true
+    when a native `blockedBy` link states the edge, also when a `Blocked-by:` or `Blocks:` line
+    states it too, and false when only a text line states it.
+    Raises `Failure` when the answer is malformed, has more open issues than GitHub search
+    returns, or the distinct issues read over all pages are not the `issueCount` of the last page;
+    an incomplete graph says `the waiting graph is incomplete: <seen> of <count> open issues`."""
     def malformed():
         return Failure('the waiting graph is malformed')
 
@@ -576,6 +589,7 @@ def waiting_graph(settings, trusted=None, run=gh):
     if not isinstance(pages, list):
         raise malformed()
     issues, native = {}, {}
+    seen = set()
     for page in pages:
         if not isinstance(page, dict) or not isinstance(page.get('data'), dict):
             raise malformed()
@@ -602,6 +616,7 @@ def waiting_graph(settings, trusted=None, run=gh):
                     or not isinstance(repository.get('nameWithOwner'), str)
                     or not isinstance(repository.get('isPrivate'), bool)):
                 raise malformed()
+            seen.add((repository['nameWithOwner'], number))
             blocked = node.get('blockedBy')
             if (not isinstance(blocked, dict) or type(blocked.get('totalCount')) is not int
                     or not isinstance(blocked.get('nodes'), list)
@@ -634,20 +649,24 @@ def waiting_graph(settings, trusted=None, run=gh):
             key = ref.lower()
             issues[key] = issue
             native[key] = targets
+    if pages and len(seen) != count:
+        raise Failure(f'the waiting graph is incomplete: {len(seen)} of {count} open issues')
     accepted = {key: issue for key, issue in issues.items() if issue['accepted']}
-    raw_edges = set()
+    raw_edges = {}
     for key, issue in accepted.items():
         for target in native.get(key, ()):
             tkey = target.lower()
             if tkey in accepted:
-                raw_edges.add((accepted[tkey]['ref'], issue['ref']))
+                raw_edges[(accepted[tkey]['ref'], issue['ref'])] = True
         for kind, target in refs(issue.get('body') or '', issue['repository']):
             blocker, blocked = edge(issue['ref'], kind, target)
             bkey, ckey = blocker.lower(), blocked.lower()
             if bkey in accepted and ckey in accepted:
-                raw_edges.add((accepted[bkey]['ref'], accepted[ckey]['ref']))
-    order, cycles = waiting_order(list(issues.values()), raw_edges)
-    return {'issues': issues, 'order': order, 'cycles': cycles}
+                raw_edges.setdefault((accepted[bkey]['ref'], accepted[ckey]['ref']), False)
+    order, cycles = waiting_order(list(issues.values()), list(raw_edges))
+    return {'issues': issues, 'order': order, 'cycles': cycles,
+            'edges': sorted((blocker, blocked, is_native)
+                            for (blocker, blocked), is_native in raw_edges.items())}
 
 
 def closing_issues(ref):
@@ -1205,6 +1224,7 @@ def selftest_body():
                     'address': 'noreply@deepseek.com',
                 },
             },
+            'capabilities': config.DEFAULTS['models']['capabilities'],
         },
     }
     without_ignore = dict(settings)
@@ -2185,6 +2205,8 @@ def selftest_body():
                   [run_refusals(answer(), argv=argv)[0] for argv in (
                       ('refusals', 'o/r'), ('refusals', 'o/r#37', '--json'),
                       ('refusals', 'o/r#37', '--dry-run'))], [2, 2, 2]))
+    cases.append(('refusals: an open native dependency refuses the lane',
+                  printed(blockers=('OPEN',)), (0, ['blockedBy'])))
     before = '2026-12-19T00:00:00Z'
     after = '2026-12-21T00:00:00Z'
 
@@ -2252,6 +2274,13 @@ def selftest_body():
                   {key: (value['level'], value['behind']) for key, value in two_medium[0].items()
                    if key in ('o/r#10', 'o/r#11')},
                   {'o/r#10': ('medium', 1), 'o/r#11': ('medium', 2)}))
+    body_priority = waiting_order(
+        [waiting_issue(30, None, body='Priority: high\n'),
+         waiting_issue(31, 'medium', body='Priority: high\n')], [])
+    cases.append(('waiting order: a body Priority line gives no level and the field counts',
+                  {key: (value['own'], value['level'])
+                   for key, value in body_priority[0].items()},
+                  {'o/r#30': (None, None), 'o/r#31': ('medium', 'medium')}))
     excluded = waiting_order(
         [waiting_issue(20, 'low'), waiting_issue(21, 'high', labels=('needs-bench',)),
          waiting_issue(22, 'low'), waiting_issue(23, 'high', labels=('needs-architect',)),
@@ -2329,7 +2358,7 @@ def selftest_body():
             blockers.append({'number': int(target_number), 'state': 'OPEN',
                              'repository': {'nameWithOwner': target_repo}})
         return {'number': number, 'title': title if title is not None else f'issue {number}',
-                'state': state, 'body': body,
+                'state': state, 'body': body, 'updatedAt': '2026-12-01T00:00:00Z',
                 'repository': {'nameWithOwner': repo, 'isPrivate': private},
                 'author': {'__typename': 'User', 'login': author},
                 'labels': {'nodes': [{'name': name} for name in labels]},
@@ -2339,8 +2368,9 @@ def selftest_body():
                               'nodes': blockers}}
 
     def waiting_reply(pages):
+        total = sum(len(nodes) for nodes in pages)
         return json.dumps([{'data': {'search': {
-            'issueCount': len(nodes), 'nodes': nodes,
+            'issueCount': total, 'nodes': nodes,
             'pageInfo': {'hasNextPage': False, 'endCursor': None}}}}
             for nodes in pages])
 
@@ -2386,6 +2416,29 @@ def selftest_body():
                    sorted(paged['issues'])),
                   (1, ('api', 'graphql', '--paginate', '--slurp'), True, True,
                    ['o/r#90', 'o/r#91'])))
+
+    def waiting_counted(pages, count):
+        reply = json.loads(waiting_reply(pages))
+        for page in reply:
+            page['data']['search']['issueCount'] = count
+        return json.dumps(reply)
+
+    more_pages, _calls = waiting_read(waiting_reply([
+        [waiting_node(150, 'low')], [waiting_node(151, 'high')]]))
+    cases.append(('waiting graph: two pages with every node counted pass',
+                  sorted(more_pages['issues']), ['o/r#150', 'o/r#151']))
+    short, _calls = waiting_read(waiting_counted([
+        [waiting_node(152, 'low')], [waiting_node(153, 'low')]], 3))
+    cases.append(('waiting graph: fewer nodes than issueCount raise', short,
+                  'Failure: the waiting graph is incomplete: 2 of 3 open issues'))
+    over, _calls = waiting_read(waiting_counted([
+        [waiting_node(154, 'low')], [waiting_node(155, 'low')]], 1))
+    cases.append(('waiting graph: more nodes than issueCount raise', over,
+                  'Failure: the waiting graph is incomplete: 2 of 1 open issues'))
+    repeated, _calls = waiting_read(waiting_reply([
+        [waiting_node(156, 'low')], [waiting_node(156, 'low')]]))
+    cases.append(('waiting graph: a repeated issue does not count twice', repeated,
+                  'Failure: the waiting graph is incomplete: 1 of 2 open issues'))
 
     def waiting_changed(change, number=1, priority='low', **given):
         node = waiting_node(number, priority, **given)
@@ -2487,6 +2540,24 @@ def selftest_body():
     cases.append(('waiting graph: a Blocks line raises the blocker',
                   blocks_edge['order'].get('o/r#121'),
                   {'own': 'low', 'level': 'high', 'behind': 1, 'source': 'o/r#122'}))
+    edges_case, _calls = waiting_read(waiting_reply([[
+        waiting_node(92, 'low', body='Blocked-by: #93'),
+        waiting_node(93, 'high')]]))
+    cases.append(('waiting graph: edges lists the accepted active pairs and each issue updatedAt',
+                  (edges_case['edges'], edges_case['issues']['o/r#92'].get('updatedAt')),
+                  ([('o/r#93', 'o/r#92', False)], '2026-12-01T00:00:00Z')))
+    native_and_text, _calls = waiting_read(waiting_reply([[
+        waiting_node(140, 'high', body='Blocks: #141'),
+        waiting_node(141, 'low', body='Blocked-by: #140', blocked_by=('o/r#140',)),
+        waiting_node(143, 'high'),
+        waiting_node(142, 'low', body='Blocked-by: #143'),
+        waiting_node(144, 'low', body='Blocked-by: #145'),
+        waiting_node(145, 'high', author='stranger')]]))
+    cases.append((
+        'waiting graph: a native edge and a text edge both carry native, and an edge to an '
+        'unaccepted issue is not listed',
+        native_and_text['edges'],
+        [('o/r#140', 'o/r#141', True), ('o/r#143', 'o/r#142', False)]))
     bad = 0
     for label, got, want in cases:
         if got != want:

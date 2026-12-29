@@ -87,7 +87,8 @@ CAUSES = {
               'its host has the reasons',
     'list': 'the pull request has more labels, files or closing issues than one read shows, so '
             'the launcher cannot prove the start',
-    'class-line': 'the body has no `Security: no` line',
+    'class-line': 'the body has no `Security: no` line that `script/senior_model` accepts; the '
+                  'log of the pass on its host quotes a line that it refuses',
     'security-label': 'the pull request, or an issue that it closes, carries the `security` label',
     'security-issue': 'the issue of the lane is one that the security test lists',
     'security-file': 'the lane changes a file that the security test lists',
@@ -170,7 +171,7 @@ def sonnet_text(key, event, opus):
         paragraphs.append('Fails the two-way test: security and trust; only a person starts the '
                           'senior of a security lane.')
     paragraphs.append(STANDING_LINE)
-    take_over = ('A person takes the lane over, with a Claude Opus senior for a security lane, and '
+    take_over = ('A person takes the lane over, and '
                  'puts the new owner on the owner line before the ruling is posted. Cost to '
                  'reverse: nothing outside this pull request.')
     if security and opus:
