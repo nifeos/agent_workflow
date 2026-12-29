@@ -46,8 +46,8 @@ Name: provisional, `class`, `class_refusal`, `class_left`, `refuse_odd_start` an
 minted 2026-12-28 (UTC) by lane/760-low-risk-reviewer (#760).
 
 Name: provisional, `FINAL_BRIEF`, `LEFT_LINE`, `LEFT_NOTE`, `LOW_RISK_LINE`, `LOW_RISK_NOTE`,
-`BARE_OPTIONS`, `flash_models`, `first_models`, `noted_brief`, `low_risk_args` and `next_second`,
-minted 2026-12-28 (UTC) by lane/815-choose-by-class (#815).
+`BARE_OPTIONS`, `flash_models`, `low_risk_args` and `next_second`, minted 2026-12-28 (UTC) by
+lane/815-choose-by-class (#815).
 
 Name: provisional, `GITHUB_RATE_LIMIT`, `RATE_LIMIT_REST_MINUTES`, `github_rate_limit`,
 `read_rate_limit`, `rate_limit_rest` and `rest_until`, minted 2026-12-28 (UTC) by
@@ -809,11 +809,6 @@ def flash_models():
     return (routed, launcher.FLASH) if same else (launcher.FLASH,)
 
 
-def first_models():
-    """The models whose run that left no review goes once more on Claude Opus."""
-    return load_launcher().CLAUDE_SONNET, *flash_models()
-
-
 def class_refusal(pr, run=None, security_checked=False, test='refusal'):
     """Why `pr` is not low-risk at its head now, in one line, or None. A read that fails is a
     reason, and nothing is raised. `run` stands in for `trust.gh`; `security_checked` skips the
@@ -1246,19 +1241,6 @@ def seconds_left(args, elapsed):
         return int(option_value(args, '--timeout')) - int(elapsed)
     except (TypeError, ValueError):
         return None
-
-
-def noted_brief(path, note):
-    """The path of a copy of the brief at `path` that ends with `note`, which its caller removes,
-    or None when the brief cannot be read."""
-    try:
-        with open(path, encoding='utf-8') as f:
-            text = f.read()
-    except (OSError, UnicodeError):
-        return None
-    with tempfile.NamedTemporaryFile('w', encoding='utf-8', suffix='.md', delete=False) as copy:
-        copy.write(text + ('' if text.endswith('\n') else '\n') + '\n' + note + '\n')
-    return copy.name
 
 
 def low_risk_entry_models(env=None):
