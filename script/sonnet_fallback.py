@@ -40,8 +40,9 @@ one rule.
 SHARED WITH THE OPUS SENIOR. `script/security_senior.py` proves a Claude Opus senior on a security
 lane with the same functions: `open_refusal` (rules 1 to 4), `class_arguments` (what rule 5 reads),
 `owner_refusal` (rules 6 and 7), `event_refusal` (rules 9 to 11), `open_ask` (rule 10), `lines`
-and `_fields`. `script/orchestrator_idle.py` reads `read`, `newest_stop`, `open_ask` and what
-"WHAT ENDS A WAIT" names too.
+and `_fields`; no senior runs on Claude Opus now, and that proof and its Opus caller go with
+nifeos/agent_workflow#867. `script/orchestrator_idle.py` reads `read`, `newest_stop`, `open_ask`
+and what "WHAT ENDS A WAIT" names too.
 
 WHO MAY WRITE THE STOP LINE. These repositories are public, so anyone can comment. A line counts
 only when `wait_author_trusted` of `script/stale_lanes` accepts its author: a member of a trusted

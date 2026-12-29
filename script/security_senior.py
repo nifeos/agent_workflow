@@ -1,11 +1,17 @@
-"""The proof that a security lane, or a security issue that has no pull request, may start a Claude
-Opus senior, and that an opencode senior may not start on one.
+"""The class proof for private security work, and the left-over proof of an Opus senior.
 
-`script/opencode_junior` and `script/orchestrator_opus_issues.py` import this module through
-`load_beside`; it is not a command. It loads nothing and runs nothing by itself: the caller passes
-what a function reads, such as the pull request node that `read` of `script/sonnet_fallback.py`
-gives, that module, the `stale_lanes` module, the `senior_model` module as `classes`, the repo-owner
-modules and the functions that decide trust.
+`script/opencode_junior` imports this module through `load_beside` for `ADVISORY_FORK` and
+`class_reason`, and `script/orchestrator_opus_issues.py` imports its Opus proof; it is not a
+command. It loads nothing and runs nothing by itself: the caller passes what a function reads,
+such as the pull request node that `read` of `script/sonnet_fallback.py` gives, that module, the
+`stale_lanes` module, the `senior_model` module as `classes`, the repo-owner modules and the
+functions that decide trust.
+
+PRIVATE SECURITY WORK. `private_reason` of `script/opencode_junior` reads `ADVISORY_FORK` and
+`class_reason`, and refuses an ordinary or Sonnet engineer on a private repository's security work
+or on the private fork of an advisory. No senior runs on Claude Opus, and no opencode senior is
+refused on a public security lane; the proof below, with `opencode_refusal` and
+`issue_opencode_refusal`, is left over with the Opus senior for nifeos/agent_workflow#867.
 
 THE PROOF. An Opus senior starts only from what the pull request itself shows. `refusal` returns one
 line that says why no senior starts, or None. The first rule that holds decides:

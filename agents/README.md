@@ -6,8 +6,8 @@ it loads. Procedures shared between roles live in `../skills/`; rules live in
 
 | agent | model | tools | role | loads |
 |---|---|---|---|---|
-| `senior-engineer` | flash under opencode, or sonnet after two plan send-backs; opus for a security lane | Bash, Read, Edit, Write, Agent, SendMessage, ToolSearch, WebFetch, WebSearch | runs a lane: claims, specifies, gets its plan and final reviews, splits large work, hands off, reviews, records the lane | nife's lane skills |
-| `lane` | flash under opencode, or sonnet after two plan send-backs; opus for a security lane | Bash, Read, Edit, Write, Agent, SendMessage, ToolSearch, WebFetch, WebSearch | the same definition under its older launch name | nife's lane skills |
+| `senior-engineer` | flash under opencode, or sonnet after two plan send-backs | Bash, Read, Edit, Write, Agent, SendMessage, ToolSearch, WebFetch, WebSearch | runs a lane: claims, specifies, gets its plan and final reviews, splits large work, hands off, reviews, records the lane | nife's lane skills |
+| `lane` | flash under opencode, or sonnet after two plan send-backs | Bash, Read, Edit, Write, Agent, SendMessage, ToolSearch, WebFetch, WebSearch | the same definition under its older launch name | nife's lane skills |
 | `junior-engineer` | DeepSeek V4.1 Flash 1214 under opencode, or sonnet | Bash, Read, Edit, Write | carries out a specification exactly | nife's lane skills |
 | `research-gatherer` | DeepSeek V4.1 Flash 1214 under opencode, or sonnet | Read, Glob, Grep, ToolSearch, WebFetch, WebSearch | gathers research and reports every finding with a citation; read-only, so no edit, commit or push | nothing; launched with `--agent` |
 | `shepherd` | sonnet | Bash, Read, Write, Agent, SendMessage, ToolSearch | carries every open pull request to merge | `queue` |
@@ -41,11 +41,11 @@ one, and its definition is generated from `research-gatherer.md`.
 
 `script/opencode_junior` holds the routing table, `ROUTES`, and writes each route into the generated
 definition of its role (#42). Every role runs on DeepSeek V4.1 Flash 1214
-(`vercel/deepseek/deepseek-v4.1-flash-1214`, #621). A lane's class picks its senior's model as
+(`vercel/deepseek/deepseek-v4.1-flash-1214`, #621). A lane's class picks its reviewers as
 `script/senior_model`'s docstring says, including the four-condition security test: every senior
-lane that is not security work runs on Flash 1214 under opencode (`standard`), and a security lane's
-senior runs on Claude Opus, under Claude Code (`opus`). A Flash lane's plan and final reviews are as
-`agents/senior-engineer.md` step 5 says. `script/lane_tokens` measures the cost; opencode is billed
+lane, whatever its kind, runs on Flash 1214 under opencode, and a security lane's plan and final
+reviews run on Claude Opus. A Flash lane's plan and final reviews are as `agents/senior-engineer.md`
+step 5 says. `script/lane_tokens` measures the cost; opencode is billed
 per token through Vercel AI Gateway, and the Claude scales cost too much. #42 first routed the
 senior roles to Claude Opus 5.5 and the junior roles to Flash 1017; the Claude Code definitions keep
 their own models.
@@ -76,8 +76,8 @@ as `agents/senior-engineer.md` ("The bracket") says.
 
 When the Claude subscription's limit is reached (the docstring of
 `script/opencode_junior`, "THE CLAUDE LIMIT", states the test), a Flash lane's plan and final review
-waits stand and no reviewer is launched on Claude, and a security lane waits whole, senior and
-reviewer, until the limit resets. The final review of a low-risk pull request
+waits stand and no reviewer is launched on Claude, and a security lane's reviews wait for the reset,
+and its engineer does not. The final review of a low-risk pull request
 (`script/review_wait`, "THE CLASS") does not wait: it runs on DeepSeek V4.1 Flash 1214.
 The other roles run under opencode on the models in the table
 above, the junior included. The generated definitions in `opencode/agents/` take their

@@ -227,7 +227,8 @@ def issue_run(issues, junior, stopping, look):
 def remote_reason(record, junior, module, passes, stopping, look, gh_read=None):
     """Why the interrupted run `record` cannot be resumed, from one read of its pull request and
     then from `look()`, a new look at this host, or None. The look comes after the read, which can
-    take a minute, so that it sees what started meanwhile. A read that fails is a reason."""
+    take a minute, so that it sees what started meanwhile. A lane role's start is refused when
+    `private_reason` gives a reason. A read that fails is a reason."""
     try:
         fallback = junior.load_sonnet_fallback()
         node = fallback.read(record['pull_request'], gh_read or junior.gh_read)

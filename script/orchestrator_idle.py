@@ -10,12 +10,14 @@ THE RULE. A pull request is due when every line below holds.
    not from a fork, by an author that `wait_author_trusted` accepts. The board is read with
    `OPEN_BOARD`, which holds every open pull request; the step judges only its open drafts.
 2. It has no label of `HELD_LABELS`, nor `blocked` in `OWN_REPOSITORY` (elsewhere the stale workflow
-   sets it, and lines 7 and 8 decide), and `opus_lane` is false for it, whatever `claude_seniors` is.
+   sets it, and lines 7 and 8 decide), and no lane is an Opus lane: `make_step` passes `classes`
+   None, so `opus_lane` is false whatever `claude_seniors` is.
 3. The last senior. A session state names the pull request when its `pull_request` is that one, in
    any case of letters, or when it has none and its `owner` is the one that the owner line names,
    which finds a senior that was started with `--issue`. The newest by `started` of the states of a
    lane role or a junior that name it is an ended lane role, with an `ended` time and an entry in
-   the agent ledger, not on a Claude model and not stopped by `stop`. A senior that a `subagent`
+   the agent ledger, not on a Claude model save Claude Opus, which counts as an ordinary one, and
+   not stopped by `stop`. A senior that a `subagent`
    call began has no session state: it counts as ended when the session that began it has ended,
    and at that time, unless `stop` ended that session (`ended_subagents`).
 4. There is a worktree: `Step.branch_worktree` of the branch, else the last senior's `worktree` when

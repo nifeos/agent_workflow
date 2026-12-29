@@ -6,11 +6,10 @@ sweep when it is due, then seat repository owners.
 pass calls no model, except in the small run that asks a held provider, and it waits for no other
 run. It starts, in this order, the plan and final reviews that
 wait, the junior hand-offs that wait (oldest first), the starts that the launcher queued, the
-seniors for the juniors that ended and that nobody took, the Claude Sonnet and Opus seniors that are
+seniors for the juniors that ended and that nobody took, the Claude Sonnet seniors that are
 due, the seniors for the lanes whose senior ended with nothing to wait for, the sweep that is due,
 the watch runs that ended runs ask for, then, once it has asked whether new work waits ("NEW
-WORK"), the first Claude Opus senior of a security issue that has no
-pull request, and then a repository owner in each repository that passes the seating tests of
+WORK"), a repository owner in each repository that passes the seating tests of
 `skills/queue/SKILL.md` ("Seating owners"), within the limits below. A person runs it, or the timer that `script/orchestrator timer on` installs;
 nothing here starts, enables or installs a unit.
 
@@ -23,12 +22,10 @@ junior session `ended`, the end it is about, `at`, `step` (`releasing`, `started
 `done`), `failures`, for `releasing` and `started`, `written`, the time the pass writes on the lane
 line with `none`, and, for an end that `take` claimed, `taken`, the time of the claim, and `seen`,
 true once a pass read that the owner line no longer names the junior; `sonnets`,
-per pull request with a trusted `STOP sonnet-fallback`, and over a `claude_seniors` of 0 per Opus
-lane, `event`, `since` and `at`, `failed` once a start was refused, and `asked` once a pass asked
-(`script/orchestrator_sonnets.py`); `opus_issues`, per security issue with no pull request, in
-lower case, `at`, the time of its last try or refused proof, and, once a proof gave no reason,
-`since`, the time its label was set, `failed`, the refused starts, and `asked`, the cause asked about
-(`script/orchestrator_opus_issues.py`); `repositories`, the list of
+per pull request with a trusted `STOP sonnet-fallback`, `event`, `since` and `at`, `failed` once a
+start was refused, and `asked` once a pass asked
+(`script/orchestrator_sonnets.py`); `opus_issues` and the per Opus lane entries of `sonnets` stay
+for nifeos/agent_workflow#867, and no pass writes them now; `repositories`, the list of
 repositories with a ledger, as `at` and `names`, or empty; `seats`, per repository `at`, the time a
 pass last tried to seat it or failed to read it, and, for a seat of the second round, `triage`, the
 time of the repository's place before that seat; `capped_seats`, per session of a seat, the time a
@@ -64,8 +61,8 @@ the count of starts is unknown. A pass that holds the lock and fails writes `<ti
 pass seated, `<owner>--<repository>.md` (0600), `sweep.md` (0600) for the sweeps,
 `watch--<owner>--<repository>--<N>.md` (0600) for each watch run, `return--<session>.md` (0600) for
 each junior a pass returned a senior to, and `sonnet--<owner>--<repo>--<N>.md` (0600) for each
-Sonnet senior and `opus--<owner>--<repo>--<N>.md` (0600) for each Opus senior of a lane, and
-`opus-issue--<owner>--<repo>--<N>.md` (0600) for each Opus senior of an issue, and
+Sonnet senior; the files for the left-over Opus seniors of a lane and of an issue go with
+nifeos/agent_workflow#867; and
 `idle--<owner>--<repo>--<N>.md` (0600) for each senior of an idle lane; each stays, because a
 queued start keeps its path and reads it later. `drain-<pid>-<n>.log` (0600) holds the output of the
 `n`th `drain` of the pass whose process is `<pid>`. The pass removes it when the command has ended,
@@ -167,9 +164,10 @@ the unknown one (`return-held <pull request> (unknown to GitHub)`); its record s
 pull request that is closed or merged ends the matter; so does a body with no owner line
 (`return-held (no owner line)`), or an owner that is no longer the junior's, save a line that is
 still the pass's own: `none`, with exactly the record's `written`. A pass starts only a Flash senior
-on a lane that a Flash senior specified, and holds the others, leaving the line, as `return-held
-<pull request> (<why>)`: `claude lane`, `unknown parent`, `security` (the label, or 100 labels),
-`sonnet fallback` (a comment line `STOP sonnet-fallback`, or over 100 comments), `no worktree` and
+on a lane that a Flash or a Claude Opus engineer specified, and holds the others, leaving the line,
+as `return-held <pull request> (<why>)`: `claude lane`, `unknown parent`, `too many labels` (100
+labels), `sonnet fallback` (a comment line `STOP sonnet-fallback`, or over 100 comments),
+`no worktree` and
 `over the limit` (`RETURN_LIMIT` senior starts on the pull request in 24 hours). A lane held as
 `sonnet fallback` is the next step's. Where the line is the pass's own, the hold writes the junior's
 owner back in the same pass, as giving up does below, and then counts `return-held`; when that edit
@@ -218,10 +216,11 @@ queued. When the step starts nothing, the pass's line has `idle-skipped 1 (<reas
 
 THE SONNET SENIORS. After the returns and before the sweep, a pass starts the Claude Sonnet senior
 of each lane that is due, or releases the lane for the next pass (`script/orchestrator_sonnets.py`,
-"THE SONNET SENIORS"). Over a `claude_seniors` of 0 in `[host]` the same step starts the Claude Opus
-senior of a security lane that is due ("THE OPUS SENIORS" there). At 0, which it is when absent, it
-starts none. A named wait that has ended makes either due too; an item of it that cannot be read
-leaves the lane, and the pass's line has `claude-wait-unread 1 (<pull request>)`. When only a person
+"THE SONNET SENIORS"). `classes` and `security` are None at any `claude_seniors`, so a lane with
+the STOP is a `sonnet` lane whatever its class and no Opus lane exists; over a `claude_seniors` of
+0 the step still rests its Sonnet starts after a refusal (`claude-rests`). A named wait that has
+ended makes the lane due too; an item of it that cannot be read leaves the lane, and the pass's
+line has `claude-wait-unread 1 (<pull request>)`. When only a person
 or another agent can clear what stops a start, the step asks on the pull request
 (`script/orchestrator_asks.py`).
 
@@ -277,14 +276,16 @@ A start that is queued ends the pass's starts, as one that fails or times out do
 cannot be read counts `watch-ledger-unread` and ends them too. The pass reads nothing of the pull
 request and writes no row of the ownership table.
 
-THE OPUS SENIORS OF ISSUES. After the watch runs and before the seats, over a `claude_seniors` of 0
-in `[host]`, a pass starts at most one Claude Opus senior for a security issue that has no pull
-request: the label `security`, set by a trusted account, is the proof of its class
-(`script/orchestrator_opus_issues.py`, "WHAT IT DOES"). It comes after every lane under way and the
-slots kept for waiting work, and before new seats, since one seat starts several lanes. It needs one
-slot, proves at most 5 issues in a pass, and starts at most 2 runs for one setting of the label,
-then asks on the issue. It costs one search request in each pass that has a slot free, and for each
-issue it proves the reads of the seating tests.
+THE OPUS SENIORS OF ISSUES. No pass runs this step now: `Round.opus_issues` and
+`script/orchestrator_opus_issues.py` go with nifeos/agent_workflow#867. When it ran, after the
+watch runs and before the seats, over a `claude_seniors` of 0 in `[host]`, a pass started at most
+one Claude Opus senior for a security issue that has no pull
+request: the label `security`, set by a trusted account, was the proof of its class
+(`script/orchestrator_opus_issues.py`, "WHAT IT DOES"). It came after every lane under way and the
+slots kept for waiting work, and before new seats, since one seat starts several lanes. It needed
+one slot, proved at most 5 issues in a pass, and started at most 2 runs for one setting of the
+label, then asked on the issue. It cost one search request in each pass that had a slot free, and
+for each issue it proved the reads of the seating tests.
 
 THE SEATS. The slots spoken for come off the slots that seats may use: one for each queued start,
 for each review that waits and does not rest, and for each running seat that has no lane, because
@@ -293,16 +294,16 @@ may take the slot kept for a seat's lane. A pass ends this step with `seat-slots
 `SEAT_SLOTS` slots are free, with `daily-limit` or `credit-<word>` at those limits, with
 `seat-daily-limit` once `SEAT_SHARE_PERCENT` (80) percent of `starts_per_day` are used, rounded up,
 so that the rest of the day's starts finish work that is already open (reviews, juniors, queued
-starts, returns, Claude seniors, sweeps and watch runs; a seat that is already queued still starts,
-and so does the first Claude senior of a security issue, which is new work), and with `github-failed
+starts, returns, Claude seniors, sweeps and watch runs; a seat that is already queued still starts),
+and with `github-failed
 <message>` when a read fails; what already started stays started. It reads the repositories that
 have a ledger (kept `REPOSITORIES_MINUTES`), the lease issue, and one probe query for each
 `PROBE_SIZE` repositories that counts the ready and held issues, the open issues and the open pull
 requests and gives the newest update, the repository's activity, and the `STARTABLE_ISSUES` oldest
 ready issues. The pass reads the other ready issues of a repository that has more in a query of its
 own, `READY_PAGE` at a time (`ready_query`), so that all of them are read. Such an issue is
-startable when it has no assignee, no label of `[labels]` `holds`, `closed` or `ignore`, no open
-issue that blocks it and, over a `claude_seniors` of 0, not the label `security`; it has been
+startable when it has no assignee, no label of `[labels]` `holds`, `closed` or `ignore`, and no
+open issue that blocks it; it has been
 startable since the newest of its creation, its labellings with a `ready` label, the removals of a
 `holds` label, its unassignments and the closings of its blockers (`startable_since`). A
 `Not before:` line in its body outside fenced code holds it from being startable until that day
@@ -347,8 +348,7 @@ also qualifies for a lapsed claim: an accepted assigned issue whose standing cla
 issues already read, in one GraphQL read when one of them has an assignee and no read when none has;
 on a refused read the pass counts `lapsed-unread` with the repository or per unread number and loses
 no other seating of that repository; a lapsed claim joins the `untriaged` digest and the
-`UNTRIAGED_SEATS` rest, and the seat's brief names no lapsed claim. Over a `claude_seniors` of 0, a
-ready issue with the label `security` gives no work, since no seat can start a senior for it.
+`UNTRIAGED_SEATS` rest, and the seat's brief names no lapsed claim.
 
 A repository also qualifies for a remainder: a ready issue that the probe finds startable, whose
 lane the cap admits, that is not the cleanup issue, that no edge of the graph blocks, and that only
@@ -377,7 +377,7 @@ session ends the step.
 
 A red main lifts a rest. An open issue with the label `main-red`, by an author that
 `trust.author_trusted` accepts, says that main is red in its repository. It is due when it has none
-of `[labels] holds`, no assignee and, over a `claude_seniors` of 0, not the label `security`; no
+of `[labels] holds`, no assignee; no
 live row and no queue entry has it as its lane; no attempt to seat the repository since it was
 opened is under `REST_MINUTES` old and no seat that started since then ended under `REST_MINUTES`
 ago; fewer than `MAIN_RED_SEATS` seats that started since then have ended (a seat whose start cannot
@@ -437,13 +437,13 @@ word with its repositories, such as `cap 2 (o/a o/b)`. At the cap the line has a
 <count>/<limit>`, or `unfinished unread/<limit> (<message>)`.
 
 NEW WORK. With a `new_work_status` in `[pass]`, a pass asks the gateway once, after the watch runs
-and before the Opus seniors of security issues, whether new work waits, and only when a new lane
+and before the seats, whether new work waits, and only when a new lane
 could still start as far as the slots, the daily limit and the credit word go (`Round.room`). The
 work under way comes before that and is not held: reviews, hand-offs, queued starts, returns, Claude
-Sonnet seniors and Opus seniors of lanes, idle lanes, the sweep and the watch runs. It is one GET
+Sonnet seniors, idle lanes, the sweep and the watch runs. It is one GET
 with no key and at most `STATUS_BYTES`, which follows no redirect; `STATUS_SECONDS` is the limit of
 each wait on the socket, not of the whole read. An object whose `start_new_work` is `true` lets
-everything start. `false` holds new work: no Opus senior of a security issue starts, and owners are
+everything start. `false` holds new work: owners are
 seated only in the repositories with a due `main-red` issue, since a red main stops the work that is
 under way. The line of the pass then ends with `cheap-routes-busy`, unless the seats ended it with
 another word, and a dry run prints `would hold back <what>` for each start that is held. The hold
@@ -532,8 +532,7 @@ start junior <session> <pull request>`, `would start queued <owner> <lane>`, `wo
 request>` or `skip return <pull request> <why>` (after the one read; it runs no `wait` and edits
 nothing), `would sweep` or `skip sweep <word>`, `would watch <pull request>`, `would put back
 <pull request>`, `would start sonnet <pull request>`, `would release <pull request>` or `skip
-sonnet <pull request> <reason>`, and for an Opus lane `would start opus <pull request>`, `would
-release <pull request>` or `skip opus <pull request> <reason>`, `would hold <repository> (<session>
+sonnet <pull request> <reason>`, `would hold <repository> (<session>
 <session>)`, `would seat <repository> (<reference>)` and, for each repository it drops, `skip
 <repository> <reason>`.
 
@@ -587,13 +586,13 @@ with exit 0 and leaves the issue as it was. The waiting graph search reads at mo
 issues; an edge to or from a pull request is ignored, so a chain through a pull request is not
 followed; a `Blocks:` line in a pull request body is not read; an issue by an untrusted author is
 withheld; and a circle is reported by `triage.py` and as a pass note.
-`launchable` counts issues with the label `security` too, which no seat starts. A record that
+`launchable` counts issues with the label `security` too, which seats start like any other. A
+record that
 is `hand-off-starting` is counted and never touched; a person looks at it. An
 edit that somebody else makes to the body of a pull request between the read and the write of a
 return is lost. A repository has the label `security` only once an agent has created it there
-(`triage.py security`, or "The Opus senior" in `skills/queue/SKILL.md`), so a security lane without
-the label is told apart only by its junior's Claude parent; one wrongly launched on Flash gets a
-Flash senior again. A junior whose
+(`triage.py security`, or "Security lanes" in `skills/queue/SKILL.md`); the label picks the
+reviewers, and the launcher refuses private security work. A junior whose
 launcher was killed still reads `running`, and a pass leaves it for the sweep. A pull request that
 GitHub does not know is asked for again in every pass until its end is `RETURN_HOURS` old, or, when
 a pass has released its lane, until a person removes its record from `pass.json`. A released lane
@@ -675,8 +674,8 @@ later. The entry of `untriaged` keeps one digest. It keeps only lines that a rea
 a lapsed claim could not be read before, the first read that gives its line changes the digest, and
 the count of seats starts again. A trust read that fails for an accepted issue of an untrusted
 author is not counted: `triage.issue_accepted` answers no, so its lapsed claim leaves the digest as
-if the read were complete, and a seat can start during a rest. The step for the Opus seniors of
-issues does not follow the line of the directions file. The two rounds of seats stand, so a
+if the read were complete, and a seat can start during a rest. The left-over step for the Opus seniors of
+issues (nifeos/agent_workflow#867) does not follow the line of the directions file. The two rounds of seats stand, so a
 repository with ready work comes before a listed one that has only untriaged issues.
 
 Name: provisional, minted 2026-12-28 (UTC) by lane/721-checkout-guard: `checkout_changed`,
@@ -14764,7 +14763,7 @@ Event: `stop 2026-12-01T10:00:00Z`.
 
 Options:
 - A. Clear the cause, then post the ruling, and a pass starts the Sonnet senior. For a missing security line, apply the test in `script/senior_model` of nifeos/agent_workflow first, and add the line only when it passes. Cost to reverse: one edit of the body.
-- B. A person takes the lane over, with a Claude Opus senior for a security lane, and puts the new owner on the owner line before the ruling is posted. Cost to reverse: nothing outside this pull request.
+- B. A person takes the lane over, and puts the new owner on the owner line before the ruling is posted. Cost to reverse: nothing outside this pull request.
 - C. Close the pull request. Cost to reverse: reopening it.
 
 Recommendation: A, because the work so far stays and only this cause holds it.
@@ -14783,7 +14782,7 @@ Event: `stop 2026-12-01T10:00:00Z`.
 
 Options:
 - A. Clear the cause, then post the ruling, and a pass starts the Sonnet senior. For a missing security line, apply the test in `script/senior_model` of nifeos/agent_workflow first, and add the line only when it passes. Cost to reverse: one edit of the body.
-- B. A person takes the lane over, with a Claude Opus senior for a security lane, and puts the new owner on the owner line before the ruling is posted. Cost to reverse: nothing outside this pull request.
+- B. A person takes the lane over, and puts the new owner on the owner line before the ruling is posted. Cost to reverse: nothing outside this pull request.
 - C. Close the pull request. Cost to reverse: reopening it.
 
 Recommendation: B, because the Sonnet senior may not have a security lane.

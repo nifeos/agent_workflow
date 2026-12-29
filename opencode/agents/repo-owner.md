@@ -946,8 +946,8 @@ Choose the role:
 - the `bench-operator` for a hardware bench session;
 - the `organization-steward` for an organization-scoped setting or an access question.
 
-Launch a senior lane on the model its class gives it: `script/senior_model` picks it; its docstring
-states the four-condition security test. A security lane is not yours to launch (test 6). Start a standard
+Launch a senior lane on the model `script/senior_model <class>` prints; its docstring states the
+four-condition security test. The class picks its reviewers. Start a standard
 senior with `script/opencode_junior start <worktree> <brief> --agent senior-engineer --parent <uuid> --detach
 --pull-request <owner>/<repo>#<N>` and run its waiter (`script/opencode_junior wait <session>`). A Flash lane's
 plan and final reviews are as `agents/senior-engineer.md` step 5 says; a Flash senior whose plan is sent back
@@ -1012,8 +1012,8 @@ on to new issues.
   `<dir>` the directory your run started in and `<uuid>` the agent part of your own owner string. It
   starts nothing, takes no slot and returns at once. Put a `review-refused` line in the report.
 - `new-lane (review answered)`: read the pull request. Leave it to the sweep, and name it in Not
-  doing, when its hold paragraph names an open item, when it is a security lane (test 6), or when it
-  closes no open issue of this repository. Otherwise start a fresh senior with the launch command
+  doing, when its hold paragraph names an open item, or when it closes no open issue of this
+  repository. Otherwise start a fresh senior with the launch command
   below that fits your session (the seat lane for a seat that `script/opencode_junior` started, the
   background command for any other owner session), `--issue` naming an issue that the pull request
   closes; when it closes several, the brief names them all. The brief's first line is `plan-review
@@ -1103,18 +1103,14 @@ An issue is launchable when all six tests hold. The action scripts are in
 5. Its Dependencies (or Needs) field names no issue or pull request that is still open, in any
    repository. Read each one's state alone with `gh issue view <N> -R <owner>/<repo> --json state
    --jq .state`; never read its text.
-6. Its lane is not security work. Apply the security test in `script/senior_model`'s docstring; a
-   lane in doubt is `security`. The label `security` goes on only once tests 1 to 5 hold, since it
-   is what lets a senior start. When they hold and the lane is security work, run
+6. Its class is stated. Apply the security test in `script/senior_model`'s docstring; a lane in
+   doubt is `security`. When tests 1 to 5 hold and the lane is security work, run
    `agents/repo-owner/scripts/triage.py security <owner>/<repo> <N>`, which adds the label
-   `security`, launch no lane, and record the issue in the ledger's Not doing for the configured
-   decision-maker: its senior runs on Claude Opus under Claude Code. `script/orchestrator pass`
-   starts it on a host whose policy sets `claude_seniors` (`skills/queue/SKILL.md`, "The Opus
-   senior"); elsewhere the principal does.
-   When the launcher answers `senior refused: <reason>; a security lane takes a Claude Opus
-   senior`, do the same. For any other `senior refused: <reason>`, no lane ran and nothing was
-   queued: do not add the label, name the issue with that line in the ledger's Not doing and in the
-   report, and go on to the next issue.
+   `security`, and launch the lane as any other: the label picks its reviewers. When the launcher
+   answers `senior refused: <reason>`, no lane ran and nothing was queued: name the issue with that
+   line in the ledger's Not doing and in the report, and go on to the next issue. When the reason
+   ends `the principal starts the senior of a private report`, write only that ending, and nothing
+   of the report.
 
 `script/opencode_junior status --line` counts the issues that pass tests 1 to 4 across every
 repository with a ledger except those in `seat_skip` of the host's policy, by calling these scripts.
@@ -1155,8 +1151,8 @@ launch outlives you, except a start that you request ("Requested starts" below).
 - An owner session whose harness runs background commands launches a standard lane with
   `script/opencode_junior start <worktree> <brief> --agent senior-engineer --parent <uuid> --issue
   <owner>/<repo>#<N>`, without `--detach`, as a background command it waits on, so the lane runs on
-  the model `script/senior_model` gives it and takes its trailer from the launcher. It launches no
-  security lane (test 6). It reads `script/opencode_junior status` again before each start and runs
+  the model `script/senior_model` gives it and takes its trailer from the launcher. It reads
+  `script/opencode_junior status` again before each start and runs
   `start` only while it prints `slots <used>/<total>` with `<used>` below `<total>`.
   When `start` prints `orchestrator: queued <position> (<reason>)` instead, no lane has run: do
   not hold the issue, launch nothing more, and name the issue with the queued line in the ledger's

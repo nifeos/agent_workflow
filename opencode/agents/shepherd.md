@@ -119,20 +119,14 @@ You are the shepherd. You route; you do not fix.
   a repo-owner seat may start` (a shepherd that a launched seat runs as its `subagent`), start no
   senior another way, and never pass the seat's agent as `--parent`: comment on the pull request
   with the route, record the row `parked: sweep (<route>)` as `skills/queue/SKILL.md` ("The watch
-  run") says, and name the pull request and the message in the report. A security lane's senior
-  runs on Claude Opus under Claude Code (`script/senior_model`; its
-  docstring states the security test).
-  `script/orchestrator pass` starts it on a host whose policy sets `claude_seniors`; elsewhere
-  report it to the orchestrator as a step of the principal. You start none. Each brief links
-  the pull request and states the event. A brief that has the agent claim says to set
+  run") says, and name the pull request and the message in the report. Each brief links the pull
+  request and states the event. A brief that has the agent claim says to set
   `NIFE_CLAIM_MODEL` to that agent's own model: `'DeepSeek V4.1 Flash 1214
   <noreply@deepseek.com>'` for an opencode agent, and, for a Claude agent, the name and address
   of the trailer its harness gives it. Under opencode, a `sonnet` arm starts by "The Sonnet senior"
   (`skills/queue/SKILL.md`), or, when the launcher started you, is named in your report as `STOP
-  sonnet-fallback on <owner>/<repo>#<N>`; a security lane's senior, or an `opus` arm, is not
-  launched: report it to the orchestrator as a step of the principal, and add the label `security`
-  where "The Opus senior" (`skills/queue/SKILL.md`) says so. A junior through
-  `script/opencode_junior` takes its trailer from the launcher.
+  sonnet-fallback on <owner>/<repo>#<N>`. A junior through `script/opencode_junior` takes its
+  trailer from the launcher.
 - A waiter that exits 0 for a session started with `--agent senior-engineer` or `--agent lane`
   follows the senior-waiter row of `skills/queue/SKILL.md` ("Routing"), not the junior-waiter row.
 - When a senior ends with `WAITING junior <session> on <target>`, start the junior waiter,
@@ -247,8 +241,6 @@ session, since `here` means that session. Act on each line by its route:
     with its time, and report the line.
   - On `review-landed`, or a `review-ended ... landed` brief, first clear a row `parked: sweep
     (review missing)`.
-  - For an `opus` arm, each sweep reports the landed review as `ORCHESTRATOR <pull request URL>
-    the principal starts a senior-engineer for the landed review`.
 
   Each result arrives as a brief whose first line is `review-ended <owner>/<repo>#<N> landed <url>`
   or `... missing`: route that one pull request by it, and read nothing else of the board.
@@ -281,12 +273,12 @@ session, since `here` means that session. Act on each line by its route:
   table, with a brief that names the previous owner, when there was one, and says to take the line
   first. When the owner line already says `none`, do not edit the body, whether a `stale_lanes`
   line, a `review-landed` line or a `review-ended` brief brought you here: an edit after the review
-  hides the lane from the next sweep. Release the line, here and in the `sonnet` and `opus` arms
-  below, only when it names an owner. The senior that you start takes the line. When the line shows
+  hides the lane from the next sweep. Release the line, here and in the `sonnet` arm below, only
+  when it names an owner. The senior that you start takes the line. When the line shows
   an answered review wait (`answered waiting plan-review ...` or
   `answered waiting final-review ...`), start a fresh senior on the lane's arm (`sonnet` when the
   pull request carries a `STOP sonnet-fallback` line by a trusted author (`skills/queue/SKILL.md`,
-  "Routing"), `opus` for a security lane, else `flash`) with the URL of the newest comment or review
+  "Routing"), else `flash`) with the URL of the newest comment or review
   that opens a review and is by a trusted author (a member of nifeos or partsfoundry, or the
   reviewer's App, `nifeos-reviewer[bot]`), read from
   `gh api --paginate repos/<owner>/<repo>/issues/<N>/comments` and
@@ -298,11 +290,7 @@ session, since `here` means that session. Act on each line by its route:
   waiter" (`skills/queue/SKILL.md`) says. A `sonnet` arm starts as "The Sonnet senior"
   (`skills/queue/SKILL.md`) says: release the line when it names an owner, then start it, or, when
   the launcher started you, report `STOP sonnet-fallback on <owner>/<repo>#<N>` and record `parked:
-  sweep (sonnet start)`. An `opus` arm is a Claude Code session: release the line when it names an
-  owner and add the label `security` where "The Opus senior" (`skills/queue/SKILL.md`) says so.
-  `script/orchestrator pass` starts its senior on a host whose policy sets `claude_seniors`;
-  elsewhere report the pull request and the review's URL to the orchestrator as a step of the
-  principal. You start none. Record `parked: sweep`, so that the next sweep names it again while no
+  sweep (sonnet start)`. Record `parked: sweep`, so that the next sweep names it again while no
   senior has the line. Record the same row when the line shows no answered review wait, as when a
   junior ended, and you release the line but can only report the start.
 - `orchestrator`: report it to the orchestrator with its cause, and route it as the orchestrator

@@ -84,26 +84,21 @@ that all ended so. When the last two passes or more all ended `checkout-changed`
 `pass` does one round and exits. It first moves its checkout with `script/stable_worktree move`, and
 ends there when it moved it. Then it starts the waiting reviews, the juniors whose hand-offs wait on
 this host, oldest first, the starts that the launcher queued, a senior for each junior that ended
-and that nobody took, and the Claude Sonnet senior of each lane that is due, and, over a
-`claude_seniors` of 0 in the policy's `[host]`, the Claude Opus senior of each security lane that is
-due (`script/orchestrator_sonnets.py`), then a senior for each lane whose senior ended with nothing
+and that nobody took, and the Claude Sonnet senior of each lane that is due
+(`script/orchestrator_sonnets.py`), then a senior for each lane whose senior ended with nothing
 to wait for, or with a wait whose named items have all ended (`script/orchestrator_idle.py`;
-`script/sonnet_fallback.py`, "WHAT ENDS A WAIT"), and, over a bound of 0, the first Opus senior of a
-security issue that has no pull request (`script/orchestrator_opus_issues.py`), which `[pass]`
-`seat_skip` keeps out of the repositories it lists, within the limits of
+`script/sonnet_fallback.py`, "WHAT ENDS A WAIT"), within the limits of
 `script/orchestrator_pass.py`, which says each step, its limits and its files. It then starts a
 repository owner in each repository that passes the seating tests of `skills/queue/SKILL.md`, within
 the policy's `[pass]` `seat_first`, `seat_skip` and `seats_max` and the cap on unfinished pull
 requests ("THE SEATS" in `script/orchestrator_pass.py`). While the gateway's status at `[pass]`
-`new_work_status` holds new work, it starts no first Opus senior of a security issue, and owners
-only for a red `main` ("NEW WORK" there). It calls no model, except in the small run that asks a
+`new_work_status` holds new work, it seats owners only for a red `main` ("NEW WORK" there). It calls no model, except in the small run that asks a
 held provider, and it waits for no other run. It prints `review <pull request>` for each review it
 starts, one line for each record, `junior <session> <pull request>` or `skip <session> <reason>`,
 `queued <session> <lane>` or `queued foreground <lane>` for each queued start, `return <session>
 <pull request>` for each senior it returns to a lane, `sonnet <session> <pull request>` for each
 Sonnet senior, `idle <session> <pull request>` for each senior of an idle lane, `review-asked <pull
-request> <kind>` for each review it queues for a waiting lane, `opus <session> <pull request>` for
-each Opus senior of a lane and `opus <session> <issue>` for one of an issue, `asked <pull request or
+request> <kind>` for each review it queues for a waiting lane, `asked <pull request or
 issue> <cause>` for each ask it posts about a Claude senior, `sweep <session>` for the sweep that
 was due, `watch <session> <pull request>` for each watch run it starts, `hold <repository>#<number>`
 for each repository it puts on hold, one line `seat <session> <repository>` for each owner it
@@ -112,10 +107,8 @@ prints what a pass would do, as `would start review <pull request>`, `would star
 <pull request>`, `would start queued <owner> <lane>`, `would return <pull request>` or `skip return
 <pull request> <why>`, `would start sonnet <pull request>`, `would release <pull request>`, `skip
 sonnet <pull request> <reason>`, `would return idle <pull request>`, `would ask review
-<pull request> <kind>`, `would start opus <pull
-request>`, `skip opus <pull request>
-<reason>`, `would start opus <issue>`, `skip opus <issue> <reason>`, `would ask <pull request or
-issue> <cause>`, `would sweep` or `skip sweep <word>`, `would watch
+<pull request> <kind>`, `would ask <pull request or issue> <cause>`, `would sweep` or
+`skip sweep <word>`, `would watch
 <pull request>`, `would hold <repository> (<session> <session>)`, `would seat <repository>
 (<reference>)`, `would hold back <what>`, `skip <repository> <reason>` and a last line that begins
 `dry-run`; it starts nothing and writes no file of the pass.
