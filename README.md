@@ -1934,7 +1934,9 @@ issue number follows, such as `does not close #99999`, names the line and sends 
 GitHub ignores the negation and closes the issue at the merge; fenced and inline code is ignored.
 GitHub has no conditional write of a body, so a window of about a second is left (BUGS in the
 script). `owner`, and the pass when it writes an owner line, add the `**Fleet:**`
-field (`script/fleet_owner.py`) when the line has none.
+field (`script/fleet_owner.py`) when the line has none. `fleet --from HOST --to HOST` changes only
+that field on a lane line, and refuses (exit 3) when the line's fleet is neither `--from` nor `--to`.
+A line with no field has the fleet of its owner string's host, or this host's when it has neither.
 
 ## Closing an unmerged pull request
 
