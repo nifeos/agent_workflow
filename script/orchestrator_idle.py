@@ -71,10 +71,10 @@ room for a start), `no-ended-senior` (no senior ended here within `RETURN_HOURS`
 of the asks of `fresh_subagent` was true) or `none-due` (neither was: no lane was due, or each due
 lane was left out for its review on the list, for an item of its wait that still holds or could not
 be read, for a run of it found just before the start, or for a worktree that could not be put back
-(`idle-loose`)). `idle-loose` does not set `said`, nor does anything already counted, so
-`idle-skipped 1 (none-due)` stands beside it. It has no such word beside `idle-held`,
-`idle-failed`, `idle-queued` or `idle-timeout`, after a `github-failed`, when the session states
-cannot be read, or when the ledger cannot be read and a senior's state there has ended.
+(`idle-loose`)). `idle-loose` does not count as a start or a note, so `idle-skipped 1 (none-due)`
+stands beside it. It has no such word beside `idle-held`, `idle-failed`, `idle-queued` or
+`idle-timeout`, after a `github-failed`, when the session states cannot be read, or when the
+ledger cannot be read and a senior's state there has ended.
 
 THE REVIEWS. A review is asked for when every line below holds.
 

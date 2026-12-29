@@ -13104,7 +13104,8 @@ def selftest(junior, module):
                     return len(idle_starts_in(r)), r.code
 
             def blocked_lane(repository, worktree):
-                """`own_lane` generalized: a pass over one lane of `repository`."""
+                """A pass over one lane of `repository`, whose worktree is `worktree`:
+                `(starts, exit code)`."""
                 def run(labels):
                     with lanes(seniors=False):
                         idle_senior(pull_request=f'{repository}#3', worktree=worktree)
@@ -13291,6 +13292,8 @@ def selftest(junior, module):
                                     commits=commit_at(ago(minutes=59))),
                 'commit 60': stands(edited='2026-12-01T08:00:00Z',
                                     commits=commit_at(ago(minutes=60))),
+                'commit ahead': stands(edited='2026-12-01T08:00:00Z',
+                                       commits=commit_at('2026-12-01T13:00:00Z')),
             }
             expect('idle stands an hour',
                    {name: (starts, brief) for name, (starts, brief, _argv) in got.items()},
@@ -13301,6 +13304,8 @@ def selftest(junior, module):
                        'commit 59': ([], None),
                        'commit 60': ([got['commit 60'][2]],
                                      idle_text(ago(minutes=25 * 60))),
+                       'commit ahead': ([got['commit ahead'][2]],
+                                        idle_text(ago(minutes=25 * 60))),
                    })
 
             with lanes(seniors=False):
