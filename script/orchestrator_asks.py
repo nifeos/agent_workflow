@@ -1,5 +1,5 @@
 """What a pass asks on a pull request when it cannot start the Claude senior of a lane, Sonnet or
-Opus, and on an issue when it cannot start the first Opus senior of it.
+Opus, and on an issue when it cannot start the ordinary engineer of it.
 
 `script/orchestrator_sonnets.py` and `script/orchestrator_opus_issues.py` call this module; it is
 not a command. It loads nothing: the caller passes the modules that a function reads.
@@ -11,11 +11,11 @@ request and not only in `pass.log`. There are two kinds of due lane: a Sonnet la
 the end of its junior or the end of a named wait. The comment holds the lane by rule 10 of
 `script/sonnet_fallback.py`, and `ruling.py asks` finds it.
 
-An ask can also be on an issue: a security issue with no pull request, whose Opus senior a pass
-cannot start (`script/orchestrator_opus_issues.py`). That is the third kind, `issue`, and its event
-is `label <time>`, the time the label `security` was set. On an issue the comment holds nothing: the
-label `needs-owner` does, and where that label was refused, the count of runs or of refused starts
-since the label was set.
+An ask can also be on an issue: an open issue whose ordinary engineer a pass cannot start
+(`script/orchestrator_opus_issues.py`). That is the third kind, `issue`, and its event is
+`label <time>`, the time the ready label was last set by a trusted account. On an issue the comment
+holds nothing: the label `needs-owner` does, and where that label was refused, the count of runs or
+of refused starts since the ready label was set.
 
 What is published: the constants of this file, the event, and nothing else. No message of the
 launcher, no path and no text of the pull request, save that the event of an ended wait names its
@@ -61,7 +61,9 @@ Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#526: this mo
 `ISSUE_ASK`, `issue_text`, the kind `issue` and the event `label <time>`. Provisional, minted
 2026-12-24 (UTC) in nifeos/agent_workflow#613: `STANDING_LINE`. Provisional, minted 2026-12-26
 (UTC) in nifeos/agent_workflow#544: the event `wait <items> <time>`. `HOLDS` is provisional,
-minted 2026-12-28 (UTC) in nifeos/agent_workflow#808.
+minted 2026-12-28 (UTC) in nifeos/agent_workflow#808. The issue ask's `ISSUE_ASK`, `NAMES` for
+`issue`, `ISSUE_CAUSES`, `cause_text` for `issue` and `issue_text` are provisional, minted
+2026-12-29 (UTC) in nifeos/agent_workflow#943.
 """
 
 import re
@@ -72,10 +74,10 @@ SONNET_ASK = ('Ask: how does this lane go on, since an unattended pass cannot st
               'Sonnet senior?')
 OPUS_ASK = ('Ask: how does this lane go on, since an unattended pass cannot start its Claude '
             'Opus senior?')
-ISSUE_ASK = ('Ask: how does this issue go on, since an unattended pass cannot start its Claude '
-             'Opus senior?')
+ISSUE_ASK = ('Ask: how does this issue go on, since an unattended pass cannot start its ordinary '
+             'engineer?')
 ASKED_BY = {'sonnet': SONNET_ASK, 'opus': OPUS_ASK, 'issue': ISSUE_ASK}
-NAMES = {'sonnet': 'Sonnet', 'opus': 'Opus', 'issue': 'Opus'}
+NAMES = {'sonnet': 'Sonnet', 'opus': 'Opus', 'issue': 'ordinary'}
 # a pull request keeps `blocked`; an issue is held with `needs-owner`
 HOLDS = {'sonnet': 'blocked', 'opus': 'blocked', 'issue': 'needs-owner'}
 REFUSED = ('sonnet senior refused: ', 'opus senior refused: ')
@@ -93,6 +95,11 @@ CAUSES = {
     'security-issue': 'the issue of the lane is one that the security test lists',
     'security-file': 'the lane changes a file that the security test lists',
     'security-body': 'the body says `Security: yes`',
+}
+ISSUE_CAUSES = {
+    'runs': 'two ordinary engineers ended without moving the issue',
+    'starts': 'the launcher refused three starts of the ordinary engineer; the log of the pass on '
+              'its host has the reasons',
 }
 SECURITY = ('security-label', 'security-issue', 'security-file', 'security-body')
 # how a refusal begins that says the lane moves (RUNS), and one that says the host is full (FULL)
@@ -122,7 +129,9 @@ CLEAR = 'Recommendation: A, because the work so far stays and only this cause ho
 
 
 def cause_text(kind, key):
-    """The published text of the cause `key` for the `kind` of senior."""
+    """The published text of the cause `key` for the `kind` of senior or issue."""
+    if kind == 'issue' and key in ISSUE_CAUSES:
+        return ISSUE_CAUSES[key]
     return CAUSES[key].format(name=NAMES[kind])
 
 
@@ -220,24 +229,23 @@ def opus_text(key, event):
 def issue_text(key, event):
     """The body of the ask about the cause `key` on `event` of an issue with no pull request."""
     options = ('Options:',
-               '- A. Clear the cause. For two seniors that ended, read their last reports, and say '
-               'on the issue what is left to do. For three refused starts, read the log of the '
-               'pass on its host and remove the reason it gives. Then take the label `security` '
-               'off and set it again, post the ruling, and remove `needs-owner`: a pass starts the '
-               'Opus senior again. Cost to reverse: nothing outside this issue.',
-               '- B. A person starts the lane with a Claude Opus senior, and leaves `needs-owner` '
-               'on the issue until its draft is open. Cost to reverse: nothing outside this issue.',
+               '- A. Clear the cause (read the reports of two ended engineers, or the pass log for '
+               'three refused starts), then remove and set again the ready label (the label '
+               '`triaged` in the shipped configuration), post the ruling, and remove `needs-owner`: '
+               'a pass starts the ordinary engineer again. Cost to reverse: nothing outside this '
+               'issue.',
+               '- B. A person starts the lane in the foreground (`start` with `--issue` and no '
+               '`--detach`), and leaves `needs-owner` on the issue until its draft is open. Cost '
+               'to reverse: nothing outside this issue.',
                '- C. Close the issue. Cost to reverse: reopening it.')
     paragraphs = [ISSUE_ASK,
                   STANDING_LINE,
-                  'Background: the issue carries the label `security`, so its lane takes a Claude '
-                  'Opus senior, and it has no pull request. The label `needs-owner` keeps it out '
-                  'of the ready list until this is ruled.',
+                  'Background: the issue is open, ready and has no pull request. The label '
+                  '`needs-owner` keeps it out of the ready list until this is ruled.',
                   f'Cause: {cause_text("issue", key)}.',
                   f'Event: `{event}`.',
                   '\n'.join(options),
-                  'Recommendation: A, because the class of the issue stands and only this cause '
-                  'holds it.']
+                  'Recommendation: A, because only this cause holds the issue.']
     return '\n\n'.join(paragraphs) + '\n'
 
 

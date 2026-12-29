@@ -1,5 +1,7 @@
 [host]
 slots = 24
+# `per_owner` also bounds the engineers that passes start (they use owner `none`), and one
+# admission stays free for the next sweep; a host that wants more sets it higher.
 per_owner = 2
 disk_floor_gb = 20
 reserve_usd = 1.0
@@ -58,15 +60,19 @@ starts_per_day = 200
 # `main-red` issue, which comes first, and one with an issue that open pull requests wait for,
 # which comes after it; [] when absent.
 seat_first = ["o/r"]
-# Repositories that a pass never seats, and starts no lane from an issue in; [] when absent.
+# Repositories that a pass never seats; [] when absent. The issue-start step ignores it.
 seat_skip = ["o/s"]
 # No seat starts while this many run or are queued on the host; no limit when absent, 0 none.
 seats_max = 4
 # The address of the gateway's status, `http://` or `https://`; none when absent. While it answers
-# that new work waits, a pass seats only for a red `main`, for two hours at a time ("NEW WORK" in
-# script/orchestrator_pass.py). A checkout older than this key refuses the file ("unknown key"),
-# so add it only once each checkout that starts runs has it.
+# that new work waits, a pass seats only for a red `main` and starts no issue, for two hours at a
+# time ("NEW WORK" in script/orchestrator_pass.py). A checkout older than this key refuses the file
+# ("unknown key"), so add it only once each checkout that starts runs has it.
 # new_work_status = "https://gateway.invalid/status"
+# `start_backlog` is true when absent; false keeps issues whose status is `Backlog` from starting
+# (the switch for #853 part 6 once open issues are sorted). A checkout older than the key refuses
+# the file ("unknown key"), so add it only once each checkout that starts runs has it.
+# start_backlog = true
 
 # The most tokens that one opencode session and the sessions below it may use before the launcher
 # ends the run and refuses to continue it; 150000000 when absent. A checkout older than this

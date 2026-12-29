@@ -1402,6 +1402,7 @@ have all ended, whether or not that end was over 24 hours ago (`script/orchestra
 that an ended sweep, shepherd or senior asks for, or that a ready pull request quiet for an hour
 needs, the
 trial review that is due ("The trial reviews"),
+the starts of the ordinary engineers of the next launchable issues ("The issue starts"),
 and then a repository owner in each repository that passes the seating tests of
 `skills/queue/SKILL.md`, while two slots are free for each. An idle lane's senior starts ten
 minutes after a senior that ended within 24 hours, and after 60 quiet minutes when it ended over 24
@@ -1497,7 +1498,8 @@ does to a pass, and every pass adds one line to `pass.log`, beside the orchestra
 
 An idle pass costs 1 REST request and, for each full 50 repositories with a ledger, 4 GraphQL points
 and about 1 for a small remainder, and once an hour 1 search request; at a pass every 5 minutes that
-is 288 REST requests a day and 288 times those GraphQL points. With a slot free, a start left and
+is 288 REST requests a day and 288 times those GraphQL points. A pass with a free slot also reads
+the trust lists, the whole waiting graph and the proofs of the issues it starts. With a slot free, a start left and
 the credit, the Sonnet seniors, the idle lanes, the reviews, the standing lanes and the ready watch
 targets share one read of the open pull requests, about 3 GraphQL points for each 50, and, while
 a lane has a STOP or waits for a review of itself, 2 REST requests for the member lists. Before
@@ -1557,6 +1559,26 @@ At the cap on unfinished pull requests a pass seats an owner for a ready or an u
 when the launcher would start its lane, which costs one search and the two member lists in each pass
 that has such an issue, or a seat that the cap stopped, to decide.
 
+The issue starts (`script/orchestrator_opus_issues.py`, "THE ISSUE STARTS") start the ordinary
+engineer of the next launchable triaged open issue or issues, before new owners. Every repository
+of both organizations is included, there is no repository list and `seat_skip` is ignored, private
+repositories are included for ordinary work, and private security work is skipped as the launcher
+skips it. The search is the waiting graph, and a pass starts nothing unless every page was read.
+The order is urgent first; then started high, medium and low; then not-started high, medium and
+low; an issue that blocks higher work is raised through the chain of those it blocks; an issue with
+no level counts as medium; and within one place the oldest creation comes first. Each start runs
+`start --agent senior-engineer` with no Claude model, writes its brief under `pass-briefs/`, and is
+proved, rested and held at the issue as the launcher proves and holds it; two runs that ended
+without moving the issue or three refused starts ask on the issue. It starts as many as free slots,
+the cap on unfinished pull requests, the seats' share of the day's starts and credit allow after the
+lanes under way, the reviews and the slots kept for waiting work, and five proofs that end in a
+refusal or a failed read bound one pass (`proof-limit`). `per_owner` also bounds the engineers that
+passes start, and one admission stays free for the next sweep; a host that wants more sets it
+higher. The pass line names `issue-started <n>` and `issue-free <n> (<reason>)`, and `[pass]
+start_backlog` false keeps issues whose status is `Backlog` from starting. Two hosts that run
+passes can each start an engineer on one issue until its branch or draft is on GitHub; the brief
+has the engineer look for both before it claims.
+
 The policy may hold `[pass]` with `starts_per_day`, 200 when absent; 0 means that a pass starts
 nothing, and no chain either ("The chain"). It counts only the starts that passes and chains make,
 not what a started run starts in turn itself and not a start a person makes, so it stops a loop
@@ -1576,8 +1598,8 @@ runs from has it. The names `pass` and `starts_per_day` are provisional.
 absent, and `seats_max`, which is no limit when absent: passes seat the first list before the other
 repositories, save a repository with a due `main-red` issue, which comes first, and one with an
 issue that open pull requests wait for, which comes after it, and the second
-never, and start no owner while `seats_max` of them run or are queued on the host, whoever started
-them (0 seats nobody). A checkout from before these keys refuses the whole file ("unknown key"), so
+never (the issue-start step does not apply `seat_skip`), and start no owner while `seats_max` of
+them run or are queued on the host, whoever started them (0 seats nobody). A checkout from before these keys refuses the whole file ("unknown key"), so
 add them only once every checkout on the host that starts runs has them, and take them out before
 one goes back behind them. `script/orchestrator pass --dry-run` shows what they do. The launchable
 count of `script/opencode_junior status --line` leaves the repositories of `seat_skip` out. The three
@@ -1585,13 +1607,20 @@ names are provisional.
 
 `[pass]` may also hold `new_work_status`, the `http://` or `https://` address of the gateway's
 status; absent is no address. A pass in which a new lane could still start asks it once. While it
-answers `start_new_work` false, the pass seats owners only for a red `main`, and its line ends with
+answers `start_new_work` false, the pass starts no issue and seats owners only for a red `main`,
+and a dry run prints `would hold back issue <ref>` for an issue it holds back; its line ends with
 `cheap-routes-busy` unless the seats ended it
 with another word; work that is under way still starts, and a start that already waits in the queue
 goes on. After two hours of false in a row the pass starts new work again, and a status that cannot
 be read holds nothing. The key belongs in the file only once every checkout that this host runs from
 has this change, because an older one refuses an unknown key and then starts nothing. The name is
 provisional.
+
+`[pass]` may also hold `start_backlog`, true when absent. False keeps issues whose status is
+`Backlog` from starting. It is read by `script/orchestrator pass` and the launcher's issue proof,
+and it is provisional until the sorting of nifeos/agent_workflow#853 is done. A checkout from
+before the key refuses the whole file ("unknown key"), so add it only once every checkout on the
+host that starts runs has it.
 
 A pass also reads one line of `directions.md` beside the policy file, `Issues first:
 <owner>/<repo>#<N> ...`, and seats those repositories, after `seat_first`, with those issues first. A

@@ -1096,7 +1096,7 @@ when it seats. A repository's best startable issue takes the effective Priority 
 behind it, and more issues behind break the tie before waiting time (`script/orchestrator_pass.py`,
 "THE SEATS").
 While the gateway's status that `[pass] new_work_status` names says to start no new work, a pass
-seats only for a red `main` ("NEW WORK" there).
+starts no issue and seats only for a red `main` ("NEW WORK" there).
 
 The executive says which work goes first in the directions file, `directions.md` beside the host's
 policy file (`agents/executive.md`, "Dials"). The orchestrator's session looks at it at the start of

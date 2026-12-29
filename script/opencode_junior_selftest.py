@@ -1340,6 +1340,34 @@ def selftest_seat_lanes(expect):
                         and ordinary_state.get('seat_session') is None),
                        (0, True, True))
 
+                with open(policy, encoding='utf-8') as f:
+                    previous_policy = f.read()
+                with open(policy, 'w', encoding='utf-8') as f:
+                    f.write(previous_policy + '\n[pass]\nstart_backlog = false\n')
+                set_proof(status='Backlog')
+                r = ordinary_start()
+                backlog_refused = (r.returncode, r.stderr.split('\n')[0])
+                with open(policy, 'w', encoding='utf-8') as f:
+                    f.write(previous_policy)
+                set_proof(status='Backlog')
+                r = ordinary_start()
+                backlog = session_of_text(r.stdout)
+                watched.append(backlog)
+                if backlog:
+                    run('wait', backlog, '--timeout', '30')
+                    give_up = time.monotonic() + 30
+                    while launcher_running(backlog) and time.monotonic() < give_up:
+                        time.sleep(0.05)
+                backlog_state = (read_state(session_path(backlog, '.json'))
+                                 if backlog else None)
+                clear_proof()
+                with open(policy, 'w', encoding='utf-8') as f:
+                    f.write(previous_policy)
+                expect('launcher issue start: start_backlog false refuses a Backlog issue',
+                       (backlog_refused, r.returncode, bool(backlog),
+                        backlog_state is not None and backlog_state.get('issue') == 'o/r#7'),
+                       ((2, 'opencode_junior: senior refused: it is in Backlog'), 0, True, True))
+
                 set_proof(listed=False)
                 before = state_files()
                 r = ordinary_start()

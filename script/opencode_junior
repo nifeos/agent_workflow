@@ -4730,8 +4730,9 @@ def refuse_taken_issue(issue):
 
 def refuse_issue_start(issue):
     """Raise SeniorRefused when no ordinary lane starts on `issue`: the proof of
-    `script/security_senior.py` refuses it or it cannot be read. Name: provisional, minted
-    2026-12-29 (UTC) in nifeos/agent_workflow#943."""
+    `script/security_senior.py` refuses it or it cannot be read. Reads `[pass] start_backlog` and
+    passes it to the proof, so an issue in `Backlog` is refused when the setting is false. Name:
+    provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#943."""
     try:
         repository, _, digits = issue.rpartition('#')
         number = int(digits)
@@ -4741,8 +4742,10 @@ def refuse_issue_start(issue):
         settings = triage.config.load()
         lists = trust.load_trust(settings, run=gh_read)
         security = load_beside('security_senior', SECURITY_SENIOR_PATH)
+        start_backlog = load_orchestrator().load_policy(announce=False).get('start_backlog', True)
         reason, _time, _found = security.issue_start_refusal(
-            repository, number, triage, deps, trust, settings, lists, gh_read)
+            repository, number, triage, deps, trust, settings, lists, gh_read,
+            start_backlog=start_backlog)
     except Exception as err:
         reason = ' '.join(str(err).split())[:200]
     if reason is not None:

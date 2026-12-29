@@ -10,8 +10,9 @@ variable is unset, the policy is `$XDG_CONFIG_HOME/agent_workflow/orchestrator.t
 section or key, or a value of the wrong type or range, is refused. The keys are `slots`,
 `per_owner`, `disk_floor_gb`, `reserve_usd`, `unfinished_limit`, `unfinished_exempt`,
 `claude_seniors`, `claude_standard_until`, `flash_host`, `run_memory`, `prune_command`, `order`,
-`minutes_per_rank`, `starts_per_day`, `seat_first`, `seat_skip`, `seats_max`, `new_work_status` and
-`session_tokens`; `load_policy` adds `source`, the path it read or `built-in-defaults`.
+`minutes_per_rank`, `starts_per_day`, `seat_first`, `seat_skip`, `seats_max`, `new_work_status`,
+`start_backlog` and `session_tokens`; `load_policy` adds `source`, the path it read or
+`built-in-defaults`.
 
 `[host]` `unfinished_limit` and `unfinished_exempt` are read by the launcher's cap on unfinished
 pull requests (`script/unfinished_cap.py`). `unfinished_limit` is an integer at least 0 and is 24
@@ -70,7 +71,8 @@ repository owners it seats, from `PASS_DEFAULTS`. `seat_first` and `seat_skip` a
 repositories of `seat_first` before the others, in that order, save a repository with a due
 `main-red` issue, which comes before them, and one with an issue that open pull requests wait for,
 which comes after it, and seats none of `seat_skip`, which wins over
-`seat_first`. `seat_skip` also keeps a pass from starting a lane from an issue there.
+`seat_first`. `seat_skip` keeps passes from seating there, but does not apply to the issue-start
+step (it covers every repository of both organizations; nifeos/agent_workflow#943).
 The launcher does not read it, so a start by hand is not refused for it.
 `script/opencode_junior status --line` leaves the repositories of `seat_skip` out of its launchable
 count.
@@ -87,6 +89,12 @@ new work while the gateway says that only a dearer route is open ("NEW WORK" in
 script/orchestrator_pass.py). A launcher and a pass from a checkout older than the key refuse a
 policy file that holds it (`unknown key`), so a person adds it only once every checkout that the
 host runs from has this code, and takes it out before one goes back behind it.
+
+`[pass]` `start_backlog` is read by `script/orchestrator pass` and the launcher's issue proof. It
+is true when absent, from `PASS_DEFAULTS`, and false keeps issues whose status is `Backlog` from
+starting. It is the switch for nifeos/agent_workflow#853 part 6 once the open issues are sorted. A
+checkout from before the key refuses the whole file (`unknown key`) as with the other pass keys.
+The name is provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#943.
 
 `[budget]` `session_tokens` is the most tokens that one opencode session and every session below
 it may use before the launcher ends the run and refuses to continue it, over all its runs, with
@@ -105,7 +113,8 @@ way back if seniors end their turn instead of calling again.
 
 Name: provisional, `starts_per_day`, minted 2026-12-22 (UTC) by lane/388-orchestrator-pass;
 `seat_first`, `seat_skip` and `seats_max`, minted 2026-12-23 (UTC) by lane/388-pass-seat-policy;
-`new_work_status`, minted 2026-12-26 (UTC) by lane/696-hold-new-work; `[budget]` and
+`new_work_status`, minted 2026-12-26 (UTC) by lane/696-hold-new-work; `start_backlog`, minted
+2026-12-29 (UTC) in nifeos/agent_workflow#943; `[budget]` and
 `session_tokens`, minted 2026-12-26 (UTC) by lane/375-spend-limits; `call_seconds`, minted
 2026-12-29 (UTC) by lane/763-short-calls; `SHUTDOWN_REASON`,
 `set_shutdown`, `stopped_reason` and the gate key `reason` with its value `shutdown`, minted
@@ -296,7 +305,7 @@ DEFAULTS = {
 # The keys only `script/orchestrator pass` reads, apart from DEFAULTS, which the launcher's
 # self-test compares.
 PASS_DEFAULTS = {'starts_per_day': 200, 'seat_first': [], 'seat_skip': [], 'seats_max': None,
-                 'new_work_status': None}
+                 'new_work_status': None, 'start_backlog': True}
 # The launcher's bounds, apart from DEFAULTS for the same reason.
 CAP_DEFAULTS = {'unfinished_limit': 24, 'unfinished_exempt': [], 'claude_seniors': 0,
                 'claude_standard_until': None, 'flash_host': 'token-pass', 'run_memory': '16G'}
@@ -311,7 +320,8 @@ SECTIONS = {
              'run_memory'),
     'remediate': ('prune_command',),
     'queue': ('order', 'minutes_per_rank'),
-    'pass': ('starts_per_day', 'seat_first', 'seat_skip', 'seats_max', 'new_work_status'),
+    'pass': ('starts_per_day', 'seat_first', 'seat_skip', 'seats_max', 'new_work_status',
+             'start_backlog'),
     'budget': ('session_tokens', 'call_seconds'),
 }
 ORDER = 'oldest-waiting-first'
@@ -435,6 +445,9 @@ def _check_value(path, key, value):
         if not _is_address(value):
             raise Error(f'{path}: new_work_status must be an http:// or https:// address with a '
                         'host')
+    elif key == 'start_backlog':
+        if not isinstance(value, bool):
+            raise Error(f'{path}: start_backlog must be true or false')
     elif key == 'claude_seniors':
         if not _is_int(value) or value < 0:
             raise Error(f'{path}: claude_seniors must be an integer at least 0')
