@@ -22,9 +22,9 @@
 
 The configured ready label (default `triaged`) means the repo owner has assessed the issue, placed
 it in the roadmap with a priority, and made it claimable. The configured hold labels (default
-`needs-architect`, `needs-bench`, `needs-owner`, `needs-settings`, `batching` and `blocked`) keep it
-out of the ready list; `hold` refuses `blocked`, which is retired on issues and still keeps an issue
-out of the ready list. An assignee means a lane has claimed it. `list` and `untriaged` exclude a
+`needs-architect`, `needs-bench`, `needs-owner`, `needs-settings` and `batching`) keep it out of
+the ready list; `hold` refuses `blocked`, which is retired on issues and stays in use on pull
+requests. An assignee means a lane has claimed it. `list` and `untriaged` exclude a
 claimed issue, the issue labeled with the configured ledger label (default `repo-ledger`), and any
 issue carrying a label in the configured ignore list (default `repo-owners`, `outbound-pending` and
 `outbound-sent`, plus the configured `[lease] label` and `[outbox]` pending and sent labels).
@@ -65,6 +65,8 @@ that read raises `Failure`, `ready` prints `triage: waiting graph not read` on s
 orders by each issue's own Priority and then its number as before, and keeps exit code 0. When the
 read succeeds, `print_circles` prints `triage: circle <ref> -> <ref> -> <ref>` on standard error
 for each circle that contains an issue of the repository; a circle ends the walk and is reported.
+`a private repository` stands in place of the ref, in a circle and as the source of a level, when
+the issue it names is private and the repository is public.
 
 `blockers` (`triage.py blockers <owner>/<repo>`) loads trust, reads the waiting graph once, prints
 its circles on standard error, and lists each accepted open issue of the repository with an issue
@@ -177,7 +179,9 @@ written stays, and a field written before a refused type is printed first. To go
 
 `set-priority` sets the native `Priority` field of one open issue to `--priority <word>` (`low`,
 `medium`, `high` or `urgent`), higher or lower, and needs `--reason <why>` with non-empty stripped
-text. It takes held, claimed and untriaged issues too. It comments `Priority set to <word>:
+text. `urgent` is accepted for work that meets the definition and is not an escaped defect; an
+escaped defect takes it only with Severity `high`. It takes held, claimed and untriaged issues
+too. It comments `Priority set to <word>:
 <reason>` on the issue as the record of the level it set; a level with no such trusted comment, and
 no older `Priority raised from <old> to <new>:` comment, is read as set by hand when it differs
 from the Priority the issue was filed with. It refuses, with `triage.py: <reason>` and exit 1, in
@@ -189,8 +193,8 @@ below what an open accepted issue that waits behind it needs (`urgent` is a `hig
 this issue is an escaped defect with Severity `high`), refused only when the word is also below
 the level in force, so a raise and the level in force are never refused by this floor; a level set
 by hand, where the field differs from the Priority the issue was filed with and from the last
-trusted record, an older record of the same value not counting; `urgent` for anything but an
-escaped defect with Severity `high`; and an organization with no `Priority` option of that name.
+trusted record, an older record of the same value not counting; `urgent` for an escaped defect
+whose Severity is not `high`; and an organization with no `Priority` option of that name.
 When the field holds the word already, it prints `#<N> Priority is <word>` and writes nothing.
 Else it writes the field, posts the record comment, and prints `#<N> Priority <old or unset> to
 <word>`. It writes no type, label or body.
@@ -819,11 +823,16 @@ def priority_text(issue, waiting, repo):
     return own
 
 
-def print_circles(repo, cycles):
-    """Print to stderr one line for each cycle that contains an issue of `repo`."""
-    for cycle in cycles:
-        if any(ref.partition('#')[0].lower() == repo.lower() for ref in cycle):
-            print(f"triage: circle {' -> '.join(cycle)}", file=sys.stderr)
+def print_circles(repo, waiting):
+    """Print to stderr one line for each cycle of `waiting` that contains an issue of `repo`, with
+    the refs of private issues only when `repo` is private."""
+    import deps  # here, since deps imports this module
+    issues = waiting['issues']
+    for cycle in waiting['cycles']:
+        ours = [ref for ref in cycle if ref.partition('#')[0].lower() == repo.lower()]
+        if ours:
+            text = deps.circle_text(cycle, issues, issues[ours[0].lower()]['private'])
+            print(f'triage: circle {text}', file=sys.stderr)
 
 
 def last_priority_record(issue, trusted):
@@ -1790,7 +1799,7 @@ def set_priority_level(repo, number, word, reason, settings):
     if hand_set(issue, value, trusted):
         raise Failure(f'#{number} Priority {value} was set by hand, so it is left; comment on '
                       'the issue instead')
-    if word == 'urgent' and severity != 'high':
+    if word == 'urgent' and escaped and severity != 'high':
         raise Failure(f'#{number} urgent is only for an escaped defect with Severity high')
     if found['field'] is None or word not in found['field'][1]:
         raise Failure(f'#{number} the organization has no Priority option {word}')
@@ -1893,7 +1902,7 @@ def blockers(repo, settings):
     trusted = trust.load_trust(settings, run=gh)
     import deps  # here, since deps imports this module
     waiting = deps.waiting_graph(settings, trusted=trusted, run=gh)
-    print_circles(repo, waiting['cycles'])
+    print_circles(repo, waiting)
     order = waiting['order']
     skip_labels = set(labels['closed']) | set(labels.get('ignore', ())) | {labels['ledger']}
     listed = []
@@ -2051,7 +2060,7 @@ def main(argv):
             except Failure:
                 print('triage: waiting graph not read', file=sys.stderr)
             if waiting is not None:
-                print_circles(args.repo, waiting['cycles'])
+                print_circles(args.repo, waiting)
             ordered = sorted(accepted,
                              key=lambda issue: by_priority(issue, waiting, args.repo))
             numbers = [issue['number'] for issue in ordered
@@ -2168,8 +2177,7 @@ def selftest():
         ('default ready labels', labels['ready'], ('triaged', 'agent-ready')),
         ('default primary ready', labels['primary_ready'], 'triaged'),
         ('default holds', labels['holds'],
-         ('needs-architect', 'needs-bench', 'needs-owner', 'needs-settings', 'batching',
-          'blocked')),
+         ('needs-architect', 'needs-bench', 'needs-owner', 'needs-settings', 'batching')),
         ('default closed', labels['closed'], ('wontfix', 'duplicate', 'invalid')),
         ('default ignore labels', labels['ignore'],
          ('repo-owners', 'outbound-pending', 'outbound-sent')),
@@ -2178,8 +2186,15 @@ def selftest():
          'Assessed, ordered and claimable unless a hold label says otherwise.'),
         ('default claim command', settings['claim']['command'], 'script/claim'),
     ]
+    old_blocked = {'number': 12, 'title': 'old blocked',
+                   'labels': [{'name': 'triaged'}, {'name': 'blocked'}], 'assignees': []}
+    cases += [
+        ('blocked no longer holds an issue',
+         (classify(old_blocked, labels)['holds'],
+          [i['number'] for i in ready([old_blocked], labels)]), ([], [12])),
+    ]
     held_labels = ('needs-architect', 'needs-bench', 'needs-owner', 'needs-settings',
-                   'batching', 'blocked')
+                   'batching')
     held_items = [{'number': 20 + index, 'title': f'held {name}', 'assignees': [],
                    'labels': [{'name': 'triaged'}, {'name': name}]}
                   for index, name in enumerate(held_labels)]
@@ -3244,6 +3259,13 @@ def selftest():
                 (rc, out.splitlines(), err),
                 (0, ['#30 issue 30 [low, medium from o/r#31]', '#31 issue 31 [medium]'],
                  'triage: circle o/r#30 -> o/r#31 -> o/r#30\n')))
+            masked, _ = ready_fixture([
+                ready_issue(30, 'low', body='Blocked-by: #31'),
+                issue(31, '2026-12-18T00:00:00Z', 'Blocked-by: #30', private=True)])
+            cases.append((
+                'ready names a private issue in a circle without its ref',
+                run_main(['ready', 'o/r'], masked)[2],
+                'triage: circle o/r#30 -> a private repository -> o/r#30\n'))
             cases.append((
                 'ready reads the waiting graph once',
                 len([call for call in recorded if 'query=' + deps.WAITING_QUERY in call]),
@@ -3480,7 +3502,7 @@ def selftest():
                     [issue(number, '2026-12-01T00:00:00Z', '', assignees=('calef',),
                            label_names=(label_name,))
                      for number, label_name in enumerate(
-                         ('repo-owners', 'blocked', 'needs-bench', 'wontfix',
+                         ('repo-owners', 'needs-architect', 'needs-bench', 'wontfix',
                           'repo-ledger'), start=21)],
                     {})
                 cases.append((
@@ -3593,7 +3615,7 @@ def selftest():
             finally:
                 globals()['now'] = claim_saved_now
 
-            def lapsed_fake(fixture, states, parts, fail_batch, calls):
+            def lapsed_fake(states, parts, fail_batch, calls):
                 def fake(*args, input_text=None):
                     calls.append(args)
                     if args[:2] == ('pr', 'view'):
@@ -3646,7 +3668,7 @@ def selftest():
 
             def lapsed_case(fixture, states, parts=None, fail_batch=False):
                 calls = []
-                fake = lapsed_fake(fixture, states, parts or {}, fail_batch, calls)
+                fake = lapsed_fake(states, parts or {}, fail_batch, calls)
                 got = lapsed_claims('o/r', fixture, labels, fleet_trust,
                                     current=claim_now(), run=fake)
                 return calls, got
@@ -3714,7 +3736,7 @@ def selftest():
                  issue(2, '2026-12-01T00:00:00Z', '', assignees=('calef',),
                        author={'login': 'stranger'})],
                 labels, fleet_trust,
-                run=lapsed_fake([], {}, {}, False, calls))
+                run=lapsed_fake({}, {}, False, calls))
             cases.append((
                 'lapsed_claims skips held and unaccepted issues without a claim read',
                 (got, any('query Claims' in ' '.join(call) for call in calls)),
@@ -4472,7 +4494,7 @@ def selftest():
                  [('type', 1, 'Task')])))
 
             chosen = fake_migrate([
-                old(1, label_names=('triaged', 'blocked')),
+                old(1, label_names=('triaged', 'needs-bench')),
                 old(2, assignees=('calef',)),
                 old(3, label_names=()),
                 old(4, label_names=('triaged', 'repo-ledger')),
@@ -4759,14 +4781,20 @@ def selftest():
             cases.append((
                 'set-priority: a Severity without the label gives no floor',
                 got[:4], wrote('high', 'low')))
+            got = set_priority_run('urgent', target(severe('high')))
             cases.append((
-                'set-priority: a Severity without the label gives no urgent',
-                set_priority_run('urgent', target(severe('high')))[:4], only_urgent))
+                'set-priority: a Severity without the label gives urgent',
+                (got[:4], issue_comments(got)),
+                (wrote('urgent', 'unset'), [record_call(word='urgent')])))
+            got = set_priority_run('urgent', target())
             cases.append((
-                'set-priority: urgent needs an escaped defect of Severity high',
-                [set_priority_run('urgent', target())[:4],
-                 set_priority_run('urgent', target(severe('medium'),
-                                                   label_names=defect))[:4]],
+                'set-priority: urgent is set on ordinary work',
+                (got[:4], issue_comments(got)),
+                (wrote('urgent', 'unset'), [record_call(word='urgent')])))
+            cases.append((
+                'set-priority: an escaped defect without Severity high is not set urgent',
+                [set_priority_run('urgent', target(body, label_names=defect))[:4]
+                 for body in (severe('medium'), all_fields)],
                 [only_urgent] * 2))
             got = set_priority_run('urgent', target(severe('high', 'high'), 'high', defect))
             cases.append((
@@ -5083,7 +5111,7 @@ def selftest():
                 'o/held': [held_fixture],
                 'o/heldcomplete': [
                     issue(105, '2026-12-17T00:00:00Z', all_fields,
-                          author={'login': 'member'}, label_names=('blocked',)),
+                          author={'login': 'member'}, label_names=('needs-bench',)),
                 ],
                 'o/fleet': [
                     issue(103, '2026-12-17T00:00:00Z', fleet_body,
@@ -5092,7 +5120,7 @@ def selftest():
                 'o/fieldheld': [
                     issue(106, '2026-12-17T00:00:00Z',
                           all_fields.replace('**Priority:** high\n', ''),
-                          label_names=('blocked',), priority='high'),
+                          label_names=('needs-bench',), priority='high'),
                 ],
                 'o/fieldasked': [
                     issue(107, '2026-12-17T00:00:00Z',
@@ -5126,7 +5154,7 @@ def selftest():
                 ],
                 'o/revisit-held': [
                     issue(73, '2026-12-01T00:00:00Z', '', title='held old',
-                          updated='2026-12-05T00:00:00Z', label_names=('blocked',)),
+                          updated='2026-12-05T00:00:00Z', label_names=('needs-bench',)),
                     issue(74, '2026-12-01T01:00:00Z', '', title='claimed old',
                           updated='2026-12-05T00:00:00Z', assignees=('calef',)),
                 ],

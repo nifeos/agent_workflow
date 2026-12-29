@@ -33,9 +33,10 @@ THE SECURITY TEST. A lane is `security` when any of these holds:
     - the permission and trust guard files: `script/role_permissions.py`,
       `script/role_permissions.toml`, `script/permission_probe`,
       `agents/repo-owner/scripts/trust.py`, `script/sonnet_fallback.py`,
-      `script/security_senior.py`, `script/standard_senior.py` and `script/low_risk_review.py`,
-      unconditionally, and the `[trust]` table of `agents/repo-owner/config.toml`, since it names
-      who is trusted;
+      `script/security_senior.py`, `script/standard_senior.py`, `script/low_risk_review.py`,
+      `script/sandbox`, `script/sandbox_egress.py`, `script/sandbox_model.py` and
+      `script/sandbox_token.py`, unconditionally, and the `[trust]` table of
+      `agents/repo-owner/config.toml`, since it names who is trusted;
   - in nifeos/nife:
     - system calls and capability checks: `kernel/src/system_call.rs`, `kernel/src/system_call/`,
       `kernel/src/capability_object.rs`, `kernel/src/sched/capabilities.rs`,
@@ -116,6 +117,10 @@ SECURITY_PATHS = {
         'script/security_senior.py',
         'script/standard_senior.py',
         'script/low_risk_review.py',
+        'script/sandbox',
+        'script/sandbox_egress.py',
+        'script/sandbox_model.py',
+        'script/sandbox_token.py',
     ),
     'nifeos/nife': (
         'kernel/src/system_call.rs',

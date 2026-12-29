@@ -63,7 +63,7 @@ You set these dials, within these limits:
 | Cap on unfinished pull requests | `unfinished_limit` | 16 to 32 |
 | Owners seated at once | `seats_max` | at most 4 |
 | Which repositories go first | `seat_first` | no limit |
-| Starts that passes make in 24 hours | `starts_per_day` | no limit |
+| Starts that passes and chains make in 24 hours | `starts_per_day` | no limit |
 | Which issues go first | the line `Issues first:` of the directions file | no limit |
 | Lines for the brief of every owner, or of one repository's owner | `seat-briefs/all.md`, `seat-briefs/<owner>--<repository>.md` | 16 KiB each |
 

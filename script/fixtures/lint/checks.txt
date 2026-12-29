@@ -18,6 +18,7 @@ script/installation_token --selftest
 script/app_installations --selftest
 script/sandbox --selftest
 script/sandbox_egress.py --selftest
+script/sandbox_model.py --selftest
 script/sandbox_token.py --selftest
 script/visible_text --selftest
 script/owners --selftest
@@ -29,17 +30,18 @@ script/stable_worktree --selftest
 script/canary --selftest
 script/pull_request_body --selftest
 script/heavy --selftest
+script/short_wait.py --selftest
 script/reproduction --selftest
 script/rework_report --selftest
 script/standard_senior.py --selftest
 script/low_risk_review.py --selftest
 script/scratch_sweep --selftest
+script/run_scratch.py --selftest
 agents/intake/scripts/intake_read.py --selftest
 agents/intake/scripts/intake_sessions.py --selftest
 agents/intake/scripts/intake_write.py --selftest
 agents/repo-owner/scripts/config.py --selftest
 agents/repo-owner/scripts/deps.py --selftest
-agents/repo-owner/scripts/holds.py --selftest
 agents/repo-owner/scripts/inbox.py --selftest
 agents/repo-owner/scripts/lease.py --selftest
 agents/repo-owner/scripts/ledger.py --selftest
@@ -63,6 +65,7 @@ script/opencode_junior --selftest nested-reviewers
 script/opencode_junior --selftest orchestrator
 script/opencode_junior --selftest provider
 script/opencode_junior --selftest reap
+script/opencode_junior --selftest reasoning
 script/opencode_junior --selftest recovered
 script/opencode_junior --selftest route-file
 script/opencode_junior --selftest routes-command

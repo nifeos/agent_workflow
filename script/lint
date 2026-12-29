@@ -56,12 +56,12 @@ table cannot go stale. `check_label_colors`, `COLOR_EXCEPTIONS`, `LABEL_CREATORS
 and `palette_copy_problems` are provisional, minted in nifeos/agent_workflow#620 part 1 and #672.
 
 `check_role_names` refuses the old name of the orchestrator's role in the forms `ROLE_FORMS` lists:
-a `WAITING` line that waits on the maintainer, the old label name `needs-maintainer`, and a route
-or other quoted use such as `'maintainer'`. `role_name_problems` runs it over the text files under
-`agents/`, `opencode/`, `.opencode/`, `script/`, `skills/` and `.github/`, and `README.md`,
-skipping `script/lint` itself. The ordinary word for a person who maintains a project passes.
-`ROLE_FORMS`, `check_role_names`, `role_name_problems` and `text_files` are provisional names,
-minted in this pull request.
+a `WAITING` line that waits on the maintainer, the old label name `needs-maintainer`, the old report
+prefix `MAINTAINER ` before `<` or a URL, and a route or other quoted use such as `'maintainer'`.
+`role_name_problems` runs it over the text files under `agents/`, `opencode/`, `.opencode/`,
+`script/`, `skills/` and `.github/`, and `README.md`, skipping `script/lint` itself. The ordinary
+word for a person who maintains a project passes. `ROLE_FORMS`, `check_role_names`,
+`role_name_problems` and `text_files` are provisional names, minted in nifeos/agent_workflow#777.
 
 `main` runs `agents/repo-owner/scripts/palette.py check-copy` after `scan` and adds its lines to the
 problems. That check clones partsfoundry/crate-workflows, so a full lint reads GitHub once; when the
@@ -94,12 +94,13 @@ When `script/hooks/refuse-rule-breaks` exists, it must be executable and pass it
 `script/owner_state`, `script/dependency_verdict`, `script/merge_records`, `script/block_edit`,
 `script/trial_cost`, `script/pin_drift`, `script/permission_probe`, `script/ownership_table`,
 `script/installation_token`, `script/app_installations`, `script/sandbox`,
-`script/sandbox_egress.py`, `script/sandbox_token.py`, `script/visible_text`,
+`script/sandbox_egress.py`, `script/sandbox_model.py`, `script/sandbox_token.py`,
+`script/visible_text`,
 `script/orchestrator`, `script/gh_reads`, `script/stable`,
 `script/stable_worktree`, `script/canary`, `script/pull_request_body`, `script/heavy`,
-`script/reproduction`, `script/rework_report`, `script/standard_senior.py`,
-`script/low_risk_review.py`, `script/review_wait` or `script/scratch_sweep` exists, it must be
-executable and `--selftest` must exit 0, and likewise for `script/opencode_junior`'s `check` and
+`script/short_wait.py`, `script/reproduction`, `script/rework_report`, `script/standard_senior.py`,
+`script/low_risk_review.py`, `script/review_wait`, `script/run_scratch.py` or `script/scratch_sweep`
+exists, it must be executable and `--selftest` must exit 0, and likewise for `script/opencode_junior`'s `check` and
 `script/owners`'s `check`.
 It runs `--selftest` of every executable regular file directly under `agents/<role>/scripts/`, so a
 role script's selftest cannot go unrun. Every executable regular file directly under `script/`,
@@ -159,10 +160,11 @@ COLOR_IN_STRING = re.compile(r"(?:color=|--color )([0-9a-fA-F]{6})(?![0-9a-fA-F]
 TEXT_LABEL_CREATE = re.compile(r"gh\s+label\s+create", re.I)
 TEXT_COLOR = re.compile(r"""colou?r["'\]\=:,\s]+#?([0-9a-fA-F]{6})(?![0-9a-fA-F])""", re.I)
 ROLE_FORMS = (
-    (re.compile(r"\bWAITING (?:\S+ on )?(?:the )?maintainer\b"),
+    (re.compile(r"\bWAITING (?:(?:\S+ )?on )?(?:the )?maintainer\b"),
      "name the orchestrator, the principal or the architect, and only where a step answers the "
      "wait (agents/senior-engineer.md, step 9)"),
     (re.compile(r"\bneeds-maintainer\b"), "the label is needs-orchestrator (nifeos/nife#5188)"),
+    (re.compile(r"\bMAINTAINER (?=<|https?://)"), "the report prefix is ORCHESTRATOR"),
     (re.compile(r"([`'\"])maintainer\1"), "the route is orchestrator"),
 )
 COLOR_EXCEPTIONS = (
@@ -180,7 +182,7 @@ SIZE_STEP = 1000
 OVER_LIMIT = {
     "agents/lane.md": 58000,
     "agents/pull-request-reviewer.md": 45000,
-    "agents/repo-owner.md": 110000,
+    "agents/repo-owner.md": 108000,
     "agents/senior-engineer.md": 58000,
     "agents/shepherd.md": 31000,
     "skills/queue/SKILL.md": 129000,
@@ -508,10 +510,11 @@ SELFTESTED = (
     "lane_measures", "lane_tokens", "starting_context", "agent_id", "senior_model", "stale_lanes",
     "trial_log", "owner_state", "dependency_verdict", "merge_records", "block_edit", "trial_cost",
     "pin_drift", "permission_probe", "ownership_table", "installation_token", "app_installations",
-    "sandbox", "sandbox_egress.py", "sandbox_token.py", "visible_text", "owners", "review_wait",
+    "sandbox", "sandbox_egress.py", "sandbox_model.py", "sandbox_token.py", "visible_text",
+    "owners", "review_wait",
     "orchestrator", "gh_reads", "stable", "stable_worktree", "canary", "pull_request_body",
-    "heavy", "reproduction", "rework_report", "standard_senior.py", "low_risk_review.py",
-    "scratch_sweep")
+    "heavy", "short_wait.py", "reproduction", "rework_report", "standard_senior.py",
+    "low_risk_review.py", "scratch_sweep", "run_scratch.py")
 
 # The self-tests that take the longest, longest first, each a (name, argument). They start before
 # the others, so that the longest of all does not start last and add its whole time to the run.
@@ -1093,6 +1096,10 @@ def selftest():
          check_role_names("agents/x.md", "WAITING maintainer\n"), 1),
         ("WAITING with target on the maintainer fails",
          check_role_names("agents/x.md", "WAITING o/r#1 on the maintainer\n"), 1),
+        ("WAITING on the maintainer with no target fails",
+         check_role_names("agents/x.md", "WAITING on the maintainer\n"), 1),
+        ("the old report prefix fails",
+         check_role_names("agents/x.md", "MAINTAINER <url>\nMAINTAINER https://x.y/1\n"), 2),
         ("needs-maintainer fails",
          check_role_names("agents/x.md", "needs-maintainer\n"), 1),
         ("a quoted route fails",
