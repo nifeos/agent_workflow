@@ -593,7 +593,6 @@ class Step:
         launcher's proof would then start its `kind` of senior. `new` says that this pass made
         `entry`."""
         round_, junior, stale = self.round, self.junior, self.stale
-        security = junior.load_beside('senior_model', junior.SENIOR_MODEL_PATH).security_refusal
 
         def proof():
             node = self.fallback.read(pull_request, round_.gh_read)
@@ -606,7 +605,7 @@ class Step:
                                              stale.wait_author_trusted, self.classes,
                                              junior.junior_state)
             return self.fallback.refusal(node, pull_request, stale, stale.wait_author_trusted,
-                                         security, junior.junior_state)
+                                         junior.junior_state)
 
         try:
             reason = round_.read(proof)
@@ -651,9 +650,6 @@ def sonnets(round_, passing, free, limit, allowed):
     stale.load_review_trust = round_.review_trust
     seniors = round_.policy['claude_seniors']
     classes = security = None
-    if seniors > 0:
-        classes = junior.load_beside('senior_model', junior.SENIOR_MODEL_PATH)
-        security = junior.load_beside('security_senior', junior.SECURITY_SENIOR_PATH)
     asks = junior.load_beside('orchestrator_asks', os.path.join(
         os.path.dirname(os.path.abspath(__file__)), 'orchestrator_asks.py'))
     try:
@@ -701,12 +697,11 @@ def sonnets(round_, passing, free, limit, allowed):
             except junior.Failure:
                 round_.count('sonnet-ledger-unread')
                 return free, allowed, True
-            if seniors > 0:
-                reason = step.refused()
-                if reason is not None:
-                    round_.count('claude-rests', reason)
-                    return free, allowed, False
-                live, probing = step.live(), step.probing()
+            reason = step.refused()
+            if reason is not None:
+                round_.count('claude-rests', reason)
+                return free, allowed, False
+            live, probing = step.live(), step.probing()
         known = [state for state in step.states
                  if state.get('agent') in (*junior.LANE_ROLES, junior.AGENT)
                  and str(state.get('pull_request')).lower() == key]
@@ -834,6 +829,6 @@ def sonnets(round_, passing, free, limit, allowed):
         if probing or said not in ('started', 'failed'):
             return free, allowed, said not in ('started', 'failed')
     else:
-        if seniors > 0 and not behind and number == 0:
+        if not behind and number == 0:
             round_.security_lanes = True
     return free, allowed, False
