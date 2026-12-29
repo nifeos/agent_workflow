@@ -151,8 +151,6 @@ SCRATCH = 'pr-review'
 BOARD = 'is:pr is:open is:public draft:true archived:false org:nifeos org:partsfoundry'
 OPEN_BOARD = 'is:pr is:open is:public archived:false org:nifeos org:partsfoundry'
 WAITS_ON_A_PERSON = ('needs-architect', 'needs-bench')
-ORIGIN = (r'(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)'
-          r'{}(?:\.git)?/?')
 
 
 def pull_request_of(node):
@@ -281,8 +279,7 @@ class Step:
 
     def of_repository(self, directory, repository):
         url = self.git(directory, 'remote', 'get-url', 'origin')
-        return url is not None and re.fullmatch(
-            ORIGIN.format(re.escape(repository)), url.strip().lower()) is not None
+        return url is not None and self.junior.is_origin_of(url, repository)
 
     def clones(self, repository):
         """A generator of `(directory, blocks)` for at most `CLONES` of the directories that

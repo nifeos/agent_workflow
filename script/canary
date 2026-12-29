@@ -1332,6 +1332,8 @@ else:
         ends well, with its row in the store; `lane` may give one for each name."""
         worktree = self.path('worktree')
         subprocess.run(['git', 'init', '-q', worktree], check=True, timeout=WAIT_SECONDS)
+        subprocess.run(['git', '-C', worktree, 'remote', 'add', 'origin',
+                        'https://github.com/o/r.git'], check=True, timeout=WAIT_SECONDS)
         subprocess.run(['git', '-C', worktree, '-c', 'user.name=t', '-c',
                         'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m',
                         'one'], check=True, timeout=WAIT_SECONDS)

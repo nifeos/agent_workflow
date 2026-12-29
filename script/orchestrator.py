@@ -92,7 +92,9 @@ on the host that starts runs has this code, and takes it out before one goes bac
 Name: provisional, `starts_per_day`, minted 2026-12-22 (UTC) by lane/388-orchestrator-pass;
 `seat_first`, `seat_skip` and `seats_max`, minted 2026-12-23 (UTC) by lane/388-pass-seat-policy;
 `new_work_status`, minted 2026-12-26 (UTC) by lane/696-hold-new-work; `[budget]` and
-`session_tokens`, minted 2026-12-26 (UTC) by lane/375-spend-limits.
+`session_tokens`, minted 2026-12-26 (UTC) by lane/375-spend-limits; `SHUTDOWN_REASON`,
+`set_shutdown`, `stopped_reason` and the gate key `reason` with its value `shutdown`, minted
+2026-12-29 (UTC) by lane/849-shutdown.
 
 THE STATE. `default_state_path()` is `$XDG_STATE_HOME/agent_workflow/orchestrator.json`, else
 `~/.local/state/agent_workflow/orchestrator.json`. Every read-modify-write holds an exclusive
@@ -124,6 +126,14 @@ keeps the mark when it pauses a stopped fleet and drops it when it starts one.
 string. The mark is not a third word because every reader of the gate then refuses as it does for a
 pause, with the same line, and so does a checkout from before the mark, to which a third word is an
 unknown gate.
+
+A gate that the host's shutdown closed carries `"reason": "shutdown"` beside `stopped`, which
+`set_shutdown(path)` writes, for `script/orchestrator shutdown`, and `stopped_reason(state)` gives
+when the gate is paused and has one. It tells that close from a pause or stop by a person, for
+nifeos/agent_workflow#387. `set_shutdown` writes it over a started fleet only: a gate that a person
+paused or stopped keeps its `since` and `stopped` and gets no reason. A person's `stop` or `pause`
+removes the reason and keeps `since` and `stopped`, and a `start` drops all of it. A `reason` that
+is not a string damages the gate as another bad value does.
 
 ADMISSION AND THE QUEUE. `admit` reclaims rows whose launch pid is gone, then admits when a
 slot and the requester's `per_owner` cap allow and, under `order = "earliest-deadline-first"`,
@@ -296,6 +306,7 @@ LATEST = datetime.datetime.max.replace(tzinfo=datetime.timezone.utc)
 STARTED = 'started'
 PAUSED = 'paused'
 GATES = (STARTED, PAUSED)
+SHUTDOWN_REASON = 'shutdown'
 # A review's brief is kept in the state, so it has a cap.
 REVIEW_BRIEF_BYTES = 20000
 # How long past its timeout a review is held by a live pid.
@@ -545,12 +556,14 @@ def snapshot(path=None):
 
 
 def gate(state):
-    """The state's gate: `(word, since)`, and `(STARTED, None)` when it names none."""
+    """The state's gate: `(word, since)`, and `(STARTED, None)` when it names none. A `reason`,
+    when present, must be a string."""
     if 'gate' not in state:
         return STARTED, None
     value = state['gate']
     if (isinstance(value, dict) and value.get('state') in GATES
-            and isinstance(value.get('since'), str)):
+            and isinstance(value.get('since'), str)
+            and ('reason' not in value or isinstance(value['reason'], str))):
         return value['state'], value['since']
     raise Error(f'the state names no known gate: {json.dumps(value)}')
 
@@ -571,14 +584,18 @@ def require_open(path=None):
 def set_gate(word, path=None):
     """Set the state's gate to `word`; return `(word, since, changed)`.
 
-    The word the state already names keeps its `since` and writes nothing. A damaged gate raises,
-    for every word.
+    The word the state already names keeps its `since` and writes nothing, except that a pause
+    removes a `reason` and saves. A damaged gate raises, for every word.
     """
     path = default_state_path() if path is None else path
     with locked(path):
         state = load_state(path)
         old_word, old_since = gate(state)
         if old_word == word:
+            if word == PAUSED and 'reason' in state['gate']:
+                del state['gate']['reason']
+                save_state(path, state)
+                return old_word, old_since, True
             return old_word, old_since, False
         state['gate'] = {'state': word, 'since': utc_now()}
         save_state(path, state)
@@ -596,11 +613,41 @@ def stopped_since(state):
     raise Error(f"the state names no known gate: {json.dumps(state['gate'])}")
 
 
+def stopped_reason(state):
+    """The gate's `reason` when it is paused and has one; else None."""
+    word, _since = gate(state)
+    if word != PAUSED:
+        return None
+    return state['gate'].get('reason')
+
+
+def set_shutdown(path=None):
+    """Pause the fleet because the host is shutting down; return the time it closed with.
+
+    A stopped gate keeps its time and writes nothing, and a pause by a person keeps its `since` and
+    writes nothing. A started fleet or no gate gets `stopped` and the shutdown reason.
+    """
+    path = default_state_path() if path is None else path
+    with locked(path):
+        state = load_state(path)
+        word, since = gate(state)
+        already = stopped_since(state)
+        if already is not None:
+            return already
+        if word == PAUSED:
+            return since
+        now = utc_now()
+        state['gate'] = {'state': PAUSED, 'since': now, 'stopped': now,
+                         'reason': SHUTDOWN_REASON}
+        save_state(path, state)
+        return now
+
+
 def set_stopped(path=None):
     """Pause the fleet and mark it stopped; return the time of the mark.
 
-    A pause keeps its `since`, and a stopped fleet keeps its mark and writes nothing. A damaged gate
-    raises.
+    A pause keeps its `since`, and a stopped fleet keeps its mark; a reason is removed and saved. A
+    damaged gate raises.
     """
     path = default_state_path() if path is None else path
     with locked(path):
@@ -608,6 +655,9 @@ def set_stopped(path=None):
         word, _since = gate(state)
         already = stopped_since(state)
         if already is not None:
+            if 'reason' in state['gate']:
+                del state['gate']['reason']
+                save_state(path, state)
             return already
         now = utc_now()
         if word == STARTED:

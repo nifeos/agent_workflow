@@ -54,7 +54,9 @@ new work waits until one that says it starts, hold the time of the first read of
 of the newest ("NEW WORK"); a pass that would ask and has no `new_work_status` removes both, so that
 a key added again starts the hours afresh. It
 is written through a temporary file and `os.replace`.
-`pass.log` has one line for each pass, and `chain.log` one for each chain ("THE CHAIN"). A
+`pass.log` has one line for each pass, and `chain.log` one for each chain ("THE CHAIN"). The
+folder also holds `findings.json` (0600), written by `agents/repo-owner/scripts/findings.py`, the
+state of the daily wait check. A
 `pass.json` that cannot be parsed refuses the pass, because
 the count of starts is unknown. A pass that holds the lock and fails writes `<time> pass: failed
 <error>` there and exits 1. The folder `pass-briefs/` (0700) holds one brief for each repository a
@@ -375,6 +377,13 @@ most `UNTRIAGED_HOURS` from its `at`. Just before a start the slots are read aga
 with the launcher of the checkout that `run_root` gives, in it. A start that does not answer with a
 session ends the step.
 
+A pass runs the daily wait check of `agents/repo-owner/scripts/findings.py` at most once a UTC day
+and records its findings in `findings.json` in its folder; the line of the pass notes
+`findings <n>` when it found any and `findings-unread (<message>)` when the check failed. A
+repository with an unread finding of the check is seated even when no other work is there, and the
+seat's brief carries `FINDINGS_BRIEF` with the findings; the pass marks them handed when that seat
+starts.
+
 A red main lifts a rest. An open issue with the label `main-red`, by an author that
 `trust.author_trusted` accepts, says that main is red in its repository. It is due when it has none
 of `[labels] holds`, no assignee; no
@@ -382,8 +391,8 @@ live row and no queue entry has it as its lane; no attempt to seat the repositor
 opened is under `REST_MINUTES` old and no seat that started since then ended under `REST_MINUTES`
 ago; fewer than `MAIN_RED_SEATS` seats that started since then have ended (a seat whose start cannot
 be read counts in both); its author is trusted; the launcher would start its lane; and nothing
-refuses it (`github_clear`). A due `main-red` issue that a `Not before:` line holds is not due, and
-one held by a line with no valid date is not due either, with no warning printed. A repository with
+refuses it (`github_clear`). A `main-red` issue that a `Not before:` line holds is not due, and
+neither is one whose line has no valid date; the pass prints no warning for it. A repository with
 a due issue is seated before any other, `seat_first`
 included, whatever rest or `nothing-new` stands, and its brief has `MAIN_RED_BRIEF` after the usual
 lines; the line of the pass has `main-red <reference>`. `seat_skip`, a hold, `seats_max`, the slots,
@@ -771,7 +780,9 @@ an entry of `untriaged`, are provisional, minted 2026-12-27 (UTC) in nifeos/agen
 minted 2026-12-28 (UTC) in nifeos/agent_workflow#819;
 `chain`, `CHAIN_SECONDS`, `wait_for_lock`, `checkout_commit`, `Round.chain`, `Round.credit`,
 `Round.github_word`, `chain.log` and its words are provisional, minted 2026-12-28 (UTC) by
-lane/772-chain-steps.
+lane/772-chain-steps. `FINDINGS_BRIEF`, `findings_for`, `daily_findings`, `findings.json`,
+`findings-unread` and the note `findings` are provisional, minted 2026-12-28 (UTC) by
+lane/852-daily-waits-check.
 """
 
 import contextlib
@@ -937,6 +948,13 @@ REMAINDER_BRIEF = (
     'launchable\n'
     'test says: close it, or file the work that is left.\n'
     '{issues}\n')
+# and the lines that the brief of a seat has for the daily check's findings
+FINDINGS_BRIEF = (
+    'The daily check found these waits in this repository. Ask one question of each wait: is it\n'
+    'still true, and does what it waits for depend on this? Fix the wait or comment on the issue.\n'
+    'A hold is readable when the issue has a dependency, a `Not before:` date or a `Waits for:`\n'
+    'line in its body.\n'
+    '{findings}\n')
 # and the lines before the executive's temporary directions, which end such a brief
 SEAT_TEXT_BRIEF = (
     'The executive\'s temporary directions for this seat follow. They override no ruling, hold\n'
@@ -1411,7 +1429,7 @@ class ReadFailed(Exception):
 def seat_scripts(junior):
     """The repo-owner scripts that the seating tests call, and their settings."""
     loaded = {name: junior.load_repo_script(name)
-              for name in ('lease', 'triage', 'deps', 'trust', 'ruling')}
+              for name in ('lease', 'triage', 'deps', 'trust', 'ruling', 'findings')}
     return types.SimpleNamespace(settings=loaded['triage'].config.load(), **loaded)
 
 
@@ -2011,7 +2029,7 @@ def own_line(body, named, entry):
     wrote for the record `entry`: `none`, with exactly the time in its `written`."""
     if entry is None or 'written' not in entry or named[1] != 'none':
         return False
-    since = SINCE.match(body[named.end(1) + 1:])
+    since = SINCE.match(body[owner_span(body, named)[1]:])
     return since is not None and since[1] == entry['written']
 
 
@@ -2155,11 +2173,20 @@ def parse_returns(out, count):
     return found
 
 
+def owner_span(body, named):
+    """Where the owner that the match `named` found in `body` begins and ends, with the backticks
+    around it when it has them.
+    Name: provisional, minted 2026-12-28 (UTC) by lane/475-cleanup-fourth-batch."""
+    start, end = named.span(1)
+    return (start - 1, end + 1) if body[end:end + 1] == '`' else (start, end)
+
+
 def reowned(body, named, owner, at):
     """`body` with the owner that the match `named` of the lane line found replaced by `owner`,
     since `at`; nothing else changes."""
-    rest = SINCE.sub('', body[named.end(1) + 1:], count=1)
-    return f'{body[:named.start(1) - 1]}`{owner}` since {at}{rest}'
+    start, end = owner_span(body, named)
+    rest = SINCE.sub('', body[end:], count=1)
+    return f'{body[:start]}`{owner}` since {at}{rest}'
 
 
 # ---- the pass ----------------------------------------------------------------------------------
@@ -3634,6 +3661,27 @@ class Round:
                         f"circle {scripts.deps.circle_text(cycle, found['issues'])}")
         return self.waiting_map
 
+    def findings_for(self, repository):
+        """The daily check's findings of `repository` that no owner seat has read yet."""
+        return self.scripts().findings.pending(folder(self.module), repository)
+
+    def daily_findings(self, scripts):
+        """Run the daily wait check once a UTC day and record its findings."""
+        if self.dry:
+            return
+        path = folder(self.module)
+        if not scripts.findings.due(path, self.clock()):
+            return
+        try:
+            found = self.read(scripts.findings.check, scripts.settings, self.trust(scripts),
+                              self.gh_read, self.clock())
+        except ReadFailed as err:
+            self.notes.append(f'findings-unread ({err})')
+            return
+        scripts.findings.record(path, found, self.clock())
+        if found:
+            self.notes.append(f'findings {len(found)}')
+
     def cap(self):
         """script/unfinished_cap.py, loaded once in a pass."""
         if self.cap_module is None:
@@ -3697,6 +3745,7 @@ class Round:
         if word is not None:
             return word
         scripts = self.scripts()
+        self.daily_findings(scripts)
         names = self.repositories(scripts.settings)
         if not names:
             return None
@@ -4066,7 +4115,7 @@ class Round:
             elif reason := self.nothing_new(scripts, repository, activity):
                 (self.leave_out if reason == 'cap' else self.drop)(repository, reason)
                 continue
-            elif not any(counts):
+            elif not any(counts) and not self.findings_for(repository):
                 self.drop(repository, 'no-work')
                 continue
             times = [at for at in (tried, seat and seat[0]) if at is not None]
@@ -4283,6 +4332,9 @@ class Round:
                 words = line.split()
                 if len(words) > 1 and words[1] in ('owner', 'review'):
                     return words[0], capped
+        pending = self.findings_for(repository)
+        if pending:
+            return f'findings {len(pending)}', capped
         return None, capped
 
     def upkeep(self, scripts, repository, counts):
@@ -4372,9 +4424,7 @@ class Round:
         listed = sorted([issue['number'], issue.get('body') or '',
                          sorted(label['name'] for label in issue.get('labels', []))]
                         for issue in found)
-        # without the reasons of the blockers, which hold the time of a landing: closing an issue
-        # again must not count as a change
-        listed += [re.sub(r' \([^()]*\)', '', line) for line in claim_lines]
+        listed += claim_lines
         digest = hashlib.sha256(json.dumps(listed).encode('utf-8')).hexdigest()
         if old:
             digest = entry['issues']
@@ -4419,6 +4469,7 @@ class Round:
                 self.notes.append(f'{part}({why})')
         used = ' '.join(['seat-text', repository, *(name for name, _text in texts)])
         remainders = [] if repository in self.red else self.remainders.get(repository, [])
+        pending = self.findings_for(repository)
         if self.dry:
             for found, parts in remainders:
                 print(f"remainder {found} {' '.join(parts)}")
@@ -4438,6 +4489,9 @@ class Round:
         if remainders:
             text += REMAINDER_BRIEF.format(issues='\n'.join(
                 f"{found} ({' '.join(parts)})" for found, parts in remainders))
+        if pending:
+            text += FINDINGS_BRIEF.format(
+                findings='\n'.join(f'- {finding}' for _key, finding in pending))
         if texts:
             # joined and never formatted, since it may hold braces
             text += SEAT_TEXT_BRIEF + '\n\n'.join(body for _name, body in texts) + '\n'
@@ -4445,6 +4499,9 @@ class Round:
         outcome = self.begin(['start', root, brief, '--agent', self.junior.SEAT_ROLE,
                               '--repository', repository, '--parent', 'none', '--detach'], at,
                              'seat', repository, root)
+        if pending and outcome in ('started', 'queued'):
+            self.scripts().findings.mark_handed(
+                folder(self.module), repository, [key for key, _text in pending], self.clock())
         if texts and outcome in ('started', 'queued'):
             self.notes.append(used)
         if remainders and outcome in ('started', 'queued'):
@@ -5124,6 +5181,8 @@ def selftest(junior, module):
             self.waiting_reads = 0
             self.waiting_fails = False
             self.waiting = None
+            self.findings_due = False
+            self.findings_found = []
             # the issues whose timeline was read
             self.timelines = []
             # the repositories whose issues were read, and the reads of the lease issue
@@ -5226,6 +5285,21 @@ def selftest(junior, module):
             return {'issues': {issue['ref'].lower(): issue for issue in issues},
                     'order': order, 'cycles': cycles}
 
+        def findings_due_now(self, _folder, _now):
+            return self.findings_due
+
+        def findings_check(self, _settings, _trusted, _run, _now):
+            return list(self.findings_found)
+
+        def findings_record(self, folder, found, now):
+            return shipped.findings.record(folder, found, now)
+
+        def findings_pending(self, folder, repository):
+            return shipped.findings.pending(folder, repository)
+
+        def findings_mark_handed(self, folder, repository, keys, now):
+            return shipped.findings.mark_handed(folder, repository, keys, now)
+
         def item(self, name, number, run=None):
             self.items.append(f'{name}#{number}')
             return (name, number)
@@ -5297,7 +5371,11 @@ def selftest(junior, module):
                     ACCEPTED=shipped.trust.ACCEPTED),
                 ruling=types.SimpleNamespace(asks=self.asks, LABEL=shipped.ruling.LABEL,
                                              OWNER_HOLD=shipped.ruling.OWNER_HOLD,
-                                             HOLD=shipped.ruling.HOLD))
+                                             HOLD=shipped.ruling.HOLD),
+                findings=types.SimpleNamespace(
+                    due=self.findings_due_now, check=self.findings_check,
+                    record=self.findings_record, pending=self.findings_pending,
+                    mark_handed=self.findings_mark_handed))
 
     class Result:
         def __init__(self, code, out, err, commands, gh):
@@ -6494,6 +6572,37 @@ def selftest(junior, module):
                        (tree() == before, os.path.exists(os.path.dirname(brief_file('o/r'))),
                         r.commands.calls, r.lines[:-1], 'would seat o/r (o/r#1)' in r.parts),
                        (True, False, [], ['skip o/s no-work', 'would seat o/r (o/r#1)'], True))
+
+            with scratch():
+                world = World('o/r')
+                world.add('o/r', ready=[])
+                world.findings_due = True
+                world.findings_found = [{
+                    'key': 'hold:o/r#1', 'kind': 'hold',
+                    'text': 'hold o/r#1 (needs-owner) names no readable wait',
+                    'repositories': ['o/r']}]
+                r = once(gh=Allowance(world=world))
+                expect('pass seats a repository for a finding',
+                       (seats_of(r), contents(brief_file('o/r')), 'findings 1' in r.parts,
+                        shipped.findings.pending(folder(module), 'o/r')),
+                       (['o/r'],
+                        SEAT_BRIEF.format(repository='o/r') + FINDINGS_BRIEF.format(
+                            findings='- hold o/r#1 (needs-owner) names no readable wait'),
+                        True, []))
+                world.findings_due = False
+                world.add('o/r', ready=[])
+                at = now + datetime.timedelta(hours=3)
+                # a sweep ran just before the later pass, so it does not hold back the seat
+                before = int((now - at).total_seconds() // 60) + 10
+                ran('8', minutes=before)
+                launch_row('ses_' + 'v' * 26, before)
+                second = once(gh=Allowance(world=world), at=at)
+                expect('pass leaves a handed finding alone',
+                       (seats_of(second),
+                        [call for call in second.commands.calls if call[2] == 'start'],
+                        [line for line in second.lines if line.startswith('seat ')],
+                        'no-work 1' in second.parts),
+                       ([], [], [], True))
 
             # -- the seating values and the cap --
 
@@ -10385,6 +10494,23 @@ def selftest(junior, module):
                 expect('return held: a junior with no ledger row',
                        (r.code, seniors(r), parts_of(r)),
                        (0, [], [f'return-held {pr} (unknown parent)']))
+
+            with scratch():
+                state = ended()
+                bare = body_of(state['owner']).replace(f"`{state['owner']}`", state['owner'])
+                gh = Pulls().open(state, body=bare)
+                r = passed(returning(), gh)
+                expect('return an owner line without backticks', (len(seniors(r)), gh.edits),
+                       (1, [(pr, lane_line('none', now_minutes)
+                             + body_of('x')[len(lane_line('x')):])]))
+                own = 'opencode@h/x since 2026-12-01T09:00Z, and more'
+                found = [f'**Lane:** `lane/x` · **Owner:** {text}' for text in
+                         (own, own.replace('opencode@h/x', '`opencode@h/x`'), 'none since x')]
+                expect('reowned keeps the rest of the line, with and without backticks',
+                       [reowned(body, junior.OWNER_LINE.search(body), 'none', 'T')
+                        for body in found],
+                       ['**Lane:** `lane/x` · **Owner:** `none` since T, and more'] * 2
+                       + ['**Lane:** `lane/x` · **Owner:** `none` since T since x'])
 
             got = []
             for body in ('', 'no lane line\n'):
