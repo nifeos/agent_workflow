@@ -190,6 +190,11 @@
     "owner": "senior-engineer",
     "description": "Read and write a pull request's body, and refuse a write that would undo a change made since the read."
   },
+  "fleet_owner": {
+    "script": "script/fleet_owner.py",
+    "owner": "senior-engineer",
+    "description": "Add the Fleet field to a lane's first line, and read the host from an owner string or this host."
+  },
   "close_pull_request": {
     "script": "script/close_pull_request",
     "owner": "senior-engineer",

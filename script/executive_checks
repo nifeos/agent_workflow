@@ -3,17 +3,27 @@
 
     script/executive_checks dial
     script/executive_checks waits
+    script/executive_checks set <dial> <value>
     script/executive_checks timer on
     script/executive_checks timer off
     script/executive_checks --selftest
 
 `dial` starts one short run of `agents/executive.md` with the written procedure "The hourly dial
 check" from `skills/executive-checks/SKILL.md`; `waits` starts one with "The daily waits check".
-The short run is `opencode run --standalone --agent executive --model
-vercel/deepseek/deepseek-v4.1-flash-1214 --format json --session <new> --title <title> -- <prompt>`,
-in the repository root, with the child environment `child_environment` builds and a limit of
-`RUN_TIMEOUT_SECONDS` (840) seconds. A nonzero exit code is returned as it is. A failed run appends
+The short run is `opencode run --standalone --agent executive --model <model> --format json
+--session <new> --title <title> -- <prompt>`, in the repository root, with the child environment
+`child_environment` builds and a limit of `RUN_TIMEOUT_SECONDS` (840) seconds. `<model>` comes from
+`route_model(env, False)`: the model that the host's route file (`OPENCODE_CONFIG`, checked by
+`route_file`) names for the executive, with `MODEL` (`vercel/deepseek/deepseek-v4.1-flash-1214`) as
+the shipped default when no route file is named. With `max_effort=True`, `route_model` returns
+`gateway/<MAX_MODEL_KEY>` when the route file declares that model. A nonzero exit code is returned
+as it is. A failed run appends
 `<UTC> <name>: the run failed (<reason>)` to `executive-message.md` beside the host's policy file.
+
+`set` checks the dial's limit, refuses a dial that a `## Holds` bullet in `directions.md` names,
+checks that the new policy loads and keeps a copy `orchestrator.toml.bak-<UTC time>`; it refuses a
+launched session, and a ledger row whose `agent_type` is not `executive`. It prints
+`set <dial> = <value>; copy <backup path>`.
 
 `timer on` installs the four systemd user units `agent-workflow-executive-dial.service`,
 `agent-workflow-executive-dial.timer`, `agent-workflow-executive-waits.service` and
@@ -35,25 +45,29 @@ repository root, and puts `script/session_path` first on `PATH`. A refusal or fa
 exits 2.
 
 BUGS. A check run depends on the host's `exec-scripts/reading.sh` and `waits.py` when present. The
-run holds every permission until item 4 of nifeos/agent_workflow#864 lands. The command refuses a
-launched session by environment or ledger, as `script/opencode_junior.inside_lane_session` does,
-and a session that unset the launcher's variables and is no descendant of a launcher reads as a
-person. The host must enable lingering for a user timer to run while nobody is logged in. A
-changed unit file reaches a host only when a person runs `timer on` again. A check run neither
-reads nor writes a provider hold. A nonzero exit may be a run that recovered from an error and
-finished, so the run's line in `dial-log.md` shows whether it finished.
+run holds every permission until item 4 of nifeos/agent_workflow#864 lands. Every command but set
+refuses a launched session by environment or ledger, as `script/opencode_junior.inside_lane_session`
+does, and a session that unset the launcher's variables and is no descendant of a launcher reads as
+a person. `set` under a harness that sets no `OPENCODE_SESSION_ID` is not checked against the
+ledger. `set` drops a comment at the end of the dial's line; the copy keeps it. The host must
+enable lingering for a user timer to run while nobody is logged in. A changed unit file reaches a
+host only when a person runs `timer on` again. A check run neither reads nor writes a provider
+hold. A nonzero exit may be a run that recovered from an error and finished, so the run's line in
+`dial-log.md` shows whether it finished.
 
 Name: provisional, minted 2026-12-28 (UTC) by lane/864-executive-checks (nifeos/agent_workflow#864):
-`script/executive_checks` with commands `dial`, `waits`, `timer on` and `timer off` and the names
-`ROOT`, `SKILL`, `CHECKS`, `MODEL`, `RUN_TIMEOUT_SECONDS`, `CheckError`, `find_opencode`,
-`load_skill`, `procedure`, `child_environment`, `run_check`, `inside`, `inside_session`,
-`message_path`, `note_failure`, `checkout_word`, `turn_on`, `turn_off`, `main` and `selftest`;
-`skills/executive-checks/SKILL.md` with the heading `The executive's checks` and the sections `The
-hourly dial check` and `The daily waits check`; the files
+`script/executive_checks` with commands `dial`, `waits`, `set <dial> <value>`, `timer on` and
+`timer off` and the names `ROOT`, `SKILL`, `CHECKS`, `MODEL`, `RUN_TIMEOUT_SECONDS`, `CheckError`,
+`find_opencode`, `load_skill`, `procedure`, `child_environment`, `run_check`, `inside`,
+`inside_session`, `message_path`, `note_failure`, `checkout_word`, `turn_on`, `turn_off`, `main` and
+`selftest`; `skills/executive-checks/SKILL.md` with the heading `The executive's checks` and the
+sections `The hourly dial check` and `The daily waits check`; the files
 `agent-workflow-executive-dial.service`, `agent-workflow-executive-dial.timer`,
 `agent-workflow-executive-waits.service` and `agent-workflow-executive-waits.timer`;
 `executive-message.md`; and in `script/orchestrator`, `executive_message_lines`, `MESSAGE_FILE` and
-`MESSAGE_SIZE_MAX`.
+`MESSAGE_SIZE_MAX`. Names minted 2026-12-29 (UTC) by lane/864-executive-deepseek: `MAX_MODEL_KEY`,
+`route_file`, `route_model`, `DIALS`, `holds_keys`, `held_keys`, `parse_dial`, `replace_dial`,
+`set_dial` and `inside_set`.
 """
 
 import datetime
@@ -73,7 +87,16 @@ import contextlib
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SKILL = os.path.join(ROOT, 'skills', 'executive-checks', 'SKILL.md')
 MODEL = 'vercel/deepseek/deepseek-v4.1-flash-1214'
+MAX_MODEL_KEY = 'deepseek-v4.1-flash-max'
 RUN_TIMEOUT_SECONDS = 840
+DIALS = {
+    'slots': ('host', 'int', 1, 24),
+    'unfinished_limit': ('host', 'int', 16, 32),
+    'unfinished_exempt': ('host', 'list', None, None),
+    'seats_max': ('pass', 'int', 0, 4),
+    'starts_per_day': ('pass', 'int', 0, None),
+    'seat_first': ('pass', 'list', None, None),
+}
 CHECKS = {'dial': ('The hourly dial check', 'hourly dial check', 'executive dial check'),
           'waits': ('The daily waits check', 'daily waits check', 'executive waits check')}
 GUARD = ("executive_checks: only a person or a timer runs this; this is a session the launcher "
@@ -106,6 +129,250 @@ def _timer_module():
         _MODULES['timer'] = _load_module(
             'orchestrator_timer', os.path.join(ROOT, 'script', 'orchestrator_timer.py'))
     return _MODULES['timer']
+
+
+def route_file(env):
+    """The host's route file that `OPENCODE_CONFIG` names, as `script/opencode_junior` checks it,
+    or None when the variable is unset or empty."""
+    junior = _load_module('opencode_junior', os.path.join(ROOT, 'script', 'opencode_junior'))
+    try:
+        return junior.check_route_file(env)
+    except junior.Failure as err:
+        raise CheckError(str(err))
+
+
+def route_model(env, max_effort=False):
+    """The model the host's route file names for the executive, or `MODEL` when no route file is
+    named."""
+    route = route_file(env)
+    if route is None:
+        return MODEL
+    providers = route.get('providers') if isinstance(route.get('providers'), dict) else {}
+    gateway = providers.get('gateway') if isinstance(providers.get('gateway'), dict) else {}
+    models = gateway.get('models') if isinstance(gateway.get('models'), dict) else {}
+    if max_effort and MAX_MODEL_KEY in models:
+        return f'gateway/{MAX_MODEL_KEY}'
+    junior = _load_module('opencode_junior', os.path.join(ROOT, 'script', 'opencode_junior'))
+    agents = route.get('agents') if isinstance(route.get('agents'), dict) else {}
+    chosen = set()
+    for key, entry in agents.items():
+        if key in junior.ROLES and isinstance(entry, dict):
+            model = entry.get('model')
+            if isinstance(model, str) and model:
+                chosen.add(model)
+    if not chosen:
+        entry = agents.get('orchestrator')
+        if isinstance(entry, dict):
+            model = entry.get('model')
+            if isinstance(model, str) and model:
+                chosen.add(model)
+    if len(chosen) == 1:
+        return next(iter(chosen))
+    if not chosen and len(models) == 1:
+        return f'gateway/{next(iter(models))}'
+    raise CheckError('the route file does not name one model for the executive')
+
+
+_HOLDS_HEADING = re.compile(r'^##[ \t]+Holds[ \t]*$')
+_ANY_HEADING = re.compile(r'^#{1,6}[ \t]')
+_HOLD_BULLET = re.compile(r'^\s*[-*+]\s+`?([A-Za-z_][A-Za-z0-9_]*)`?\s*=')
+_SECTION_HEADER = re.compile(r'^\s*\[([^\]\s]+)\]\s*(?:#.*)?$')
+_SEAT_FIRST = re.compile(r'^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$')
+_UNFINISHED_EXEMPT = re.compile(r'^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(#[1-9][0-9]*)?$')
+
+
+def holds_keys(text):
+    """The dials that the bullets of the `## Holds` section of `text` open with."""
+    found = set()
+    collecting = False
+    for line in text.splitlines():
+        if collecting:
+            if _ANY_HEADING.match(line):
+                collecting = bool(_HOLDS_HEADING.match(line))
+                continue
+            match = _HOLD_BULLET.match(line)
+            if match and match.group(1) in DIALS:
+                found.add(match.group(1))
+        elif _HOLDS_HEADING.match(line):
+            collecting = True
+    return found
+
+
+def held_keys(env):
+    """The dials that a `## Holds` section of `directions.md` beside the policy file names."""
+    path = os.path.join(os.path.dirname(message_path(env)), 'directions.md')
+    try:
+        with open(path, encoding='utf-8') as f:
+            text = f.read()
+    except FileNotFoundError:
+        return set()
+    except (OSError, UnicodeDecodeError) as err:
+        raise CheckError(f'cannot read {path}: {err}')
+    return holds_keys(text)
+
+
+def parse_dial(key, raw):
+    """The value of dial `key` parsed from JSON `raw` and checked against its limit."""
+    _section, kind, low, high = DIALS[key]
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        raise CheckError(f'the value of {key} is not JSON')
+    if kind == 'int':
+        if type(value) is not int:
+            raise CheckError(f'{key} must be an integer')
+        if low is not None and value < low or high is not None and value > high:
+            if high is None:
+                raise CheckError(f'{key} must be at least {low}')
+            raise CheckError(f'{key} must be from {low} to {high}')
+        return value
+    names = f'{key} must be a list of <owner>/<repo> names'
+    if key == 'unfinished_exempt':
+        names += ' or <owner>/<repo>#<N>'
+    if (not isinstance(value, list)
+            or not all(isinstance(entry, str) and entry for entry in value)):
+        raise CheckError(names)
+    pattern = _SEAT_FIRST if key == 'seat_first' else _UNFINISHED_EXEMPT
+    if not all(pattern.fullmatch(entry) for entry in value):
+        raise CheckError(names)
+    return value
+
+
+def replace_dial(text, key, value):
+    """`text` with dial `key` set to `value` in its section, every other line unchanged."""
+    section, kind, _low, _high = DIALS[key]
+    rendered = str(value) if kind == 'int' else json.dumps(value)
+    header = re.compile(r'^\s*\[' + re.escape(section) + r'\]\s*(?:#.*)?$')
+    lines = text.splitlines(keepends=True)
+    start = next((i for i, line in enumerate(lines)
+                  if header.match(line.rstrip('\r\n'))), None)
+    if start is None:
+        if text and not text.endswith('\n'):
+            text += '\n'
+        if text.strip() and not text.endswith('\n\n'):
+            text += '\n'
+        return text + f'[{section}]\n{key} = {rendered}\n'
+    end = len(lines)
+    for i in range(start + 1, len(lines)):
+        if _SECTION_HEADER.match(lines[i].rstrip('\r\n')):
+            end = i
+            break
+    pattern = re.compile(r'^(\s*)' + re.escape(key) + r'\s*=')
+    for i in range(start + 1, end):
+        line = lines[i]
+        match = pattern.match(line)
+        if match:
+            body = line.rstrip('\r\n')
+            ending = line[len(body):]
+            lines[i] = f'{match.group(1)}{key} = {rendered}{ending}'
+            return ''.join(lines)
+    insert = f'{key} = {rendered}\n'
+    if end < len(lines):
+        lines.insert(end, insert)
+        return ''.join(lines)
+    if lines and not lines[-1].endswith(('\n', '\r')):
+        lines[-1] += '\n'
+    lines.append(insert)
+    return ''.join(lines)
+
+
+def set_dial(key, raw, env, now=None):
+    """Set dial `key` to JSON `raw` in the policy file, keeping a copy, and return the rendered
+    value and the backup path."""
+    if key not in DIALS:
+        raise CheckError(f'{key} is not one of the executive dials: slots, unfinished_limit, '
+                         'seats_max, starts_per_day, seat_first, unfinished_exempt')
+    value = parse_dial(key, raw)
+    if key in held_keys(env):
+        raise CheckError(f'a hold in directions.md names {key}; change the hold first')
+    orchestrator = _load_module('orchestrator', os.path.join(ROOT, 'script', 'orchestrator.py'))
+    path = orchestrator.policy_path(env)
+    try:
+        with open(path, encoding='utf-8') as f:
+            text = f.read()
+    except (OSError, UnicodeDecodeError) as err:
+        raise CheckError(f'cannot read {path}: {err}')
+    new = replace_dial(text, key, value)
+    folder = os.path.dirname(path) or '.'
+    temp = None
+    try:
+        fd, temp = tempfile.mkstemp(dir=folder, prefix='.orchestrator-', suffix='.toml')
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            f.write(new)
+        check_env = dict(env)
+        check_env[orchestrator.POLICY_ENV] = temp
+        try:
+            orchestrator.load_policy(check_env, announce=False)
+        except orchestrator.Error as err:
+            raise CheckError(f'the new policy does not load: {err}')
+    except OSError as err:
+        raise CheckError(f'cannot write {path}: {err}')
+    finally:
+        if temp is not None:
+            try:
+                os.unlink(temp)
+            except OSError:
+                pass
+    section, kind, _low, _high = DIALS[key]
+    rendered = str(value) if kind == 'int' else json.dumps(value)
+    if now is None:
+        now = datetime.datetime.now(datetime.timezone.utc)
+    elif now.tzinfo is None:
+        now = now.replace(tzinfo=datetime.timezone.utc)
+    stamp = now.astimezone(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+    backup = path + '.bak-' + stamp
+    number = 2
+    while os.path.exists(backup):
+        backup = path + '.bak-' + stamp + '-' + str(number)
+        number += 1
+    try:
+        shutil.copy2(path, backup)
+        mode = os.stat(path).st_mode & 0o7777
+        fd, temp = tempfile.mkstemp(dir=folder, prefix='.orchestrator-', suffix='.toml')
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            f.write(new)
+        os.chmod(temp, mode)
+        os.replace(temp, path)
+        temp = None
+    except OSError as err:
+        raise CheckError(f'cannot write {path}: {err}')
+    finally:
+        if temp is not None:
+            try:
+                os.unlink(temp)
+            except OSError:
+                pass
+    return rendered, backup
+
+
+def inside_set(env, ancestor=None):
+    """Whether the `set` command must be refused: a launched session, a launcher ancestor, or a
+    ledger row whose `agent_type` is not `executive`."""
+    if 'OPENCODE_JUNIOR_LAUNCHED' in env:
+        return True
+    junior = _load_module('opencode_junior', os.path.join(ROOT, 'script', 'opencode_junior'))
+    if ancestor is None:
+        ancestor = junior.launcher_ancestor
+    try:
+        if ancestor() is not None:
+            return True
+    except junior.Failure:
+        return True
+    except Exception as err:
+        if type(err).__name__ == 'Failure' and type(err).__module__ == 'opencode_junior':
+            return True
+        raise
+    session = env.get('OPENCODE_SESSION_ID')
+    if session:
+        ids = _load_module('agent_id', os.path.join(ROOT, 'script', 'agent_id'))
+        try:
+            rows = ids.read_rows(ids.default_ledger(env))
+            record = ids.by_handle(ids.agents(rows), session)
+        except OSError:
+            record = None
+        if record is not None and record.get('agent_type') != 'executive':
+            return True
+    return False
 
 
 def load_skill(root=ROOT):
@@ -215,8 +482,9 @@ def run_check(name, env=None, root=ROOT, runner=None, which=shutil.which):
               "check.")
     session = 'ses_' + secrets.token_hex(13)
     binary = find_opencode(env, which)
-    argv = [binary, 'run', '--standalone', '--agent', 'executive', '--model', MODEL,
-            '--format', 'json', '--session', session, '--title', title, '--', prompt]
+    argv = [binary, 'run', '--standalone', '--agent', 'executive', '--model',
+            route_model(env, False), '--format', 'json', '--session', session, '--title', title,
+            '--', prompt]
     child = child_environment(root, env)
     if runner is None:
         def runner(args, **options):
@@ -305,11 +573,25 @@ def turn_off(env, command):
 
 
 def main(argv, env=None, command=None, which=shutil.which, runner=None, inside_session=None,
-         word=None):
+         inside_set=inside_set, word=None):
     env = os.environ if env is None else env
     args = argv[1:]
     if args == ['--selftest']:
         return selftest()
+    if args[:1] == ['set']:
+        if len(args) != 3:
+            print(__doc__.split('\n\n')[1], file=sys.stderr)
+            return 2
+        if inside_set(env):
+            print(GUARD, file=sys.stderr)
+            return 2
+        try:
+            rendered, backup = set_dial(args[1], args[2], env)
+        except CheckError as err:
+            print(f'executive_checks: {err}', file=sys.stderr)
+            return 1
+        print(f'set {args[1]} = {rendered}; copy {backup}')
+        return 0
     if args not in (['dial'], ['waits'], ['timer', 'on'], ['timer', 'off']):
         print(__doc__.split('\n\n')[1], file=sys.stderr)
         return 2
@@ -360,6 +642,8 @@ def selftest():
 
     cases = 0
     junior = _load_module('opencode_junior', os.path.join(ROOT, 'script', 'opencode_junior'))
+    orchestrator = _load_module('orchestrator', os.path.join(ROOT, 'script', 'orchestrator.py'))
+    ids = _load_module('agent_id', os.path.join(ROOT, 'script', 'agent_id'))
     files = junior.project_instructions(ROOT)
     ending = ("Follow only this written procedure. Skip the definition's `At the start` section, "
               "and never clear `executive-message.md`. A pause of the fleet does not stop this "
@@ -398,6 +682,13 @@ def selftest():
         except FileNotFoundError:
             return []
 
+    def read_text(path):
+        with open(path, encoding='utf-8') as f:
+            return f.read()
+
+    def backups(home):
+        return sorted(name for name in os.listdir(home) if '.bak-' in name)
+
     def config_files(content):
         if content is None:
             return None
@@ -415,10 +706,49 @@ def selftest():
     def which_found(name, path=None):
         return '/usr/bin/' + name
 
+    def route_fixture(models, agents=None):
+        return {
+            'providers': {
+                'gateway': {
+                    'package': '@opencode/ai/providers/openai-compatible',
+                    'settings': {
+                        'baseURL': 'https://gateway.example/v1',
+                        'apiKey': '{file:/nonexistent/key}',
+                    },
+                    'models': {key: {'name': key} for key in models},
+                }
+            },
+            'agents': agents or {},
+        }
+
+    def write_route(home, route, name='route.json'):
+        path = os.path.join(home, name)
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(route, f)
+        return path
+
+    base_policy = '[host]\nslots = 20\nunfinished_limit = 16\n\n[pass]\nseats_max = 4\n'
+    hold_directions = '## Holds\n\n- `unfinished_limit` = 16: until #861; then 24\n'
+
+    def policy_scratch(home, env, policy_text=base_policy, directions_text=hold_directions):
+        policy = os.path.join(home, 'orchestrator.toml')
+        with open(policy, 'w', encoding='utf-8') as f:
+            f.write(policy_text)
+        if directions_text is not None:
+            with open(os.path.join(home, 'directions.md'), 'w', encoding='utf-8') as f:
+                f.write(directions_text)
+        return policy, dict(env, AGENT_WORKFLOW_ORCHESTRATOR=policy)
+
+    def ledger_env(home, env, policy, agent_type, session='ses_0123456789abcdef0123456789'):
+        ledger = os.path.join(home, 'agents.jsonl')
+        ids.mint(ledger, None, 'opencode', handle=session, agent_type=agent_type)
+        return dict(env, AGENT_WORKFLOW_ORCHESTRATOR=policy, AGENT_WORKFLOW_LEDGER=ledger,
+                    OPENCODE_SESSION_ID=session)
+
     # 1. dial through main
     with scratch() as (home, env):
         binary = executable(home)
-        env = dict(env, OPENCODE_BIN=binary, OPENCODE_CONFIG='/keep/opencode.json',
+        env = dict(env, OPENCODE_BIN=binary,
                    REPO_OWNER_CONFIG='/keep/owner.toml', OPENCODE_JUNIOR_LAUNCHED='1',
                    OPENCODE_SESSION_ID='ses_old', OPENCODE_CONFIG_CONTENT='inherited')
         seen, commands = [], []
@@ -464,11 +794,97 @@ def selftest():
                 child.get('OPENCODE_CONFIG'), child.get('REPO_OWNER_CONFIG')),
                (os.path.join(ROOT, 'opencode'), '1', ROOT,
                 os.path.join(ROOT, 'script', 'session_path'), False, False,
-                '/keep/opencode.json', '/keep/owner.toml'))
+                None, '/keep/owner.toml'))
         expect('dial config contents',
                config_files(content)
                if files else ('OPENCODE_CONFIG_CONTENT' in child),
                files if files else False)
+
+    # 1b. dial through main takes the route file's model
+    with scratch() as (home, env):
+        binary = executable(home)
+        route = write_route(home, route_fixture(
+            ['deepseek-v4.1-flash'],
+            {'junior-engineer': {'model': 'gateway/deepseek-v4.1-flash'}}))
+        env = dict(env, OPENCODE_BIN=binary, OPENCODE_CONFIG=route)
+        seen = []
+
+        def runner(argv, **options):
+            seen.append((argv, options))
+            return 0
+
+        code, out, err = call(['dial'], env, runner=runner, which=which_found,
+                              command=recording_command, inside_session=lambda _env: False)
+        expect('dial route file model',
+               (code, out, err, len(seen), seen[0][0][6] if seen else None),
+               (0, '', '', 1, 'gateway/deepseek-v4.1-flash'))
+
+    # 1c. route_model
+    with scratch() as (home, env):
+        expect('route_model with no route gives MODEL', route_model(env), MODEL)
+        flash_route = write_route(home, route_fixture(
+            ['deepseek-v4.1-flash'],
+            {'junior-engineer': {'model': 'gateway/deepseek-v4.1-flash'}}), 'flash.json')
+        flash_env = dict(env, OPENCODE_CONFIG=flash_route)
+        expect('route_model takes the role model',
+               (route_model(flash_env), route_model(flash_env, max_effort=True)),
+               ('gateway/deepseek-v4.1-flash', 'gateway/deepseek-v4.1-flash'))
+        max_route = write_route(home, route_fixture(
+            ['deepseek-v4.1-flash', 'deepseek-v4.1-flash-max'],
+            {'junior-engineer': {'model': 'gateway/deepseek-v4.1-flash'}}), 'max.json')
+        max_env = dict(env, OPENCODE_CONFIG=max_route)
+        expect('route_model max effort takes the max key',
+               (route_model(max_env), route_model(max_env, max_effort=True)),
+               ('gateway/deepseek-v4.1-flash', 'gateway/deepseek-v4.1-flash-max'))
+        orchestrator_route = write_route(home, route_fixture(
+            ['deepseek-v4.1-flash'],
+            {'orchestrator': {'model': 'gateway/deepseek-v4.1-flash'}}), 'orchestrator.json')
+        expect('route_model takes the orchestrator model',
+               route_model(dict(env, OPENCODE_CONFIG=orchestrator_route)),
+               'gateway/deepseek-v4.1-flash')
+        single_route = write_route(home, route_fixture(['one-model']), 'single.json')
+        expect('route_model takes one model with no agent',
+               route_model(dict(env, OPENCODE_CONFIG=single_route)),
+               'gateway/one-model')
+        two_roles_route = write_route(home, route_fixture(
+            ['model-a', 'model-b'],
+            {'junior-engineer': {'model': 'gateway/model-a'},
+             'repo-owner': {'model': 'gateway/model-b'}}), 'two-roles.json')
+        two_models_route = write_route(home, route_fixture(
+            ['model-a', 'model-b']), 'two-models.json')
+        conflict_route = write_route(home, route_fixture(
+            ['model-a', 'model-b'],
+            {'junior-engineer': {'model': 'gateway/model-a'},
+             'orchestrator': {'model': 'gateway/model-b'}}), 'role-and-orchestrator.json')
+        expect('route_model takes the role model over the orchestrator model',
+               route_model(dict(env, OPENCODE_CONFIG=conflict_route)),
+               'gateway/model-a')
+        for label, route_path in (('two role entries', two_roles_route),
+                                  ('two models and no agent', two_models_route)):
+            try:
+                route_model(dict(env, OPENCODE_CONFIG=route_path))
+                error = None
+            except CheckError as err:
+                error = str(err)
+            expect(f'route_model refuses {label}',
+                   error,
+                   'the route file does not name one model for the executive')
+        missing_route = os.path.join(home, 'missing.json')
+        bad_json = os.path.join(home, 'bad.json')
+        with open(bad_json, 'w', encoding='utf-8') as f:
+            f.write('{')
+        list_route = os.path.join(home, 'list.json')
+        with open(list_route, 'w', encoding='utf-8') as f:
+            f.write('[]')
+        for label, route_path in (('a missing path', missing_route),
+                                  ('invalid JSON', bad_json),
+                                  ('a JSON list', list_route)):
+            try:
+                route_model(dict(env, OPENCODE_CONFIG=route_path))
+                refused = False
+            except CheckError:
+                refused = True
+            expect(f'route_model refuses {label}', refused, True)
 
     # 2. waits through main, both a failure and a second fresh session
     with scratch() as (home, env):
@@ -840,6 +1256,251 @@ def selftest():
                               command=recording_command, inside_session=lambda _env: False)
         expect('dial runs while the fleet is paused',
                (code, out, err, len(seen)), (0, '', '', 1))
+
+    # 12. holds_keys
+    expect('holds_keys names the opening dial',
+           holds_keys('## Holds\n\n- `unfinished_limit` = 16: until #861; then 24\n'),
+           {'unfinished_limit'})
+    expect('holds_keys names a plain bullet dial',
+           holds_keys('## Holds\n\n- unfinished_limit = 16: until #861; then 24\n'),
+           {'unfinished_limit'})
+    expect('holds_keys names a starred bullet with backticks',
+           holds_keys('## Holds\n\n* `slots` = 20: x\n'), {'slots'})
+    expect('holds_keys ignores other dials in the text',
+           holds_keys('## Holds\n\n- `unfinished_limit` = 16: slots were raised last week\n'),
+           {'unfinished_limit'})
+    expect('holds_keys ignores a key in another section',
+           holds_keys('## Notes\n\n- `slots` = 20: kept\n'), set())
+    expect('holds_keys stops at the next heading',
+           holds_keys('## Holds\n\n- `unfinished_limit` = 16\n\n## Notes\n\n- `slots` = 20\n'),
+           {'unfinished_limit'})
+    expect('holds_keys without a Holds heading',
+           holds_keys('## Notes\n\n- `slots` = 20\n'), set())
+    expect('holds_keys collects several bullets',
+           holds_keys('## Holds\n\n- `slots` = 20\n- `unfinished_limit` = 16\n'
+                      '- `seat_skip` = ["a/b"]\n- `seats_max` = 2\n'),
+           {'slots', 'unfinished_limit', 'seats_max'})
+
+    # 13. held_keys and set_dial
+    with scratch() as (home, env):
+        policy, env = policy_scratch(home, env)
+        expect('held_keys names the held dial', held_keys(env), {'unfinished_limit'})
+    with scratch() as (home, env):
+        policy, env = policy_scratch(home, env, directions_text=None)
+        expect('held_keys with no directions file', held_keys(env), set())
+
+    with scratch() as (home, env):
+        policy, env = policy_scratch(home, env)
+        code, out, err = call(['set', 'unfinished_limit', '20'], env,
+                              inside_session=lambda _env: False, inside_set=lambda _env: False)
+        expect('set refuses a held dial',
+               (code, out, err, read_text(policy), backups(home)),
+               (1, '',
+                'executive_checks: a hold in directions.md names unfinished_limit; '
+                'change the hold first\n',
+                base_policy, []))
+
+    with scratch() as (home, env):
+        policy, env = policy_scratch(home, env)
+        os.chmod(policy, 0o640)
+        code, out, err = call(['set', 'slots', '21'], env,
+                              inside_session=lambda _env: False, inside_set=lambda _env: False)
+        backup = out.strip().split('; copy ', 1)[1] if '; copy ' in out else ''
+        expect('set slots 21 succeeds',
+               (code, err, out.startswith('set slots = 21; copy '),
+                read_text(backup) if backup and os.path.isfile(backup) else None,
+                read_text(policy)),
+               (0, '', True, base_policy,
+                base_policy.replace('slots = 20', 'slots = 21')))
+        expect('set keeps the policy file mode',
+               os.stat(policy).st_mode & 0o7777, 0o640)
+        expect('set slots 21 loads through orchestrator',
+               orchestrator.load_policy(env, announce=False)['slots'], 21)
+
+    with scratch() as (home, env):
+        policy_text = '[host]\nunfinished_limit = 16\n\n[pass]\nseats_max = 4\n'
+        policy, env = policy_scratch(home, env, policy_text=policy_text)
+        code, out, err = call(['set', 'slots', '10'], env,
+                              inside_session=lambda _env: False, inside_set=lambda _env: False)
+        expect('set slots inserts into host',
+               (code, err, read_text(policy)),
+               (0, '', '[host]\nunfinished_limit = 16\n\n'
+                'slots = 10\n[pass]\nseats_max = 4\n'))
+
+    with scratch() as (home, env):
+        policy_text = '[host]\nslots = 20\nunfinished_limit = 16\n'
+        policy, env = policy_scratch(home, env, policy_text=policy_text)
+        code, out, err = call(['set', 'seats_max', '2'], env,
+                              inside_session=lambda _env: False, inside_set=lambda _env: False)
+        expect('set seats_max appends the pass section',
+               (code, err, read_text(policy)),
+               (0, '', '[host]\nslots = 20\nunfinished_limit = 16\n\n'
+                '[pass]\nseats_max = 2\n'))
+
+    with scratch() as (home, env):
+        policy, env = policy_scratch(home, env)
+        code, out, err = call(['set', 'seat_first', '["nifeos/agent_workflow"]'], env,
+                              inside_session=lambda _env: False, inside_set=lambda _env: False)
+        expect('set seat_first renders JSON',
+               (code, err, out.startswith('set seat_first = ["nifeos/agent_workflow"]; copy '),
+                'seat_first = ["nifeos/agent_workflow"]\n' in read_text(policy)),
+               (0, '', True, True))
+    with scratch() as (home, env):
+        policy, env = policy_scratch(home, env)
+        code, out, err = call(['set', 'unfinished_exempt',
+                               '["nifeos/agent_workflow#864"]'], env,
+                              inside_session=lambda _env: False, inside_set=lambda _env: False)
+        expect('set unfinished_exempt renders JSON',
+               (code, err,
+                out.startswith('set unfinished_exempt = ["nifeos/agent_workflow#864"]; copy '),
+                'unfinished_exempt = ["nifeos/agent_workflow#864"]\n' in read_text(policy)),
+               (0, '', True, True))
+
+    with scratch() as (home, env):
+        policy, env = policy_scratch(home, env)
+        when = datetime.datetime(2026, 12, 29, 12, 0, 0, tzinfo=datetime.timezone.utc)
+        rendered1, backup1 = set_dial('slots', '21', env, now=when)
+        rendered2, backup2 = set_dial('slots', '22', env, now=when)
+        expect('set_dial second backup at the same time',
+               (rendered1, backup1.endswith('.bak-20261229T120000Z'),
+                rendered2, backup2.endswith('.bak-20261229T120000Z-2'),
+                read_text(backup1), read_text(backup2)),
+               ('21', True, '22', True, base_policy,
+                base_policy.replace('slots = 20', 'slots = 21')))
+
+    expect('replace_dial appends a section after a line with no line end',
+           replace_dial('[host]\nslots = 20', 'seats_max', 2),
+           '[host]\nslots = 20\n\n[pass]\nseats_max = 2\n')
+    expect('replace_dial inserts a dial after a line with no line end',
+           replace_dial('[host]\nslots = 20', 'unfinished_limit', 16),
+           '[host]\nslots = 20\nunfinished_limit = 16\n')
+
+    with scratch() as (home, env):
+        policy, env = policy_scratch(home, env)
+        _rendered, backup = set_dial('slots', '21', env,
+                                     now=datetime.datetime(2026, 12, 29, 12, 0, 0))
+        expect('set_dial reads a time with no zone as UTC',
+               backup, policy + '.bak-20261229T120000Z')
+        code, out, err = call(['set', 'slots'], env, inside_set=lambda _env: False)
+        expect('set without a value prints the usage',
+               (code, out, 'executive_checks set' in err), (2, '', True))
+
+    refusals = (
+        ('slots', '0', 'slots must be from 1 to 24'),
+        ('slots', '25', 'slots must be from 1 to 24'),
+        ('unfinished_limit', '15', 'unfinished_limit must be from 16 to 32'),
+        ('unfinished_limit', '33', 'unfinished_limit must be from 16 to 32'),
+        ('seats_max', '5', 'seats_max must be from 0 to 4'),
+        ('seats_max', '-1', 'seats_max must be from 0 to 4'),
+        ('starts_per_day', '-1', 'starts_per_day must be at least 0'),
+        ('seat_first', '["bad"]', 'seat_first must be a list of <owner>/<repo> names'),
+        ('seat_first', '[1]', 'seat_first must be a list of <owner>/<repo> names'),
+        ('unfinished_exempt', '["a/b#0"]',
+         'unfinished_exempt must be a list of <owner>/<repo> names or <owner>/<repo>#<N>'),
+        ('slots', '1.5', 'slots must be an integer'),
+        ('slots', 'true', 'slots must be an integer'),
+        ('slots', 'nope', 'the value of slots is not JSON'),
+        ('seat_skip', '["nifeos/agent_workflow"]',
+         'seat_skip is not one of the executive dials: slots, unfinished_limit, seats_max, '
+         'starts_per_day, seat_first, unfinished_exempt'),
+    )
+    for key, raw, message in refusals:
+        with scratch() as (home, env):
+            policy, env = policy_scratch(home, env)
+            code, out, err = call(['set', key, raw], env,
+                                  inside_session=lambda _env: False,
+                                  inside_set=lambda _env: False)
+            expect(f'set refuses {key} {raw}',
+                   (code, out, err, read_text(policy), backups(home)),
+                   (1, '', f'executive_checks: {message}\n', base_policy, []))
+
+    with scratch() as (home, env):
+        missing = os.path.join(home, 'missing.toml')
+        env = dict(env, AGENT_WORKFLOW_ORCHESTRATOR=missing)
+        code, out, err = call(['set', 'slots', '10'], env,
+                              inside_session=lambda _env: False, inside_set=lambda _env: False)
+        expect('set refuses a missing policy',
+               (code, out, err.startswith(f'executive_checks: cannot read {missing}: '),
+                backups(home)),
+               (1, '', True, []))
+
+    with scratch() as (home, env):
+        bad_policy = '[host]\nslots = 20\nper_owner = "bad"\n'
+        policy, env = policy_scratch(home, env, policy_text=bad_policy, directions_text=None)
+        code, out, err = call(['set', 'slots', '10'], env,
+                              inside_session=lambda _env: False, inside_set=lambda _env: False)
+        expect('set refuses a policy that does not load',
+               (code, out, err.startswith('executive_checks: the new policy does not load: '),
+                read_text(policy), backups(home)),
+               (1, '', True, bad_policy, []))
+
+    with scratch() as (home, env):
+        policy, env = policy_scratch(home, env, directions_text=None)
+        directions = os.path.join(home, 'directions.md')
+        with open(directions, 'wb') as f:
+            f.write(b'\xff\xfe')
+        code, out, err = call(['set', 'slots', '10'], env,
+                              inside_session=lambda _env: False, inside_set=lambda _env: False)
+        expect('set refuses unreadable directions',
+               (code, out, err.startswith(f'executive_checks: cannot read {directions}: '),
+                read_text(policy), backups(home)),
+               (1, '', True, base_policy, []))
+
+    # 14. inside_set and the set guard
+    with scratch() as (home, env):
+        policy, env = policy_scratch(home, env, directions_text=None)
+        env = ledger_env(home, env, policy, 'executive')
+        code, out, err = call(['set', 'slots', '10'], env,
+                              inside_session=lambda _env: True,
+                              inside_set=lambda env: inside_set(env, ancestor=lambda: None))
+        expect('set allows an executive ledger row inside a session',
+               (code, err, out.startswith('set slots = 10; copy '),
+                'slots = 10\n' in read_text(policy)),
+               (0, '', True, True))
+
+    with scratch() as (home, env):
+        policy, env = policy_scratch(home, env, directions_text=None)
+        env = ledger_env(home, env, policy, 'junior-engineer')
+        code, out, err = call(['set', 'slots', '10'], env,
+                              inside_session=lambda _env: False,
+                              inside_set=lambda env: inside_set(env, ancestor=lambda: None))
+        expect('set refuses a ledger row of another role',
+               (code, out, err, read_text(policy), backups(home)),
+               (2, '', GUARD + '\n', base_policy, []))
+
+    with scratch() as (home, env):
+        policy, env = policy_scratch(home, env, directions_text=None)
+        env = ledger_env(home, env, policy, 'executive')
+        env['OPENCODE_JUNIOR_LAUNCHED'] = '1'
+        code, out, err = call(['set', 'slots', '10'], env,
+                              inside_session=lambda _env: False,
+                              inside_set=lambda env: inside_set(env, ancestor=lambda: None))
+        expect('set refuses a launched session',
+               (code, out, err, read_text(policy), backups(home)),
+               (2, '', GUARD + '\n', base_policy, []))
+
+    with scratch() as (home, env):
+        policy, env = policy_scratch(home, env, directions_text=None)
+        expect('inside_set refuses a launcher ancestor',
+               inside_set(env, ancestor=lambda: 123), True)
+        code, out, err = call(['set', 'slots', '10'], env,
+                              inside_session=lambda _env: False,
+                              inside_set=lambda env: inside_set(env, ancestor=lambda: 123))
+        expect('set refuses a launcher ancestor',
+               (code, out, err, read_text(policy), backups(home)),
+               (2, '', GUARD + '\n', base_policy, []))
+
+        def unread_table():
+            raise junior.Failure('no table')
+
+        expect('inside_set refuses an unread ancestor table',
+               inside_set(env, ancestor=unread_table), True)
+
+    with scratch() as (home, env):
+        env = dict(env, OPENCODE_SESSION_ID='ses_unminted',
+                   AGENT_WORKFLOW_LEDGER=os.path.join(home, 'agents.jsonl'))
+        expect('inside_set allows an unminted session',
+               inside_set(env, ancestor=lambda: None), False)
 
     if failures:
         for failure in failures:
