@@ -103,7 +103,7 @@ When `script/hooks/refuse-rule-breaks` exists, it must be executable and pass it
 `script/short_wait.py`, `script/reproduction`, `script/rework_report`, `script/standard_senior.py`,
 `script/low_risk_review.py`, `script/trial_review.py`, `script/review_wait`,
 `script/run_scratch.py`, `script/scratch_sweep`, `script/issue_status` or
-`script/executive_checks` exists, it must be executable and `--selftest` must exit 0 (`script/issue_status --selftest` is one of them), and
+`script/executive_checks` exists, it must be executable and `--selftest` must exit 0, and
 likewise for `script/opencode_junior`'s `check` and
 `script/owners`'s `check`.
 It runs `--selftest` of every executable regular file directly under `agents/<role>/scripts/`, so a

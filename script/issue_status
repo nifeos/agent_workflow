@@ -21,7 +21,7 @@ is `CLEANUP_TITLE` or whose labels hold `LEDGER_LABEL`: it stays in `Backlog`.
 
 The state file is `${XDG_STATE_HOME:-$HOME/.local/state}/agent_workflow/issue-status.json`.
 `note(available, reason='')` writes it atomically (`os.replace` of a 0600 temporary file in a 0700
-directory) as `{'available': bool, 'reason': str, 'at': UTC time as YYYY-MM-DDTHH:MM:SSZ'}`; a
+directory) as `{'available': bool, 'reason': str, 'at': UTC time as YYYY-MM-DDTHH:MM:SSZ}`; a
 write error is swallowed, since status keeping must not stop a start or a merge.
 `availability()` returns the dict when the file is one with a bool `available`, else None.
 
@@ -37,10 +37,10 @@ graphql -f issue=<id> -f status=<status id> -f query=<SET_MUTATION>`.
 
 The names here are provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#853 by
 lane/853-order-and-status: `issue_status` (with `Failure`, `gh_run`, `state_path`, `availability`,
-`note`, `read_issue`, `write_issue`, `first_work`, `given_up`, `load_deps`, `strip_code`,
-`pull_request_issues`, `pull_request_opened`, `pull_request_closed`, `is_started` and the
-constants `IN_PROGRESS`, `IN_REVIEW`, `TODO`, `STARTED`, `CLEANUP_TITLE`, `LEDGER_LABEL`,
-`STATE_NAME`, `ISSUE_QUERY`, `PR_QUERY`, `SET_MUTATION`, `GH_TIMEOUT`).
+`note`, `one_line`, `read_issue`, `write_issue`, `first_work`, `given_up`, `load_deps`,
+`strip_code`, `PART_OF`, `pull_request_issues`, `pull_request_opened`, `pull_request_closed`,
+`is_started` and the constants `IN_PROGRESS`, `IN_REVIEW`, `TODO`, `STARTED`, `CLEANUP_TITLE`,
+`LEDGER_LABEL`, `STATE_NAME`, `ISSUE_QUERY`, `PR_QUERY`, `SET_MUTATION`, `GH_TIMEOUT`).
 
 It runs under Python 3.9. No program calls this module yet and no daily check exists yet (part 4 of
 #853). It exits 0 on success, 1 when `--selftest` fails, 2 on bad usage.
@@ -56,7 +56,8 @@ with no matching run removes the rest of the body, so a later `Part of` is lost;
 is the default `repo-ledger`, though a setting can change it; `given_up` sets `Todo` also for an
 issue that was in `Backlog` before the pull request, so part 6 of
 [#853](https://github.com/nifeos/agent_workflow/issues/853) would read it as accepted; `Part of`
-with the number of a pull request records the status as unavailable until the next good read.
+with the number of a pull request, or of an issue whose viewer cannot set its status, records the
+status as unavailable until the next good read.
 """
 
 import contextlib
@@ -795,7 +796,10 @@ def selftest():
                 '`Part of #6`\n'
                 '```\n'
                 'Part of #5\n'
-                '```\n')
+                '```\n'
+                '~~~\n'
+                'Part of #4\n'
+                '~~~\n')
         fake.add_pull('o/r#10', body=body)
         _state, _private, closing, part = pull_request_issues('o/r#10', fake)
         assert closing == [], closing
@@ -816,9 +820,11 @@ def selftest():
 
     def pull_request_opened_public_sets_only_part_of_issue():
         fake = _FakeRun()
-        fake.add_pull('o/r#10', private=False, body='Part of #6', closing=['o/r#7'])
+        fake.add_pull('o/r#10', private=False, body='Part of #6',
+                      closing=['o/r#7', 'o/other#8'])
         fake.add_issue('o/r#6', issue_id='I_PART', status='Backlog')
         fake.add_issue('o/r#7', issue_id='I_CLOSE', status='Backlog')
+        fake.add_issue('o/other#8', issue_id='I_OTHER', status='Backlog')
         assert pull_request_opened('o/r#10', fake) is True
         assert fake.mutations == [('I_PART', 'S_PROGRESS')], fake.mutations
 
@@ -829,7 +835,7 @@ def selftest():
         fake.add_issue('o/r#6', issue_id='I_PART', status='Backlog')
         fake.add_issue('o/r#7', issue_id='I_SAME', status='Backlog')
         fake.add_issue('o/other#8', issue_id='I_OTHER', status='Backlog')
-        assert pull_request_opened('o/r#10', fake) is True
+        assert pull_request_opened('O/R#10', fake) is True
         assert fake.mutations == [('I_PART', 'S_PROGRESS'), ('I_OTHER', 'S_PROGRESS')], \
             fake.mutations
 
@@ -852,6 +858,7 @@ def selftest():
                     error=AssertionError('load_deps called'))):
                 assert pull_request_closed('o/r#10', fake) is False
             assert fake.mutations == [], (state, fake.mutations)
+            assert len(fake.calls) == 1, (state, fake.calls)
 
     def given_up_leaves_status_when_merged_part_refuses():
         fake = _FakeRun()
@@ -984,6 +991,55 @@ def selftest():
         assert availability() == {
             'available': True, 'reason': '', 'at': '2026-12-28T00:00:00Z'}
 
+    def gh_run_handles_failure_and_timeout():
+        real_timeout = subprocess.TimeoutExpired
+
+        class Result:
+            def __init__(self, returncode, stdout='', stderr=''):
+                self.returncode = returncode
+                self.stdout = stdout
+                self.stderr = stderr
+
+        class StandIn:
+            TimeoutExpired = real_timeout
+
+            def __init__(self):
+                self.next = None
+                self.calls = []
+
+            def run(self, argv, **kwargs):
+                self.calls.append((argv, kwargs))
+                if isinstance(self.next, BaseException):
+                    raise self.next
+                return self.next
+
+        stand_in = StandIn()
+        with _patched('subprocess', stand_in):
+            stand_in.next = Result(1, '', '\n  refused  \nsecond\n')
+            try:
+                gh_run('api', 'graphql')
+            except Failure as err:
+                assert str(err) == 'refused', str(err)
+            else:
+                raise AssertionError('a refused call raised no Failure')
+            stand_in.next = Result(7, '', '')
+            try:
+                gh_run('api', 'graphql')
+            except Failure as err:
+                assert str(err) == 'gh exited 7', str(err)
+            else:
+                raise AssertionError('an exit 7 raised no Failure')
+            stand_in.next = real_timeout(['gh'], GH_TIMEOUT)
+            try:
+                gh_run('api', 'graphql')
+            except Failure as err:
+                assert str(err) == 'gh timed out after 30 s', str(err)
+            else:
+                raise AssertionError('a timeout raised no Failure')
+        assert len(stand_in.calls) == 3, stand_in.calls
+        assert stand_in.calls[0][0] == ['gh', 'api', 'graphql'], stand_in.calls
+        assert stand_in.calls[0][1].get('timeout') == GH_TIMEOUT, stand_in.calls
+
     cases = [
         ('first_work from Backlog sets In progress', first_work_from_backlog),
         ('first_work leaves In progress', first_work_leaves_in_progress),
@@ -992,6 +1048,8 @@ def selftest():
         ('closed issue gets no mutation', closed_issue_gets_no_mutation),
         ('a missing target records unavailable', missing_target_records_unavailable),
         ('a failed mutation records unavailable', failed_mutation_records_unavailable),
+        ('gh_run reports refused stderr, exit status and timeout',
+         gh_run_handles_failure_and_timeout),
         ('pull_request_issues reads closing refs', pull_request_issues_reads_closing_refs),
         ('pull_request_issues parses Part of and bare refs',
          pull_request_issues_parses_part_of_and_bare_ref),
