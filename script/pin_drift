@@ -445,7 +445,7 @@ def file_issue(repository, rows, newest_tag, newest_sha, run_url):
     kept, listed = split_issue_body(existing)
     body = kept + generated
     run_link = re.compile(r"^(\[This run\]\([^)\n]*\)|This run) found this list\.", re.M)
-    if run_link.sub("", listed) == run_link.sub("", generated):
+    if run_link.sub("", listed).rstrip("\n") == run_link.sub("", generated).rstrip("\n"):
         return f"issue #{number} already lists these repositories; left as it is"
     gh_api("PATCH", f"repos/{repository}/issues/{number}", {"title": TITLE, "body": body})
     gh_api("POST", f"repos/{repository}/issues/{number}/comments",
@@ -652,6 +652,12 @@ def selftest():
            result, "issue #7 already lists these repositories; left as it is")
     patches = [item for item in calls if item[0] == "PATCH"]
     expect("file_issue sends no PATCH when only the run link differs", len(patches), 0)
+
+    result, calls = run_fake_state(prefix + new_block + "\n")
+    expect("file_issue leaves the issue alone when only trailing newlines differ",
+           result, "issue #7 already lists these repositories; left as it is")
+    patches = [item for item in calls if item[0] == "PATCH"]
+    expect("file_issue sends no PATCH when only trailing newlines differ", len(patches), 0)
 
     if not ok:
         print("pin_drift selftest: FAILED", file=sys.stderr)
