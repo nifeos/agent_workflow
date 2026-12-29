@@ -1442,13 +1442,13 @@ request that is green, unheld and unarmed and has stood an hour with no open rev
 wait (answered or not), failed check, fresh shepherd run or queued or hand-off lane, when its owner
 line allows a run: a live local owner, a live remote owner, a stale-unreadable remote owner or an
 unknown local owner gives no target. It arms nothing and reads the threads only before such a
-start; the watch run applies the exceptions of "Armed" before it arms: main red, a final review
-that is not clean on the current head, and arming that a body line or a trusted comment keeps for
-someone (`script/orchestrator_idle.py`, "THE READY WATCH TARGETS"). Every pass that reads the board writes
-to `standing.json` on the host the list of standing lanes, with the reason
-(`script/orchestrator_unstarted.py`), and drops from it the lanes that it moved in that pass when
-it finishes, so `script/orchestrator status` stops listing them; a lane whose start failed stays
-listed. After an ended sweep its line has `orchestrator <n>
+start; the watch run applies the exceptions of "Armed by the sweep" before it arms: main red, a
+final review that is not clean on the current head, and arming that a body line or a trusted
+comment keeps for someone (`script/orchestrator_idle.py`, "THE READY WATCH TARGETS"). Every pass
+that reads the board writes to `standing.json` on the host the list of standing lanes, with the
+reason (`script/orchestrator_unstarted.py`), and drops from it the lanes that it moved in that
+pass when it finishes, so `script/orchestrator status` stops listing them; a lane whose start
+failed stays listed. After an ended sweep its line has `orchestrator <n>
 (<session>)`, the count of that sweep's `ORCHESTRATOR` lines. Every pass, including one that ends
 early for slots, notes `no-output <n>` on its line when `n` live runs have given no output for an
 hour (`script/orchestrator_silent.py`), from host files only. A pass calls no
@@ -2116,7 +2116,7 @@ both over `REMOTE_MINUTES` (120) old `release (owner remote idle)`. On `release`
 sweep's shepherd reads the pull request again, posts `Owner stale: <owner> idle since <time>;
 released`, sets the owner line to `none` with `script/pull_request_body owner
 <owner>/<repo>#<N> --from <owner> --to none`, and routes the pull request in the same turn
-(`skills/queue/SKILL.md`, "The owner line"). On `orchestrator (owner unknown)` the orchestrator or
+(`skills/queue/senior.md`, "The owner line"). On `orchestrator (owner unknown)` the orchestrator or
 a person releases the line the same way once the run is known to have ended; a pass releases only
 a junior's line whose end its own `returns` record knows.
 
