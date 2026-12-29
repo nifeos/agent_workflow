@@ -345,6 +345,11 @@
     "owner": "executive",
     "description": "Run the executive's hourly dial check and daily waits check, and install or remove their systemd user timers."
   },
+  "executive_guard": {
+    "script": "script/executive_guard",
+    "owner": "executive",
+    "description": "Guard the executive's tool calls: refuse commits, pushes, merges, agent starts, repository settings and writes to host files outside its allowed files."
+  },
   "run_scratch": {
     "script": "script/run_scratch.py",
     "owner": "senior-engineer",

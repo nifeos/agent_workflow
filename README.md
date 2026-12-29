@@ -66,7 +66,7 @@ could not be read. CI runs it on every pull request, and a pull request merges o
 `script/rework_report --selftest`,
 `script/scratch_sweep --selftest`, `script/run_scratch.py --selftest`,
 `script/low_risk_review.py --selftest`, `script/trial_review.py --selftest`,
-`script/executive_checks --selftest`,
+`script/executive_checks --selftest`, `script/executive_guard --selftest`,
 `script/issue_status --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
 The self-test of `script/opencode_junior` runs as one check for each of its parts, at the same time as
@@ -81,8 +81,9 @@ that asks for a review still needs the full `script/lint`, and CI always runs it
 `script/lint` runs `script/owners check` too, so an action script with no registered owner, a
 duplicate action or a missing owner definition is a red run.
 `script/stranger_run --selftest` checks the stranger runner's verdicts without starting a container.
-`script/rule_hook_plugin_test` checks that the opencode plugin refuses what the rule hook refuses, and
-refuses every call when the hook cannot run.
+`script/rule_hook_plugin_test` drives both the rule hook plugin and the executive guard plugin,
+and checks that each refuses what its script refuses and refuses every call when the script cannot
+run.
 A separate job, `reproduction`, runs `script/reproduction live`, which starts three blocks of our own
 in the real container. It is not a required check, because it pulls an image.
 A separate job, `coverage`, reports on each pull request the share of each Python script's lines that
@@ -716,7 +717,8 @@ you then delete.
 Under opencode the same script runs through `opencode/plugins/rule_hook`, before every shell and
 `subagent` tool call, with `"harness": "opencode"` in the event: a shell call carries the session
 id, its parent session and its first message, and a `subagent` call is an Agent call.
-`script/rule_hook_plugin_test` covers the plugin's refusals and the child's line, with a stand-in
+`script/rule_hook_plugin_test` drives both the rule hook plugin and the executive guard plugin,
+covering the rule hook's refusals and the child's line, and the guard's refusals, with a stand-in
 for opencode's context. The hook binds the session's row to the line its brief names, or mints it
 under its parent session, and at a `subagent` call it mints the child and puts the child's line at
 the top of its prompt. An opencode junior's owner string is `opencode@<host>/<its uuid>`, from the
@@ -1377,10 +1379,10 @@ stops the fleet as `stop --now` does, and writes what it prints to the journal
 (`journalctl -u agent-workflow-shutdown`). The command gives up after 50 seconds and the unit's
 `TimeoutStopSec=60` ends the service within 60. The interrupted list is written before the first
 signal; when the command gives up the shutdown goes on, and the runs that had not ended stay listed.
-A run started from a login session is in that session's scope, which systemd stops at the same time
-as this service, so it can end before the list is written and be missing from it; runs that a pass
-started are listed. The gate says `stopped since <time> (shutdown)` after it. A pause or stop by a
-person that was already there stays as it was.
+The launcher of a run started from a login session is in that session's scope, which systemd stops
+at the same time as this service, so it can end before the list is written and be missing from it;
+runs that a pass started are listed. The gate says `stopped since <time> (shutdown)` after it. A
+pause or stop by a person that was already there stays as it was.
 
 ### One pass
 
@@ -1394,18 +1396,21 @@ junior that ended and that nobody took in ten minutes, or whose taker started no
 five, the Claude Sonnet senior of each lane that is
 due, a
 senior for each lane whose senior ended with nothing to wait for, or with a wait whose named items
-have all ended (`script/orchestrator_idle.py`; `script/sonnet_fallback.py`, "WHAT ENDS A WAIT"), the
-hourly sweep when it is due, the watch runs that an ended sweep, shepherd or senior asks for, the
+have all ended, whether or not that end was over 24 hours ago (`script/orchestrator_idle.py`;
+`script/sonnet_fallback.py`, "WHAT ENDS A WAIT"), the hourly sweep when it is due, the watch runs
+that an ended sweep, shepherd or senior asks for, the
 trial review that is due ("The trial reviews"),
 and then a repository owner in each repository that passes the seating tests of
-`skills/queue/SKILL.md`, while two slots are free for each. Among the hand-offs, the returned
-juniors, the Claude Sonnet seniors, the idle lanes and the reviews that the idle step asks for, a
-pass puts the highest level first and then that step's own order; the waiting reviews keep the order
-of their queue. The level of a pull request is that of the most urgent open issue it closes, is part
-of or lets go on, or medium when it names none or cannot be read.
-A pass that orders two or more pull requests
-reads the waiting graph once, and the hand-off and return steps also read the open board once.
-A sweep is due when the previous one
+`skills/queue/SKILL.md`, while two slots are free for each. An idle lane's senior starts ten
+minutes after a senior that ended within 24 hours, and after 60 quiet minutes when it ended over 24
+hours ago. A `parked` label holds it, and `blocked` holds outside `SWEEP_SETS_BLOCKED`. A pass puts
+a clean worktree on no branch back on the branch before starting one, and names in `idle-loose` a
+lane it left. Among the hand-offs, the returned juniors, the Claude Sonnet seniors, the idle lanes
+and the reviews that the idle step asks for, a pass puts the highest level first and then that
+step's own order; the waiting reviews keep the order of their queue. The level of a pull request is
+that of the most urgent open issue it closes, is part of or lets go on, or medium when it names none
+or cannot be read. A pass that orders two or more pull requests reads the waiting graph once, and
+the hand-off and return steps also read the open board once. A sweep is due when the previous one
 began an hour ago or longer and none runs or is queued, and it needs one slot. The two free slots
 are for the owner and its first lane. A running owner that has no lane keeps the second one, in
 later passes too, and only new owners are held back by it. Reviews run on the Claude subscription,
@@ -1490,7 +1495,8 @@ idle lanes and the reviews, about 3 GraphQL points for each 50, with a sweep run
 GraphQL request for each review that it asks for, with one more for each further 100 files of that
 pull request. It also makes one REST request for each item that
 a lane waits for, once in a pass: for an idle lane that is otherwise due, and for a lane of a Claude
-senior whose wait names items. It also
+senior whose wait names items. An item that is an open pull request of the board is not read and
+holds the lane. It also
 costs one `git fetch`, and, where following `stable` is on, one more GraphQL request to read the
 record. A pass that has a new junior end to read costs one GraphQL point more. When GitHub does not
 know one of those pull requests, it costs one more for each. The full check of a repository runs at
@@ -1608,6 +1614,28 @@ To see whether a change of effort worked, compare `per_step` of one role on one 
 after it. Do not compare two providers: a run on `vercel/` records 0 reasoning tokens, whatever the
 model did. `reasoning unread` means that opencode's store could not be read.
 
+### The memory limit of a run
+
+Each run that the launcher starts, under opencode or Claude Code, has a memory limit of its own, so
+that one that grows too far ends alone. The limit is `run_memory` under `[host]` in the host's
+policy file, a size such as `"24G"`, and `16G` when absent. It counts the session and every command
+in it, except a command under `script/heavy`, which has its own limit ("Heavy commands"), and a
+podman container. It bounds each run and not the sum of all of them.
+
+At the limit the kernel ends the whole run. Its summary then has the line `error memory-limit: ...`,
+which names the setting and says not to start the same command again without `script/heavy
+--memory`. An opencode run also has `exit stopped: memory limit`, and its outcome is `failed`.
+
+A run is in a systemd scope of the user manager. This prints the limit of each live one:
+
+```
+systemctl --user show 'agent_workflow_run_*.scope' -p Id -p MemoryMax
+```
+
+On a host with no systemd user manager that can limit memory, a run starts without a limit, and
+the launcher says so on standard error (for a detached run, in the file
+`<session>.launcher` beside the session's state).
+
 ### Short calls
 
 In a session on DeepSeek V4.1 Flash 1214 that `script/opencode_junior` started (including a role on
@@ -1704,6 +1732,24 @@ A check changes a dial of the host policy file only through `script/executive_ch
 policy loads and keeps a copy `orchestrator.toml.bak-<UTC time>`. A hold is a bullet under
 `## Holds` at the top of `directions.md`; both checks read that section first, and a hold stops a
 check changing that dial until its event has come.
+
+`script/executive_guard` and the opencode plugin `opencode/plugins/executive_guard` enforce the
+limits of `agents/executive.md`: the plugin runs the guard before every tool call of the `executive`
+agent, and the permissions in `opencode/agents/executive.md` deny the tools outside the definition.
+The guard allows reading and searching, edits to `directions.md`, `seat-briefs/*.md`,
+`executive-message.md`, `dial-log.md`, `executive-handoff.md`, `readings.csv` and the memory folder,
+`script/executive_checks set`, `script/orchestrator status` and `pass --dry-run`, the launcher's
+`status`, `routes` and `session-config`, `tmux` pane reads, `systemctl` and `crontab -l` reads, the
+allowed `gh` reads and issue writes, and `triage.py set-priority`, `hold` and its reads. It refuses
+commits, pushes, merges, reviews and repository settings, starts of agents or sessions, `xargs`,
+unanalysed shells, direct writes to `orchestrator.toml`, and edits to any other path, so the
+executive cannot edit the guard or its plugin with its edit tools, though a shell write inside the
+checkout is not restricted. The one approved
+Priority write goes through `python3 agents/repo-owner/scripts/triage.py set-priority`, while every
+other direct `gh api` write is refused. A file `executive-guard.report` directly in the policy
+folder puts the guard in report mode: it appends a line `<UTC> would refuse <reason>: <tool>
+<text>` to `executive-guard.log` beside the policy file, prints the same line on stderr, and allows
+the call. `EXECUTIVE_GUARD_REPORT` is ignored; the marker is the only switch.
 
 `timer on` installs four systemd user units from `script/systemd/`:
 `agent-workflow-executive-dial.service`, `agent-workflow-executive-dial.timer`,
