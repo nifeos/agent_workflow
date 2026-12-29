@@ -1513,6 +1513,9 @@ repository rests 30 minutes after a pass tried to seat it or its seat ended, and
 seat that failed or started no lane, because the seating tests do not see the whole launchable test.
 An open issue with the label `main-red` by a trusted author, which says that main is red there, lifts
 both rests and puts its repository first, for up to two seats that end.
+An open issue which an open pull request waits for, itself or through a chain of blockers, puts its
+repository next, for up to two seats in 24 hours, and the cap on unfinished pull requests does not
+hold its lane when the wait is direct or through a chain of at most three native links.
 A ready issue that only merged lane pull requests hold, each saying `Part of` it, gives its
 repository a seat to close it or file the work that is left, and again only after something newer
 or 7 days.
@@ -1560,7 +1563,8 @@ runs from has it. The names `pass` and `starts_per_day` are provisional.
 
 `[pass]` may also hold `seat_first` and `seat_skip`, lists of `<owner>/<repo>` that are empty when
 absent, and `seats_max`, which is no limit when absent: passes seat the first list before the other
-repositories, save a repository with a due `main-red` issue, which comes first, and the second
+repositories, save a repository with a due `main-red` issue, which comes first, and one with an
+issue that open pull requests wait for, which comes after it, and the second
 never, and start no owner while `seats_max` of them run or are queued on the host, whoever started
 them (0 seats nobody). A checkout from before these keys refuses the whole file ("unknown key"), so
 add them only once every checkout on the host that starts runs has them, and take them out before
