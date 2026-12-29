@@ -2,7 +2,7 @@
 """Open a cross-repository request issue in another repository of the project.
 
     request.py open <owner>/<repo> --from <owner>/<repo>#<N> --customer TEXT --driver TEXT \
-        --what TEXT --acceptance TEXT [--priority high|medium|low] [--blocked-by TEXT] \
+        --what TEXT --acceptance TEXT --priority high|medium|low [--blocked-by TEXT] \
         [--links TEXT] [--title TEXT] [--dry-run]
 
     request.py --selftest
@@ -21,7 +21,11 @@ success, 1 when GitHub fails, 2 on bad usage.
 """
 
 import argparse
+import contextlib
+import io
+import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -53,7 +57,6 @@ def body(fields):
         '<what calls it, or what it saves>': fields['driver'],
         '<the work>': fields['what'],
         '<how the target owner judges it done>': fields['acceptance'],
-        '<the priority the requester suggests>': fields.get('priority') or '',
         '<what it waits on, or none>': fields.get('blocked_by') or 'none',
         '<the requesting issue, the roadmap item, prior art>': fields.get('links') or 'none',
     }
@@ -91,7 +94,7 @@ def main(argv):
     parser.add_argument('--driver', required=True)
     parser.add_argument('--what', required=True)
     parser.add_argument('--acceptance', required=True)
-    parser.add_argument('--priority', choices=('high', 'medium', 'low'))
+    parser.add_argument('--priority', choices=('high', 'medium', 'low'), required=True)
     parser.add_argument('--blocked-by')
     parser.add_argument('--links')
     parser.add_argument('--title')
@@ -115,6 +118,14 @@ def main(argv):
         ensure_label(args.target, labels['request'], labels['request_description'])
         url = gh('issue', 'create', '-R', args.target, '--title', title(fields),
                  '--label', labels['request'], '--body-file', '-', input_text=text).strip()
+        found = re.search(r'/issues/([0-9]+)\s*$', url)
+        if not found:
+            raise Failure(f'{url}: no issue number in the created issue URL')
+        try:
+            triage.set_filed_priority(args.target, int(found.group(1)), args.priority,
+                                      f'requested by {args.source}', run=gh)
+        except Failure as err:
+            raise Failure(f'{url}: Priority not set: {err}')
         print(url)
         return 0
     except Failure as err:
@@ -133,9 +144,8 @@ def selftest():
         ('customer', '**Customer:** nife' in text, True),
         ('blocked by', '**Dependencies:** #7' in text, True),
         ('filled template triages', triage.missing_fields(text), []),
-        ('bare template names priority',
-         triage.missing_fields(body(dict(fields, priority=None, blocked_by=None,
-                                         links=None))), ['Priority']),
+        ('the request body states no Priority level',
+         ('**Priority:**' in text or '### Priority' in text, 'Priority:' in text), (False, False)),
         ('no placeholder', '<who needs this>' in text, False),
         ('title from what', title(fields), 'Request from nifeos/nife#42: a slot writer'),
         ('long title cut', title(dict(fields, what='x' * 100)).endswith('...'), True),
@@ -161,6 +171,58 @@ def selftest():
         ('request label carries the palette color',
          (bool(recorded) and recorded[0][recorded[0].index('--color') + 1]
           == palette.color('request')), True))
+
+    open_calls = []
+
+    def fake_open_gh(*args, input_text=None):
+        open_calls.append((args, input_text))
+        if args[:2] == ('label', 'create'):
+            return ''
+        if args[:2] == ('issue', 'create'):
+            return 'https://github.com/o/r/issues/9\n'
+        if args[:2] == ('api', 'graphql'):
+            if 'query=' + triage.NATIVE_QUERY in args:
+                field = {'id': 'F_priority', 'name': 'Priority',
+                         'options': [{'id': f'F_priority_{name}', 'name': name}
+                                     for name in ('Urgent', 'High', 'Medium', 'Low')]}
+                return json.dumps({'data': {'repository': {
+                    'owner': {'issueTypes': {'nodes': []},
+                              'issueFields': {'nodes': [field]}},
+                    'issue': {'id': 'I_o/r#9', 'viewerCanSetFields': True,
+                              'issueType': None,
+                              'issueFieldValues': {'nodes': []}}}}})
+            if 'query=' + triage.SET_PRIORITY_MUTATION in args:
+                return '{}'
+        if args[:2] == ('issue', 'comment'):
+            return ''
+        raise AssertionError(args)
+
+    out = io.StringIO()
+    globals()['gh'] = fake_open_gh
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            open_rc = main(['open', 'o/r', '--from', 'nifeos/nife#42', '--customer', 'nife',
+                            '--driver', 'the updater', '--what', 'a slot writer',
+                            '--acceptance', 'the updater reads it', '--priority', 'high'])
+    finally:
+        globals()['gh'] = saved
+    created = [(args, text) for args, text in open_calls if args[:2] == ('issue', 'create')]
+    mutations = [args for args, _text in open_calls
+                 if 'query=' + triage.SET_PRIORITY_MUTATION in args]
+    comments = [args for args, _text in open_calls if args[:2] == ('issue', 'comment')]
+    cases.append((
+        'open creates the issue, sets the field and posts the record comment',
+        (open_rc, out.getvalue().strip(),
+         bool(created) and '**Priority:**' not in created[0][1]
+         and '### Priority' not in created[0][1],
+         len(mutations) == 1 and 'option=F_priority_High' in mutations[0],
+         comments),
+        (0, 'https://github.com/o/r/issues/9', True, True,
+         [('issue', 'comment', '9', '-R', 'o/r', '--body',
+           'Priority set to high: requested by nifeos/nife#42')])))
+    cases.append((
+        'request body has no Priority section',
+        'Priority:' in body(fields) or '### Priority' in body(fields), False))
 
     def error_of(thunk):
         try:

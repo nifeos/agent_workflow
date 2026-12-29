@@ -32,9 +32,10 @@ is not overtaken by small ones, and a small one can wait behind a large one.
 
 With `OPENCODE_JUNIOR_CALL_SECONDS` and `OPENCODE_JUNIOR_CALLS` set, on Linux the call is a short
 call: it returns with status 76 after that many seconds while its command goes on, and an identical
-call later returns to the same run, prints its whole output and exits with its status. The
-launcher that sets these variables, and the policy that governs them, are work of #763. `--wait`
-counts over all the calls of one run, and the run keeps its place in the queue between them.
+call later returns to the same run, prints its whole output and exits with its status.
+`script/opencode_junior` sets these variables, from `[budget] call_seconds` of the host's policy.
+`--wait` counts over all the calls of one run, and the run keeps its place in the queue between
+them.
 
 The command is started with `exec`, so the process ID, the terminal, the working directory, signals
 and the exit status are the command's own. Under short calls this does not hold for the process ID,

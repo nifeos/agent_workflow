@@ -31,10 +31,17 @@ accepting label event can count, empty when none counts; `untrusted_role`, the r
 events are routed to; `untrusted_label`, the label written on an untrusted item;
 `label_writes_per_run`, the cap on `untrusted_label` writes in one run;
 `pull_request_reads_per_run`, the cap on outside pull request reads in one run); and `[models]` with
-`[models.routes]` mapping each role `ROLES` in `script/opencode_junior` names to a model id and
+`[models.routes]` mapping each role `ROLES` in `script/opencode_junior` names to a model id,
 `[models.trailers.<model>]` carrying `name`, `address` and optionally `snapshot` (a build string,
 taking precedence over the build read from the model id, or `none` for a router with no single
-build).
+build), and `[models.capabilities]`: a table whose keys are capability names (`[a-z][a-z0-9-]*`)
+and whose values are ordered lists of entry tables. Each entry has `model` (a model id
+`provider/name` with one or more `/`) or `route` (a role of `ROLES`), exactly one of the two;
+`non_public` (a boolean, absent is false), whether the entry may see text that is not public; and
+`runs` (an integer at least 1, absent is 1), how many runs of this entry one work item may have.
+An unknown key in an entry, including `effort`, `panel` and `judge`, is refused. A host file
+replaces the whole list of a capability it names and leaves the other capabilities as in
+`DEFAULTS`.
 
 `load(env=None)` returns the sections as nested dicts, with `decision_maker` at
 `values['governance']['decision_maker']`. `ttl_minutes`, `budget`, `age_hours` and `host_days` are
@@ -54,6 +61,7 @@ Requires Python 3.11 or newer for `tomllib`.
 import ast
 import copy
 import datetime
+import functools
 import os
 import re
 import sys
@@ -153,6 +161,47 @@ DEFAULTS = {
                 'address': 'noreply@deepseek.com',
             },
         },
+        'capabilities': {
+            'repo-owner': [{'route': 'repo-owner', 'non_public': True, 'runs': 1}],
+            'senior-engineer': [{'route': 'senior-engineer', 'non_public': True, 'runs': 1}],
+            'lane': [{'route': 'lane', 'non_public': True, 'runs': 1}],
+            'pull-request-reviewer': [{'route': 'pull-request-reviewer', 'non_public': True,
+                                       'runs': 1}],
+            'junior-engineer': [{'route': 'junior-engineer', 'non_public': True, 'runs': 1}],
+            'research-gatherer': [{'route': 'research-gatherer', 'non_public': True, 'runs': 1}],
+            'shepherd': [{'route': 'shepherd', 'non_public': True, 'runs': 1}],
+            'technical-writer': [{'route': 'technical-writer', 'non_public': True, 'runs': 1}],
+            'organization-steward': [{'route': 'organization-steward', 'non_public': True,
+                                      'runs': 1}],
+            'security-engineer': [{'model': 'claude-code/claude-opus-5.6', 'non_public': True,
+                                   'runs': 1}],
+            'senior-fallback': [{'model': 'claude-code/claude-sonnet-5.6', 'non_public': True,
+                                 'runs': 1}],
+            'plan-review': [
+                {'model': 'claude-code/claude-sonnet-5.6', 'non_public': True, 'runs': 1},
+                {'model': 'claude-code/claude-opus-5.6', 'non_public': True, 'runs': 1},
+                {'model': 'claude-code/claude-opus-5.5', 'non_public': True, 'runs': 1},
+            ],
+            'plan-review-again': [
+                {'model': 'claude-code/claude-opus-5.6', 'non_public': True, 'runs': 1},
+                {'model': 'claude-code/claude-opus-5.5', 'non_public': True, 'runs': 1},
+            ],
+            'code-review': [
+                {'model': 'claude-code/claude-opus-5.6', 'non_public': True, 'runs': 1},
+                {'model': 'claude-code/claude-opus-5.5', 'non_public': True, 'runs': 1},
+            ],
+            'security-review': [
+                {'model': 'claude-code/claude-opus-5.6', 'non_public': True, 'runs': 1},
+                {'model': 'claude-code/claude-opus-5.5', 'non_public': True, 'runs': 1},
+            ],
+            'low-risk-review': [
+                {'route': 'pull-request-reviewer', 'non_public': True, 'runs': 1},
+                {'model': 'vercel/deepseek/deepseek-v4.1-flash-1214', 'non_public': True,
+                 'runs': 1},
+                {'model': 'claude-code/claude-opus-5.6', 'non_public': True, 'runs': 1},
+                {'model': 'claude-code/claude-opus-5.5', 'non_public': True, 'runs': 1},
+            ],
+        },
     },
 }
 
@@ -202,6 +251,7 @@ class Failure(Exception):
     """A configuration refusal the action scripts turn into their own error line."""
 
 
+@functools.lru_cache(maxsize=None)
 def launcher_roles(path=None):
     """The role names that `ROLES` in the launcher defines, as strings.
 
@@ -285,11 +335,62 @@ def _check_value(path, section, key, value):
     return value
 
 
+def _overlay_capabilities(path, table, values):
+    """Check `[models.capabilities]`, replacing the list of each capability it names."""
+    roles = launcher_roles()
+    for capability, entries in table.items():
+        if not isinstance(capability, str) or not re.fullmatch(r'[a-z][a-z0-9-]*', capability):
+            raise Failure(f'{path}: capability {capability!r} in [models.capabilities] must be '
+                          'a name of the form [a-z][a-z0-9-]*')
+        if not isinstance(entries, list):
+            raise Failure(f'{path}: capability {capability!r} in [models.capabilities] must be a '
+                          'list of tables')
+        checked = []
+        for index, entry in enumerate(entries):
+            if not isinstance(entry, dict):
+                raise Failure(f'{path}: entry {index} of capability {capability!r} in '
+                              '[models.capabilities] must be a table')
+            for field in entry:
+                if field not in ('model', 'route', 'non_public', 'runs'):
+                    raise Failure(f'{path}: unknown key {field!r} in entry {index} of capability '
+                                  f'{capability!r} in [models.capabilities]')
+            if ('model' in entry) == ('route' in entry):
+                raise Failure(f'{path}: entry {index} of capability {capability!r} in '
+                              '[models.capabilities] needs exactly one of model and route')
+            if 'model' in entry:
+                model = entry['model']
+                if not isinstance(model, str) or not re.fullmatch(
+                        r'[^/\s]+(?:/[^/\s]+)+', model):
+                    raise Failure(f'{path}: model {model!r} of entry {index} of capability '
+                                  f'{capability!r} in [models.capabilities] must be a model id '
+                                  'provider/name with one or more /')
+                normalised = {'model': model}
+            else:
+                route = entry['route']
+                if not isinstance(route, str) or route not in roles:
+                    raise Failure(f"{path}: route {route!r} of entry {index} of capability "
+                                  f"{capability!r} in [models.capabilities] is not a role; "
+                                  f"ROLES in {LAUNCHER_NAME} names {', '.join(roles)}")
+                normalised = {'route': route}
+            non_public = entry.get('non_public', False)
+            if not isinstance(non_public, bool):
+                raise Failure(f'{path}: non_public of entry {index} of capability '
+                              f'{capability!r} in [models.capabilities] must be a boolean')
+            runs = entry.get('runs', 1)
+            if not isinstance(runs, int) or isinstance(runs, bool) or runs < 1:
+                raise Failure(f'{path}: runs of entry {index} of capability {capability!r} in '
+                              '[models.capabilities] must be an integer at least 1')
+            normalised['non_public'] = non_public
+            normalised['runs'] = runs
+            checked.append(normalised)
+        values['models']['capabilities'][capability] = checked
+
+
 def _overlay_models(path, body, values):
     if not isinstance(body, dict):
         raise Failure(f'{path}: [models] must be a table')
     for key, value in body.items():
-        if key not in ('routes', 'trailers'):
+        if key not in ('routes', 'trailers', 'capabilities'):
             raise Failure(f'{path}: unknown key {key!r} in [models]')
         if not isinstance(value, dict):
             raise Failure(f'{path}: [models.{key}] must be a table')
@@ -303,6 +404,9 @@ def _overlay_models(path, body, values):
                 if not isinstance(model, str):
                     raise Failure(f'{path}: route {role!r} in [models.routes] must be a string')
                 values['models']['routes'][role] = model
+            continue
+        if key == 'capabilities':
+            _overlay_capabilities(path, value, values)
             continue
         for model, row in value.items():
             if not isinstance(row, dict):
@@ -398,6 +502,8 @@ def selftest():
         ('shipped config has no ledger section', 'ledger' in shipped, False),
         ('shipped decision maker', shipped['governance']['decision_maker'], 'calef'),
         ('shipped triage host days', shipped['triage']['host_days'], 7),
+        ('shipped capabilities equal the defaults', shipped['models']['capabilities'],
+         DEFAULTS['models']['capabilities']),
     ]
     with tempfile.TemporaryDirectory() as tmp:
         override_path = os.path.join(tmp, 'override.toml')
@@ -408,6 +514,21 @@ def selftest():
             ('override triage budget', alt['triage']['budget'], 7),
             ('override triage age', alt['triage']['age_hours'], 12),
             ('override triage host days', alt['triage']['host_days'], 5),
+        ]
+
+        capability_path = os.path.join(tmp, 'capability.toml')
+        with open(capability_path, 'w', encoding='utf-8') as f:
+            f.write('[[models.capabilities.code-review]]\n'
+                    'model = "gateway/deepseek-v4.1-flash"\n'
+                    'non_public = false\nruns = 2\n')
+        changed = load(env={ENV: capability_path})
+        cases += [
+            ('host capability replaces its list',
+             changed['models']['capabilities']['code-review'],
+             [{'model': 'gateway/deepseek-v4.1-flash', 'non_public': False, 'runs': 2}]),
+            ('host capability leaves another list',
+             changed['models']['capabilities']['plan-review'],
+             DEFAULTS['models']['capabilities']['plan-review']),
         ]
 
         def refusal(name, text):
@@ -433,6 +554,49 @@ def selftest():
             ('non-positive host days refused',
              host_path in host_text and 'host_days' in host_text, True),
         ]
+
+        bad_capabilities = [
+            ('bad capability name',
+             '[[models.capabilities.Bad_Name]]\nmodel = "a/b"\n', 'Bad_Name', True),
+            ('entry not a table',
+             'models = { capabilities = { "plan-review" = ["a/b"] } }\n',
+             'plan-review', True),
+            ('unknown key',
+             '[[models.capabilities."plan-review"]]\nmodel = "a/b"\njudge = true\n',
+             'judge', True),
+            ('unknown key effort',
+             '[[models.capabilities."plan-review"]]\nmodel = "a/b"\neffort = "high"\n',
+             'effort', True),
+            ('unknown key panel',
+             '[[models.capabilities."plan-review"]]\nmodel = "a/b"\npanel = ["a/b"]\n',
+             'panel', True),
+            ('both model and route',
+             '[[models.capabilities."plan-review"]]\nmodel = "a/b"\nroute = "lane"\n',
+             'plan-review', True),
+            ('neither model nor route',
+             '[[models.capabilities."plan-review"]]\nnon_public = true\n',
+             'plan-review', True),
+            ('bad model id',
+             '[[models.capabilities."plan-review"]]\nmodel = "nomodel"\n',
+             'nomodel', True),
+            ('unknown route role',
+             '[[models.capabilities."plan-review"]]\nroute = "nobody"\n',
+             'nobody', True),
+            ('non_public not boolean',
+             '[[models.capabilities."plan-review"]]\nmodel = "a/b"\nnon_public = "yes"\n',
+             'non_public', True),
+            ('runs zero',
+             '[[models.capabilities."plan-review"]]\nmodel = "a/b"\nruns = 0\n',
+             'runs', True),
+            ('runs boolean',
+             '[[models.capabilities."plan-review"]]\nmodel = "a/b"\nruns = true\n',
+             'runs', True),
+        ]
+        for index, (label, text, needle, wanted) in enumerate(bad_capabilities):
+            path, refused = refusal(f'capability-{index}.toml', text)
+            cases.append((f'capabilities refusal: {label}',
+                          path in refused and needle in refused and 'models.capabilities' in refused,
+                          wanted))
 
     bad = 0
     for label, got, want in cases:

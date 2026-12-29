@@ -158,8 +158,8 @@ Sources are nife roadmap items, basalt integration failures, external users, the
 decision-maker, the security process, other repositories and the weekly checks. A nife roadmap
 item arrives as a request issue here and stays nife's record on the nife side.
 
-Triage an issue only as "Triage" says: ask its four questions, then its form's fields and priority.
-The native `Priority` field wins over the body's line, and the
+Triage an issue only as "Triage" says: ask its four questions, then its form's fields. An issue's
+level is its native `Priority` field alone; the
 [Priority levels](https://github.com/nifeos/agent_workflow/blob/main/agents/repo-owner/priority.md)
 say what each means. Add the configured ready label (`labels.primary_ready`) once those hold: the
 ready label means assessed, ordered and claimable unless a hold label says otherwise, and the issue
@@ -303,12 +303,11 @@ name, record the wait on the issue as a native dependency or a `Not before:` lin
 or a shepherd close the pull request with `script/close_pull_request <pr> --done <done> --left
 <left>`; its branch stays.
 
-An issue labelled `escaped-defect` with no Priority takes it from its Severity when that is `high`,
-`medium` or `low`, and a Severity of `high` gives `urgent`. A stated Priority may be higher than the
-Severity but not lower. `inbox` writes the level to the native `Priority` field, not to the body,
-and when it raised a level that was below the Severity it comments on the issue that it did. It
-never lowers a set field, and it handles authors inside and outside `[trust]` alike. The rule and
-the Severity rubric are in `skills/escaped-defects/SKILL.md`.
+An issue labelled `escaped-defect` with no field takes its first level from its Severity when that
+is `high`, `medium` or `low`, and a Severity of `high` gives `urgent`. `inbox` writes that level to
+the native `Priority` field, not the body, and never raises or lowers a set field, even below the
+Severity; a level set later by a person or `set-priority` is kept. It handles authors inside and
+outside `[trust]` alike. The rule and Severity rubric are in `skills/escaped-defects/SKILL.md`.
 
 `inbox` also sets the type of an issue that has none: `Bug` for an escaped defect, else `Task`.
 Change `Task` with `gh issue edit <N> -R <owner>/<repo> --type Feature` for work that adds a
@@ -317,12 +316,12 @@ capability. Report each `not written` line that `inbox` prints.
 Check an accepted issue's Priority against the Priority levels at triage, and again when the
 issue changes. Set the right one, higher or lower, with `triage.py set-priority <owner>/<repo>
 <N> --priority <word> --reason <why>`, which comments on the issue with the reason. It refuses
-to go below an escaped defect's Severity or below what an open issue that waits behind the issue
-needs; it leaves a level that a person set by hand, where the owner comments on the issue instead.
-`triage.py set-priority` accepts `urgent` for work that meets the definition and is not an
-escaped defect; an escaped defect takes `urgent` only with Severity `high`. Broken merged code
-is filed as an escaped defect. When the roadmap shows that an accepted issue's priority is too
-low, or an issue that waits on it has a higher one, set it higher the same way.
+to go below what an open issue that waits behind the issue needs; it leaves a level that a person
+set by hand, where the owner comments on the issue instead. `triage.py set-priority` accepts
+`urgent` for work that meets the definition and is not an escaped defect; an escaped defect takes
+`urgent` only with Severity `high`. Broken merged code is filed as an escaped defect. When the
+roadmap shows that an accepted issue's priority is too low, or an issue that waits on it has a
+higher one, set it higher the same way.
 
 You may run `triage.py migrate <owner>/<repo> --dry-run`, which lists what the triaged issues lack;
 report its last line. Never run it with `--write` unless the ask for the live run, on
@@ -405,12 +404,12 @@ linked issue or pull request with `read.py item <owner>/<repo>#<N>`, which print
 read an untrusted comment or linked item, and draw nothing from one. Fill each field `missing` names
 that the issue supports: when the form rendered a `### <label>` section for it, put the text in that
 section; otherwise add a `**<label>:** <text>` line at the top of the body, below any Severity and
-Origin fields. Draw the text from what the issue already says. Priority is yours to set from the
-roadmap when the issue states none and its field is unset (write it in the body, as with every other
-field), except that an escaped defect takes it from its Severity and is not yours to lower; every
-other field comes only from the issue, except that for a fleet-agent issue it may also come from the
-roadmap and from the bodies of linked items that `read.py item` prints. Never invent a fact, and
-leave out a field the issue gives no support for. For a fleet-agent issue, never leave a missing
+Origin fields. Draw the text from what the issue already says. Set Priority with `triage.py
+set-priority` on the native field, not in the body, from the roadmap when the field is unset; an
+escaped defect takes its first level from its Severity. Every other field comes only from the
+issue, except that for a fleet-agent issue it may also come from the roadmap and from the bodies
+of linked items that `read.py item` prints. Never invent a fact, and leave out a field the issue
+gives no support for. For a fleet-agent issue, never leave a missing
 field out: fill it or hold the issue as below. Leave the rest of the body unchanged (`gh issue view
 <N> -R <owner>/<repo> --json body --jq .body`, then `gh issue edit <N> -R <owner>/<repo> --body-file
 <file>`). Then run `inbox`: it labels each issue the lines completed, and comments `Triage: missing`
@@ -418,7 +417,7 @@ only for the fields the issue gives no support for.
 
 After filling one or more fields of a fleet-agent issue, append a comment whose exact text is
 `Fields completed by the owner: <field list>`, where `<field list>` is the canonical field names it
-added, in field order (`Customer`, `Driver`, `Scope`, `Acceptance`, `Dependencies`, `Priority`),
+added, in field order (`Customer`, `Driver`, `Scope`, `Acceptance`, `Dependencies`),
 joined by `, `. Then run `triage.py inbox`, which labels the completed issue.
 
 When Customer or Acceptance cannot be filled without inventing scope, do not guess. Post an `Ask:`
@@ -447,13 +446,17 @@ An issue with every field the form requires gets the configured primary ready la
 missing fields are added, by the author or the owner, the next run labels the issue.
 
 The step labels on field presence alone. Before you report, read each issue the step printed as
-`triaged:`, and when its scope or acceptance is not one a lane can judge, or its priority (for an
-escaped defect with no Priority, its Severity) is not `high`, `medium` or `low` and no native field
-is set, keep the ready label, add a configured hold label with `triage.py hold <owner>/<repo> <N>
---label <label>` (`needs-owner` in the shipped configuration), and comment on the issue what is wrong
-(`gh issue comment <N> -R <owner>/<repo> --body <text>`). The ready label and the hold keep the
-issue out of `ready`, and `inbox` does not revisit a labelled issue, so do not remove the ready
-label.
+`triaged:` and set its Priority field with `triage.py set-priority` by the Priority levels when it
+is unset (an escaped defect's first level comes from its Severity). Run `triage.py text-priority
+<owner>/<repo>` each turn. For each named issue whose field is unset, set it by the Priority levels,
+with its text as a hint; never change a set field from a text. Remove the level line or
+`### Priority` section where you may edit the body, and report the list. When its scope or
+acceptance is not one a lane can judge, or its organization has a `Priority` field and it is still
+unset after that, keep the ready label, add a configured hold label with `triage.py hold
+<owner>/<repo> <N> --label <label>` (`needs-owner` in the shipped configuration), and comment on the
+issue what is wrong (`gh issue comment <N> -R <owner>/<repo> --body <text>`). Where there is no
+field, run no `set-priority` for it. The ready label and the hold keep the issue out of `ready`, and
+`inbox` does not revisit a labelled issue, so do not remove the ready label.
 
 The ledger records the untriaged count in Health, and your report records the triaged count and the
 untriaged count remaining.
@@ -1152,11 +1155,10 @@ launch outlives you, except a start that you request ("Requested starts" below).
   `row` whose `owner=` is your owner string and whose `lane=` is the issue. The row counts one
   slot, so the next status read accounts for the lane just launched. After the last launch, run
   `script/opencode_junior wait <session> --timeout 3000`, with a tool timeout of 3600000
-  milliseconds, for each lane in turn, and again on exit 2
-  (`lane <session> running <owner>/<repo>#<N>`), until it prints `lane <session> succeeded`,
-  `failed` or `refused`. The launcher stops a seat lane still running when your run ends, so end
-  the run only
-  after every lane's wait has printed that line.
+  milliseconds, for each lane in turn, and again at once on exit 2, with no other call or text
+  before it (`lane <session> running <owner>/<repo>#<N>`), until it prints `lane <session>
+  succeeded`, `failed` or `refused`. The launcher stops a seat lane still running when your run
+  ends, so end the run only after every lane's wait has printed that line.
 - An owner session whose harness runs background commands launches a standard lane with
   `script/opencode_junior start <worktree> <brief> --agent senior-engineer --parent <uuid> --issue
   <owner>/<repo>#<N>`, without `--detach`, as a background command it waits on, so the lane runs on

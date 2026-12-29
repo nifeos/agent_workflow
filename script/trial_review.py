@@ -174,9 +174,15 @@ def standing(pairs):
 def note(pull_request, reviews, url, low_risk_line, refusal, run):
     """Take `pull_request` as a pair when "THE PAIRS" says so; a line for stderr, or None when the
     review at `url` is not Claude's first. `reviews` are its final reviews, oldest first,
-    `low_risk_line` the line that marks one by DeepSeek, `refusal` is `class_refusal` of
-    `script/review_wait` and `run` reads GitHub."""
-    first = next((review for review in reviews if low_risk_line not in review['body']), None)
+    `low_risk_line` the line that marks one by DeepSeek, or a template with `{name}` for the
+    model name, `refusal` is `class_refusal` of `script/review_wait` and `run` reads GitHub."""
+    if '{name}' in low_risk_line:
+        before, after = low_risk_line.split('{name}', 1)
+        pattern = re.escape(before) + r'[^\n]+' + re.escape(after)
+    else:
+        pattern = re.escape(low_risk_line)
+    line = re.compile(pattern)
+    first = next((review for review in reviews if line.search(review['body']) is None), None)
     if first is None or first['url'] != url:
         return None
     orchestrator = load_orchestrator()
@@ -351,8 +357,8 @@ def selftest_cases(home):
     def review(number=1, body='# Review of o/r#1', commit=commit):
         return {'url': url_of(number), 'body': body, 'commit': commit}
 
-    def take(number=1, reviews=None, name=None):
-        return note(name or f'o/r#{number}', reviews or [review(number)], url_of(number), low,
+    def take(number=1, reviews=None, name=None, line=low):
+        return note(name or f'o/r#{number}', reviews or [review(number)], url_of(number), line,
                     fake_refusal, fake_gh)
 
     def pairs():
@@ -390,6 +396,12 @@ def selftest_cases(home):
     check('a review by DeepSeek before it does not count',
           take(3, [dict(review(3, f'# Review of o/r#3\n{low}'), url='https://flash'), review(3)]),
           'o/r#3 is a pair of the trial')
+    template = 'This pull request is low-risk, and {name} reviewed it.'
+    for number, name in ((8, 'DeepSeek V4.1 Flash 1214'), (9, 'DeepSeek V4.1 Flash 1017')):
+        check(f'a formatted low-risk review by {name} is not Claude\'s',
+              take(number, [review(number, f'# Review of o/r#{number}\n'
+                                            + template.format(name=name))], line=template),
+              None)
     check('a change that is not simple', take(99),
           'o/r#99 is no pair of the trial: it changes the kernel')
     check('a review that names no commit', take(5, [review(5, commit=None)]),

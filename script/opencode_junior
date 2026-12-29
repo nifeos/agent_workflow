@@ -899,6 +899,21 @@ Names: `MEMORY_LIMIT`, `SCOPE_SECONDS`, `HEAVY_PATH`, `run_memory`, `run_scope`,
 minted 2026-12-28 (UTC) by lane/629-run-memory-limit. `drop_no_limit_line` is provisional, minted
 2026-12-29 (UTC) by lane/629-run-memory-limit.
 
+With `[budget] call_seconds` above 0 (110 when absent), a run on the Flash snapshot (`is_flash`: the
+same trailer as `FLASH`, so a role on the host's gateway that runs the same snapshot counts) gets
+`OPENCODE_JUNIOR_CALL_SECONDS=<n>` and `OPENCODE_JUNIOR_CALLS=<log base>.calls`. `opencode_env`
+drops an inherited pair, and 0 gives neither; `script/short_wait.py` makes the folder. After
+`run_child` returns, which has ended every process of the session, the launcher reads `left` of the
+folder, removes it, and puts a `left waiting <label>` line through `collapse` right after the
+`commands` line for each; a run with no session id prints none. In a session whose `call_seconds`
+is above 0, `wait` returns at that limit when `--timeout` is longer, printing its running line on
+standard output, `opencode_junior: <session> still runs. Run exactly the same command again now,
+with no other call and no text before it.` on standard error, and exit 2. A 76 counts among the
+`failed` of the `commands` line. `status` puts `call_seconds=<n>` before `session_tokens=<n>` on
+its `policy` line, with `session_tokens` last. Names `SHORT_WAIT_PATH`, `load_short_wait`,
+`call_seconds`, `is_flash`, the `left waiting` line and the self-test part `short-calls` with
+`selftest_short_calls` are provisional, minted 2026-12-29 (UTC) by lane/763-short-calls.
+
 `status` also prints how much the roles reason: for each role and model with a finished step in
 the last 24 hours it prints
 `reasoning <role> model=<provider>/<model> steps=<n> tokens=<n> per_step=<n>`, one decimal place
@@ -1101,7 +1116,8 @@ short when stdout is a pipe (opencode 2.2.0:
 at 256 KiB or a little more), so the launcher sends it to a file. The state file and the lock are
 local to the machine, so only a waiter on the junior's own host sees the junior end. A detached
 launcher killed with SIGKILL leaves its state reading running; `wait` finds the lock free and
-reports `launcher gone`, while an opencode it started may still run. A `continue --detach` of that
+reports `launcher gone`, while an opencode it started may still run. A launcher that is killed with
+SIGKILL leaves the folder <log base>.calls, and a heavy command of the session goes on. A `continue --detach` of that
 session then starts a second opencode beside it; check `ps` for the first before continuing. A
 detached junior outlives its caller only when the caller runs without a process-namespace sandbox
 (Claude Code's Bash sandbox gives each call its own); in one, the launcher dies with the call and
@@ -1290,6 +1306,8 @@ PROVIDER_HOLD_PATH = os.path.join(ROOT, 'script', 'provider_hold.py')
 # Name: provisional, minted 2026-12-26 (UTC) by lane/375-spend-limits.
 SESSION_TOKENS_PATH = os.path.join(ROOT, 'script', 'session_tokens.py')
 RUN_SCRATCH_PATH = os.path.join(ROOT, 'script', 'run_scratch.py')
+# Name: provisional, minted 2026-12-29 (UTC) by lane/763-short-calls.
+SHORT_WAIT_PATH = os.path.join(ROOT, 'script', 'short_wait.py')
 SONNET_FALLBACK_PATH = os.path.join(ROOT, 'script', 'sonnet_fallback.py')
 REVIEW_WAIT_PATH = os.path.join(ROOT, 'script', 'review_wait')
 STALE_LANES_PATH = os.path.join(ROOT, 'script', 'stale_lanes')
@@ -2124,7 +2142,7 @@ def tail(path, n=20):
         return []
 
 
-def summary(events, code, log_path, info, err_path, recovered=False):
+def summary(events, code, log_path, info, err_path, recovered=False, left=()):
     """`(text, exit)` for a finished run; `code` is opencode's exit code or 'timeout'. With
     `recovered`, the error lines begin with `recovered `. A run that used tokens and whose cost is 0
     has no price, so its line is `cost unknown`."""
@@ -2139,7 +2157,8 @@ def summary(events, code, log_path, info, err_path, recovered=False):
     failed = sum(1 for entry in map(command_entry, events)
                  if entry is not None and entry[0] not in ('0', '-'))
     lines = [f'session {session}', f'exit {code}', f'log {log_path}',
-             f'commands {commands_path(log_path)} total={len(commands)} failed={failed}']
+             f'commands {commands_path(log_path)} total={len(commands)} failed={failed}',
+             *(f'left waiting {collapse(label)}' for label in left)]
     tokens = info.get('tokens') if info else None
     cost = info.get('cost') if info else None
     try:
@@ -2360,6 +2379,15 @@ def run_memory(orchestrator):
         raise Failure(str(err))
 
 
+def call_seconds(orchestrator):
+    """The `call_seconds` of the host's policy, which `orchestrator` reads.
+    Name: provisional, minted 2026-12-29 (UTC) by lane/763-short-calls."""
+    try:
+        return orchestrator.load_policy(announce=False)['call_seconds']
+    except orchestrator.Error as err:
+        raise Failure(str(err))
+
+
 def run_scope(memory, session):
     """`(prefix, unit)`: the words that, before a run's command, start it in a systemd scope `unit`
     of its own whose `MemoryMax` is `memory`, and `([], None)` without a `memory` or where systemd
@@ -2419,6 +2447,12 @@ def load_session_tokens():
     """script/session_tokens.py as a module.
     Name: provisional, minted 2026-12-26 (UTC) by lane/375-spend-limits."""
     return load_beside('session_tokens', SESSION_TOKENS_PATH)
+
+
+def load_short_wait():
+    """script/short_wait.py as a module.
+    Name: provisional, minted 2026-12-29 (UTC) by lane/763-short-calls."""
+    return load_beside('short_wait', SHORT_WAIT_PATH)
 
 
 def load_run_scratch():
@@ -2809,8 +2843,13 @@ def run_config(worktree, override=None, told=()):
     return json.dumps(made, sort_keys=True, separators=(',', ':'))
 
 
-def opencode_env(worktree, override=None, route=None):
-    env = dict(os.environ)
+def opencode_env(worktree, override=None, route=None, calls=None):
+    short = load_short_wait()
+    env = short.bare(os.environ)
+    if calls is not None:
+        seconds, folder = calls
+        env[short.SECONDS] = str(seconds)
+        env[short.FOLDER] = folder
     env.pop('OPENCODE_CONFIG_CONTENT', None)
     env.pop('OPENCODE_CONFIG', None)
     if route is not None:
@@ -3372,23 +3411,32 @@ def run_child(command, worktree, env, timeout, stdin=None, seat=None, paths=None
 
 
 def run_junior(binary, worktree, args, timeout, agent=AGENT, override=None, host=None,
-               ceiling=None, memory=None):
+               ceiling=None, memory=None, seconds=0):
     """Run one opencode session and return `(text, exit code, code)`. With `host`, the value of
     `flash_host` for a `vercel/` run, a run that waits at the five-hour limit is ended, and how the
     run ended notes or ends the hold on that host. With `ceiling`, the run is also ended when the
-    session's tokens pass it. With `memory`, the run has that memory limit (`run_scope`)."""
+    session's tokens pass it. With `memory`, the run has that memory limit (`run_scope`). With
+    `seconds` above 0 on a Flash run, the run gets the short-call variables, and the records left
+    in `<log base>.calls` are read and removed after it ends."""
     command = [binary, 'run', '--standalone', '--agent', agent, '--format', 'json', *args]
     seat = None
     if agent == SEAT_ROLE and '--session' in args:
         seat = args[args.index('--session') + 1]
     route, paths, copy = check_route_file(), None, None
+    model = args[args.index('--model') + 1] if '--model' in args else None
+    calls_folder = None
+    if seconds > 0 and model is not None and is_flash(model):
+        paths = log_paths()
+        base = paths[0][:-len('.jsonl')] if paths[0].endswith('.jsonl') else paths[0]
+        calls_folder = base + '.calls'
     named = args[args.index('--session') + 1] if '--session' in args else None
     told = [] if named is None else told_instructions(
         load_provider_hold().store_path(os.environ), named)
     # before any file of the run is written, so a refused run leaves no route copy
     config = run_config(worktree, override, told)
     if route is not None:
-        paths = log_paths()
+        if paths is None:
+            paths = log_paths()
         # no launched run is the orchestrator, and an older launcher refuses a copy that names it
         if SESSION_AGENT in route.get('agents', {}):
             del route['agents'][SESSION_AGENT]
@@ -3397,7 +3445,8 @@ def run_junior(binary, worktree, args, timeout, agent=AGENT, override=None, host
         copy = write_route_copy(route, paths[0])
     collected = []
     scope, unit = run_scope(memory, named)
-    env = opencode_env(worktree, config, route=copy)
+    calls = (seconds, calls_folder) if calls_folder is not None else None
+    env = opencode_env(worktree, config, route=copy, calls=calls)
     waited, over, watch = [], [], None
     began = time.time() * 1000
     if named is not None and (host is not None or ceiling is not None):
@@ -3433,6 +3482,10 @@ def run_junior(binary, worktree, args, timeout, agent=AGENT, override=None, host
             collected=collected, watch=watch)
         if scratch is not None:
             scratch.keep = agent == AGENT and interrupted is None and not over
+    left_labels = ()
+    if calls_folder is not None:
+        left_labels = load_short_wait().left(calls_folder)
+        shutil.rmtree(calls_folder, ignore_errors=True)
     events = read_events(log)
     with open(commands_path(log), 'w', encoding='utf-8') as f:
         for line in command_log(events):
@@ -3461,7 +3514,7 @@ def run_junior(binary, worktree, args, timeout, agent=AGENT, override=None, host
     if host is not None:
         settle_hold(host, code, events, session or named, began)
     text, exit_code = summary(events, code, log, info if isinstance(info, dict) else None, err,
-                              recovered=again)
+                              recovered=again, left=left_labels)
     return text, 128 + interrupted if interrupted else exit_code, code
 
 
@@ -3944,6 +3997,12 @@ def trailer(model, table=None):
                       f'(or run a model whose id names one)')
     name = row['name'] if snapshot == NO_SNAPSHOT else f"{row['name']} {snapshot}"
     return f'Co-Authored-By: {name} <{row["address"]}>'
+
+
+def is_flash(model):
+    """Whether `model` runs the snapshot of FLASH, by its trailer.
+    Name: provisional, minted 2026-12-29 (UTC) by lane/763-short-calls."""
+    return trailer(model) == trailer(FLASH)
 
 
 def trailer_note(line, replaces=False):
@@ -4896,10 +4955,11 @@ def start_run(args, admitted, held):
     binary = find_claude() if model in CLAUDE_CODE_MODELS else find_binary()
     line = trailer(model)
     if model in CLAUDE_CODE_MODELS:
-        flash, override, ceiling = None, None, None
+        flash, override, ceiling, seconds = None, None, None, 0
     else:
         flash, override = flash_override(orchestrator, model)
         ceiling = token_ceiling(orchestrator)
+        seconds = call_seconds(orchestrator)
     memory = run_memory(orchestrator)
     if admitted is None and flash is not None:
         refuse_held(orchestrator, flash)
@@ -5032,7 +5092,7 @@ def start_run(args, admitted, held):
                         text, exit_code, code = run_junior(binary, args.worktree, run_args,
                                                            args.timeout, role, override=override,
                                                            host=flash, ceiling=ceiling,
-                                                           memory=memory)
+                                                           memory=memory, seconds=seconds)
                 except Failure as err:
                     state = {'session': session, 'status': 'ended', 'exit': 'launcher error',
                              'summary': f'launcher error: {err}', 'agent': role,
@@ -5077,7 +5137,7 @@ def start_run(args, admitted, held):
             return run_claude(binary, args.worktree, session, model, role, prompt, args.timeout,
                               memory=memory)
         return run_junior(binary, args.worktree, run_args, args.timeout, role, override=override,
-                          host=flash, ceiling=ceiling, memory=memory)
+                          host=flash, ceiling=ceiling, memory=memory, seconds=seconds)
 
     try:
         return detach(session_path(session, '.json'), state, work)
@@ -5557,7 +5617,8 @@ def run_status(args, count=None, now=None, refresh=True):
           f"disk_floor_gb={policy['disk_floor_gb']} reserve_usd={policy['reserve_usd']} "
           f"prune_command={json.dumps(policy['prune_command'])} order={policy['order']} "
           f"minutes_per_rank={policy['minutes_per_rank']} flash_host={policy['flash_host']} "
-          f"run_memory={policy['run_memory']} session_tokens={policy['session_tokens']}")
+          f"run_memory={policy['run_memory']} call_seconds={policy['call_seconds']} "
+          f"session_tokens={policy['session_tokens']}")
     print(provider_line(orchestrator, policy['flash_host'])
           or f"provider {policy['flash_host']} no hold")
     scratch = load_run_scratch()
@@ -5748,6 +5809,7 @@ def run_continue(args):
     host, override = flash_override(orchestrator, model)
     ceiling = token_ceiling(orchestrator)
     memory = run_memory(orchestrator)
+    seconds = call_seconds(orchestrator)
     if host is not None:
         refuse_held(orchestrator, host)
     refuse_over_ceiling(args.session, ceiling)
@@ -5786,7 +5848,7 @@ def run_continue(args):
                 write_state(path, dict(stored, model=model))
             text, exit_code, code = run_junior(binary, args.worktree, run_args, args.timeout, role,
                                                override=override, host=host, ceiling=ceiling,
-                                               memory=memory)
+                                               memory=memory, seconds=seconds)
         finally:
             os.close(fd)
         if getattr(args, 'line', False):
@@ -5804,7 +5866,7 @@ def run_continue(args):
     return detach(session_path(args.session, '.json'), state,
                   lambda: run_junior(binary, args.worktree, run_args, args.timeout, role,
                                      override=override, host=host, ceiling=ceiling,
-                                     memory=memory))
+                                     memory=memory, seconds=seconds))
 
 
 def view_pull_request(pull_request, fields):
@@ -6689,7 +6751,9 @@ def run_wait(args):
     if not re.fullmatch(ANY_SESSION_FORM, args.session):
         raise Failure(f'bad session {args.session!r}')
     path = session_path(args.session, '.json')
-    deadline = time.monotonic() + args.timeout
+    limit = load_short_wait().call_seconds(os.environ)
+    shortened = limit is not None and limit < args.timeout
+    deadline = time.monotonic() + (limit if shortened else args.timeout)
     while True:
         state = read_state(path)
         if state is None:
@@ -6718,6 +6782,9 @@ def run_wait(args):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             print(running_line(state))
+            if shortened:
+                print(f'opencode_junior: {args.session} still runs. Run exactly the same command '
+                      f'again now, with no other call and no text before it.', file=sys.stderr)
             return 2
         time.sleep(min(WAIT_POLL, remaining))
 
@@ -7198,6 +7265,8 @@ def run_selftest(part=None):
     """Run the self-test, or one part of it. Its file runs in the names of this script, because the
     cases replace functions here, and no other command reads it: a start of the launcher then
     does not compile it."""
+    for name in ('OPENCODE_JUNIOR_CALL_SECONDS', 'OPENCODE_JUNIOR_CALLS'):
+        os.environ.pop(name, None)
     with open(SELFTEST_PATH, encoding='utf-8') as f:
         code = compile(f.read(), SELFTEST_PATH, 'exec')
     exec(code, globals())
