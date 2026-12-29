@@ -87,9 +87,9 @@ holds:
   line, a live local owner, a live or stale-unreadable remote owner and an unknown local owner give
   no target.
 - The author is trusted (`stale.wait_author_trusted`) and `stale.edited_comment` is false;
-  `fallback.open_ask` is false; with `line, answered = stale.waiting_state(stale.timed_events(node),
-  body, node.get('lastEditedAt') or node['createdAt'])`, `stale.review_wait(line)` is not an
-  unanswered review wait and `stale.names_itself(line, pull_request)` is false.
+  `fallback.open_ask` is false; with `line, _ = stale.waiting_state(stale.timed_events(node), body,
+  node.get('lastEditedAt') or node['createdAt'])`, `stale.review_wait(line)` is None: any review
+  wait, answered or not; and `stale.names_itself(line, pull_request)` is false.
 - `now - step.unstarted.last_progress(node, now) >=
   datetime.timedelta(minutes=passing.STANDING_WATCH_MINUTES)`.
 
@@ -147,12 +147,12 @@ worktree, so its lane is found only when another session state on the host names
 with a worktree; otherwise the lane is left to the sweep. The two starts are per host. A `WAITING`
 line that stands only in the body is not read. Of several `WAITING` lines in one comment only the
 last is read, and of a wait that wraps only its first line. A review that a senior asks for with a
-line only in the body is left to the sweep. So is one on a host where no senior is known to have
-ended within `RETURN_HOURS`, and one whose worktree is on another host. A pass that has no credit or
+line only in the body is left to the sweep. So is one whose worktree is on another host. A pass
+that has no credit or
 no room for a start asks for none. Two hosts with a worktree of the branch can each queue the
 review. A wait for a ruling, a tag, a soak or a date is not read. A ready pull request with an open
-review thread gets no watch run, so its arming waits until the thread resolves
-(`script/orchestrator_pass.py`, BUGS).
+review thread or a review wait gets no watch run, so its arming waits until the thread resolves or
+the sweep's `arm` route reads the review (`script/orchestrator_pass.py`, BUGS).
 
 Name: provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#544: this module,
 `IDLE_RETURNS`, `names`, `last_senior`, `idle_lane`, `brief`, `idle`,
@@ -562,9 +562,9 @@ def ready_watch_targets(nodes, passing, sonnets, step, now):
         if fallback.open_ask(node, stale.wait_author_trusted):
             continue
         pull_request = sonnets.pull_request_of(node)
-        line, answered = stale.waiting_state(stale.timed_events(node), body,
-                                             node.get('lastEditedAt') or node['createdAt'])
-        if stale.review_wait(line) is not None and not answered:
+        line, _ = stale.waiting_state(stale.timed_events(node), body,
+                                      node.get('lastEditedAt') or node['createdAt'])
+        if stale.review_wait(line) is not None:
             continue
         if stale.names_itself(line, pull_request):
             continue

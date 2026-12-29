@@ -254,8 +254,8 @@ next. The step reads nothing unless two slots are free beyond those spoken for, 
 left and the credit word allows one.
 
 A ready pull request that is green, unheld and unarmed, whose owner line allows a run, whose author
-is trusted and which has no edited comment, open `Ask:`, unanswered review wait, wait on itself,
-failed check or running check, is a ready target once its last progress is
+is trusted and which has no edited comment, open `Ask:`, review wait (answered or not), wait on
+itself, failed check or running check, is a ready target once its last progress is
 `STANDING_WATCH_MINUTES` (60) old (`script/orchestrator_idle.py`, "THE READY WATCH TARGETS"). Its
 owner line allows a run when it is `none`, names this host with at least one state of this host
 holding that owner and all of them ended, or names a remote owner that `stale.remote_owner_state`

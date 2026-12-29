@@ -1425,11 +1425,13 @@ an ended junior itself runs `script/orchestrator take <session>` first. A pass a
 review queue a plan or final review that a lane waits for and that nobody queued, and the next pass
 starts it. While the provider refuses calls a pass starts no run on it, reports that once and asks
 again once an hour ("When the provider refuses"). A pass starts a watch run for a ready pull
-request that is green, unheld and unarmed and has stood an hour with no open review thread, failed
-check, fresh shepherd run or queued or hand-off lane, when its owner line allows a run: a live
-local owner, a live remote owner, a stale-unreadable remote owner or an unknown local owner gives
-no target. It arms nothing and reads the threads only before such a start
-(`script/orchestrator_idle.py`, "THE READY WATCH TARGETS"). Every pass that reads the board writes
+request that is green, unheld and unarmed and has stood an hour with no open review thread, review
+wait (answered or not), failed check, fresh shepherd run or queued or hand-off lane, when its owner
+line allows a run: a live local owner, a live remote owner, a stale-unreadable remote owner or an
+unknown local owner gives no target. It arms nothing and reads the threads only before such a
+start; the watch run applies the exceptions of "Armed" before it arms: main red, a final review
+that is not clean on the current head, and arming that a body line or a trusted comment keeps for
+someone (`script/orchestrator_idle.py`, "THE READY WATCH TARGETS"). Every pass that reads the board writes
 to `standing.json` on the host the list of standing lanes, with the reason
 (`script/orchestrator_unstarted.py`), and drops from it the lanes that it moved in that pass when
 it finishes, so `script/orchestrator status` stops listing them; a lane whose start failed stays

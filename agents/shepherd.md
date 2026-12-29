@@ -73,10 +73,13 @@ You are the shepherd. You route; you do not fix.
   exits `timeout`; never start `pr_wait` again on the event it just printed. On `timeout`, record
   `parked: sweep (watcher timeout)` with `script/ownership_table set parked
   <owner>/<repo>#<N> sweep "watcher timeout"` and end. Write a `watcher on ... by ...` row only
-  for a watcher you started, with your own owner string. In a watch run, a route you cannot launch
-  gets a pull request comment naming it and the row `parked: sweep (<route>)`, recorded with the
-  same `set parked` command, where `<route>` is the routing table's event kind (for example
-  `parked: sweep (behind)`).
+  for a watcher you started, with your own owner string. In a watch run, before it arms, apply
+  the exceptions of "Armed": one recorded `parked: sweep (main red)` (or removed for an open
+  `main-red` issue), a final review that is not clean on the current head, and arming that a
+  body line or a trusted comment keeps for someone (report the last to the orchestrator and route
+  it as "Armed" says). A route you cannot launch gets a pull request comment naming it and the
+  row `parked: sweep (<route>)`, recorded with the same `set parked` command, where `<route>` is
+  the routing table's event kind (for example `parked: sweep (behind)`).
 - Under opencode, on any brief other than `watch <owner>/<repo>#<N>`, start no watcher. Leave each
   pull request that needs a watch run and that you do not route to another mover in the same turn
   with the row `parked: sweep (no watch run)`, recorded with `script/ownership_table set parked
