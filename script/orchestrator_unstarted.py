@@ -38,6 +38,18 @@ item read is made only for a pull request that the cheap tests left:
   task.
 - else the reasons below give the word.
 
+A STEP NO ISSUE RECORDS. `STEPS` is the fixed list of phrases and the fixed step each names:
+`stranger run`, `soak`, `weekly run`, `release tag`, `publication`, `a ruling` and
+`architect's ruling`. `step_of(text)` removes each `https://github.com/...` link and each
+`<owner>/<repo>#<N>` from `text`, then gives the step of the first phrase that appears in the rest
+as whole words, without regard to case, else None. `step_reason(step)` gives `it waits for <step>;
+no issue records that step`, always a task. A step is matched only in a trusted `WAITING` line, or
+in a holding line of the body that `fallback.BLOCKER` or `stale.HOLD_LINE` matches (`body_step`);
+a line of an untrusted author names nothing. A line that names an item beside a step names the
+step as a task. A line that matches none keeps the reason it has today. Only the fixed step strings
+of `STEPS` enter a reason: no text of GitHub and no text of the line enters one, and no GitHub text
+enters `standing.json` through a step.
+
 A NAMED WAIT. `wait_state(items, step, open_now)` gives `('open', <the open items, sorted>)`, else
 `('dead', <the first item, sorted, that closed without ending its wait>)`, else None. An item in
 `open_now`, the names in lower case of all pull requests of `nodes`, is open and is not read. Any
@@ -57,9 +69,13 @@ positive count in `checkRunCountsByState` or `statusContextCountsByState` for on
 - `mergeQueueEntry` is not null, or `stale.checks_running(commit)`: `it is in the merge queue or
   its checks run`, held.
 - a label of `stale.HOLD_LABELS`, the first in alphabetical order: it has the label `<label>`.
-- `body_items` gives None: `a line of its body holds it`.
+- `body_items` gives None: `a line of its body holds it`, or `step_reason` of the step that
+  `body_step` names in it, a task.
 - `mergeStateStatus` is `DIRTY`: `it is ready and conflicts with its base`.
 - `failed`: `it is ready and a check failed`.
+- `not stale.edited_comment(node)`, and the `WAITING` line that
+  `stale.waiting_state(stale.timed_events(node), '')` gives names a step by `step_of`:
+  `step_reason`, a task.
 - `autoMergeRequest` is not null: `it is armed and has not merged`.
 - otherwise: `it is ready and nobody armed it`.
 
@@ -73,13 +89,16 @@ None. For these, `claude_reason` takes the place of `opus_reason`:
 1. No owner line, or an owner other than `none`: the reasons of `opus_reason` today, with
    `Claude Opus` or `Claude Sonnet` by kind. Tasks.
 2. `sonnets.opus_refusal`, or for `sonnet` `fallback.stop_refusal`, gives a reason. When it begins
-   `it waits on `, the rest is the `WAITING` line: with `fallback.named_items` not None,
-   `wait_state` of them gives `it waits for ...` (held) or `... closed without ending its wait`
-   (task); with None from either, the reason is `its WAITING line still stands`. Any other reason
-   is used as it is. Tasks.
-3. No refusal, so the senior is due. Look in `step.round.tally` for a detail that is the pull
-   request or begins with it and a space: `<kind>-elsewhere` gives `this host has no run of it and
-   no worktree on its branch, so no pass can start its Claude senior`; `<kind>-held` gives `a pass
+   `it waits on `, the rest is the `WAITING` line: when `step_of` names a step, `step_reason`
+   (task) before `named_items` and `wait_state`; with `fallback.named_items` not None, `wait_state`
+   of them gives `it waits for ...` (held) or `... closed without ending its wait` (task); with
+   None from either, `step_reason` when `body_step` names a step (task), else `its WAITING line
+   still stands` (task). Any other reason is used as it is. Tasks.
+3. No refusal, so the senior is due. When `body_step` names a step in a holding line of the body,
+   the reason is `step_reason`, a task, before the tally checks. Look in `step.round.tally` for a
+   detail that is the pull request or begins with it and a space: `<kind>-elsewhere` gives `this
+   host has no run of it and no worktree on its branch, so no pass can start its Claude senior`;
+   `<kind>-held` gives `a pass
    holds its Claude senior; pass.log says why`; `<kind>-failed` gives `the launcher refused its
    Claude senior; pass.log says why`; `<kind>-rests` gives `a pass tried its Claude senior in the
    last hour and the lane did not move`; all tasks. `<kind>-bound`, or none of these, gives `it
@@ -92,13 +111,17 @@ says.
 
 Every other draft takes what `idle.idle_lane` returns. A text is the reason, a task, unless an open
 wait in a comment explains the lane: when `stale.edited_comment(node)` is false, take the line that
-`stale.waiting_state(stale.timed_events(node), '')` gives; when there is one, `named_items` of it is
-not None and `wait_state` of those items is not None, the reason is `it waits for ...` (held) or
-`... closed without ending its wait` (task) in place of the text. None from `idle_lane` is `nothing
-says what is next`, held. A `Due` tuple is a lane that this step may start, and the first of these
-that holds is its reason: `wait_state` of its `items` is not None; the hold of
-`passing.silent_twice` on its last senior comes next, as a task with the reason `its runs printed no
-event twice, and only a person clears that hold`; the two reasons for the start limits, unchanged,
+`stale.waiting_state(stale.timed_events(node), '')` gives; when `step_of` names a step in that
+line, the reason is `step_reason`, a task, before `named_items` and `wait_state`; when there is
+one, `named_items` of it is not None and `wait_state` of those items is not None, the reason is
+`it waits for ...` (held) or `... closed without ending its wait` (task) in place of the text.
+After that, when `body_step` names a step in a holding line of the body, the reason is
+`step_reason`, a task, whatever string `idle_lane` gave; a None from `idle_lane` is `nothing says
+what is next`, held, and a `Due` keeps its reasons below. A `Due` tuple is a lane that this step
+may start, and the first of these that holds is its reason: `wait_state` of its `items` is not
+None; the hold of `passing.silent_twice` on its last senior comes next, as a task with the reason
+`its runs printed no event twice, and only a person clears that hold`; the two reasons for the
+start limits, unchanged,
 as tasks; else `it waits for a senior that a pass starts`, `waits`.
 
 THE FILE. `unstarted(...)` keeps its signature. It builds `{'at': <now>, 'lanes': [{'pull_request',
@@ -120,7 +143,8 @@ zero. The form includes `NAME` for the pull request, a time for `at` and `since`
 and a `reason` that `str.isprintable()` accepts and that is at most 500 characters. A label, an
 item and a pull request's name are the only text from GitHub that goes into the file: the labels
 are those that this file or `stale.HOLD_LABELS` names, and an item has the form that `named_items`
-gives.
+gives. A step name in a reason comes only from `STEPS`: no other text of GitHub or of the line
+enters a reason.
 
 BUGS. The list is as old as `at`, since a pass that ends early (`slots-full`, `seat-slots`, the
 credit) or has `idle-skipped` for `no-room` reads no board; a lane whose owner is on another host
@@ -133,7 +157,10 @@ restarts the three hours too; a lane started by this pass is dropped by `Round.f
 threads are not read, so `it is armed and has not merged` can mean an open one; a pull request of
 an author that is not trusted, Dependabot's
 among them, is listed only after three hours; a label `needs-architect` that was put on again after
-its ruling keeps a lane off the list for three hours (#820).
+its ruling keeps a lane off the list for three hours (#820); a step line stands until a later
+`WAITING` line; a ready, clean, unarmed pull request whose `WAITING` line names a step still gets a
+ready watch run, and is off the list while the pass moves it (`script/orchestrator_idle.py` does
+not change).
 
 Name: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544: this module, `unstarted`,
 `NAME` and the word `unstarted`; `UNSTARTED_MINUTES`, `UNSTARTED_HOURS`, `UNSTARTED_ROWS`,
@@ -142,7 +169,9 @@ nifeos/agent_workflow#689. Provisional, minted 2026-12-28 (UTC) in nifeos/agent_
 `QUIET_MINUTES`, `STANDING_HOURS`, `FILE_NAME`, `last_progress`, `wait_state`, `ready_reason`,
 `claude_reason`, `status_lines`, `standing.json` and the words `standing`, `standing-failed`,
 `task`, `waits` and `held`. `drop_moved`: provisional, minted 2026-12-29 (UTC) on
-lane/842-standing-lanes (nifeos/agent_workflow#842).
+lane/842-standing-lanes (nifeos/agent_workflow#842). `STEPS`, `step_of`, `body_step`, `step_reason`
+and the fixed step names `a stranger run`, `a soak`, `a weekly run`, `a release tag`,
+`a publication` and `a ruling`: provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#873.
 """
 
 import contextlib
@@ -161,6 +190,16 @@ FILE_NAME = 'standing.json'
 NAME = re.compile(r'[A-Za-z0-9-]+/[A-Za-z0-9._-]+#[0-9]+')
 # the check states that a ready pull request's failure is
 FAILED_STATES = frozenset(('FAILURE', 'ERROR', 'TIMED_OUT', 'STARTUP_FAILURE', 'ACTION_REQUIRED'))
+# the fixed phrases that name a step no issue records, and the fixed step each names
+STEPS = (
+    ('stranger run', 'a stranger run'),
+    ('soak', 'a soak'),
+    ('weekly run', 'a weekly run'),
+    ('release tag', 'a release tag'),
+    ('publication', 'a publication'),
+    ('a ruling', 'a ruling'),
+    ("architect's ruling", 'a ruling'),
+)
 
 
 def _parse_time(text):
@@ -188,6 +227,36 @@ def last_progress(node, now):
                 if at is not None:
                     times.append(at)
     return max(_parse_time(at) for at in times)
+
+
+def step_of(text):
+    """The fixed step that `text` names, as `STEPS` gives it, else None. Each link and each item
+    is removed first, and a phrase matches only as whole words, without regard to case."""
+    if not isinstance(text, str):
+        return None
+    text = re.sub(r'https://github\.com/\S+', ' ', text)
+    text = re.sub(r'[\w.-]+/[\w.-]+#[0-9]+', ' ', text)
+    for phrase, step in STEPS:
+        if re.search(r'\b' + re.escape(phrase) + r'\b', text, re.IGNORECASE):
+            return step
+    return None
+
+
+def body_step(body, fallback, stale):
+    """The fixed step that the first holding line of `body` naming one gives, else None."""
+    if not isinstance(body, str):
+        return None
+    for line in body.split('\n'):
+        if fallback.BLOCKER.match(line) or stale.HOLD_LINE.match(line):
+            missing = step_of(line)
+            if missing is not None:
+                return missing
+    return None
+
+
+def step_reason(step):
+    """`it waits for <step>; no issue records that step`, for the fixed step `step`."""
+    return f'it waits for {step}; no issue records that step'
 
 
 def wait_state(items, step, open_now):
@@ -254,11 +323,20 @@ def ready_reason(node, pull_request, fallback, stale):
     repository = node['repository']['nameWithOwner'].lower()
     key = pull_request.lower()
     if fallback.body_items(node['body'], repository, key, stale) is None:
+        missing = body_step(node['body'], fallback, stale)
+        if missing is not None:
+            return step_reason(missing), 'task'
         return 'a line of its body holds it', 'task'
     if node['mergeStateStatus'] == 'DIRTY':
         return 'it is ready and conflicts with its base', 'task'
     if commit is not None and failed_checks(commit):
         return 'it is ready and a check failed', 'task'
+    if not stale.edited_comment(node):
+        line, _answered = stale.waiting_state(stale.timed_events(node), '')
+        if line is not None:
+            missing = step_of(line)
+            if missing is not None:
+                return step_reason(missing), 'task'
     if node['autoMergeRequest'] is not None:
         return 'it is armed and has not merged', 'task'
     return 'it is ready and nobody armed it', 'task'
@@ -287,6 +365,9 @@ def claude_reason(node, kind, passing, sonnets, fallback, stale, step, open_now)
         if not reason.startswith('it waits on '):
             return reason, 'task'
         line = reason[len('it waits on '):]
+        missing = step_of(line)
+        if missing is not None:
+            return step_reason(missing), 'task'
         repository = node['repository']['nameWithOwner'].lower()
         key = sonnets.pull_request_of(node).lower()
         items = fallback.named_items(line, repository, key, stale)
@@ -294,7 +375,13 @@ def claude_reason(node, kind, passing, sonnets, fallback, stale, step, open_now)
             waited = wait_state(items, step, open_now)
             if waited is not None:
                 return wait_reason(waited)
+        missing = body_step(node['body'], fallback, stale)
+        if missing is not None:
+            return step_reason(missing), 'task'
         return 'its `WAITING` line still stands', 'task'
+    missing = body_step(node['body'], fallback, stale)
+    if missing is not None:
+        return step_reason(missing), 'task'
     pull_request = sonnets.pull_request_of(node)
     prefix = pull_request + ' '
     requested = {word for word, detail in step.round.tally
@@ -340,11 +427,17 @@ def plain_reason(node, passing, sonnets, idle, step, age_of, state, open_now, re
     if not stale.edited_comment(node):
         line, _answered = stale.waiting_state(stale.timed_events(node), '')
         if line is not None:
+            missing = step_of(line)
+            if missing is not None:
+                return step_reason(missing), 'task'
             items = fallback.named_items(line, repository, key, stale)
             if items is not None:
                 waited = wait_state(items, step, open_now)
                 if waited is not None:
                     return wait_reason(waited)
+    missing = body_step(node['body'], fallback, stale)
+    if missing is not None:
+        return step_reason(missing), 'task'
     return result, 'task'
 
 
