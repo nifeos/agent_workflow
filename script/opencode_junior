@@ -64,6 +64,12 @@ Claude Code run has only those built into Claude Code. From its folder it takes 
 user's own hooks, the rule hook and `owner_state` among them. A run does not start in a repository
 where an `AGENTS.md` is a link that leads out of the repository.
 
+The files are named from the outermost folder inwards. opencode 2.2.0 keeps the list that it last
+told a session, and ends a run whose list holds the same files with the same text in another order,
+with `Instruction source core/instructions rendered an empty changed`. So a session that was told
+all of the files before gets them in the order that opencode's store holds for it
+(`told_instructions`). The store changes only the order: it adds no file and leaves none out.
+
 The host's route file, which `OPENCODE_CONFIG` names, may set routes and nothing else: the provider
 `gateway` and a model for each role of `ROLES` and for the orchestrator's own session
 (`orchestrator`, `SESSION_AGENT`), in the closed form that `check_route_file` holds. `start`,
@@ -1058,6 +1064,9 @@ The check for a busy worktree does not find a seat lane that moved into its own 
 started outside this launcher, or a run whose directory cannot be read; and a `continue` is never
 refused, also when it begins between the scan and the claim of a start. `continue` does not check
 that the session belongs to that worktree beyond the export's directory.
+When opencode's store cannot be read, a continued session gets its instruction files from the
+outermost folder inwards, and a session that was told them in another order ends as the text on
+`told_instructions` above says.
 The last message is the last text event, so a junior that ends on a tool error reports its previous
 text. The brief or message is one command-line argument,
 so the operating system's limit on one argument bounds its size. opencode 2.2.0 takes the
@@ -1229,6 +1238,7 @@ import threading
 import time
 import traceback
 import types
+import urllib.parse
 import uuid
 
 if __name__ == '__main__' and not sys.flags.isolated:
@@ -2680,16 +2690,35 @@ def project_instructions(worktree):
     return found
 
 
-def run_config(worktree, override=None):
+def told_instructions(store, session):
+    """The paths of the instruction files that opencode's `store` says it last told `session`, in
+    that order; [] when it told none, or when the store cannot be read. Name: provisional, minted
+    2026-12-29 (UTC) by lane/738-continue-old-instructions."""
+    try:
+        with contextlib.closing(sqlite3.connect(
+                'file:%s?mode=ro' % urllib.parse.quote(store), uri=True)) as db:
+            row = db.execute(
+                'select b.value from instruction_state s join instruction_blob b on b.hash = '
+                "json_extract(s.current_values, '$.\"core/instructions\"') "
+                'where s.session_id = ?', (session,)).fetchone()
+        return [entry['path'] for entry in json.loads(row[0])] if row else []
+    except (sqlite3.Error, ValueError, TypeError, KeyError, RecursionError):
+        return []
+
+
+def run_config(worktree, override=None, told=()):
     """The `OPENCODE_CONFIG_CONTENT` of a run in `worktree`: the object of `override`, the pins of
     `host_override` when there are any, with `instructions` naming the `project_instructions` of
-    the folder; None with neither.
+    the folder; None with neither. When `told` names them all they keep its order: opencode
+    2.2.0 refuses to go on with a session whose files are the same in another order.
 
     Name: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#718."""
     made = {} if override is None else json.loads(override)
     if 'instructions' in made:
         raise Failure('the configuration of the run already names instructions')
     files = project_instructions(worktree)
+    if all(path in told for path in files):
+        files.sort(key=told.index)
     if files:
         made['instructions'] = files
     if not made:
@@ -3273,8 +3302,11 @@ def run_junior(binary, worktree, args, timeout, agent=AGENT, override=None, host
     if agent == SEAT_ROLE and '--session' in args:
         seat = args[args.index('--session') + 1]
     route, paths, copy = check_route_file(), None, None
+    named = args[args.index('--session') + 1] if '--session' in args else None
+    told = [] if named is None else told_instructions(
+        load_provider_hold().store_path(os.environ), named)
     # before any file of the run is written, so a refused run leaves no route copy
-    config = run_config(worktree, override)
+    config = run_config(worktree, override, told)
     if route is not None:
         paths = log_paths()
         # no launched run is the orchestrator, and an older launcher refuses a copy that names it
@@ -3284,7 +3316,6 @@ def run_junior(binary, worktree, args, timeout, agent=AGENT, override=None, host
                 del route['agents']
         copy = write_route_copy(route, paths[0])
     collected = []
-    named = args[args.index('--session') + 1] if '--session' in args else None
     env = opencode_env(worktree, config, route=copy)
     waited, over, watch = [], [], None
     began = time.time() * 1000
