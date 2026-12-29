@@ -1370,9 +1370,9 @@ began an hour ago or longer and none runs or is queued, and it needs one slot. T
 are for the owner and its first lane. A running owner that has no lane keeps the second one, in
 later passes too, and only new owners are held back by it. Reviews run on the Claude subscription,
 so they start whatever the credit word of the fleet's provider is, save the final review of a
-low-risk pull request, which runs on the next entry of `low-risk-review` (DeepSeek V4.1 Flash 1214
-by default): the launcher refuses it while that provider holds its starts, and `script/review_wait`
-then waits or runs the next entry. Under `order =
+low-risk pull request, which runs on the first entry of `low-risk-review` that can answer
+(DeepSeek V4.1 Flash 1214 by default): while that provider holds its starts, `script/review_wait`
+skips that entry and runs the next one, or waits. Under `order =
 "earliest-deadline-first"` a hand-off behind an earlier queued deadline waits for a later pass. For
 an ended junior, a pass returns a senior only where a Flash senior specified the lane, and it releases the junior's
 owner first (`script/orchestrator_pass.py`, "THE RETURNS"). It starts the Sonnet senior of a lane
