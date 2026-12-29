@@ -10,12 +10,14 @@ THE RULE. A pull request is due when every line below holds.
    not from a fork, by an author that `wait_author_trusted` accepts. The board is read with
    `OPEN_BOARD`, which holds every open pull request; the step judges only its open drafts.
 2. It has no label of `HELD_LABELS`, nor `blocked` in `OWN_REPOSITORY` (elsewhere the stale workflow
-   sets it, and lines 7 and 8 decide), and `opus_lane` is false for it, whatever `claude_seniors` is.
+   sets it, and lines 7 and 8 decide), and no lane is an Opus lane: `make_step` passes `classes`
+   None, so `opus_lane` is false whatever `claude_seniors` is.
 3. The last senior. A session state names the pull request when its `pull_request` is that one, in
    any case of letters, or when it has none and its `owner` is the one that the owner line names,
    which finds a senior that was started with `--issue`. The newest by `started` of the states of a
    lane role or a junior that name it is an ended lane role, with an `ended` time and an entry in
-   the agent ledger, not on a Claude model and not stopped by `stop`. A senior that a `subagent`
+   the agent ledger, not on a Claude model save Claude Opus, which counts as an ordinary one, and
+   not stopped by `stop`. A senior that a `subagent`
    call began has no session state: it counts as ended when the session that began it has ended,
    and at that time, unless `stop` ended that session (`ended_subagents`).
 4. There is a worktree: `Step.branch_worktree` of the branch, else the last senior's `worktree` when
@@ -154,7 +156,7 @@ IDLE_RETURNS = 2
 # how young a `subagent` senior with no session state holds the idle lanes; of 95 seniors that
 # shepherds started and that wrote an owner line, the slowest took 7.7 minutes
 SUBAGENT_MINUTES = 10
-HELD_LABELS = ('needs-architect', 'needs-bench', 'held-by-lane', 'held-for-red-trunk', 'security')
+HELD_LABELS = ('needs-architect', 'needs-bench', 'held-by-lane', 'held-for-red-trunk')
 # the labels that hold the review a lane waits for
 REVIEW_HOLDS = ('needs-architect', 'needs-bench', 'held-by-lane', 'held-for-red-trunk')
 # a wait for a review and its target, read in the case that `stale.review_wait` reads
@@ -289,11 +291,11 @@ def idle_lane(node, passing, sonnets, step, age_of, state):
     unknown = 'the ledger has no entry for its last senior'
     if not isinstance(session, str) or not re.fullmatch(junior.ANY_SESSION_FORM, session):
         return unknown
-    if isinstance(model, str) and model.startswith('claude-code/'):
+    if isinstance(model, str) and model.startswith('claude-code/') and model != junior.CLAUDE_OPUS:
         return 'its last senior ran on Claude'
     if junior.with_stop_mark(last).get('stopped_by'):
         return 'its last senior was stopped'
-    if step.ids.by_handle(step.records, session) is None:
+    if junior.ledger_record(step.ids, session, step.records) is None:
         return unknown
     if owner != 'none':
         holders = [one for one in step.states
@@ -503,8 +505,7 @@ def make_step(round_, passing, sonnets, states, ids, records):
     junior = round_.junior
     stale = junior.load_beside('stale_lanes', junior.STALE_LANES_PATH)
     stale.load_review_trust = round_.review_trust
-    classes = junior.load_beside('senior_model', junior.SENIOR_MODEL_PATH)
-    step = sonnets.Step(round_, passing, junior.load_sonnet_fallback(), stale, classes, None, None)
+    step = sonnets.Step(round_, passing, junior.load_sonnet_fallback(), stale, None, None, None)
     step.states, step.ids, step.records = states, ids, records
     return step
 
@@ -674,7 +675,7 @@ def idle(round_, passing, sonnets, report, free, limit, allowed):
             path = round_.write_brief(name, text + passing.RETURN_MAY_ARM + '\n')
             round_.memory.setdefault('idle', {}).setdefault(key, []).append(
                 passing.stamp(round_.clock()))
-            parent = ids.by_handle(records, last['session'])['agent']
+            parent = junior.ledger_record(ids, last['session'], records)['agent']
             # `count_start` saves the attempt too, before anything starts
             if round_.begin(['start', worktree, path, '--agent', 'senior-engineer', '--parent',
                              parent, '--detach', '--pull-request', pull_request],

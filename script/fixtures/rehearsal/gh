@@ -76,7 +76,7 @@ DELETE_LABEL_QUERY = 'a9d29a6652cdce610fe40dbf150b794e953b00054c1ec3a78a6620a082
 # agents/repo-owner/scripts/deps.py
 REFUSALS_QUERY = '61563188cfa93c074505d3dd45800f4d1f2b39be70b82834a89faffcf3b07097'
 # WAITING_QUERY in agents/repo-owner/scripts/deps.py
-WAITING_QUERY = 'ddaaf029cda8c9c653e4b778d916f47c5321f8355464b4cfa8732c597aad4548'
+WAITING_QUERY = '110671ebcd781a2cef236bf6fa4d6f9ff5442512884e7b7a03896c71ddfc61a7'
 REFUSALS_OF_QUERY = '8c6c4f9a2fff29d93f332eff0ac69d94919fd6199aa700032058fdf206b61824'
 
 # What each query's caller sends beside `query`: its `--paginate` and `--slurp`, and each input
@@ -688,6 +688,9 @@ def api(state, words):
         return emit(create_label(state, match.group(1), words[2][len('name='):]))
     if len(words) == 1 and words[0].startswith('repos/'):
         path = words[0][len('repos/'):]
+        if re.fullmatch(r'[^/?]+/[^/?]+', path):
+            repository(state, path)
+            return emit({'private': False}, jq=None)
         query = None
         if '?' in path:
             path, query = path.split('?', 1)
