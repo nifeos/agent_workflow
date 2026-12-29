@@ -2014,8 +2014,8 @@ decides, so the rules have a selftest there. A second label, which the caller na
 `blocked-label` (`stuck` by default after v36 and `blocked` up to it; this repository passes
 `stuck`), marks the shapes that stall a merge candidate without looking idle: a conflicted branch, a
 BEHIND branch while armed, an armed branch whose required check fails, and a draft whose body
-carries no `Blocked on:` line. The same run opens one issue while the runner pool is starved and
-closes it once the pool runs again.
+carries no visible `Blocked on:` line. The same run opens one issue while the runner pool is starved
+and closes it once the pool runs again.
 
 The workflow lives in partsfoundry/crate-workflows, not here, because the crate repositories allow
 only GitHub's own actions, `taiki-e/install-action` and
@@ -2052,12 +2052,16 @@ jobs:
       contents: read
       issues: write
       pull-requests: write
-    uses: partsfoundry/crate-workflows/.github/workflows/stale-pull-requests.yml@<commit> # v27
+    uses: partsfoundry/crate-workflows/.github/workflows/stale-pull-requests.yml@<commit> # v37
     # Only for a repository with a message or hold labels of its own:
     with:
       message: Reports or releases the lane, please.
       exempt-labels: bump-blocked
 ```
+
+From v37 the called job names no permission of its own and takes what the calling job grants, so the
+`permissions:` block of the caller is the only limit on its token. Grant exactly these three: with
+less, a label or a comment is refused, and with more, the called workflow holds more than it needs.
 
 Limits:
 
