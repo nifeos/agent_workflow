@@ -395,6 +395,10 @@ def command_post(pr, start_path, review_path, comments_path, gh, importer):
         except ValueError as error:
             raise Failure(f'{comments_path}: {error}')
     origin_event = event_of(text, pr)
+    named = re.search(r'\bat `?([0-9a-f]{7,40})\b', text.split('\n', 1)[0])
+    if not named or not start['head'].startswith(named.group(1)):
+        raise Refused(f"the first line does not name the commit in START ({start['head'][:7]}); "
+                      f'read that commit before you name it')
     refuse_texts(text, comments)
     now = read(pr, gh)
     event, suffix = origin_event, ''
@@ -614,7 +618,7 @@ def selftest():
              not_checked='Local runs.', extra=''):
         """A review file with the given verdict and sections."""
         if heading is None:
-            heading = f'# Review of {target} at 0000000 (base 0000000)'
+            heading = f'# Review of {target} at 1111111 (base 0000000)'
         return (f'{heading}\n\n**Verdict:** {verdict}\n\n{extra}'
                 f'## Verification\n{verification}\n'
                 f'## Not checked\n{not_checked}\n')
@@ -664,6 +668,7 @@ def selftest():
         refusals = (
             ('another pull request', T(heading=f'# Review of {target[:-1]}2 at x'), None, None),
             ('a digit after the number', T(heading=f'# Review of {target}2 at x'), None, None),
+            ('another commit', T(heading=f'# Review of {target} at 2222222'), None, None),
             ('no verdict', T().replace('**Verdict:** merge as is\n', ''), None, None),
             ('two verdicts', T(extra='**Verdict:** merge as is\n'), None, None),
             ('merge as is with Blocking', T(extra=blocking), None, None),
@@ -709,9 +714,9 @@ def selftest():
         for label, response, reason in responses:
             status, out, _err = post(T(), fake := F(rd=[response]), S())
             sent = fake.ps[0][0] if fake.ps else {}
-            got.append((label, status, sent.get('event'), reason in out))
+            got.append((label, status, sent.get('event'), sent.get('commit_id'), reason in out))
         check('case 4: moved turns approval into comment', got,
-              [(label, 0, 'COMMENT', True) for label, _, _ in responses])
+              [(label, 0, 'COMMENT', head, True) for label, _, _ in responses])
         cases5 = (
             ('base', q(base='develop', default='develop'), 4, ()),
             ('last', Failure('gh: broken'), 4, ()),
