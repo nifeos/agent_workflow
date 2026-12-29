@@ -25,7 +25,8 @@ as it is. A failed run appends
 `start` starts the executive in tmux session `executive` from the repository root, on
 `route_model(env, max_effort=True)`, with the child environment `session_environment` builds.
 `continue <session>` checks the session is an executive session and continues that opencode session
-in tmux session `executive` with `session_environment`. `run_session` checks the session still
+in tmux session `executive` with `session_environment`; a continued session keeps the model stored
+with it, so a new `start` is the way to change the model. `run_session` checks the session still
 exists after two seconds.
 
 `set` checks the dial's limit, refuses a dial that a `## Holds` bullet in `directions.md` names,
@@ -531,7 +532,8 @@ def session_environment(env, continue_id, which):
     names = ('OPENCODE_CONFIG_CONTENT', 'OPENCODE_CONFIG_DIR',
              'OPENCODE_CONFIG_PROJECT_DISABLE', 'PWD', 'PATH', 'HOME',
              'XDG_CONFIG_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME',
-             'OPENCODE_CONFIG', 'REPO_OWNER_CONFIG')
+             'OPENCODE_CONFIG', 'REPO_OWNER_CONFIG', 'OPENCODE_DB', 'XDG_DATA_HOME',
+             'AGENT_WORKFLOW_ORCHESTRATOR', 'AGENT_WORKFLOW_LEDGER')
     words = ['env']
     for name in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID'):
         words += ['-u', name]
@@ -878,7 +880,8 @@ def selftest():
     listed_env = ('OPENCODE_CONFIG_CONTENT', 'OPENCODE_CONFIG_DIR',
                   'OPENCODE_CONFIG_PROJECT_DISABLE', 'PWD', 'PATH', 'HOME',
                   'XDG_CONFIG_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME',
-                  'OPENCODE_CONFIG', 'REPO_OWNER_CONFIG')
+                  'OPENCODE_CONFIG', 'REPO_OWNER_CONFIG', 'OPENCODE_DB', 'XDG_DATA_HOME',
+                  'AGENT_WORKFLOW_ORCHESTRATOR', 'AGENT_WORKFLOW_LEDGER')
 
     def split_command(command):
         words = shlex.split(command)
@@ -1835,9 +1838,16 @@ def selftest():
                 ['/usr/bin/tmux', 'has-session', '-t', '=executive']))
         command_text = calls[0][7] if len(calls) == 2 and len(calls[0]) > 7 else ''
         program, uns, assignments, rest = split_command(command_text)
+        values = dict(assignments)
         expect('continue command names the session',
                (program, rest),
                ('env', [binary, '--standalone', '--session', session_id]))
+        expect('continue assigns the store and unsets missing policy variables',
+               (values.get('OPENCODE_DB'), 'XDG_DATA_HOME' in uns,
+                'AGENT_WORKFLOW_ORCHESTRATOR' in uns, 'AGENT_WORKFLOW_LEDGER' in uns,
+                'XDG_DATA_HOME' in values, 'AGENT_WORKFLOW_ORCHESTRATOR' in values,
+                'AGENT_WORKFLOW_LEDGER' in values),
+               (env['OPENCODE_DB'], True, True, True, False, False, False))
 
     # 18. session_environment with a stand-in child_environment
     with scratch() as (home, env):

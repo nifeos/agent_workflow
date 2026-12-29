@@ -24,13 +24,14 @@ The `model` column is Claude Code's. The model each role starts on under opencod
 `script/opencode_junior` (`ROUTES`), below.
 
 `executive` is not a fleet role. `script/opencode_junior` does not start it and it has no route.
-Under opencode its model comes from the host's route file, `gateway/deepseek-v4.1-flash-max` when
-that file declares the max model; `script/executive_checks start` starts it in tmux session
-`executive` and `script/executive_checks continue <session id>` continues an opencode session.
-Under Claude Code `model: inherit` pins no model, and `claude --agent executive` from the checkout
-is the way back; `.claude/agents/executive.md` links to `agents/executive.md`, so both harnesses
-read one definition. `opencode/agents/executive.md` carries the opencode permissions, and
-`script/executive_guard` and its plugin enforce the definition's limits.
+Under opencode, `script/executive_checks start` starts it in tmux session `executive` on the host's
+route file's model, `gateway/deepseek-v4.1-flash-max` when that file declares the max model, and
+`script/executive_checks continue <session id>` continues an opencode session, which keeps the
+model stored with the session. Under Claude Code `model: inherit` pins no model, and
+`claude --agent executive` from the checkout is the way back; `.claude/agents/executive.md` links
+to `agents/executive.md`, so both harnesses read one definition. `opencode/agents/executive.md`
+carries the opencode permissions, and `script/executive_guard` and its plugin enforce the
+definition's limits.
 
 `intake` has no route yet, so `script/opencode_junior` refuses to start it (#170).
 `opencode/agents/intake.md` is a copy of its definition, and the self-test of
