@@ -61,7 +61,7 @@ STABLE_QUERY = '1929755cb17d855a525c4bc885f25af6349a0f886ffb082f2815f64e690eda09
 # CANARY_QUERY in script/stable
 STABLE_CANARY_QUERY = '6cc0288cd1e2f8d76a33adcb4d1d8785d886f10cf408b792aa8c93517b5322d3'
 # ISSUE_QUERY in script/unfinished_cap.py
-UNFINISHED_QUERY = 'f6a1472d9d3fd58b0fc832b808d753df81ebe11e5a42cb302a210514db4ac9b0'
+UNFINISHED_QUERY = '5917b8c8ac8bb246e39e69307396d54df6fb79968d713767ae0bd9e0936200dd'
 # SEARCH in script/unfinished_cap.py
 UNFINISHED_SEARCH = 'org:nifeos org:partsfoundry is:pr is:open'
 # QUERY in script/sonnet_fallback.py
