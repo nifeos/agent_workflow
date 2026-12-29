@@ -11,6 +11,14 @@
 # cases that a part must run, one label on a line, and the part fails when one of them did not run.
 # A new case need not be on a list. Only a change that removes a case on purpose takes it off.
 
+# `drop_no_limit_line` is provisional, minted 2026-12-29 (UTC) by lane/629-run-memory-limit.
+def drop_no_limit_line(err):
+    """`err` without each line that says the run has no memory limit, which a host without a
+    systemd user manager that can limit memory prints."""
+    prefix = 'opencode_junior: this run has no memory limit: '
+    return ''.join(line for line in err.splitlines(keepends=True)
+                   if not line.startswith(prefix))
+
 
 def gh_stand_in(tmp):
     """A directory with a stand-in `gh` for the self-test parts that write only a repository read
@@ -1808,8 +1816,10 @@ def selftest_routes(expect):
             return os.path.join(sessions, session + '.json')
 
         def run(*args, **extra):
-            return subprocess.run([script, *args], env=dict(env, **extra), text=True,
-                                  stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+            r = subprocess.run([script, *args], env=dict(env, **extra), text=True,
+                               stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+            r.stderr = drop_no_limit_line(r.stderr)
+            return r
 
         def session_with(row, state=None):
             """A session whose ledger row names `row` and whose state file, if any, `state`."""
@@ -1929,8 +1939,10 @@ def selftest_host_routes(expect, tmp):
     sessions = os.path.join(env['XDG_CACHE_HOME'], 'agent_workflow', 'opencode', 'sessions')
 
     def run(*args, script=os.path.abspath(__file__), **extra):
-        return subprocess.run([script, *args], env=dict(env, **extra), text=True,
-                              stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+        r = subprocess.run([script, *args], env=dict(env, **extra), text=True,
+                           stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+        r.stderr = drop_no_limit_line(r.stderr)
+        return r
 
     def seen(session):
         """What opencode was given for `session`, and what the ledger and the state say."""
@@ -4481,6 +4493,7 @@ def selftest_provider(expect):
                     given['FAKE_OPENCODE_ERROR'] = error
                 r = subprocess.run([script, *args], env=given, stdin=subprocess.DEVNULL,
                                    capture_output=True, text=True, timeout=120)
+                r.stderr = drop_no_limit_line(r.stderr)
                 return r, os.path.exists(seen)
 
             set_policy()
@@ -5506,6 +5519,12 @@ def selftest_memory_limit(expect):
                 for label in live:
                     expect(label, None, None)
                 return
+
+            # An earlier part made this process the subreaper through `run_child`; clear the flag
+            # so that the next `run_child`'s `kill_tree(..., orphans=True)` does not end the
+            # detached launcher of `beside`.
+            import ctypes
+            ctypes.CDLL(None, use_errno=True).prctl(36, 0, 0, 0, 0)
 
             tag = uuid.uuid4().hex[:20]
             numbers = itertools.count(1)
@@ -9826,8 +9845,10 @@ def selftest_claude(expect):
                             FAKE_CLAUDE_STDIN=out_path('stdin'),
                             FAKE_CLAUDE_ENV=out_path('env'))
                 step.update(extra)
-                return subprocess.run([script, *args], env=step, stdin=subprocess.DEVNULL,
-                                      capture_output=True, text=True, timeout=120)
+                r = subprocess.run([script, *args], env=step, stdin=subprocess.DEVNULL,
+                                   capture_output=True, text=True, timeout=120)
+                r.stderr = drop_no_limit_line(r.stderr)
+                return r
 
             def status():
                 return subprocess.run([script, 'status'], env=env, stdin=subprocess.DEVNULL,
@@ -10663,8 +10684,10 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                         '--model', CLAUDE_SONNET, '--detach', '--pull-request', pull_request]
 
             def run(*args, **extra):
-                return subprocess.run([script, *args], env=dict(os.environ, **extra), text=True,
-                                      stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+                r = subprocess.run([script, *args], env=dict(os.environ, **extra), text=True,
+                                   stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+                r.stderr = drop_no_limit_line(r.stderr)
+                return r
 
             def start(pull_request, **extra):
                 r = run(*words_of(pull_request), **extra)
@@ -11325,8 +11348,10 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                 return env
 
             def forged(words, **extra):
-                return subprocess.run([script, *words], env=environment(**extra), text=True,
-                                      stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+                r = subprocess.run([script, *words], env=environment(**extra), text=True,
+                                   stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+                r.stderr = drop_no_limit_line(r.stderr)
+                return r
 
             def begin(words, **extra):
                 r = forged(words, **extra)
@@ -12866,8 +12891,9 @@ def selftest_claude_run_configuration(expect):
         os.environ.update(saved)
 
 
-# The real `run_scope`. The self-test gives the runs of every part but `memory-limit` no scope, so
-# that no other case depends on the host's systemd.
+# The real `run_scope`. The self-test's own process has no scope for the parts but `memory-limit`,
+# while a part that starts the launcher as a subprocess still has the real one and drops the line
+# it prints when no systemd user manager can limit memory (`drop_no_limit_line`).
 RUN_SCOPE = run_scope
 
 

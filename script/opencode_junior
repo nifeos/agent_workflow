@@ -896,7 +896,8 @@ the limit ends them too.
 
 Names: `MEMORY_LIMIT`, `SCOPE_SECONDS`, `HEAVY_PATH`, `run_memory`, `run_scope`, `ended_by_memory`,
 `memory_story`, `RUN_SCOPE`, `selftest_memory_limit` and the name of the scope are provisional,
-minted 2026-12-28 (UTC) by lane/629-run-memory-limit.
+minted 2026-12-28 (UTC) by lane/629-run-memory-limit. `drop_no_limit_line` is provisional, minted
+2026-12-29 (UTC) by lane/629-run-memory-limit.
 
 `status` also prints how much the roles reason: for each role and model with a finished step in
 the last 24 hours it prints

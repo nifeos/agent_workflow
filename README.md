@@ -1356,10 +1356,10 @@ stops the fleet as `stop --now` does, and writes what it prints to the journal
 (`journalctl -u agent-workflow-shutdown`). The command gives up after 50 seconds and the unit's
 `TimeoutStopSec=60` ends the service within 60. The interrupted list is written before the first
 signal; when the command gives up the shutdown goes on, and the runs that had not ended stay listed.
-A run started from a login session is in that session's scope, which systemd stops at the same time
-as this service, so it can end before the list is written and be missing from it; runs that a pass
-started are listed. The gate says `stopped since <time> (shutdown)` after it. A pause or stop by a
-person that was already there stays as it was.
+The launcher of a run started from a login session is in that session's scope, which systemd stops
+at the same time as this service, so it can end before the list is written and be missing from it;
+runs that a pass started are listed. The gate says `stopped since <time> (shutdown)` after it. A
+pause or stop by a person that was already there stays as it was.
 
 ### One pass
 
@@ -1596,8 +1596,8 @@ A run is in a systemd scope of the user manager. This prints the limit of each l
 systemctl --user show 'agent_workflow_run_*.scope' -p Id -p MemoryMax
 ```
 
-On a host with no systemd user manager that can limit memory, such as macOS, a run starts without a
-limit, and the launcher says so on standard error (for a detached run, in the file
+On a host with no systemd user manager that can limit memory, a run starts without a limit, and
+the launcher says so on standard error (for a detached run, in the file
 `<session>.launcher` beside the session's state).
 
 ### The timer
