@@ -30,6 +30,7 @@ script/stable --selftest
 script/stable_worktree --selftest
 script/canary --selftest
 script/pull_request_body --selftest
+script/post_review --selftest
 script/heavy --selftest
 script/short_wait.py --selftest
 script/reproduction --selftest

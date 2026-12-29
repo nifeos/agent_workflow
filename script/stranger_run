@@ -55,9 +55,7 @@ it. The proxy forwards only `/v1/messages`, so a CLI version that needs another 
 the probe, and `proxy.log` names the refused path. The stranger can send model requests of its own
 through the socket, on the account, and cannot read the credential. The CLI adds text of its own
 to the context, such as its guidance on commit and pull request attribution; it comes from no user
-or project, and neither the probe nor the stranger counts it. On macOS the login lives in the
-Keychain, so a run there needs `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`, and the socket
-would also have to cross podman's machine VM; not tried. Linux and podman only.
+or project, and neither the probe nor the stranger counts it. Linux and podman only.
 
 The stranger has the network, as a real stranger does: it can search the web and find the project's
 other public pages. Its debrief says which it read.

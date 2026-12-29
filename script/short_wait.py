@@ -75,7 +75,7 @@ THE CONTRACT OF `run`.
    st_ino]` of the working directory, inside a repository or not. `changed` compares it first, also
    when `top` is null, and returns `the working directory`. The comparison of `folder` takes `born`
    with it: the text that `stat -c %w .` prints, the time the folder was made, or null when that
-   command fails or is absent, as on macOS. When either differs, the working directory changed. The
+   command fails or is absent. When either differs, the working directory changed. The
    inode number alone is not enough: once the run has ended, ext4 can give the number of the
    deleted folder to the new one. `top` is the folder that `git rev-parse --show-toplevel` names.
    `head` is `git rev-parse HEAD`. `tree` is the SHA-256 of `git diff HEAD --binary --no-ext-diff

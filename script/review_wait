@@ -36,8 +36,7 @@ Name: provisional, `review_model`, `PLAN_BRIEF`, `earlier_review`, `REVIEW_SECON
 `SONNET_REVIEW_NOTE` and `REVIEW_WAIT_PATH` in `script/opencode_junior`, minted 2026-12-26 (UTC) by
 lane/699-sonnet-first-plan-review (#699).
 
-Name: provisional, `chosen_model` and `with_model`, minted 2026-12-26 (UTC) by
-lane/699-choose-review-model (#699).
+Name: provisional, `with_model`, minted 2026-12-26 (UTC) by lane/699-choose-review-model (#699).
 
 Name: provisional, `with_kind`, `KIND_LINE` and `KIND_UNREAD`, minted 2026-12-28 (UTC) by
 lane/735-review-kind-line (#735).
@@ -46,8 +45,8 @@ Name: provisional, `class`, `class_refusal`, `class_left`, `refuse_odd_start` an
 minted 2026-12-28 (UTC) by lane/760-low-risk-reviewer (#760).
 
 Name: provisional, `FINAL_BRIEF`, `LEFT_LINE`, `LEFT_NOTE`, `LOW_RISK_LINE`, `LOW_RISK_NOTE`,
-`BARE_OPTIONS`, `flash_models`, `low_risk_args` and `next_second`, minted 2026-12-28 (UTC) by
-lane/815-choose-by-class (#815).
+`BARE_OPTIONS`, `flash_models` and `next_second`, minted 2026-12-28 (UTC) by lane/815-choose-by-class
+(#815).
 
 Name: provisional, `note_trial`, minted 2026-12-29 (UTC) by lane/879-trial-reviews (#879).
 
