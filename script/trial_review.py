@@ -435,6 +435,17 @@ def selftest_cases(home):
         said = take(number)
     check('at most 40 pairs are taken', (said, len(pairs())),
           ('o/r#41 is no pair of the trial: the trial has its pairs', 40))
+    with changed(orchestrator) as kept:
+        kept[4]['tries'] = TRIES
+    check('a held pair gives its place to one more', [take(41), take(42)],
+          ['o/r#41 is a pair of the trial',
+           'o/r#42 is no pair of the trial: the trial has its pairs'])
+    fresh()
+    check('a pair that another process took during the reads', [
+        note('o/r#1', [review()], url_of(1), low, lambda *_args, **_options: take() and None,
+             fake_gh), len(pairs())], ['o/r#1 is no pair of the trial: it is taken already', 1])
+    for number in range(2, 41):
+        take(number)
     check('a score before the trial review is posted', quiet(score, 'o/r#1', marks()),
           'o/r#1 has no trial review that is posted')
     with changed(orchestrator) as kept:
