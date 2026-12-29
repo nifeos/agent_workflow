@@ -115,8 +115,9 @@ not armed by this rule:
 ## The owner line
 
 The first line of every lane's pull request body is
-`` **Lane:** `<branch>` · **Owner:** `<owner>` since <UTC time> ``, the time written as
-`2026-12-13T18:00Z`. `<owner>` is `<harness>@<host>/<agent>`, or `none` when nobody owns it.
+`` **Lane:** `<branch>` · **Fleet:** `<host>` · **Owner:** `<owner>` since <UTC time> ``, the time
+written as `2026-12-13T18:00Z`. `<owner>` is `<harness>@<host>/<agent>`, or `none` when nobody
+owns it. Fleet is set once.
 
 - `<harness>` is `claude-code`, `opencode` or `hermes`.
 - `<host>` is the machine's short hostname, lowercased (`hostname -s`).

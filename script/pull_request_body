@@ -11,7 +11,8 @@ line. `read` writes the body to FILE and to FILE.base. `write` sends FILE, and r
 body is no longer the text in FILE.base, when FILE names another owner than FILE.base does, or when
 FILE holds text the rule hook refuses in `gh pr edit --body-file`; after it, FILE.base holds FILE.
 `owner` changes only the owner and its time on the first line, and only from the owner `--from`
-names. OWNER is `none` or `<harness>@<host>/<agent>`; a line with no owner part counts as `none`.
+names; it also adds the `**Fleet:**` field when the line has none, and never changes one. OWNER is
+`none` or `<harness>@<host>/<agent>`; a line with no owner part counts as `none`.
 Two texts are the same when they are equal after CRLF becomes LF and white space at the end is
 dropped.
 
@@ -61,6 +62,20 @@ def loaded_hook():
         spec = importlib.util.spec_from_loader('refuse_rule_breaks', loader)
         module = importlib.util.module_from_spec(spec)
         loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = saved
+    return module
+
+
+def loaded_fleet_owner():
+    """`script/fleet_owner.py` as a module, without writing `__pycache__`."""
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        path = os.path.join(HERE, 'fleet_owner.py')
+        spec = importlib.util.spec_from_file_location('fleet_owner', path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
     finally:
         sys.dont_write_bytecode = saved
     return module
@@ -163,6 +178,13 @@ def command_owner(target, old, new, gh):
     matched = OWNER_PART.search(line)
     owner = matched.group(1) if matched else 'none'
     if owner == new:
+        if new != 'none':
+            fleet = loaded_fleet_owner()
+            edited = fleet.with_fleet(body, fleet.fleet_for(owner, new))
+            if edited != body:
+                send(target, edited, gh)
+                print(f'{target} names {new}')
+                return 0
         print(f'{target} already names {new}')
         return 0
     if owner != old:
@@ -174,7 +196,8 @@ def command_owner(target, old, new, gh):
     else:
         end = '\r' if line.endswith('\r') else ''
         line = f'{line.removesuffix(end)} · {part}{end}'
-    send(target, line + newline + rest, gh)
+    fleet = loaded_fleet_owner()
+    send(target, fleet.with_fleet(line + newline + rest, fleet.fleet_for(owner, new)), gh)
     print(f'{target} names {new}, was {owner}')
     return 0
 
@@ -231,7 +254,8 @@ def selftest():
     """Exercise the three commands against a fake `gh`; 0 when every case holds."""
     target = 'o/r#1'
     mine, theirs = 'claude-code@host/mine', 'opencode@host/theirs'
-    first = f'**Lane:** `lane/x` · **Owner:** `{mine}` since 2026-01-01T00:00Z'
+    first = (f'**Lane:** `lane/x` · **Fleet:** `host` · **Owner:** `{mine}` '
+             f'since 2026-01-01T00:00Z')
     body = first + '\n\n## Specification\n\nOne.\n'
     stamp = re.compile(r'since \S+Z')
     checks = []
@@ -303,24 +327,54 @@ def selftest():
 
         for label, before, after in (
                 ('no owner part', '**Lane:** `lane/x`\n\nOne.\n',
-                 f'**Lane:** `lane/x` · **Owner:** `{mine}` since T\n\nOne.\n'),
+                 f'**Lane:** `lane/x` · **Fleet:** `host` · **Owner:** `{mine}` since T\n\nOne.\n'),
                 ('none without backticks',
                  '**Lane:** `lane/x` · **Owner:** none since 2026-01-01T00:00Z, kept\nOne.',
-                 f'**Lane:** `lane/x` · **Owner:** `{mine}` since T, kept\nOne.'),
+                 f'**Lane:** `lane/x` · **Fleet:** `host` · **Owner:** `{mine}` since T, kept\nOne.'),
                 ('a released time',
                  '**Lane:** `lane/x` · **Owner:** none (released 2026-12-24T22:04Z)\nOne.',
-                 f'**Lane:** `lane/x` · **Owner:** `{mine}` since T\nOne.'),
+                 f'**Lane:** `lane/x` · **Fleet:** `host` · **Owner:** `{mine}` since T\nOne.'),
                 ('a date and a time',
                  '**Lane:** `lane/x` · **Owner:** none since 2026-12-24 21:39Z\nOne.',
-                 f'**Lane:** `lane/x` · **Owner:** `{mine}` since T\nOne.'),
+                 f'**Lane:** `lane/x` · **Fleet:** `host` · **Owner:** `{mine}` since T\nOne.'),
                 ('CRLF',
                  '**Lane:** `lane/x` · **Owner:** `none` since 2026-01-01T00:00Z\r\nOne.\r\n',
-                 f'**Lane:** `lane/x` · **Owner:** `{mine}` since T\r\nOne.\r\n'),
+                 f'**Lane:** `lane/x` · **Fleet:** `host` · **Owner:** `{mine}` since T\r\nOne.\r\n'),
                 ('CRLF and no owner part', '**Lane:** `lane/x`\r\nOne.\r\n',
-                 f'**Lane:** `lane/x` · **Owner:** `{mine}` since T\r\nOne.\r\n')):
+                 f'**Lane:** `lane/x` · **Fleet:** `host` · **Owner:** `{mine}` since T\r\nOne.\r\n')):
             fake = FakeGitHub(before)
             check(f'case 8: {label}: done', take(fake, 'none', mine)[0], 0)
             check(f'case 8: {label}: the body', stamp.sub('since T', fake.body), after)
+
+        for label, before, old, new, after in (
+                ('a line with another fleet keeps it',
+                 f'**Lane:** `lane/x` · **Fleet:** `elsewhere` · **Owner:** `{mine}` since '
+                 '2026-01-01T00:00Z\nOne.',
+                 mine, theirs,
+                 f'**Lane:** `lane/x` · **Fleet:** `elsewhere` · **Owner:** `{theirs}` since T\nOne.'),
+                ('a release to none adds the host of the old owner',
+                 f'**Lane:** `lane/x` · **Owner:** `{mine}` since 2026-01-01T00:00Z\nOne.',
+                 mine, 'none',
+                 f'**Lane:** `lane/x` · **Fleet:** `host` · **Owner:** `none` since T\nOne.'),
+                ('a take from none adds the host of the new owner',
+                 '**Lane:** `lane/x` · **Owner:** `none` since 2026-01-01T00:00Z\nOne.',
+                 'none', theirs,
+                 f'**Lane:** `lane/x` · **Fleet:** `host` · **Owner:** `{theirs}` since T\nOne.')):
+            fake = FakeGitHub(before)
+            check(f'case 12: {label}: done', take(fake, old, new)[0], 0)
+            check(f'case 12: {label}: the body', stamp.sub('since T', fake.body), after)
+
+        fake = FakeGitHub(f'**Lane:** `lane/x` · **Owner:** `{mine}` since 2026-01-01T00:00Z\nOne.')
+        status, out, _err = take(fake, 'none', mine)
+        check('case 13: an existing owner with no field gets it',
+              (status, out, fake.body),
+              (0, f'{target} names {mine}\n',
+               f'**Lane:** `lane/x` · **Fleet:** `host` · **Owner:** `{mine}` since '
+               '2026-01-01T00:00Z\nOne.'))
+        before = '**Lane:** `lane/x` · **Owner:** `none` since 2026-01-01T00:00Z\nOne.'
+        fake = FakeGitHub(before)
+        check('case 14: none with no field is left alone',
+              (take(fake, 'none', 'none')[0], fake.body, fake.sent), (0, before, []))
 
         fake = FakeGitHub('One.\n' + first)
         check('case 9: no Lane line', (take(fake, mine, theirs)[0], fake.sent), (1, []))

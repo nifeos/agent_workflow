@@ -115,6 +115,11 @@
     "owner": "repo-owner",
     "description": "Mint a role's GitHub App installation token, narrowed to its row and one repository."
   },
+  "issue_status": {
+    "script": "script/issue_status",
+    "owner": "repo-owner",
+    "description": "Set the planning status of an issue from the state of its pull requests."
+  },
   "lane_measures": {
     "script": "script/lane_measures",
     "owner": "senior-engineer",
@@ -184,6 +189,11 @@
     "script": "script/pull_request_body",
     "owner": "senior-engineer",
     "description": "Read and write a pull request's body, and refuse a write that would undo a change made since the read."
+  },
+  "fleet_owner": {
+    "script": "script/fleet_owner.py",
+    "owner": "senior-engineer",
+    "description": "Add the Fleet field to a lane's first line, and read the host from an owner string or this host."
   },
   "close_pull_request": {
     "script": "script/close_pull_request",
