@@ -297,6 +297,12 @@ issue or remove the assignee without the decision-maker.
 While you triage, record each wait as `## Dependencies` and "What holds an issue" below say: a
 native dependency.
 
+For a release, open the tag and the soak as issues of their own before the pull request that
+publishes or pins it. When a lane pull request cannot merge until a wait that its issue does not
+name, record the wait on the issue as a native dependency or a `Not before:` line and have the lane
+or a shepherd close the pull request with `script/close_pull_request <pr> --done <done> --left
+<left>`; its branch stays.
+
 An issue labelled `escaped-defect` with no Priority takes it from its Severity when that is `high`,
 `medium` or `low`, and a Severity of `high` gives `urgent`. A stated Priority may be higher than the
 Severity but not lower. `inbox` writes the level to the native `Priority` field, not to the body,
@@ -783,9 +789,11 @@ You own the graph between issues and pull requests, and the record of it:
   pull request's closing issues, and a `Blocked-by:` line that names its own issue stays a line.
   Either target follows the clear rule below: kept while it still blocks, cleared when it has
   merged, or is completed and closed by an account that the rule names.
-- a pull request waits on anything: stays a `Blocked-by:` line in its body (`deps.py` also reads
-  `Blocked on:`), since GitHub has no native form (nifeos/record §201 (one roadmap until a citation
-  has to cross, and the blocked side declares the dependency)).
+- a pull request that can still merge a part while it waits: stays a `Blocked-by:` line in its
+  body (`deps.py` also reads `Blocked on:`), since GitHub has no native form (nifeos/record §201
+  (one roadmap until a citation has to cross, and the blocked side declares the dependency)). A
+  pull request that cannot merge until the wait ends is closed with `script/close_pull_request` as
+  "Triage" says.
 - `Blocks:` lines stay readable by `deps.py` for items written that way.
 - repository to repository: native issue dependencies work across organizations, and the blocked
   side records the dependency and names the other repository's issue or pull request.

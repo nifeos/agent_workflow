@@ -54,6 +54,7 @@ could not be read. CI runs it on every pull request, and a pull request merges o
 `script/merge_records --selftest`, `script/block_edit --selftest`, `script/trial_cost --selftest`,
 `script/pin_drift --selftest`, `script/permission_probe --selftest`,
 `script/pull_request_body --selftest`,
+`script/close_pull_request --selftest`,
 `script/installation_token --selftest`, `script/app_installations --selftest`,
 `script/sandbox --selftest`, `script/sandbox_egress.py --selftest`,
 `script/sandbox_model.py --selftest`, `script/sandbox_token.py --selftest`,
@@ -62,7 +63,7 @@ could not be read. CI runs it on every pull request, and a pull request merges o
 `script/stable --selftest`, `script/stable_worktree --selftest`, `script/canary --selftest`,
 `script/heavy --selftest`, `script/short_wait.py --selftest`, `script/reproduction --selftest`,
 `script/rework_report --selftest`,
-`script/scratch_sweep --selftest`, `script/low_risk_review.py --selftest`,
+`script/scratch_sweep --selftest`, `script/run_scratch.py --selftest`, `script/low_risk_review.py --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
 The self-test of `script/opencode_junior` runs as one check for each of its parts, at the same time as
 the others: `script/opencode_junior --selftest <part>`. The parts are in
@@ -954,18 +955,25 @@ The exit statuses, and what the limit does not count, are in the docstring of `s
 
 A clone, a `target` folder or other large scratch file goes under
 `${TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/tmp}`, which is on disk when `TMPDIR` is unset or names
-a disk. `/tmp` is memory on many hosts. A host whose runs come from a timer should give them a
-`TMPDIR` on disk.
+a disk. `/tmp` is memory on many hosts. A run of `script/opencode_junior` has a `TMPDIR` of its
+own on disk, `<cache>/tmp/runs/<session>`, where `<cache>` is `$XDG_CACHE_HOME` and else `~/.cache`
+(`script/run_scratch.py`). The launcher removes it when the run ends, except that the folder of a
+`junior-engineer` run that no signal and no token ceiling ended stays, with `<session>.kept` beside
+it, for a day so that `continue` finds it. A clone or worktree that must outlive the run, such as
+the one a lane works in, goes outside it, since `start` and `hand-off` refuse a worktree in
+`<cache>/tmp/runs` and `script/review_wait add` refuses one too. `script/opencode_junior status`
+prints the size and the running, kept and dead folders.
 
 ```
 script/scratch_sweep              print what it would remove, and remove nothing
 script/scratch_sweep --delete     remove it
 ```
 
-It removes folders whose names end `-<number>` in `pr-review`, in the scratch root and in
-`/tmp/pr-review`. It keeps one that holds `.keep`, has anything changed in the last 24 hours, cannot
-be read in full, reaches another file system, or is used by a process of yours. Nothing runs it by
-itself.
+It removes folders whose names end `-<number>` in `pr-review`, in
+`${XDG_CACHE_HOME:-$HOME/.cache}/tmp`, in `TMPDIR` when that is set, and in `/tmp`. It keeps one
+that holds `.keep`, has anything changed in the last 24 hours, cannot be read in full, reaches
+another file system, or is used by a process of yours. Nothing runs it by itself. The review files
+beside those folders stay until a person removes them.
 
 ## The sandbox
 
@@ -1350,7 +1358,8 @@ owner first (`script/orchestrator_pass.py`, "THE RETURNS"). It starts the Sonnet
 with `STOP sonnet-fallback` on the STOP, after an answered review, after its junior's end and after
 the end of a named wait (`script/orchestrator_sonnets.py`, "THE SONNET SENIORS"), and, over a
 `claude_seniors` of 0, the Opus senior of a security lane after an answered review, after its
-junior's end and after the end of a named wait ("THE OPUS SENIORS" there).
+junior's end and after the end of a named wait ("THE OPUS SENIORS" there). Before it starts either,
+it can put a clean worktree that is on no branch back on the branch of the lane.
 It starts the first Opus senior of a security issue from the issue, once a trusted
 account has labelled it `security` (`script/orchestrator_opus_issues.py`). Where only a person or
 another agent can clear what stops the start of a Claude senior, Sonnet or Opus, it asks on the pull
@@ -1649,6 +1658,17 @@ It costs one point of the GraphQL allowance, whatever the number of checkouts.
 body changed since the read, so an edit from an old copy does not erase an owner line or another
 session's text. GitHub has no conditional write of a body, so a window of about a second is left
 (BUGS in the script).
+
+## Closing an unmerged pull request
+
+`script/close_pull_request <owner>/<repo>#<N>` closes a lane pull request that cannot merge
+before its work is done, and leaves its branch. It refuses unless the pull request is open and
+unmerged and names at least one issue through its closing references, `Part of #N` or
+`Part of <owner>/<repo>#N` in its body, or `--issue <owner>/<repo>#<M>`. With `--done <text>
+--left <text>` it posts one comment with the `Branch:`, `Done:` and `Left:` lines on every linked
+issue before it closes the pull request. Without them it reads every linked issue and its
+comments, and refuses unless a trusted author's issue body or comment carries a matching `Branch:`,
+`Done:` and `Left:` block in one text. Dependabot pull requests are not changed by this command.
 
 ## Merge records
 
@@ -2025,8 +2045,8 @@ decides, so the rules have a selftest there. A second label, which the caller na
 `blocked-label` (`stuck` by default after v36 and `blocked` up to it; this repository passes
 `stuck`), marks the shapes that stall a merge candidate without looking idle: a conflicted branch, a
 BEHIND branch while armed, an armed branch whose required check fails, and a draft whose body
-carries no `Blocked on:` line. The same run opens one issue while the runner pool is starved and
-closes it once the pool runs again.
+carries no visible `Blocked on:` line. The same run opens one issue while the runner pool is starved
+and closes it once the pool runs again.
 
 The workflow lives in partsfoundry/crate-workflows, not here, because the crate repositories allow
 only GitHub's own actions, `taiki-e/install-action` and
@@ -2063,12 +2083,16 @@ jobs:
       contents: read
       issues: write
       pull-requests: write
-    uses: partsfoundry/crate-workflows/.github/workflows/stale-pull-requests.yml@<commit> # v27
+    uses: partsfoundry/crate-workflows/.github/workflows/stale-pull-requests.yml@<commit> # v37
     # Only for a repository with a message or hold labels of its own:
     with:
       message: Reports or releases the lane, please.
       exempt-labels: bump-blocked
 ```
+
+From v37 the called job names no permission of its own and takes what the calling job grants, so the
+`permissions:` block of the caller is the only limit on its token. Grant exactly these three: with
+less, a label or a comment is refused, and with more, the called workflow holds more than it needs.
 
 Limits:
 
