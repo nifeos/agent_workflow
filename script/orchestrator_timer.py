@@ -25,9 +25,9 @@ runs nothing when there is no timer file.
 reaches `systemctl` or `loginctl`.
 
 BUGS. A changed unit file reaches a host only when a person runs `timer on` again. A run gets no
-variable of the person's shell but `PATH`. systemd only, so a macOS host runs `pass` by hand or from
-a job of its own. `turn_off` and `timer_word` judge by the file in this shell's configuration
-folder, while `systemctl --user list-timers` shows what the manager runs. A value that
+variable of the person's shell but `PATH`. The timer is systemd only. `turn_off` and `timer_word`
+judge by the file in this shell's configuration folder, while `systemctl --user list-timers` shows
+what the manager runs. A value that
 `show-environment` prints in quotes, as it does for one with a space, reads as different from the
 shell's and refuses `timer on`. A unit folder or file that cannot be written is an `OSError`, not a
 `TimerError`.

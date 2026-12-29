@@ -249,7 +249,7 @@ class EgressProxy:
             bound = True
             os.chmod(self.socket_path, 0o600)
             listener.listen(64)
-            # This lets `stop()` wake `accept()` on macOS too.
+            # The timeout lets `stop()` wake `accept()`.
             listener.settimeout(0.1)
             self._log_descriptor = log
             self._listener = listener

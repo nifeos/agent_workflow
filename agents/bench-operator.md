@@ -80,10 +80,9 @@ session.
 - A console log is never edited or rewritten once written. Its lines get UTC times from a recorder
   that keeps them as the bytes arrive: the run sheet's own logging tool where it stamps each line
   in UTC; else, with util-linux, `script --log-out <log> --log-timing <timing file>`, which adds its
-  own first and last lines to the log; else, on macOS, FreeBSD and NetBSD, `script -r <file>`, whose
-  one file holds the bytes with their times and is read back with `script -p`. The log's UTC start
-  time goes in the session notes. Where none of these can run, say so to the architect before
-  power-on, and the handoff names the log as one without line times.
+  own first and last lines to the log. The log's UTC start time goes in the session notes. Where
+  neither can run, say so to the architect before power-on, and the handoff names the log as one
+  without line times.
 - The session notes, in the same folder, hold the UTC time of each step and event.
 - Before changing anything, record the as-found state of each machine in the notes: its firmware
   settings, what is plugged in where, and its boot order. What only the architect can see, the

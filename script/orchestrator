@@ -199,9 +199,9 @@ command. A run that passed the admission test just before a pause can start afte
 before the host is powered off run `stop`, and power it off only when its last line says that it
 can. A changed unit file reaches a host only when a
 person runs `timer on` again. A run that the timer starts gets no variable of the person's shell but
-`PATH`. The timer is systemd only, so a macOS host runs `pass` by hand or from a job of its own. An
-agent outside a launched session is not refused `timer on` or `timer off`, as with `pause` and
-`start`. `timer off` and `status` judge by the file in this shell's configuration folder, while
+`PATH`. The timer is systemd only. An agent outside a launched session is not refused `timer on`
+or `timer off`, as with `pause` and `start`. `timer off` and `status` judge by the file in this
+shell's configuration folder, while
 `systemctl --user list-timers` shows what the manager runs. A foreground run that a power loss cut
 short is not listed: it has no state file, and its caller ended with it. A foreground `continue`
 that `stop` ended is listed, though nothing but its caller can say what it was for. A run that a
@@ -215,9 +215,9 @@ was cut short stays listed until `INTERRUPTED_DAYS` pass, since a foreground `co
 state file. A review that `stop` ended stays listed until `INTERRUPTED_DAYS` pass, also after it was
 queued again and posted: it runs in the foreground, has no state file and cannot be continued. A
 launcher of `script/canary` is in no row of the fleet, so `stop` names it as still running and does
-not end it; `script/canary stop` does. On macOS a job that left its run's process tree is not found.
-A detached run that ends by itself in the moment between the read of the process table and the read
-of its state file keeps its entry, so `status` can list a finished run as `stopped`. The shutdown
+not end it; `script/canary stop` does. A detached run that ends by itself in the moment between the
+read of the process table and the read of its state file keeps its entry, so `status` can list a
+finished run as `stopped`. The shutdown
 service is systemd only. The install needs root and runs the service as the user who ran sudo and
 runs the code of this checkout as root, so run it only from the fleet's checkout, at a commit of
 `origin/main`, with no local change (`git status`), and it refuses a checkout on a branch and one

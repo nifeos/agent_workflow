@@ -17,8 +17,7 @@ BUGS.
   `status` counts it under `dead`, and each sweep tries again.
 - A signal that arrives while a large folder is removed at the end of a run ends the launcher
   before it records the end, so `wait` says `launcher gone`. The next sweep removes the rest.
-- A Unix socket's path is at most 107 bytes on Linux and 103 on macOS, and the folder's own takes
-  about 60 of them.
+- A Unix socket's path is at most 107 bytes on Linux, and the folder's own takes about 60 of them.
 - A git worktree that a run adds in its folder goes with the run, but the parent repository keeps
   its record and refuses another worktree of that branch until `git worktree prune`.
 

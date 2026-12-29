@@ -132,8 +132,7 @@ def selftest_tree(expect):
             expect('orphan timeout exit', r.returncode, 1)
             with open(env['FAKE_OPENCODE_PID_FILE']) as f:
                 pids.append(int(f.read()))
-            if sys.platform.startswith('linux'):
-                expect('timeout kills the orphan', gone(pids[-1]), True)
+            expect('timeout kills the orphan', gone(pids[-1]), True)
 
             one = 'ses_' + '0' * 25 + '1'
             ids = load_agent_id()
@@ -906,18 +905,17 @@ def selftest_detach(expect):
                        ('1', 'opencode_junior: --detach is refused inside a lane session: the '
                              'detached launcher dies with this tool call; launch the child from '
                              'the session that started this one'))
-                if sys.platform.startswith('linux'):
-                    orphan = {name: os.path.join(tmp, f'orphan.{name}')
-                              for name in ('e', 'c', 'done')}
-                    command = (f'( sleep 1; {nested_start} 2> {q(orphan["e"])}; '
-                               f'echo $? > {q(orphan["c"])}; touch {q(orphan["done"])} ) '
-                               f'> /dev/null 2>&1 &')
-                    r = run('start', tmp, brief, '--parent', 'none',
-                            FAKE_OPENCODE_SAY='Outcome: done', FAKE_OPENCODE_RUN=command,
-                            FAKE_OPENCODE_RUN_DONE=orphan['done'])
-                    expect('nest 3 an orphaned start under a launcher on Linux is refused',
-                           (r.returncode, first(orphan['c']), first(orphan['e'])),
-                           (0, '1', refused_start))
+                orphan = {name: os.path.join(tmp, f'orphan.{name}')
+                          for name in ('e', 'c', 'done')}
+                command = (f'( sleep 1; {nested_start} 2> {q(orphan["e"])}; '
+                           f'echo $? > {q(orphan["c"])}; touch {q(orphan["done"])} ) '
+                           f'> /dev/null 2>&1 &')
+                r = run('start', tmp, brief, '--parent', 'none',
+                        FAKE_OPENCODE_SAY='Outcome: done', FAKE_OPENCODE_RUN=command,
+                        FAKE_OPENCODE_RUN_DONE=orphan['done'])
+                expect('nest 3 an orphaned start under a launcher on Linux is refused',
+                       (r.returncode, first(orphan['c']), first(orphan['e'])),
+                       (0, '1', refused_start))
 
                 fakebin = os.path.join(tmp, 'fakebin')
                 os.makedirs(fakebin, exist_ok=True)
@@ -9039,30 +9037,28 @@ def selftest_models(expect):
 
 
 def selftest_reap(expect):
-    """`reap_orphans` in process, and a run whose command leaves an orphan that exits at once: on
-    Linux the orphan is reaped while the run lasts and opencode's exit code is never taken."""
-    linux = sys.platform.startswith('linux')
-    if linux:
-        opencode = subprocess.Popen(['sh', '-c', 'sleep 2; exit 3'])
-        other = subprocess.Popen(['true'])
-        os.waitid(os.P_PID, other.pid, os.WEXITED | os.WNOWAIT)
-        stop = threading.Event()
-        reaper = threading.Thread(target=reap_orphans, args=(opencode.pid, stop), daemon=True)
-        reaper.start()
-        try:
-            for _ in range(40):
-                if not alive(other.pid):
-                    break
-                time.sleep(0.05)
-            collected = not alive(other.pid)
-            os.waitid(os.P_PID, opencode.pid, os.WEXITED | os.WNOWAIT)
-            time.sleep(1.5)
-        finally:
-            stop.set()
-            reaper.join(timeout=5)
-        expect('reap_orphans waits for every finished child but opencode',
-               (collected, opencode.wait()), (True, 3))
-        other.wait()
+    """`reap_orphans` in process, and a run whose command leaves an orphan that exits at once: the
+    orphan is reaped while the run lasts and opencode's exit code is never taken."""
+    opencode = subprocess.Popen(['sh', '-c', 'sleep 2; exit 3'])
+    other = subprocess.Popen(['true'])
+    os.waitid(os.P_PID, other.pid, os.WEXITED | os.WNOWAIT)
+    stop = threading.Event()
+    reaper = threading.Thread(target=reap_orphans, args=(opencode.pid, stop), daemon=True)
+    reaper.start()
+    try:
+        for _ in range(40):
+            if not alive(other.pid):
+                break
+            time.sleep(0.05)
+        collected = not alive(other.pid)
+        os.waitid(os.P_PID, opencode.pid, os.WEXITED | os.WNOWAIT)
+        time.sleep(1.5)
+    finally:
+        stop.set()
+        reaper.join(timeout=5)
+    expect('reap_orphans waits for every finished child but opencode',
+           (collected, opencode.wait()), (True, 3))
+    other.wait()
     fake = STAND_IN
     with tempfile.TemporaryDirectory() as tmp:
         brief = os.path.join(tmp, 'brief.md')
@@ -9085,7 +9081,7 @@ def selftest_reap(expect):
                     break
                 time.sleep(0.05)
             expect('the orphan started', orphan > 0, True)
-            if linux and orphan > 0:
+            if orphan > 0:
                 for _ in range(40):
                     if not alive(orphan):
                         break
@@ -9099,32 +9095,31 @@ def selftest_reap(expect):
             if launcher.poll() is None:
                 launcher.kill()
                 launcher.communicate()
-    if linux:
-        real_popen = subprocess.Popen
-        saved = {name: os.environ.get(name) for name in
-                 ('XDG_CACHE_HOME', 'FAKE_OPENCODE_ZOMBIE', 'FAKE_OPENCODE_PID_FILE')}
+    real_popen = subprocess.Popen
+    saved = {name: os.environ.get(name) for name in
+             ('XDG_CACHE_HOME', 'FAKE_OPENCODE_ZOMBIE', 'FAKE_OPENCODE_PID_FILE')}
 
-        class SlowWait(real_popen):
-            def wait(self, timeout=None):
-                if self.returncode is None and self.args[:1] == [fake]:
-                    os.waitid(os.P_PID, self.pid, os.WEXITED | os.WNOWAIT)
-                    time.sleep(1.5)
-                return super().wait(timeout)
+    class SlowWait(real_popen):
+        def wait(self, timeout=None):
+            if self.returncode is None and self.args[:1] == [fake]:
+                os.waitid(os.P_PID, self.pid, os.WEXITED | os.WNOWAIT)
+                time.sleep(1.5)
+            return super().wait(timeout)
 
-        with tempfile.TemporaryDirectory() as tmp:
-            os.environ.update(XDG_CACHE_HOME=tmp, FAKE_OPENCODE_ZOMBIE='0.1',
-                              FAKE_OPENCODE_PID_FILE=os.path.join(tmp, 'zombie.pid'))
-            subprocess.Popen = SlowWait
-            try:
-                _, _, code = run_junior(fake, tmp, [], 60)
-            finally:
-                subprocess.Popen = real_popen
-                for name, value in saved.items():
-                    if value is None:
-                        os.environ.pop(name, None)
-                    else:
-                        os.environ[name] = value
-        expect('run_junior never lets the reaper take opencode', code, 3)
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ.update(XDG_CACHE_HOME=tmp, FAKE_OPENCODE_ZOMBIE='0.1',
+                          FAKE_OPENCODE_PID_FILE=os.path.join(tmp, 'zombie.pid'))
+        subprocess.Popen = SlowWait
+        try:
+            _, _, code = run_junior(fake, tmp, [], 60)
+        finally:
+            subprocess.Popen = real_popen
+            for name, value in saved.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+    expect('run_junior never lets the reaper take opencode', code, 3)
 
 
 def selftest_recovered(expect):
@@ -13795,9 +13790,9 @@ def selftest_missing(part, labels):
     """The cases on the list of `part` that are not in `labels`, each as often as it is missing.
 
     A scratch folder in a label reads `<tmp>`. The lists are those of an ordinary user on Linux. A
-    few of their cases do not run on macOS, or for root, who can read a file that has no read
-    permission, so nothing is missing on another system or for root."""
-    if not sys.platform.startswith('linux') or os.geteuid() == 0:
+    few of their cases do not run for root, who can read a file that has no read permission, so
+    nothing is missing for root."""
+    if os.geteuid() == 0:
         return []
     with open(os.path.join(SELFTEST_CASES, part + '.txt'), encoding='utf-8') as f:
         listed = f.read().splitlines()
