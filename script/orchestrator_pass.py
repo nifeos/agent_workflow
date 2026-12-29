@@ -790,6 +790,8 @@ import datetime
 import fcntl
 import functools
 import hashlib
+import importlib.machinery
+import importlib.util
 import io
 import json
 import os
@@ -2181,12 +2183,30 @@ def owner_span(body, named):
     return (start - 1, end + 1) if body[end:end + 1] == '`' else (start, end)
 
 
+@functools.lru_cache(maxsize=None)
+def load_fleet_owner():
+    """`script/fleet_owner.py` beside this file, as a module, without writing `__pycache__`."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fleet_owner.py')
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader = importlib.machinery.SourceFileLoader('fleet_owner', path)
+        spec = importlib.util.spec_from_loader('fleet_owner', loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = saved
+    return module
+
+
 def reowned(body, named, owner, at):
     """`body` with the owner that the match `named` of the lane line found replaced by `owner`,
-    since `at`; nothing else changes."""
+    since `at`, and the `**Fleet:**` field added when the line has none; nothing else changes."""
     start, end = owner_span(body, named)
     rest = SINCE.sub('', body[end:], count=1)
-    return f'{body[:start]}`{owner}` since {at}{rest}'
+    fleet = load_fleet_owner()
+    return fleet.with_fleet(f'{body[:start]}`{owner}` since {at}{rest}',
+                            fleet.fleet_for(named[1], owner))
 
 
 # ---- the pass ----------------------------------------------------------------------------------
@@ -10136,7 +10156,8 @@ def selftest(junior, module):
                             senior=senior_id)
 
             def lane_line(owner, since='2026-12-01T09:00Z'):
-                return f'**Lane:** `lane/x` \u00b7 **Owner:** `{owner}` since {since}'
+                return (f'**Lane:** `lane/x` \u00b7 **Fleet:** `h` \u00b7 **Owner:** '
+                        f'`{owner}` since {since}')
 
             def body_of(owner, since='2026-12-01T09:00Z'):
                 return (lane_line(owner, since)
@@ -10297,8 +10318,8 @@ def selftest(junior, module):
                 gh = Pulls().open(state, body=older)
                 passed(returning(), gh)
                 expect('return started: a line with no time', gh.edits,
-                       [(pr, f'**Lane:** `lane/x` \u00b7 **Owner:** `none` since {now_minutes} '
-                             '(older)\nbody\n')])
+                       [(pr, f'**Lane:** `lane/x` \u00b7 **Fleet:** `h` \u00b7 **Owner:** '
+                             f'`none` since {now_minutes} (older)\nbody\n')])
 
             got, want = [], []
             for labels, line in (
@@ -10509,8 +10530,16 @@ def selftest(junior, module):
                 expect('reowned keeps the rest of the line, with and without backticks',
                        [reowned(body, junior.OWNER_LINE.search(body), 'none', 'T')
                         for body in found],
-                       ['**Lane:** `lane/x` · **Owner:** `none` since T, and more'] * 2
-                       + ['**Lane:** `lane/x` · **Owner:** `none` since T since x'])
+                       ['**Lane:** `lane/x` · **Fleet:** `h` · **Owner:** `none` since T, '
+                        'and more'] * 2
+                       + [f'**Lane:** `lane/x` · **Fleet:** `{load_fleet_owner().local_fleet()}` '
+                          '· **Owner:** `none` since T since x'])
+                elsewhere = ('**Lane:** `lane/x` · **Fleet:** `elsewhere` · **Owner:** '
+                             '`opencode@h/x` since 2026-12-01T09:00Z, and more')
+                expect('reowned keeps an existing fleet',
+                       reowned(elsewhere, junior.OWNER_LINE.search(elsewhere), 'none', 'T'),
+                       '**Lane:** `lane/x` · **Fleet:** `elsewhere` · **Owner:** `none` since T, '
+                       'and more')
 
             got = []
             for body in ('', 'no lane line\n'):
@@ -10576,7 +10605,7 @@ def selftest(junior, module):
                     gh = Pulls().open(state, body=body_of(
                         state['owner'] if owner == 'junior' else owner, minute(minutes=minutes)))
                     r = passed(returning(start=answer), gh)
-                    return (len(seniors(r)), [text.split('`')[3:4] == [state['owner']]
+                    return (len(seniors(r)), [text.split('`')[5:6] == [state['owner']]
                                               for _name, text in gh.edits],
                             recorded(), parts_of(r))
 
@@ -10612,7 +10641,7 @@ def selftest(junior, module):
                     got = []
                     for minutes in (0, 1) if fails else (0,):
                         r = passed(returning(), gh, dry=dry, at=later(minutes))
-                        owners = [text.split('`')[3:4] == [state['owner']]
+                        owners = [text.split('`')[5:6] == [state['owner']]
                                   for _name, text in gh.edits]
                         got.append((len(seniors(r)), owners, recorded(), parts_of(r)))
                         gh.hooks.pop('before edit', None)
