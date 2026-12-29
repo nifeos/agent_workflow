@@ -14462,9 +14462,9 @@ def selftest(junior, module):
                                 if 'q=' + open_board_text in args)
                     return (r.code, reads, world.waiting_reads)
 
-            expect('one open pull request reads no board and no graph',
+            expect('one open pull request reads one shared board and no graph',
                    [alone('hand-off'), alone('return')],
-                   [(0, 0, 0), (0, 0, 0)])
+                   [(0, 1, 0), (0, 1, 0)])
 
             # -- the chain --
 
@@ -14982,6 +14982,7 @@ def selftest(junior, module):
                 for row in state['rows']:
                     row['owner'] = 'none'
                 module.save_state(module.default_state_path(), state)
+
             def listed_of(senior=None, arrange=lambda: None, body='', repository='r',
                           replace=None, items=None, parts=None, reads=None, claude_seniors=0,
                           commands=None, **fields):

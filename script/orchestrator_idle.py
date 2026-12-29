@@ -154,14 +154,15 @@ worktree, so its lane is found only when another session state on the host names
 with a worktree; otherwise the lane is left to the sweep. The two starts are per host. A `WAITING`
 line that stands only in the body is not read. Of several `WAITING` lines in one comment only the
 last is read, and of a wait that wraps only its first line. A review that a senior asks for with a
-line only in the body is left to the sweep. So is one whose worktree is on another host. A pass that
-has no credit or no room for a start asks for none. A ready pull request with an open review thread
-or a review wait gets no watch run, so its arming waits until the thread resolves or the sweep's
-`arm` route reads the review (`script/orchestrator_pass.py`, BUGS). A wait for a ruling, a tag, a
-soak or a date is not read. Two hosts with a worktree of the branch can each start a senior, and the
-second stops at the owner line; a comment by anybody restarts the quiet hour; a lane that waits for
-a review and whose worktree is on no branch is left to the sweep; SWEEP_SETS_BLOCKED is as old as
-its last edit.
+line only in the body is left to the sweep. So is one whose worktree is on another host. A pass
+that has no credit or no room for a start asks for none. A ready pull request with an open review
+thread or a review wait gets no watch run, so its arming waits until the thread resolves or the
+sweep's `arm` route reads the review (`script/orchestrator_pass.py`, BUGS). Two hosts with a
+worktree of the branch can each queue the review. A wait for a ruling, a tag, a soak or a date is
+not read. Two hosts with a worktree of the branch can each start a senior, and the second stops at
+the owner line; a comment by anybody restarts the quiet hour; a lane that waits for a review and
+whose worktree is on no branch is left to the sweep; SWEEP_SETS_BLOCKED is as old as its last
+edit.
 
 Name: provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#544: this module,
 `IDLE_RETURNS`, `names`, `last_senior`, `idle_lane`, `brief`, `idle`,
