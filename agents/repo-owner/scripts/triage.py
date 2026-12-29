@@ -179,7 +179,9 @@ written stays, and a field written before a refused type is printed first. To go
 
 `set-priority` sets the native `Priority` field of one open issue to `--priority <word>` (`low`,
 `medium`, `high` or `urgent`), higher or lower, and needs `--reason <why>` with non-empty stripped
-text. It takes held, claimed and untriaged issues too. It comments `Priority set to <word>:
+text. `urgent` is accepted for work that meets the definition and is not an escaped defect; an
+escaped defect takes it only with Severity `high`. It takes held, claimed and untriaged issues
+too. It comments `Priority set to <word>:
 <reason>` on the issue as the record of the level it set; a level with no such trusted comment, and
 no older `Priority raised from <old> to <new>:` comment, is read as set by hand when it differs
 from the Priority the issue was filed with. It refuses, with `triage.py: <reason>` and exit 1, in
@@ -191,8 +193,8 @@ below what an open accepted issue that waits behind it needs (`urgent` is a `hig
 this issue is an escaped defect with Severity `high`), refused only when the word is also below
 the level in force, so a raise and the level in force are never refused by this floor; a level set
 by hand, where the field differs from the Priority the issue was filed with and from the last
-trusted record, an older record of the same value not counting; `urgent` for anything but an
-escaped defect with Severity `high`; and an organization with no `Priority` option of that name.
+trusted record, an older record of the same value not counting; `urgent` for an escaped defect
+whose Severity is not `high`; and an organization with no `Priority` option of that name.
 When the field holds the word already, it prints `#<N> Priority is <word>` and writes nothing.
 Else it writes the field, posts the record comment, and prints `#<N> Priority <old or unset> to
 <word>`. It writes no type, label or body.
@@ -1797,7 +1799,7 @@ def set_priority_level(repo, number, word, reason, settings):
     if hand_set(issue, value, trusted):
         raise Failure(f'#{number} Priority {value} was set by hand, so it is left; comment on '
                       'the issue instead')
-    if word == 'urgent' and severity != 'high':
+    if word == 'urgent' and escaped and severity != 'high':
         raise Failure(f'#{number} urgent is only for an escaped defect with Severity high')
     if found['field'] is None or word not in found['field'][1]:
         raise Failure(f'#{number} the organization has no Priority option {word}')
@@ -4779,14 +4781,20 @@ def selftest():
             cases.append((
                 'set-priority: a Severity without the label gives no floor',
                 got[:4], wrote('high', 'low')))
+            got = set_priority_run('urgent', target(severe('high')))
             cases.append((
-                'set-priority: a Severity without the label gives no urgent',
-                set_priority_run('urgent', target(severe('high')))[:4], only_urgent))
+                'set-priority: a Severity without the label gives urgent',
+                (got[:4], issue_comments(got)),
+                (wrote('urgent', 'unset'), [record_call(word='urgent')])))
+            got = set_priority_run('urgent', target())
             cases.append((
-                'set-priority: urgent needs an escaped defect of Severity high',
-                [set_priority_run('urgent', target())[:4],
-                 set_priority_run('urgent', target(severe('medium'),
-                                                   label_names=defect))[:4]],
+                'set-priority: urgent is set on ordinary work',
+                (got[:4], issue_comments(got)),
+                (wrote('urgent', 'unset'), [record_call(word='urgent')])))
+            cases.append((
+                'set-priority: an escaped defect without Severity high is not set urgent',
+                [set_priority_run('urgent', target(body, label_names=defect))[:4]
+                 for body in (severe('medium'), all_fields)],
                 [only_urgent] * 2))
             got = set_priority_run('urgent', target(severe('high', 'high'), 'high', defect))
             cases.append((

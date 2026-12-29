@@ -56,7 +56,7 @@ could not be read. CI runs it on every pull request, and a pull request merges o
 `script/pull_request_body --selftest`,
 `script/installation_token --selftest`, `script/app_installations --selftest`,
 `script/sandbox --selftest`, `script/sandbox_egress.py --selftest`,
-`script/sandbox_token.py --selftest`,
+`script/sandbox_model.py --selftest`, `script/sandbox_token.py --selftest`,
 `script/ownership_table --selftest`,
 `script/visible_text --selftest`, `script/owners --selftest`, `script/gh_reads --selftest`,
 `script/stable --selftest`, `script/stable_worktree --selftest`, `script/canary --selftest`,
@@ -1027,6 +1027,17 @@ input ends and then revokes, so a launcher that is killed leaves no token live a
 `serve` ignores `SIGTERM`, `SIGINT`, `SIGHUP` and `SIGQUIT`, and keeps the token out of a core dump
 and its memory from other processes of the user. `script/sandbox run --token` starts it.
 
+`script/sandbox_model.py` is a proxy for outside the sandbox that holds one model credential,
+listens on a Unix socket and passes model calls to one fixed provider. Its three routes are `vercel`
+to the Vercel AI Gateway, with the `vercel` key from opencode's store; `claude` to Anthropic, with
+the access token of Claude Code's login; and `gateway` to the address in the host's
+`opencode.json`, with the key file that the same file names. A session gets an address on its
+loopback and no credential, and the proxy does not read the body, so a provider feature that
+fetches an address on its own can send out what the session can read. `serve` runs the proxy in a
+process of its own, which writes `ready`, serves until its standard input ends and keeps the
+credential out of a core dump and its memory from other processes of the user. Nothing starts it
+yet (#773).
+
 Everything a sandbox writes is tainted: a process outside a sandbox never runs git, opencode, an
 editor or anything else that reads repository configuration or hooks in a session directory,
 because it may read what the sandbox wrote. Session directories therefore live under one root of
@@ -1121,8 +1132,8 @@ The specifying senior writes the specification and has it plan-reviewed. It then
 identity (`script/opencode_junior mint`), takes the lane for the junior's owner string, starts a
 DeepSeek V4.1 Flash 1214 junior detached (`start --detach`) and ends. A senior that the launcher
 itself started cannot start one, so it records the start with `script/opencode_junior hand-off`, and
-the session outside runs `script/opencode_junior junior-start <session>` (`skills/queue/SKILL.md`,
-"The junior hand-off"). The junior carries out the whole specification, gates and pushes included,
+its launcher starts the junior once the senior has ended ("The chain" below).
+The junior carries out the whole specification, gates and pushes included,
 and ends with an `Outcome:` line. The agent that launched the senior runs `script/opencode_junior
 wait`. When the junior ends, that agent, or a pass, for an end that nobody took in ten minutes
 or whose taker started no senior within five,
@@ -1216,6 +1227,17 @@ A detached junior's state file and lock live on its own host, so the waiter must
 `wait` on another machine fails with `no detached session <id>`. A detached junior also outlives
 its caller only where the launcher's shell call is not in its own process namespace;
 `script/opencode_junior`'s BUGS says what happens otherwise.
+
+### The chain
+
+When a detached senior ends with `WAITING junior-start`, `WAITING plan-review` or `WAITING
+final-review`, its launcher starts that junior or that review at once (#772). It works with no
+orchestrator and no timer, and within every limit of a pass. A step that it cannot start stays as it
+is, and a pass starts it as before: when no slot is free, when the provider or a person holds the
+fleet, or when the launcher died. `chain.log`, beside `pass.log`, has one line for each, which says
+what started or `left to a pass: <why>`. The end of a junior or of a review still waits for a pass,
+a shepherd or the session that launched it. `script/orchestrator_pass.py`, "THE CHAIN", states the
+rules.
 
 ## The orchestrator
 
@@ -1443,15 +1465,17 @@ when the launcher would start its lane, which costs one search and the two membe
 that has such an issue, or a seat that the cap stopped, to decide.
 
 The policy may hold `[pass]` with `starts_per_day`, 200 when absent; 0 means that a pass starts
-nothing. It counts only the starts that passes make, not what a started run starts in turn and not a
-start a person makes, so it stops a loop that runs away and is not a budget. 200 is above the
+nothing, and no chain either ("The chain"). It counts only the starts that passes and chains make,
+not what a started run starts in turn itself and not a start a person makes, so it stops a loop
+that runs away and is not a budget. 200 is above the
 roughly 165 starts that the 24 hours before it was chosen would have made, with 99 senior runs and
 65 owner seats on one host. Passes stop seating owners at 80 percent of it, so that the rest of the
 day's starts finish work that is already open: reviews, juniors, queued starts, returns, Claude
 seniors, sweeps and watch runs. The first Claude senior of a security issue is new work, and still
 starts. The line of the pass, which `script/orchestrator status` prints, then says when seats or
-starts come back. That share is 160 of the default 200, so a host whose passes make more starts than
-that in a day seats no owner for part of it. For seats all day, set the value above the day's starts
+starts come back. That share is 160 of the default 200, so a host whose passes and chains make
+more than that in a day seats no owner for part of it. For seats all day, set
+the value above the day's starts
 divided by 0.8. A launcher from a checkout older than the one that added `[pass]` refuses a policy
 file that holds it ("unknown section"), so add the section only after the checkout that the fleet
 runs from has it. The names `pass` and `starts_per_day` are provisional.
@@ -1506,6 +1530,13 @@ starts the next senior, as after any senior that ended on a draft with no `WAITI
 ceiling is refused at each `junior-start`: remove it with `script/opencode_junior withdraw
 <session>` and hand off what is left to a fresh junior.
 
+`script/opencode_junior status` also shows how much the roles reason. For each role and model with
+a finished step in the last 24 hours it prints `reasoning <role> model=<provider/model>
+steps=<n> tokens=<n> per_step=<n>`, where `per_step` is the reasoning tokens divided by the steps.
+To see whether a change of effort worked, compare `per_step` of one role on one model before and
+after it. Do not compare two providers: a run on `vercel/` records 0 reasoning tokens, whatever the
+model did. `reasoning unread` means that opencode's store could not be read.
+
 ### The timer
 
 `script/orchestrator timer on` makes this host run a pass every 5 minutes, and `script/orchestrator
@@ -1521,7 +1552,8 @@ variable that only the pass may have, into a drop-in for its unit ("A gateway of
 files. `script/orchestrator pause` stops every new start at once, by hand or by a pass, and leaves
 the timer: each pass ends as `paused` until `start`. Without `loginctl enable-linger`, passes run
 only while the user is logged in, and the last logout ends every run that a pass started; `timer on`
-says so when it is off.
+says so when it is off. A chain still starts the next step of a senior that ends; `pause` stops that
+too.
 
 `script/orchestrator status` shows `timer on` or `timer off`, the last pass and, when passes have
 noted `not-moved` for more than 30 minutes, `checkout not moved since`; when the last pass ended
@@ -1562,7 +1594,9 @@ A host follows `stable` only after a person turns it on there with `script/stabl
 and each worktree. While it is on, every start follows `stable` wherever the launcher is run from,
 a lane's own worktree of this repository included: the run uses the launcher, the roles, the
 configuration and the rule hook of the promoted commit, from that commit's own worktree. A run that
-is going keeps its own commit. While following is off, a pass uses the same folder of worktrees for
+is going keeps its own commit, and so does the step that a senior's launcher starts at its end ("The
+chain"); the step after it follows `stable` again. While following is off,
+a pass uses the same folder of worktrees for
 the runs it starts, at the newest commit of main.
 
 A rollback stops automatic promotion, because the next merge to `main` would otherwise bring back
