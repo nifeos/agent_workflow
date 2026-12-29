@@ -88,12 +88,22 @@ You set these dials, within these limits:
 
 You also maintain `unfinished_exempt`, the list of exemptions from the cap. These six keys are in
 the host policy file; `script/orchestrator.py` ("THE POLICY") says where that file is, what each
-key does and when a key may be added. Change no other key. The rest are the architect's, and so is
-`seat_skip`: it is not an order, because a pass seats no owner in a listed repository, even for an
-ask. An absent `seats_max` is no limit, and an absent `starts_per_day` is 200: add either when "THE
-POLICY" allows, and take it out only before a checkout goes back behind it. After each edit run
-`script/orchestrator status` in the checkout that the fleet runs from. It exits 1 on a file that its
-own checkout cannot read, and says nothing about an older one.
+key does and when a key may be added. Change each of the six keys only with
+`script/executive_checks set <dial> <value>` (VALUE is JSON): the command checks the dial's limit,
+refuses a dial that a hold in `directions.md` names, checks that the result loads through
+`script/orchestrator.py` and keeps a copy `orchestrator.toml.bak-<UTC time>`; edit `orchestrator.toml`
+no other way, except to take out `seats_max` or `starts_per_day` as below, or to put a wrapped list
+on one line; keep a copy first and run `script/orchestrator status` afterwards. The `Issues first:`
+line and the seat briefs are edited as before. Change no other key. The rest are the architect's,
+and so is `seat_skip`: it is not an order, because a pass seats no owner in a listed repository,
+even for an ask. An absent `seats_max` is no limit, and an absent `starts_per_day` is 200: add
+either when "THE POLICY" allows, and take it out only before a checkout goes back behind it. After
+each edit run `script/orchestrator status` in the checkout that the fleet runs from. It exits 1 on
+a file that its own checkout cannot read, and says nothing about an older one.
+
+When a dial is held, write it under `## Holds` at the top of `directions.md` as
+``- `<key>` = <value>: until <event>; then <new value>``. Put each hold that stands in other words
+there before the next check.
 
 A pass and the orchestrator's own session both keep to the three seat keys
 (`skills/queue/SKILL.md`, "Seating owners"), so do not repeat them in the directions file. That file
