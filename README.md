@@ -1388,7 +1388,7 @@ A senior engineer that the launcher started may not start its junior, so it leav
 on the host. `script/orchestrator pass` does one round and exits. Work that already waits on this
 host starts before new work, in this order: the plan and final reviews that found no slot or that a
 sweep or an earlier pass queued (`script/review_wait next`), the juniors whose hand-offs wait
-(oldest first), the
+(highest level first, then oldest), the
 starts that the launcher queued (`script/opencode_junior drain`, once for each), a senior for each
 junior that ended and that nobody took in ten minutes, or whose taker started no senior within
 five, the Claude Sonnet senior of each lane that is
@@ -1397,7 +1397,12 @@ senior for each lane whose senior ended with nothing to wait for, or with a wait
 have all ended (`script/orchestrator_idle.py`; `script/sonnet_fallback.py`, "WHAT ENDS A WAIT"), the
 hourly sweep when it is due, the watch runs that an ended sweep, shepherd or senior asks for,
 and then a repository owner in each repository that passes the seating tests of
-`skills/queue/SKILL.md`, while two slots are free for each. A sweep is due when the previous one
+`skills/queue/SKILL.md`, while two slots are free for each. Among the open pull requests that a
+step starts or asks for, a pass puts the highest level first and then that step's own order; the
+level of a pull request is that of the most urgent open issue it closes, is part of or lets go
+on, or medium when it names none or cannot be read. A pass that orders two or more pull requests
+reads the waiting graph once, and the hand-off and return steps also read the open board once.
+A sweep is due when the previous one
 began an hour ago or longer and none runs or is queued, and it needs one slot. The two free slots
 are for the owner and its first lane. A running owner that has no lane keeps the second one, in
 later passes too, and only new owners are held back by it. Reviews run on the Claude subscription,
