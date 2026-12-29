@@ -79,8 +79,9 @@ gh api --paginate repos/<owner>/<repo>/issues/<N>/comments --jq '.[] | "\(.id) \
   which supplies the lease repository, the label vocabulary, the claim command, the triage budget
   and age, the configured decision-maker (`governance.decision_maker`, a GitHub login or `org/team`
   slug, `calef` in the shipped configuration) and the model routes.
-- `skills/queue/SKILL.md` when your repository is in nifeos or partsfoundry, for the owner line,
-  the routing table, the ownership table and the sweep; outside them take the owner-line format
+- `skills/queue/SKILL.md` and `senior.md` there when your repository is in nifeos or partsfoundry,
+  for the owner line, the routing table, the ownership table and the sweep; outside them take the
+  owner-line format
   from it and use your own repository's arming and sweep rules in `AGENTS.md`.
 - `skills/writing/SKILL.md` before you write an issue, a brief or a comment.
 - `skills/escaped-defects/SKILL.md` when a failure is a bug already merged on a default branch.
@@ -911,7 +912,7 @@ specification, to make the change and the pin move in one pull request, and file
 brief gives it the checklist issue's URL and the arm run's URL, and says to comment `Dependency
 lane: <the checklist issue's URL> for <the arm run's URL>` on the Dependabot pull request as its
 first step, so the comment is there before a shepherd sweep reads the pull request again. Its
-brief gives it the arming command: the repository's row in `skills/queue/SKILL.md`, "Arming, per
+brief gives it the arming command: the repository's row in `skills/queue/senior.md`, "Arming, per
 repository", or the row of a partsfoundry crate for a nifeos crate, which has none. It says to
 mark its pull request ready and arm it by that command once its gates pass and the head is
 pushed. The brief names the failed check's own command as one of those gates, since auto-merge
@@ -988,7 +989,7 @@ identified work, give it a home before the merge checklist can pass.
 `actions/checkout` (exit 128, often `fatal: unable to access ... Failed to connect to github.com`), the
 workspace is empty and nothing the check exists to measure has run. Your token holds `actions: read`
 and cannot re-run it: route the pull request to the `shepherd`, which re-runs the failed jobs once as
-the `check-failed` row of `skills/queue/SKILL.md` ("Routing") says, and treat the check as unread until
+the `check-failed` row of `skills/queue/senior.md` says, and treat the check as unread until
 that re-run reports. A second failure at the same head is the reading only when its log no longer shows
 the infrastructure signature; a connection timeout that repeats is still not a reading. Measured
 2026-12-18 (UTC): a connectivity outage between 19:56Z and 20:03Z failed fourteen checks on one pull
@@ -1053,7 +1054,7 @@ launchable issue is left, a seat that `script/opencode_junior` started requests 
 next launchable issue with its bundle ("Requested starts" below), and launches nothing more.
 
 The lanes in flight are the open pull requests in the repository whose body's first line is the
-owner line (`skills/queue/SKILL.md`, "The owner line"), draft or ready, whatever owner it names.
+owner line (`skills/queue/senior.md`, "The owner line"), draft or ready, whatever owner it names.
 The launcher applies the cap, across both organizations; count these for the report from GitHub,
 not from the ledger's rendered text, whose `WIP` count also includes assigned issues:
 
@@ -1090,7 +1091,7 @@ An issue is launchable when all six tests hold. The action scripts are in
      pull request's bundle ("Bundles"): ask for neither, and leave the issue until the pull request
      merges or closes.
 
-   A lane pull request is one whose body's first line is the owner line (`skills/queue/SKILL.md`,
+   A lane pull request is one whose body's first line is the owner line (`skills/queue/senior.md`,
    "The owner line"). One that only mentions the issue does not refuse it. The docstring of `deps.py`
    has the whole rule, with the forms of `Part of` that count.
 

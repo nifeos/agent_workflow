@@ -39,7 +39,7 @@ in_var() {
 # rehearsal: a seat reads its ID from the Agent line of its brief, which this script is not given
 AGENT=$("$ROOT/script/agent_id" show "$FAKE_OPENCODE_SESSION" |
     awk '$1 == "agent" { print $2; exit }')
-# from skills/queue/SKILL.md: hostname -s
+# from skills/queue/senior.md: hostname -s
 HOST=$(hostname -s | tr 'A-Z' 'a-z')
 OWNER="opencode@$HOST/$AGENT"
 echo "$OWNER" > "$OUT/owner"

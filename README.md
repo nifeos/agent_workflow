@@ -13,7 +13,8 @@ on those repositories is split between agents reads them as the job descriptions
   limits, its report and the skills it loads.
 - `agents/<role>/scripts/`: the action scripts the role owns, one action each, with their templates
   and fixtures. `script/owners.json` registers every action to one script and one owner.
-- `skills/<name>/SKILL.md`: procedures that more than one role follows.
+- `skills/<name>/SKILL.md`: procedures that more than one role follows. `skills/queue/senior.md` is
+  the page of the queue skill that a senior reads in its place.
 - `script/`: the checks this repository runs on itself, and the scripts the agents run.
 - `opencode/`: the opencode configuration and the generated definitions every role runs under
   during quota mode, and that a bracketed lane's junior runs under detached
@@ -620,7 +621,7 @@ another name: the launcher supplies a model's whole trailer, and no model compos
 refusal names the rule, why, and what to do instead.
 
 The hook also refuses `git commit` and `git push` in a worktree whose open pull request names
-another owner (`skills/queue/SKILL.md`, "The owner line"), or, once this machine's ledger knows the
+another owner (`skills/queue/senior.md`, "The owner line"), or, once this machine's ledger knows the
 caller, an owner that is not an agent's UUID in that ledger ("Agent IDs" below). It reads the owner
 with one cached `gh` lookup per commit or push, allows when offline or when no pull request exists,
 and lets a junior work under its senior: a `junior-engineer` whose ancestors in the ledger include
@@ -2305,7 +2306,7 @@ sweep runs it and puts its lines in the report (`skills/queue/SKILL.md`, step 11
 `.github/workflows/stale-pull-requests.yml` in partsfoundry/crate-workflows is a reusable workflow
 that labels a pull request `stalled` when nothing has happened on it for the idle window, and each
 time it does, posts the caller's message. This repository's message asks the owner on the pull
-request's **Lane:** line (`skills/queue/SKILL.md`, "The owner line") to report progress or release
+request's **Lane:** line (`skills/queue/senior.md`, "The owner line") to report progress or release
 the lane. Any activity (a push, a comment, a body edit, a label) removes the label at the next run.
 It runs `actions/stale` on a hosted runner with the built-in `GITHUB_TOKEN`, and:
 
