@@ -42,9 +42,9 @@ sub-issues or the issues it blocks: covering them would cost a read, and would l
 widen a list that only the host's owner should widen.
 
 BUGS. A chain with a link that only a text line states, or with more than three links, is not seen,
-so at the cap the launcher refuses that lane. A line in a code block counts. `script/orchestrator
-pass` reads no `blocking` for an issue yet (#843), so at the cap it does not seat for the end of a
-chain, and takes the launcher's answer only for an issue that a line names. A `WAITING` line in a
+so at the cap the launcher refuses that lane. A line in a code block counts. The pass passes
+`blocking` for the end of a native chain of at most three issues that an open pull request waits
+for; a chain with a text link or more than three links is still not seen at the cap. A `WAITING` line in a
 review, or before the last 30 comments, is not read. An issue past the first 20 at one level of
 `blocking` is not seen. The newest `WAITING` line still counts after a later comment that has none.
 A null node of `blocking` makes the count unreadable, so it refuses that issue's lane also under

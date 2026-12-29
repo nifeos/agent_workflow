@@ -98,7 +98,9 @@ unset. So the query asks for `viewerCanSetFields`, which keeps the read on the l
 
 Every command reads every open issue, oldest first, by paging through the repository's open issues
 in creation order (`issues`), so a repository with more open issues than one page loses none of
-them.
+them. Each issue carries its native status name (`status`, or None when unset) and the count of
+its open sub-issues (`open_sub_issues`), adding one when `subIssues.totalCount` is more than the
+nodes read, since an unread remainder counts as open.
 
 A fleet-agent issue is one whose author is a role App, `github-actions[bot]` in a repository of a
 trusted organization, or the host account naming its agent ID or whose oldest trusted
@@ -467,6 +469,8 @@ ISSUES_QUERY = '''query($owner: String!, $name: String!, $endCursor: String) {
         createdAt
         updatedAt
         body
+        status { name }
+        subIssues(first: 100) { totalCount nodes { state } }
         viewerCanSetFields
         issueFieldValues(first: 100) {
           nodes {
@@ -606,6 +610,18 @@ def _issue_from_node(node):
         if isinstance(entries, list) and entries and isinstance(entries[0], dict):
             assigned_at = entries[0].get('createdAt')
     level = (native_priority(node) or '').lower()
+    status = node.get('status')
+    mapped_status = (status.get('name') if isinstance(status, dict)
+                     and isinstance(status.get('name'), str) else None)
+    sub_issues = node.get('subIssues')
+    open_sub_issues = 0
+    if (isinstance(sub_issues, dict) and isinstance(sub_issues.get('nodes'), list)
+            and type(sub_issues.get('totalCount')) is int):
+        sub_nodes = sub_issues['nodes']
+        open_sub_issues = sum(1 for sub in sub_nodes
+                              if isinstance(sub, dict) and sub.get('state') == 'OPEN')
+        if sub_issues['totalCount'] > len(sub_nodes):
+            open_sub_issues += 1
     return {
         'number': node['number'],
         'title': node.get('title'),
@@ -613,6 +629,8 @@ def _issue_from_node(node):
         'assignees': [{'login': assignee['login']} for assignee in assignees.get('nodes', [])],
         'createdAt': node.get('createdAt'),
         'updatedAt': node.get('updatedAt'),
+        'status': mapped_status,
+        'open_sub_issues': open_sub_issues,
         'body': node.get('body'),
         'comments': [
             {'author': ({'login': author_login(comment['author'])}
@@ -3860,6 +3878,8 @@ def selftest():
                   'assignees': [{'login': 'calef'}],
                   'createdAt': '2026-12-19T00:00:00Z',
                   'updatedAt': '2026-12-19T00:00:00Z',
+                  'status': None,
+                  'open_sub_issues': 0,
                   'body': 'body text',
                   'comments': [{'author': {'login': 'member'},
                                 'body': 'Triage: missing Priority.',
@@ -3870,6 +3890,29 @@ def selftest():
                   'priority': None,
                   'closed_by': [],
                   'assignedAt': None}]))
+            status_nodes = [
+                ({'number': 1, 'status': {'name': 'Backlog'},
+                  'subIssues': {'totalCount': 2,
+                                'nodes': [{'state': 'OPEN'}, {'state': 'CLOSED'}]}},
+                 ('Backlog', 1)),
+                ({'number': 2, 'status': {'name': 'In Progress'},
+                  'subIssues': {'totalCount': 3,
+                                'nodes': [{'state': 'CLOSED'}, {'state': 'OPEN'}]}},
+                 ('In Progress', 2)),
+                ({'number': 3, 'status': {'name': 'Done'},
+                  'subIssues': {'totalCount': 2,
+                                'nodes': [{'state': 'CLOSED'}, {'state': 'CLOSED'}]}},
+                 ('Done', 0)),
+                ({'number': 4, 'status': {'name': None},
+                  'subIssues': {'totalCount': 0, 'nodes': []}}, (None, 0)),
+                ({'number': 5}, (None, 0)),
+            ]
+            mapped_status = [(_issue_from_node(node)['status'],
+                              _issue_from_node(node)['open_sub_issues'])
+                             for node, _want in status_nodes]
+            cases.append((
+                'issues map status and open sub-issues', mapped_status,
+                [want for _node, want in status_nodes]))
 
             mapped_bot_fixture = [issue(
                 93, '2026-12-19T00:00:00Z', 'body text',
