@@ -933,6 +933,24 @@ def selftest(expect, junior, module, going, run_line, say, scratch, person):
                    (0, before_gate, first_line, [session]))
 
     with fleet() as made:
+        module.set_gate(module.PAUSED)
+        expect('still_stopped is false for a gate that is not a dictionary',
+               still_stopped(module, 'paused'), False)
+
+    with fleet() as made:
+        code, lines = made.stop(shutdown=True, table=dict)
+        expect('a shutdown stop with an empty process table cannot read it',
+               (code, made.sent, lines[-1]), (0, [], UNREADABLE))
+
+    with fleet() as made:
+        made.run(name('a'), SEAT_PID)
+        end = made.on_kill[SEAT_PID]
+        made.on_kill[SEAT_PID] = lambda: (end(), module.set_gate(module.STARTED))
+        code, lines = made.stop(shutdown=True)
+        expect('a shutdown stop started again while the runs end',
+               (code, made.pids(), lines[-1]), (1, [SEAT_PID], STARTED_AGAIN))
+
+    with fleet() as made:
         session = name('a')
         made.run(session, SEAT_PID)
         calls, reply = [], [None]

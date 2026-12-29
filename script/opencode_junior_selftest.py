@@ -3760,7 +3760,8 @@ def selftest_busy(expect):
             orchestrator = load_orchestrator()
             path = orchestrator.default_state_path()
             ids = load_agent_id()
-            globals()['run_junior'] = lambda *a, override=None, host=None, ceiling=None: ('', 0, 0)
+            globals()['run_junior'] = lambda *a, override=None, host=None, ceiling=None, \
+                seconds=0: ('', 0, 0)
 
             def state_of(rows=(), queue=()):
                 orchestrator.save_state(path, {'rows': list(rows), 'queue': list(queue),
@@ -5422,6 +5423,346 @@ def selftest_token_ceiling(expect):
     finally:
         globals().update(real)
         globals()['load_session_tokens'] = real_tokens
+        TRAILERS.clear()
+        TRAILERS.update(trailers)
+        ROUTES.clear()
+        ROUTES.update(routes)
+        os.environ.clear()
+        os.environ.update(saved)
+
+
+def selftest_short_calls(expect):
+    """Short calls (#763): the variables of a Flash run, a gateway role, FLASH_EARLIER, 0, a
+    probe, Claude Code, a run left waiting, its folder and processes, `wait`, and the policy.
+    Names `selftest_short_calls` and the part `short-calls` are provisional, minted 2026-12-29
+    (UTC) by lane/763-short-calls. No model, no network."""
+    saved = dict(os.environ)
+    trailers = dict(TRAILERS)
+    routes = dict(ROUTES)
+    short = load_short_wait()
+    held_fd = None
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = os.path.realpath(tmp)
+
+            def write(name, text, mode=None):
+                path = os.path.join(tmp, name)
+                with open(path, 'w', encoding='utf-8') as f:
+                    f.write(text)
+                if mode is not None:
+                    os.chmod(path, mode)
+                return path
+
+            brief = write('brief.md', 'do the thing')
+            policy = os.path.join(tmp, 'policy.toml')
+            envfile = os.path.join(tmp, 'opencode.env')
+            env = {name: value for name, value in saved.items()
+                   if not name.startswith(('FAKE_OPENCODE_', 'GIT_'))
+                   and name not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
+                                    'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG', 'OPENCODE_CONFIG',
+                                    'OPENCODE_CONFIG_CONTENT', 'OPENCODE_JUNIOR_CALL_SECONDS',
+                                    'OPENCODE_JUNIOR_CALLS')}
+            env.update(OPENCODE_BIN=STAND_IN, HOME=tmp,
+                       XDG_CACHE_HOME=os.path.join(tmp, 'cache'),
+                       XDG_STATE_HOME=os.path.join(tmp, 'state'),
+                       XDG_CONFIG_HOME=os.path.join(tmp, 'config'),
+                       OPENCODE_DB=os.path.join(tmp, 'opencode.db'),
+                       AGENT_WORKFLOW_ORCHESTRATOR=policy,
+                       AGENT_WORKFLOW_LEDGER=os.path.join(tmp, 'agents.jsonl'),
+                       INSTALLATION_TOKEN_CONFIG=os.path.join(tmp, 'no-tokens.toml'),
+                       GIT_CEILING_DIRECTORIES=os.path.dirname(tmp),
+                       PATH=saved.get('PATH', os.defpath))
+            os.environ.clear()
+            os.environ.update(env)
+
+            def set_policy(seconds=37, tokens=150000000):
+                write('policy.toml', '[host]\nslots = 1024\nper_owner = 1024\n'
+                      'disk_floor_gb = 0\n\n[remediate]\nprune_command = ""\n\n[budget]\n'
+                      f'session_tokens = {tokens}\n'
+                      + ('' if seconds is None else f'call_seconds = {seconds}\n'))
+
+            set_policy()
+            ids = load_agent_id()
+            ledger = env['AGENT_WORKFLOW_LEDGER']
+            orchestrator = load_orchestrator()
+            counts = [itertools.count(1)]
+
+            def mint(session):
+                ids.mint(ledger, None, 'opencode', handle=session, model=FLASH,
+                         agent_type=AGENT)
+
+            def capture(thunk):
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    try:
+                        code = thunk()
+                    except Exception as story:
+                        code = f'raised {type(story).__name__}: {story}'
+                return code, out.getvalue(), err.getvalue()
+
+            def foreground(model=None):
+                if model is None:
+                    session = 'ses_' + f'{next(counts[0]):026x}'
+                    mint(session)
+                    argv = ['start', tmp, brief, '--session', session, '--timeout', '60']
+                else:
+                    argv = ['start', tmp, brief, '--parent', 'none', '--timeout', '60',
+                            '--model', model]
+                args = parse(argv)[1]
+                return capture(lambda: run_start(args))
+
+            def with_env_file():
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(envfile)
+                os.environ['FAKE_OPENCODE_RUN'] = f'env > {shlex.quote(envfile)}'
+                os.environ['FAKE_OPENCODE_RUN_DONE'] = brief
+                os.environ['FAKE_OPENCODE_SAY'] = 'done'
+
+            def read_env_file():
+                with open(envfile, encoding='utf-8') as f:
+                    pairs = [line.split('=', 1) for line in f.read().splitlines() if '=' in line]
+                return {name: value for name, value in pairs}
+
+            def calls_of(made):
+                return (made.get('OPENCODE_JUNIOR_CALL_SECONDS'),
+                        made.get('OPENCODE_JUNIOR_CALLS'))
+
+            def log_of(text):
+                line = next((line[4:] for line in text.split('\n')
+                             if line.startswith('log ')), '')
+                return line[:-len('.jsonl')] if line.endswith('.jsonl') else line
+
+            set_policy(37)
+            with_env_file()
+            code, out, err = foreground()
+            made = read_env_file()
+            seconds, folder = calls_of(made)
+            expect('short calls a Flash run gets both variables',
+                   (code, seconds, isinstance(folder, str) and folder.endswith('.calls'),
+                    folder == log_of(out) + '.calls'),
+                   (0, '37', True, True))
+
+            original_agent = ROUTES[AGENT]
+            ROUTES[AGENT] = 'gateway/deepseek-1214'
+            TRAILERS['gateway/deepseek-1214'] = {
+                'name': 'DeepSeek V4.1 Flash', 'address': 'noreply@deepseek.com'}
+            try:
+                set_policy(37)
+                with_env_file()
+                code, out, err = foreground()
+                made = read_env_file()
+            finally:
+                ROUTES[AGENT] = original_agent
+                TRAILERS.pop('gateway/deepseek-1214', None)
+            seconds, folder = calls_of(made)
+            expect('short calls a gateway role on the same snapshot gets both',
+                   (code, seconds, isinstance(folder, str) and folder.endswith('.calls')),
+                   (0, '37', True))
+
+            set_policy(37)
+            with_env_file()
+            code, out, err = foreground(model=FLASH_EARLIER)
+            made = read_env_file()
+            expect('short calls a run on FLASH_EARLIER gets neither',
+                   (code, calls_of(made)), (0, (None, None)))
+
+            set_policy(0)
+            os.environ['OPENCODE_JUNIOR_CALL_SECONDS'] = '9'
+            os.environ['OPENCODE_JUNIOR_CALLS'] = os.path.join(tmp, 'inherited')
+            try:
+                with_env_file()
+                code, out, err = foreground()
+            finally:
+                os.environ.pop('OPENCODE_JUNIOR_CALL_SECONDS', None)
+                os.environ.pop('OPENCODE_JUNIOR_CALLS', None)
+            made = read_env_file()
+            expect('short calls call_seconds = 0 gives neither',
+                   (code, calls_of(made)), (0, (None, None)))
+
+            set_policy(37)
+            os.environ['OPENCODE_JUNIOR_CALL_SECONDS'] = '9'
+            os.environ['OPENCODE_JUNIOR_CALLS'] = os.path.join(tmp, 'inherited')
+            try:
+                with_env_file()
+                code, out, err = capture(lambda: run_probe(parse(['probe'])[1]))
+            finally:
+                os.environ.pop('OPENCODE_JUNIOR_CALL_SECONDS', None)
+                os.environ.pop('OPENCODE_JUNIOR_CALLS', None)
+            made = read_env_file()
+            expect('short calls a probe gets neither', calls_of(made), (None, None))
+
+            os.environ['OPENCODE_JUNIOR_CALL_SECONDS'] = '9'
+            os.environ['OPENCODE_JUNIOR_CALLS'] = os.path.join(tmp, 'inherited')
+            try:
+                made = claude_env(tmp)
+            finally:
+                os.environ.pop('OPENCODE_JUNIOR_CALL_SECONDS', None)
+                os.environ.pop('OPENCODE_JUNIOR_CALLS', None)
+            expect('short calls a Claude run gets neither',
+                   (made.get('OPENCODE_JUNIOR_CALL_SECONDS'),
+                    made.get('OPENCODE_JUNIOR_CALLS')), (None, None))
+
+            status_file = os.path.join(tmp, 'left.status')
+            folder_file = os.path.join(tmp, 'left.folder')
+            pids_file = os.path.join(tmp, 'left.pids')
+            runner = write('left_runner.py', (
+                'import json, os, sys\n'
+                f'sys.path.insert(0, {os.path.dirname(SHORT_WAIT_PATH)!r})\n'
+                'import short_wait\n'
+                "os.environ['OPENCODE_JUNIOR_CALL_SECONDS'] = '1'\n"
+                "code = short_wait.run(['sleep', '300'], 'short_wait', 'sleep 300')\n"
+                f"with open({status_file!r}, 'w') as f:\n"
+                '    f.write(str(code))\n'
+                "folder = os.environ['OPENCODE_JUNIOR_CALLS']\n"
+                f"with open({folder_file!r}, 'w') as f:\n"
+                '    f.write(folder)\n'
+                'pids = []\n'
+                'for name in os.listdir(folder):\n'
+                '    record = os.path.join(folder, name)\n'
+                '    if len(name) != 32 or not os.path.isdir(record):\n'
+                '        continue\n'
+                "    path = os.path.join(record, 'pid')\n"
+                '    if os.path.exists(path):\n'
+                '        with open(path) as f:\n'
+                '            pids.append(int(f.read().strip()))\n'
+                'children = []\n'
+                "for entry in os.listdir('/proc'):\n"
+                '    if not entry.isdigit():\n'
+                '        continue\n'
+                '    try:\n'
+                "        with open(f'/proc/{entry}/stat') as f:\n"
+                '            text = f.read()\n'
+                "        rest = text[text.rfind(')') + 2:].split()\n"
+                '        if int(rest[1]) in pids:\n'
+                '            children.append(int(entry))\n'
+                '    except Exception:\n'
+                '        pass\n'
+                f"with open({pids_file!r}, 'w') as f:\n"
+                '    json.dump(pids + children, f)\n'))
+            set_policy(37)
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(status_file)
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(folder_file)
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(pids_file)
+            os.environ['FAKE_OPENCODE_RUN'] = (
+                f'{shlex.quote(sys.executable)} {shlex.quote(runner)}')
+            os.environ['FAKE_OPENCODE_RUN_DONE'] = brief
+            os.environ['FAKE_OPENCODE_SAY'] = 'done'
+            code, out, err = foreground()
+            with open(status_file, encoding='utf-8') as f:
+                left_status = f.read().strip()
+            lines = out.split('\n')
+            at = next((index for index, line in enumerate(lines)
+                       if line.startswith('commands ')), None)
+            left_line = lines[at + 1] if at is not None and at + 1 < len(lines) else None
+            expect('short calls a run that is left prints left waiting',
+                   (code, left_status, left_line), (0, '76', 'left waiting sleep 300'))
+            with open(folder_file, encoding='utf-8') as f:
+                left_folder = f.read()
+            expect('short calls the folder of the records is gone',
+                   os.path.exists(left_folder), False)
+            with open(pids_file, encoding='utf-8') as f:
+                left_pids = json.load(f)
+            expect('short calls no process of a left run is alive',
+                   (len(left_pids) >= 2, all(gone(pid) for pid in left_pids)), (True, True))
+
+            running_session = 'ses_' + f'{next(counts[0]):026x}'
+            running_state = {'session': running_session, 'status': 'running', 'agent': AGENT,
+                             'pull_request': 'o/r#1', 'worktree': tmp}
+            write_state(session_path(running_session, '.json'), running_state)
+            held_fd = take_lock(session_path(running_session, '.lock'))
+            os.environ[short.SECONDS] = '1'
+            os.environ[short.FOLDER] = os.path.join(tmp, 'calls')
+            try:
+                running = f'junior {running_session} running o/r#1\n'
+                request = (f'opencode_junior: {running_session} still runs. Run exactly the same '
+                           f'command again now, with no other call and no text before it.\n')
+                began = time.monotonic()
+                code, out, err = capture(
+                    lambda: run_wait(parse(['wait', running_session, '--timeout', '30'])[1]))
+                taken = time.monotonic() - began
+                expect('short calls wait returns at the limit',
+                       (code, taken < 15, out, err), (2, True, running, request))
+
+                code, out, err = capture(
+                    lambda: run_wait(parse(['wait', running_session, '--timeout', '0'])[1]))
+                expect('short calls wait --timeout 0 asks for nothing',
+                       (code, out, err), (2, running, ''))
+
+                code, out, err = capture(
+                    lambda: run_wait(parse(['wait', running_session, '--timeout', '0.5'])[1]))
+                expect('short calls wait with a shorter --timeout asks for nothing',
+                       (code, out, err), (2, running, ''))
+            finally:
+                os.environ.pop(short.SECONDS, None)
+                os.environ.pop(short.FOLDER, None)
+                os.close(held_fd)
+                held_fd = None
+
+            ended_session = 'ses_' + f'{next(counts[0]):026x}'
+            ended_state = {'session': ended_session, 'status': 'ended', 'exit': 0,
+                           'agent': AGENT, 'pull_request': 'o/r#1', 'worktree': tmp,
+                           'base': None, 'branch': None, 'owner': 'none', 'model': FLASH,
+                           'runs': 1, 'started': '2026-12-29T00:00:00Z',
+                           'summary': 'exit 0\nlog /l.jsonl\n\nOutcome: done\n'}
+            write_state(session_path(ended_session, '.json'), ended_state)
+            code, out, err = capture(
+                lambda: run_wait(parse(['wait', ended_session, '--timeout', '30'])[1]))
+            brief_text = return_brief(
+                ended_state, git_out(ended_state['worktree'], 'rev-parse', 'HEAD'))
+            expect('short calls wait of an ended session gives the brief',
+                   (code, out, err), (0, brief_text, ''))
+
+            def error_of(thunk):
+                try:
+                    thunk()
+                except orchestrator.Error as err:
+                    return str(err)
+                return None
+
+            absent = write('short-budget-absent.toml', '[host]\nslots = 4\nper_owner = 1\n')
+            got = orchestrator.load_policy(
+                env={'AGENT_WORKFLOW_ORCHESTRATOR': absent}, announce=False)
+            expect('short calls policy defaults to 110', got['call_seconds'], 110)
+            valued = write('short-budget-valued.toml', '[budget]\ncall_seconds = 5\n')
+            got = orchestrator.load_policy(
+                env={'AGENT_WORKFLOW_ORCHESTRATOR': valued}, announce=False)
+            expect('short calls policy reads the value', got['call_seconds'], 5)
+            zero = write('short-budget-zero.toml', '[budget]\ncall_seconds = 0\n')
+            got = orchestrator.load_policy(
+                env={'AGENT_WORKFLOW_ORCHESTRATOR': zero}, announce=False)
+            expect('short calls policy reads 0', got['call_seconds'], 0)
+            for label, body in (
+                    ('negative', '[budget]\ncall_seconds = -1\n'),
+                    ('a bool', '[budget]\ncall_seconds = true\n'),
+                    ('a float', '[budget]\ncall_seconds = 1.5\n'),
+                    ('text', '[budget]\ncall_seconds = "x"\n')):
+                bad = write('short-budget-bad.toml', body)
+                expect(f'short calls policy refuses {label}',
+                       error_of(lambda: orchestrator.load_policy(
+                           env={'AGENT_WORKFLOW_ORCHESTRATOR': bad}, announce=False)),
+                       f'{bad}: call_seconds must be an integer at least 0')
+
+            set_policy(110, 1000)
+            real_credit = orchestrator.credit_state
+            out, err = io.StringIO(), io.StringIO()
+            try:
+                orchestrator.credit_state = lambda *a, **k: (None, 0.0)
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = run_status(None)
+            finally:
+                orchestrator.credit_state = real_credit
+            policy_line = next((line for line in out.getvalue().split('\n')
+                                if line.startswith('policy ')), '')
+            expect('short calls status names call_seconds before session_tokens',
+                   (code, policy_line.endswith(' call_seconds=110 session_tokens=1000'),
+                    policy_line.find('call_seconds=110') < policy_line.find('session_tokens=1000')),
+                   (0, True, True))
+    finally:
+        if held_fd is not None:
+            os.close(held_fd)
         TRAILERS.clear()
         TRAILERS.update(trailers)
         ROUTES.clear()
@@ -7307,7 +7648,8 @@ def selftest_orchestrator(expect):
                         for line in lines),
                     f'policy {policy_source} slots=7 per_owner=2 disk_floor_gb=3 '
                     'reserve_usd=1.0 prune_command="" order=oldest-waiting-first '
-                    'minutes_per_rank=60 flash_host=token-pass session_tokens=150000000' in lines,
+                    'minutes_per_rank=60 flash_host=token-pass call_seconds=110 '
+                    'session_tokens=150000000' in lines,
                     'budget credit unread (measured cost 0.00 USD)' in lines),
                    (0, True, True, True, True, True, True))
             out = io.StringIO()
@@ -12147,7 +12489,7 @@ def selftest_stable(expect):
             started = []
 
             def run_junior(binary, worktree, run_args, timeout, role, override=None, host=None,
-                           ceiling=None):
+                           ceiling=None, seconds=0):
                 rows = orchestrator.snapshot(state_path)['rows']
                 row = next(r for r in rows if r['session'] == run_args[1])
                 started.append((worktree, row['lane'], run_args[3]))
@@ -13770,6 +14112,7 @@ SELFTEST_PARTS = (
     ('route-file', selftest_route_file),
     ('provider', selftest_provider),
     ('token-ceiling', selftest_token_ceiling),
+    ('short-calls', selftest_short_calls),
     ('reasoning', selftest_reasoning),
     ('stop', selftest_stop),
     ('claude', selftest_claude),
