@@ -48,6 +48,10 @@ THE RULE. A pull request is due when every line below holds.
     the asks, names it in any case of letters ("THE REVIEWS"). This is silent, and it is asked
     before line 10.
 
+Just before a start, lines 1 to 9 are asked again on a fresh read of that one pull request, which
+must be open and wait for the same items. A failed read starts nothing and the pass counts
+`idle-lane-unread <pull request>`.
+
 WHAT ENDS A WAIT. `script/sonnet_fallback.py`, "WHAT ENDS A WAIT", says what a wait names and when
 it has ended. This step asks GitHub for each item, once in a pass and one REST request each, and
 only for a lane that is otherwise due and has room for a start. An item that is an open pull request
@@ -141,7 +145,8 @@ review. A wait for a ruling, a tag, a soak or a date is not read. When no senior
 wait ends then, is left to the sweep. Two hosts with a worktree of the branch can each start a
 senior, and the second stops at the owner line; a comment by anybody restarts the quiet hour; a
 lane that waits for a review and whose worktree is on no branch is left to the sweep;
-SWEEP_SETS_BLOCKED is as old as its last edit.
+SWEEP_SETS_BLOCKED is as old as its last edit. The head commit's date is the board's, since the
+single read does not give it.
 
 Name: provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#544: this module,
 `IDLE_RETURNS`, `names`, `last_senior`, `idle_lane`, `brief`, `idle`,
@@ -153,6 +158,7 @@ provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#544. `SUBAGENT_MIN
 `fresh_subagent`, the word `idle-skipped` and its reasons `no-room`, `no-ended-senior`, `subagent`
 and `none-due`: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544. The word
 `idle-wait-unread`: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544.
+`idle-lane-unread`: provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#855.
 `ended_subagents`: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544. `newest_run`,
 `last_touch` and the reasons that `idle_lane` returns: provisional, minted 2026-12-26 (UTC) in
 nifeos/agent_workflow#544. `ask_now` and `make_step`: provisional, minted 2026-12-28 (UTC) by
@@ -714,7 +720,18 @@ def idle(round_, passing, sonnets, report, free, limit, allowed):
         if passing.lane_runs(junior, round_.module, round_.module.snapshot(), moving,
                              states_now, ids, records):
             continue
-        if loose and not step.settle(worktree, repository, node):
+        try:
+            current = round_.read(
+                lambda: dict(node, **step.fallback.read(pull_request, round_.gh_read)))
+        except passing.ReadFailed as err:
+            round_.count('idle-lane-unread', f'{pull_request} {err}')
+            said = True
+            continue
+        again = (idle_lane(current, passing, sonnets, step, age_of, round_.module.snapshot())
+                 if current['state'] == 'OPEN' else None)
+        if current['state'] != 'OPEN' or not isinstance(again, tuple) or again.items != items:
+            continue
+        if loose and not step.settle(worktree, repository, current):
             round_.count('idle-loose', pull_request)
             continue
         if round_.dry:
@@ -722,7 +739,7 @@ def idle(round_, passing, sonnets, report, free, limit, allowed):
             print(f'would return idle {pull_request}')
             round_.started.append(f'would return idle {pull_request}')
         else:
-            text = brief(pull_request, last, stale.parse_owner(node['body']), items)
+            text = brief(pull_request, last, stale.parse_owner(current['body']), items)
             name = 'idle--' + pull_request.replace('/', '--').replace('#', '--') + '.md'
             path = round_.write_brief(name, text + passing.RETURN_MAY_ARM + '\n')
             round_.memory.setdefault('idle', {}).setdefault(key, []).append(

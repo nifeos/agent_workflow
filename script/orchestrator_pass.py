@@ -228,7 +228,8 @@ a senior that ended within 24 hours, and 60 quiet minutes after one that ended o
 wait, in a `WAITING` or `Blocked-by:` line, whose named items have all ended
 (`script/sonnet_fallback.py`, "WHAT ENDS A WAIT") holds nothing; an item that is an open pull
 request of the board is not read and holds the lane. When GitHub does not answer for an item, the
-pass's line has `idle-wait-unread 1 (<pull request>)`. It puts a clean worktree on no branch back on
+pass's line has `idle-wait-unread 1 (<pull request>)`; when the fresh read just before a start
+fails, it has `idle-lane-unread 1 (<pull request> <error>)`. It puts a clean worktree on no branch back on
 the branch before the start, and counts `idle-loose 1 (<pull request>)` when it cannot. It leaves
 the owner line as it is, starts none within `SUBAGENT_MINUTES` of a `subagent` senior that has no
 session state and does not count as ended (`script/orchestrator_idle.py`, "THE RULE"), and starts at
@@ -13334,6 +13335,39 @@ def selftest(junior, module):
                         {sonnet_pr: [stamp(now)]}, [stamp(now)],
                         [f'idle {seat_session} {sonnet_pr}'], []))
 
+            def single_read_board(change):
+                class Changed(Board):
+                    def sonnet_read(self, args):
+                        if 'query=' + proof_query not in args:
+                            return super().sonnet_read(args)
+                        if change == 'fail':
+                            raise junior.Failure('gh: no page')
+                        data = json.loads(super().sonnet_read(args))
+                        node = data['data']['repository']['pullRequest']
+                        if change == 'comment':
+                            node['comments']['nodes'].append(
+                                {'createdAt': stamp(now), 'body': 'new', 'author': member})
+                        elif change == 'owner':
+                            node['body'] = body_of('claude-code@h/other')
+                        elif change == 'closed':
+                            node['state'] = 'CLOSED'
+                        return json.dumps(data)
+                return Changed
+
+            def single_read_case(change):
+                with lanes(seniors=False):
+                    idle_senior()
+                    r = passing(single_read_board(change)(idle_lane_of()))
+                    return len(idle_starts_in(r)), idle_parts(r)
+
+            expect('idle fresh read before the start',
+                   [single_read_case(change)
+                    for change in ('comment', 'owner', 'closed', 'fail')],
+                   [(0, ['idle-skipped 1 (none-due)']),
+                    (0, ['idle-skipped 1 (none-due)']),
+                    (0, ['idle-skipped 1 (none-due)']),
+                    (0, ['idle-lane-unread 1 (nifeos/r#3 gh: no page)'])])
+
             with lanes(seniors=False):
                 agent, owner = idle_senior()
                 gh = Board(idle_lane_of(owner=owner))
@@ -16932,8 +16966,7 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                             ChangedBetween(loose_tree))
                 expect('idle loose worktree changed before the switch',
                        (idle_starts_in(r), branch_of(loose_tree), idle_parts(r)),
-                       ([], None, [f'idle-loose 1 ({sonnet_pr})',
-                                   'idle-skipped 1 (none-due)']))
+                       ([], None, ['idle-skipped 1 (none-due)']))
 
             # -- new work while only a dearer route is open (#696) --
 
