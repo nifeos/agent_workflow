@@ -77,5 +77,6 @@ differ, the skill wins.
   it. A senior does both by default once its final review is clean or it needs none, and only a real
   reason, written in the brief, withholds it (`skills/queue/SKILL.md`, "Routing").
 - After any compaction, and whenever step 0 moves your checkout to a commit that changes
-  `skills/queue/SKILL.md`, read "The hourly sweep", "Waiting", "Seating owners", "The standing
-  lanes" and "The report line" there again before the next action.
+  `skills/queue/SKILL.md` or `skills/queue/senior.md`, read "The hourly sweep", "Waiting",
+  "Seating owners", "The standing lanes" and "The report line" in the first, and "Arming, per
+  repository" in the second, again before the next action.

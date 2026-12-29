@@ -70,7 +70,7 @@ token = false
 permissions = {}
 token = false
 
-# no token from this table: the architect chooses the harness, model and permissions at launch.
+# no token from this table: the architect chooses the harness and model at launch; under opencode its permissions are those of opencode/agents/executive.md.
 [roles.executive]
 permissions = {}
 token = false

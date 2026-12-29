@@ -23,6 +23,7 @@ THE SECURITY TEST. A lane is `security` when any of these holds:
       `script/opencode_junior` (which holds `ROLES`, the role permission lists and the
       nested-start guard), `script/opencode_junior_selftest.py` (which the launcher runs in its own
       names), and `script/senior_model` (the security routing: changing it is a security change);
+    - the executive's guard: `script/executive_guard`, `opencode/plugins/executive_guard/`;
     - workflow permissions and tokens: `.github/workflows/`;
     - the outbox approver: the `[outbox]` table of `agents/repo-owner/config.toml`, the `outbox`
       default in `agents/repo-owner/scripts/config.py`, and `agents/repo-owner/scripts/outbound.py`;
@@ -105,6 +106,8 @@ SECURITY_PATHS = {
     'nifeos/agent_workflow': (
         'script/hooks/*',
         'opencode/plugins/rule_hook/*',
+        'script/executive_guard',
+        'opencode/plugins/executive_guard/*',
         'script/opencode_junior',
         'script/opencode_junior_selftest.py',
         'script/senior_model',
@@ -284,6 +287,12 @@ def selftest():
           [f'it changes {path}, which the security test lists' for path in
            ('script/hooks/refuse-rule-breaks', 'kernel/src/user/disk_grant.rs',
             'script/sonnet_fallback.py')])
+    check('security 3 script/executive_guard',
+          refused(paths=['script/executive_guard']),
+          'it changes script/executive_guard, which the security test lists')
+    check('security 3 opencode/plugins/executive_guard',
+          refused(paths=['opencode/plugins/executive_guard/index.ts']),
+          'it changes opencode/plugins/executive_guard/index.ts, which the security test lists')
     check('security 4 the body says yes',
           refused(body='Security: no\nSecurity: yes (a token)'), 'its body says Security: yes')
     unstated = ('its body has no Security: no line; apply the test in script/senior_model, then '
