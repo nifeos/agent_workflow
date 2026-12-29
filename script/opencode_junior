@@ -701,6 +701,23 @@ Every run holds that lock, detached or not: a foreground `start` or `continue` t
 `the session lock is held` while another run of the session holds it. So a lock that can be
 taken means no run of that session is alive, however it was started.
 
+Each run that `script/opencode_junior` starts also has a scratch folder of its own on disk,
+`<cache>/tmp/runs/<session>` with mode 0700, where `<cache>` is `$XDG_CACHE_HOME` and else
+`~/.cache`, from `script/run_scratch.py`. It never depends on the starter's `TMPDIR`. The launcher
+holds an exclusive `flock` on the folder itself while the run lasts, so a lock that can be taken
+means that the launcher is gone. An opencode run gets `TMPDIR` set to the folder; a Claude Code run
+gets `TMPDIR` and `CLAUDE_CODE_TMPDIR`. The folder is removed when the run ends, except that a
+`junior-engineer` run under opencode that no signal and no token ceiling ended keeps it with an
+empty `<session>.kept` beside it, since a senior returns to that session with `continue`; `continue`
+takes the folder back and removes the mark. After the gate and before anything else, `start`,
+`continue` and `drain` sweep: a sweep removes the folder of a dead run (no lock and no mark), a kept
+one whose mark is a day old, and what an earlier removal left, and takes no further folder after 20
+seconds. `start` and `hand-off` refuse a worktree inside `<cache>/tmp/runs` with exit 1:
+`<directory> is in the scratch folder of a run, which is removed when that run ends; use a clone or
+a worktree outside <top>`. Every role that holds a shell gets `SCRATCH_NOTE` as its last launcher
+note at `start`, and `continue` repeats no such note. `script/review_wait add` starts nothing and
+makes the same refusal before it queues.
+
 `wait <session>` waits, reading the state file and testing the lock, until the detached junior ends
 or `--timeout` seconds pass (default 86400; `0` reads once). It accepts a session id of `ses_` and
 26 letters or digits, mixing case as opencode's own ids do; any other id is refused with
@@ -875,11 +892,13 @@ ends with code 0 and began after the hold ends it. `probe` asks the provider now
 and writes no ledger row and no session state. It prints `provider <host> answers` and exits 0, or
 `provider <host> held <word> since <time>`, or `provider <host> unknown`, and exits 1. `status`
 prints, after the `policy` line, `provider <host> held <word> since=<time> probed=<time or never>
-session=<session>`, or `provider <host> no hold`, and right after the `provider` line, only when
-`recent_refusals` finds one or more marks in the last hour (`REFUSED_SECONDS`), `refused <n> in the
-last hour: <the oldest one's message>`, the message through `collapse` and then `ascii(...)[1:-1]`
-so that a provider's text can put no control character on a terminal. `status --line` does not
-change.
+session=<session>`, or `provider <host> no hold`, and right after the `scratch` line below, only
+when `recent_refusals` finds one or more marks in the last hour (`REFUSED_SECONDS`), `refused <n> in
+the last hour: <the oldest one's message>`, the message through `collapse` and then
+`ascii(...)[1:-1]` so that a provider's text can put no control character on a terminal. `status`
+also prints, after the `provider` line, `scratch <folder> size=<n>M running=<n> kept=<n> dead=<n>`,
+the scratch root and its size on disk and its running, kept and dead folders. `status --line` does
+not change.
 
 The launcher also ends an opencode run whose session has used more than `[budget] session_tokens`
 tokens, 150000000 when the policy does not set it: the sum of input, output, reasoning, cache read
@@ -1023,7 +1042,8 @@ the fleet is paused or the provider is held, and 1 on bad usage or any failure.
 
 Name: provisional, minted 2026-12-13 (UTC) in nifeos/agent_workflow#37.
 
-BUGS. While a queued start with its own `--model vercel/…` waits, a hold on the host of `flash_host`
+BUGS. A clone that a run makes in its scratch folder goes with the run, with any commit that was not
+pushed. While a queued start with its own `--model vercel/…` waits, a hold on the host of `flash_host`
 stops the whole drain, even when every role has moved off `vercel/`.
 The token ceiling is read every `WATCH_SECONDS`, so a run can pass it by what it uses in that
 time; a store that cannot be read stops nothing and prints one line on stderr, and Claude Code runs
@@ -1276,6 +1296,7 @@ STABLE_WORKTREE_PATH = os.path.join(ROOT, 'script', 'stable_worktree')
 PROVIDER_HOLD_PATH = os.path.join(ROOT, 'script', 'provider_hold.py')
 # Name: provisional, minted 2026-12-26 (UTC) by lane/375-spend-limits.
 SESSION_TOKENS_PATH = os.path.join(ROOT, 'script', 'session_tokens.py')
+RUN_SCRATCH_PATH = os.path.join(ROOT, 'script', 'run_scratch.py')
 SONNET_FALLBACK_PATH = os.path.join(ROOT, 'script', 'sonnet_fallback.py')
 REVIEW_WAIT_PATH = os.path.join(ROOT, 'script', 'review_wait')
 STALE_LANES_PATH = os.path.join(ROOT, 'script', 'stale_lanes')
@@ -1357,6 +1378,11 @@ SENIOR_NOTE = ('Launcher note (script/opencode_junior): you are a Claude {name} 
                'You hold no Agent and no SendMessage. Do not start a reviewer: post the WAITING '
                'plan-review or WAITING final-review line, release the owner line and end. Start a '
                'junior with mint and hand-off.')
+# Name: provisional, minted 2026-12-28 (UTC) by lane/733-run-scratch.
+SCRATCH_NOTE = ("Launcher note (script/opencode_junior): TMPDIR is this run's own scratch folder. "
+                'It is removed when the run ends, and that of a junior-engineer up to a day later. '
+                'Put a clone or a worktree that must outlive the run, such as the one a lane works '
+                'in, outside it: no run starts and no junior is handed off in a scratch folder.')
 # The model of a lane whose plan was sent back twice (nifeos/agent_workflow#418), where a lane role
 # runs on it only from the proof of `refuse_sonnet_start`, and a declined senior has no fallback.
 # A reviewer runs on it too, only for a plan review of a lane that is not security work
@@ -2310,6 +2336,48 @@ def load_session_tokens():
     return load_beside('session_tokens', SESSION_TOKENS_PATH)
 
 
+def load_run_scratch():
+    """script/run_scratch.py as a module, without a `__pycache__` in the checkout.
+    Name: provisional, minted 2026-12-28 (UTC) by lane/733-run-scratch."""
+    return load_beside('run_scratch', RUN_SCRATCH_PATH)
+
+
+@contextlib.contextmanager
+def run_scratch(session):
+    """Hold the scratch folder of the run of `session` for its lifetime, or yield None when there
+    is no session. A `run_scratch.Error` is a Failure.
+    Name: provisional, minted 2026-12-28 (UTC) by lane/733-run-scratch."""
+    if session is None:
+        yield None
+        return
+    module = load_run_scratch()
+    try:
+        with module.hold(module.root(os.environ), session) as held:
+            yield held
+    except module.Error as err:
+        raise Failure(str(err))
+
+
+def sweep_scratch():
+    """Sweep the scratch root of the folders of dead runs, kept folders a day old and what an
+    earlier removal left, raising Failure when the root cannot be used.
+    Name: provisional, minted 2026-12-28 (UTC) by lane/733-run-scratch."""
+    module = load_run_scratch()
+    try:
+        module.sweep(module.root(os.environ))
+    except (module.Error, OSError) as err:
+        raise Failure(str(err))
+
+
+def refuse_scratch(directory):
+    """Refuse `directory` when it lies in the scratch root, since no run starts or is handed off
+    there. Name: provisional, minted 2026-12-28 (UTC) by lane/733-run-scratch."""
+    top = load_run_scratch().root(os.environ)
+    if path_within(os.path.realpath(directory), os.path.realpath(top)):
+        raise Failure(f'{directory} is in the scratch folder of a run, which is removed when that '
+                      f'run ends; use a clone or a worktree outside {top}')
+
+
 def held_record(orchestrator, host):
     """The hold that stands for `host`, or None."""
     hold = load_provider_hold()
@@ -3253,9 +3321,14 @@ def run_junior(binary, worktree, args, timeout, agent=AGENT, override=None, host
                     return True
             return False
 
-    code, interrupted, log, err = run_child(
-        command, worktree, env, timeout, stdin=None, seat=seat, paths=paths, collected=collected,
-        watch=watch)
+    with run_scratch(named) as scratch:
+        if scratch is not None:
+            env['TMPDIR'] = scratch.path
+        code, interrupted, log, err = run_child(
+            command, worktree, env, timeout, stdin=None, seat=seat, paths=paths,
+            collected=collected, watch=watch)
+        if scratch is not None:
+            scratch.keep = agent == AGENT and interrupted is None and not over
     events = read_events(log)
     with open(commands_path(log), 'w', encoding='utf-8') as f:
         for line in command_log(events):
@@ -3531,8 +3604,10 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout):
         stdin.write(prompt)
         stdin.seek(0)
         started = utc_clock().replace(microsecond=0)
-        code, interrupted, log, err = run_child(command, worktree, claude_env(worktree), timeout,
-                                                stdin=stdin, paths=paths)
+        with run_scratch(session) as scratch:
+            env = dict(claude_env(worktree), TMPDIR=scratch.path, CLAUDE_CODE_TMPDIR=scratch.path)
+            code, interrupted, log, err = run_child(command, worktree, env, timeout, stdin=stdin,
+                                                    paths=paths)
     obj, limit = claude_log(log)
     # before any refusal, so that a refused run records too
     keep_claude_reading(limit, started)
@@ -3793,17 +3868,18 @@ def launcher_notes(role, host, agent, line, model=None):
     it is read-only for a role that does not, since that role commits nothing. A Claude Code
     reviewer gets the trailer note, since it takes no lane and so has no owner to be told of, and
     on Claude Sonnet SONNET_REVIEW_NOTE too. A Claude senior gets its owner note, the trailer note
-    and SENIOR_NOTE."""
+    and SENIOR_NOTE. Every role with a shell gets SCRATCH_NOTE last at `start`."""
     if read_only(role):
         return [read_only_note(role)]
     if claude_senior(model, role):
         return [owner_note(host, agent, 'claude-code'), trailer_note(line),
-                SENIOR_NOTE.format(name=CLAUDE_SENIORS[model])]
+                SENIOR_NOTE.format(name=CLAUDE_SENIORS[model]), SCRATCH_NOTE]
     if model == CLAUDE_SONNET and role == REVIEW_ROLE:
-        return [trailer_note(line), SONNET_REVIEW_NOTE]
+        return [trailer_note(line), SONNET_REVIEW_NOTE, SCRATCH_NOTE]
     if model in CLAUDE_CODE_MODELS:
-        return [trailer_note(line)]
-    return [owner_note(host, agent), trailer_note(line, replaces=host_route(role, model))]
+        return [trailer_note(line), SCRATCH_NOTE]
+    return [owner_note(host, agent), trailer_note(line, replaces=host_route(role, model)),
+            SCRATCH_NOTE]
 
 
 def continue_message(model, message, role=AGENT):
@@ -4636,6 +4712,7 @@ def start_run(args, admitted, held):
     """`run_start`, which closes the descriptors this puts on `held`."""
     if admitted is None:
         refuse_gate()
+        sweep_scratch()
     repository = getattr(args, 'repository', None)
     issue = getattr(args, 'issue', None)
     seat_session = getattr(args, 'seat_session', None)
@@ -4664,6 +4741,7 @@ def start_run(args, admitted, held):
         except stable.Error as err:
             raise Failure(str(err))
     need_directory(args.worktree)
+    refuse_scratch(args.worktree)
     model = args.model or role_model(role)
     orchestrator = load_orchestrator()
     seniors = senior_bound(orchestrator) if role in LANE_ROLES else 0
@@ -4905,6 +4983,7 @@ def queued_start(entry):
 
 def run_drain(args):
     refuse_gate()
+    sweep_scratch()
     orchestrator = load_orchestrator()
     while True:
         try:
@@ -5348,6 +5427,10 @@ def run_status(args, count=None, now=None, refresh=True):
           f"session_tokens={policy['session_tokens']}")
     print(provider_line(orchestrator, policy['flash_host'])
           or f"provider {policy['flash_host']} no hold")
+    scratch = load_run_scratch()
+    top = scratch.root(os.environ)
+    going, kept, dead, size = scratch.usage(top)
+    print(f'scratch {top} size={size / 1024 ** 2:.1f}M running={going} kept={kept} dead={dead}')
     refusals = recent_refusals((now or utc_clock)())
     if refusals:
         message = ascii(collapse(refusals[0]['message']))[1:-1]
@@ -5505,6 +5588,7 @@ def status_row_directory(row):
 
 def run_continue(args):
     refuse_gate()
+    sweep_scratch()
     if not re.fullmatch(ANY_SESSION_FORM, args.session):
         raise Failure(f'bad session {args.session!r}')
     ids = load_agent_id()
@@ -5779,6 +5863,7 @@ def run_hand_off(args, table=None, pid=None, state_path=None):
     if not re.fullmatch(SESSION_FORM, args.session):
         raise Failure(f'bad --session {args.session!r}')
     need_directory(args.worktree)
+    refuse_scratch(args.worktree)
     worktree = os.path.realpath(args.worktree)
     branch = git_out(worktree, 'branch', '--show-current')
     if not branch:
