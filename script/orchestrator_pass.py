@@ -200,7 +200,9 @@ failure that finds such a senior makes the record `started`. Each time it counts
 slot and no start once the pass gets this far; one that ends before this step (`slots-full`,
 `daily-limit` or `credit-<word>`) leaves it for a later pass.
 
-THE IDLE LANES. After the Claude seniors and before the sweep, a pass starts the next Flash senior of
+THE IDLE LANES. After the Claude seniors and before the sweep, the step reads the shared
+`OPEN_BOARD` once (`script/orchestrator_idle.py`, "THE RULE"), also when no senior ended on this host
+within `RETURN_HOURS`, and starts the next Flash senior of
 each open draft whose last senior on this host ended and left nothing to wait for
 (`script/orchestrator_idle.py`, "THE RULE"): no `WAITING`, `STOP` or open `Ask:`, no comment that
 another account edited, no hold in its labels or body, and an owner line that names nobody else. A
@@ -214,7 +216,9 @@ pull request in 24 hours, within `RETURN_LIMIT` senior starts of any kind. It pr
 limit holds the lane. It starts none on a lane whose review is on the list, or that the same pass
 queued. When the step starts nothing, the pass's line has `idle-skipped 1 (<reason>)`
 (`script/orchestrator_idle.py`, "THE RULE"). The same step writes the standing lanes to
-`standing.json`, with the reason (`script/orchestrator_unstarted.py`).
+`standing.json`, with the reason (`script/orchestrator_unstarted.py`), and the pass drops from it
+each lane that it moved when the pass finishes (`Round.drop_moved_standing`), so that
+`script/orchestrator status` stops listing it.
 
 THE SONNET SENIORS. After the returns and before the sweep, a pass starts the Claude Sonnet senior
 of each lane that is due, or releases the lane for the next pass (`script/orchestrator_sonnets.py`,
@@ -249,6 +253,21 @@ pass that started a sweep, or in a dry run would, starts none, since that sweep'
 next. The step reads nothing unless two slots are free beyond those spoken for, the day has a start
 left and the credit word allows one.
 
+A ready pull request that is green, unheld and unarmed, whose owner line allows a run, whose author
+is trusted and which has no edited comment, open `Ask:`, unanswered review wait, wait on itself,
+failed check or running check, is a ready target once its last progress is
+`STANDING_WATCH_MINUTES` (60) old (`script/orchestrator_idle.py`, "THE READY WATCH TARGETS"). Its
+owner line allows a run when it is `none`, names this host with at least one state of this host
+holding that owner and all of them ended, or names a remote owner that `stale.remote_owner_state`
+calls stale; no owner line, a live local or remote owner, a stale-unreadable remote owner and an
+unknown local owner give no target. A ready target is skipped without a count while a shepherd
+state naming it started or ended less than `STANDING_WATCH_MINUTES` ago (the fresh shepherd skip),
+or when a queued entry, a hand-off or a running state names it. One that `WATCH_RUNS` shepherd runs
+have had in 24 hours is counted `watch-held` and does not use a `WATCH_LIMIT` slot. Before starting
+a watch run for a ready target, the step reads its review threads (`open_review_threads`,
+`THREADS_QUERY`); a failed read counts `watch-thread-unread` and an unresolved thread counts
+`watch-thread-open`, both with the pull request, and neither starts the run.
+
 It reads the last message in the session states on this host and no comment on GitHub. The sources
 are the states of a `shepherd`, a `senior-engineer` or a `lane` that ended with exit 0 at most
 `WATCH_MINUTES` ago, oldest first. A source that ended before the previous sweep began is left out,
@@ -266,7 +285,7 @@ before the source ended. One that
 `WATCH_RUNS` shepherd runs have had in 24 hours is counted `watch-held`, which ends a loop. GitHub
 ignores letter case in these names, so every comparison of a pull request or a repository in this
 step, the keys of `watches` included, is of lower-case forms; the start, the brief and the printed
-line keep the spelling of the line that came first.
+line keep the spelling of the line that came first, or of the board for a ready target.
 
 A failed start is recorded in `watches` of `pass.json` and that pull request rests
 `HAND_OFF_MINUTES` (`watch-rests`); normally the next sweep names it first. The step stops with
@@ -275,7 +294,7 @@ of the step, less the watch runs it has started, is under 2. Each start writes t
 `watch <owner>/<repo>#<N>`, runs `start --agent shepherd --detach --pull-request` with the
 launcher of the checkout that `run_root` gives, in it, and prints `watch <session> <pull request>`.
 A start that is queued ends the pass's starts, as one that fails or times out does. A ledger that
-cannot be read counts `watch-ledger-unread` and ends them too. The pass reads nothing of the pull
+cannot be read counts `watch-ledger-unread` and ends them too. The pass reads no comment of the pull
 request and writes no row of the ownership table.
 
 THE TRIAL REVIEWS. After the watch runs, or the sweep of a pass that starts no watch run, a pass
@@ -638,7 +657,8 @@ it. A sweep that a pass starts, or that was queued, is detached, so `script/open
 <session>` reads its report. A pass counts the `ORCHESTRATOR` lines of that report once and
 republishes none, since a model wrote them; `wait` prints them. A sweep that fails drops the lines
 of the runs that ended before it began, and the next sweep finds their pull requests. A line that a
-run writes in a comment only is not seen. Under
+run writes in a comment only is not seen. A pull request with an open review thread can fill the
+pass's `WATCH_LIMIT` of ready watch targets until its threads resolve. Under
 `earliest-deadline-first` the deadline decides between hand-offs and queued starts, so a hand-off
 behind an earlier deadline waits for a later pass. A repository whose reads keep failing ends one
 pass in each `REST_MINUTES`. A dry run names each waiting review
@@ -731,7 +751,10 @@ provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#822; `WATCH_MINUTE
 `WATCH_RUNS`, `watch_targets`, `Round.watches`, `Round.swept`, the key `watches` of `pass.json` and
 the words `watch`, `watch-refused`, `watch-over-limit`, `watch-held`, `watch-owner-cap`,
 `watch-rests`, `watch-queued`, `watch-failed`, `watch-timeout` and `watch-ledger-unread`,
-provisional, minted 2026-12-23 (UTC) by lane/474-pass-watches; `Round.owner_seats`, `Round.trust`,
+provisional, minted 2026-12-23 (UTC) by lane/474-pass-watches; `STANDING_WATCH_MINUTES`,
+`THREADS_QUERY`, `open_review_threads`, `Round.board_nodes`, `Round.ready_watches`, `Round.moved`,
+`Round.drop_moved_standing`, `watch-thread-open` and `watch-thread-unread`, provisional, minted
+2026-12-29 (UTC) on lane/842-standing-lanes (nifeos/agent_workflow#842); `Round.owner_seats`, `Round.trust`,
 `Round.cap`, `Round.at_cap`, `Round.lane_starts`, `Round.leave_out`, the field `cap` of `checked`
 and the words `cap`, `seat-skip`, `seats-max` and `unfinished`, provisional, minted 2026-12-23 (UTC)
 by lane/388-pass-seat-policy; `take`, `TAKE_SECONDS`, `lane_runs`, the key `taken` and the word
@@ -892,6 +915,9 @@ WATCH_MINUTES = 120
 WATCH_LIMIT = 10
 # how many shepherd runs one pull request may have had in 24 hours before a pass starts it no more
 WATCH_RUNS = 8
+# how quiet a ready pull request must stand before a pass moves it, and how soon a shepherd
+# state naming it keeps a ready target out
+STANDING_WATCH_MINUTES = 60
 # how long it rests after a seat that started no lane, or that failed: the next one would most
 # likely do the same. A seat that the cap stopped is the exception once the count is under the limit
 IDLE_REST_MINUTES = 120
@@ -1896,10 +1922,56 @@ def sweep_word(junior, module, state, memory, now):
 
 # ---- the watch runs ----------------------------------------------------------------------------
 
-def watch_targets(junior, state, memory, now):
+THREADS_QUERY = (
+    'query($owner:String!,$name:String!,$number:Int!,$after:String)'
+    '{repository(owner:$owner,name:$name){pullRequest(number:$number)'
+    '{reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} '
+    'nodes{isResolved}}}}}')
+
+
+def open_review_threads(pull_request, gh_read):
+    """Whether `pull_request` has an unresolved review thread; raises on a failed or malformed
+    answer. Reads one GraphQL request per 100 threads, following pageInfo; a repeated cursor
+    raises."""
+    repository, _, number = pull_request.partition('#')
+    owner, _, name = repository.partition('/')
+    after, seen = None, set()
+    while True:
+        args = ['api', 'graphql', '-f', 'owner=' + owner, '-f', 'name=' + name,
+                '-F', 'number=' + number]
+        if after is not None:
+            args += ['-f', 'after=' + after]
+        args += ['-f', 'query=' + THREADS_QUERY]
+        answer = json.loads(gh_read(*args))
+        if not isinstance(answer, dict) or answer.get('errors'):
+            raise ValueError('the review threads answered with errors')
+        try:
+            threads = answer['data']['repository']['pullRequest']['reviewThreads']
+            info, nodes = threads['pageInfo'], threads['nodes']
+            more, cursor = info['hasNextPage'], info['endCursor']
+        except (KeyError, TypeError):
+            raise ValueError('the review thread answer is malformed')
+        if (not isinstance(nodes, list) or not isinstance(more, bool)
+                or (more and not isinstance(cursor, str))):
+            raise ValueError('the review thread answer is malformed')
+        for node in nodes:
+            if not isinstance(node, dict) or not isinstance(node.get('isResolved'), bool):
+                raise ValueError('the review thread answer is malformed')
+            if node['isResolved'] is False:
+                return True
+        if not more:
+            return False
+        if cursor in seen:
+            raise ValueError('the review thread answer repeated a cursor')
+        seen.add(cursor)
+        after = cursor
+
+
+def watch_targets(junior, state, memory, now, ready=()):
     """`(targets, refused, over, held)`: the pull requests that need a watch run, in order and
     each once, the number of refused lines, the number of lines over `WATCH_LIMIT`, and the pull
-    requests that `WATCH_RUNS` holds. It reads only local files; `state` is the orchestrator's
+    requests that `WATCH_RUNS` holds. `ready` names the ready watch targets, in board order. It
+    reads only local files; `state` is the orchestrator's
     state and `memory` that of `pass.json`. An unreadable ledger raises `junior.Failure`, as in
     `previous_sweep`."""
     previous = previous_sweep(junior)
@@ -1962,6 +2034,7 @@ def watch_targets(junior, state, memory, now):
     targets, held, refused, over = [], [], 0, 0
     # the targets and the held ones, in lower case
     seen = set()
+    ready_added = 0
     for ended, session, source in sorted(sources, key=lambda entry: entry[:2]):
         own, issue = source.get('pull_request'), source.get('issue')
         # by the lower-case form, the spelling of the line that came first
@@ -1998,6 +2071,37 @@ def watch_targets(junior, state, memory, now):
                             and now - started < datetime.timedelta(hours=24)):
                         runs += 1
                 (held if runs >= WATCH_RUNS else targets).append(pull_request)
+    short = datetime.timedelta(minutes=STANDING_WATCH_MINUTES)
+    for pull_request in ready:
+        key = pull_request.lower()
+        if key in seen:
+            continue
+        if any(state.get('agent') == junior.SWEEP_ROLE
+               and str(state.get('pull_request')).lower() == key
+               and any(stamp is not None and now - stamp < short
+                       for stamp in (parse_time(state.get('started')),
+                                     parse_time(state.get('ended'))))
+               for state in states):
+            continue
+        if key in queued or key in handed or any(
+                str(state.get('pull_request')).lower() == key
+                and junior.launcher_running(state.get('session'))
+                for state in states):
+            continue
+        runs = sum(1 for state in states
+                   if state.get('agent') == junior.SWEEP_ROLE
+                   and str(state.get('pull_request')).lower() == key
+                   and (started := parse_time(state.get('started'))) is not None
+                   and now - started < datetime.timedelta(hours=24))
+        if runs >= WATCH_RUNS:
+            held.append(pull_request)
+            continue
+        if ready_added >= WATCH_LIMIT:
+            over += 1
+            continue
+        seen.add(key)
+        targets.append(pull_request)
+        ready_added += 1
     return targets, refused, over, held
 
 
@@ -2267,6 +2371,12 @@ class Round:
         self.remainders = {}
         # per `<owner>/<repo>#<N>`, the time that the probe gave it, before `settle`
         self.probed_since = {}
+        # the shared `OPEN_BOARD` nodes, once read in this pass
+        self.board_nodes = None
+        # the ready watch targets that the idle step found, in board order
+        self.ready_watches = []
+        # the pull requests that a start of this pass started or queued, in lower case
+        self.moved = set()
         # the issues that the directions file orders, as `(<owner>/<repo> in lower case, <N>)`
         self.first_issues = []
         # per reason, the repositories that the line of the pass names
@@ -2376,6 +2486,7 @@ class Round:
 
     def finish(self, ended=None):
         """Save what changed and write the pass's line; `ended` says why the pass ended."""
+        self.drop_moved_standing()
         if json.dumps(self.memory, sort_keys=True) != self.stored:
             self.save()
         state = self.module.snapshot()
@@ -2396,6 +2507,24 @@ class Round:
             parts.append(ended)
         self.log(' \u00b7 '.join(parts))
         return 0
+
+    def drop_moved_standing(self):
+        """Drop this pass's moved lanes from standing.json and fix the standing note."""
+        if not self.moved:
+            return
+        passing = self.passing_names()
+        step = self.load_step('orchestrator_unstarted')
+        kept = step.drop_moved(passing, self.module, self.moved)
+        if kept is None:
+            return
+        self.notes[:] = [note for note in self.notes if not note.startswith('standing ')]
+        if not kept:
+            self.notes.append('standing 0')
+        else:
+            tasks = sum(1 for _pull, _since, _reason, task in kept if task)
+            oldest = min(kept, key=lambda row: (passing.parse_time(row[1]), row[0]))
+            minutes = int((self.clock() - passing.parse_time(oldest[1])).total_seconds() // 60)
+            self.notes.append(f'standing {len(kept)} ({tasks} tasks, oldest {oldest[0]} {minutes}m)')
 
     # -- the steps --
 
@@ -3429,7 +3558,7 @@ class Round:
             ledger_agents=ledger_agents, lane_runs=lane_runs, return_entry=return_entry,
             reowned=reowned, RETURN_MINUTES=RETURN_MINUTES, RETURN_HOURS=RETURN_HOURS,
             RETURN_LIMIT=RETURN_LIMIT, senior_starts=senior_starts, end_ages=end_ages,
-            folder=folder)
+            STANDING_WATCH_MINUTES=STANDING_WATCH_MINUTES, folder=folder)
 
     # -- the trial reviews --
 
@@ -3542,8 +3671,9 @@ class Round:
         if self.limited(free, limit, allowed) is not None:
             return free, allowed, False
         try:
-            targets, refused, over, held = watch_targets(self.junior, self.module.snapshot(),
-                                                         self.memory, self.clock())
+            targets, refused, over, held = watch_targets(
+                self.junior, self.module.snapshot(), self.memory, self.clock(),
+                ready=self.ready_watches or ())
         except self.junior.Failure:
             self.count('watch-ledger-unread')
             return free, allowed, True
@@ -3571,6 +3701,15 @@ class Round:
             if pull_request.lower() in self.memory['watches']:
                 self.count('watch-rests', pull_request)
                 continue
+            if pull_request.lower() in {name.lower() for name in (self.ready_watches or ())}:
+                try:
+                    open_thread = self.read(open_review_threads, pull_request, self.gh_read)
+                except ReadFailed:
+                    self.count('watch-thread-unread', pull_request)
+                    continue
+                if open_thread:
+                    self.count('watch-thread-open', pull_request)
+                    continue
             root = None
             if not self.dry:
                 root = self.run_root()
@@ -4599,6 +4738,7 @@ class Round:
             self.count(f'{what}-timeout', target)
             return 'timeout'
         lines = out.split('\n')
+        outcome = None
         if code == 0:
             for line in lines:
                 found = SESSION_LINE.fullmatch(line)
@@ -4606,14 +4746,21 @@ class Round:
                     said = f'{what} {found[1]} {target}'.rstrip()
                     print(said)
                     self.started.append(said)
-                    return 'started'
-            for line in lines:
-                if line.startswith(QUEUED_PREFIX):
-                    self.count(f'{what}-queued',
-                               f'{target} {line[len(QUEUED_PREFIX):]}'.strip())
-                    return 'queued'
+                    outcome = 'started'
+                    break
+            if outcome is None:
+                for line in lines:
+                    if line.startswith(QUEUED_PREFIX):
+                        self.count(f'{what}-queued',
+                                   f'{target} {line[len(QUEUED_PREFIX):]}'.strip())
+                        outcome = 'queued'
+                        break
         else:
             self.uncount(at)
+        if outcome is not None:
+            if '#' in target:
+                self.moved.add(target.lower())
+            return outcome
         message = (launcher_message(err) or '')[:LINE_LIMIT]
         self.count(f'{what}-failed', f'{target} {message}'.strip())
         return 'failed'

@@ -6,11 +6,12 @@ left-over `refuse_opus_start` with `script/security_senior.py` goes with nifeos/
 stays the only judge of a start: every test here only withholds one.
 
 THE SONNET SENIORS. With no slot, start of the day or credit left, the step reads nothing. Else it
-reads the draft pull requests of both organizations with the query of `script/stale_lanes` and
-`BOARD`, in pages, until there is no next one. A failed, malformed or too long answer, and a failed
-read of the trust, is noted as `github-failed <message>`; nothing starts, the memory stays and the
-pass goes on. It keeps a draft that is not from a fork, whose author is trusted and whose comments
-carry a trusted `STOP sonnet-fallback`, and drops the entry in `sonnets`
+reads the open pull requests of both organizations once per pass with the query of
+`script/stale_lanes` and `OPEN_BOARD`, in pages, until there is no next one; this is the shared
+board of the idle step (`script/orchestrator_idle.py`). A failed, malformed or too long answer, and
+a failed read of the trust, is noted as `github-failed <message>`; nothing starts, the memory stays
+and the pass goes on. It keeps a draft that is not from a fork, whose author is trusted and whose
+comments carry a trusted `STOP sonnet-fallback`, and drops the entry in `sonnets`
 of `pass.json` of every other pull request. A kept one labelled `needs-architect` or `needs-bench`
 is skipped, and its entry stays.
 
@@ -168,8 +169,11 @@ def board_item_end(round_, passing, pull_request, item, wait_trusted):
         return None
 
 
-def read_board(round_, passing, stale, board=BOARD):
-    """The nodes of every page of the board `board`; `passing.ReadFailed` otherwise."""
+def read_board(round_, passing, stale, board=OPEN_BOARD):
+    """The nodes of every page of the board `board`; `passing.ReadFailed` otherwise. A successful
+    read of `OPEN_BOARD` is kept on `round_` for the rest of the pass."""
+    if board == OPEN_BOARD and getattr(round_, 'board_nodes', None) is not None:
+        return round_.board_nodes
     nodes, after = [], None
     for _ in range(PAGES):
         def page():
@@ -194,6 +198,8 @@ def read_board(round_, passing, stale, board=BOARD):
         found, more, after = round_.read(page)
         nodes += found
         if not more:
+            if board == OPEN_BOARD:
+                round_.board_nodes = nodes
             return nodes
     raise passing.ReadFailed(f'the board is over {PAGES} pages')
 

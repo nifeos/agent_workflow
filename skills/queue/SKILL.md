@@ -334,7 +334,9 @@ message as a shepherd report: it starts the `WAITING watch` lines it names, and 
 `ORCHESTRATOR` line as "The roles" says.
 
 `script/orchestrator pass` starts them too, from the last messages of the shepherds and seniors that
-ended on its host in the last two hours (`script/orchestrator_pass.py`, "THE WATCH RUNS"). It
+ended on its host in the last two hours (`script/orchestrator_pass.py`, "THE WATCH RUNS"). It also
+starts one for a ready, green, unheld pull request without an open review thread, failed check,
+fresh shepherd or live owner that has stood an hour. It
 records no row for one that it does not start: its line in `pass.log` says why, and the row stays as
 the sweep left it. While `script/orchestrator status` says `timer on`, the orchestrator's session
 starts none of them, whatever the waiter rows of "Routing" say.
