@@ -372,9 +372,10 @@ Priority of an issue in `best_startable` is its effective Priority from `deps.wa
 highest Priority of itself and every open issue behind it through the chain and across the trusted
 organizations, the field on GitHub unchanged; an issue behind that carries `needs-bench` or
 `needs-architect`, or is the cleanup issue, does not count and is not walked through. The highest
-rank comes first, where the rank is that of its level in `triage.LEVELS`, or below all of them with
-no Priority, and each full 24 hours that it has been startable raises a rank below `high` by one, up
-to `high`. Among equals, more
+rank comes first, where the rank is that of its level in `triage.LEVELS`, or below all of them when
+it has no Priority and no entry in the waiting graph (an entry counts an issue with no Priority as
+medium), and each full 24 hours that it has been startable raises a rank below `high` by one, up to
+`high`. Among equals, more
 issues behind come first, then the earliest `since`. The graph is read once in a pass and cached,
 and its read is the one cached read of the graph the order costs; a failed read does not end the
 step: the pass notes `waiting-unread <message>` and orders by each issue's own Priority. Each cycle
@@ -8859,7 +8860,8 @@ def selftest(junior, module):
             expect('pass the days raise no further than high',
                    [ordered(a=(120, low), b=(1, urgent)), ordered(a=(1, high), b=(120, low))],
                    [['o/b', 'o/a'], ['o/b', 'o/a']])
-            expect('pass no Priority comes after low', ordered(a=3, b=(2, low)), ['o/b', 'o/a'])
+            expect('pass no Priority counts as medium before low',
+                   ordered(a=3, b=(2, low)), ['o/a', 'o/b'])
             expect('pass the Priority is read from the field alone',
                    ordered(a=(3, medium), b=(2, {'body': 'Priority: high'}),
                            c=(1, {'priority': 'High', 'body': 'Priority: low'})),
@@ -8868,10 +8870,10 @@ def selftest(junior, module):
                    ordered(a=(3, {'priority': 'Medium', 'body': 'Priority: high'}),
                            b=(2, {'priority': 'Low', 'body': 'Priority: high'})),
                    ['o/a', 'o/b'])
-            expect('pass an escaped defect with Severity high and no field has no level',
+            expect('pass an escaped defect with Severity high and no field counts as medium',
                    ordered(a=(2, low), b=(3, {'labels': ('escaped-defect',),
                                               'body': 'Severity: high'})),
-                   ['o/a', 'o/b'])
+                   ['o/b', 'o/a'])
             with scratch():
                 r = seat_pass(waits(a=[(5, medium), (1, high)], b=(0.5, high), c=(2, high)))
                 expect('pass the best issue gives the place, the oldest is named',
