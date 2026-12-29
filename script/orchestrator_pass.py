@@ -5205,9 +5205,22 @@ def selftest(junior, module):
             self.world = world or World()
             # the reads for the Sonnet seniors, apart, so that `calls` holds the others
             self.reads = []
+            # per `<owner>/<repo>#<N>`, its review threads as bool `isResolved`; and a failure
+            self.review_threads = {}
+            self.thread_fails = None
 
         def sonnet_read(self, args):
             """The answer to a read for the Sonnet seniors, or None for any other."""
+            if 'query=' + THREADS_QUERY in args:
+                self.reads.append(args)
+                if self.thread_fails is not None:
+                    raise junior.Failure(self.thread_fails)
+                words = dict(word.split('=', 1) for word in args if '=' in word[:8])
+                name = f"{words['owner']}/{words['name']}#{words['number']}"
+                return json.dumps({'data': {'repository': {'pullRequest': {'reviewThreads': {
+                    'pageInfo': {'hasNextPage': False, 'endCursor': None},
+                    'nodes': [{'isResolved': value}
+                              for value in self.review_threads.get(name, [])]}}}}})
             if args[:2] == ('api', '--paginate'):
                 self.reads.append(args)
                 if self.world.members_fail:
@@ -5748,7 +5761,7 @@ def selftest(junior, module):
                         f'junior {a} o/r#3',
                         f'{stamp(now)} pass: started 1 \u00b7 slots 0/4 \u00b7 queued 0 \u00b7 '
                         f'starting 0 \u00b7 credit answers \u00b7 junior {a} o/r#3 \u00b7 '
-                        'idle-skipped 1 (no-ended-senior)',
+                        'standing 0 \u00b7 idle-skipped 1 (none-due)',
                         r.line + '\n', [stamp(now)], [0o600, 0o600, 0o600]))
 
             with scratch():
@@ -6331,7 +6344,7 @@ def selftest(junior, module):
                        r.line,
                        f'{stamp(now)} pass: started 1 \u00b7 slots 0/4 \u00b7 queued 0 \u00b7 '
                        f'starting 0 \u00b7 credit answers \u00b7 seat {seat_session} o/r \u00b7 '
-                       'waited o/r#1 2160m \u00b7 idle-skipped 1 (no-ended-senior)')
+                       'standing 0 \u00b7 waited o/r#1 2160m \u00b7 idle-skipped 1 (none-due)')
 
             skill = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'skills',
                                  'queue', 'SKILL.md')
@@ -9618,7 +9631,7 @@ def selftest(junior, module):
                         mode(watch_brief(1)), first.lines[:-1], first.parts[-3:],
                         memory()['starts']),
                        ([watch_argv(1), watch_argv(2)], f'watch {pr(1)}\n', f'watch {pr(2)}\n',
-                        0o600, said, said + ['idle-skipped 1 (no-ended-senior)'],
+                        0o600, said, said[1:] + ['standing 0', 'idle-skipped 1 (none-due)'],
                         [stamp(now)] * 2))
                 runner('x', 1, ago(minutes=40))
                 runner('y', 2, ago(minutes=40))
@@ -10627,13 +10640,14 @@ def selftest(junior, module):
                 r = passed(commands, gh)
                 expect('return started',
                        (commands.calls, gh.edits, contents(returns_brief()),
-                        mode(returns_brief()), recorded(), r.parts[-2:], memory()['starts']),
+                        mode(returns_brief()), recorded(), r.parts[-3:], memory()['starts']),
                        ([[sys.executable, script, 'wait', sid('j'), '--timeout', '0'],
                          start_argv(state)],
                         [(pr, lane_line('none', now_minutes)
                           + body_of('x')[len(lane_line('x')):])],
                         expected, 0o600, ('started', 0),
-                        [f'return {seat_session} {pr}', 'idle-skipped 1 (no-ended-senior)'],
+                        [f'return {seat_session} {pr}', 'standing 0',
+                         'idle-skipped 1 (none-due)'],
                         [stamp(now)]))
                 expect('return started',
                        (len(gh.queries()), len(gh.views()),
@@ -12677,8 +12691,7 @@ def selftest(junior, module):
                        ([sonnet_argv()], want, 0o600,
                         {sonnet_key: {'event': 'stop 2026-12-01T10:00:00Z', 'since': stamp(now),
                                       'at': stamp(now)}},
-                        [f'sonnet {seat_session} {sonnet_pr}',
-                         'standing 1 (0 tasks, oldest nifeos/r#3 120m)',
+                        [f'sonnet {seat_session} {sonnet_pr}', 'standing 0',
                          'idle-skipped 1 (none-due)'],
                         [stamp(now)], []))
                 with running('s', agent='senior-engineer', pull_request=sonnet_pr,
@@ -13488,7 +13501,7 @@ def selftest(junior, module):
                    [board_reads({}), board_reads(),
                     board_reads({'minutes': 25 * 60, 'began': 27 * 60}),
                     board_reads({}, rows=3), board_reads({}, fails=True)],
-                   [2, 1, 1, 0, 1])
+                   [1, 1, 1, 0, 1])
 
             with lanes(seniors=False, answered=False, swept=None):
                 # an exit of 1 says nothing of the provider, so the credit word stays `unproven`
@@ -13565,23 +13578,30 @@ def selftest(junior, module):
                    [1] * 4)
 
             def late(what):
-                """A pass in which `what` happens after the read of the board for the idle lanes and
-                before the start."""
+                """A pass in which `what` happens after the report of the standing lanes and before
+                the due loop."""
                 happened = []
+                real_load = Round.load_step
 
-                class Late(Board):
-                    def sonnet_read(self, args):
-                        if 'query=' + stale_query in args:
-                            happened.append(None)
-                            if len(happened) == 2 and what == 'row':
-                                fresh_row(minutes=0)
-                        return super().sonnet_read(args)
+                def load_of(round_, name):
+                    step = real_load(round_, name)
+                    if name != 'orchestrator_unstarted':
+                        return step
+                    real = step.unstarted
+
+                    def unstarted(*args, **kwargs):
+                        result = real(*args, **kwargs)
+                        happened.append(None)
+                        if what == 'row':
+                            fresh_row(minutes=0)
+                        return result
+                    return types.SimpleNamespace(unstarted=unstarted, drop_moved=step.drop_moved)
 
                 def lost(real):
-                    def read_or_fail(junior_):
-                        if len(happened) == 2:
+                    def read_or_fail(*args, **kwargs):
+                        if happened:
                             raise junior.Failure('lost')
-                        return real(junior_)
+                        return real(*args, **kwargs)
                     return read_or_fail
 
                 real_names = Round.passing_names
@@ -13595,10 +13615,12 @@ def selftest(junior, module):
                 with lanes(seniors=False, swept=120):
                     idle_senior()
                     Round.passing_names = names_of
+                    Round.load_step = load_of
                     try:
-                        r = passing(Late(idle_lane_of()))
+                        r = passing(Board(idle_lane_of()))
                     finally:
                         Round.passing_names = real_names
+                        Round.load_step = real_load
                     return (r.code, len(idle_starts_in(r)), len(starts_of(r)),
                             [part for part in r.parts
                              if part.startswith(('idle', 'return-ledger'))])
@@ -13682,7 +13704,7 @@ def selftest(junior, module):
                     skipped(answer=(1, '', 'nope', False)),
                     skipped(answer=(0, QUEUED_PREFIX + '1 (slots)\n', '', False)),
                     skipped(answer=(0, '', '', True)), skipped()],
-                   [(0, ['idle-skipped 1 (no-room)']), (0, ['idle-skipped 1 (no-ended-senior)']),
+                   [(0, ['idle-skipped 1 (no-room)']), (0, ['idle-skipped 1 (none-due)']),
                     (0, ['idle-skipped 1 (subagent)']), (0, ['idle-skipped 1 (none-due)']),
                     (0, ['idle-skipped 1 (none-due)']), (0, ['idle-skipped 1 (none-due)']),
                     (0, [f'idle-held {sonnet_pr} (over the limit)']), (1, ['idle-failed 1']),
@@ -13755,7 +13777,7 @@ def selftest(junior, module):
                 expect('idle subagent senior alone reads the board',
                        (sum(1 for args in gh.reads if 'query=' + stale_query in args),
                         idle_parts(r)),
-                       (2, ['idle-skipped 1 (none-due)']))
+                       (1, ['idle-skipped 1 (none-due)']))
 
             def young_subagent(parent, lock=False):
                 """The idle starts and words of a pass over one due lane, beside a `subagent` senior
@@ -14342,9 +14364,17 @@ def selftest(junior, module):
             def status_now(at=now):
                 return unstarted_step.status_lines(passing_names_for_status(), module, at)
 
+            def cap_sonnets():
+                """Two running rows of owner `none` put the Sonnet step at `per_owner`."""
+                state_with(rows=2)
+                state = module.snapshot()
+                for row in state['rows']:
+                    row['owner'] = 'none'
+                module.save_state(module.default_state_path(), state)
+
             def listed_of(senior=None, arrange=lambda: None, body='', repository='r',
                           replace=None, items=None, parts=None, reads=None, claude_seniors=0,
-                          **fields):
+                          commands=None, **fields):
                 """The rows of a pass over one lane and its senior; None: no senior. `parts`
                 takes the parts of the pass's line, and `reads` the items read."""
                 with lanes(seniors=False, claude_seniors=claude_seniors):
@@ -14358,7 +14388,7 @@ def selftest(junior, module):
                     gh = Board(node)
                     gh.items.update({'nifeos/r#2': open_item, 'nifeos/s#4': open_item}
                                     if items is None else items)
-                    r = passing(gh)
+                    r = passing(gh, commands)
                     if parts is not None:
                         parts.extend(r.parts)
                     if reads is not None:
@@ -14400,7 +14430,7 @@ def selftest(junior, module):
                 'unknown owner': listed_of(owner=local_owner()),
                 'held body': listed_of(body='\nHeld on a ruling.\n'),
                 'edited': listed_of(comments=edited_last(said('Pushed.', 8), an_app)),
-                'stop': listed_of(comments=[said(stopped_line, 8)]),
+                'stop': listed_of(comments=[said(stopped_line, 8)], arrange=cap_sonnets),
                 'ask': listed_of(comments=[said('Ask: which?', 8, 10)]),
                 'review': listed_of(comments=early('WAITING plan-review on x')),
                 'landed': listed_of(comments=early('WAITING plan-review x'),
@@ -14468,7 +14498,8 @@ def selftest(junior, module):
                 'needs-architect': listed_of(labels=['needs-architect', 'held-by-lane'],
                                              edited=two_hours),
                 'needs-bench': listed_of(labels=['needs-bench'], edited=two_hours),
-                'starts': listed_of(edited=two_hours),
+                'starts': listed_of(edited=two_hours, commands=Commands({
+                    ('start', tree): lambda _argv: (1, '', 'nope', False)})),
             }
             with lanes(seniors=False):
                 idle_senior()
@@ -14517,8 +14548,7 @@ def selftest(junior, module):
                        ([word for word in ('@someone', '<b>')
                          if word in text or word in r.line or word in status_text],
                         rows_of()),
-                       ([], [row_of('it waits for a senior that a pass starts', number=4),
-                             row_of('its `WAITING` line names more than items that can end',
+                       ([], [row_of('its `WAITING` line names more than items that can end',
                                     at='09:30'),
                              row_of('its `WAITING` line names more than items that can end',
                                     number=5, at='09:30')]))
@@ -14635,10 +14665,189 @@ def selftest(junior, module):
                 'body': [row_of('a line of its body holds it', at='10:00')],
                 'dirty': [row_of('it is ready and conflicts with its base', at='10:00')],
                 'failed': [row_of('it is ready and a check failed', at='10:00')],
-                'passed': [row_of('it is ready and nobody armed it', at='10:00')],
+                'passed': [],
                 'armed': [row_of('it is armed and has not merged', at='10:00')],
-                'plain': [row_of('it is ready and nobody armed it', at='10:00')],
+                'plain': [],
             })
+
+            # -- ready watch targets --
+            def ready_pr(number):
+                return f'nifeos/r#{number}'
+
+            def ready_watch_argv(number):
+                return [sys.executable, script, 'start', detached, watch_brief(number), '--agent',
+                        'shepherd', '--parent', 'none', '--detach', '--pull-request',
+                        ready_pr(number)]
+
+            def ready_lane(number=3, edited=None, **fields):
+                return lane(number, draft=False,
+                            edited=ago(minutes=60) if edited is None else edited, **fields)
+
+            def ready_pass(nodes, arrange=lambda gh: None, answer=watch_start):
+                """`(watches, edits, thread parts)` of a pass over ready lanes `nodes`."""
+                with scratch(swept=55):
+                    watch_policy()
+                    if not isinstance(nodes, list):
+                        nodes = [nodes]
+                    gh = Board(*nodes)
+                    arrange(gh)
+                    commands = Commands({('start', detached): answer})
+                    r = passing(gh, commands)
+                    return (watched(r), gh.edits,
+                            [part for part in r.parts if part.startswith('watch-thread')])
+
+            with scratch(swept=55):
+                watch_policy()
+                gh = Board(ready_lane())
+                r = passing(gh, Commands({('start', detached): watch_start}))
+                ready_started = ([call for call in r.commands.calls if call[2] == 'start']
+                                 == [ready_watch_argv(3)], contents(watch_brief(3)), gh.edits)
+            with scratch(swept=55):
+                watch_policy()
+                r = passing(Board(ready_lane(edited=ago(minutes=59))),
+                            Commands({('start', detached): watch_start}))
+                quiet = watched(r)
+            with scratch(swept=55):
+                watch_policy()
+                source('a', [f'WAITING watch {ready_pr(4)}'], minutes=50)
+                r = passing(Board(ready_lane()),
+                            Commands({('start', detached): watch_start}))
+                explicit = watched(r)
+            expect('ready: a ready pull request quiet for an hour gets a watch run',
+                   (ready_started, quiet, explicit),
+                   ((True, 'watch nifeos/r#3\n', []), [],
+                    [ready_pr(4), ready_pr(3)]))
+
+            got, want = {}, {}
+
+            def cover(name, nodes, arrange, started, parts=()):
+                got[name] = ready_pass(nodes, arrange)
+                want[name] = (started, [], list(parts))
+
+            remote = f'claude-code@{other_host}/y'
+            cover('a live local owner known only by its owner',
+                  ready_lane(owner=local_owner()),
+                  lambda gh: ran('q', status='running', ended=None, exit=None, summary=None,
+                                 agent='senior-engineer', owner=local_owner()), [])
+            cover('a live remote owner', ready_lane(owner=remote), lambda gh: None, [])
+            cover('a stale remote owner',
+                  ready_lane(owner=remote, edited=ago(minutes=180), comments=[]),
+                  lambda gh: None, [ready_pr(3)])
+            cover('a shepherd state that ended 59 minutes ago', ready_lane(),
+                  lambda gh: ran('b', minutes=59, agent='shepherd',
+                                 pull_request=ready_pr(3)), [])
+            cover('a shepherd state that started 59 minutes ago', ready_lane(),
+                  lambda gh: ran('b', minutes=120, agent='shepherd',
+                                 pull_request=ready_pr(3), started=ago(minutes=59)), [])
+            cover('a shepherd state that ended 60 minutes ago', ready_lane(),
+                  lambda gh: ran('b', minutes=60, agent='shepherd',
+                                 pull_request=ready_pr(3)), [ready_pr(3)])
+            cover('a shepherd state that started 60 minutes ago', ready_lane(),
+                  lambda gh: ran('b', minutes=120, agent='shepherd',
+                                 pull_request=ready_pr(3), started=ago(minutes=60)),
+                  [ready_pr(3)])
+            cover('a hold label', ready_lane(labels=['held-by-lane']),
+                  lambda gh: None, [])
+            cover('a failed check', ready_lane(commits=failing_commit), lambda gh: None, [])
+            cover('a running check', ready_lane(commits=running_commit), lambda gh: None, [])
+            cover('an open review thread', ready_lane(),
+                  lambda gh: gh.review_threads.update({ready_pr(3): [False]}), [],
+                  ['watch-thread-open 1 (nifeos/r#3)'])
+            cover('a review thread that cannot be read', ready_lane(),
+                  lambda gh: setattr(gh, 'thread_fails', 'gh: no'), [],
+                  ['watch-thread-unread 1 (nifeos/r#3)'])
+
+            def held_runs(gh):
+                for offset, number in enumerate(range(3, 13)):
+                    for run in range(8):
+                        session = f'ses_{offset:02d}{run:02d}' + 'x' * 22
+                        junior.write_state(junior.session_path(session, '.json'), {
+                            'session': session, 'status': 'ended', 'exit': 0,
+                            'summary': f'session {session}\nexit 0\nlog /l\n\ndone\n',
+                            'model': 'vercel/x', 'started': ago(hours=3),
+                            'ended': ago(hours=3), 'agent': 'shepherd',
+                            'pull_request': ready_pr(number)})
+
+            cover('a WATCH_RUNS-held candidate does not use the WATCH_LIMIT slot',
+                  [ready_lane(number=number) for number in range(3, 14)], held_runs,
+                  [ready_pr(13)])
+            expect('ready: a live owner, a fresh shepherd, a hold label, a failed check, a '
+                   'running check or an open review thread gets no arming', got, want)
+
+            # -- standing drop of moved lanes --
+            with scratch(swept=55):
+                watch_policy()
+                gh = Board(ready_lane())
+                r = passing(gh, Commands({('start', detached): watch_start}))
+                only = (rows_of(), status_now(), standing_parts(r), watched(r))
+            with scratch(swept=55):
+                watch_policy()
+                gh = Board(ready_lane(), ready_lane(4, commits=failing_commit))
+                r = passing(gh, Commands({('start', detached): watch_start}))
+                beside = (rows_of(), status_now(), standing_parts(r), watched(r))
+            with lanes(seniors=False, swept=55):
+                watch_policy()
+                idle_senior()
+                gh = Board(idle_lane_of(edited=ago(minutes=60)),
+                           idle_lane_of(number=4, edited=ago(minutes=60)))
+                commands = Commands({('start', tree): lambda _argv: (
+                    0, 'orchestrator: queued 1 (x)\n', '', False)})
+                r = passing(gh, commands)
+                queued = (rows_of(), status_now(), standing_parts(r),
+                          any(part.startswith('idle-queued') for part in r.parts))
+            with scratch(swept=55):
+                watch_policy()
+                gh = Board(ready_lane())
+                r = passing(gh, Commands({
+                    ('start', detached): lambda _argv: (1, '', 'nope', False)}))
+                failed = (rows_of(), status_now(), standing_parts(r),
+                          any(part.startswith('watch-failed 1 (nifeos/r#3') for part in r.parts))
+            expect('standing: a lane the pass moved leaves the list',
+                   (only, beside, queued, failed),
+                   (([], ['standing 0, read 2026-12-01T12:00:00Z'], ['standing 0'],
+                     [ready_pr(3)]),
+                    ([row_of('it is ready and a check failed', number=4, at='11:00')],
+                     ['standing 1, oldest nifeos/r#4 60m, read 2026-12-01T12:00:00Z',
+                      'task nifeos/r#4 60m it is ready and a check failed'],
+                     ['standing 1 (1 tasks, oldest nifeos/r#4 60m)'], [ready_pr(3)]),
+                    ([row_of('no run of it is known on this host', number=4, at='11:00')],
+                     ['standing 1, oldest nifeos/r#4 60m, read 2026-12-01T12:00:00Z',
+                      'task nifeos/r#4 60m no run of it is known on this host'],
+                     ['standing 1 (1 tasks, oldest nifeos/r#4 60m)'], True),
+                    ([row_of('it is ready and nobody armed it', at='11:00')],
+                     ['standing 1, oldest nifeos/r#3 60m, read 2026-12-01T12:00:00Z',
+                      'task nifeos/r#3 60m it is ready and nobody armed it'],
+                     ['standing 1 (1 tasks, oldest nifeos/r#3 60m)'], True)))
+
+            with scratch():
+                os.makedirs(folder(module), exist_ok=True)
+                status_passing = passing_names_for_status()
+                path = os.path.join(folder(module), unstarted_step.FILE_NAME)
+                missing = unstarted_step.drop_moved(status_passing, module, {'nifeos/r#3'})
+                missing_alone = os.path.exists(path)
+                with open(path, 'w', encoding='utf-8') as f:
+                    f.write('{')
+                malformed = unstarted_step.drop_moved(status_passing, module, {'nifeos/r#3'})
+                malformed_alone = read(unstarted_step.FILE_NAME)
+                unstarted_step.write_file(status_passing, module, {
+                    'at': stamp(now),
+                    'lanes': [
+                        {'pull_request': 'Nifeos/R#3', 'since': stamp(now),
+                         'reason': 'a', 'task': True},
+                        {'pull_request': 'nifeos/r#4', 'since': stamp(now),
+                         'reason': 'b', 'task': False},
+                        {'pull_request': 'nifeos/r#5', 'since': stamp(now),
+                         'reason': 'c', 'task': True}]})
+                kept = unstarted_step.drop_moved(status_passing, module,
+                                                 {'nifeos/r#3', 'nifeos/r#4'})
+                left = read(unstarted_step.FILE_NAME)
+            expect('unstarted drop_moved: missing, malformed and named rows',
+                   (missing, missing_alone, malformed, malformed_alone, kept,
+                    json.loads(left)['lanes']),
+                   (None, False, None, '{',
+                    [('nifeos/r#5', stamp(now), 'c', True)],
+                    [{'pull_request': 'nifeos/r#5', 'since': stamp(now),
+                      'reason': 'c', 'task': True}]))
 
             # -- standing named wait --
             got = {}
@@ -14770,7 +14979,10 @@ def selftest(junior, module):
                     return rows_of()
 
             def claude_none(node, claude_seniors):
-                return claude_rows([node], claude_seniors, arrange=other_senior)
+                def arrange():
+                    other_senior()
+                    cap_sonnets()
+                return claude_rows([node], claude_seniors, arrange=arrange)
 
             sonnet_plain = sonnet_lane()
             got = {
@@ -14826,9 +15038,7 @@ def selftest(junior, module):
                 r = passing(gh)
                 expect('standing comes back: two due lanes with one free slot',
                        (rows_of(), len(idle_starts_in(r))),
-                       ([row_of('it waits for a senior that a pass starts', number=3,
-                                at='10:00', task=False),
-                         row_of('it waits for a senior that a pass starts', number=4,
+                       ([row_of('it waits for a senior that a pass starts', number=4,
                                 at='10:00', task=False)], 1))
 
             # -- standing file --
@@ -14892,9 +15102,15 @@ def selftest(junior, module):
                 got[f'{name} 180'] = make(over)
 
             held_pair('fork', lambda age: at_age(age, fork=True))
-            for label in ('needs-architect', 'needs-bench', 'parked'):
+            for label in ('needs-architect', 'needs-bench'):
                 held_pair(f'label {label}',
                           lambda age, label=label: at_age(age, labels=[label]))
+
+            def parked_at(age):
+                return at_age(age, labels=['parked'], comments=[],
+                              arrange=lambda: state_with(
+                                  reviews=[{'pull_request': sonnet_pr}]))
+            held_pair('label parked', parked_at)
             held_pair('review', lambda age: at_age(age, arrange=listed(sonnet_pr)))
             held_pair('untrusted', lambda age: at_age(age, author=stranger))
             held_pair('other host',
@@ -14941,8 +15157,12 @@ def selftest(junior, module):
                                                          at='09:00')],
             })
 
+            def waits_listed(age):
+                return listed_of(edited=age, commands=Commands({
+                    ('start', tree): lambda _argv: (1, '', 'nope', False)}))
+
             expect('standing three hours: a waits lane is a task at 180',
-                   (listed_of(edited=under), listed_of(edited=over)),
+                   (waits_listed(under), waits_listed(over)),
                    ([row_of('it waits for a senior that a pass starts', at='09:01', task=False)],
                     [row_of('it waits for a senior that a pass starts', at='09:00')]))
 
@@ -15066,7 +15286,10 @@ def selftest(junior, module):
                 with lanes(claude_seniors=1):
                     gh = Board(one)
                     r = passing(gh)
-                    got[case] = (len(starts_of(r)), len(gh.edits), r.code)
+                    got[case] = (sum(1 for call in starts_of(r)
+                                     if '--agent' in call
+                                     and call[call.index('--agent') + 1] == 'senior-engineer'),
+                                 len(gh.edits), r.code)
             expect('opus not due', got, dict.fromkeys(got, (0, 0, 0)))
 
             def waits(line, body='', comments=(), **changes):
