@@ -96,10 +96,6 @@ The maintainer skill points to nifeos/agent_workflow for the senior-model class 
 ### Dependencies
 
 none
-
-### Priority
-
-medium
 EOF
         # from agents/repo-owner.md: gh issue edit <N> -R <owner>/<repo> --title <title> --body-file <file>
         gh issue edit "$R" -R "$REPO" \
