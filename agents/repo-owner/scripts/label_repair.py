@@ -245,7 +245,7 @@ def selftest():
         ('one side ..', {'argv': ('o/..', '--owner', 'me')}, 2),
         ('leading -', {'argv': ('o/-r', '--owner', 'me')}, 2),
         ('no --owner', {'argv': ('o/r',)}, 2),
-        ('not Linux', {'platform': 'darwin'}, 3),
+        ('not Linux', {'platform': 'win32'}, 3),
         ('no lease issue', {'issue': False}, 1),
         ('no row', {'body': table(repo='o/other')}, 1),
         ('a stale row', {'body': table(heartbeat=stale)}, 1),

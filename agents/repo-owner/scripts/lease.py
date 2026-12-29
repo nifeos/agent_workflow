@@ -157,10 +157,10 @@ sleep = time.sleep
 def monotonic():
     """The clock of the lock, for holder and waiters: it counts the time a host is suspended.
 
-    `time.monotonic` stops then, on Linux and on macOS, so a holder that slept would write back a
-    table it read long ago. CLOCK_BOOTTIME counts that time on Linux, CLOCK_MONOTONIC on macOS.
+    `time.monotonic` stops then on Linux, so a holder that slept would write back a table it read
+    long ago. CLOCK_BOOTTIME counts that time.
     """
-    return time.clock_gettime(getattr(time, 'CLOCK_BOOTTIME', time.CLOCK_MONOTONIC))
+    return time.clock_gettime(time.CLOCK_BOOTTIME)
 
 
 def now():
@@ -692,8 +692,7 @@ def lock_cases():
         monotonic()
     finally:
         time.clock_gettime = real
-    cases.append(('the clock counts a suspended host', counted,
-                  [getattr(time, 'CLOCK_BOOTTIME', time.CLOCK_MONOTONIC)]))
+    cases.append(('the clock counts a suspended host', counted, [time.CLOCK_BOOTTIME]))
 
     def creates_of(hub):
         return [call for call in calls_of(hub, 'api') if call[1].endswith('/labels')]

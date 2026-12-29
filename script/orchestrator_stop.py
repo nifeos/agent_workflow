@@ -71,7 +71,6 @@ import os
 import re
 import signal
 import subprocess
-import sys
 import time
 import uuid
 
@@ -430,7 +429,7 @@ def interrupted_line(entry):
 
 # ---- the self-test -----------------------------------------------------------------------------
 
-# Above the largest pid that Linux and macOS give, so no made-up pid names a process.
+# Above the largest pid that Linux gives, so no made-up pid names a process.
 SEAT_PID, LANE_PID, CONTINUE_PID = 900000001, 900000002, 900000003
 
 
@@ -1012,7 +1011,7 @@ def selftest_launchers(expect, junior, say, scratch, person):
                 pid_files.append(os.path.join(home, f'{number}.pid'))
                 extra = {'FAKE_OPENCODE_PID_FILE': pid_files[-1]}
                 # an orphan is found only where the launcher is a subreaper
-                if number == 2 and sys.platform.startswith('linux'):
+                if number == 2:
                     extra['FAKE_OPENCODE_ORPHAN'] = '1'
                 done = subprocess.run(
                     [script, 'start', folder, brief, '--parent', 'none', '--detach',
