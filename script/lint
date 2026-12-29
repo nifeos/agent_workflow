@@ -99,10 +99,11 @@ When `script/hooks/refuse-rule-breaks` exists, it must be executable and pass it
 `script/visible_text`,
 `script/orchestrator`, `script/gh_reads`, `script/stable`,
 `script/stable_worktree`, `script/canary`, `script/close_pull_request`, `script/pull_request_body`,
-`script/heavy`,
+`script/pull_request_figures`, `script/heavy`,
 `script/short_wait.py`, `script/reproduction`, `script/rework_report`, `script/standard_senior.py`,
-`script/low_risk_review.py`, `script/review_wait`, `script/run_scratch.py` or `script/scratch_sweep`
-exists, it must be executable and `--selftest` must exit 0, and likewise for `script/opencode_junior`'s `check` and
+`script/low_risk_review.py`, `script/trial_review.py`, `script/review_wait`,
+`script/run_scratch.py`, `script/scratch_sweep` or `script/executive_checks` exists, it must be executable and `--selftest` must exit 0, and
+likewise for `script/opencode_junior`'s `check` and
 `script/owners`'s `check`.
 It runs `--selftest` of every executable regular file directly under `agents/<role>/scripts/`, so a
 role script's selftest cannot go unrun. Every executable regular file directly under `script/`,
@@ -187,7 +188,7 @@ OVER_LIMIT = {
     "agents/repo-owner.md": 108000,
     "agents/senior-engineer.md": 58000,
     "agents/shepherd.md": 31000,
-    "skills/queue/SKILL.md": 129000,
+    "skills/queue/SKILL.md": 126000,
     "skills/writing/SKILL.md": 26000,
 }
 LABEL_CREATORS = ("agents/repo-owner/scripts/palette.py",)
@@ -515,9 +516,9 @@ SELFTESTED = (
     "sandbox", "sandbox_egress.py", "sandbox_model.py", "sandbox_token.py", "visible_text",
     "owners", "review_wait",
     "orchestrator", "gh_reads", "stable", "stable_worktree", "canary", "close_pull_request",
-    "pull_request_body", "heavy", "short_wait.py", "reproduction", "rework_report",
-    "standard_senior.py",
-    "low_risk_review.py", "scratch_sweep", "run_scratch.py")
+    "pull_request_body", "pull_request_figures", "heavy", "short_wait.py", "reproduction",
+    "rework_report", "standard_senior.py",
+    "low_risk_review.py", "trial_review.py", "scratch_sweep", "run_scratch.py", "executive_checks")
 
 # The self-tests that take the longest, longest first, each a (name, argument). They start before
 # the others, so that the longest of all does not start last and add its whole time to the run.

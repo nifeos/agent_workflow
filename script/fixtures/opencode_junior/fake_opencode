@@ -8,6 +8,16 @@ prints, right after the first event, an event of type `text` whose part's text i
 each two-character sequence `\\n` (backslash, n) replaced by a newline, flushes it, and exits 0 at
 once; it neither starts a grandchild nor writes the pid file.
 
+When $FAKE_OPENCODE_INSTRUCTIONS is set, before its first event `run` reads `instructions` from
+OPENCODE_CONFIG_CONTENT (absent means no files) and makes a list of {"path", "content"} in that
+order. In the database $OPENCODE_DB it creates, if they are not there, `instruction_blob (hash text
+primary key, value text)` and `instruction_state (session_id text primary key, current_values
+text)`, whose `current_values` is a JSON object with `core/instructions` holding a hash of
+`instruction_blob`. When the session's list there differs from the new one, has the same length and
+has every entry in the new one, `run` prints one `error` event with type `unknown` and message
+`Instruction source core/instructions rendered an empty changed` and exits 1; otherwise it stores
+the new list under its SHA-256 and goes on as before.
+
 When $FAKE_OPENCODE_SILENT is set, `run` prints nothing in place of the first event, as a run that
 waits on its provider does; with none of the variables below it then sleeps with no event at all.
 
@@ -43,8 +53,10 @@ When $FAKE_OPENCODE_ZOMBIE is set it starts, in its own session,
 exit, which leaves the inner `sh` an orphan that has exited; the pid file names it. It then sleeps
 the number of seconds the variable holds and exits 3.
 """
+import hashlib
 import json
 import os
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -77,6 +89,43 @@ if sys.argv[1:3] == ['session', 'export'] and os.environ.get('FAKE_OPENCODE_EXPO
 if sys.argv[1:2] != ['run']:
     sys.exit(1)
 session = sys.argv[sys.argv.index('--session') + 1] if '--session' in sys.argv else 'ses_fake'
+if os.environ.get('FAKE_OPENCODE_INSTRUCTIONS'):
+    content = os.environ.get('OPENCODE_CONFIG_CONTENT')
+    settings = json.loads(content) if content else {}
+    entries = []
+    for path in settings.get('instructions') or []:
+        with open(path, encoding='utf-8') as f:
+            entries.append({'path': path, 'content': f.read()})
+    store = os.environ['OPENCODE_DB']
+    with sqlite3.connect(store) as db, db:
+        db.execute('create table if not exists instruction_blob '
+                   '(hash text primary key, value text)')
+        db.execute('create table if not exists instruction_state '
+                   '(session_id text primary key, current_values text)')
+        row = db.execute(
+            'select b.value from instruction_state s join instruction_blob b on b.hash = '
+            "json_extract(s.current_values, '$.\"core/instructions\"') "
+            'where s.session_id = ?', (session,)).fetchone()
+        previous = None
+        if row:
+            try:
+                previous = json.loads(row[0])
+            except (TypeError, ValueError):
+                previous = None
+        if (isinstance(previous, list) and previous != entries
+                and len(previous) == len(entries)
+                and all(entry in entries for entry in previous)):
+            print(json.dumps({'type': 'error', 'sessionID': session, 'error': {
+                'type': 'unknown',
+                'message': 'Instruction source core/instructions rendered an empty changed'}}),
+                flush=True)
+            sys.exit(1)
+        value = json.dumps(entries)
+        digest = hashlib.sha256(value.encode('utf-8')).hexdigest()
+        db.execute('insert or replace into instruction_blob (hash, value) values (?, ?)',
+                   (digest, value))
+        db.execute('insert or replace into instruction_state (session_id, current_values) '
+                   'values (?, ?)', (session, json.dumps({'core/instructions': digest})))
 if not os.environ.get('FAKE_OPENCODE_SILENT'):
     print(json.dumps({'type': 'step_start', 'sessionID': session}), flush=True)
 events = os.environ.get('FAKE_OPENCODE_EVENTS')
