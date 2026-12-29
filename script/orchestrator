@@ -69,7 +69,8 @@ the host's files on every call (`script/orchestrator_silent.py`). After those li
 `finding <days>d <text>` line for each finding of the daily wait check that is still present two
 days after it was first seen (`agents/repo-owner/scripts/findings.py`), and `findings: unread` when
 its state cannot be read, and `findings: last checked <YYYY-MM-DD>` when its state is two days old
-or more.
+or more. Finally, `status` prints `message <line>` for each non-empty line of `executive-message.md`
+beside the policy file, in order, or `message unread` when that file cannot be read.
 
 After the gate line, `status` also prints `last pass <the last line of pass.log>`, or `last pass
 none`, and then `timer <word>`: `off`, `on`, `unread`, or `<UnitFileState> and <ActiveState>` as
@@ -212,6 +213,13 @@ its names; and by lane/387-status-reasons: `script/orchestrator_resume.py` with 
 `load_findings`: provisional, minted 2026-12-28 (UTC) by lane/852-daily-waits-check.
 Provisional, minted 2026-12-28 (UTC) by lane/774-app-reads: `status --refresh` and
 `use_session_gh`.
+Provisional, minted 2026-12-28 (UTC) by lane/864-executive-checks (nifeos/agent_workflow#864):
+`executive_message_lines`, `MESSAGE_FILE` and `MESSAGE_SIZE_MAX`; and `script/executive_checks`
+with its commands `dial`, `waits`, `timer on` and `timer off` and its names, the heading `The
+executive's checks` and the sections `The hourly dial check` and `The daily waits check` of
+`skills/executive-checks/SKILL.md`, the files `agent-workflow-executive-dial.service`,
+`agent-workflow-executive-dial.timer`, `agent-workflow-executive-waits.service` and
+`agent-workflow-executive-waits.timer`, and `executive-message.md`.
 """
 
 import contextlib
@@ -226,6 +234,7 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -255,6 +264,8 @@ COMMANDS = ('pause', 'start', 'status', 'pass', 'stop')
 TIMER_COMMANDS = ('timer on', 'timer off')
 TIME_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
 LOCK_SUFFIX = '.lock'
+MESSAGE_FILE = 'executive-message.md'
+MESSAGE_SIZE_MAX = 16 * 1024
 
 _MODULES = {}
 
@@ -397,6 +408,37 @@ def state_line(module, state):
     return 'started' if since is None else f'{word} since {since}'
 
 
+def executive_message_lines(module):
+    """The lines of `executive-message.md` beside the policy file, or `message unread`."""
+    path = os.path.join(os.path.dirname(module.policy_path()), MESSAGE_FILE)
+    try:
+        handle = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return []
+    except OSError:
+        return ['message unread']
+    try:
+        try:
+            info = os.fstat(handle)
+            if not stat.S_ISREG(info.st_mode) or info.st_size > MESSAGE_SIZE_MAX:
+                return ['message unread']
+            parts, total = [], 0
+            while True:
+                chunk = os.read(handle, 65536)
+                if not chunk:
+                    break
+                parts.append(chunk)
+                total += len(chunk)
+                if total > MESSAGE_SIZE_MAX:
+                    return ['message unread']
+            text = b''.join(parts).decode('utf-8')
+        except (OSError, UnicodeDecodeError):
+            return ['message unread']
+    finally:
+        os.close(handle)
+    return ['message ' + line.strip() for line in text.splitlines() if line.strip()]
+
+
 def command_pause(module):
     """Write the paused gate, and count the runs still going."""
     module.set_gate(module.PAUSED)
@@ -500,6 +542,8 @@ def command_status(junior, module, count=None, timer=None, refresh=False):
     for line in load_silent().status_lines(junior, module, state, now):
         print(line)
     for line in load_findings().status_lines(passes.folder(module), now):
+        print(line)
+    for line in executive_message_lines(module):
         print(line)
     return 0
 
@@ -743,6 +787,44 @@ def selftest_cases():
                    (code, out.split('\n')[:4]),
                    (0, ['started', 'last pass none', 'timer off',
                         f'slots 0/4 {separator} launchable 0 {separator} queued 0']))
+
+        with scratch() as home:
+            message_file = os.path.join(home, 'executive-message.md')
+            missing = say('status', count=lambda: 0, **person)
+            with open(message_file, 'w', encoding='utf-8') as f:
+                f.write('first\n \nsecond\n')
+            filled = say('status', count=lambda: 0, **person)
+            os.unlink(message_file)
+            os.mkdir(message_file)
+            unread = say('status', count=lambda: 0, **person)
+            os.rmdir(message_file)
+            with open(message_file, 'w', encoding='utf-8') as f:
+                f.write('')
+            empty_file = say('status', count=lambda: 0, **person)
+
+            def message_out(told):
+                return [line for line in told[1].split('\n') if line.startswith('message ')]
+
+            expect('status prints executive-message lines',
+                   (missing[0], message_out(missing), filled[0], message_out(filled),
+                    unread[0], message_out(unread), empty_file[0], message_out(empty_file)),
+                   (0, [], 0, ['message first', 'message second'], 0, ['message unread'], 0, []))
+            os.unlink(message_file)
+            with open(message_file, 'wb') as f:
+                f.write(b'\xff\n')
+            bad_utf8 = say('status', count=lambda: 0, **person)
+            os.unlink(message_file)
+            with open(message_file, 'wb') as f:
+                f.write(b'x' * (MESSAGE_SIZE_MAX + 1))
+            too_big = say('status', count=lambda: 0, **person)
+            os.unlink(message_file)
+            os.symlink(message_file, message_file)
+            loop = say('status', count=lambda: 0, **person)
+            os.unlink(message_file)
+            expect('status prints unread executive-message lines',
+                   (bad_utf8[0], message_out(bad_utf8), too_big[0], message_out(too_big),
+                    loop[0], message_out(loop)),
+                   (0, ['message unread'], 0, ['message unread'], 0, ['message unread']))
 
         with scratch():
             path = module.default_state_path()

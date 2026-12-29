@@ -1,0 +1,9 @@
+[Unit]
+Description=Run the executive's daily waits check
+
+[Service]
+Type=oneshot
+Environment="PATH=@PATH@"
+EnvironmentFile=-%h/.config/agent_workflow/gateway/environment
+ExecStart=@CHECKOUT@/script/executive_checks waits
+TimeoutStartSec=15min

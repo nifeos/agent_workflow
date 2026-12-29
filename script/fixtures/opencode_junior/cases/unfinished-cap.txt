@@ -8,3 +8,6 @@ cap 4 exempt entries
 cap 5 a high-severity escaped defect
 cap 6 an issue that blocks unfinished work
 cap 7 an issue that an open lane pull request closes
+cap 20 what a pull request waits for
+cap 21 an issue at the end of a chain
+cap 22 comments and blocking of another shape
