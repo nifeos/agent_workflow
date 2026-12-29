@@ -47,7 +47,7 @@ STATE = os.environ['REHEARSAL_GITHUB']
 LOCK = STATE + '.lock'
 
 # triage.ISSUES_QUERY in agents/repo-owner/scripts/triage.py
-ISSUES_QUERY = '126724dc76488bc1ea6b49fdac9e8d71a8f23d9b2b6a967f2f8307a64a189686'
+ISSUES_QUERY = '65fb2dd2e4573e4baca37ead4784d0ce3991dcc761184499d7319e2d8a59c3c7'
 # EDITORS_QUERY in agents/repo-owner/scripts/trust.py
 EDITORS_QUERY = '682d5944f15d9f083bdb5667cba45f4b5b05302759a8ef8aa166ff1d9143306a'
 # triage.NATIVE_QUERY, triage.SET_PRIORITY_MUTATION and triage.SET_TYPE_MUTATION in the same file
@@ -82,7 +82,7 @@ DELETE_LABEL_QUERY = 'a9d29a6652cdce610fe40dbf150b794e953b00054c1ec3a78a6620a082
 # agents/repo-owner/scripts/deps.py
 REFUSALS_QUERY = '61563188cfa93c074505d3dd45800f4d1f2b39be70b82834a89faffcf3b07097'
 # WAITING_QUERY in agents/repo-owner/scripts/deps.py
-WAITING_QUERY = '110671ebcd781a2cef236bf6fa4d6f9ff5442512884e7b7a03896c71ddfc61a7'
+WAITING_QUERY = '1e1810ccbc58625ba59188e798a59e0f1fbf6e844330db684680b8c24b28dbd6'
 REFUSALS_OF_QUERY = '8c6c4f9a2fff29d93f332eff0ac69d94919fd6199aa700032058fdf206b61824'
 
 # What each query's caller sends beside `query`: its `--paginate` and `--slurp`, and each input
@@ -269,14 +269,16 @@ def graphql_node(found):
     return {
         'number': found['number'],
         'title': found['title'],
-        'createdAt': found['created_at'],
-        'updatedAt': found.get('updated_at') or found['created_at'],
+        'createdAt': found.get('created_at'),
+        'updatedAt': found.get('updated_at') or found.get('created_at'),
         'body': found['body'],
         'author': {'__typename': 'User', 'login': found['author']},
         'labels': {'nodes': [{'name': label} for label in found['labels']]},
         'assignees': {'nodes': [{'login': login} for login in found['assignees']]},
         'comments': {'nodes': found.get('comments', [])},
         'issueFieldValues': {'nodes': values},
+        'status': {'name': found.get('status', 'Backlog')},
+        'subIssues': {'totalCount': 0, 'nodes': []},
     }
 
 

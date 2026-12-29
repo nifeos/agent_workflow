@@ -13,34 +13,103 @@
 
 
 def gh_stand_in(tmp):
-    """A directory with a stand-in `gh` for the self-test parts that write only a repository read
-    or a DeepSeek review: `api repos/<owner>/<repo>` answers `{"private": false}`, `api --paginate`
-    answers `member`, and a GraphQL query answers an open pull request by a trusted author that
-    states `Security: no`. Returns the directory, to put first on PATH."""
+    """A directory with a stand-in `gh` for the self-test parts that write only a repository read,
+    a DeepSeek review or the proof of an issue start: `api repos/<owner>/<repo>` answers
+    `{"private": false}`, `api --paginate` answers `member`, a GraphQL query answers an open pull
+    request by a trusted author that states `Security: no`, and the reads of the proof for
+    `o/r#7` answer an open issue labelled `triaged` whose author and ready-label labeller are
+    trusted, with no sub-issue, no blocker and a `labeled` timeline event (`proof.json` beside the
+    stand-in changes those answers). Returns the directory, to put first on PATH."""
     bindir = os.path.join(tmp, 'gh-bin')
     os.makedirs(bindir, exist_ok=True)
     path = os.path.join(bindir, 'gh')
     script = '''#!/usr/bin/env python3
-import json, sys
+import json, os, sys
 args = sys.argv[1:]
+here = os.path.dirname(os.path.abspath(__file__))
+try:
+    with open(os.path.join(here, 'proof.json')) as f:
+        proof = json.load(f)
+except (OSError, ValueError):
+    proof = {}
+labels = proof.get('labels', ['triaged'])
+author = proof.get('author', 'member')
+status = proof.get('status')
+sub_issues = proof.get('sub_issues', [])
+assignees = proof.get('assignees', [])
+body = proof.get('body', '')
+events = proof.get('events', [{'event': 'labeled',
+                               'created_at': '2026-11-30T10:00:00Z',
+                               'label': 'triaged',
+                               'actor': {'login': 'member', 'type': 'User'},
+                               'app': False}])
+query = next((arg[len('query='):] for arg in args if arg.startswith('query=')), '')
+
+def write_state():
+    target = proof.get('write_state')
+    if not isinstance(target, dict):
+        return
+    os.makedirs(os.path.dirname(target['path']), exist_ok=True)
+    with open(target['path'], 'w') as f:
+        json.dump(target['state'], f)
+
 if args[:2] == ['api', 'graphql']:
-    print(json.dumps({'data': {'repository': {'pullRequest': {
-        'state': 'OPEN', 'isDraft': True, 'isCrossRepository': False,
-        'body': 'Security: no\\n', 'lastEditedAt': None,
-        'createdAt': '2026-01-01T00:00:00Z',
-        'author': {'__typename': 'User', 'login': 'member'},
-        'labels': {'totalCount': 0, 'nodes': []},
-        'files': {'totalCount': 0, 'nodes': []},
-        'closingIssuesReferences': {'totalCount': 0, 'nodes': []},
-        'comments': {'nodes': []}, 'reviews': {'nodes': []},
-        'headRefOid': '0' * 40, 'changedFiles': 0}}}}))
+    if 'fragment refusals on Issue' in query:
+        repository = {f'i{n}': {'blockedBy': {'nodes': []},
+                                'closedByPullRequestsReferences': {'nodes': []},
+                                'timelineItems': {'nodes': []}}
+                      for n in range(1, 30) if f'i{n}:issue' in query}
+        print(json.dumps({'data': {'repository': repository}}))
+    elif 'issues(first: 100' in query:
+        write_state()
+        node = {'number': 7, 'title': 't',
+                'labels': {'nodes': [{'name': name} for name in labels]},
+                'assignees': {'nodes': [{'login': login} for login in assignees]},
+                'createdAt': '2026-11-30T10:00:00Z',
+                'updatedAt': '2026-11-30T10:00:00Z',
+                'status': {'name': status},
+                'subIssues': {'totalCount': len(sub_issues),
+                              'nodes': [{'state': state} for state in sub_issues]},
+                'body': body, 'comments': {'nodes': []},
+                'closedByPullRequestsReferences': {'nodes': []},
+                'timelineItems': {'nodes': []},
+                'issueFieldValues': {'nodes': []},
+                'author': {'__typename': 'User', 'login': author}}
+        nodes = [node] if proof.get('listed', True) else []
+        print(json.dumps([{'data': {'repository': {'issues': {'nodes': nodes}}}}]))
+    elif 'issue(number:$number)' in query and 'closedByPullRequestsReferences' in query:
+        print(json.dumps({'data': {'repository': {'issue': {
+            'blockedBy': {'nodes': []},
+            'closedByPullRequestsReferences': {'nodes': []},
+            'timelineItems': {'nodes': []}}}}}))
+    else:
+        print(json.dumps({'data': {'repository': {'pullRequest': {
+            'state': 'OPEN', 'isDraft': True, 'isCrossRepository': False,
+            'body': 'Security: no\\n', 'lastEditedAt': None,
+            'createdAt': '2026-01-01T00:00:00Z',
+            'author': {'__typename': 'User', 'login': 'member'},
+            'labels': {'totalCount': 0, 'nodes': []},
+            'files': {'totalCount': 0, 'nodes': []},
+            'closingIssuesReferences': {'totalCount': 0, 'nodes': []},
+            'comments': {'nodes': []}, 'reviews': {'nodes': []},
+            'headRefOid': '0' * 40, 'changedFiles': 0}}}}))
     sys.exit(0)
 if args[:2] == ['api', '--paginate']:
     print('member')
     sys.exit(0)
+if len(args) >= 2 and args[0] == 'api' and '/timeline?' in args[1]:
+    print('\\n'.join([str(len(events)), *[json.dumps(event) for event in events]]))
+    sys.exit(0)
+if len(args) >= 3 and args[0] == 'api' and args[1] == 'repos/o/r/issues/7':
+    print(json.dumps({'number': 7, 'author': author, 'author_type': 'User',
+                      'labels': labels, 'pull_request': False}))
+    sys.exit(0)
 if len(args) == 2 and args[0] == 'api' and len(args[1].split('/')) == 3 \\
         and args[1].startswith('repos/'):
     print(json.dumps({'private': False}))
+    sys.exit(0)
+if args[:2] in (['issue', 'list'], ['pr', 'list']):
+    print('[]')
     sys.exit(0)
 sys.exit(1)
 '''
@@ -1048,8 +1117,8 @@ subprocess.run = run
 def selftest_seat_lanes(expect):
     """A repo-owner seat that starts seat lanes: both counted, concurrent, bounded by per_owner,
     never queued, held to the seat's repository and agent, and stopped when the seat ends or times
-    out; and the refusals of `--issue` outside a seat and inside a seat lane. Each numbered case is
-    one `expect`."""
+    out; `--issue` outside a seat as an ordinary lane, refused inside a seat lane, and the proof
+    and guard at the start of an ordinary issue lane. Each numbered case is one `expect`."""
     script = os.path.abspath(__file__)
     agent_id = os.path.join(os.path.dirname(script), 'agent_id')
     q = shlex.quote
@@ -1074,7 +1143,8 @@ def selftest_seat_lanes(expect):
                    and key not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID')}
             env['OPENCODE_BIN'] = STAND_IN
             env['GIT_CEILING_DIRECTORIES'] = os.path.dirname(os.path.realpath(tmp))
-            env['PATH'] = gh_stand_in(tmp) + os.pathsep + env.get('PATH', '')
+            gh_bin = gh_stand_in(tmp)
+            env['PATH'] = gh_bin + os.pathsep + env.get('PATH', '')
             ids = load_agent_id()
             ledger = ids.default_ledger()
             other = ids.mint(ledger, None, 'opencode', handle='ses_' + '5' * 26, model=FLASH,
@@ -1225,10 +1295,136 @@ def selftest_seat_lanes(expect):
 
                 refusal = ('opencode_junior: --issue starts a seat lane, which only a '
                            'repo-owner seat may start')
-                r = run('start', tmp, brief, '--agent', 'senior-engineer', '--parent', 'none',
-                        '--detach', '--issue', 'o/r#7')
-                expect('seat lane 8 --issue outside a seat is refused',
-                       (r.returncode, r.stderr.split('\n')[0]), (1, refusal))
+                proof_path = os.path.join(gh_bin, 'proof.json')
+
+                def set_proof(**changes):
+                    with open(proof_path, 'w', encoding='utf-8') as f:
+                        json.dump(changes, f)
+
+                def clear_proof():
+                    with contextlib.suppress(FileNotFoundError):
+                        os.unlink(proof_path)
+
+                def state_files():
+                    directory = os.path.dirname(session_path('x', '.json'))
+                    try:
+                        return {name for name in os.listdir(directory) if name.endswith('.json')}
+                    except FileNotFoundError:
+                        return set()
+
+                def ordinary_start():
+                    return run('start', tmp, brief, '--agent', 'senior-engineer',
+                               '--parent', 'none', '--detach', '--issue', 'o/r#7',
+                               FAKE_OPENCODE_SAY='done')
+
+                r = ordinary_start()
+                ordinary = session_of_text(r.stdout)
+                watched.append(ordinary)
+                if ordinary:
+                    run('wait', ordinary, '--timeout', '30')
+                    give_up = time.monotonic() + 30
+                    while launcher_running(ordinary) and time.monotonic() < give_up:
+                        time.sleep(0.05)
+                ordinary_state = (read_state(session_path(ordinary, '.json'))
+                                  if ordinary else None)
+                expect('seat lane 8 --issue outside a seat is an ordinary lane',
+                       (r.returncode, bool(ordinary), ordinary_state is not None
+                        and ordinary_state.get('seat_session') is None),
+                       (0, True, True))
+
+                set_proof(listed=False)
+                before = state_files()
+                r = ordinary_start()
+                clear_proof()
+                expect('launcher issue start: the proof refuses at the start',
+                       (r.returncode, r.stderr.split('\n')[0], state_files() == before,
+                        session_of_text(r.stdout)),
+                       (2, 'opencode_junior: senior refused: it is not an open issue',
+                        True, None))
+
+                other_session = 'ses_' + 'b' * 26
+                sessions_dir = os.path.dirname(session_path('x', '.json'))
+                os.makedirs(sessions_dir, exist_ok=True)
+                state_disk = session_path(other_session, '.json')
+                lock_disk = session_path(other_session, '.lock')
+                running = {'session': other_session, 'owner': f'opencode@{host}/{other}',
+                           'agent': 'senior-engineer', 'issue': 'o/r#7',
+                           'pull_request': None, 'status': 'running'}
+                second = ('opencode_junior: senior refused: a senior already runs or waits on '
+                          'o/r#7')
+                with open(state_disk, 'w', encoding='utf-8') as f:
+                    json.dump(running, f)
+                lock_fd = os.open(lock_disk, os.O_RDWR | os.O_CREAT, 0o600)
+                fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                try:
+                    r_state = ordinary_start()
+                finally:
+                    fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                    os.close(lock_fd)
+                    os.unlink(state_disk)
+                    os.unlink(lock_disk)
+                orchestrator = load_orchestrator()
+                queue_state = orchestrator.default_state_path()
+                with orchestrator.locked(queue_state):
+                    saved_queue_state = orchestrator.load_state(queue_state)
+                    queued_entry = {'args': {'session': other_session,
+                                             'agent': 'senior-engineer',
+                                             'issue': 'o/r#7', 'pull_request': None},
+                                    'owner': 'o', 'lane': 'o/r#7', 'reason': 'test',
+                                    'position': 1}
+                    orchestrator.save_state(
+                        queue_state, dict(saved_queue_state,
+                                          queue=[*saved_queue_state['queue'], queued_entry]))
+                try:
+                    r_queued = ordinary_start()
+                finally:
+                    orchestrator.save_state(queue_state, saved_queue_state)
+                seat_blocked_done = os.path.join(tmp, 'seat-blocked.done')
+                blocked_seat = write_script('blocked-seat.sh', [
+                    seat_line, lane_start('o/r#7', '"$SEAT"', 'blocked'),
+                    f'touch {q(seat_blocked_done)}'])
+                with open(state_disk, 'w', encoding='utf-8') as f:
+                    json.dump(running, f)
+                lock_fd = os.open(lock_disk, os.O_RDWR | os.O_CREAT, 0o600)
+                fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                try:
+                    r_blocked = run('start', tmp, brief, '--agent', 'repo-owner',
+                                    '--repository', 'o/r', '--parent', 'none', '--detach',
+                                    FAKE_OPENCODE_SAY='done',
+                                    FAKE_OPENCODE_RUN=f'sh {q(blocked_seat)}',
+                                    FAKE_OPENCODE_RUN_DONE=seat_blocked_done)
+                    blocked_seat_session = session_of_text(r_blocked.stdout)
+                    watched.append(blocked_seat_session)
+                    if blocked_seat_session:
+                        run('wait', blocked_seat_session, '--timeout', '60')
+                finally:
+                    fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                    os.close(lock_fd)
+                    os.unlink(state_disk)
+                    os.unlink(lock_disk)
+                expect('launcher issue start: a second start is refused',
+                       (r_state.returncode, r_state.stderr.split('\n')[0],
+                        r_queued.returncode, r_queued.stderr.split('\n')[0],
+                        first('blocked.code'), first('blocked.err')),
+                       (2, second, 2, second, '2', second))
+
+                write_running = {'path': state_disk, 'state': running}
+                set_proof(write_state=write_running)
+                lock_fd = os.open(lock_disk, os.O_RDWR | os.O_CREAT, 0o600)
+                fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                try:
+                    r_appears = ordinary_start()
+                finally:
+                    clear_proof()
+                    fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                    os.close(lock_fd)
+                    with contextlib.suppress(FileNotFoundError):
+                        os.unlink(state_disk)
+                    with contextlib.suppress(FileNotFoundError):
+                        os.unlink(lock_disk)
+                expect('launcher issue start: a state that appears during the proof refuses',
+                       (r_appears.returncode, r_appears.stderr.split('\n')[0]),
+                       (2, second))
 
                 junior_done = os.path.join(tmp, 'junior.done')
                 forged_home = os.path.join(tmp, 'forged')

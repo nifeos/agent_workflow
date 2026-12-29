@@ -12,6 +12,7 @@ PRIVATE SECURITY WORK. `private_reason` of `script/opencode_junior` reads `ADVIS
 or on the private fork of an advisory. No senior runs on Claude Opus, and no opencode senior is
 refused on a public security lane; the proof below, with `opencode_refusal` and
 `issue_opencode_refusal`, is left over with the Opus senior for nifeos/agent_workflow#867.
+`ready_time`, `issue_start_refusal` and `work_refusal` stay when #867 removes the rest.
 
 THE PROOF. An Opus senior starts only from what the pull request itself shows. `refusal` returns one
 line that says why no senior starts, or None. The first rule that holds decides:
@@ -61,6 +62,26 @@ None, with the time at which the label was set and the issue. The first rule tha
 It catches nothing: the caller turns an exception into a refusal. No reason holds text of the issue.
 Rules 5 to 7 are `work_refusal`, through which `script/standard_senior.py` shares them.
 
+THE PROOF OF AN ORDINARY ISSUE START. A detached `--issue` start from outside a launcher session
+is an ordinary lane. `issue_start_refusal` returns `(reason, time, issue)`: why no ordinary
+engineer starts on the issue, or None with the time at which a trusted account set a ready label
+and the issue as `triage.issues` gives it. The first rule that holds decides:
+
+1. the issue is not an open issue of its repository;
+2. `start_backlog` is false and its status is `Backlog`;
+3. it has open sub-issues;
+4. it is not ready: it is not triaged, it is held, or it is claimed (`triage.ready`);
+5. `ready_time` gives a reason: the history of the issue is too long to read, no ready label has a
+   `labeled` event whose newest event is not `unlabeled`, or the newest `labeled` event of those
+   labels was not set by a trusted account;
+6. `work_refusal` gives a reason: its author is not trusted and nobody has accepted it, test 4 of
+   the launchable test refuses it, another issue blocks it, or its Dependencies field was not read;
+7. otherwise `(None, time, issue)`.
+
+It catches nothing: the caller turns an exception into a refusal. No reason holds text of the
+issue. There is no `security` label test and no private test here; the launcher's `private_reason`
+refuses private security work before this is asked.
+
 The label, set on the issue by a trusted account, is the only proof of an issue's class. A line
 `Security: yes` in the body is not one: a body can be edited after a trusted person read it, and the
 text of an issue form is not a statement of the class. Every role whose token the `agents` App mints
@@ -98,7 +119,8 @@ Name: provisional, minted 2026-12-23 (UTC) in nifeos/agent_workflow#495, with it
 `opencode_line` are provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495. So are
 `SECURITY_LABEL`, `label_time` and `issue_refusal`. `work_refusal`: provisional, minted 2026-12-25
 (UTC) in nifeos/agent_workflow#556. `ADVISORY_FORK`: provisional, minted 2026-12-28 (UTC) in
-nifeos/agent_workflow#861.
+nifeos/agent_workflow#861. `ready_time` and `issue_start_refusal`: provisional, minted 2026-12-29
+(UTC) in nifeos/agent_workflow#943.
 """
 
 import re
@@ -127,6 +149,34 @@ def label_time(repository, number, trust, lists, run):
     return None, found[-1]['created_at']
 
 
+def ready_time(repository, number, labels, trust, lists, run):
+    """`(reason, time)`: the time at which a trusted account set a ready label on issue `number`
+    of `repository`, or a line that says why there is none. `labels` are the ready labels, `trust`
+    the repo-owner module, `lists` its trust lists and `run` runs `gh`. Each ready label is read
+    by itself; one with no `labeled` or `unlabeled` event, or whose newest such event is
+    `unlabeled`, is passed over, and the newest `labeled` event of the labels left decides."""
+    events = trust.timeline(repository, number, run=run)
+    if events is None:
+        return 'its history is too long to read', None
+    chosen = None
+    for label in labels:
+        found = [event for event in events if event.get('label') == label
+                 and event.get('event') in ('labeled', 'unlabeled')]
+        if not found:
+            continue
+        newest = max(found, key=lambda event: event['created_at'])
+        if newest['event'] == 'unlabeled':
+            continue
+        if chosen is None or newest['created_at'] > chosen['created_at']:
+            chosen = newest
+    if chosen is None:
+        return 'no event shows who set a ready label', None
+    # the login of an untrusted account is never printed
+    if not trust.author_trusted(chosen['actor']['login'], trust.wait_trust(lists)):
+        return 'the ready label was not set by a trusted account', None
+    return None, chosen['created_at']
+
+
 def issue_refusal(repository, number, triage, deps, trust, settings, lists, run, reads=None):
     """`(reason, time, issue)`: why no Opus senior starts on issue `number` of `repository`, or
     None with the time of the label `security` and the issue as `triage.issues` gives it; the
@@ -144,6 +194,33 @@ def issue_refusal(repository, number, triage, deps, trust, settings, lists, run,
     if not triage.ready([issue], settings['labels']):
         return 'it is not ready: it is not triaged, is held, or is claimed', None, None
     reason, time = label_time(repository, number, trust, lists, run)
+    if reason is not None:
+        return reason, None, None
+    reason = work_refusal(repository, number, deps, trust, settings, lists, run, reads)
+    if reason is not None:
+        return reason, None, None
+    return None, time, issue
+
+
+def issue_start_refusal(repository, number, triage, deps, trust, settings, lists, run,
+                        reads=None, current=None, start_backlog=True):
+    """`(reason, time, issue)`: why no ordinary engineer starts on issue `number` of
+    `repository`, or None with the time of a ready label and the issue as `triage.issues` gives
+    it; time and issue are None with a reason. The arguments are as `issue_refusal` takes them,
+    with `reads` answering `issues`, `edges` and `refusals` as there. `current` is the aware time
+    `triage.ready` reads, and with `start_backlog` false an issue whose status is `Backlog` is
+    refused."""
+    issues = triage.issues if reads is None else reads.issues
+    issue = next((one for one in issues(repository) if one['number'] == number), None)
+    if issue is None:
+        return 'it is not an open issue', None, None
+    if not start_backlog and issue.get('status') == 'Backlog':
+        return 'it is in Backlog', None, None
+    if issue.get('open_sub_issues', 0) > 0:
+        return 'it has open sub-issues', None, None
+    if not triage.ready([issue], settings['labels'], current=current):
+        return 'it is not ready: it is not triaged, is held, or is claimed', None, None
+    reason, time = ready_time(repository, number, settings['labels']['ready'], trust, lists, run)
     if reason is not None:
         return reason, None, None
     reason = work_refusal(repository, number, deps, trust, settings, lists, run, reads)

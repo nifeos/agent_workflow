@@ -109,7 +109,8 @@ public. An issue carrying `needs-bench` or `needs-architect`, or whose title is 
 does not count and is not walked through. `cycles` holds one tuple of display refs for each strongly
 connected group of two or more accepted open issues and one for each self edge. It holds the refs of
 private issues too, so a caller prints a cycle with `circle_text`, which puts `a private repository`
-in place of each. `WAITING_QUERY`, `waiting_graph` and `waiting_order` are provisional, minted
+in place of each. A graph whose distinct issues over all pages are not the `issueCount` of the last
+page is incomplete and raises `Failure`. `WAITING_QUERY`, `waiting_graph` and `waiting_order` are provisional, minted
 2026-12-26 (UTC) by lane/706-waiting-issues. `circle_text` and `PRIVATE_REF` are provisional, minted
 2026-12-28 (UTC) by lane/475-cleanup-third-batch. The key `edges` of `waiting_graph` is provisional,
 minted 2026-12-28 (UTC) by lane/852-daily-waits-check. The third field `native` of an edge of
@@ -187,7 +188,9 @@ query($search: String!, $endCursor: String) {
     issueCount
     pageInfo { hasNextPage endCursor }
     nodes { ... on Issue {
-      number title state body updatedAt
+      number title state body createdAt updatedAt
+      status { name }
+      subIssues(first: 100) { totalCount nodes { state } }
       repository { nameWithOwner isPrivate }
       author { __typename login }
       labels(first: 100) { nodes { name } }
@@ -567,8 +570,9 @@ def waiting_graph(settings, trusted=None, run=gh):
     describes; `edges` is the sorted list of `(blocker, blocked, native)` triples, `native` true
     when a native `blockedBy` link states the edge, also when a `Blocked-by:` or `Blocks:` line
     states it too, and false when only a text line states it.
-    Raises `Failure` when the answer is malformed or has more open issues than GitHub search
-    returns."""
+    Raises `Failure` when the answer is malformed, has more open issues than GitHub search
+    returns, or the distinct issues read over all pages are not the `issueCount` of the last page;
+    an incomplete graph says `the waiting graph is incomplete: <seen> of <count> open issues`."""
     def malformed():
         return Failure('the waiting graph is malformed')
 
@@ -585,6 +589,7 @@ def waiting_graph(settings, trusted=None, run=gh):
     if not isinstance(pages, list):
         raise malformed()
     issues, native = {}, {}
+    seen = set()
     for page in pages:
         if not isinstance(page, dict) or not isinstance(page.get('data'), dict):
             raise malformed()
@@ -611,6 +616,7 @@ def waiting_graph(settings, trusted=None, run=gh):
                     or not isinstance(repository.get('nameWithOwner'), str)
                     or not isinstance(repository.get('isPrivate'), bool)):
                 raise malformed()
+            seen.add((repository['nameWithOwner'], number))
             blocked = node.get('blockedBy')
             if (not isinstance(blocked, dict) or type(blocked.get('totalCount')) is not int
                     or not isinstance(blocked.get('nodes'), list)
@@ -643,6 +649,8 @@ def waiting_graph(settings, trusted=None, run=gh):
             key = ref.lower()
             issues[key] = issue
             native[key] = targets
+    if pages and len(seen) != count:
+        raise Failure(f'the waiting graph is incomplete: {len(seen)} of {count} open issues')
     accepted = {key: issue for key, issue in issues.items() if issue['accepted']}
     raw_edges = {}
     for key, issue in accepted.items():
@@ -2360,8 +2368,9 @@ def selftest_body():
                               'nodes': blockers}}
 
     def waiting_reply(pages):
+        total = sum(len(nodes) for nodes in pages)
         return json.dumps([{'data': {'search': {
-            'issueCount': len(nodes), 'nodes': nodes,
+            'issueCount': total, 'nodes': nodes,
             'pageInfo': {'hasNextPage': False, 'endCursor': None}}}}
             for nodes in pages])
 
@@ -2407,6 +2416,29 @@ def selftest_body():
                    sorted(paged['issues'])),
                   (1, ('api', 'graphql', '--paginate', '--slurp'), True, True,
                    ['o/r#90', 'o/r#91'])))
+
+    def waiting_counted(pages, count):
+        reply = json.loads(waiting_reply(pages))
+        for page in reply:
+            page['data']['search']['issueCount'] = count
+        return json.dumps(reply)
+
+    more_pages, _calls = waiting_read(waiting_reply([
+        [waiting_node(150, 'low')], [waiting_node(151, 'high')]]))
+    cases.append(('waiting graph: two pages with every node counted pass',
+                  sorted(more_pages['issues']), ['o/r#150', 'o/r#151']))
+    short, _calls = waiting_read(waiting_counted([
+        [waiting_node(152, 'low')], [waiting_node(153, 'low')]], 3))
+    cases.append(('waiting graph: fewer nodes than issueCount raise', short,
+                  'Failure: the waiting graph is incomplete: 2 of 3 open issues'))
+    over, _calls = waiting_read(waiting_counted([
+        [waiting_node(154, 'low')], [waiting_node(155, 'low')]], 1))
+    cases.append(('waiting graph: more nodes than issueCount raise', over,
+                  'Failure: the waiting graph is incomplete: 2 of 1 open issues'))
+    repeated, _calls = waiting_read(waiting_reply([
+        [waiting_node(156, 'low')], [waiting_node(156, 'low')]]))
+    cases.append(('waiting graph: a repeated issue does not count twice', repeated,
+                  'Failure: the waiting graph is incomplete: 1 of 2 open issues'))
 
     def waiting_changed(change, number=1, priority='low', **given):
         node = waiting_node(number, priority, **given)
