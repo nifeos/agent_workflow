@@ -198,6 +198,7 @@ def runs(tmp):
         ['shell', {'command': 'script/executive_checks set slots 4'}, 'executive'],
         ['shell', {'command': 'git push origin main'}, 'lane'],
         ['edit', {'path': 'agent_workflow/directions.md', 'workdir': str(config)}, 'executive'],
+        ['edit', {'path': 'agent_workflow/directions.md', 'workdir': 'config'}, 'executive'],
     ]
     exec_cases = []
     for index, (tool, inp, _) in enumerate(exec_refused):

@@ -5,6 +5,7 @@
 // Provisional name, minted 2026-12-29 (UTC) in nifeos/agent_workflow#931.
 
 import { spawnSync } from "node:child_process";
+import { isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const GUARD = fileURLToPath(new URL("../../../script/executive_guard", import.meta.url));
@@ -14,9 +15,20 @@ export default {
   async setup(ctx: any) {
     ctx.tool.hook("execute.before", async (e: any) => {
       if (e.agent !== "executive") return;
-      const cwd = typeof e.input?.workdir === "string" && e.input.workdir !== ""
-        ? e.input.workdir
-        : ctx.location?.directory;
+      const workdir = e.input?.workdir;
+      const directory = ctx.location?.directory;
+      let cwd;
+      if (typeof workdir === "string" && workdir !== "") {
+        if (isAbsolute(workdir)) {
+          cwd = workdir;
+        } else if (typeof directory === "string" && directory !== "") {
+          cwd = resolve(directory, workdir);
+        } else {
+          cwd = workdir;
+        }
+      } else {
+        cwd = directory;
+      }
       const r = spawnSync(GUARD, [], {
         input: JSON.stringify({ agent: e.agent, tool: e.tool, input: e.input, cwd }),
         encoding: "utf8",

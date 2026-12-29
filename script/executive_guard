@@ -19,7 +19,7 @@ The guard does not analyse a program's body: a python heredoc or standard-input 
 ```
 
 Name: provisional, minted 2026-12-29 (UTC) by lane/864-executive-deepseek: `script/executive_guard`,
-`refusal`, `allowed_edit`, `main`, `selftest`, the plugin
+`refusal`, `allowed_edit`, `main`, `selftest`, `TRIAL_REVIEW`, the plugin
 `opencode/plugins/executive_guard/index.ts`, `executive-guard.report`, `executive-guard.log` and the
 `would refuse` line; names added by this lane are provisional too.
 """
@@ -66,6 +66,7 @@ REVIEW = 'the executive does not merge, arm or review a pull request'
 ORCHESTRATOR = 'the executive runs of orchestrator only status or pass --dry-run'
 CHECKS = 'the executive runs no timer or check command, only set'
 TRIAGE = 'the executive runs of triage.py only set-priority, hold and its reads'
+TRIAL_REVIEW = 'the executive runs of trial_review.py only status and score'
 SERVICE = 'the executive changes no service or timer'
 CRONTAB = 'the executive changes no crontab'
 GH_SETTINGS = 'the executive does not change repository settings, secrets or rulesets'
@@ -79,7 +80,9 @@ READ_PROGRAMS = frozenset(('cat', 'head', 'tail', 'less', 'grep', 'egrep', 'fgre
                            'stat', 'diff', 'cmp', 'sha256sum', 'cksum', 'awk'))
 SIX_RUNNERS = frozenset(('python', 'python3', 'sh', 'bash', 'dash', 'uv'))
 SCRIPT_PROGRAMS = frozenset(('opencode_junior', 'executive_checks', 'executive_guard',
-                             'orchestrator', 'orchestrator.py', 'triage.py', 'post_review'))
+                             'orchestrator', 'orchestrator.py', 'triage.py', 'trial_review.py',
+                             'post_review'))
+GRAPHQL_QUERY_INPUT = re.compile(r"""query["']?=["']?[@$`]""", re.IGNORECASE)
 GIT_READ_SUBS = frozenset(('status', 'log', 'diff', 'show', 'rev-parse', 'rev-list', 'cat-file',
                            'ls-files', 'ls-tree', 'blame', 'describe', 'grep', 'merge-base',
                            'ls-remote', 'archive'))
@@ -93,9 +96,6 @@ SYSTEMCTL_OK = frozenset(('status', 'show', 'list-timers', 'list-units', 'list-u
                           'is-active', 'is-enabled', 'cat'))
 TMUX_OK = frozenset(('capture-pane', 'ls', 'list-sessions', 'list-panes', 'display-message'))
 LAUNCHER_OK = frozenset(('status', 'routes', 'session-config'))
-GH_VALUE_OPTIONS = frozenset(('-R', '--repo', '--hostname', '-H', '--header', '-q', '--jq',
-                              '-t', '--template', '-p', '--preview', '--cache', '-f', '-F',
-                              '--field', '--raw-field', '--input', '-X', '--method'))
 GH_PUBLIC_WRITES = frozenset((('issue', 'create'), ('issue', 'comment'), ('issue', 'edit'),
                               ('pr', 'comment'), ('pr', 'edit'), ('pr', 'create'),
                               ('pr', 'review')))
@@ -162,7 +162,7 @@ def resolve_path(path, env, cwd):
 
 
 def edit_paths_refusal(paths, event, env):
-    cwd = event.get('cwd') or os.getcwd()
+    cwd = os.path.abspath(event.get('cwd') or os.getcwd())
     target = os.path.realpath(policy_file(env))
     for path in paths:
         real = resolve_path(path, env, cwd)
@@ -193,8 +193,33 @@ def leading_options(rest):
     return rest[:i], rest[i:]
 
 
+def shell_short_cluster(word):
+    return ((word.startswith('-') and not word.startswith('--'))
+            or (word.startswith('+') and not word.startswith('++')))
+
+
+def shell_option_takes_value(word):
+    if word in ('-o', '+o', '-O', '+O', '--rcfile', '--init-file'):
+        return True
+    return shell_short_cluster(word) and word[-1:] in ('o', 'O')
+
+
+def shell_leading_options(rest):
+    options = []
+    i = 0
+    while i < len(rest) and (rest[i].startswith('-') or rest[i].startswith('+')):
+        word = rest[i]
+        options.append(word)
+        i += 1
+        if shell_option_takes_value(word) and i < len(rest):
+            i += 1
+    return options, rest[i:]
+
+
 def holds_c(option):
-    return not option.startswith('--') and 'c' in option[1:]
+    if option in ('-c', '+c'):
+        return True
+    return shell_short_cluster(option) and 'c' in option[1:]
 
 
 def peel(program, rest):
@@ -202,24 +227,30 @@ def peel(program, rest):
     unanalysed = False
     while True:
         if program in SIX_RUNNERS:
-            options, operand = leading_options(rest)
             if program in ('sh', 'bash', 'dash'):
+                options, operand = shell_leading_options(rest)
                 if any(holds_c(option) for option in options) or not operand:
                     unanalysed = True
                     break
-            if program in ('python', 'python3'):
-                if any(holds_c(option) for option in options):
-                    unanalysed = True
-                    break
-            if program == 'uv':
-                if operand[:1] == ['run']:
-                    program, rest = hook.program_of(operand[1:])
-                    if program is None:
-                        return None, [], unanalysed
-                    continue
                 rest = operand
             else:
-                rest = operand
+                options, operand = leading_options(rest)
+                if program in ('python', 'python3'):
+                    if any(holds_c(option) for option in options):
+                        unanalysed = True
+                        break
+                    rest = operand
+                elif program == 'uv':
+                    if operand[:1] == ['run']:
+                        after = operand[1:]
+                        if after and after[0].startswith('-'):
+                            unanalysed = True
+                            break
+                        program, rest = hook.program_of(after)
+                        if program is None:
+                            return None, [], unanalysed
+                        continue
+                    rest = operand
             if rest:
                 base = os.path.basename(rest[0])
                 if base in SCRIPT_PROGRAMS:
@@ -232,6 +263,8 @@ def peel(program, rest):
         program = 'triage'
     elif program == 'orchestrator.py':
         program = 'orchestrator'
+    elif program == 'trial_review.py':
+        program = 'trial_review'
     return program, rest, unanalysed
 
 
@@ -277,15 +310,27 @@ def branch_ok(args):
     return True
 
 
+def git_output_arg(arg):
+    if arg == '-o' or arg.startswith('-o'):
+        return True
+    if arg == '--output' or arg.startswith('--output='):
+        return True
+    return arg.startswith('-') and not arg.startswith('--') and 'o' in arg[1:]
+
+
 def git_refusal(rest):
     sub, args, _cvals, _cdirs = hook.parse_git(rest)
     if sub is None:
         return None
     reason = f'the executive does not change a repository (git {sub})'
     if sub in GIT_READ_SUBS:
+        if (sub in ('diff', 'log', 'show', 'archive')
+                and any(git_output_arg(arg) for arg in args)):
+            return reason
         return None
     if sub == 'fetch':
-        if any(':' in arg for arg in args if not arg.startswith('-')):
+        if any(':' in arg or '_q_' in arg or arg.startswith('+')
+               for arg in args if not arg.startswith('-')):
             return reason
         return None
     if sub == 'reflog':
@@ -308,50 +353,63 @@ def gh_parts(rest):
     has_input = False
     words = []
     i = 0
-    while i < len(rest):
+    n = len(rest)
+    while i < n:
         token = rest[i]
-        if token in ('-X', '--method'):
-            if i + 1 < len(rest):
-                method = rest[i + 1]
-            i += 2
-            continue
-        if token.startswith('-X='):
-            method = token[3:]
-            i += 1
-            continue
-        if token.startswith('--method='):
-            method = token.split('=', 1)[1]
-            i += 1
-            continue
-        if token.startswith('-X') and len(token) > 2:
-            method = token[2:]
-            i += 1
-            continue
-        if token == '--input' or token.startswith('--input='):
-            has_input = True
-            has_field = True
-            i += 2 if token == '--input' and i + 1 < len(rest) else 1
-            continue
-        if token in ('-f', '-F', '--field', '--raw-field'):
-            has_field = True
-            i += 2 if i + 1 < len(rest) else 1
-            continue
-        if (token.startswith('-f') or token.startswith('-F')) and len(token) > 2:
-            has_field = True
-            i += 1
-            continue
-        if token.startswith('--field=') or token.startswith('--raw-field='):
-            has_field = True
-            i += 1
-            continue
-        if token.startswith('-'):
-            if token in GH_VALUE_OPTIONS:
-                i += 2
-            else:
-                i += 1
-            continue
-        words.append(token)
         i += 1
+        if token.startswith('--'):
+            name, equals, _ = token[2:].partition('=')
+            if name == 'method':
+                if equals:
+                    method = token.split('=', 1)[1]
+                elif i < n:
+                    method = rest[i]
+                    i += 1
+            elif name == 'input':
+                has_input = True
+                has_field = True
+                if not equals and i < n:
+                    i += 1
+            elif name in ('field', 'raw-field'):
+                has_field = True
+                if not equals and i < n:
+                    i += 1
+            elif name in ('repo', 'hostname', 'header', 'jq', 'template', 'preview', 'cache'):
+                if not equals and i < n:
+                    i += 1
+            continue
+        if token == '-':
+            words.append(token)
+            continue
+        if not token.startswith('-'):
+            words.append(token)
+            continue
+        if not any(ch.isalpha() for ch in token[1:]):
+            continue
+        chars = token[1:]
+        j = 0
+        while j < len(chars):
+            ch = chars[j]
+            after = chars[j + 1:]
+            if ch == 'X':
+                if after.startswith('='):
+                    after = after[1:]
+                if after:
+                    method = after
+                elif i < n:
+                    method = rest[i]
+                    i += 1
+                break
+            if ch in ('f', 'F'):
+                has_field = True
+                if not after and i < n:
+                    i += 1
+                break
+            if ch in ('R', 'H', 'q', 't', 'p'):
+                if not after and i < n:
+                    i += 1
+                break
+            j += 1
     return method, has_field, has_input, words
 
 
@@ -369,7 +427,8 @@ def gh_refusal(rest, raw, env):
         method_name = method.upper() if method else ('POST' if has_field else 'GET')
         if verb == 'graphql':
             low = raw.lower()
-            if has_input or any(word in low for word in ('mutation', 'subscription', 'query=@')):
+            if (has_input or 'mutation' in low or 'subscription' in low
+                    or GRAPHQL_QUERY_INPUT.search(raw)):
                 return GH_API_WRITE
         elif method_name != 'GET':
             return GH_API_WRITE
@@ -396,7 +455,8 @@ def program_refusal(program, rest, raw, env, unanalysed):
     if program in ('claude', 'opencode'):
         return START
     if program == 'tmux':
-        if tmux_subcommand(rest) not in TMUX_OK:
+        if (tmux_subcommand(rest) not in TMUX_OK
+                or any(token in ('_', '_q_') for token in rest)):
             return START
     if program == 'opencode_junior':
         if after_leading_options(rest) not in LAUNCHER_OK:
@@ -411,6 +471,8 @@ def program_refusal(program, rest, raw, env, unanalysed):
         return None if rest[:1] == ['set'] else CHECKS
     if program == 'triage':
         return None if rest[:1] and rest[0] in TRIAGE_OK else TRIAGE
+    if program == 'trial_review':
+        return None if rest[:1] in (['status'], ['score']) else TRIAL_REVIEW
     if program == 'systemctl':
         return None if after_leading_options(rest) in SYSTEMCTL_OK else SERVICE
     if program == 'crontab':
@@ -426,7 +488,7 @@ def extra_files_changed(program, args, original):
     if program in ('touch', 'rm', 'unlink', 'rmdir', 'mkdir', 'shred', 'mv'):
         return [arg for arg in args if not arg.startswith('-')]
     if program == 'sed' and any(re.match(r'-[A-Za-z]*i', arg) or arg == '--in-place'
-                                for arg in args):
+                                or arg.startswith('--in-place=') for arg in args):
         operands = []
         script_given = False
         i = 0
@@ -437,6 +499,10 @@ def extra_files_changed(program, args, original):
                 i += 2
                 continue
             if token.startswith('--expression=') or token.startswith('--file='):
+                script_given = True
+                i += 1
+                continue
+            if (token.startswith('-e') or token.startswith('-f')) and len(token) > 2:
                 script_given = True
                 i += 1
                 continue
@@ -452,7 +518,7 @@ def extra_files_changed(program, args, original):
 
 
 def shell_refusal(command, event, env):
-    cwd = event.get('cwd') or os.getcwd()
+    cwd = os.path.abspath(event.get('cwd') or os.getcwd())
     policy = policy_file(env)
     policy_real = os.path.realpath(policy)
     for original_tokens in hook.simple_commands(command):
@@ -643,6 +709,8 @@ def selftest():
             'git ls-remote', 'git reflog', 'git reflog show', 'git remote -v',
             'git worktree list', 'git stash list', 'git branch --show-current',
             'git archive HEAD',
+            'bash -euo pipefail script.sh',
+            'uv run script/orchestrator.py status',
             'tmux capture-pane -p -t opencode', 'tmux ls', 'tmux list-panes',
             'script/opencode_junior status',
             'script/orchestrator status', 'script/orchestrator pass --dry-run',
@@ -654,6 +722,9 @@ def selftest():
             'gh api graphql -f query=query { viewer { login } }',
             "gh api -H 'X: y' graphql -f query='query { viewer { login } }'",
             'gh api -X GET search/issues -f q=x',
+            ("gh api graphql -F owner=o -f query='query($owner: String!) "
+             "{ viewer { login } }'"),
+            'gh api -i repos/o/r',
             'gh pr view 1',
             f'cat {policy}',
             "sed -i 's/v1/v2/' directions.md",
@@ -668,6 +739,9 @@ def selftest():
             ('python3 agents/repo-owner/scripts/triage.py hold nifeos/agent_workflow 1 '
              '--label needs-owner'),
             'python3 agents/repo-owner/scripts/triage.py list nifeos/agent_workflow',
+            'script/trial_review.py status',
+            ('python3 script/trial_review.py score nifeos/agent_workflow#1 --claude 1 '
+             '--deepseek 1 --missed 0 --wrong-claude 0 --wrong-deepseek 0'),
         ]
         for command in allowed_shells:
             expect(f'allowed shell: {command!r}', shell(command), None)
@@ -687,6 +761,8 @@ def selftest():
             ('python3 script/opencode_junior continue ses_x', START),
             ('tmux new-session x', START),
             ('tmux send-keys -t x y', START),
+            ('tmux capture-pane -p -t x \\; send-keys -t x y Enter', START),
+            ("tmux capture-pane -p ';' send-keys -t x y", START),
             ('git commit -m x', 'the executive does not change a repository (git commit)'),
             ('git -C . push', 'the executive does not change a repository (git push)'),
             ('git merge origin/main', 'the executive does not change a repository (git merge)'),
@@ -697,6 +773,14 @@ def selftest():
             ('git reflog delete', 'the executive does not change a repository (git reflog)'),
             ('git fetch origin main:main',
              'the executive does not change a repository (git fetch)'),
+            ("git fetch origin 'main:main'",
+             'the executive does not change a repository (git fetch)'),
+            ('git fetch origin +main',
+             'the executive does not change a repository (git fetch)'),
+            ('git diff --output=executive-guard.report HEAD',
+             'the executive does not change a repository (git diff)'),
+            ('git archive -o executive-guard.report HEAD',
+             'the executive does not change a repository (git archive)'),
             ('gh pr merge 1', REVIEW),
             ('gh pr ready 1', REVIEW),
             ('gh pr review 1 --approve', REVIEW),
@@ -721,8 +805,14 @@ def selftest():
             ('gh api -fbody=x repos/o/r/issues/1/comments', GH_API_WRITE),
             ('gh api repos/o/r --raw-field=body=x', GH_API_WRITE),
             ('gh api repos/o/r/issues/1/comments -f body=x', GH_API_WRITE),
+            ('gh api -iXDELETE repos/o/r', GH_API_WRITE),
+            ('gh api repos/o/r -if body=x', GH_API_WRITE),
             ('gh api graphql --input m.json', GH_API_WRITE),
             ('gh api graphql -F query=@m.graphql', GH_API_WRITE),
+            ("gh api graphql -F query='@/tmp/m.graphql'", GH_API_WRITE),
+            ('gh api graphql -F query="@/tmp/m.graphql"', GH_API_WRITE),
+            ('gh api graphql -f query="$(cat /tmp/m.graphql)"', GH_API_WRITE),
+            ('gh api graphql -f query="$Q"', GH_API_WRITE),
             ("gh api graphql -f 'query=mutation { x }'", GH_API_WRITE),
             ('gh api graphql -f \'query=mutation { setIssueFieldValue(input: {issueId: "I", '
              'issueFields: [{fieldId: "other", singleSelectOptionId: "O"}]}) { issue { id } } }\'',
@@ -735,11 +825,22 @@ def selftest():
             ('script/executive_checks dial', CHECKS),
             ('script/executive_checks start', CHECKS),
             ('python3 agents/repo-owner/scripts/triage.py migrate --write 1', TRIAGE),
+            ('script/trial_review.py next', TRIAL_REVIEW),
+            ('script/trial_review.py again nifeos/agent_workflow#1', TRIAL_REVIEW),
+            ('python3 script/trial_review.py carry nifeos/agent_workflow#1', TRIAL_REVIEW),
             ("sh -c 'git push'", UNANALYSED),
+            ("bash -euo pipefail -c 'git push origin main'", UNANALYSED),
+            ("bash -o pipefail -c 'git push origin main'", UNANALYSED),
+            ("bash -eu -o pipefail -c 'git commit -m x'", UNANALYSED),
+            ("bash -O extglob -c 'git push origin main'", UNANALYSED),
+            ("bash -euo pipefail <<'E'\ngit push origin main\nE", UNANALYSED),
+            ('bash -euo pipefail script/orchestrator.py pause', ORCHESTRATOR),
             ("python3 -c 'x'", UNANALYSED),
             ('xargs cat', XARGS),
             ('uv run script/orchestrator.py start', ORCHESTRATOR),
             ('uv run git push', 'the executive does not change a repository (git push)'),
+            ('uv run --no-project git push', UNANALYSED),
+            ('uv run --with x git push', UNANALYSED),
             ('script/post_review post o/r#1 a b', REVIEW),
             ('script/orchestrator pause', ORCHESTRATOR),
             ('script/orchestrator pass', ORCHESTRATOR),
@@ -754,11 +855,16 @@ def selftest():
             ('rm executive-guard.log', EDIT_ONLY),
             ('rm gateway/environment', EDIT_ONLY),
             ('sed -i s/a/b/ waits.py', EDIT_ONLY),
+            ('sed --in-place=.bak s/a/b/ waits.py', EDIT_ONLY),
+            ('sed -i -es/a/b/ waits.py', EDIT_ONLY),
             (f'rm "{policy}"', WRITE_POLICY),
             (f'rm -rf "{pdir}"', EDIT_ONLY),
         ]
         for command, want in refused_shells:
             expect(f'refused shell: {command!r}', shell(command), want)
+        expect('refused relative cwd touch',
+               shell('touch executive-guard.report',
+                     cwd=os.path.relpath(pdir, os.getcwd())), EDIT_ONLY)
 
         expect('refused subagent', refusal(
             {'agent': 'executive', 'tool': 'subagent',
