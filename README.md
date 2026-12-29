@@ -157,6 +157,9 @@ is left behind. `script/rehearsal --list` prints its scenarios:
   its pull request, and a record that names the issue is put in the place of the second
   (nifeos/agent_workflow#554). It fails when the first is recorded, or when `junior-start` leaves
   the other waiting for the next pass.
+- `instructions-reordered`: a session that was told its two `AGENTS.md` files in another order than
+  the launcher names them in is continued (nifeos/agent_workflow#738). It fails when the stand-in
+  for opencode refuses the order, as opencode does, or when the session does not keep its own.
 
 A run prints `rehearsal <scenario>: pass (<seconds> s)` or `FAIL` with each failed expectation, and
 its exit status is 0 only when every scenario passes. `jq` must be on `PATH`.
@@ -182,8 +185,9 @@ Python 3.9 timeout answers and run the real scripts otherwise. Each of those she
 scenario fails before it runs when that text is no longer in the file.
 
 What it cannot show: whether a model follows its definition, or which issues it judges to belong
-together. No junior runs: `hand-off-number` rehearses the request for one, and a start that is
-refused. Of `script/orchestrator pass` only the
+together. No junior does a lane's work in any scenario: `hand-off-number` rehearses the request and
+a start that is refused, and the junior of `instructions-reordered` only starts, ends and is
+continued. Of `script/orchestrator pass` only the
 dry run is run, in `provider-refuses`, `local-fault` and `slots-kept`, since a real pass refuses
 to run inside a session the launcher started and a scenario must pass there; `reviewer-refused` runs
 `script/review_wait next` and `script/opencode_junior drain` in place of a pass. Its returning
