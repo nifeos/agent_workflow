@@ -1394,8 +1394,12 @@ junior that ended and that nobody took in ten minutes, or whose taker started no
 five, the Claude Sonnet senior of each lane that is
 due, a
 senior for each lane whose senior ended with nothing to wait for, or with a wait whose named items
-have all ended (`script/orchestrator_idle.py`; `script/sonnet_fallback.py`, "WHAT ENDS A WAIT"), the
-hourly sweep when it is due, the watch runs that an ended sweep, shepherd or senior asks for, the
+have all ended, whether or not that end was over 24 hours ago (`script/orchestrator_idle.py`;
+`script/sonnet_fallback.py`, "WHAT ENDS A WAIT"): ten minutes after a senior that ended within 24
+hours, and 60 quiet minutes after one that ended over 24 hours ago; a `parked` label holds it, and
+`blocked` holds outside `SWEEP_SETS_BLOCKED`; a pass puts a clean worktree that is on no branch back
+on the branch before starting one, and names in `idle-loose` a lane it left; the hourly sweep when
+it is due, the watch runs that an ended sweep, shepherd or senior asks for, the
 trial review that is due ("The trial reviews"),
 and then a repository owner in each repository that passes the seating tests of
 `skills/queue/SKILL.md`, while two slots are free for each. A sweep is due when the previous one
@@ -1483,7 +1487,8 @@ idle lanes and the reviews, about 3 GraphQL points for each 50, with a sweep run
 GraphQL request for each review that it asks for, with one more for each further 100 files of that
 pull request. It also makes one REST request for each item that
 a lane waits for, once in a pass: for an idle lane that is otherwise due, and for a lane of a Claude
-senior whose wait names items. It also
+senior whose wait names items. An item that is an open pull request of the board is not read and
+holds the lane. It also
 costs one `git fetch`, and, where following `stable` is on, one more GraphQL request to read the
 record. A pass that has a new junior end to read costs one GraphQL point more. When GitHub does not
 know one of those pull requests, it costs one more for each. The full check of a repository runs at
