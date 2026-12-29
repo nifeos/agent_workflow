@@ -94,12 +94,13 @@ When `script/hooks/refuse-rule-breaks` exists, it must be executable and pass it
 `script/owner_state`, `script/dependency_verdict`, `script/merge_records`, `script/block_edit`,
 `script/trial_cost`, `script/pin_drift`, `script/permission_probe`, `script/ownership_table`,
 `script/installation_token`, `script/app_installations`, `script/sandbox`,
-`script/sandbox_egress.py`, `script/sandbox_token.py`, `script/visible_text`,
+`script/sandbox_egress.py`, `script/sandbox_model.py`, `script/sandbox_token.py`,
+`script/visible_text`,
 `script/orchestrator`, `script/gh_reads`, `script/stable`,
 `script/stable_worktree`, `script/canary`, `script/pull_request_body`, `script/heavy`,
 `script/short_wait.py`, `script/reproduction`, `script/rework_report`, `script/standard_senior.py`,
-`script/low_risk_review.py`, `script/review_wait` or `script/scratch_sweep` exists, it must be
-executable and `--selftest` must exit 0, and likewise for `script/opencode_junior`'s `check` and
+`script/low_risk_review.py`, `script/review_wait`, `script/run_scratch.py` or `script/scratch_sweep`
+exists, it must be executable and `--selftest` must exit 0, and likewise for `script/opencode_junior`'s `check` and
 `script/owners`'s `check`.
 It runs `--selftest` of every executable regular file directly under `agents/<role>/scripts/`, so a
 role script's selftest cannot go unrun. Every executable regular file directly under `script/`,
@@ -509,10 +510,11 @@ SELFTESTED = (
     "lane_measures", "lane_tokens", "starting_context", "agent_id", "senior_model", "stale_lanes",
     "trial_log", "owner_state", "dependency_verdict", "merge_records", "block_edit", "trial_cost",
     "pin_drift", "permission_probe", "ownership_table", "installation_token", "app_installations",
-    "sandbox", "sandbox_egress.py", "sandbox_token.py", "visible_text", "owners", "review_wait",
+    "sandbox", "sandbox_egress.py", "sandbox_model.py", "sandbox_token.py", "visible_text",
+    "owners", "review_wait",
     "orchestrator", "gh_reads", "stable", "stable_worktree", "canary", "pull_request_body",
     "heavy", "short_wait.py", "reproduction", "rework_report", "standard_senior.py",
-    "low_risk_review.py", "scratch_sweep")
+    "low_risk_review.py", "scratch_sweep", "run_scratch.py")
 
 # The self-tests that take the longest, longest first, each a (name, argument). They start before
 # the others, so that the longest of all does not start last and add its whole time to the run.
