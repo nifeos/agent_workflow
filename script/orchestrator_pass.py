@@ -709,8 +709,9 @@ Name: provisional, minted 2026-12-28 (UTC) by lane/721-checkout-guard: `checkout
 `CHANGED_TEXT`, `Round.report_changed` and the word `modes-restored`.
 
 Name: provisional, minted 2026-12-29 (UTC) by lane/844-open-pr-levels: `PULL_LEVEL_DEFAULT`,
-`Round.pull_level`, `Round.pull_rank`, `Round.pull_rank_for`, `Round.board_nodes`, `Round.board`,
-`Round.pull_levels`, `Round.issue_status_module` and `Round.ordered_by_level`.
+`Round.level_of`, `Round.pull_level`, `Round.default_rank`, `Round.pull_rank`,
+`Round.pull_rank_for`, `Round.board_nodes`, `Round.board`, `Round.pull_levels`,
+`Round.issue_status_module` and `Round.ordered_by_level`.
 
 Name: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544: `Round.item_end` and
 `item_ends`.
@@ -13899,6 +13900,80 @@ def selftest(junior, module):
                 'low and no priority': 'medium', 'excluded issue naming it': 'medium',
                 'no priority and urgent': 'urgent', 'no issue': 'medium',
                 'most urgent of several': 'urgent'})
+
+            def graph_issue(number, accepted=True, title='', body=''):
+                return {'ref': f'nifeos/r#{number}', 'repository': 'nifeos/r',
+                        'number': number, 'accepted': accepted, 'title': title,
+                        'body': body, 'labels': []}
+
+            def waiting_world(issues, order):
+                world = level_world()
+                world.waiting = {'issues': issues, 'order': order, 'cycles': []}
+                return world
+
+            not_list = level_node([1])
+            not_list['closingIssuesReferences'] = {'nodes': {}}
+            rejected = waiting_world(
+                {'nifeos/r#8': graph_issue(8, accepted=False, body='Blocked-by: #503')},
+                {'nifeos/r#8': {'level': 'urgent'}})
+            cleanup = waiting_world(
+                {'nifeos/r#9': graph_issue(
+                    9, title=shipped.triage.CLEANUP_TITLE, body='Blocked-by: #504')},
+                {'nifeos/r#9': {'level': 'urgent'}})
+            bad_level = waiting_world(
+                {'nifeos/r#1': graph_issue(1)}, {'nifeos/r#1': {'level': 'bogus'}})
+            expect('pull level guards',
+                   (level_of(not_list, level_w),
+                    level_of(level_node(number=503), rejected),
+                    level_of(level_node(number=504), cleanup),
+                    level_of(level_node([1]), bad_level)),
+                   ('medium', 'medium', 'medium', 'medium'))
+
+            with scratch():
+                gh = Board(world=level_world({1: {'priority': 'Urgent'},
+                                              9: {'priority': 'Low'}}))
+                round_ = Round(junior, module, None, False, now, gh, None, None, None,
+                               gh.world.scripts)
+                missing = round_.pull_level({'number': 1})
+                first = round_.pull_level(level_node([1]))
+                second = round_.pull_level(level_node([9]))
+                expect('pull level missing number and cache',
+                       (missing, first, second, round_.pull_levels.get('nifeos/r#500')),
+                       ('medium', 'urgent', 'urgent', 'urgent'))
+
+            with scratch():
+                gh = Board(world=level_world())
+
+                def no_scripts():
+                    raise junior.Failure('no scripts')
+
+                round_ = Round(junior, module, None, False, now, gh, None, None, None,
+                               no_scripts)
+                expect('pull rank without scripts',
+                       (round_.default_rank(), round_.pull_rank(level_node())), (1, 1))
+
+            with scratch():
+                world = level_world({3: {'priority': 'High'}})
+                gh = Board(lane(3, comments=[], closes=[3]), world=world)
+                round_ = Round(junior, module, None, False, now, gh, None, None, None,
+                               gh.world.scripts)
+                round_.pull_levels['nifeos/r#3'] = 'high'
+                cached = round_.pull_rank_for('nifeos/r#3')
+                no_reads = (len(gh.reads), world.waiting_reads)
+
+                def broken_board():
+                    raise junior.Failure('board broke')
+
+                round_.board_nodes = broken_board
+                broken = round_.pull_rank_for('nifeos/r#9')
+
+                def broken_rank(_item):
+                    raise junior.Failure('rank broke')
+
+                items = ['b', 'a', 'c']
+                expect('pull rank cached, broken board and order',
+                       (cached, no_reads, broken, round_.ordered_by_level(items, broken_rank)),
+                       (2, (0, 0), 1, items))
 
             with scratch():
                 world = level_world({3: {'priority': 'High'}})
