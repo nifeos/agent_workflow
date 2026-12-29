@@ -54,8 +54,8 @@ Name: provisional, `GITHUB_RATE_LIMIT`, `RATE_LIMIT_REST_MINUTES`, `github_rate_
 lane/797-rate-limit-rest.
 
 Name: provisional, `review_capability`, `review_choice`, `waiting_copy`, `post_choice`,
-`waiting_rest`, `REVIEW_WAIT_MINUTES`, `low_risk_entry_models`, `trailer_name`, `noted_brief_many`
-and `review wait`, minted 2026-12-28 (UTC) by lane/858-capability-models.
+`waiting_rest`, `REVIEW_WAIT_MINUTES`, `low_risk_entry_models`, `trailer_name`, `noted_brief_many`,
+`work_private` and `review wait`, minted 2026-12-28 (UTC) by lane/858-capability-models.
 
 # THE CONTRACT
 
@@ -184,10 +184,11 @@ else `plan-review`. A read that fails is `code-review` with the reason. A `run` 
 `review_choice(brief, run=None, pr=None, tried=None, keep=None, providers=None)` gives the
 `choose` dict of `script/model_capabilities` with `why` and the `tried` list it used. It calls
 `review_capability` on every call, so a pull request that left the low-risk class during a run
-gets `code-review` for the next one, and it asks `work_non_public` for the pull request named by a
-plan/final brief (a brief that names no pull request is private work). When `tried` and `keep` are
-both None and `pr` is given, it takes them from an accepted waiting entry of `pr` in the review
-queue with the same brief. `keep` wins over the list order when it is listed for the work and the
+gets `code-review` for the next one, and it asks `work_private` for the work: private when there
+is no reference, or when the pull request or any one that the brief names is not public, or cannot
+be read. When `tried` and `keep` are both None and `pr` is given, it takes them from an accepted
+waiting entry of `pr` in the review queue with the same brief. `keep` wins over the list order when
+it is listed for the work and the
 first entry of the capability with that model can answer with `tried`: that entry is the choice,
 with empty `skipped` and `why` `a review with this brief waits on <keep>`. So a queued review does
 not move between models. A `Waiting` propagates.
@@ -853,6 +854,27 @@ def _brief_pull_request(brief):
     return f'{owner}/{repo}#{number}'
 
 
+def work_private(brief, pr, run=None):
+    """Whether the work is private: True when there is no reference, when the pull request or any
+    one that the brief names is not public, or when that cannot be read; else False."""
+    mc = load_model_capabilities()
+    refs = []
+    if isinstance(pr, str) and PULL_REQUEST.fullmatch(pr):
+        refs.append(pr)
+    for found in BRIEF_PULL_REQUEST.finditer(brief or ''):
+        owner, repo, number = found.groups()
+        refs.append(f'{owner}/{repo}#{number}')
+    if not refs:
+        return True
+    for ref in refs:
+        try:
+            if mc.work_non_public(ref, run=run):
+                return True
+        except mc.Failure:
+            return True
+    return False
+
+
 def review_capability(brief, run=None, pr=None):
     """`(capability, why)` for a review of `brief`, as "THE MODEL" says."""
     refs = []
@@ -962,11 +984,7 @@ def review_choice(brief, run=None, pr=None, tried=None, keep=None, providers=Non
                 break
     tried_list = list(tried) if tried is not None else []
     capability, why = review_capability(brief, run=run, pr=pr)
-    named = _brief_pull_request(brief)
-    try:
-        non_public_work = True if named is None else mc.work_non_public(named, run=run)
-    except mc.Failure:
-        non_public_work = True
+    non_public_work = work_private(brief, pr, run=run)
     if keep is not None:
         try:
             is_listed = mc.listed(capability, keep, non_public_work)
@@ -1058,8 +1076,7 @@ def with_model(pr, launcher_args):
             capability, why = review_capability(brief, pr=pr)
         except mc.Failure as error:
             raise Failure(str(error))
-        target = _brief_pull_request(brief) or pr
-        non_public_work = True if target is None else mc.work_non_public(target)
+        non_public_work = work_private(brief, pr)
         try:
             is_listed = mc.listed(capability, named, non_public_work)
             public_only = mc.listed(capability, named, False) if not is_listed else False
@@ -1623,7 +1640,7 @@ def settle_refusal(pr, line, lines, entry, held, moved):
     when the model or `tried` changed before the refusal: `entry` then stays. For a carried review,
     a line of `lines` that names GitHub's rate limit sets `rest_until` and counts no failure. A
     refused Claude Code start at the subscription limit rests until `waiting_rest()` and counts no
-    failure."""
+    failure, unless `held == 'new' and not moved`, when the entry is dropped."""
     if held is None:
         return 3, line
     orchestrator = load_orchestrator()
@@ -1638,7 +1655,8 @@ def settle_refusal(pr, line, lines, entry, held, moved):
         return 4, f'event {pr} review-queued {position} ({found.group(1)})'
     if entry is not None and isinstance(entry.get('model'), str) \
             and entry['model'].startswith('claude-code/') \
-            and _claude_limit_refusal(lines, _last_run_started):
+            and _claude_limit_refusal(lines, _last_run_started) \
+            and not (held == 'new' and not moved):
         orchestrator.return_review(pr, pid, entry=kept, rest_until=waiting_rest())
         return 3, line
     if held == 'new' and not moved:
@@ -2158,6 +2176,10 @@ def selftest_queue(check, home):
         asked_gh.append(args)
         if args[1] == 'repos/o/r':
             return json.dumps({'private': repo_private[0]})
+        if args[1] == 'repos/o/priv':
+            return json.dumps({'private': True})
+        if args[1] == 'repos/o/public':
+            return json.dumps({'private': False})
         if args[1].startswith('repos/o/r/pulls/'):
             return json.dumps({'body': pull_body[0], 'head': {'sha': 'f' * 40}, 'base': {
                 'ref': 'main', 'repo': {'default_branch': 'main', 'full_name': 'o/r'}}})
@@ -3812,6 +3834,36 @@ def selftest_choice(check, queue):
                f'Model choice for low-risk-review: {opus} ran. Earlier entries did not answer: '
                'gateway/pub: it may see public text only'))
 
+    # Private work when the pull request or any link in the brief is not public.
+    with config('[[models.capabilities.code-review]]\nmodel = "gateway/pub"\n'
+                'non_public = false\n'
+                '[[models.capabilities.code-review]]\nmodel = "gateway/priv"\n'
+                'non_public = true\n'):
+        private_pr, public_pr = 'o/priv#1', 'o/public#3'
+        public_brief = 'review https://github.com/o/public/pull/3\n'
+        mixed_brief = ('review https://github.com/o/public/pull/3 and '
+                       'https://github.com/o/priv/pull/1\n')
+        fresh()
+        _args, choice = with_model(private_pr, unnamed(public_brief))
+        check('work_private: a private pull request with a public link chooses the second entry',
+              choice.get('model') if choice else None, 'gateway/priv')
+        fresh()
+        try:
+            with_model(private_pr, arguments(model='gateway/pub', text=public_brief))
+            refused = 'no Failure'
+        except Failure as err:
+            refused = str(err)
+        check('work_private: a public-only named model is refused for private work',
+              refused, 'review_wait: gateway/pub may see public text only for code-review')
+        fresh()
+        choice = review_choice(mixed_brief, pr=public_pr)
+        check('work_private: a public link then a private link chooses the second entry',
+              choice.get('model'), 'gateway/priv')
+        fresh()
+        choice = review_choice(public_brief, pr=public_pr)
+        check('work_private: public work with a public link chooses the first entry',
+              choice.get('model'), 'gateway/pub')
+
     # No entry can answer: queue the wait, and carry leaves it waiting.
     fresh()
     usage({'read': utc_now(), 'status': 'rejected', 'week': None})
@@ -4051,6 +4103,18 @@ def selftest_choice(check, queue):
             code, _out, _err = call('carry', pr)
             check('the next carry starts the non-Claude second entry',
                   (code, models()), (0, ['gateway/x']))
+        with config('[[models.capabilities.code-review]]\nmodel = '
+                    '"claude-code/claude-opus-5.6"\nnon_public = true\n'):
+            fresh()
+            folder = os.path.dirname(orchestrator.default_state_path())
+            usage_path = os.path.join(folder, 'claude-usage.json')
+            if os.path.exists(usage_path):
+                os.unlink(usage_path)
+            replies.append((1, 'opencode_junior: Claude Code did not start the reviewer: '
+                               'limit\n'))
+            code, _out, _err = run(arguments(model=opus, text='review it\n'))
+            check('a direct Claude limit refusal leaves no entry',
+                  (code, len(entries())), (3, 0))
     finally:
         globals()['run_launcher'] = real_launcher
 
