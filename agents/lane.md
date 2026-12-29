@@ -220,10 +220,11 @@ not work. Say which juniors ran and what you sent back. Name any provisional nam
 and not done goes in a tracked form (a proposed milestone, an issue, a line on the cleanup issue or
 a `BUGS` entry), and the report says where. `skills/writing/SKILL.md`, "Filing an issue", says
 which findings get an issue, which are fixed in the open pull request and which go on the cleanup
-issue. File an issue with the repository's issue form; the body is that form's `### <label>`
-sections, in order. A bug found in merged code, by you, a junior or a reviewer, is filed with the
-repository's escaped-defect form as `skills/escaped-defects/SKILL.md` says; a lane that fixes one
-completes it first.
+issue. File an issue with the forms of nifeos/agent_workflow at its default branch, in whatever
+repository the issue is filed, whatever form that repository holds; the body is that form's
+`### <label>` sections, in order. A bug found in merged code, by you, a junior or a reviewer, is
+filed with the escaped-defect form as `skills/escaped-defects/SKILL.md` says; a lane that fixes
+one completes it first.
 
 Name: provisional. The senior engineer's definition under its older launch name, kept so that a
 brief launching `lane` still works. Considered `developer` (the role, which a lane also loads as a

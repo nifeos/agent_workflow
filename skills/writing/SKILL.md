@@ -106,20 +106,20 @@ partsfoundry/crate-workflows ticks the line once that pull request has merged
 design, a decision or more than the pin move, for example whether the crate supports 32-bit
 targets.
 
-File an issue with the repository's issue form; the body is that form's `### <label>` sections, in
-order, and states no Priority level. Whoever files an issue for the fleet sets its native `Priority`
-field in the same step with `triage.py set-priority` by `agents/repo-owner/priority.md` (in
-nifeos/agent_workflow). The repository's owner triages on the fields the form asks for
-(`agents/repo-owner.md`, "Triage"): an issue that carries every field gets the ready label, and one
-that lacks any gets a `Triage: missing` comment naming the missing fields, and waits.
+File an issue with the forms of nifeos/agent_workflow at its default branch, in whatever repository
+the issue is filed, whatever form that repository holds; the body is that form's `### <label>`
+sections, in order, and states no Priority level. Whoever files an issue for the fleet sets its
+native `Priority` field in the same step with `triage.py set-priority` by
+`agents/repo-owner/priority.md` (in nifeos/agent_workflow). The repository's owner triages on the
+fields the form asks for (`agents/repo-owner.md`, "Triage"): an issue that carries every field gets
+the ready label, and one that lacks any gets a `Triage: missing` comment naming the missing fields,
+and waits.
 
-- On GitHub's new-issue page the repository's forms are offered directly. From a command line,
-  read `.github/ISSUE_TEMPLATE/work.yml` in the repository that owns the issue, and write its
-  fields into the body as `### <label>` sections, in the form's order, each with text. An escaped
-  defect uses `.github/ISSUE_TEMPLATE/escaped-defect.yml` instead
-  (`skills/escaped-defects/SKILL.md`). When the repository that owns the issue has no such form,
-  read it from nifeos/agent_workflow's `.github/ISSUE_TEMPLATE/` and write its sections the same
-  way.
+- GitHub's new-issue page offers the repository's own forms, which an agent does not use. Read the
+  form in nifeos/agent_workflow at its default branch: `.github/ISSUE_TEMPLATE/work.yml` for an
+  issue and `.github/ISSUE_TEMPLATE/escaped-defect.yml` for an escaped defect
+  (`skills/escaped-defects/SKILL.md`). Write its fields into the body as `### <label>` sections, in
+  the form's order, each with text. An old copy in a repository is not read.
 - An issue it waits on is a native dependency: add it with
   `gh issue edit <N> --add-blocked-by https://github.com/<owner>/<repo>/issues/<M>` (or `<M>` alone
   for an issue in the same repository) when filing, or the owner adds it while triaging. Write no

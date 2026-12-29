@@ -4,6 +4,7 @@
     script/pull_request_body read <owner>/<repo>#<N> FILE
     script/pull_request_body write <owner>/<repo>#<N> FILE
     script/pull_request_body owner <owner>/<repo>#<N> --from OWNER --to OWNER
+    script/pull_request_body fleet <owner>/<repo>#<N> --from HOST --to HOST
     script/pull_request_body --selftest
 
 A session that writes a body from an old copy removes what another wrote since, such as its owner
@@ -15,6 +16,9 @@ the line; after it, FILE.base holds FILE.
 `owner` changes only the owner and its time on the first line, and only from the owner `--from`
 names; it also adds the `**Fleet:**` field when the line has none, and never changes one. OWNER is
 `none` or `<harness>@<host>/<agent>`; a line with no owner part counts as `none`.
+`fleet` changes only the Fleet part of the first line: it sends nothing when the field already names
+`--to`, writes the field when the line has none and the derived fleet is `--from` or `--to`, and
+otherwise refuses when the line's fleet is not `--from`.
 Two texts are the same when they are equal after CRLF becomes LF and white space at the end is
 dropped.
 
@@ -23,7 +27,7 @@ a usage error, and 3 for a refusal, when nothing was sent. `--selftest` uses no 
 prints `pull_request_body selftest: <n> cases pass`, or one line per failure on stderr and exit 1.
 
 BUGS. GitHub has no conditional write of a body, so an edit that lands between the last read,
-which `write` and `owner` make just before they send, and the send is still lost: about a second,
+which `write`, `owner` and `fleet` make just before they send, and the send is still lost: about a second,
 not the minutes between an agent's own read and its write. Two sessions that take a free lane in
 that second both read success, so read the line again after taking it. An edit made on
 github.com, or with `gh pr edit`, is not checked. `write` compares the whole body, so a change
@@ -34,11 +38,13 @@ anywhere earlier in the same sentence counts, so `It does not change the gate an
 refused too: split the sentence. Bold around the keyword or the number, an issue URL, `GH-N` and a
 sentence wrapped across quote lines also pass. A code span between two or more backticks is not
 ignored. The full stop of an abbreviation such as `e.g.` ends the sentence, so a negation before it
-is missed.
+is missed. `fleet` takes any name of the allowed form, `none` included, and nothing checks that a
+fleet of that name exists.
 
 The name `pull_request_body` is provisional.
 
 Name: provisional, `negated_closings`, `_FENCE`, `_INLINE`, `_CLOSING`, `_NEGATION`, `_SENTENCE_END`, `_LIST_START`, `_KEYWORD_LINE` and `_ALONE_LINE`, minted 2026-12-29 (UTC) by lane/916-negated-closing-keyword (nifeos/agent_workflow#916).
+Name: provisional, `command_fleet` and the `fleet` subcommand, minted 2026-12-29 (UTC) by lane/918-handover (nifeos/agent_workflow#918).
 """
 
 import contextlib
@@ -275,6 +281,26 @@ def command_owner(target, old, new, gh):
     return 0
 
 
+def command_fleet(target, old, new, gh):
+    body = present_body(target, gh)
+    old, new = old.lower(), new.lower()
+    line = body.split('\n', 1)[0]
+    if not line.startswith('**Lane:**'):
+        return fail(1, f'the first line of {target} does not start with `**Lane:**`')
+    fleet = loaded_fleet_owner()
+    if '**Fleet:**' in line and fleet.field_fleet(body) is None:
+        return fail(1, f'the **Fleet:** part of {target} cannot be read: {line.strip()}')
+    current = fleet.fleet_of(body)
+    if current == new and fleet.field_fleet(body) is not None:
+        print(f'{target} already names fleet {new}')
+        return 0
+    if current != new and current != old:
+        return fail(3, f'{target} names fleet {current}, not {old}; nothing sent')
+    send(target, fleet.set_fleet(body, new), gh)
+    print(f'{target} names fleet {new}, was {current}')
+    return 0
+
+
 def usage():
     print(__doc__.split('\n\n')[1], file=sys.stderr)
     return 2
@@ -298,6 +324,12 @@ def main(argv, gh=run_gh):
             if set(options) == {'--from', '--to'} and all(
                     value == 'none' or form.fullmatch(value) for value in options.values()):
                 return command_owner(target, options['--from'], options['--to'], gh)
+        if command == 'fleet' and len(rest) == 4:
+            options = dict(zip(rest[::2], rest[1::2]))
+            fleet = loaded_fleet_owner()
+            if set(options) == {'--from', '--to'} and all(
+                    fleet.FLEET.fullmatch(value) for value in options.values()):
+                return command_fleet(target, options['--from'], options['--to'], gh)
     except (RuntimeError, OSError, ValueError) as error:
         return fail(1, ' '.join(str(error).split()))
     return usage()
@@ -324,7 +356,7 @@ class FakeGitHub:
 
 
 def selftest():
-    """Exercise the three commands against a fake `gh`; 0 when every case holds."""
+    """Exercise the commands against a fake `gh`; 0 when every case holds."""
     target = 'o/r#1'
     mine, theirs = 'claude-code@host/mine', 'opencode@host/theirs'
     first = (f'**Lane:** `lane/x` · **Fleet:** `host` · **Owner:** `{mine}` '
@@ -472,7 +504,8 @@ def selftest():
         save(path, body.replace('One.', 'Two.'))
         fake.broken = True
         for args in (('read', target, path), ('write', target, path),
-                     ('owner', target, '--from', mine, '--to', theirs)):
+                     ('owner', target, '--from', mine, '--to', theirs),
+                     ('fleet', target, '--from', 'host', '--to', 'other')):
             status, _, err = call(fake, *args)
             check(f'case 11: a failed gh in {args[0]}',
                   (status, err.count('\n'), fake.sent), (1, 1, []))
@@ -520,6 +553,70 @@ def selftest():
         status, _, err = call(fake, 'write', target, path)
         check('case 12: each line is named',
               (status, 'line 5' in err, 'line 7' in err), (3, True, True))
+
+        def fleet_call(fake, old, new):
+            return call(fake, 'fleet', target, '--from', old, '--to', new)
+
+        fake = FakeGitHub(first + '\nOne.')
+        status, out, _err = fleet_call(fake, 'host', 'other')
+        check('case 15: fleet changes only the Fleet part',
+              (status, out, fake.body),
+              (0, f'{target} names fleet other, was host\n',
+               first.replace('`host`', '`other`') + '\nOne.'))
+
+        before_owner = (f'**Lane:** `lane/x` · **Owner:** `{mine}` since 2026-01-01T00:00Z\nOne.')
+        fake = FakeGitHub(before_owner)
+        status, _out, _err = fleet_call(fake, 'host', 'other')
+        check('case 15: a missing field takes the owner host',
+              (status, fake.body),
+              (0, before_owner.replace('**Owner:**', '**Fleet:** `other` · **Owner:**')))
+
+        local = loaded_fleet_owner().local_fleet()
+        before_none = '**Lane:** `lane/x` · **Owner:** `none` since 2026-01-01T00:00Z\nOne.'
+        fake = FakeGitHub(before_none)
+        status, _out, _err = fleet_call(fake, local, 'other')
+        check('case 15: a missing field takes the local fleet',
+              (status, fake.body),
+              (0, before_none.replace('**Owner:**', '**Fleet:** `other` · **Owner:**')))
+
+        fake = FakeGitHub(first + '\nOne.')
+        status, out, _err = fleet_call(fake, 'elsewhere', 'host')
+        check('case 15: already the target sends nothing',
+              (status, out, fake.sent),
+              (0, f'{target} already names fleet host\n', []))
+
+        fake = FakeGitHub(before_none)
+        status, _out, _err = fleet_call(fake, 'elsewhere', local)
+        check('case 15: no field naming the local fleet is written',
+              (status, fake.body, len(fake.sent)),
+              (0, before_none.replace('**Owner:**', f'**Fleet:** `{local}` · **Owner:**'), 1))
+
+        fake = FakeGitHub(first + '\nOne.')
+        status, _out, err = fleet_call(fake, 'elsewhere', 'other')
+        check('case 15: another fleet is refused',
+              (status, fake.sent, f'{target} names fleet host, not elsewhere; nothing sent' in err),
+              (3, [], True))
+
+        fake = FakeGitHub('One.\n' + first)
+        check('case 15: no Lane line',
+              (fleet_call(fake, 'host', 'other')[0], fake.sent), (1, []))
+
+        unreadable = first.replace('`host`', '`h.example`') + '\nOne.'
+        fake = FakeGitHub(unreadable)
+        status, _out, err = fleet_call(fake, 'host', 'other')
+        check('case 15: an unreadable Fleet part',
+              (status, fake.sent, '**Fleet:**' in err, 'h.example' in err), (1, [], True, True))
+
+        fake = FakeGitHub(first + '\nOne.')
+        calls = fake.calls
+        check('case 15: a bad --to is a usage error',
+              (fleet_call(fake, 'host', 'h.example')[0], fake.calls), (2, calls))
+
+        fake = FakeGitHub(first + '\nOne.')
+        status, _out, _err = fleet_call(fake, 'HOST', 'OTHER')
+        check('case 15: upper case is accepted and written lower',
+              (status, fake.body),
+              (0, first.replace('`host`', '`other`') + '\nOne.'))
 
     bad = 0
     for label, got, want in checks:
