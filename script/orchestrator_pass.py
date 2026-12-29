@@ -15121,7 +15121,9 @@ def selftest(junior, module):
                 'silent twice': listed_of(
                     {'exit': junior.NO_EVENT, 'no_event': [ago(minutes=90), ago(minutes=30)]}),
                 'silent once': listed_of(
-                    {'exit': junior.NO_EVENT, 'no_event': [ago(minutes=30)]}),
+                    {'exit': junior.NO_EVENT, 'no_event': [ago(minutes=30)]},
+                    commands=Commands({
+                        ('start', tree): lambda _argv: (1, '', 'nope', False)})),
                 'no ledger entry': listed_of(False, unknown_senior),
                 'unknown owner': listed_of(owner=local_owner()),
                 'held body': listed_of(body='\nHeld on a ruling.\n'),
