@@ -256,6 +256,8 @@ def rest_item(name, found):
 
 
 def graphql_node(found):
+    values = [] if not found.get('priority') else [
+        {'name': found['priority'], 'field': {'name': PRIORITY_FIELD['name']}}]
     return {
         'number': found['number'],
         'title': found['title'],
@@ -266,6 +268,7 @@ def graphql_node(found):
         'labels': {'nodes': [{'name': label} for label in found['labels']]},
         'assignees': {'nodes': [{'login': login} for login in found['assignees']]},
         'comments': {'nodes': found.get('comments', [])},
+        'issueFieldValues': {'nodes': values},
     }
 
 
@@ -532,7 +535,6 @@ def graphql(state, words, jq):
                                      'repository': {'nameWithOwner': blocker_name}})
                 nodes.append({**graphql_node(one), 'state': 'OPEN',
                               'repository': {'nameWithOwner': repo_name, 'isPrivate': False},
-                              'issueFieldValues': {'nodes': []},
                               'blockedBy': {'totalCount': len(blockers), 'nodes': blockers}})
         return [{'data': {'search': {
             'issueCount': len(nodes), 'pageInfo': {'hasNextPage': False, 'endCursor': None},

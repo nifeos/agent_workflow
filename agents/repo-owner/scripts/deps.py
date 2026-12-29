@@ -2258,6 +2258,13 @@ def selftest_body():
                   {key: (value['level'], value['behind']) for key, value in two_medium[0].items()
                    if key in ('o/r#10', 'o/r#11')},
                   {'o/r#10': ('medium', 1), 'o/r#11': ('medium', 2)}))
+    body_priority = waiting_order(
+        [waiting_issue(30, None, body='Priority: high\n'),
+         waiting_issue(31, 'medium', body='Priority: high\n')], [])
+    cases.append(('waiting order: a body Priority line gives no level and the field counts',
+                  {key: (value['own'], value['level'])
+                   for key, value in body_priority[0].items()},
+                  {'o/r#30': (None, None), 'o/r#31': ('medium', 'medium')}))
     excluded = waiting_order(
         [waiting_issue(20, 'low'), waiting_issue(21, 'high', labels=('needs-bench',)),
          waiting_issue(22, 'low'), waiting_issue(23, 'high', labels=('needs-architect',)),

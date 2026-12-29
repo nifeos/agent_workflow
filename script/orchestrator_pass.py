@@ -467,7 +467,9 @@ THE HOLD. When the last two owner seats of a repository that say something of it
 host, passes seat it no more and open one issue there, titled `HOLD_TITLE`, or comment on the open
 one of that title that the login wrote; `seat_failed` says which ends count. Only ends later than
 the hold's `since` count: the first pass that has this code, or one that finds no `pass.json`, holds
-nothing. The pass prints `hold <repository>#<number>`; a write that fails is counted as
+nothing. A new hold issue gets Priority `high`; a refused write is counted as
+`hold-unprioritized <repository>#<number>`. The pass prints `hold <repository>#<number>`; a write
+that fails is counted as
 `hold-failed (<repository> <message>)`, tried again after `REST_MINUTES`, and the repository is held
 meanwhile. A pass that would otherwise seat a held repository reads its issue once: while it is open
 the pass counts `held (<repository>#<number>)`, or `held (<repository>)` with no issue yet; once it
@@ -717,7 +719,8 @@ lane/462-pass-moves; `SWEEP_MINUTES`, `previous_sweep`, `sweep_word`, `Round.swe
 `hold_query`, `hold_issue`, `hold_text`, `Round.hold_repositories`, `Round.write_hold`,
 `Round.on_hold`, `Round.holding`, `Round.read_returns`, `UNKNOWN_ANSWER`, the key `holds` of
 `pass.json` and the words `hold`, `held`, `hold-failed`, `hold-unread` and `hold-cleared`,
-provisional, minted 2026-12-23 (UTC) by lane/388-seat-holds; `WATCH_MINUTES`, `WATCH_LIMIT`,
+provisional, minted 2026-12-23 (UTC) by lane/388-seat-holds; the word `hold-unprioritized`,
+provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#822; `WATCH_MINUTES`, `WATCH_LIMIT`,
 `WATCH_RUNS`, `watch_targets`, `Round.watches`, `Round.swept`, the key `watches` of `pass.json` and
 the words `watch`, `watch-refused`, `watch-over-limit`, `watch-held`, `watch-owner-cap`,
 `watch-rests`, `watch-queued`, `watch-failed`, `watch-timeout` and `watch-ledger-unread`,
@@ -1811,7 +1814,6 @@ def hold_text(failed, comment):
             '**Scope:** find why the seats below failed, and remove the cause\n'
             '**Acceptance:** the cause is gone and this issue is closed\n'
             '**Dependencies:** none\n'
-            '**Priority:** high\n'
             '\n'
             'The last two repository owner seats for this repository on one host failed, so '
             '`script/orchestrator pass` there (nifeos/agent_workflow) starts no more of them.\n'
@@ -3978,6 +3980,7 @@ class Round:
     def write_hold(self, repository, entry, failed):
         """Comment on the open hold issue of `repository`, or open one, and keep its number. A
         dry run reads and says so."""
+        opened = False
         try:
             number = self.read(lambda: hold_issue(self.gh_read(
                 'api', 'graphql', '-f', 'query=' + hold_query(repository))))
@@ -3986,6 +3989,7 @@ class Round:
                 print(f'would hold {repository} ({sessions})')
                 return
             if number is None:
+                opened = True
                 number = self.read(lambda: int(self.gh_read(
                     'api', '-X', 'POST', f'repos/{repository}/issues', '-f',
                     f'title={HOLD_TITLE}', '-f', 'body=' + hold_text(failed, False), '--jq',
@@ -4001,6 +4005,12 @@ class Round:
             return
         entry['issue'] = number
         self.save()
+        if opened:
+            try:
+                self.read(lambda: self.scripts().triage.set_filed_priority(
+                    repository, number, 'high', 'seat failures hold', run=self.gh_read))
+            except ReadFailed:
+                self.count('hold-unprioritized', f'{repository}#{number}')
         print(f'hold {repository}#{number}')
         self.count('hold', f'{repository}#{number}')
 
@@ -5371,6 +5381,7 @@ def selftest(junior, module):
                     author_login=shipped.triage.author_login,
                     severity_word=shipped.triage.severity_word, LEVELS=shipped.triage.LEVELS,
                     priority_for=shipped.triage.priority_for,
+                    set_filed_priority=shipped.triage.set_filed_priority,
                     CLEANUP_TITLE=shipped.triage.CLEANUP_TITLE,
                     lapsed_claims=shipped.triage.lapsed_claims,
                     not_before=shipped.triage.not_before,
@@ -8168,10 +8179,18 @@ def selftest(junior, module):
                    [ordered(a=(120, low), b=(1, urgent)), ordered(a=(1, high), b=(120, low))],
                    [['o/b', 'o/a'], ['o/b', 'o/a']])
             expect('pass no Priority comes after low', ordered(a=3, b=(2, low)), ['o/b', 'o/a'])
-            expect('pass the Priority is read from the field, the body and the Severity',
+            expect('pass the Priority is read from the field alone',
                    ordered(a=(3, medium), b=(2, {'body': 'Priority: high'}),
-                           c=(1, {'labels': ('escaped-defect',), 'body': 'Severity: high'})),
-                   ['o/c', 'o/b', 'o/a'])
+                           c=(1, {'priority': 'High', 'body': 'Priority: low'})),
+                   ['o/c', 'o/a', 'o/b'])
+            expect('pass a text high with a medium field orders as medium',
+                   ordered(a=(3, {'priority': 'Medium', 'body': 'Priority: high'}),
+                           b=(2, {'priority': 'Low', 'body': 'Priority: high'})),
+                   ['o/a', 'o/b'])
+            expect('pass an escaped defect with Severity high and no field has no level',
+                   ordered(a=(2, low), b=(3, {'labels': ('escaped-defect',),
+                                              'body': 'Severity: high'})),
+                   ['o/a', 'o/b'])
             with scratch():
                 r = seat_pass(waits(a=[(5, medium), (1, high)], b=(0.5, high), c=(2, high)))
                 expect('pass the best issue gives the place, the oldest is named',
@@ -8713,7 +8732,7 @@ def selftest(junior, module):
                        ('lease', ('find_issue', 'parse_table', 'live')),
                        ('triage', ('issues', 'ready', 'untriaged', 'for_owner', 'author_login',
                                    'severity_word', 'LEVELS', 'priority_for', 'not_before',
-                                   '_issue_from_node', 'CLEANUP_TITLE')),
+                                   'set_filed_priority', '_issue_from_node', 'CLEANUP_TITLE')),
                        ('deps', ('graph', 'refs', 'read_refusals', 'merged_parts', 'refusals',
                                  'read_refusals_of', 'edges_and_withheld', 'Failure',
                                  'waiting_graph')),
@@ -9749,6 +9768,7 @@ def selftest(junior, module):
                     super().__init__(world=World(*(names or one)), **fields)
                     self.issues, self.number = {}, 7
                     self.query_fails = self.post_fails = self.view_fails = None
+                    self.field_fails = None
                     self.view_answer = self.on_post = self.on_view = None
 
                 def add(self, number, name='o/r', **fields):
@@ -9801,6 +9821,30 @@ def selftest(junior, module):
                         return json.dumps(next(
                             issue for issue in self.issues[f'{owner}/{name}']
                             if issue['number'] == int(number)))
+                    if args[:2] == ('api', 'graphql') and (
+                            'query=' + shipped.triage.NATIVE_QUERY in args
+                            or 'query=' + shipped.triage.SET_PRIORITY_MUTATION in args):
+                        self.calls.append(args)
+                        if 'query=' + shipped.triage.SET_PRIORITY_MUTATION in args:
+                            if self.field_fails:
+                                raise junior.Failure(self.field_fails)
+                            return '{}'
+                        given = dict(word.split('=', 1) for word in args if '=' in word)
+                        owner, name = given['owner'], given['name']
+                        number = int(given['number'])
+                        field = {'id': 'F_priority', 'name': 'Priority',
+                                 'options': [{'id': f'F_priority_{name}', 'name': name}
+                                             for name in ('Urgent', 'High', 'Medium', 'Low')]}
+                        return json.dumps({'data': {'repository': {
+                            'owner': {'issueTypes': {'nodes': []},
+                                      'issueFields': {'nodes': [field]}},
+                            'issue': {'id': f'I_{owner}/{name}#{number}',
+                                      'viewerCanSetFields': True,
+                                      'issueType': None,
+                                      'issueFieldValues': {'nodes': []}}}}})
+                    if args[:2] == ('issue', 'comment'):
+                        self.calls.append(args)
+                        return ''
                     return super().__call__(*args)
 
             def table(*rows):
@@ -9818,7 +9862,6 @@ def selftest(junior, module):
                         '**Scope:** find why the seats below failed, and remove the cause\n'
                         '**Acceptance:** the cause is gone and this issue is closed\n'
                         '**Dependencies:** none\n'
-                        '**Priority:** high\n'
                         '\n'
                         'The last two repository owner seats for this repository on one host '
                         'failed, so `script/orchestrator pass` there (nifeos/agent_workflow) '
@@ -9845,16 +9888,33 @@ def selftest(junior, module):
                        (gh.of_holds(), mode(os.path.join(folder(module), 'pass.json')),
                         memory()['holds'], seats_of(r), 'hold o/r#7' in r.lines,
                         [part for part in r.parts if part.startswith('hold')
-                         or part.startswith('held')]),
+                         or part.startswith('held')],
+                        [dict(a.split('=', 1) for a in call if '=' in a).get('option')
+                         for call in gh.calls
+                         if 'query=' + shipped.triage.SET_PRIORITY_MUTATION in call],
+                        [call[-1] for call in gh.calls if call[:2] == ('issue', 'comment')]),
                        ([asked,
                          ('api', '-X', 'POST', 'repos/o/r/issues', '-f', f'title={title}', '-f',
                           'body=' + issue_body(*both_rows), '--jq', '.number'),
                          viewed],
                         0o600, held_since({'o/gone': hold_of(3), 'o/r': hold_of(7)}), [], True,
-                        ['hold 1 (o/r#7)', 'held 1 (o/r#7)']))
+                        ['hold 1 (o/r#7)', 'held 1 (o/r#7)'],
+                        ['F_priority_High'],
+                        ['Priority set to high: seat failures hold']))
                 gh.calls = []
                 r = once(gh=gh, at=later(5))
                 expect('hold files one issue', (gh.of_holds(), seats_of(r)), ([viewed], []))
+
+            with scratch():
+                two_failed()
+                remember(holds=held_since())
+                gh = Tracker()
+                gh.field_fails = 'gh: refused'
+                r = once(gh=gh)
+                expect('hold issue keeps its number when the field write is refused',
+                       (memory()['holds']['repositories']['o/r']['issue'], seats_of(r),
+                        [part for part in r.parts if part.startswith('hold-unprioritized')]),
+                       (7, [], ['hold-unprioritized 1 (o/r#7)']))
 
             with scratch():
                 ran('e', minutes=210)

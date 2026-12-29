@@ -8,8 +8,6 @@
 
 **Acceptance:** <how the target owner judges it done>
 
-**Priority:** <the priority the requester suggests>
-
 **Dependencies:** <what it waits on, or none>
 
 **Links:** <the requesting issue, the roadmap item, prior art>
