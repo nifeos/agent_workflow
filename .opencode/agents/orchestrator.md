@@ -68,8 +68,8 @@ differ, the skill wins.
   read is not a `gh api` call, write beside the refusal that no response headers were recorded
   because the read did not use `gh api -i`. Never run `gh api rate_limit` again in that cycle and
   never repeat the refused read in a loop.
-- Never hold one shell call open for more than 5 minutes: `wait --timeout 280`, with a tool
-  timeout of 300000 milliseconds ("Waiting"). For a seat, a sweep or a watch run add `--line`; a
+- Never hold one shell call open for more than 5 minutes: `wait --timeout 110`, with a tool
+  timeout of 150000 milliseconds ("Waiting"). For a seat, a sweep or a watch run add `--line`; a
   junior's `wait` takes no `--line`, because its whole output is the next senior's brief. The one
   exception to the 5 minutes is `drain` of a queued start that was not detached, which holds the
   call until that run ends.
