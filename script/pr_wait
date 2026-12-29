@@ -692,6 +692,17 @@ def selftest():
     finally:
         load_issue_status = saved_loader
 
+    hook_cases += 1
+    try:
+        real_module = saved_loader()
+        if not callable(getattr(real_module, 'pull_request_closed', None)):
+            print('pr_wait selftest: load_issue_status has no pull_request_closed',
+                  file=sys.stderr)
+            bad += 1
+    except Exception as error:
+        print(f'pr_wait selftest: load_issue_status raised {error!r}', file=sys.stderr)
+        bad += 1
+
     saved_snapshot = snapshot
     saved_note = note_issue_status
     calls = []

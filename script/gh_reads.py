@@ -344,8 +344,8 @@ def _pr_write(arguments):
             try:
                 completed = subprocess.run(
                     [real, 'pr', 'view', number, '--json', 'url'],
-                    capture_output=True, text=True)
-            except OSError:
+                    capture_output=True, text=True, timeout=30)
+            except (OSError, subprocess.SubprocessError):
                 return None
             if completed.returncode != 0:
                 return None
@@ -391,7 +391,9 @@ def _run_pr_write(real, arguments, write):
     completed = subprocess.run([real, *arguments], stdout=subprocess.PIPE)
     status = completed.returncode
     broken = _deliver(completed.stdout, b'') == 141
-    if (status == 0 and '--dry-run' not in arguments and '--web' not in arguments):
+    skipped = any(argument.partition('=')[0] in ('--dry-run', '--web')
+                  for argument in arguments)
+    if status == 0 and not skipped:
         text = completed.stdout.decode('utf-8', errors='replace')
         for line in reversed(text.splitlines()):
             match = PR_URL.fullmatch(line.strip())
