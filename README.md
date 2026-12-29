@@ -1647,11 +1647,11 @@ script/executive_checks timer off
 
 Each run reads its written procedure in `skills/executive-checks/SKILL.md` (`The hourly dial check`
 or `The daily waits check`), starts `opencode` with the definition `agents/executive.md` and the
-model `vercel/deepseek/deepseek-v4.1-flash-1214` (until item 1 of nifeos/agent_workflow#864), and
-has a limit of 840 seconds. It runs even when the fleet is paused and does not depend on the fleet
-gate or `agent-workflow-pass.timer`. A check changes only what its procedure names, writes its
-line to `dial-log.md`, and appends a line to `executive-message.md` only when something needs the
-architect.
+model from the host's route file (`OPENCODE_CONFIG`), with `vercel/deepseek/deepseek-v4.1-flash-1214`
+as the shipped default when no route file is named, and has a limit of 840 seconds. It runs even
+when the fleet is paused and does not depend on the fleet gate or `agent-workflow-pass.timer`. A
+check changes only what its procedure names, writes its line to `dial-log.md`, and appends a line
+to `executive-message.md` only when something needs the architect.
 
 `timer on` installs four systemd user units from `script/systemd/`:
 `agent-workflow-executive-dial.service`, `agent-workflow-executive-dial.timer`,

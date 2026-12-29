@@ -9,10 +9,13 @@
 
 `dial` starts one short run of `agents/executive.md` with the written procedure "The hourly dial
 check" from `skills/executive-checks/SKILL.md`; `waits` starts one with "The daily waits check".
-The short run is `opencode run --standalone --agent executive --model
-vercel/deepseek/deepseek-v4.1-flash-1214 --format json --session <new> --title <title> -- <prompt>`,
-in the repository root, with the child environment `child_environment` builds and a limit of
-`RUN_TIMEOUT_SECONDS` (840) seconds. A nonzero exit code is returned as it is. A failed run appends
+The short run is `opencode run --standalone --agent executive --model <model> --format json
+--session <new> --title <title> -- <prompt>`, in the repository root, with the child environment
+`child_environment` builds and a limit of `RUN_TIMEOUT_SECONDS` (840) seconds. `<model>` comes from
+`route_model(env, False)`: the model that the host's route file (`OPENCODE_CONFIG`, checked by
+`route_file`) names for the executive, with `MODEL` (`vercel/deepseek/deepseek-v4.1-flash-1214`) as
+the shipped default when no route file is named. With `max_effort=True`, `route_model` returns
+`gateway/<MAX_MODEL_KEY>` when the route file declares that model. A nonzero exit code is returned as it is. A failed run appends
 `<UTC> <name>: the run failed (<reason>)` to `executive-message.md` beside the host's policy file.
 
 `timer on` installs the four systemd user units `agent-workflow-executive-dial.service`,
@@ -53,7 +56,8 @@ hourly dial check` and `The daily waits check`; the files
 `agent-workflow-executive-dial.service`, `agent-workflow-executive-dial.timer`,
 `agent-workflow-executive-waits.service` and `agent-workflow-executive-waits.timer`;
 `executive-message.md`; and in `script/orchestrator`, `executive_message_lines`, `MESSAGE_FILE` and
-`MESSAGE_SIZE_MAX`.
+`MESSAGE_SIZE_MAX`. Names minted 2026-12-29 (UTC) by lane/864-executive-deepseek: `MAX_MODEL_KEY`,
+`route_file` and `route_model`.
 """
 
 import datetime
@@ -73,6 +77,7 @@ import contextlib
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SKILL = os.path.join(ROOT, 'skills', 'executive-checks', 'SKILL.md')
 MODEL = 'vercel/deepseek/deepseek-v4.1-flash-1214'
+MAX_MODEL_KEY = 'deepseek-v4.1-flash-max'
 RUN_TIMEOUT_SECONDS = 840
 CHECKS = {'dial': ('The hourly dial check', 'hourly dial check', 'executive dial check'),
           'waits': ('The daily waits check', 'daily waits check', 'executive waits check')}
@@ -106,6 +111,48 @@ def _timer_module():
         _MODULES['timer'] = _load_module(
             'orchestrator_timer', os.path.join(ROOT, 'script', 'orchestrator_timer.py'))
     return _MODULES['timer']
+
+
+def route_file(env):
+    """The host's route file that `OPENCODE_CONFIG` names, as `script/opencode_junior` checks it,
+    or None when the variable is unset or empty."""
+    junior = _load_module('opencode_junior', os.path.join(ROOT, 'script', 'opencode_junior'))
+    try:
+        return junior.check_route_file(env)
+    except junior.Failure as err:
+        raise CheckError(str(err))
+
+
+def route_model(env, max_effort=False):
+    """The model the host's route file names for the executive, or `MODEL` when no route file is
+    named."""
+    route = route_file(env)
+    if route is None:
+        return MODEL
+    providers = route.get('providers') if isinstance(route.get('providers'), dict) else {}
+    gateway = providers.get('gateway') if isinstance(providers.get('gateway'), dict) else {}
+    models = gateway.get('models') if isinstance(gateway.get('models'), dict) else {}
+    if max_effort and MAX_MODEL_KEY in models:
+        return f'gateway/{MAX_MODEL_KEY}'
+    junior = _load_module('opencode_junior', os.path.join(ROOT, 'script', 'opencode_junior'))
+    agents = route.get('agents') if isinstance(route.get('agents'), dict) else {}
+    chosen = set()
+    for key, entry in agents.items():
+        if key in junior.ROLES and isinstance(entry, dict):
+            model = entry.get('model')
+            if isinstance(model, str) and model:
+                chosen.add(model)
+    if not chosen:
+        entry = agents.get('orchestrator')
+        if isinstance(entry, dict):
+            model = entry.get('model')
+            if isinstance(model, str) and model:
+                chosen.add(model)
+    if len(chosen) == 1:
+        return next(iter(chosen))
+    if not chosen and len(models) == 1:
+        return f'gateway/{next(iter(models))}'
+    raise CheckError('the route file does not name one model for the executive')
 
 
 def load_skill(root=ROOT):
@@ -215,8 +262,9 @@ def run_check(name, env=None, root=ROOT, runner=None, which=shutil.which):
               "check.")
     session = 'ses_' + secrets.token_hex(13)
     binary = find_opencode(env, which)
-    argv = [binary, 'run', '--standalone', '--agent', 'executive', '--model', MODEL,
-            '--format', 'json', '--session', session, '--title', title, '--', prompt]
+    argv = [binary, 'run', '--standalone', '--agent', 'executive', '--model',
+            route_model(env, False), '--format', 'json', '--session', session, '--title', title,
+            '--', prompt]
     child = child_environment(root, env)
     if runner is None:
         def runner(args, **options):
@@ -415,10 +463,31 @@ def selftest():
     def which_found(name, path=None):
         return '/usr/bin/' + name
 
+    def route_fixture(models, agents=None):
+        return {
+            'providers': {
+                'gateway': {
+                    'package': '@opencode/ai/providers/openai-compatible',
+                    'settings': {
+                        'baseURL': 'https://gateway.example/v1',
+                        'apiKey': '{file:/nonexistent/key}',
+                    },
+                    'models': {key: {'name': key} for key in models},
+                }
+            },
+            'agents': agents or {},
+        }
+
+    def write_route(home, route, name='route.json'):
+        path = os.path.join(home, name)
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(route, f)
+        return path
+
     # 1. dial through main
     with scratch() as (home, env):
         binary = executable(home)
-        env = dict(env, OPENCODE_BIN=binary, OPENCODE_CONFIG='/keep/opencode.json',
+        env = dict(env, OPENCODE_BIN=binary,
                    REPO_OWNER_CONFIG='/keep/owner.toml', OPENCODE_JUNIOR_LAUNCHED='1',
                    OPENCODE_SESSION_ID='ses_old', OPENCODE_CONFIG_CONTENT='inherited')
         seen, commands = [], []
@@ -464,11 +533,97 @@ def selftest():
                 child.get('OPENCODE_CONFIG'), child.get('REPO_OWNER_CONFIG')),
                (os.path.join(ROOT, 'opencode'), '1', ROOT,
                 os.path.join(ROOT, 'script', 'session_path'), False, False,
-                '/keep/opencode.json', '/keep/owner.toml'))
+                None, '/keep/owner.toml'))
         expect('dial config contents',
                config_files(content)
                if files else ('OPENCODE_CONFIG_CONTENT' in child),
                files if files else False)
+
+    # 1b. dial through main takes the route file's model
+    with scratch() as (home, env):
+        binary = executable(home)
+        route = write_route(home, route_fixture(
+            ['deepseek-v4.1-flash'],
+            {'junior-engineer': {'model': 'gateway/deepseek-v4.1-flash'}}))
+        env = dict(env, OPENCODE_BIN=binary, OPENCODE_CONFIG=route)
+        seen = []
+
+        def runner(argv, **options):
+            seen.append((argv, options))
+            return 0
+
+        code, out, err = call(['dial'], env, runner=runner, which=which_found,
+                              command=recording_command, inside_session=lambda _env: False)
+        expect('dial route file model',
+               (code, out, err, len(seen), seen[0][0][6] if seen else None),
+               (0, '', '', 1, 'gateway/deepseek-v4.1-flash'))
+
+    # 1c. route_model
+    with scratch() as (home, env):
+        expect('route_model with no route gives MODEL', route_model(env), MODEL)
+        flash_route = write_route(home, route_fixture(
+            ['deepseek-v4.1-flash'],
+            {'junior-engineer': {'model': 'gateway/deepseek-v4.1-flash'}}), 'flash.json')
+        flash_env = dict(env, OPENCODE_CONFIG=flash_route)
+        expect('route_model takes the role model',
+               (route_model(flash_env), route_model(flash_env, max_effort=True)),
+               ('gateway/deepseek-v4.1-flash', 'gateway/deepseek-v4.1-flash'))
+        max_route = write_route(home, route_fixture(
+            ['deepseek-v4.1-flash', 'deepseek-v4.1-flash-max'],
+            {'junior-engineer': {'model': 'gateway/deepseek-v4.1-flash'}}), 'max.json')
+        max_env = dict(env, OPENCODE_CONFIG=max_route)
+        expect('route_model max effort takes the max key',
+               (route_model(max_env), route_model(max_env, max_effort=True)),
+               ('gateway/deepseek-v4.1-flash', 'gateway/deepseek-v4.1-flash-max'))
+        orchestrator_route = write_route(home, route_fixture(
+            ['deepseek-v4.1-flash'],
+            {'orchestrator': {'model': 'gateway/deepseek-v4.1-flash'}}), 'orchestrator.json')
+        expect('route_model takes the orchestrator model',
+               route_model(dict(env, OPENCODE_CONFIG=orchestrator_route)),
+               'gateway/deepseek-v4.1-flash')
+        single_route = write_route(home, route_fixture(['one-model']), 'single.json')
+        expect('route_model takes one model with no agent',
+               route_model(dict(env, OPENCODE_CONFIG=single_route)),
+               'gateway/one-model')
+        two_roles_route = write_route(home, route_fixture(
+            ['model-a', 'model-b'],
+            {'junior-engineer': {'model': 'gateway/model-a'},
+             'repo-owner': {'model': 'gateway/model-b'}}), 'two-roles.json')
+        two_models_route = write_route(home, route_fixture(
+            ['model-a', 'model-b']), 'two-models.json')
+        conflict_route = write_route(home, route_fixture(
+            ['model-a', 'model-b'],
+            {'junior-engineer': {'model': 'gateway/model-a'},
+             'orchestrator': {'model': 'gateway/model-b'}}), 'role-and-orchestrator.json')
+        expect('route_model takes the role model over the orchestrator model',
+               route_model(dict(env, OPENCODE_CONFIG=conflict_route)),
+               'gateway/model-a')
+        for label, route_path in (('two role entries', two_roles_route),
+                                  ('two models and no agent', two_models_route)):
+            try:
+                route_model(dict(env, OPENCODE_CONFIG=route_path))
+                error = None
+            except CheckError as err:
+                error = str(err)
+            expect(f'route_model refuses {label}',
+                   error,
+                   'the route file does not name one model for the executive')
+        missing_route = os.path.join(home, 'missing.json')
+        bad_json = os.path.join(home, 'bad.json')
+        with open(bad_json, 'w', encoding='utf-8') as f:
+            f.write('{')
+        list_route = os.path.join(home, 'list.json')
+        with open(list_route, 'w', encoding='utf-8') as f:
+            f.write('[]')
+        for label, route_path in (('a missing path', missing_route),
+                                  ('invalid JSON', bad_json),
+                                  ('a JSON list', list_route)):
+            try:
+                route_model(dict(env, OPENCODE_CONFIG=route_path))
+                refused = False
+            except CheckError:
+                refused = True
+            expect(f'route_model refuses {label}', refused, True)
 
     # 2. waits through main, both a failure and a second fresh session
     with scratch() as (home, env):
