@@ -1368,6 +1368,23 @@ def selftest():
                ('21', True, '22', True, base_policy,
                 base_policy.replace('slots = 20', 'slots = 21')))
 
+    expect('replace_dial appends a section after a line with no line end',
+           replace_dial('[host]\nslots = 20', 'seats_max', 2),
+           '[host]\nslots = 20\n\n[pass]\nseats_max = 2\n')
+    expect('replace_dial inserts a dial after a line with no line end',
+           replace_dial('[host]\nslots = 20', 'unfinished_limit', 16),
+           '[host]\nslots = 20\nunfinished_limit = 16\n')
+
+    with scratch() as (home, env):
+        policy, env = policy_scratch(home, env)
+        _rendered, backup = set_dial('slots', '21', env,
+                                     now=datetime.datetime(2026, 12, 29, 12, 0, 0))
+        expect('set_dial reads a time with no zone as UTC',
+               backup, policy + '.bak-20261229T120000Z')
+        code, out, err = call(['set', 'slots'], env, inside_set=lambda _env: False)
+        expect('set without a value prints the usage',
+               (code, out, 'executive_checks set' in err), (2, '', True))
+
     refusals = (
         ('slots', '0', 'slots must be from 1 to 24'),
         ('slots', '25', 'slots must be from 1 to 24'),
@@ -1377,6 +1394,7 @@ def selftest():
         ('seats_max', '-1', 'seats_max must be from 0 to 4'),
         ('starts_per_day', '-1', 'starts_per_day must be at least 0'),
         ('seat_first', '["bad"]', 'seat_first must be a list of <owner>/<repo> names'),
+        ('seat_first', '[1]', 'seat_first must be a list of <owner>/<repo> names'),
         ('unfinished_exempt', '["a/b#0"]',
          'unfinished_exempt must be a list of <owner>/<repo> names or <owner>/<repo>#<N>'),
         ('slots', '1.5', 'slots must be an integer'),
