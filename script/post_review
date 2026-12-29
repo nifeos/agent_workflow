@@ -669,6 +669,7 @@ def selftest():
             ('another pull request', T(heading=f'# Review of {target[:-1]}2 at x'), None, None),
             ('a digit after the number', T(heading=f'# Review of {target}2 at x'), None, None),
             ('another commit', T(heading=f'# Review of {target} at 2222222'), None, None),
+            ('no commit', T(heading=f'# Review of {target}'), None, None),
             ('no verdict', T().replace('**Verdict:** merge as is\n', ''), None, None),
             ('two verdicts', T(extra='**Verdict:** merge as is\n'), None, None),
             ('merge as is with Blocking', T(extra=blocking), None, None),
