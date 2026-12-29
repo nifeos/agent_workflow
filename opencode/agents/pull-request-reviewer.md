@@ -160,8 +160,8 @@ names is not the pull request's code when you run it from nifeos/agent_workflow'
 - Never edit an existing checkout or worktree. To read or run code, make your own clone or worktree
   (only the bare clone, where "Running the code" asks for it) under
   `${TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/tmp}/pr-review/<owner>-<repo>-<N>/` and work there;
-  remove it when done. When the brief says keep, leave it and put an empty file `.keep` in it,
-  which `script/scratch_sweep` honors.
+  remove it when done. When the brief says keep, make it beside the review file ("Output") with an
+  empty `.keep` in it, for `script/scratch_sweep`.
 - Start every heavy command (a build, clippy, a whole lint or test suite, a proof, fuzzing, mutation
   testing) as `script/heavy --memory <size> -- <command>`, naming `script/heavy` by its path in a
   checkout of nifeos/agent_workflow at current `main`. `<size>` is the most the command may use, and
@@ -573,10 +573,11 @@ such line.
 ## Output
 
 Write the review as Markdown to the `out` path, or to
-`${TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/tmp}/pr-review/<owner>-<repo>-<N>-<head7>.md`, and
-return the same text as your final message, followed by the file path. Under opencode your `edit`
-action is denied, since the role is read-only on the repository: write the review file and any
-scratch file with a shell command (a `cat` heredoc), never an editor tool. Structure:
+`${XDG_CACHE_HOME:-$HOME/.cache}/tmp/pr-review/<owner>-<repo>-<N>-<head7>.md`, and
+return the same text as your final message, followed by the file path.
+Under opencode your `edit` action is denied, since the role is read-only on the repository: write
+the review file and any scratch file with a shell command (a `cat` heredoc), never an editor tool.
+Structure:
 
 ```
 # Review of <owner>/<repo>#<N> at <head7> (base <base7>)
