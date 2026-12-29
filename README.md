@@ -1390,7 +1390,7 @@ A senior engineer that the launcher started may not start its junior, so it leav
 on the host. `script/orchestrator pass` does one round and exits. Work that already waits on this
 host starts before new work, in this order: the plan and final reviews that found no slot or that a
 sweep or an earlier pass queued (`script/review_wait next`), the juniors whose hand-offs wait
-(oldest first), the
+(highest level first, then oldest), the
 starts that the launcher queued (`script/opencode_junior drain`, once for each), a senior for each
 junior that ended and that nobody took in ten minutes, or whose taker started no senior within
 five, the Claude Sonnet senior of each lane that is
@@ -1405,7 +1405,12 @@ and then a repository owner in each repository that passes the seating tests of
 minutes after a senior that ended within 24 hours, and after 60 quiet minutes when it ended over 24
 hours ago. A `parked` label holds it, and `blocked` holds outside `SWEEP_SETS_BLOCKED`. A pass puts
 a clean worktree on no branch back on the branch before starting one, and names in `idle-loose` a
-lane it left. A sweep is due when the previous one
+lane it left. Among the hand-offs, the returned juniors, the Claude Sonnet seniors, the idle lanes
+and the reviews that the idle step asks for, a pass puts the highest level first and then that
+step's own order; the waiting reviews keep the order of their queue. The level of a pull request is
+that of the most urgent open issue it closes, is part of or lets go on, or medium when it names none
+or cannot be read. A pass that orders two or more pull requests reads the waiting graph once, and
+the hand-off and return steps also read the open board once. A sweep is due when the previous one
 began an hour ago or longer and none runs or is queued, and it needs one slot. The two free slots
 are for the owner and its first lane. A running owner that has no lane keeps the second one, in
 later passes too, and only new owners are held back by it. Reviews run on the Claude subscription,
@@ -1708,12 +1713,15 @@ requests by their own rules.
 
 The executive's hourly dial check and daily waits check run from systemd user timers of the host,
 not from the executive session. `script/executive_checks` starts one short executive run for a
-check and installs or removes the timers:
+check, starts or continues the executive under opencode (`start`, `continue <session id>`), and
+installs or removes the timers:
 
 ```
 script/executive_checks dial
 script/executive_checks waits
 script/executive_checks set <dial> <value>
+script/executive_checks start
+script/executive_checks continue <session>
 script/executive_checks timer on
 script/executive_checks timer off
 ```
@@ -1776,6 +1784,35 @@ unit files `agent-workflow-executive-dial.service`, `agent-workflow-executive-di
 `agent-workflow-executive-waits.service` and `agent-workflow-executive-waits.timer`;
 `executive-message.md`; and in `script/orchestrator`, `executive_message_lines`, `MESSAGE_FILE` and
 `MESSAGE_SIZE_MAX`.
+
+Names minted 2026-12-29 (UTC) by lane/932-executive-opencode, provisional: the commands `start` and
+`continue <session>` of `script/executive_checks`, the tmux session `executive`, the skill
+`executive-orders`, and `gateway_environment`, `executive_session`, `session_environment` and
+`run_session`.
+
+## The executive
+
+The executive is the architect's partner session, defined by `agents/executive.md`. Under opencode,
+`script/executive_checks start` starts it in tmux session `executive` from the checkout root on the
+host's route file's model (`OPENCODE_CONFIG`), and `script/executive_checks continue <session id>`
+continues an opencode session. The route-file model rule is for `start`:
+`gateway/deepseek-v4.1-flash-max` when the route file declares
+`providers.gateway.models["deepseek-v4.1-flash-max"]`, else the one model the route file names for
+the executive, else `vercel/deepseek/deepseek-v4.1-flash-1214`. A continued session keeps the model
+stored with it; a new `start` is the way to change it. Under Claude Code,
+`claude --agent executive` from the checkout is the way back, and `model: inherit` runs it on the
+model the session inherits; there neither `script/executive_guard` nor the opencode permissions
+run, so the limits hold by the definition's text alone. The link `.claude/agents/executive.md`
+keeps one definition for both harnesses. Under opencode, the permissions in
+`opencode/agents/executive.md` and `script/executive_guard` with its plugin enforce the definition's
+limits; a file `executive-guard.report` directly in the policy folder puts the guard in report
+mode, which appends to `executive-guard.log` beside the policy file and allows the call, as
+`## The executive's checks` says.
+
+An order from a deeper session has the four-part form in `skills/executive-orders/SKILL.md` and
+`## Orders` of `agents/executive.md`: what to do, in what order, what must not change, and
+`Done when`. The executive reads it back, asks the architect one question where a part is unclear,
+carries it out in that order, checks `Done when`, and reports each part.
 
 ## The promoted commit
 

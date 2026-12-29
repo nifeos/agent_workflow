@@ -60,7 +60,9 @@ lane is taken over after the STOP, with the `Plan send-back` lines of trusted au
 end of a named wait, says that the items have merged or closed, to take the blocker lines that name
 only them out of the body, and to go on with the lane. No other text of GitHub goes into a brief,
 save the names of those items. A queued or timed out start ends the pass's starts; a refused one is
-counted `sonnet-failed (<pull request> <message>)`, and the next lane is tried.
+counted `sonnet-failed (<pull request> <message>)`, and the next lane is tried. The step tries
+the lanes that it keeps highest level first (`Round.ordered_by_level` with `Round.pull_rank`), and
+keeps the board order within one level; it reads no second board for the level.
 
 THE ASKS. When only a person or another agent can clear what stops the start of a Claude Sonnet
 senior, the pass asks on the pull request (`script/orchestrator_asks.py`, which says what is
@@ -648,7 +650,8 @@ def sonnets(round_, passing, free, limit, allowed):
         if round_.dry:
             print(f'skip {kind} {pull_request} {reason}')
 
-    for key, (kind, node) in kept.items():
+    for key, (kind, node) in round_.ordered_by_level(
+            list(kept.items()), lambda pair: round_.pull_rank(pair[1][1])):
         if not round_.room(free, limit, allowed):
             break
         pull_request = pull_request_of(node)
