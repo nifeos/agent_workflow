@@ -12856,6 +12856,20 @@ def selftest_run_configuration(expect):
         os.environ.clear()
         os.environ.update(saved)
 
+        def tell(store, session, value, key='core/instructions'):
+            """Store `value` as the instruction list that `session` was told as `key`."""
+            import hashlib
+            with contextlib.closing(sqlite3.connect(store)) as db, db:
+                db.execute('create table if not exists instruction_blob '
+                           '(hash text primary key, value text)')
+                db.execute('create table if not exists instruction_state '
+                           '(session_id text primary key, current_values text)')
+                digest = hashlib.sha256(value.encode('utf-8')).hexdigest()
+                db.execute('insert or replace into instruction_blob (hash, value) values (?, ?)',
+                           (digest, value))
+                db.execute('insert or replace into instruction_state (session_id, current_values) '
+                           'values (?, ?)', (session, json.dumps({key: digest})))
+
         with tempfile.TemporaryDirectory() as tmp:
             tmp = os.path.realpath(tmp)
 
@@ -12965,9 +12979,9 @@ def selftest_run_configuration(expect):
 
             pins = '{"providers":{}}'
 
-            def configured(folder, override):
+            def configured(folder, override, told=()):
                 try:
-                    made = run_config(at(folder), override)
+                    made = run_config(at(folder), override, told)
                 except Failure as err:
                     return str(err)
                 return made if made is None else json.loads(made)
@@ -12978,6 +12992,26 @@ def selftest_run_configuration(expect):
                    {'providers': {}, 'instructions': files})
             expect('configuration files alone', configured('a/repo', None),
                    {'instructions': files})
+            expect('configuration the order a session was told is kept',
+                   configured('a/repo', None, [at('elsewhere.md'), *files[::-1]]),
+                   {'instructions': files[::-1]})
+            expect('configuration with a file the session was not told, the outermost comes first',
+                   configured('a/repo', None, [files[1]]),
+                   {'instructions': files})
+            store = at('told.db')
+            two = json.dumps([{'path': path, 'content': 'rules\n'} for path in files])
+            tell(store, 'ses_two', two)
+            tell(store, 'ses_empty', '[]')
+            tell(store, 'ses_date', two, key='core/date')
+            tell(store, 'ses_bad', 'not json')
+            tell(store, 'ses_strings', '["a"]')
+            expect('configuration the files a store says a session was told',
+                   [told_instructions(store, one) for one in (
+                       'ses_two', 'ses_empty', 'ses_date', 'ses_bad', 'ses_strings', 'ses_absent')],
+                   [files, [], [], [], [], []])
+            missing = at('missing.db')
+            expect('configuration a store that is not there tells nothing',
+                   (told_instructions(missing, 'ses_two'), os.path.exists(missing)), ([], False))
             os.environ['HOME'] = at('h')
             expect('configuration pins alone', configured('h/repo', pins), {'providers': {}})
             expect('configuration neither', configured('h/repo', None), None)
@@ -13050,6 +13084,26 @@ def selftest_run_configuration(expect):
             r, given = run('continue', tree, session_of_text(r.stdout) or 'none', brief)
             expect('configuration a continue gets them too', given,
                    ('1', {'instructions': [rules]}, 'unset'))
+            home_rules = os.path.join(home, 'AGENTS.md')
+            write(home_rules, 'home rules\n')
+            r, given = run('start', tree, brief, '--parent', 'none',
+                           FAKE_OPENCODE_INSTRUCTIONS='1')
+            expect('configuration a start names the outermost file first', given,
+                   ('1', {'instructions': [home_rules, rules]}, 'unset'))
+            session = session_of_text(r.stdout) or 'none'
+            store = env['OPENCODE_DB']
+            with contextlib.closing(sqlite3.connect(store)) as db:
+                row = db.execute(
+                    'select b.value from instruction_state s join instruction_blob b on b.hash = '
+                    "json_extract(s.current_values, '$.\"core/instructions\"') "
+                    'where s.session_id = ?', (session,)).fetchone()
+            entries = json.loads(row[0]) if row else []
+            tell(store, session, json.dumps(entries[::-1]))
+            r, given = run('continue', tree, session, brief, FAKE_OPENCODE_INSTRUCTIONS='1')
+            expect('configuration a continue keeps the order its session was told',
+                   (r.returncode, given),
+                   (0, ('1', {'instructions': [rules, home_rules]}, 'unset')))
+            os.remove(home_rules)
             set_policy('deepinfra')
             pins = json.loads(host_override('deepinfra'))
             r, given = run('probe')
