@@ -633,10 +633,10 @@ The brief that `script/orchestrator pass` writes is the one exception: its last 
 rule, or names the hold label that forbids both ("The junior waiter").
 
 When the Claude subscription's limit is reached, no reviewer runs on Claude and no Sonnet senior.
-A low-risk final review goes on, since `script/review_wait` runs the first entry of `low-risk-review`
+A low-risk final review goes on: `script/review_wait` runs the first entry of `low-risk-review`
 that can answer, from the capability settings ("THE CLASS" there). Any other review wait stays on the line, names
-its reason in `script/orchestrator status`, and the sweep leaves it standing until the limit
-resets; a Sonnet senior waits and is tried again as a review is. `script/opencode_junior`
+its reason in `script/orchestrator status`, and the sweep leaves it until the limit
+resets; a Sonnet senior waits and is retried as a review is. `script/opencode_junior`
 ("THE CLAUDE LIMIT") states the test.
 A pass tries a Sonnet senior again after 60 minutes. On a host whose policy sets
 `claude_seniors`, a pass that has seen a refusal starts no Claude senior for 60 minutes.
