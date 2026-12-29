@@ -697,11 +697,12 @@ def sonnets(round_, passing, free, limit, allowed):
             except junior.Failure:
                 round_.count('sonnet-ledger-unread')
                 return free, allowed, True
-            reason = step.refused()
-            if reason is not None:
-                round_.count('claude-rests', reason)
-                return free, allowed, False
-            live, probing = step.live(), step.probing()
+            if seniors > 0:
+                reason = step.refused()
+                if reason is not None:
+                    round_.count('claude-rests', reason)
+                    return free, allowed, False
+                live, probing = step.live(), step.probing()
         known = [state for state in step.states
                  if state.get('agent') in (*junior.LANE_ROLES, junior.AGENT)
                  and str(state.get('pull_request')).lower() == key]
@@ -829,6 +830,6 @@ def sonnets(round_, passing, free, limit, allowed):
         if probing or said not in ('started', 'failed'):
             return free, allowed, said not in ('started', 'failed')
     else:
-        if not behind and number == 0:
+        if seniors > 0 and not behind and number == 0:
             round_.security_lanes = True
     return free, allowed, False
