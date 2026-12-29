@@ -27,10 +27,11 @@ THE SECURITY TEST. A lane is `security` when any of these holds:
     - workflow permissions and tokens: `.github/workflows/`;
     - the outbox approver: the `[outbox]` table of `agents/repo-owner/config.toml`, the `outbox`
       default in `agents/repo-owner/scripts/config.py`, and `agents/repo-owner/scripts/outbound.py`;
-    - the arming and dependency-review rules: the `## Arming, per repository`, `## Armed` and
+    - the arming and dependency-review rules: the `## Arming, per repository` and `## Armed`
+      sections in `skills/queue/senior.md` only, the `## Armed by the sweep` and
       `## Dependency reviews` sections, and step 6 of `## The hourly sweep`, in
-      `skills/queue/SKILL.md` only, and `script/dependency_verdict`; a change elsewhere in that
-      file does not count;
+      `skills/queue/SKILL.md` only, and `script/dependency_verdict`; a change elsewhere in those
+      two files does not count;
     - the permission and trust guard files: `script/role_permissions.py`,
       `script/role_permissions.toml`, `script/permission_probe`,
       `agents/repo-owner/scripts/trust.py`, `script/sonnet_fallback.py`,
@@ -332,7 +333,8 @@ def selftest():
              'system_tests/src/user/': {stem: f'*{stem}*' for stem in (
                  'capab', 'system_call', 'confin', 'revo', 'authority', 'grant', 'credential',
                  'el0_boundary', 'escape', 'usurper')}}
-    section_only = ('skills/queue/SKILL.md', 'agents/repo-owner/config.toml',
+    section_only = ('skills/queue/SKILL.md', 'skills/queue/senior.md',
+                    'agents/repo-owner/config.toml',
                     'agents/repo-owner/scripts/config.py')
     condition = (__doc__ or '').partition('- (c) ')[2].partition('- (d) ')[0]
     agent_workflow, _, nife = condition.partition('- in nifeos/nife:')

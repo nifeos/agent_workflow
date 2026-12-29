@@ -13206,7 +13206,7 @@ def selftest(junior, module):
                         f'{sid(name)}, ended at {ended}{left} No other session works on it on this '
                         'host.\n\n'
                         + taken + said_owner +
-                        'Take the lane as `skills/queue/SKILL.md` says, read the specification, '
+                        'Take the lane as `skills/queue/senior.md` says, read the specification, '
                         'the comments and the branch, and go on from where it stands. End with the '
                         'lane finished, handed off, or on a `WAITING` or `Ask:` line that names '
                         'what it waits on. A lane that ends with none of these is returned at most '
