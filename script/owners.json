@@ -215,6 +215,11 @@
     "owner": "repo-owner",
     "description": "Pick the senior engineer's model from the lane's class: flash for standard, opus for security."
   },
+  "model_capabilities": {
+    "script": "script/model_capabilities",
+    "owner": "repo-owner",
+    "description": "Read the ordered capability settings and choose the first model that can answer for a capability."
+  },
   "review_wait": {
     "script": "script/review_wait",
     "owner": "shepherd",
