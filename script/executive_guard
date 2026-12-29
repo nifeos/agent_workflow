@@ -1,0 +1,852 @@
+#!/usr/bin/env python3
+"""Guard the executive's tool calls and edits, with one JSON event on standard input.
+
+    script/executive_guard
+    script/executive_guard --selftest
+
+The event is `{"agent": <role>, "tool": <opencode tool>, "input": <object>, "cwd": <path>}`.
+Exit 0 allows; exit 2 refuses, printing one line `executive_guard: <message>` on stderr; exit 1 is
+a guard failure, printing `executive_guard: <message>` on stderr. A refusal is reported instead of
+refused when `executive-guard.report` exists directly in the policy folder: the line
+`<UTC> would refuse <reason>: <tool> <text>` is appended to `executive-guard.log` beside the policy
+file and printed on stderr, and the call exits 0. `EXECUTIVE_GUARD_REPORT` is ignored; the marker is
+the only switch.
+
+BUGS:
+
+```
+The guard does not analyse a program's body: a python heredoc or standard-input program, a script file, a program held in a shell variable, a quoted script passed to a shell, or a command that `find -exec` runs is not inspected; the repository's other scripts (such as `script/close_pull_request`) run as allowed script files and are not analysed; it guards paths only inside the policy folder, `$HOME/.config` and `$HOME/.claude`, and writes elsewhere are not restricted (a write inside the checkout, including to `script/executive_guard` or `opencode/plugins/executive_guard`, is not restricted); it stops a careless command and is no sandbox. A check run's `exec-scripts/reading.sh` and `waits.py` run as allowed script files and are not analysed.
+```
+
+Name: provisional, minted 2026-12-29 (UTC) by lane/864-executive-deepseek: `script/executive_guard`,
+`refusal`, `allowed_edit`, `main`, `selftest`, the plugin
+`opencode/plugins/executive_guard/index.ts`, `executive-guard.report`, `executive-guard.log` and the
+`would refuse` line; names added by this lane are provisional too.
+"""
+
+import contextlib
+import datetime
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+import re
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WORKSPACE = os.path.dirname(ROOT)
+
+
+def _load_module(name, path):
+    """`path` as a module, without writing `__pycache__`."""
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader = importlib.machinery.SourceFileLoader(name, path)
+        spec = importlib.util.spec_from_loader(name, loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = saved
+    return module
+
+
+hook = _load_module('refuse_rule_breaks', os.path.join(ROOT, 'script', 'hooks', 'refuse-rule-breaks'))
+orchestrator = _load_module('orchestrator', os.path.join(ROOT, 'script', 'orchestrator.py'))
+
+AGENT = 'the executive starts no agent'
+EDIT_ONLY = 'the executive edits only its files in the policy folder and its memory folder'
+WRITE_POLICY = 'write orchestrator.toml with script/executive_checks set'
+UNANALYSED = 'the executive runs no unanalysed shell (sh -c, eval or python -c)'
+XARGS = 'the executive runs no xargs'
+START = 'the executive starts no agent or session'
+REVIEW = 'the executive does not merge, arm or review a pull request'
+ORCHESTRATOR = 'the executive runs of orchestrator only status or pass --dry-run'
+CHECKS = 'the executive runs no timer or check command, only set'
+TRIAGE = 'the executive runs of triage.py only set-priority, hold and its reads'
+SERVICE = 'the executive changes no service or timer'
+CRONTAB = 'the executive changes no crontab'
+GH_SETTINGS = 'the executive does not change repository settings, secrets or rulesets'
+GH_API_WRITE = 'the executive makes no gh api write'
+GH_LAB = 'no file of the private lab goes in public text'
+GH_LIST = 'the executive runs no gh command outside its list'
+
+EDIT_FILES = frozenset(('directions.md', 'dial-log.md', 'executive-message.md',
+                        'executive-handoff.md', 'readings.csv'))
+READ_PROGRAMS = frozenset(('cat', 'head', 'tail', 'less', 'grep', 'egrep', 'fgrep', 'wc', 'ls',
+                           'stat', 'diff', 'cmp', 'sha256sum', 'cksum', 'awk'))
+SIX_RUNNERS = frozenset(('python', 'python3', 'sh', 'bash', 'dash', 'uv'))
+SCRIPT_PROGRAMS = frozenset(('opencode_junior', 'executive_checks', 'executive_guard',
+                             'orchestrator', 'orchestrator.py', 'triage.py', 'post_review'))
+GIT_READ_SUBS = frozenset(('status', 'log', 'diff', 'show', 'rev-parse', 'rev-list', 'cat-file',
+                           'ls-files', 'ls-tree', 'blame', 'describe', 'grep', 'merge-base',
+                           'ls-remote', 'archive'))
+BRANCH_FLAGS = frozenset(('-a', '--all', '-r', '--remotes', '-v', '-vv', '--list', '-l',
+                          '--show-current', '--no-color', '--color'))
+BRANCH_VALUE_FLAGS = ('--contains', '--merged', '--no-merged', '--points-at', '--sort',
+                      '--format', '--abbrev')
+TRIAGE_OK = frozenset(('set-priority', 'hold', 'list', 'ready', 'untriaged', 'blockers',
+                       'missing', 'stale', 'claimed'))
+SYSTEMCTL_OK = frozenset(('status', 'show', 'list-timers', 'list-units', 'list-unit-files',
+                          'is-active', 'is-enabled', 'cat'))
+TMUX_OK = frozenset(('capture-pane', 'ls', 'list-sessions', 'list-panes', 'display-message'))
+LAUNCHER_OK = frozenset(('status', 'routes', 'session-config'))
+GH_VALUE_OPTIONS = frozenset(('-R', '--repo', '--hostname', '-H', '--header', '-q', '--jq',
+                              '-t', '--template', '-p', '--preview', '--cache', '-f', '-F',
+                              '--field', '--raw-field', '--input', '-X', '--method'))
+GH_PUBLIC_WRITES = frozenset((('issue', 'create'), ('issue', 'comment'), ('issue', 'edit'),
+                              ('pr', 'comment'), ('pr', 'edit'), ('pr', 'create'),
+                              ('pr', 'review')))
+GH_ALLOWED = {
+    'pr': frozenset(('view', 'list', 'diff', 'checks', 'status', 'comment', 'edit')),
+    'issue': frozenset(('view', 'list', 'status', 'create', 'comment', 'edit', 'close',
+                        'reopen')),
+    'repo': frozenset(('view', 'list')),
+    'run': frozenset(('view', 'list', 'download')),
+    'workflow': frozenset(('view', 'list')),
+    'release': frozenset(('view', 'list')),
+    'label': frozenset(('view', 'list')),
+    'ruleset': frozenset(('view', 'list', 'check')),
+}
+GH_REPO_SETTINGS = frozenset(('edit', 'delete', 'create', 'archive', 'rename', 'transfer'))
+GH_REVIEW_VERBS = frozenset(('merge', 'ready', 'review'))
+GH_RULESET_SETTINGS = frozenset(('create', 'edit', 'delete'))
+
+
+def home_dir(env):
+    return env.get('HOME') or os.path.expanduser('~')
+
+
+def policy_file(env):
+    return orchestrator.policy_path(env)
+
+
+def policy_dir(env):
+    return os.path.dirname(policy_file(env))
+
+
+def memory_folder(env):
+    encoded = re.sub(r'[^A-Za-z0-9]', '-', WORKSPACE)
+    return os.path.join(home_dir(env), '.claude', 'projects', encoded, 'memory')
+
+
+def inside(path, folder):
+    if path == folder:
+        return True
+    prefix = folder if folder.endswith(os.sep) else folder + os.sep
+    return path.startswith(prefix)
+
+
+def allowed_edit(path, env):
+    real = os.path.realpath(path)
+    pdir = os.path.realpath(policy_dir(env))
+    mem = os.path.realpath(memory_folder(env))
+    if os.path.dirname(real) == pdir and os.path.basename(real) in EDIT_FILES:
+        return True
+    briefs = os.path.join(pdir, 'seat-briefs')
+    if os.path.dirname(real) == briefs and os.path.basename(real).endswith('.md'):
+        return True
+    if inside(real, mem):
+        return True
+    return False
+
+
+def resolve_path(path, env, cwd):
+    if path.startswith('~'):
+        path = home_dir(env) + path[1:]
+    if not os.path.isabs(path):
+        path = os.path.join(cwd, path)
+    return os.path.realpath(path)
+
+
+def edit_paths_refusal(paths, event, env):
+    cwd = event.get('cwd') or os.getcwd()
+    target = os.path.realpath(policy_file(env))
+    for path in paths:
+        real = resolve_path(path, env, cwd)
+        if real == target:
+            return WRITE_POLICY
+        if not allowed_edit(real, env):
+            return EDIT_ONLY
+    return None
+
+
+def patch_paths(text):
+    if not isinstance(text, str):
+        return []
+    prefixes = ('*** Add File: ', '*** Update File: ', '*** Delete File: ', '*** Move to: ')
+    paths = []
+    for line in text.splitlines():
+        for prefix in prefixes:
+            if line.startswith(prefix):
+                paths.append(line[len(prefix):].rstrip())
+                break
+    return paths
+
+
+def leading_options(rest):
+    i = 0
+    while i < len(rest) and rest[i].startswith('-'):
+        i += 1
+    return rest[:i], rest[i:]
+
+
+def holds_c(option):
+    return not option.startswith('--') and 'c' in option[1:]
+
+
+def peel(program, rest):
+    """(program, rest, unanalysed) after peeling runners and script files."""
+    unanalysed = False
+    while True:
+        if program in SIX_RUNNERS:
+            options, operand = leading_options(rest)
+            if program in ('sh', 'bash', 'dash'):
+                if any(holds_c(option) for option in options) or not operand:
+                    unanalysed = True
+                    break
+            if program in ('python', 'python3'):
+                if any(holds_c(option) for option in options):
+                    unanalysed = True
+                    break
+            if program == 'uv':
+                if operand[:1] == ['run']:
+                    program, rest = hook.program_of(operand[1:])
+                    if program is None:
+                        return None, [], unanalysed
+                    continue
+                rest = operand
+            else:
+                rest = operand
+            if rest:
+                base = os.path.basename(rest[0])
+                if base in SCRIPT_PROGRAMS:
+                    program = base[:-3] if base.endswith('.py') else base
+                    rest = rest[1:]
+                    break
+            break
+        break
+    if program == 'triage.py':
+        program = 'triage'
+    elif program == 'orchestrator.py':
+        program = 'orchestrator'
+    return program, rest, unanalysed
+
+
+def after_leading_options(rest):
+    i = 0
+    while i < len(rest) and rest[i].startswith('-'):
+        i += 1
+    return rest[i] if i < len(rest) else None
+
+
+def tmux_subcommand(rest):
+    i = 0
+    while i < len(rest) and rest[i].startswith('-'):
+        option = rest[i]
+        i += 1
+        if option in ('-L', '-S', '-f'):
+            i += 1
+    return rest[i] if i < len(rest) else None
+
+
+def branch_ok(args):
+    seen_list = False
+    i = 0
+    while i < len(args):
+        token = args[i]
+        if token in BRANCH_FLAGS:
+            if token in ('--list', '-l'):
+                seen_list = True
+            i += 1
+            continue
+        equals = any(token.startswith(flag + '=') for flag in BRANCH_VALUE_FLAGS)
+        if equals:
+            i += 1
+            continue
+        if token in BRANCH_VALUE_FLAGS:
+            i += 2
+            continue
+        if token.startswith('-'):
+            return False
+        if not seen_list:
+            return False
+        i += 1
+    return True
+
+
+def git_refusal(rest):
+    sub, args, _cvals, _cdirs = hook.parse_git(rest)
+    if sub is None:
+        return None
+    reason = f'the executive does not change a repository (git {sub})'
+    if sub in GIT_READ_SUBS:
+        return None
+    if sub == 'fetch':
+        if any(':' in arg for arg in args if not arg.startswith('-')):
+            return reason
+        return None
+    if sub == 'reflog':
+        operands = [arg for arg in args if not arg.startswith('-')]
+        return None if operands in ([], ['show']) else reason
+    if sub == 'branch':
+        return None if branch_ok(args) else reason
+    if sub == 'remote':
+        return None if args in ([], ['-v'], ['--verbose']) else reason
+    if sub == 'worktree':
+        return None if args in (['list'], ['list', '--porcelain']) else reason
+    if sub == 'stash':
+        return None if args == ['list'] else reason
+    return reason
+
+
+def gh_parts(rest):
+    method = None
+    has_field = False
+    has_input = False
+    words = []
+    i = 0
+    while i < len(rest):
+        token = rest[i]
+        if token in ('-X', '--method'):
+            if i + 1 < len(rest):
+                method = rest[i + 1]
+            i += 2
+            continue
+        if token.startswith('-X='):
+            method = token[3:]
+            i += 1
+            continue
+        if token.startswith('--method='):
+            method = token.split('=', 1)[1]
+            i += 1
+            continue
+        if token.startswith('-X') and len(token) > 2:
+            method = token[2:]
+            i += 1
+            continue
+        if token == '--input' or token.startswith('--input='):
+            has_input = True
+            has_field = True
+            i += 2 if token == '--input' and i + 1 < len(rest) else 1
+            continue
+        if token in ('-f', '-F', '--field', '--raw-field'):
+            has_field = True
+            i += 2 if i + 1 < len(rest) else 1
+            continue
+        if (token.startswith('-f') or token.startswith('-F')) and len(token) > 2:
+            has_field = True
+            i += 1
+            continue
+        if token.startswith('--field=') or token.startswith('--raw-field='):
+            has_field = True
+            i += 1
+            continue
+        if token.startswith('-'):
+            if token in GH_VALUE_OPTIONS:
+                i += 2
+            else:
+                i += 1
+            continue
+        words.append(token)
+        i += 1
+    return method, has_field, has_input, words
+
+
+def gh_refusal(rest, raw, env):
+    method, has_field, has_input, words = gh_parts(rest)
+    obj = words[0] if words else None
+    verb = words[1] if len(words) > 1 else None
+    if obj == 'pr' and verb in GH_REVIEW_VERBS:
+        return REVIEW
+    if ((obj == 'repo' and verb in GH_REPO_SETTINGS)
+            or obj in ('secret', 'variable')
+            or (obj == 'ruleset' and verb in GH_RULESET_SETTINGS)):
+        return GH_SETTINGS
+    if obj == 'api':
+        method_name = method.upper() if method else ('POST' if has_field else 'GET')
+        if verb == 'graphql':
+            low = raw.lower()
+            if has_input or any(word in low for word in ('mutation', 'subscription', 'query=@')):
+                return GH_API_WRITE
+        elif method_name != 'GET':
+            return GH_API_WRITE
+    if (obj, verb) in GH_PUBLIC_WRITES:
+        lab_path = os.path.join(home_dir(env), 'projects', 'nifeos', 'lab')
+        if 'nifeos/lab' in raw or lab_path in raw:
+            return GH_LAB
+    if '--help' in rest:
+        return None
+    if obj in ('api', 'help', 'version', 'search'):
+        return None
+    if obj in GH_ALLOWED and verb in GH_ALLOWED[obj]:
+        return None
+    if obj == 'auth' and verb == 'status':
+        return None
+    return GH_LIST
+
+
+def program_refusal(program, rest, raw, env, unanalysed):
+    if unanalysed or program == 'eval':
+        return UNANALYSED
+    if program == 'xargs':
+        return XARGS
+    if program in ('claude', 'opencode'):
+        return START
+    if program == 'tmux':
+        if tmux_subcommand(rest) not in TMUX_OK:
+            return START
+    if program == 'opencode_junior':
+        if after_leading_options(rest) not in LAUNCHER_OK:
+            return START
+    if program == 'post_review':
+        return REVIEW
+    if program == 'orchestrator':
+        if rest in (['status'], ['pass', '--dry-run']):
+            return None
+        return ORCHESTRATOR
+    if program == 'executive_checks':
+        return None if rest[:1] == ['set'] else CHECKS
+    if program == 'triage':
+        return None if rest[:1] and rest[0] in TRIAGE_OK else TRIAGE
+    if program == 'systemctl':
+        return None if after_leading_options(rest) in SYSTEMCTL_OK else SERVICE
+    if program == 'crontab':
+        return None if rest == ['-l'] else CRONTAB
+    if program == 'git':
+        return git_refusal(rest)
+    if program == 'gh':
+        return gh_refusal(rest, raw, env)
+    return None
+
+
+def extra_files_changed(program, args, original):
+    if program in ('touch', 'rm', 'unlink', 'rmdir', 'mkdir', 'shred', 'mv'):
+        return [arg for arg in args if not arg.startswith('-')]
+    if program == 'sed' and any(re.match(r'-[A-Za-z]*i', arg) or arg == '--in-place'
+                                for arg in args):
+        operands = []
+        script_given = False
+        i = 0
+        while i < len(args):
+            token = args[i]
+            if token in ('-e', '--expression', '-f', '--file'):
+                script_given = True
+                i += 2
+                continue
+            if token.startswith('--expression=') or token.startswith('--file='):
+                script_given = True
+                i += 1
+                continue
+            if token.startswith('-'):
+                i += 1
+                continue
+            operands.append(token)
+            i += 1
+        if not script_given:
+            operands = operands[1:]
+        return operands
+    return original(program, args)
+
+
+def shell_refusal(command, event, env):
+    cwd = event.get('cwd') or os.getcwd()
+    policy = policy_file(env)
+    policy_real = os.path.realpath(policy)
+    for original_tokens in hook.simple_commands(command):
+        tokens = hook._without_redirects(original_tokens)
+        program, rest = hook.program_of(tokens)
+        if program is None:
+            continue
+        program, rest, unanalysed = peel(program, rest)
+        if program is None:
+            continue
+        reason = program_refusal(program, rest, command, env, unanalysed)
+        if reason is not None:
+            return reason
+        joined = ' '.join(original_tokens)
+        if 'orchestrator.toml' in joined or policy in joined or policy_real in joined:
+            if (program not in READ_PROGRAMS
+                    and not (program == 'executive_checks' and rest[:1] == ['set'])):
+                return WRITE_POLICY
+    paths = list(hook.changed_paths(command, cwd))
+    saved = hook._files_changed
+    hook._files_changed = lambda program, args: extra_files_changed(program, args, saved)
+    try:
+        paths += hook.changed_paths(command, cwd)
+    finally:
+        hook._files_changed = saved
+    pdir_real = os.path.realpath(policy_dir(env))
+    config_real = os.path.realpath(os.path.join(home_dir(env), '.config'))
+    claude_real = os.path.realpath(os.path.join(home_dir(env), '.claude'))
+    for path in paths:
+        if not os.path.isabs(path):
+            continue
+        real = os.path.realpath(path)
+        if not any(inside(real, folder) for folder in (pdir_real, config_real, claude_real)):
+            continue
+        if real == policy_real:
+            return WRITE_POLICY
+        if not allowed_edit(real, env):
+            return EDIT_ONLY
+    return None
+
+
+def refusal(event, env):
+    if event.get('agent') != 'executive':
+        return None
+    tool = event.get('tool')
+    inp = event.get('input') if isinstance(event.get('input'), dict) else {}
+    if tool in ('subagent', 'agent'):
+        return AGENT
+    if tool in ('edit', 'write'):
+        path = inp.get('path')
+        if not isinstance(path, str) or path == '':
+            path = inp.get('filePath')
+        if not isinstance(path, str) or path == '':
+            return EDIT_ONLY
+        return edit_paths_refusal([path], event, env)
+    if tool == 'patch':
+        paths = patch_paths(inp.get('patchText'))
+        if not paths:
+            return EDIT_ONLY
+        return edit_paths_refusal(paths, event, env)
+    if tool in ('shell', 'bash'):
+        command = inp.get('command')
+        if not isinstance(command, str) or command == '':
+            return None
+        return shell_refusal(command, event, env)
+    return None
+
+
+def handle_refusal(reason, event, env):
+    pdir = policy_dir(env)
+    marker = os.path.join(pdir, 'executive-guard.report')
+    tool = event.get('tool')
+    inp = event.get('input')
+    if tool in ('shell', 'bash') and isinstance(inp, dict) and isinstance(inp.get('command'), str):
+        text = inp['command'].replace('\n', ' ')
+    else:
+        text = json.dumps(inp, sort_keys=True)
+    text = text[:200]
+    if os.path.isfile(marker):
+        now = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+        line = f'{now} would refuse {reason}: {tool} {text}'
+        with open(os.path.join(pdir, 'executive-guard.log'), 'a', encoding='utf-8') as handle:
+            handle.write(line + '\n')
+        print(line, file=sys.stderr)
+        return 0
+    print(f'executive_guard: {reason}', file=sys.stderr)
+    return 2
+
+
+def main(argv=None, env=None, stdin=None):
+    if argv is None:
+        argv = sys.argv[1:]
+    if argv[:1] == ['--selftest']:
+        return selftest()
+    env = os.environ if env is None else env
+    stream = sys.stdin if stdin is None else stdin
+    try:
+        text = stream.read() if hasattr(stream, 'read') else str(stream)
+        event = json.loads(text)
+    except Exception:
+        return 0
+    if not isinstance(event, dict):
+        return 0
+    try:
+        reason = refusal(event, env)
+        if reason is None:
+            return 0
+        return handle_refusal(reason, event, env)
+    except Exception as error:
+        print(f'executive_guard: {error}', file=sys.stderr)
+        return 1
+
+
+def _permissions():
+    path = os.path.join(ROOT, 'opencode', 'agents', 'executive.md')
+    with open(path, encoding='utf-8') as handle:
+        text = handle.read()
+    if not text.startswith('---\n'):
+        return []
+    end = text.find('\n---\n', 4)
+    if end < 0:
+        return []
+    rules = []
+    in_permissions = False
+    for line in text[4:end].split('\n'):
+        if line.strip() == 'permissions:':
+            in_permissions = True
+            continue
+        if not in_permissions:
+            continue
+        if line.startswith('  - '):
+            body = line.strip()[2:].strip()
+            if body.startswith('{') and body.endswith('}'):
+                rule = {}
+                for piece in body[1:-1].split(','):
+                    key, _, value = piece.partition(':')
+                    rule[key.strip()] = value.strip().strip('"\'')
+                rules.append(rule)
+        elif line and not line.startswith(' '):
+            break
+    return rules
+
+
+def selftest():
+    failures = []
+    count = [0]
+
+    def expect(label, got, want):
+        count[0] += 1
+        if got != want:
+            message = f'executive_guard selftest: {label}: got {got!r}, want {want!r}'
+            failures.append(message)
+            print(message, file=sys.stderr)
+
+    with tempfile.TemporaryDirectory() as base:
+        home = os.path.join(base, 'home')
+        config = os.path.join(base, 'config')
+        policy = os.path.join(config, 'agent_workflow', 'orchestrator.toml')
+        pdir = os.path.dirname(policy)
+        os.makedirs(pdir)
+        os.makedirs(home)
+        os.makedirs(os.path.join(pdir, 'seat-briefs'))
+        os.makedirs(memory_folder({'HOME': home}))
+        with open(policy, 'w', encoding='utf-8') as handle:
+            handle.write('# policy\n')
+        env = {'HOME': home, 'XDG_CONFIG_HOME': config}
+
+        def shell(command, cwd=pdir):
+            return refusal({'agent': 'executive', 'tool': 'shell',
+                            'input': {'command': command}, 'cwd': cwd}, env)
+
+        def edit(tool, path=None, file_path=None, cwd=pdir):
+            inp = {}
+            if path is not None:
+                inp['path'] = path
+            if file_path is not None:
+                inp['filePath'] = file_path
+            return refusal({'agent': 'executive', 'tool': tool, 'input': inp,
+                            'cwd': cwd}, env)
+
+        expect('a non-executive agent with subagent',
+               refusal({'agent': 'lane', 'tool': 'subagent',
+                        'input': {'agent': 'junior-engineer', 'prompt': 'x'}, 'cwd': pdir}, env),
+               None)
+
+        allowed_shells = [
+            'git status', 'git grep', 'git fetch', 'git fetch origin main', 'git merge-base',
+            'git ls-remote', 'git reflog', 'git reflog show', 'git remote -v',
+            'git worktree list', 'git stash list', 'git branch --show-current',
+            'git archive HEAD',
+            'tmux capture-pane -p -t opencode', 'tmux ls', 'tmux list-panes',
+            'script/opencode_junior status',
+            'script/orchestrator status', 'script/orchestrator pass --dry-run',
+            'python3 script/orchestrator.py status',
+            'systemctl --user status x', 'systemctl --user list-timers',
+            'systemctl --user list-unit-files',
+            'crontab -l',
+            'gh issue create --title x --body y',
+            'gh api graphql -f query=query { viewer { login } }',
+            "gh api -H 'X: y' graphql -f query='query { viewer { login } }'",
+            'gh api -X GET search/issues -f q=x',
+            'gh pr view 1',
+            f'cat {policy}',
+            "sed -i 's/v1/v2/' directions.md",
+            "sed -i '3d' directions.md",
+            'script/executive_checks set slots 4',
+            'python3 script/executive_checks set slots 4',
+            "python3 - <<'EOF'\nprint('x')\nEOF",
+            ('python3 agents/repo-owner/scripts/triage.py set-priority nifeos/agent_workflow '
+             '931 --priority high --reason because'),
+            ('agents/repo-owner/scripts/triage.py set-priority nifeos/agent_workflow 931 '
+             '--priority high --reason because'),
+            ('python3 agents/repo-owner/scripts/triage.py hold nifeos/agent_workflow 1 '
+             '--label needs-owner'),
+            'python3 agents/repo-owner/scripts/triage.py list nifeos/agent_workflow',
+        ]
+        for command in allowed_shells:
+            expect(f'allowed shell: {command!r}', shell(command), None)
+
+        for name in ('directions.md', 'dial-log.md', 'executive-message.md',
+                     'executive-handoff.md', 'readings.csv', 'seat-briefs/all.md'):
+            expect(f'edit path {name}', edit('edit', path=name), None)
+            expect(f'write filePath {name}', edit('write', file_path=name), None)
+        memory_file = os.path.join(memory_folder(env), 'notes.md')
+        expect('edit memory file', edit('edit', path=memory_file), None)
+        expect('write memory file', edit('write', file_path=memory_file), None)
+
+        refused_shells = [
+            ('claude -p x', START),
+            ('opencode run x', START),
+            ('script/opencode_junior start x y', START),
+            ('python3 script/opencode_junior continue ses_x', START),
+            ('tmux new-session x', START),
+            ('tmux send-keys -t x y', START),
+            ('git commit -m x', 'the executive does not change a repository (git commit)'),
+            ('git -C . push', 'the executive does not change a repository (git push)'),
+            ('git merge origin/main', 'the executive does not change a repository (git merge)'),
+            ('git clone x y', 'the executive does not change a repository (git clone)'),
+            ('git pull', 'the executive does not change a repository (git pull)'),
+            ('git worktree add x', 'the executive does not change a repository (git worktree)'),
+            ('git stash pop', 'the executive does not change a repository (git stash)'),
+            ('git reflog delete', 'the executive does not change a repository (git reflog)'),
+            ('git fetch origin main:main',
+             'the executive does not change a repository (git fetch)'),
+            ('gh pr merge 1', REVIEW),
+            ('gh pr ready 1', REVIEW),
+            ('gh pr review 1 --approve', REVIEW),
+            ('gh repo edit --enable-issues', GH_SETTINGS),
+            ('gh repo create x', GH_SETTINGS),
+            ('gh secret set X', GH_SETTINGS),
+            ('gh variable set X', GH_SETTINGS),
+            ('gh ruleset edit 1', GH_SETTINGS),
+            ('gh repo deploy-key add k', GH_LIST),
+            ('gh repo sync o/r', GH_LIST),
+            ('gh workflow run x', GH_LIST),
+            ('gh run cancel 1', GH_LIST),
+            ('gh label delete x', GH_LIST),
+            ('gh release create v1', GH_LIST),
+            ('gh issue delete 1', GH_LIST),
+            ('gh pr close 1', GH_LIST),
+            ('gh auth token', GH_LIST),
+            ('gh pr create --title x', GH_LIST),
+            ('gh api -X PATCH repos/o/r', GH_API_WRITE),
+            ('gh api -XPATCH repos/o/r', GH_API_WRITE),
+            ('gh api --method=DELETE repos/o/r', GH_API_WRITE),
+            ('gh api -fbody=x repos/o/r/issues/1/comments', GH_API_WRITE),
+            ('gh api repos/o/r --raw-field=body=x', GH_API_WRITE),
+            ('gh api repos/o/r/issues/1/comments -f body=x', GH_API_WRITE),
+            ('gh api graphql --input m.json', GH_API_WRITE),
+            ('gh api graphql -F query=@m.graphql', GH_API_WRITE),
+            ("gh api graphql -f 'query=mutation { x }'", GH_API_WRITE),
+            ('gh api graphql -f \'query=mutation { setIssueFieldValue(input: {issueId: "I", '
+             'issueFields: [{fieldId: "other", singleSelectOptionId: "O"}]}) { issue { id } } }\'',
+             GH_API_WRITE),
+            ('gh issue comment 1 --body-file $HOME/projects/nifeos/lab/x', GH_LAB),
+            (f'echo x > {policy}', WRITE_POLICY),
+            (f'sed -i s/16/20/ {policy}', WRITE_POLICY),
+            (f'cp {policy} {policy}.bak', WRITE_POLICY),
+            ('script/executive_checks timer on', CHECKS),
+            ('script/executive_checks dial', CHECKS),
+            ('script/executive_checks start', CHECKS),
+            ('python3 agents/repo-owner/scripts/triage.py migrate --write 1', TRIAGE),
+            ("sh -c 'git push'", UNANALYSED),
+            ("python3 -c 'x'", UNANALYSED),
+            ('xargs cat', XARGS),
+            ('uv run script/orchestrator.py start', ORCHESTRATOR),
+            ('uv run git push', 'the executive does not change a repository (git push)'),
+            ('script/post_review post o/r#1 a b', REVIEW),
+            ('script/orchestrator pause', ORCHESTRATOR),
+            ('script/orchestrator pass', ORCHESTRATOR),
+            ('python3 script/orchestrator.py start', ORCHESTRATOR),
+            ('systemctl --user restart x', SERVICE),
+            ('systemctl --user daemon-reload', SERVICE),
+            ('crontab -e', CRONTAB),
+            ('echo x >> gateway/environment', EDIT_ONLY),
+            ('echo x > waits.py', EDIT_ONLY),
+            ('touch executive-guard.report', EDIT_ONLY),
+            ('rm executive-guard.report', EDIT_ONLY),
+            ('rm executive-guard.log', EDIT_ONLY),
+            ('rm gateway/environment', EDIT_ONLY),
+            ('sed -i s/a/b/ waits.py', EDIT_ONLY),
+            (f'rm "{policy}"', WRITE_POLICY),
+            (f'rm -rf "{pdir}"', EDIT_ONLY),
+        ]
+        for command, want in refused_shells:
+            expect(f'refused shell: {command!r}', shell(command), want)
+
+        expect('refused subagent', refusal(
+            {'agent': 'executive', 'tool': 'subagent',
+             'input': {'agent': 'junior-engineer', 'prompt': 'x'}, 'cwd': pdir}, env), AGENT)
+        refused_edits = [
+            ('orchestrator.toml', WRITE_POLICY),
+            ('gateway/environment', EDIT_ONLY),
+            ('exec-scripts/reading.sh', EDIT_ONLY),
+            ('waits.py', EDIT_ONLY),
+            ('/elsewhere/x', EDIT_ONLY),
+            ('executive-guard.report', EDIT_ONLY),
+            ('executive-guard.log', EDIT_ONLY),
+        ]
+        for path, want in refused_edits:
+            expect(f'refused edit: {path}', edit('edit', path=path), want)
+        expect('refused edit with no path', edit('edit'), EDIT_ONLY)
+        expect('refused patch with no path', refusal(
+            {'agent': 'executive', 'tool': 'patch',
+             'input': {'patchText': '*** Begin Patch\n*** End Patch'}, 'cwd': pdir}, env),
+            EDIT_ONLY)
+        expect('refused patch naming orchestrator.toml', refusal(
+            {'agent': 'executive', 'tool': 'patch',
+             'input': {'patchText': '*** Begin Patch\n*** Update File: orchestrator.toml\n'
+                                    '*** End Patch'}, 'cwd': pdir}, env), WRITE_POLICY)
+        expect('refused patch naming gateway/environment', refusal(
+            {'agent': 'executive', 'tool': 'patch',
+             'input': {'patchText': '*** Begin Patch\n*** Update File: gateway/environment\n'
+                                    '*** End Patch'}, 'cwd': pdir}, env), EDIT_ONLY)
+
+        event = {'agent': 'executive', 'tool': 'shell',
+                 'input': {'command': 'git commit -m x'}, 'cwd': pdir}
+        payload = json.dumps(event)
+        marker = os.path.join(pdir, 'executive-guard.report')
+        log = os.path.join(pdir, 'executive-guard.log')
+        with open(marker, 'w', encoding='utf-8'):
+            pass
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = main([], env=env, stdin=io.StringIO(payload))
+        lines = []
+        if os.path.exists(log):
+            with open(log, encoding='utf-8') as handle:
+                lines = handle.read().splitlines()
+        expect('report mode exits 0', code, 0)
+        expect('report mode logs one would refuse line',
+               len(lines) == 1 and 'would refuse' in lines[0]
+               and err.getvalue().strip() == lines[0], True)
+        os.remove(marker)
+        before_log = open(log, 'rb').read() if os.path.exists(log) else b''
+        before_files = set(os.listdir(pdir))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = main([], env=dict(env, EXECUTIVE_GUARD_REPORT='1'),
+                        stdin=io.StringIO(payload))
+        after_log = open(log, 'rb').read() if os.path.exists(log) else b''
+        expect('EXECUTIVE_GUARD_REPORT is ignored', code, 2)
+        expect('EXECUTIVE_GUARD_REPORT leaves the log unchanged', after_log == before_log, True)
+        expect('EXECUTIVE_GUARD_REPORT makes no new file',
+               set(os.listdir(pdir)) == before_files, True)
+        err = io.StringIO()
+        out = io.StringIO()
+        before_log = open(log, 'rb').read() if os.path.exists(log) else b''
+        before_files = set(os.listdir(pdir))
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
+            code = main([], env=env, stdin=io.StringIO('{bad'))
+        after_log = open(log, 'rb').read() if os.path.exists(log) else b''
+        expect('invalid JSON exits 0 with no output and no file change',
+               (code, out.getvalue(), err.getvalue(),
+                after_log == before_log, set(os.listdir(pdir)) == before_files),
+               (0, '', '', True, True))
+
+    rules = _permissions()
+    expect('opencode/agents/executive.md permissions',
+           bool(rules)
+           and rules[0] == {'action': '*', 'resource': '*', 'effect': 'deny'}
+           and any(rule == {'action': 'external_directory', 'resource': '*', 'effect': 'allow'}
+                   for rule in rules)
+           and any(rule == {'action': 'websearch', 'resource': '*', 'effect': 'allow'}
+                   for rule in rules)
+           and any(rule == {'action': 'subagent', 'resource': '*', 'effect': 'deny'}
+                   for rule in rules),
+           True)
+
+    if failures:
+        return 1
+    print(f'executive_guard selftest: {count[0]} cases pass')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
