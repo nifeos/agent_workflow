@@ -852,10 +852,10 @@ each `CHANGELOG.md` the diff changes. A repository without that file owes no cha
 ## The stalled label
 
 A repository that calls crate-workflows' `stale-pull-requests.yml` (README, "Stale pull requests")
-labels a pull request `stalled` when nothing has happened on it for the idle period, and comments
-asking the owner on its owner line to report progress or release the lane. The label is the
-repository-local sign of a quiet lane. `script/stale_lanes` is the finer test: it also reads the
-owner line, running checks and the merge queue, over a far shorter idle time.
+labels a pull request `stalled` when nothing has happened for the idle period, and comments asking
+its owner to report progress or release the lane. The label is the sign of a quiet lane.
+`script/stale_lanes` is the finer test: it reads the owner line, running checks and the merge queue,
+over a shorter idle time.
 
 - The owner it names reports progress on the pull request, or releases the lane (owner `none`,
   with the time). Either removes the label on the workflow's next run, and so does a hold label
@@ -871,7 +871,7 @@ owner line, running checks and the merge queue, over a far shorter idle time.
 The same workflow puts a second label on a pull request that conflicts with its base, is armed and
 BEHIND, is armed with a failing required check, or is a draft whose body has no visible
 `Blocked on:` line. It takes the label off when none of these holds. The caller's `blocked-label`
-input names the label.
+input names it.
 
 - **The sweep puts `stuck`** where the caller passes `stuck`, as `nifeos/agent_workflow` does, or
   names no label and pins a crate-workflows release after v36. There `stuck` holds nothing, and
@@ -1121,9 +1121,10 @@ Each sweep runs these steps:
    local state holds `parked: sweep (watch queued)` while `script/opencode_junior status` prints a
    `queued` line whose `owner=` is its launcher's owner string keeps its row and gets no line.
    Nothing waits for the next sweep. A review on the review queue is a mover that needs no row.
-10. Update the local state for every annotation the sweep changed, run `script/ownership_table` to
-    render the table, and report one line: open, armed, with a lane, parked, and what moved. Under
-    opencode, end the report with the `WAITING watch` lines "The watch run" gives, one per line.
+10. Update the local state for each changed annotation, run `script/ownership_table` to render the
+    table, and report one line: open, armed, with a lane, parked, and what moved. Under opencode,
+    end the report with the `WAITING watch` lines "The watch run" gives, one per line.
+11. Run `script/pull_request_figures` in a checkout of nifeos/agent_workflow and report its lines.
 
 ### Waiting
 
