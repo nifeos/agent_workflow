@@ -2568,6 +2568,10 @@ def selftest():
             os.makedirs(os.path.join(tmp, 'bin'))
             calls = os.path.join(tmp, 'gh.calls')
             gh = (f'#!/bin/sh\necho "$@" >> "{calls}"\n'
+                  'if [ "$1" = api ] && [ "$2" = "repos/o/r" ]; then\n'
+                  '  printf \'%s\\n\' \'{"private": false}\'\n'
+                  '  exit 0\n'
+                  'fi\n'
                   '[ -n "${FAKE_GH:-}" ] && exec sh "$FAKE_GH" "$@"\nexit 1\n')
             for name, text in (('gh', gh),
                                ('claude', FAKE_CLAUDE)):
@@ -2596,7 +2600,8 @@ def selftest():
                 with open(calls, encoding='utf-8') as f:
                     made = f.read()
             expect(15, 'gh was called on o/r alone', [line for line in made.splitlines()
-                if not re.match(r'pr (list|view|edit) (.* )?(-R|--repo) o/r( |$)', line)], [])
+                if not re.match(r'pr (list|view|edit) (.* )?(-R|--repo) o/r( |$)|api repos/o/r$',
+                                line)], [])
     finally:
         START_SECONDS, GH_SECONDS = saved_seconds
         os.environ.clear()

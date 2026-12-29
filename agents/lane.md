@@ -459,28 +459,25 @@ check` reads the table below and fails when it and the routing table disagree.
 
 Under opencode all three phases run on `vercel/deepseek/deepseek-v4.1-flash-1214`. Claude runs under
 Claude Code, never through a gateway: the launcher starts a reviewer on the model that
-`script/review_wait` picks, starts a senior only when the pull request, or the issue of a security
-lane that has none, proves it due, and refuses any other role on Claude. A Claude senior is a Claude
-Code session that the principal starts, or that a pass starts on a host whose policy sets
-`claude_seniors` (`skills/queue/SKILL.md`, "The Opus senior"). In a bracketed lane the judge is a
+`script/review_wait` picks, starts a senior only when the pull request proves it due, and refuses
+any other role on Claude. A Claude senior is a Claude Code session that a pass starts, save the
+senior of a private report, which the principal starts (`skills/queue/SKILL.md`, "Security
+lanes"). In a bracketed lane the judge is a
 new launch of this definition, not the senior that specified: the specifying senior ends at the
 handoff (step 6), and the returning senior starts from the waiter's brief ("Return"). On a lane you
 make yourself, the senior that returns from the plan review makes the change itself, and the final
 review is Claude's, in a session of its own.
 
-The lane's class picks its senior's model: `script/senior_model <class>` picks it, and its
-docstring states the four-condition security test. Every senior lane that is not security work,
-whatever its kind, runs on DeepSeek V4.1 Flash 1214 under opencode; a security lane runs on
-Claude Opus under Claude Code: it is reported to the
-principal, or a pass starts it on a host whose policy sets `claude_seniors`
-(`skills/queue/SKILL.md`, "The Opus senior"). A standard senior
+The lane's class picks its reviewers: `script/senior_model <class>` states it, and its docstring
+states the four-condition security test. Every senior lane, whatever its kind, runs on DeepSeek
+V4.1 Flash 1214 under opencode; a security lane has the engineer of every other lane, and its plan
+and final reviews run on Claude Opus. A standard senior
 starts with `script/opencode_junior start <worktree> <brief> --agent senior-engineer --parent
 <uuid> --detach --pull-request <owner>/<repo>#<N>` (or `--agent lane`), and the launcher runs
 `script/opencode_junior wait <session>` and routes its exit by the senior-waiter row of
 `skills/queue/SKILL.md` ("Routing"). A Flash senior whose plan is sent back twice moves to a Claude
-Sonnet senior under Claude Code, which the launcher starts from the `STOP sonnet-fallback` line; an
-Opus senior is started by the principal, or by a pass on a host whose policy sets `claude_seniors`
-("The Opus senior"). `script/orchestrator pass` starts the Sonnet senior, or,
+Sonnet senior under Claude Code, which the launcher starts from the `STOP sonnet-fallback` line.
+`script/orchestrator pass` starts the Sonnet senior, or,
 where no timer runs, the session that runs the waiter does (`skills/queue/SKILL.md`, "The Sonnet
 senior"), and it takes the lane, makes its own empty `claim:` commit with its trailer, revises the
 specification, and gets the reviews that step 5 and step 8 give a Flash lane; the trial row records

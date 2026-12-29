@@ -10,18 +10,16 @@ reserve_usd = 1.0
 # ("unknown key"), so add them only after the checkout that the fleet runs from has them.
 unfinished_limit = 24
 unfinished_exempt = ["o/r", "o/r#7"]
-# The Claude Code seniors this host runs at once, Opus and Sonnet together; 0 when absent, which
-# starts no Opus senior. Over 0 a pass also starts the first Opus senior of an issue labelled
-# `security`, and an opencode senior is refused on a lane or an issue shown to be security work.
-# Set it over 0 on one host only: two hosts can each start a senior on one issue before its draft
-# exists. A checkout older than this key refuses the file ("unknown key"), so add it only once every
+# Over 0, a pass rests its Claude Sonnet starts for 60 minutes after the Claude subscription
+# refused one; it bounds nothing else until nifeos/agent_workflow#867. 0 when absent.
+# A checkout older than this key refuses the file ("unknown key"), so add it only once every
 # checkout on the host that starts runs has it, and take it out before one goes back.
 # claude_seniors = 1
 # The end time of standard Opus seniors, a UTC time such as "2027-01-03T23:00:00Z"; absent is off
-# and a time in the past means off. It works inside `claude_seniors` and starts nothing at 0.
-# A start by hand uses it, and no pass does yet (nifeos/agent_workflow#556). A checkout older than
-# this key refuses the file ("unknown key"), so add it only once every checkout on the host that
-# starts runs has it, and take it out before one goes back.
+# and a time in the past means off. It is read and starts nothing: no senior runs on Claude Opus,
+# and nifeos/agent_workflow#867 removes the key. A checkout older than this key refuses the file
+# ("unknown key"), so add it only once every checkout on the host that starts runs has it, and
+# take it out before one goes back.
 # claude_standard_until = "2027-01-03T23:00:00Z"
 # What serves the Flash routes: `token-pass` when absent; the other values spend prepaid credit.
 # A checkout older than this key refuses the file ("unknown key").
@@ -59,10 +57,9 @@ seat_skip = ["o/s"]
 # No seat starts while this many run or are queued on the host; no limit when absent, 0 none.
 seats_max = 4
 # The address of the gateway's status, `http://` or `https://`; none when absent. While it answers
-# that new work waits, a pass starts no first Opus senior of a security issue and seats only for a
-# red `main`, for two hours at a time ("NEW WORK" in script/orchestrator_pass.py). A checkout older
-# than this key refuses the file ("unknown key"), so add it only once each checkout that starts
-# runs has it.
+# that new work waits, a pass seats only for a red `main`, for two hours at a time ("NEW WORK" in
+# script/orchestrator_pass.py). A checkout older than this key refuses the file ("unknown key"),
+# so add it only once each checkout that starts runs has it.
 # new_work_status = "https://gateway.invalid/status"
 
 # The most tokens that one opencode session and the sessions below it may use before the launcher

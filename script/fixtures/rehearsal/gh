@@ -63,7 +63,7 @@ STABLE_QUERY = '1929755cb17d855a525c4bc885f25af6349a0f886ffb082f2815f64e690eda09
 # CANARY_QUERY in script/stable
 STABLE_CANARY_QUERY = '6cc0288cd1e2f8d76a33adcb4d1d8785d886f10cf408b792aa8c93517b5322d3'
 # ISSUE_QUERY in script/unfinished_cap.py
-UNFINISHED_QUERY = 'f6a1472d9d3fd58b0fc832b808d753df81ebe11e5a42cb302a210514db4ac9b0'
+UNFINISHED_QUERY = '5917b8c8ac8bb246e39e69307396d54df6fb79968d713767ae0bd9e0936200dd'
 # SEARCH in script/unfinished_cap.py
 UNFINISHED_SEARCH = 'org:nifeos org:partsfoundry is:pr is:open'
 # QUERY in script/sonnet_fallback.py
@@ -80,7 +80,7 @@ DELETE_LABEL_QUERY = 'a9d29a6652cdce610fe40dbf150b794e953b00054c1ec3a78a6620a082
 # agents/repo-owner/scripts/deps.py
 REFUSALS_QUERY = '61563188cfa93c074505d3dd45800f4d1f2b39be70b82834a89faffcf3b07097'
 # WAITING_QUERY in agents/repo-owner/scripts/deps.py
-WAITING_QUERY = 'ddaaf029cda8c9c653e4b778d916f47c5321f8355464b4cfa8732c597aad4548'
+WAITING_QUERY = '110671ebcd781a2cef236bf6fa4d6f9ff5442512884e7b7a03896c71ddfc61a7'
 REFUSALS_OF_QUERY = '8c6c4f9a2fff29d93f332eff0ac69d94919fd6199aa700032058fdf206b61824'
 
 # What each query's caller sends beside `query`: its `--paginate` and `--slurp`, and each input
@@ -712,6 +712,9 @@ def api(state, words):
         return emit(create_label(state, match.group(1), words[2][len('name='):]))
     if len(words) == 1 and words[0].startswith('repos/'):
         path = words[0][len('repos/'):]
+        if re.fullmatch(r'[^/?]+/[^/?]+', path):
+            repository(state, path)
+            return emit({'private': False}, jq=None)
         query = None
         if '?' in path:
             path, query = path.split('?', 1)
