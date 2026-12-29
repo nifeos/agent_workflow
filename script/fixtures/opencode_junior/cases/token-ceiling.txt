@@ -1,4 +1,5 @@
 token ceiling a foreground start is stopped
+token ceiling a stopped run leaves no scratch folder
 token ceiling a child session is counted
 token ceiling a gateway run has the ceiling too
 token ceiling exactly the ceiling is not stopped
