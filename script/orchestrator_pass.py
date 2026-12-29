@@ -14941,6 +14941,10 @@ def selftest(junior, module):
                 'dead run': listed_of(arrange=dead_run),
                 'claude': listed_of({'model': junior.CLAUDE_SONNET}),
                 'stopped': listed_of({'code': 130, 'launcher_pid': 77}, stop_mark),
+                'silent twice': listed_of(
+                    {'exit': junior.NO_EVENT, 'no_event': [ago(minutes=90), ago(minutes=30)]}),
+                'silent once': listed_of(
+                    {'exit': junior.NO_EVENT, 'no_event': [ago(minutes=30)]}),
                 'no ledger entry': listed_of(False, unknown_senior),
                 'unknown owner': listed_of(owner=local_owner()),
                 'held body': listed_of(body='\nHeld on a ruling.\n'),
@@ -14975,6 +14979,9 @@ def selftest(junior, module):
                 'dead run': 'its last run is gone and left no end',
                 'claude': 'its last senior ran on Claude',
                 'stopped': 'its last senior was stopped',
+                'silent twice':
+                    'its runs printed no event twice, and only a person clears that hold',
+                'silent once': 'it waits for a senior that a pass starts',
                 'no ledger entry': 'the ledger has no entry for its last senior',
                 'unknown owner': 'its owner line names a run that this host does not know',
                 'held body': 'a line of its body holds it',
