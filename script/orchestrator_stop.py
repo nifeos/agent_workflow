@@ -305,7 +305,7 @@ def stop(junior, module, going, run_line, grace, table=None, kill=None, clock=ti
 
     if grace > 0 and going(module):
         print(f'{len(going(module))} runs still going; waiting up to {grace} minutes',
-              flush=shutdown)
+              flush=True)
         try:
             wait_for_end(module, going, grace * 60, clock, sleep)
         except KeyboardInterrupt:
