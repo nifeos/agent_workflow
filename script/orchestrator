@@ -376,12 +376,8 @@ def run_line(session, row, now=None):
 
 def state_line(module, state):
     """The gate as `started`, `started since <since>`, `paused since <since>` or `stopped since
-    <time>`."""
-    word, since = module.gate(state)
-    stopped = module.stopped_since(state)
-    if stopped is not None:
-        return f'stopped since {stopped}'
-    return 'started' if since is None else f'{word} since {since}'
+    <time>`, with ` (<reason>)` for a shutdown."""
+    return load_stop().gate_line(module, state)
 
 
 def command_pause(module):
@@ -801,6 +797,78 @@ def selftest_cases():
                     '2026-02-01T00:00:00Z', True))
 
         with scratch():
+            path = module.default_state_path()
+
+            def held():
+                with open(path, 'rb') as f:
+                    return f.read()
+
+            first = module.set_shutdown()
+            from_none = module.load_state(path)['gate']
+            write(path, empty(gate={'state': 'paused', 'since': '2026-01-01T00:00:00Z'}))
+            before_bytes = held()
+            from_pause = module.set_shutdown()
+            paused_bytes = held() == before_bytes
+            write(path, empty(gate={'state': 'paused', 'since': '2026-01-01T00:00:00Z',
+                                    'stopped': '2026-02-01T00:00:00Z'}))
+            before_bytes = held()
+            from_stop = module.set_shutdown()
+            stopped_bytes = held() == before_bytes
+            expect('set_shutdown from no gate, from a pause and from a stop',
+                   (first, from_none, from_pause, paused_bytes, from_stop, stopped_bytes),
+                   (first, {'state': 'paused', 'since': first, 'stopped': first,
+                            'reason': 'shutdown'},
+                    '2026-01-01T00:00:00Z', True, '2026-02-01T00:00:00Z', True))
+
+        with scratch():
+            path = module.default_state_path()
+            first = module.set_shutdown()
+            before_bytes = None
+
+            def held():
+                with open(path, 'rb') as f:
+                    return f.read()
+
+            before_bytes = held()
+            again = module.set_shutdown()
+            unchanged = held() == before_bytes
+            write(path, empty(gate={'state': 'paused', 'since': '2026-01-01T00:00:00Z',
+                                    'stopped': first, 'reason': 'shutdown'}))
+            paused = module.set_gate(module.PAUSED)
+            after_pause = module.load_state(path)['gate']
+            write(path, empty(gate={'state': 'paused', 'since': '2026-01-01T00:00:00Z',
+                                    'stopped': first, 'reason': 'shutdown'}))
+            stopped = module.set_stopped()
+            after_stop = module.load_state(path)['gate']
+            expect('a person pauses or stops a shutdown gate',
+                   (again, unchanged, paused, after_pause, stopped, after_stop),
+                   (first, True, (module.PAUSED, '2026-01-01T00:00:00Z', True),
+                    {'state': 'paused', 'since': '2026-01-01T00:00:00Z', 'stopped': first},
+                    first,
+                    {'state': 'paused', 'since': '2026-01-01T00:00:00Z', 'stopped': first}))
+
+        with scratch():
+            path = module.default_state_path()
+            write(path, empty(gate={'state': 'paused', 'since': 'x', 'stopped': 'y',
+                                    'reason': 'shutdown'}))
+            shutdown_reason = module.stopped_reason(module.snapshot())
+            write(path, empty(gate={'state': 'paused', 'since': 'x'}))
+            pause_reason = module.stopped_reason(module.snapshot())
+            write(path, empty(gate={'state': 'paused', 'since': 'x', 'stopped': 'y'}))
+            stop_reason = module.stopped_reason(module.snapshot())
+            write(path, empty(gate={'state': 'started', 'since': 'x'}))
+            started_reason = module.stopped_reason(module.snapshot())
+            expect('stopped_reason', (shutdown_reason, pause_reason, stop_reason, started_reason),
+                   ('shutdown', None, None, None))
+
+        with scratch():
+            module.set_shutdown()
+            started = say('start', **person)
+            gate = module.snapshot()['gate']
+            expect('a shutdown gate starts again',
+                   (started[0], sorted(gate), gate['state']), (0, ['since', 'state'], 'started'))
+
+        with scratch():
             module.set_stopped()
             try:
                 since = module.gate(module.snapshot())[1]
@@ -873,7 +941,9 @@ def selftest_cases():
 
         for label, value in (('an unknown word', {'state': 'holding', 'since': 'x'}),
                              ('a missing since', {'state': 'paused'}),
-                             ('a list', ['paused'])):
+                             ('a list', ['paused']),
+                             ('a reason that is not a string',
+                              {'state': 'paused', 'since': 'x', 'stopped': 'y', 'reason': 5})):
             with scratch():
                 path = module.default_state_path()
                 write(path, empty(gate=value))
