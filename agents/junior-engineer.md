@@ -36,7 +36,7 @@ worktree and a branch. Carry out that specification exactly, there, and report.
   When the brief tells you to take a lane yourself, never make up an owner string. Under
   opencode, `script/opencode_junior` writes yours at the top of the brief, under your Agent line,
   and `: lane-owner` answers there too. Under Claude Code, run `: lane-owner`, which the rule hook
-  answers (skills/queue, "The owner line"). With neither, stop.
+  answers (`skills/queue/senior.md`, "The owner line"). With neither, stop.
 - Make no claim of your own; you work inside the senior engineer's. The one exception is a
   mechanical brief that opens new work, such as a pin bump: claim exactly as that brief says, with
   `NIFE_CLAIM_MODEL` set to the name and address of the trailer your brief or your launcher gives

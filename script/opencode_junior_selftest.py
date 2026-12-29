@@ -4010,7 +4010,8 @@ def selftest_busy(expect):
             got.append(seen())
             globals()['load_orchestrator'] = real_loader
             let_go()
-            line = f'continue {listed} agent={AGENT} target=o/r#3 dir={work}'
+            line = (f'continue {listed} agent={AGENT} target=o/r#3 last_event=unknown '
+                    f'dir={work}')
             # the last view's `slots` line is the first snapshot's, taken before the admission
             expect('status continues', got,
                    [((0, '', [rowed], 0, 0), ['slots 1/9', 'continues 1', line]),
@@ -6010,6 +6011,253 @@ def selftest_short_calls(expect):
         os.environ.update(saved)
 
 
+
+def selftest_no_event(expect):
+    """A run that prints no event after its start (#817): the reason it ends with, one whose first
+    event is late, the hand-off that starts a junior once more, the second such end of a lane, a
+    Claude Code run, and what `status` says of a run's last event. No model, no network."""
+    saved = dict(os.environ)
+    names = ('WATCH_SECONDS', 'WAIT_SLICE', 'FIRST_EVENT_SECONDS', 'view_pull_request')
+    real = {name: globals()[name] for name in names}
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = os.path.realpath(tmp)
+
+            def write(name, text, mode=0o644):
+                path = os.path.join(tmp, name)
+                with open(path, 'w', encoding='utf-8') as f:
+                    f.write(text)
+                os.chmod(path, mode)
+                return path
+
+            brief = write('brief.md', 'do the thing')
+            env = {name: value for name, value in saved.items()
+                   if not name.startswith(('FAKE_OPENCODE_', 'GIT_'))
+                   and name not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
+                                    'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG', 'OPENCODE_CONFIG',
+                                    'OPENCODE_CONFIG_CONTENT')}
+            env.update(OPENCODE_BIN=STAND_IN, HOME=tmp,
+                       PATH=gh_stand_in(tmp) + os.pathsep + saved.get('PATH', ''),
+                       XDG_CACHE_HOME=os.path.join(tmp, 'cache'),
+                       XDG_STATE_HOME=os.path.join(tmp, 'state'),
+                       XDG_CONFIG_HOME=os.path.join(tmp, 'config'),
+                       OPENCODE_DB=os.path.join(tmp, 'opencode.db'),
+                       AGENT_WORKFLOW_ORCHESTRATOR=write(
+                           'policy.toml', '[host]\nslots = 1024\nper_owner = 1024\n'
+                           'disk_floor_gb = 0\n\n[remediate]\nprune_command = ""\n'),
+                       AGENT_WORKFLOW_LEDGER=os.path.join(tmp, 'agents.jsonl'),
+                       INSTALLATION_TOKEN_CONFIG=os.path.join(tmp, 'no-tokens.toml'),
+                       GIT_CEILING_DIRECTORIES=os.path.dirname(tmp),
+                       FAKE_OPENCODE_EXPORT='1', FAKE_OPENCODE_EXPORT_DIRECTORY=tmp,
+                       FAKE_OPENCODE_PID_FILE=os.path.join(tmp, 'pid'))
+            os.environ.clear()
+            os.environ.update(env)
+            ids = load_agent_id()
+            globals().update(WATCH_SECONDS=0.1, WAIT_SLICE=0.1)
+            told = 'error no-event: no event in the {} seconds after the start'
+
+            def quiet(thunk):
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    try:
+                        return thunk(), out.getvalue(), err.getvalue()
+                    except Failure as story:
+                        return str(story), out.getvalue(), err.getvalue()
+
+            def minted():
+                session = mint_session()
+                ids.mint(ids.default_ledger(), None, 'opencode', handle=session, model=FLASH,
+                         agent_type=AGENT)
+                return session
+
+            def ended(session):
+                """The state of `session` once its launcher has gone."""
+                for _ in range(1200):
+                    state = read_state(session_path(session, '.json'))
+                    if (state is not None and state['status'] == 'ended'
+                            and not launcher_running(session)):
+                        return state
+                    time.sleep(0.05)
+                return {}
+
+            def silent(limit, thunk, **extra):
+                """`thunk` with a limit of `limit` seconds and a stand-in that prints nothing."""
+                globals()['FIRST_EVENT_SECONDS'] = limit
+                os.environ.update(FAKE_OPENCODE_SILENT='1', **extra)
+                try:
+                    return quiet(thunk)
+                finally:
+                    globals()['FIRST_EVENT_SECONDS'] = real['FIRST_EVENT_SECONDS']
+                    for name in ('FAKE_OPENCODE_SILENT', *extra):
+                        del os.environ[name]
+
+            def detached(session, pull_request, *words):
+                return run_start(parse(['start', tmp, brief, '--session', session, '--detach',
+                                        '--pull-request', pull_request, '--timeout', '60',
+                                        *words])[1])
+
+            began = time.monotonic()
+            code, out, _err = silent(0, lambda: run_start(parse(
+                ['start', tmp, brief, '--session', minted(), '--timeout', '60'])[1]))
+            lines = out.split('\n')
+            expect('no event a foreground run ends with its reason',
+                   (code, 'exit stopped: no event' in lines, told.format(0) in lines,
+                    time.monotonic() - began < 30), (1, True, True, True))
+            late = ('sleep 1; echo \'{"type":"step_start","sessionID":"ses_x"}\'; sleep 6')
+            code, out, _err = silent(
+                5, lambda: run_start(parse(['start', tmp, brief, '--session', minted(),
+                                            '--timeout', '60'])[1]),
+                FAKE_OPENCODE_RUN=late, FAKE_OPENCODE_RUN_DONE=brief, FAKE_OPENCODE_SAY='done')
+            expect('no event a run whose first event is late goes on',
+                   (code, 'exit 0' in out.split('\n'), out.endswith('\n\ndone\n')),
+                   (0, True, True))
+            log = write('log.jsonl', 'a warning\n[1]\n')
+            found = [has_event(log), has_event(os.path.join(tmp, 'absent'))]
+            write('log.jsonl', 'a warning\n{"type": "x"}\n')
+            expect('no event what counts as an event', [*found, has_event(log)],
+                   [False, True, True])
+
+            session, pull_request = minted(), 'o/r#3'
+            silent(0, lambda: detached(session, pull_request))
+            state = ended(session)
+            records = hand_offs()
+            owner = state.get('owner')
+            expect('no event a detached junior is handed off again',
+                   (state.get('exit'), outcome(state), refused_start(state),
+                    state.get('no_event'), len(records),
+                    records and {key: records[0][key] for key in (
+                        'session', 'owner', 'kind', 'worktree', 'pull_request', 'timeout', 'by',
+                        'role')},
+                    records and read_text(records[0]['text'], 'text')),
+                   (NO_EVENT, 'failed', None, [state.get('ended')], 1,
+                    {'session': session, 'owner': owner, 'kind': 'start', 'worktree': tmp,
+                     'pull_request': pull_request, 'timeout': 60, 'by': session, 'role': AGENT},
+                    'do the thing'))
+            answer = {'state': 'OPEN',
+                      'body': f'**Lane:** `x` \u00b7 **Owner:** `{owner}` since t\n'}
+            globals()['view_pull_request'] = lambda *_words: json.dumps(answer)
+
+            def again(one):
+                return run_junior_start(parse(['junior-start', one])[1])
+
+            path = session_path(session, '.json')
+            write_state(path, dict(state, exit='timeout'))
+            refused = quiet(lambda: again(session))[0]
+            write_state(path, state)
+            expect('no event its record is refused for any other end', (refused, len(hand_offs())),
+                   (f'the hand-off of {session} is not one that hand-off writes', 1))
+            answer['body'] = answer['body'].replace(owner, 'none')
+            refused = quiet(lambda: again(session))[0]
+            answer['body'] = answer['body'].replace('none', owner)
+            expect('no event a lane that somebody took is left',
+                   (refused, len(hand_offs()), read_state(path)),
+                   (f'{pull_request} names the owner none, not {owner}; nothing started', 1,
+                    state))
+            expect('no event only a hand-off starts the session again',
+                   quiet(lambda: detached(session, pull_request))[0],
+                   f'session {session} already has a state file')
+            os.environ['FAKE_OPENCODE_SAY'] = 'Outcome: done'
+            code = quiet(lambda: again(session))[0]
+            del os.environ['FAKE_OPENCODE_SAY']
+            second = ended(session)
+            expect('no event the second start runs under the same owner',
+                   (code, outcome(second), second.get('runs'), second.get('owner'),
+                    second.get('no_event'), hand_offs()),
+                   (0, 'done', 2, owner, state['no_event'], []))
+
+            message = write('message.md', 'fix it')
+            other = 'o/r#4'
+            lane = minted()
+            os.environ['FAKE_OPENCODE_SAY'] = 'Outcome: done'
+            quiet(lambda: detached(lane, other))
+            ended(lane)
+            del os.environ['FAKE_OPENCODE_SAY']
+            silent(0, lambda: run_continue(parse(['continue', tmp, lane, message, '--detach',
+                                                  '--timeout', '60'])[1]))
+            state = ended(lane)
+            records = hand_offs()
+
+            def held_lines():
+                return [line.lower() for line in quiet(lambda: run_status(None))[1].split('\n')
+                        if line.startswith('held ')]
+
+            first_held = held_lines()
+            expect('no event a continued junior is handed off again',
+                   (state.get('exit'), [(one['session'], one['kind']) for one in records],
+                    records and read_text(records[0]['text'], 'text')),
+                   (NO_EVENT, [(lane, 'continue')], 'fix it'))
+            answer['body'] = f"**Lane:** `x` \u00b7 **Owner:** `{state['owner']}` since t\n"
+            silent(0, lambda: again(lane))
+            state = ended(lane)
+            newer = minted()
+            silent(0, lambda: detached(newer, other.upper()))
+            third = ended(newer)
+            now = utc_clock()
+            states = [state, third]
+            expect('no event status names a held lane after its second end only',
+                   (first_held, held_lines()),
+                   ([], [f'held {other} (no event twice)']))
+            expect('no event a second end of the lane is not handed off',
+                   (state.get('runs'), len(state.get('no_event', ())), third.get('exit'),
+                    hand_offs(), no_event_ends(states, other, now),
+                    no_event_ends(states, other, now + datetime.timedelta(hours=25)),
+                    no_event_ends([{'pull_request': other, 'no_event': ['x', None]},
+                                   {'pull_request': other, 'no_event': 3}], other, now)),
+                   (3, 2, NO_EVENT, [], 3, 0, 0))
+            senior = silent(0, lambda: run_start(parse(
+                ['start', tmp, brief, '--agent', 'senior-engineer', '--parent', 'none',
+                 '--detach', '--pull-request', 'o/r#5', '--timeout', '60'])[1]))[1]
+            state = ended(session_of_text(senior))
+            expect('no event a senior is not handed off',
+                   (state.get('exit'), len(state.get('no_event', ())), hand_offs()),
+                   (NO_EVENT, 1, []))
+
+            claude = write('claude', '#!/bin/sh\ncat > /dev/null\nexec sleep 60\n', 0o755)
+            globals()['FIRST_EVENT_SECONDS'] = 0
+            try:
+                text, exit_code, code = run_claude(claude, tmp, mint_session(), CLAUDE_OPUS,
+                                                   REVIEW_ROLE, 'review it', 60)
+            finally:
+                globals()['FIRST_EVENT_SECONDS'] = real['FIRST_EVENT_SECONDS']
+            expect('no event a Claude Code run ends the same way',
+                   (exit_code, code, 'exit stopped: no event' in text.split('\n'),
+                    told.format(0) in text.split('\n')), (1, NO_EVENT, True, True))
+
+            orchestrator = load_orchestrator()
+            pid, started = os.getpid(), utc_now()
+            base = os.path.join(cache_dir(), utc_clock().strftime('%Y%m%dT%H%M%SZ') + f'-{pid}')
+            for one in os.listdir(cache_dir()):
+                if one.endswith(f'-{pid}.jsonl'):
+                    os.unlink(os.path.join(cache_dir(), one))
+            orchestrator.save_state(orchestrator.default_state_path(), {
+                'rows': [{'session': mint_session(), 'owner': 'o', 'lane': 'l', 'pid': pid,
+                          'started': started, 'heartbeat': started, 'dir': tmp}],
+                'queue': [], 'last_prune': None})
+
+            def shown():
+                rows = [line for line in quiet(lambda: run_status(None))[1].split('\n')
+                        if line.startswith('row ')]
+                return [word for line in rows for word in line.split()
+                        if word.startswith(('heartbeat=', 'last_event='))]
+
+            said = [shown()]
+            open(base + '.jsonl', 'w', encoding='utf-8').close()
+            said.append(shown())
+            with open(base + '.jsonl', 'w', encoding='utf-8') as f:
+                f.write('{"type": "step_start"}\n')
+            os.utime(base + '.jsonl', (time.time() - 3600, time.time() - 3600))
+            said.append(shown())
+            ages = [words[1:] for words in said]
+            expect('no event status shows the age of the last event',
+                   (ages[:2], 3600 <= int(ages[2][0][len('last_event='):-1]) < 3660),
+                   ([['last_event=unknown'], ['last_event=none']], True))
+    finally:
+        globals().update(real)
+        os.environ.clear()
+        os.environ.update(saved)
+
+
+
 def selftest_reasoning(expect):
     """The reasoning lines of `status` (#737): the lines for each role and model, the shapes
     `reasoning_steps` skips, a window with no step, a store that cannot be read, and
@@ -6644,7 +6892,7 @@ def selftest_route_file(expect):
             calls = []
 
             def fake(command, worktree, env, timeout, stdin=None, seat=None, paths=None,
-                     collected=None, watch=None):
+                     collected=None, watch=None, silent=None):
                 log, err = paths or log_paths()
                 write(log, '')
                 write(err, '')
@@ -9262,7 +9510,7 @@ def selftest_orchestrator(expect):
 
                 path = capped('cap-unchecked', 0)
                 unfinished(0, fail='api')
-                globals()['detach'] = lambda *a: 0
+                globals()['detach'] = lambda *a, **_again: 0
                 globals()['git_out'] = lambda *a: 'x'
                 lane_tree = os.path.join(work, 'lane-tree')
                 os.mkdir(lane_tree)
@@ -9317,7 +9565,8 @@ def selftest_orchestrator(expect):
                 queue_of(path, entry(1, issue='o/r#7'),
                          entry(2, pull_request='o/r#3', detach=True))
                 started = []
-                globals()['detach'] = lambda path, state, work: started.append(state) or 0
+                globals()['detach'] = lambda path, state, work, **_again: (
+                    started.append(state) or 0)
                 globals()['git_out'] = lambda *a: 'x'
                 code, refusal, _processes, out, err = drained()
                 globals()['detach'], globals()['git_out'] = real_detach, real_git_out
@@ -9363,7 +9612,8 @@ def selftest_orchestrator(expect):
                 path = capped('cap-queued-named', 0, slots=1)
                 orchestrator.save_state(path, seeded)
                 unfinished(0, fail='api')
-                globals()['detach'] = lambda path, state, work: started.append(state) or 0
+                globals()['detach'] = lambda path, state, work, **_again: (
+                    started.append(state) or 0)
                 globals()['git_out'] = lambda *a: 'x'
                 queued = called(lambda: run_start(lane_args(pull_request='o/r#3', detach=True)))
                 state = orchestrator.load_state(path)
@@ -12800,7 +13050,7 @@ def selftest_stable(expect):
 
             globals().update({'export_session': export_session,
                               'check_hand_off': lambda record, session: None,
-                              'detach': lambda path, state, work: 0})
+                              'detach': lambda path, state, work, **_again: 0})
             globals()['run_junior'] = lambda *a, **k: ('', 0, 0)
             gone_tree = os.path.join(work, 'gone')
             code, _out, err = launch('continue', gone_tree, session, brief)
@@ -14367,6 +14617,7 @@ SELFTEST_PARTS = (
     ('token-ceiling', selftest_token_ceiling),
     ('memory-limit', selftest_memory_limit),
     ('short-calls', selftest_short_calls),
+    ('no-event', selftest_no_event),
     ('reasoning', selftest_reasoning),
     ('stop', selftest_stop),
     ('claude', selftest_claude),

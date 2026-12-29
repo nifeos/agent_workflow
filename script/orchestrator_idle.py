@@ -42,6 +42,8 @@ THE RULE. A pull request is due when every line below holds.
    the comments and reviews, and the head commit is `STAND_MINUTES` old. There is no 24-hour bound.
 10. Fewer than `IDLE_RETURNS` starts of this step, and fewer than `RETURN_LIMIT` senior starts of
     any kind, in 24 hours. Over either, a pass notes `idle-held <pull request> (over the limit)`.
+    Before that, a last senior that printed no event, and that was not the first run of the lane to
+    end so in 24 hours (`silent_twice`), holds the lane as `(no event twice)`.
 11. This pass queued no review of the pull request, and no entry of `module.reviews`, read after
     the asks, names it in any case of letters ("THE REVIEWS"). This is silent, and it is asked
     before line 10.
@@ -124,7 +126,7 @@ BUGS. A senior started with `--issue` that set the owner line to `none` is not f
 whose launcher died without writing its end is left to nifeos/agent_workflow#387. A `subagent` call
 that a sweep or another shepherd begins after the second ask, or on a lane that the pass has just
 returned, and a senior that has written no owner line `SUBAGENT_MINUTES` after its launch row, are
-seen only by the owner line: the second senior stops at a live owner (`skills/queue/SKILL.md`, "The
+seen only by the owner line: the second senior stops at a live owner (`skills/queue/senior.md`, "The
 owner line"). A `subagent` senior whose parent is itself a `subagent` run, a Claude session or on
 another host is still seen only by its owner line. The state of a `subagent` senior names no
 worktree, so its lane is found only when another session state on the host names that repository
@@ -519,7 +521,7 @@ def brief(pull_request, last, owner, items):
                  f'from it (`script/pull_request_body owner {pull_request} --from {owner} --to '
                  '<your owner>`).\n\n')
     return text + (
-        'Take the lane as `skills/queue/SKILL.md` says, read the specification, the comments and '
+        'Take the lane as `skills/queue/senior.md` says, read the specification, the comments and '
         'the branch, and go on from where it stands. End with the lane finished, handed off, or on '
         'a `WAITING` or `Ask:` line that names what it waits on. A lane that ends with none of '
         'these is returned at most twice in 24 hours.\n\n')
@@ -685,6 +687,10 @@ def idle(round_, passing, sonnets, report, free, limit, allowed):
                 continue
             if over is None:
                 continue
+        if passing.silent_twice(junior, last, pull_request, round_.clock()):
+            round_.notes.append(f'idle-held {pull_request} (no event twice)')
+            said = True
+            continue
         seniors = [at for at in passing.senior_starts(junior, pull_request, states)
                    if at > day_ago]
         if (len(round_.memory.get('idle', {}).get(key, [])) >= IDLE_RETURNS
