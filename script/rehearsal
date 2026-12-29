@@ -1495,6 +1495,10 @@ def reviewer_refused(scenario, tmp, out, env):
     scenario.expect('step 7: the body records the review',
                     f'Code review: {reviews[0].get("html_url")}; each finding answered.'
                     in numbered(3).get('body', ''), True)
+    choices = [one.get('body', '').strip() for one in numbered(3).get('comments') or []
+               if one.get('body', '').startswith('Model choice for ')]
+    scenario.expect('step 7: the model choice is posted on the pull request', choices,
+                    ['Model choice for security-review: claude-code/claude-opus-5.6 ran.'])
     status = Status(scenario, out, env, 'step-7-status')
     scenario.expect('step 7: slots 1/2, one queued and no review',
                     (status.used, 'queue 1' in status.lines,

@@ -227,6 +227,23 @@ fails when a role has no route, when a routed model has no `TRAILERS` row, or wh
 `opencode/opencode.json` does not pin it to one host. A role or model outside the table is refused,
 never replaced by a default. `agents/README.md` carries the same table.
 
+Which model serves a review comes from `[models.capabilities]` in the repo-owner configuration
+(`agents/repo-owner/config.toml`, and a host's own file). Its keys are capability names: each role
+of `ROLES` (`repo-owner`, `senior-engineer`, `lane`, `pull-request-reviewer`, `junior-engineer`,
+`research-gatherer`, `shepherd`, `technical-writer`, `organization-steward`), `security-engineer`,
+`senior-fallback`, and the review capabilities `plan-review`, `plan-review-again`, `code-review`,
+`security-review` and `low-risk-review`. Each capability is an ordered list of entries, each with
+`model` or `route` (a role of `[models.routes]`), `non_public` (default false: public work only)
+and `runs` (default 1). `script/model_capabilities` reads the ordered list and chooses the first
+entry that can answer: it may see the work, its runs are not used up, its provider takes calls
+(`vercel/` while `script/provider_hold.py` holds the policy's `flash_host`, and `claude-code/`
+while `claude-usage.json` under two hours old says rejected or a full week), and a low-risk review
+uses the low-risk snapshot. `script/review_wait` asks it for a review's capability and model and
+posts the model choice on the pull request; when no entry can answer the review waits, and
+`script/orchestrator status` prints `review wait <pull request> <waiting>` with its reason. The
+defaults keep every role's model and the review models named below; the launcher, effort and panels
+are #876.
+
 ## What serves the Flash routes
 
 `flash_host`, in `[host]` of the host's policy file (`~/.config/agent_workflow/orchestrator.toml`),
@@ -1198,11 +1215,13 @@ Some work stays on Claude:
   and `script/opencode_junior` starts it from `STOP sonnet-fallback` when the pull request proves it
   due (`skills/queue/SKILL.md`, "The Sonnet senior").
 - The Claude plan and final reviews of a Flash lane, and the plan and final reviews of a security
-  lane. They run under Claude Code on the subscription, never through a gateway. A plan review runs
-  on Claude Sonnet 5.6 unless the lane is security work, and every other review on Claude Opus 5.6,
-  save the final review of a low-risk pull request (documents, issue forms and pins of our own
-  repositories), which runs on DeepSeek V4.1 Flash 1214 (#750). `script/review_wait` picks the
-  model, and reads the class from the pull request at its head.
+  lane. They run under Claude Code on the subscription, never through a gateway. The model comes
+  from `[models.capabilities]` in the repo-owner configuration, whose defaults are the models named
+  here: a plan review runs on Claude Sonnet 5.6 unless the lane is security work, and every other
+  review on Claude Opus 5.6, save the final review of a low-risk pull request (documents, issue
+  forms and pins of our own repositories), which runs on DeepSeek V4.1 Flash 1214 (#750).
+  `script/review_wait` picks the model from the capability settings, and reads the class from the
+  pull request at its head.
   The launcher runs a reviewer on Claude Opus and refuses every other role on it. The senior of a
   private report is started by the principal on Claude Opus, in a Claude Code session of its own,
   not through the launcher (`skills/queue/SKILL.md`, "Security lanes"). The launcher also accepts
@@ -1381,8 +1400,9 @@ began an hour ago or longer and none runs or is queued, and it needs one slot. T
 are for the owner and its first lane. A running owner that has no lane keeps the second one, in
 later passes too, and only new owners are held back by it. Reviews run on the Claude subscription,
 so they start whatever the credit word of the fleet's provider is, save the final review of a
-low-risk pull request, which runs on DeepSeek V4.1 Flash 1214: the launcher refuses it while that
-provider holds its starts. Under `order =
+low-risk pull request, which runs on the first entry of `low-risk-review` that can answer
+(DeepSeek V4.1 Flash 1214 by default): while that provider holds its starts, `script/review_wait`
+skips that entry and runs the next one, or waits. Under `order =
 "earliest-deadline-first"` a hand-off behind an earlier queued deadline waits for a later pass. For
 an ended junior, a pass returns a senior only where a Flash or a Claude Opus engineer specified the
 lane, and it releases the junior's owner first (`script/orchestrator_pass.py`, "THE RETURNS"). It

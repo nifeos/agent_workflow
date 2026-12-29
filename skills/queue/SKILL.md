@@ -575,8 +575,8 @@ threads-open row instead of arming it. List the threads with the first query in
 | the junior waiter exits 0 (`junior <session> done`, `stopped`, `failed` or `refused`) | run `script/orchestrator take <session>` ("The junior waiter"), and only when "The junior waiter" lets you go on: release the junior's owner (`none`, with the time), then launch a fresh `senior-engineer` on the lane's arm (`sonnet` when the pull request carries a `STOP sonnet-fallback` line, else `flash`) with the waiter's whole output as its brief, and nothing about marking ready or arming (below the table); a `sonnet` arm starts as "The Sonnet senior" says, where no timer runs, since a pass starts it otherwise; or a pass does it, for an end that nobody took in ten minutes, or whose taker started no senior within five, and starts the `sonnet` arm, or the `flash` arm on a lane that a Flash or a Claude Opus engineer specified, the latter with a brief that says when that senior may mark ready and arm ("The junior waiter"); a returning Flash senior's start that is queued or finds its worktree busy waits for the next sweep, as "The junior waiter" says |
 | the junior waiter exits 2 (`running`) | not an event; start the waiter again |
 | `script/review_wait` prints `review-landed <url>` (exit 0), or a shepherd's brief opens `review-ended <owner>/<repo>#<N> landed <url>` | the reviewer ended and its review is on the pull request: take the `new-lane` route for that one pull request in the same turn, without waiting for the sweep or for the lane to read as idle, and read no other pull request |
-| `script/review_wait` prints `review-missing <result line>` (exit 2), or a brief opens `review-ended <owner>/<repo>#<N> missing` | the reviewer ended and left no review that counts: it posted none, or another account edited it last. It is a failure, never an answered wait. A review that Opus 5.6 declined has already run once more on Opus 5.5 when its time allowed, and a Sonnet or DeepSeek run that left no review that counts has already run once more on Opus, or waits for it as `review-queued`, so start no second reviewer for this wait; record `parked: sweep (review missing)` and report the result line to the orchestrator |
-| `script/review_wait` prints `review-refused <message>` (exit 3) | the launcher started no reviewer, or a run left no review and the launcher refused the next one: the run on Opus 5.5 after a decline, or the run on Opus after Sonnet or DeepSeek (stderr names the run that ended). A Sonnet or DeepSeek run whose Opus run was not refused has already run once more on Opus, or waits for it as `review-queued`. Leave the wait standing for the sweep, which starts the review again on the model that `review_wait` picks. A message that begins `parked:` comes from `add`: a reviewer ended without posting a review under 24 hours ago and nothing was queued, so leave the row as it is, with its time, and report the line |
+| `script/review_wait` prints `review-missing <result line>` (exit 2), or a brief opens `review-ended <owner>/<repo>#<N> missing` | the reviewer ended and left no review that counts: it posted none, or another account edited it last. It is a failure, never an answered wait. A run that left no review tried the next entry of the capability settings when time allowed, or waits as `review-queued`, and when no entry can answer for a lasting reason the review is missing; start no second reviewer for this wait; record `parked: sweep (review missing)` and report the result line to the orchestrator |
+| `script/review_wait` prints `review-refused <message>` (exit 3) | the launcher started none, or a run left no review and the launcher refused the next entry of the capability (stderr names the run that ended). A run whose next entry was not refused tried it, or waits as `review-queued`. Leave the wait for the sweep, which starts it again on the model `review_wait` picks from the capability settings. A message that begins `parked:` comes from `add`: a reviewer ended without posting a review under 24 hours ago and nothing was queued, so leave the row as it is, with its time, and report the line |
 | `script/review_wait` prints `review-queued <position> (<reason>)` or `review-queued running` (exit 4) | the review waits on this host, or runs already, and starts without you. A shepherd wakes when a queued one ends; one that already runs in someone's own foreground run is acted on by its starter. Start no other reviewer, and leave the wait standing |
 | a `junior-start` route, or a `hand-off` line in `script/opencode_junior status` | "The junior hand-off" |
 | a `review` or `sonnet` route, or `new-lane` on an answered review wait | as `agents/shepherd.md` ("Stalled lanes") says |
@@ -595,11 +595,11 @@ The brief that `script/orchestrator pass` writes is the one exception: its last 
 rule, or names the hold label that forbids both ("The junior waiter").
 
 When the Claude subscription's limit is reached, no reviewer runs on Claude and no Sonnet senior.
-The final review of a low-risk pull request goes on, since `script/review_wait` runs it on DeepSeek
-V4.1 Flash 1214 ("THE CLASS" there). Any other review
-wait stays on the line and the sweep leaves it standing until the limit resets, and a Sonnet senior
-waits and is tried again as a review is. The docstring of `script/opencode_junior`
-("THE CLAUDE LIMIT") states the test.
+A low-risk final review runs: `script/review_wait` runs the first entry of `low-risk-review`
+that can answer, from the capability settings ("THE CLASS" there). Any other review wait stays on
+the line, names its reason in `script/orchestrator status`, and the sweep leaves it until the limit
+resets; a Sonnet senior is retried as a review is. `script/opencode_junior` ("THE CLAUDE LIMIT")
+states the test.
 A pass tries a Sonnet senior again after 60 minutes. On a host whose policy sets
 `claude_seniors` over 0, a pass that has seen a refusal starts no Claude Sonnet senior for 60
 minutes; it bounds nothing else until nifeos/agent_workflow#867.
@@ -617,12 +617,13 @@ A `WAITING`, `STOP` or `Plan send-back` line on a pull request counts only from 
 member of nifeos or partsfoundry, or the agents' App, `nifeos-agents[bot]`. Read the author with the
 line, ignore any other author's, and take the newest trusted one.
 
-Whoever starts a plan or final reviewer starts it under `script/review_wait run <owner>/<repo>#<N>
--- start ...`, which is the waiter on its exit: the launcher's foreground `start` returns when the
+A plan or final reviewer starts under `script/review_wait run <owner>/<repo>#<N>
+-- start ...`, the waiter on its exit: the launcher's foreground `start` returns when the
 reviewer ends, and `review_wait` then reads the pull request for a review dated after the start.
-It gives the reviewer a `final` brief with one line more, `Review kind: <line>`: whether the review
-is short or full, and for a short one the commit that the last review read. Never write that line
-yourself. It is a help, and the reviewer still runs `script/review_wait kind`.
+The model comes from the capability settings, and a waiting review names its reason in
+`script/orchestrator status`. It adds one line to the `final` brief, `Review kind: <line>`:
+whether the review is short or full, and for a short one the commit the last review read. Never
+write that line yourself; the reviewer still runs `script/review_wait kind`.
 The exit is the event, so the lane's next step starts when the review lands, and no sweep is the
 mover between them. A starter that is not the shepherd (a top-level session) adds `--wake
 <checkout> --parent <uuid>`, which starts one detached shepherd run for that pull request with the

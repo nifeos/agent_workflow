@@ -179,16 +179,20 @@ An entry is a dict: `pull_request` (`<owner>/<repo>#<N>`, unique in the list), `
 UTF-8), `requested` (when this review was last asked for), `queued` (when the pull request first
 entered the list, which sets the order), `accepted` (true once a start that found no slot (the
 launcher answered `not admitted`) or `add` has put it there), `pid` and `held` (the process that
-runs it and since when, both null while it waits), `failures`, `failed_at` (when it failed) and
-`rest_until` (a UTC time string (`%Y-%m-%dT%H:%M:%SZ`) that a review holds after a GitHub rate-limit
-refusal instead of counting a failure). An entry is held while its `pid` is alive and `held` is less
-than its `timeout` plus `REVIEW_GRACE_SECONDS` ago, the time bound so that a reused pid cannot hold
-it for ever. One that is not held and is accepted waits.
-`hold_review` takes an entry for a direct run, `return_review` puts it back and `drop_review`
-removes it. `start_reviews` removes the damaged and the never accepted, counts a failure for a
-holder that is gone, and starts the waiting entries, oldest first, while `slots` and `per_owner`
-allow, counting the live rows and what it has started. An entry is removed at `REVIEW_TRIES`
-failures.
+runs it and since when, both null while it waits), `failures`, `failed_at` (when it failed),
+`capability` (the capability name chosen for the review), `waiting` (why no model can answer for
+the capability, a non-empty string while the review waits for a model; `model` is null then),
+`tried` (the list of entry keys already run for this review) and `rest_until` (a UTC time string
+(`%Y-%m-%dT%H:%M:%SZ`) that a review holds after a GitHub rate-limit refusal or while it waits for
+a model, instead of counting a failure). An entry is held while its `pid` is alive and `held` is
+less than its `timeout` plus `REVIEW_GRACE_SECONDS` ago, the time bound so that a reused pid cannot
+hold it for ever. One that is not held and is accepted waits.
+`hold_review` takes an entry for a direct run, `return_review` puts it back, `drop_review` removes
+it and `store_review` replaces the model, capability, tried and waiting fields of the entry a pid
+holds. `start_reviews` removes the damaged and the never accepted, counts a failure for a holder
+that is gone, and starts the waiting entries without a `waiting` text first and those with one
+after, each group in its present order, while `slots` and `per_owner` allow, counting the live rows
+and what it has started. An entry is removed at `REVIEW_TRIES` failures.
 
 A failed review rests `REVIEW_REST_MINUTES` before its next try (`review_rests`), so that a Claude
 limit or another failure does not use all its tries in minutes. A failure that `script/review_wait`
@@ -201,7 +205,8 @@ look at the rest, so a direct run may start a resting review.
 
 Name: provisional, `REVIEW_REST_MINUTES`, `review_rests`, `startable_reviews` and `failed_at`,
 minted 2026-12-22 (UTC) by lane/451-pass-order; `rest_until`, minted 2026-12-28 (UTC) by
-lane/797-rate-limit-rest.
+lane/797-rate-limit-rest; `store_review`, `capability`, `waiting` and `tried`, minted 2026-12-28
+(UTC) by lane/858-capability-models.
 
 THE DISK. `disk_free_gb` measures the state file's directory. Below `disk_floor_gb`, a configured
 `prune_command` runs once and the disk is measured again. If it is now above the floor, admission
@@ -1120,8 +1125,10 @@ def review_rests(entry, now=None):
 
 
 def startable_reviews(state):
-    """The waiting reviews that do not rest after a failure, the first queued first."""
-    return [entry for entry in waiting_reviews(state) if not review_rests(entry)]
+    """The waiting reviews that do not rest, entries without a `waiting` text first."""
+    ready = [entry for entry in waiting_reviews(state) if not review_rests(entry)]
+    return ([entry for entry in ready if not entry.get('waiting')]
+            + [entry for entry in ready if entry.get('waiting')])
 
 
 def _failures(entry):
@@ -1177,7 +1184,9 @@ def return_review(pull_request, pid, failed=False, entry=None, path=None, rest_u
                 new['failures'] = held['failures']
             if isinstance(held.get('failed_at'), str):
                 new['failed_at'] = held['failed_at']
-            if isinstance(held.get('rest_until'), str) and 'rest_until' not in new:
+            waiting_text = held.get('waiting')
+            if isinstance(held.get('rest_until'), str) and 'rest_until' not in new \
+                    and not (isinstance(waiting_text, str) and waiting_text):
                 new['rest_until'] = held['rest_until']
             held = entries[index] = new
         held.update(pid=None, held=None)
@@ -1196,6 +1205,23 @@ def return_review(pull_request, pid, failed=False, entry=None, path=None, rest_u
             if waiting.get('pull_request') == pull_request:
                 return position
         return None
+
+
+def store_review(pull_request, pid, entry, path=None):
+    """Replace the model, capability, tried and waiting fields of the entry `pid` holds."""
+    path = default_state_path() if path is None else path
+    with locked(path):
+        state = load_state(path)
+        entries = reviews(state)
+        for held in entries:
+            if held.get('pull_request') == pull_request and held.get('pid') == pid:
+                for field in ('model', 'capability', 'tried'):
+                    if field in entry:
+                        held[field] = entry[field]
+                held.pop('waiting', None)
+                save_state(path, state)
+                return True
+        return False
 
 
 def drop_review(pull_request, pid, path=None):
