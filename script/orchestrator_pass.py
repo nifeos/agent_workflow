@@ -382,8 +382,8 @@ live row and no queue entry has it as its lane; no attempt to seat the repositor
 opened is under `REST_MINUTES` old and no seat that started since then ended under `REST_MINUTES`
 ago; fewer than `MAIN_RED_SEATS` seats that started since then have ended (a seat whose start cannot
 be read counts in both); its author is trusted; the launcher would start its lane; and nothing
-refuses it (`github_clear`). A due `main-red` issue that a `Not before:` line holds is not due, and
-one held by a line with no valid date is not due either, with no warning printed. A repository with
+refuses it (`github_clear`). A `main-red` issue that a `Not before:` line holds is not due, and
+neither is one whose line has no valid date; the pass prints no warning for it. A repository with
 a due issue is seated before any other, `seat_first`
 included, whatever rest or `nothing-new` stands, and its brief has `MAIN_RED_BRIEF` after the usual
 lines; the line of the pass has `main-red <reference>`. `seat_skip`, a hold, `seats_max`, the slots,
@@ -2012,7 +2012,7 @@ def own_line(body, named, entry):
     wrote for the record `entry`: `none`, with exactly the time in its `written`."""
     if entry is None or 'written' not in entry or named[1] != 'none':
         return False
-    since = SINCE.match(body[named.end(1) + 1:])
+    since = SINCE.match(body[owner_span(body, named)[1]:])
     return since is not None and since[1] == entry['written']
 
 
@@ -2156,11 +2156,20 @@ def parse_returns(out, count):
     return found
 
 
+def owner_span(body, named):
+    """Where the owner that the match `named` found in `body` begins and ends, with the backticks
+    around it when it has them.
+    Name: provisional, minted 2026-12-28 (UTC) by lane/475-cleanup-fourth-batch."""
+    start, end = named.span(1)
+    return (start - 1, end + 1) if body[end:end + 1] == '`' else (start, end)
+
+
 def reowned(body, named, owner, at):
     """`body` with the owner that the match `named` of the lane line found replaced by `owner`,
     since `at`; nothing else changes."""
-    rest = SINCE.sub('', body[named.end(1) + 1:], count=1)
-    return f'{body[:named.start(1) - 1]}`{owner}` since {at}{rest}'
+    start, end = owner_span(body, named)
+    rest = SINCE.sub('', body[end:], count=1)
+    return f'{body[:start]}`{owner}` since {at}{rest}'
 
 
 # ---- the pass ----------------------------------------------------------------------------------
@@ -4386,9 +4395,7 @@ class Round:
         listed = sorted([issue['number'], issue.get('body') or '',
                          sorted(label['name'] for label in issue.get('labels', []))]
                         for issue in found)
-        # without the reasons of the blockers, which hold the time of a landing: closing an issue
-        # again must not count as a change
-        listed += [re.sub(r' \([^()]*\)', '', line) for line in claim_lines]
+        listed += claim_lines
         digest = hashlib.sha256(json.dumps(listed).encode('utf-8')).hexdigest()
         if old:
             digest = entry['issues']
@@ -10400,6 +10407,23 @@ def selftest(junior, module):
                 expect('return held: a junior with no ledger row',
                        (r.code, seniors(r), parts_of(r)),
                        (0, [], [f'return-held {pr} (unknown parent)']))
+
+            with scratch():
+                state = ended()
+                bare = body_of(state['owner']).replace(f"`{state['owner']}`", state['owner'])
+                gh = Pulls().open(state, body=bare)
+                r = passed(returning(), gh)
+                expect('return an owner line without backticks', (len(seniors(r)), gh.edits),
+                       (1, [(pr, lane_line('none', now_minutes)
+                             + body_of('x')[len(lane_line('x')):])]))
+                own = 'opencode@h/x since 2026-12-01T09:00Z, and more'
+                found = [f'**Lane:** `lane/x` · **Owner:** {text}' for text in
+                         (own, own.replace('opencode@h/x', '`opencode@h/x`'), 'none since x')]
+                expect('reowned keeps the rest of the line, with and without backticks',
+                       [reowned(body, junior.OWNER_LINE.search(body), 'none', 'T')
+                        for body in found],
+                       ['**Lane:** `lane/x` · **Owner:** `none` since T, and more'] * 2
+                       + ['**Lane:** `lane/x` · **Owner:** `none` since T since x'])
 
             got = []
             for body in ('', 'no lane line\n'):

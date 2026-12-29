@@ -263,17 +263,10 @@ the recipe for the harness, and only once it has started:
   wait "$w"
   ```
 
-  The call stays in the foreground until `wait` returns the event line, so the shell call does not
-  return while the watcher runs.
+  The call stays in the foreground until `wait` returns the event line.
 - Under **Claude Code**, run the same commands as the one background command of the turn, then
-  end the turn:
-
-  ```sh
-  script/pr_wait <owner>/<repo>#<M> --timeout 3000 & w=$!; script/ownership_table set watcher <owner>/<repo>#<N> --target <owner>/<repo>#<M> --by <own owner string> --pid "$w" --host <host part of the owner string> --start "$(date -u +%Y-%m-%dT%H:%MZ)" || { kill "$w"; echo 'watcher not recorded'; }; wait "$w"
-  ```
-
-  `$!` is the watcher's own pid, so no `pgrep` pid lookup is used; the harness wakes the session
-  when `wait` returns the watcher's exit.
+  end the turn. `$!` is the watcher's own pid; the harness wakes the session when `wait` returns the
+  watcher's exit.
 
 If `set watcher` fails, the `||` stops the watcher so it does not run unrecorded, and the shepherd
 reports `watcher not recorded` to the orchestrator.
@@ -323,8 +316,7 @@ script/opencode_junior start <checkout> <brief-file> --agent shepherd --parent <
 A start that prints `session <session>` has a watch run. The watch run starts `script/pr_wait
 <owner>/<repo>#<N> --timeout 3000` in the foreground of its turn and records the row `watcher on
 <owner>/<repo>#<N> by <its owner string>` in the same shell call that starts the watcher, by the
-harness recipe in "The watcher": run `script/pr_wait <owner>/<repo>#<N> --timeout 3000 & w=$!`, run
-`script/ownership_table set watcher ... --pid "$w" ...`, then run `wait "$w"`. A start that prints
+harness recipe in "The watcher". A start that prints
 `orchestrator: queued <position> (<reason>)` leaves a request that `script/opencode_junior drain`
 starts later, and no command removes it: record that pull request's row `parked: sweep (watch
 queued)` in the local state with `script/ownership_table set parked <owner>/<repo>#<N> sweep "watch
@@ -719,7 +711,7 @@ on its row instead, so that no review is started and no `Ask:` is posted for an 
 | `none`, with `no-review` or `older-head` | launch a `pull-request-reviewer` with the brief `dependency <pull request URL>`; the mover is `lane <its agent id>`; when it ends, run `read` again. A reviewer start refused for a slot is not queued: start it again at the next check. One review per head: when a reviewer you launched for this head has ended and `read` still gives `none`, report the pull request to the orchestrator and launch no other |
 | `none`, with `malformed`: the newest review at the head has no verdict line, or another account edited it last | report the review's URL to the orchestrator; launch no second review |
 | `nothing-flagged` | first withdraw an overtaken ask, as below the table; then when the repository calls the arm workflow (`gh api repos/<owner>/<repo>/contents/.github/workflows/arm.yml` succeeds), arm at the commit it names: `gh pr merge <N> -R <owner>/<repo> --auto --<method> --match-head-commit <sha>`, with `--merge` or `--squash` as the table under "Arming, per repository" gives; then start `script/pr_wait` where its exit reaches you ("The watcher"), and the mover is `queue`. Otherwise, or in a repository whose row there is not a `gh pr merge` command, report it to the orchestrator instead: without the arm workflow nothing disarms the pull request when Dependabot pushes a newer version to it |
-| `flagged` | never arm it on the verdict. First look for a ruling that covers the head `read` prints. A ruling counts when its `Ruling:` line is by a trusted person, has no `(provisional)` mark, is newer than the trusted `Ask:` it answers and than every other trusted `Ask:` for a flagged review on the pull request, and the item carries `architect-ruled`. It covers the head that ask names, and a newer head whose own `flagged` review names the same dependencies, old and new versions, checksums or commits, and flagged items. An ask with no ruling yet covers a newer head by the same test: comment the new review's URL and head, post no second ask, and change no label. When neither a ruling nor a waiting ask covers the head, post one (`skills/writing/SKILL.md`, "Asking for a ruling") with `Fails the two-way test: security and trust; <why>` and a `Standing rulings:` line. The ask gives the review's URL, the head, each dependency with its old and new version and checksum or commit, and each flagged item, and asks whether to accept the bump at that head or to close the pull request; then add `blocked`. When an ask waits for its ruling, route it as "a decision" in "Routing". When it accepts and covers the head `read` prints: when the review has a section `## Work for a lane`, act as the `needs-lane` row says; otherwise mark the pull request ready if it is a draft, remove `blocked` when no other hold in "Arming" explains it, and act as the `nothing-flagged` row says. Any other newer head needs a new review and a new ask. When the ruling that answers the newest such ask says to close the pull request, close it. Any other ruling is the repository owner's to carry out |
+| `flagged` | never arm it on the verdict. First look for a ruling that covers the head `read` prints. A ruling counts when its `Ruling:` line is by a trusted person, has no `(provisional)` mark, is newer than the trusted `Ask:` it answers and than every other trusted `Ask:` for a flagged review on the pull request, and the item carries `architect-ruled`. It covers the head that ask names, and a newer head whose own `flagged` review names the same dependencies, old and new versions, checksums or commits, and flagged items. An ask with no ruling yet covers a newer head by the same test: comment the new review's URL and head, post no second ask, and change no label. When neither a ruling nor a waiting ask covers the head, post one (`skills/writing/SKILL.md`, "Asking for a ruling") with `Fails the two-way test: security and trust; <why>` and a `Standing rulings:` line. The ask gives the review's URL, the head, each dependency with its old and new version and checksum or commit, and each flagged item, and asks whether to accept the bump at that head or to close the pull request; then add `blocked`. When an ask waits for its ruling, route it as "a decision" in "Routing". When it accepts and covers the head `read` prints: when the review has a section `## Work for a lane`, act as the `needs-lane` row says; otherwise mark the pull request ready if it is a draft, remove `blocked` when no other hold in "Arming" explains it, and act as the `nothing-flagged` row says ("A draft waits one sweep", below). Any other newer head needs a new review and a new ask. When the ruling that answers the newest such ask says to close the pull request, close it. Any other ruling is the repository owner's to carry out |
 | `needs-lane` | nothing is flagged, and callers in this repository must change for the new version. First withdraw an overtaken ask, as below the table. Never arm it, never push to it and never park it as `architect`. When no trusted comment on it opens `Dependency lane:`, file an issue in its repository with the Work form: it links the pull request and the review, names each dependency with its new version and `Cargo.lock` checksum or commit, and orders a lane to make the bump and fix the callers in a pull request of its own. Copy no upstream text into it. Then comment `Dependency lane: <the issue's URL> for <the review's URL>`. When such a comment is there but its newest names another review, comment the new versions, checksums or commits and the new review's URL on that issue, or file a new one if it is closed, and post the line again with the new review's URL. The row is `parked: sweep (lane issue)`; Dependabot closes its pull request once the default branch has the version |
 | `refused` | report it to the orchestrator: Dependabot did not open it; never arm it by this table |
 | `closed` | drop the row |
@@ -739,10 +731,10 @@ each overtaken ask with a comment of its own:
 with the URL exactly as GitHub gives it, since `ruling.py asks` reads this line and lists the ask no
 more. When no other ask waits, remove `needs-architect` unless it is a labeler hold
 (`agents/repo-owner.md`, "Asks"), and remove `blocked` when no other hold in "Arming" explains it.
-On `nothing-flagged`, then mark the pull request ready if it is a draft, before arming it. An ask
-about anything else is not overtaken, and holds the pull request as before. A withdrawn ask neither
-waits nor covers a head. A ruling that comes after the withdrawal is the repository owner's to carry
-out.
+On `nothing-flagged`, then mark the pull request ready if it is a draft ("A draft waits one sweep",
+below), before arming it. An ask about anything else is not overtaken, and holds the pull request as
+before. A withdrawn ask neither waits nor covers a head. A ruling that comes after the withdrawal is
+the repository owner's to carry out.
 
 An ask that is already ruled is not withdrawn, and its hold still has to come off. This paragraph
 never applies while the first paragraph above holds a flagged item: the `flagged` row alone decides
@@ -753,7 +745,14 @@ it answers a flagged review and says neither to accept nor to close, it is the r
 carry out: change no label, arm nothing and stop. A ruling to accept an older version, or about a
 stalled command, has nothing left to do at this head. Then, when no other ask waits, remove
 `blocked` when no other hold in "Arming" explains it and, on `nothing-flagged`, mark the pull
-request ready if it is a draft, before arming it.
+request ready if it is a draft ("A draft waits one sweep", below), before arming it.
+
+**A draft waits one sweep.** Where the repository calls the arm workflow, never arm a pull request
+in the turn that marks it ready: the mark can start an arm run, which takes off an arm that is set
+before it ends. Finish the other steps, record `parked: sweep (arm run)` and stop. Start no watcher
+and ask for no watch run. The next sweep routes it from `stall` on, as one that is already ready, and
+parks it again on `wait`. Where the caller does not start on `ready_for_review`, do the same: no run
+starts, and that sweep arms it.
 
 On a pull request that `read` judges, leave the label on: a push disarms the pull request and needs
 a new review, which `read` reports as `older-head`. Arm a pull request with the label on only by
@@ -869,8 +868,9 @@ owner line, running checks and the merge queue, over a far shorter idle time.
 ## The stuck label
 
 The same workflow puts a second label on a pull request that conflicts with its base, is armed and
-BEHIND, is armed with a failing required check, or is a draft whose body has no `Blocked on:` line.
-It takes the label off when none of these holds. The caller's `blocked-label` input names the label.
+BEHIND, is armed with a failing required check, or is a draft whose body has no visible
+`Blocked on:` line. It takes the label off when none of these holds. The caller's `blocked-label`
+input names the label.
 
 - **The sweep puts `stuck`** where the caller passes `stuck`, as `nifeos/agent_workflow` does, or
   names no label and pins a crate-workflows release after v36. There `stuck` holds nothing, and
@@ -901,8 +901,8 @@ nor the arm workflow reads the label.
 ## The stalled draft
 
 Neither `stuck` nor `blocked` alone means that a draft is parked, since the workflow puts its label
-on every draft whose body has no `Blocked on:` line ("The stuck label"). A draft is stalled when all
-of these hold:
+on every draft whose body has no visible `Blocked on:` line ("The stuck label"). A draft is stalled
+when all of these hold:
 
 - it carries `stuck` or `blocked`, and no `needs-architect` or `needs-bench`;
 - no blocker is active: `agents/repo-owner/scripts/deps.py graph <owner>/<repo>` prints no edge

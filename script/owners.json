@@ -205,6 +205,11 @@
     "owner": "repo-owner",
     "description": "Carry a sandboxed session's connections to GitHub, and refuse every other."
   },
+  "sandbox_model": {
+    "script": "script/sandbox_model.py",
+    "owner": "repo-owner",
+    "description": "Pass a sandboxed session's model calls to its provider, with a credential the session never sees."
+  },
   "sandbox_token": {
     "script": "script/sandbox_token.py",
     "owner": "repo-owner",
@@ -243,7 +248,7 @@
   "low_risk_review": {
     "script": "script/low_risk_review.py",
     "owner": "senior-engineer",
-    "description": "Say whether the files of a pull request are only documents, issue forms or pins of ours."
+    "description": "Say whether the files of a pull request are only documents, issue forms or pins of ours, or a simple code change."
   },
   "starting_context": {
     "script": "script/starting_context",
@@ -299,5 +304,10 @@
     "script": "script/executive_checks",
     "owner": "executive",
     "description": "Run the executive's hourly dial check and daily waits check, and install or remove their systemd user timers."
+  },
+  "run_scratch": {
+    "script": "script/run_scratch.py",
+    "owner": "senior-engineer",
+    "description": "Give each run of the launcher a scratch folder on disk, and remove those of ended runs."
   }
 }
