@@ -57,7 +57,7 @@ could not be read. CI runs it on every pull request, and a pull request merges o
 `script/close_pull_request --selftest`,
 `script/installation_token --selftest`, `script/app_installations --selftest`,
 `script/sandbox --selftest`, `script/sandbox_egress.py --selftest`,
-`script/sandbox_token.py --selftest`,
+`script/sandbox_model.py --selftest`, `script/sandbox_token.py --selftest`,
 `script/ownership_table --selftest`,
 `script/visible_text --selftest`, `script/owners --selftest`, `script/gh_reads --selftest`,
 `script/stable --selftest`, `script/stable_worktree --selftest`, `script/canary --selftest`,
@@ -1027,6 +1027,17 @@ one. `serve` runs the broker in a process of its own, which writes `ready`, serv
 input ends and then revokes, so a launcher that is killed leaves no token live and never holds one.
 `serve` ignores `SIGTERM`, `SIGINT`, `SIGHUP` and `SIGQUIT`, and keeps the token out of a core dump
 and its memory from other processes of the user. `script/sandbox run --token` starts it.
+
+`script/sandbox_model.py` is a proxy for outside the sandbox that holds one model credential,
+listens on a Unix socket and passes model calls to one fixed provider. Its three routes are `vercel`
+to the Vercel AI Gateway, with the `vercel` key from opencode's store; `claude` to Anthropic, with
+the access token of Claude Code's login; and `gateway` to the address in the host's
+`opencode.json`, with the key file that the same file names. A session gets an address on its
+loopback and no credential, and the proxy does not read the body, so a provider feature that
+fetches an address on its own can send out what the session can read. `serve` runs the proxy in a
+process of its own, which writes `ready`, serves until its standard input ends and keeps the
+credential out of a core dump and its memory from other processes of the user. Nothing starts it
+yet (#773).
 
 Everything a sandbox writes is tainted: a process outside a sandbox never runs git, opencode, an
 editor or anything else that reads repository configuration or hooks in a session directory,
