@@ -15,7 +15,7 @@ the only switch.
 BUGS:
 
 ```
-The guard does not analyse a program's body: a python heredoc or standard-input program, a script file, a program held in a shell variable, a quoted script passed to a shell, or a command that `find -exec` runs is not inspected; the repository's other scripts (such as `script/close_pull_request`) run as allowed script files and are not analysed; it guards paths only inside the policy folder, `$HOME/.config` and `$HOME/.claude`, and writes elsewhere are not restricted (a write inside the checkout, including to `script/executive_guard` or `opencode/plugins/executive_guard`, is not restricted); it stops a careless command and is no sandbox. A check run's `exec-scripts/reading.sh` and `waits.py` run as allowed script files and are not analysed.
+The guard does not analyse a program's body: a python heredoc or standard-input program, a script file, a program held in a shell variable, a quoted script passed to a shell, or a command that `find -exec` runs is not inspected; the repository's other scripts (such as `script/close_pull_request`) run as allowed script files and are not analysed; it guards paths only inside the policy folder, `$HOME/.config` and `$HOME/.claude`, and writes elsewhere are not restricted (a write inside the checkout, including to `script/executive_guard` or `opencode/plugins/executive_guard`, is not restricted); it stops a careless command and is no sandbox. A check run's `exec-scripts/reading.sh` and `waits.py` run as allowed script files and are not analysed. It does not know the options of `python3` and `uv` that take a value, so `python3 -W ignore script/orchestrator.py start` and `uv --directory /x run git push` run as allowed commands.
 ```
 
 Name: provisional, minted 2026-12-29 (UTC) by lane/864-executive-deepseek: `script/executive_guard`,
@@ -83,6 +83,8 @@ SCRIPT_PROGRAMS = frozenset(('opencode_junior', 'executive_checks', 'executive_g
                              'orchestrator', 'orchestrator.py', 'triage.py', 'trial_review.py',
                              'post_review'))
 GRAPHQL_QUERY_INPUT = re.compile(r"""query["']?=["']?[@$`]""", re.IGNORECASE)
+TMUX_TEXT = re.compile(r"""\btmux\b(?:'[^']*'|"[^"]*"|\\.|[^;|&\n'"\\])*""")
+TMUX_SEPARATOR = re.compile(r"""\\;|;["']""")
 GIT_READ_SUBS = frozenset(('status', 'log', 'diff', 'show', 'rev-parse', 'rev-list', 'cat-file',
                            'ls-files', 'ls-tree', 'blame', 'describe', 'grep', 'merge-base',
                            'ls-remote', 'archive'))
@@ -201,7 +203,7 @@ def shell_short_cluster(word):
 def shell_option_takes_value(word):
     if word in ('-o', '+o', '-O', '+O', '--rcfile', '--init-file'):
         return True
-    return shell_short_cluster(word) and word[-1:] in ('o', 'O')
+    return shell_short_cluster(word) and ('o' in word or 'O' in word)
 
 
 def shell_leading_options(rest):
@@ -310,10 +312,12 @@ def branch_ok(args):
     return True
 
 
-def git_output_arg(arg):
-    if arg == '-o' or arg.startswith('-o'):
-        return True
+def git_output_arg(arg, sub):
     if arg == '--output' or arg.startswith('--output='):
+        return True
+    if sub != 'archive':
+        return False
+    if arg == '-o' or arg.startswith('-o'):
         return True
     return arg.startswith('-') and not arg.startswith('--') and 'o' in arg[1:]
 
@@ -325,7 +329,7 @@ def git_refusal(rest):
     reason = f'the executive does not change a repository (git {sub})'
     if sub in GIT_READ_SUBS:
         if (sub in ('diff', 'log', 'show', 'archive')
-                and any(git_output_arg(arg) for arg in args)):
+                and any(git_output_arg(arg, sub) for arg in args)):
             return reason
         return None
     if sub == 'fetch':
@@ -456,7 +460,8 @@ def program_refusal(program, rest, raw, env, unanalysed):
         return START
     if program == 'tmux':
         if (tmux_subcommand(rest) not in TMUX_OK
-                or any(token in ('_', '_q_') for token in rest)):
+                or any(TMUX_SEPARATOR.search(m.group())
+                       for m in TMUX_TEXT.finditer(raw))):
             return START
     if program == 'opencode_junior':
         if after_leading_options(rest) not in LAUNCHER_OK:
@@ -709,9 +714,15 @@ def selftest():
             'git ls-remote', 'git reflog', 'git reflog show', 'git remote -v',
             'git worktree list', 'git stash list', 'git branch --show-current',
             'git archive HEAD',
+            'git log -Sfoo',
+            'git log -L376,380:agents/repo-owner.md',
             'bash -euo pipefail script.sh',
+            'bash -eou pipefail script.sh',
             'uv run script/orchestrator.py status',
             'tmux capture-pane -p -t opencode', 'tmux ls', 'tmux list-panes',
+            "tmux list-panes -a -F '#{pane_id} #{pane_title}'",
+            "tmux ls -F '#{session_name}'",
+            'tmux capture-pane -p -t "$p"',
             'script/opencode_junior status',
             'script/orchestrator status', 'script/orchestrator pass --dry-run',
             'python3 script/orchestrator.py status',
@@ -762,6 +773,7 @@ def selftest():
             ('tmux new-session x', START),
             ('tmux send-keys -t x y', START),
             ('tmux capture-pane -p -t x \\; send-keys -t x y Enter', START),
+            ('tmux capture-pane -p -t x\\; send-keys -t x y Enter', START),
             ("tmux capture-pane -p ';' send-keys -t x y", START),
             ('git commit -m x', 'the executive does not change a repository (git commit)'),
             ('git -C . push', 'the executive does not change a repository (git push)'),
@@ -830,11 +842,15 @@ def selftest():
             ('python3 script/trial_review.py carry nifeos/agent_workflow#1', TRIAL_REVIEW),
             ("sh -c 'git push'", UNANALYSED),
             ("bash -euo pipefail -c 'git push origin main'", UNANALYSED),
+            ("bash -eou pipefail -c 'git push origin main'", UNANALYSED),
+            ("bash -oe pipefail -c 'git push origin main'", UNANALYSED),
+            ("bash -oeu pipefail -c 'git push origin main'", UNANALYSED),
             ("bash -o pipefail -c 'git push origin main'", UNANALYSED),
             ("bash -eu -o pipefail -c 'git commit -m x'", UNANALYSED),
             ("bash -O extglob -c 'git push origin main'", UNANALYSED),
             ("bash -euo pipefail <<'E'\ngit push origin main\nE", UNANALYSED),
             ('bash -euo pipefail script/orchestrator.py pause', ORCHESTRATOR),
+            ('bash -eou pipefail script/orchestrator.py pause', ORCHESTRATOR),
             ("python3 -c 'x'", UNANALYSED),
             ('xargs cat', XARGS),
             ('uv run script/orchestrator.py start', ORCHESTRATOR),
