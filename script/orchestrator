@@ -795,6 +795,22 @@ def selftest_cases():
                    (missing[0], message_out(missing), filled[0], message_out(filled),
                     unread[0], message_out(unread), empty_file[0], message_out(empty_file)),
                    (0, [], 0, ['message first', 'message second'], 0, ['message unread'], 0, []))
+            os.unlink(message_file)
+            with open(message_file, 'wb') as f:
+                f.write(b'\xff\n')
+            bad_utf8 = say('status', count=lambda: 0, **person)
+            os.unlink(message_file)
+            with open(message_file, 'wb') as f:
+                f.write(b'x' * (MESSAGE_SIZE_MAX + 1))
+            too_big = say('status', count=lambda: 0, **person)
+            os.unlink(message_file)
+            os.symlink(message_file, message_file)
+            loop = say('status', count=lambda: 0, **person)
+            os.unlink(message_file)
+            expect('status prints unread executive-message lines',
+                   (bad_utf8[0], message_out(bad_utf8), too_big[0], message_out(too_big),
+                    loop[0], message_out(loop)),
+                   (0, ['message unread'], 0, ['message unread'], 0, ['message unread']))
 
         with scratch():
             path = module.default_state_path()
