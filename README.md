@@ -1457,7 +1457,7 @@ and about 1 for a small remainder, and once an hour 1 search request; at a pass 
 is 288 REST requests a day and 288 times those GraphQL points. With a slot free, a start left and
 the credit, it also
 reads the draft pull requests for the Sonnet seniors, about 3 GraphQL points for each 50, and, while
-a lane has a STOP or waits for a review of itself is open, 2 REST requests for the member lists. Only while a senior ended here
+a lane has a STOP or waits for a review of itself, 2 REST requests for the member lists. Only while a senior ended here
 within a day, it reads the drafts once more for the
 idle lanes and the reviews, about 3 GraphQL points for each 50, with a sweep running too, and one
 GraphQL request for each review that it asks for, with one more for each further 100 files of that

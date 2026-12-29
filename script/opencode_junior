@@ -1195,7 +1195,8 @@ checks out, nor an `AGENTS.md` that opencode finds behind a link to a folder. A 
 is in no git worktree is not checked, so it can also meet such a link in a checkout below that
 folder. A Claude senior that is refused for a link counts as a launcher error, so it holds back the
 next Claude senior as any launcher error does, and it is refused again at each try until the link is
-gone. A brief that names its pull request in another form is not judged; neither is a reviewer that
+gone. `refuse_flash_review` does not judge a brief that names its pull request in another form;
+neither is a reviewer that
 opencode's `subagent` tool starts; and a first line that names an issue is refused, since the
 class of a pull request cannot be read from it. A review that is not judged is no plan or final
 review (`agents/senior-engineer.md`, step 5). Nothing mechanical checks which model wrote a review

@@ -61,8 +61,8 @@ THE SECURITY LINE. A specification carries a line of its own, `Security: yes (<w
 `Security: no`, the class by the test above. `no` may be followed by a reason in parentheses.
 `security_refusal` refuses a pull request whose body does not carry `Security: no`, so an unstated
 class is read as `security`, the stricter option. `security_reason` gives only a positive reason for
-the class, so an unstated class gives none: `script/security_senior.py` reads an issue's class
-from its label alone. A line that begins `Security: yes` followed by nothing, a full stop or a
+the class, so an unstated class gives none: `private_reason` of `script/opencode_junior` reads
+it for an issue of a private repository. A line that begins `Security: yes` followed by nothing, a full stop or a
 reason in parentheses states the class. `SECURITY_PATHS` holds the files, folders
 and name patterns of condition (c); the entries that name only a section or a table are not in it,
 so the line decides for them.
