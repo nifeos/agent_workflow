@@ -5066,7 +5066,7 @@ def private_reason(lane, issue=False, read=None):
             body = node['body'] if isinstance(node, dict) else ''
             if reason is None:
                 if classes.class_line(list(fallback.lines(body))) != 'no':
-                    reason = 'its body has no Security: no line'
+                    reason = classes.unstated_class(list(fallback.lines(body)))
             elif reason == classes.SAYS_YES \
                     and classes.class_line(list(fallback.lines(body))) == 'no':
                 reason = None

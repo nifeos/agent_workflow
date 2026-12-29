@@ -12906,6 +12906,14 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                    [finished(flash_words('o/private#325')),
                     finished(words_of('o/private#325'))],
                    [flash_refused(no_line), sonnet_refused(no_line)])
+            put(326, pull(body=lane_body + 'Security: no, I think\n'))
+            quoted_line = private('its body has no Security: no line; the line "Security: no, I '
+                                  'think" has text after Security: no that is not a reason in '
+                                  'parentheses')
+            expect('security 5 a private pull request with a refused Security: no line quotes it',
+                   [finished(flash_words('o/private#326')),
+                    finished(words_of('o/private#326'))],
+                   [flash_refused(quoted_line), sonnet_refused(quoted_line)])
             bound(1)
             host_lines[0] = ('unfinished_exempt = ["o/r", "nifeos/agent_workflow", '
                              '"o/private"]\n')
