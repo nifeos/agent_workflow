@@ -49,10 +49,11 @@ run holds every permission until item 4 of nifeos/agent_workflow#864 lands. Ever
 refuses a launched session by environment or ledger, as `script/opencode_junior.inside_lane_session`
 does, and a session that unset the launcher's variables and is no descendant of a launcher reads as
 a person. `set` under a harness that sets no `OPENCODE_SESSION_ID` is not checked against the
-ledger. The host must enable lingering for a user timer to run while nobody is logged in. A
-changed unit file reaches a host only when a person runs `timer on` again. A check run neither
-reads nor writes a provider hold. A nonzero exit may be a run that recovered from an error and
-finished, so the run's line in `dial-log.md` shows whether it finished.
+ledger. `set` drops a comment at the end of the dial's line; the copy keeps it. The host must
+enable lingering for a user timer to run while nobody is logged in. A changed unit file reaches a
+host only when a person runs `timer on` again. A check run neither reads nor writes a provider
+hold. A nonzero exit may be a run that recovered from an error and finished, so the run's line in
+`dial-log.md` shows whether it finished.
 
 Name: provisional, minted 2026-12-28 (UTC) by lane/864-executive-checks (nifeos/agent_workflow#864):
 `script/executive_checks` with commands `dial`, `waits`, `set <dial> <value>`, `timer on` and
@@ -174,7 +175,7 @@ def route_model(env, max_effort=False):
 
 _HOLDS_HEADING = re.compile(r'^##[ \t]+Holds[ \t]*$')
 _ANY_HEADING = re.compile(r'^#{1,6}[ \t]')
-_HOLD_BULLET = re.compile(r'^\s*-\s+`([A-Za-z_][A-Za-z0-9_]*)`\s*=')
+_HOLD_BULLET = re.compile(r'^\s*[-*+]\s+`?([A-Za-z_][A-Za-z0-9_]*)`?\s*=')
 _SECTION_HEADER = re.compile(r'^\s*\[([^\]\s]+)\]\s*(?:#.*)?$')
 _SEAT_FIRST = re.compile(r'^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$')
 _UNFINISHED_EXEMPT = re.compile(r'^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(#[1-9][0-9]*)?$')
@@ -1260,6 +1261,11 @@ def selftest():
     expect('holds_keys names the opening dial',
            holds_keys('## Holds\n\n- `unfinished_limit` = 16: until #861; then 24\n'),
            {'unfinished_limit'})
+    expect('holds_keys names a plain bullet dial',
+           holds_keys('## Holds\n\n- unfinished_limit = 16: until #861; then 24\n'),
+           {'unfinished_limit'})
+    expect('holds_keys names a starred bullet with backticks',
+           holds_keys('## Holds\n\n* `slots` = 20: x\n'), {'slots'})
     expect('holds_keys ignores other dials in the text',
            holds_keys('## Holds\n\n- `unfinished_limit` = 16: slots were raised last week\n'),
            {'unfinished_limit'})
@@ -1296,6 +1302,7 @@ def selftest():
 
     with scratch() as (home, env):
         policy, env = policy_scratch(home, env)
+        os.chmod(policy, 0o640)
         code, out, err = call(['set', 'slots', '21'], env,
                               inside_session=lambda _env: False, inside_set=lambda _env: False)
         backup = out.strip().split('; copy ', 1)[1] if '; copy ' in out else ''
@@ -1305,6 +1312,8 @@ def selftest():
                 read_text(policy)),
                (0, '', True, base_policy,
                 base_policy.replace('slots = 20', 'slots = 21')))
+        expect('set keeps the policy file mode',
+               os.stat(policy).st_mode & 0o7777, 0o640)
         expect('set slots 21 loads through orchestrator',
                orchestrator.load_policy(env, announce=False)['slots'], 21)
 

@@ -1678,7 +1678,8 @@ instruction to create them from its handoff file.
 
 The names are provisional, minted in this lane (nifeos/agent_workflow#864): `script/executive_checks`
 with its commands `dial`, `waits`, `set <dial> <value>`, `timer on` and `timer off`, and the names
-`DIALS`, `holds_keys`, `held_keys`, `parse_dial`, `replace_dial`, `set_dial` and `inside_set`;
+`MAX_MODEL_KEY`, `route_file`, `route_model`, `DIALS`, `holds_keys`, `held_keys`, `parse_dial`,
+`replace_dial`, `set_dial` and `inside_set`;
 `skills/executive-checks/SKILL.md` with the heading `The executive's checks` and the sections `The
 hourly dial check` and `The daily waits check`; the `## Holds` section of `directions.md`; the four
 unit files `agent-workflow-executive-dial.service`, `agent-workflow-executive-dial.timer`,
