@@ -1426,6 +1426,48 @@ def selftest_seat_lanes(expect):
                        (r_appears.returncode, r_appears.stderr.split('\n')[0]),
                        (2, second))
 
+                def issue_request(session):
+                    return {'worktree': os.path.abspath(tmp),
+                            'brief': os.path.abspath(brief),
+                            'model': None, 'title': None, 'timeout': DEFAULT_TIMEOUT,
+                            'session': session, 'detach': True, 'pull_request': None,
+                            'parent': 'none', 'agent': 'senior-engineer',
+                            'repository': None, 'rank': None, 'line': False,
+                            'issue': 'o/r#7', 'swept_by': None, 'requested_by': None}
+
+                def enqueue_issue(session):
+                    orchestrator.enqueue(queue_state, issue_request(session), 'none', 'o/r#7',
+                                         'test')
+
+                refused_drain_session = 'ses_' + 'c' * 26
+                sound_drain_session = 'ses_' + 'd' * 26
+                set_proof(listed=False)
+                before = state_files()
+                enqueue_issue(refused_drain_session)
+                r_refused = run('drain', FAKE_OPENCODE_SAY='done')
+                clear_proof()
+                refused_output = (r_refused.returncode,
+                                  'opencode_junior: dropped the queued start of o/r#7: '
+                                  'senior refused: it is not an open issue' in r_refused.stderr,
+                                  state_files() == before,
+                                  orchestrator.snapshot(queue_state)['queue'] == [],
+                                  session_of_text(r_refused.stdout))
+                enqueue_issue(sound_drain_session)
+                r_sound = run('drain', FAKE_OPENCODE_SAY='done')
+                started = session_of_text(r_sound.stdout)
+                watched.append(started)
+                if started:
+                    run('wait', started, '--timeout', '30')
+                    give_up = time.monotonic() + 30
+                    while launcher_running(started) and time.monotonic() < give_up:
+                        time.sleep(0.05)
+                sound_state = read_state(session_path(started, '.json')) if started else None
+                expect('launcher issue start: drain asks the proof again',
+                       (refused_output, r_sound.returncode, started == sound_drain_session,
+                        sound_state is not None and sound_state.get('issue') == 'o/r#7'
+                        and sound_state.get('seat_session') is None),
+                       ((0, True, True, True, None), 0, True, True))
+
                 junior_done = os.path.join(tmp, 'junior.done')
                 forged_home = os.path.join(tmp, 'forged')
                 previous_home = os.environ.get('XDG_STATE_HOME')

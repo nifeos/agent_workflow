@@ -164,7 +164,7 @@ def ready_time(repository, number, labels, trust, lists, run):
                  and event.get('event') in ('labeled', 'unlabeled')]
         if not found:
             continue
-        newest = max(found, key=lambda event: event['created_at'])
+        newest = found[-1]
         if newest['event'] == 'unlabeled':
             continue
         if chosen is None or newest['created_at'] > chosen['created_at']:

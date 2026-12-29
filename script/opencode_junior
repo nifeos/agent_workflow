@@ -502,17 +502,18 @@ queued, and it has a proof at the start (`refuse_issue_start`) and a guard again
 (`refuse_second_senior`). Inside a launcher session a caller that is no seat is still refused by
 `seat_of_caller`.
 
-`start <dir> <brief> --agent senior-engineer|lane --parent <uuid> --detach --issue
-<owner>/<repo>#<N>` starts a seat lane. A repository owner seat may run two starts inside its own
-session: this one, and one that names a pull request (below). With `--request` either is queued and
-not run (below). The launcher allows it only when its
+Inside a launcher session, `start <dir> <brief> --agent senior-engineer|lane --parent <uuid>
+--detach --issue <owner>/<repo>#<N>` starts a seat lane. A repository owner seat may run two starts
+inside its own session: this one, and one that names a pull request (below). With `--request`
+either is queued and not run (below). The launcher allows it only when its
 nearest launcher ancestor started an opencode,
 on the caller's own line, whose arguments are a seat's, at the places `run_junior` writes them
 (`run --standalone --agent repo-owner --format json --session <S>`; the seat is read from the
 arguments, not from the caller's environment), that launcher holds the
 orchestrator row of the seat `<S>` for that repository (`repo-owner:<owner>/<repo>`), and
 `--parent` is that seat's agent (`seat_of_caller`); otherwise it is refused, with `--pull-request`,
-`--repository` or `--session`, and with any other `--agent`. Its admission
+`--repository` or `--session`, and with any other `--agent`. Such a start on an issue is also
+refused when a senior already runs or waits on the issue (`refuse_second_senior`). Its admission
 owner is the seat's own owner string, so `per_owner` bounds the lanes one seat runs at once, and
 its lane is the issue, so `status` lists it as `row <session> owner=opencode@<host>/<seat uuid>
 lane=<owner>/<repo>#<N> ...` for its whole run.
@@ -938,7 +939,8 @@ another repository, another parent, a seat that is gone, a launcher's child that
 junior's forged orchestrator state, a row of another session and a seat's words out of place
 refused, both stopped when the seat ends and when it times out, a seat stopped by SIGTERM stopping
 its lane, a seat's senior on a pull request, its `hand-off`, its wait brief, its stop with the seat
-and its refusals, and `--issue` refused outside a seat and inside a seat lane, a seat's requested
+and its refusals, and `--issue` outside a seat as an ordinary lane, and refused inside a seat
+lane, a seat's requested
 start: queued and never run inside the seat, started after the seat ended, dropped when its issue
 is taken, bounded, and refused to every other caller, a nested `start`
 with a

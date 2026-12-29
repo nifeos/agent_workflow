@@ -16609,6 +16609,17 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                    started(ProofGh(labels=('triaged',), events=[ready_event],
                                    closers=[part_of])),
                    refused_as('test 4 refuses it: o/r#9 OPEN'))
+            expect('issue start proof: a label removed then set again at one time',
+                   started(ProofGh(labels=('triaged',), events=[
+                       event(what='unlabeled', label='triaged', at=set_at),
+                       event(label='triaged', at=set_at)])),
+                   (None, set_at, 1))
+            expect('issue start proof: an outsider labelled last at one time',
+                   started(ProofGh(labels=('triaged',), events=[
+                       event(label='triaged', at=set_at),
+                       event(what='unlabeled', label='triaged', at=set_at),
+                       event(actor='x', label='triaged', at=set_at)])),
+                   refused_as('the ready label was not set by a trusted account'))
 
             # -- silent runs --
             def pass_log_path(at, suffix='.jsonl'):
