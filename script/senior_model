@@ -64,9 +64,10 @@ THE SECURITY LINE. A specification carries a line of its own, `Security: yes (<w
 `Security: no`, the class by the test above. `no` may be followed by a reason in parentheses; the
 reason may go on over the next lines of the same paragraph until a blank line, its parentheses
 must close in that paragraph, and only spaces may follow the closing parenthesis. A line that
-begins `Security: no` and states no class is refused with a message that quotes the line and says
-what is wrong with it. `security_refusal` refuses a pull request whose body does not carry
-`Security: no`, so an unstated class is read as `security`, the stricter option.
+begins `Security: no` and states no class is refused with a message that quotes the line, shortened
+to 80 characters when it is longer, and says what is wrong with it. `security_refusal` refuses a
+pull request whose body does not carry `Security: no`, so an unstated class is read as `security`,
+the stricter option.
 `security_reason` gives only a positive reason for the class, so an unstated class gives none:
 `private_reason` of `script/opencode_junior` reads it for an issue of a private repository. A
 line that begins `Security: yes` followed by nothing, a full stop or a reason in parentheses
@@ -248,8 +249,11 @@ def class_statements(body_lines):
                     if closed == 'unclosed':
                         problem = 'has a reason in parentheses that does not close in its paragraph'
                     else:
+                        trailing = closed[1]
+                        if len(trailing) > 80:
+                            trailing = trailing[:77] + '...'
                         problem = ('has text after its reason in parentheses: '
-                                   f'"{closed[1]}"')
+                                   f'"{trailing}"')
                     malformed = (line, problem)
             elif malformed is None:
                 malformed = (line, 'has text after Security: no that is not a reason in '
@@ -265,6 +269,8 @@ def unstated_class(body_lines):
     text = 'its body has no Security: no line'
     if malformed is not None:
         line, problem = malformed
+        if len(line) > 80:
+            line = line[:77] + '...'
         text += f'; the line "{line}" {problem}'
     return text
 
@@ -380,12 +386,15 @@ def selftest():
         return (f'its body has no Security: no line; the line "{line}" {problem}; apply the '
                 'test in script/senior_model, then add the line')
 
+    long_line = 'Security: no. ' + 'x' * 100
     check('security 5 no line says no',
           [refused(body=body) for body in ('', 'Security: not decided', 'Security: no, I think',
-                                           'Security: no (texts only)')],
+                                           'Security: no (texts only)', long_line)],
           [unstated, unstated,
            quoted('Security: no, I think',
-                  'has text after Security: no that is not a reason in parentheses'), None])
+                  'has text after Security: no that is not a reason in parentheses'), None,
+           quoted(long_line[:77] + '...',
+                  'has text after Security: no that is not a reason in parentheses')])
     check('security 5 a wrapped reason',
           refused(body='Security: no (it adds a module\nand adds more)'), None)
     check('security 5 an unclosed parenthesis',
@@ -397,11 +406,14 @@ def selftest():
     check('security 5 text after the reason',
           [refused(body=body) for body in (
               'Security: no (it adds a module) extra',
-              'Security: no (it adds a module\nand adds more).')],
+              'Security: no (it adds a module\nand adds more).',
+              'Security: no (it adds a module\nand adds more) ' + 'y' * 100)],
           [quoted('Security: no (it adds a module) extra',
                   'has text after its reason in parentheses: "extra"'),
            quoted('Security: no (it adds a module',
-                  'has text after its reason in parentheses: "."')])
+                  'has text after its reason in parentheses: "."'),
+           quoted('Security: no (it adds a module',
+                  'has text after its reason in parentheses: "' + 'y' * 77 + '..."')])
     check('security none for nifeos/agent_workflow',
           refused(paths=['README.md', 'skills/queue/SKILL.md', 'kernel/src/revoke.rs']), None)
     check('security none for nifeos/nife',
@@ -426,9 +438,11 @@ def selftest():
           [class_line(body.split('\n')) for body in (
               'Security: yes', 'Security: yes.', 'Security: yes (a', 'Security: yes (a). It b.',
               'Security: yes, I think', 'Security: yes (a\nb)', 'Security: no',
-              'Security: no (a\nb)', 'Security: no (a\n\nb)', 'Security: no, I think',
+              'Security: no (a\nb)', 'Security: no (a\n\nb)', 'Security: no (a (b)\nc)',
+              'Security: no (a (b)', 'Security: no, I think',
               'Security: yes\nSecurity: no', 'Security: no\nSecurity: yes (a', '')],
-          ['yes', 'yes', 'yes', 'yes', None, 'yes', 'no', 'no', None, None, 'both', 'both', None])
+          ['yes', 'yes', 'yes', 'yes', None, 'yes', 'no', 'no', None, 'no', None, None, 'both',
+           'both', None])
 
     # Condition (c) and SECURITY_PATHS name the same files. A folder whose entry is a name
     # pattern has its file-name forms here, each as condition (c) backquotes it.
