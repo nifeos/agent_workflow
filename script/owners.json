@@ -235,6 +235,11 @@
     "owner": "shepherd",
     "description": "List open pull requests whose lane looks stalled, with its route."
   },
+  "pull_request_figures": {
+    "script": "script/pull_request_figures",
+    "owner": "shepherd",
+    "description": "Print the last 7 days' merge time figures and the open pull requests over 6 hours with their causes."
+  },
   "stable": {
     "script": "script/stable",
     "owner": "senior-engineer",
