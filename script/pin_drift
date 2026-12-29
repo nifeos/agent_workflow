@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
 """Report every crate whose crate-workflows pin is behind the newest tag.
 
+`--file-issue` keeps any text above the marker line and between the marker line and the
+`### Crate repositories behind the newest crate-workflows tag` heading, and replaces only the
+marker line and the block from the heading to the end.
+
 `script/pin_drift` is a provisional name: the architect may rename it before the first tag.
+`split_issue_body` is a provisional name minted 2026-12-29 (UTC) by
+lane/360-pin-drift-preserves-issue-text.
 
     script/pin_drift                     report every partsfoundry crate repository
     script/pin_drift --check             exit 1 when any repository is behind or unreadable
@@ -336,6 +342,28 @@ def run_url_text(run_url):
     return "This run"
 
 
+def split_issue_body(body):
+    """(kept, generated) from an issue body, keeping text outside the generated block."""
+    text = (body or "").replace("\r\n", "\n")
+    lines = text.splitlines(keepends=True)
+    mark = None
+    for index, line in enumerate(lines):
+        if line.rstrip("\n") == MARKER:
+            mark = index
+            break
+    if mark is None:
+        return text, ""
+    heading = f"### {TITLE}"
+    start = mark + 1
+    for index in range(mark + 1, len(lines)):
+        if lines[index].rstrip("\n") == heading:
+            start = index
+            break
+    kept = "".join(lines[:mark] + lines[mark + 1:start])
+    generated = "".join(lines[mark:mark + 1] + lines[start:])
+    return kept, generated
+
+
 def find_issue(repository):
     mine, page = [], 1
     while True:
@@ -345,7 +373,7 @@ def find_issue(repository):
         ) or []
         mine += [item for item in got
                  if "pull_request" not in item
-                 and (item.get("body") or "").startswith(MARKER)]
+                 and split_issue_body(item.get("body"))[1]]
         if len(got) < 100:
             break
         page += 1
@@ -396,7 +424,7 @@ def issue_body(rows, newest_tag, newest_sha, run_url):
 
 def file_issue(repository, rows, newest_tag, newest_sha, run_url):
     issue = find_issue(repository)
-    body, actionable = issue_body(rows, newest_tag, newest_sha, run_url)
+    generated, actionable = issue_body(rows, newest_tag, newest_sha, run_url)
     if not actionable:
         if issue is None:
             return "no repository is behind, and no issue is open"
@@ -410,10 +438,14 @@ def file_issue(repository, rows, newest_tag, newest_sha, run_url):
     if issue is None:
         ensure_label(repository)
         made = gh_api("POST", f"repos/{repository}/issues",
-                      {"title": TITLE, "body": body, "labels": [LABEL]})
+                      {"title": TITLE, "body": generated, "labels": [LABEL]})
         return f"opened issue #{made['number']}"
     number = issue["number"]
-    if (issue.get("body") or "").replace("\r\n", "\n") == body:
+    existing = (issue.get("body") or "").replace("\r\n", "\n")
+    kept, listed = split_issue_body(existing)
+    body = kept + generated
+    run_link = re.compile(r"^(\[This run\]\([^)\n]*\)|This run) found this list\.", re.M)
+    if run_link.sub("", listed).rstrip("\n") == run_link.sub("", generated).rstrip("\n"):
         return f"issue #{number} already lists these repositories; left as it is"
     gh_api("PATCH", f"repos/{repository}/issues/{number}", {"title": TITLE, "body": body})
     gh_api("POST", f"repos/{repository}/issues/{number}/comments",
@@ -423,11 +455,13 @@ def file_issue(repository, rows, newest_tag, newest_sha, run_url):
 
 def selftest():
     ok = True
+    count = 0
     sha29 = "2" * 40
     sha27 = "1" * 40
 
     def expect(label, got, want):
-        nonlocal ok
+        nonlocal ok, count
+        count += 1
         if got != want:
             ok = False
             print(f"FAIL {label}: got {got!r} want {want!r}", file=sys.stderr)
@@ -507,10 +541,128 @@ def selftest():
            ("POST", "repos/o/r/labels",
             {"name": LABEL, "color": label_color(), "description": LABEL_DESCRIPTION}))
 
+    # split_issue_body keeps text outside the marker and heading block.
+    prefix = "**Customer:** a user\n\n"
+    fields = "**Customer:** a user\n\n"
+    heading_block = f"### {TITLE}\n\nbody\n"
+    marker_block = f"{MARKER}\n{heading_block}"
+    expect("split keeps nothing when the marker leads the heading",
+           split_issue_body(marker_block), ("", marker_block))
+    expect("split keeps text above the marker",
+           split_issue_body(prefix + marker_block), (prefix, marker_block))
+    between_text = f"{MARKER}\n{fields}{heading_block}"
+    pair = (fields, marker_block)
+    expect("split keeps fields between the marker and the heading",
+           split_issue_body(between_text), pair)
+    expect("split of its kept and generated parts is the same pair",
+           split_issue_body(pair[0] + pair[1]), pair)
+    expect("split without a marker keeps everything",
+           split_issue_body("plain\n"), ("plain\n", ""))
+    no_heading = f"{MARKER}\n{fields}"
+    expect("split without a heading keeps the marker and everything after it",
+           split_issue_body(no_heading), ("", no_heading))
+    expect("split treats CRLF like LF",
+           split_issue_body(between_text.replace("\n", "\r\n")), pair)
+
+    # find_issue selects an issue whose marker is not its first line.
+    listed_issues = [
+        {"number": 5, "body": "no marker here"},
+        {"number": 6, "body": f"{MARKER}\n### {TITLE}\n", "pull_request": {}},
+        {"number": 7, "body": f"**Customer:** a user\n\n{MARKER}\n### {TITLE}\n"},
+    ]
+
+    def fake_list(method, path, body=None, raw=False):
+        if method == "GET" and path.startswith("repos/o/r/issues?"):
+            return listed_issues
+        return {}
+
+    saved_api = gh_api
+    globals()["gh_api"] = fake_list
+    try:
+        found = find_issue("o/r")
+    finally:
+        globals()["gh_api"] = saved_api
+    expect("find_issue finds the issue with the marker below its first line",
+           found["number"] if found else None, 7)
+
+    run_url = "https://example.invalid/run/1"
+    rows_behind = [evaluate("behind_repo", {"ci.yml": pin(27, sha27)}, 29, sha29, lambda p, n: 24)]
+    old_block = issue_body([], 29, sha29, "https://example.invalid/run/0")[0]
+    new_block = issue_body(rows_behind, 29, sha29, run_url)[0]
+
+    def run_fake_state(issue_body_text):
+        calls = []
+
+        def fake_state(method, path, body=None, raw=False):
+            calls.append((method, path, body))
+            if method == "GET" and path.startswith("repos/o/r/issues?"):
+                return [{"number": 7, "body": issue_body_text}]
+            if method == "GET" and path.startswith("repos/o/r/labels/"):
+                return {"name": LABEL}
+            if method == "POST" and path == "repos/o/r/issues":
+                return {"number": 99}
+            return {}
+
+        saved = gh_api
+        globals()["gh_api"] = fake_state
+        try:
+            result = file_issue("o/r", rows_behind, 29, sha29, run_url)
+        finally:
+            globals()["gh_api"] = saved
+        return result, calls
+
+    result, calls = run_fake_state(prefix + old_block)
+    expect("file_issue around a prefix updates the issue", result, "updated issue #7")
+    patches = [(path, body) for method, path, body in calls if method == "PATCH"]
+    expect("file_issue around a prefix sends one PATCH", len(patches), 1)
+    if patches:
+        patch_path, patch_body = patches[0]
+        expect("file_issue around a prefix patches issue 7", patch_path, "repos/o/r/issues/7")
+        expect("file_issue around a prefix keeps the prefix", patch_body,
+               {"title": TITLE, "body": prefix + new_block})
+    comments = [body for method, path, body in calls
+                if method == "POST" and path == "repos/o/r/issues/7/comments"]
+    expect("file_issue around a prefix posts one comment", len(comments), 1)
+    if comments:
+        expect("file_issue around a prefix comment says the list changed",
+               "changed the list above." in comments[0]["body"], True)
+
+    old_heading_block = old_block.split("\n", 1)[1]
+    result, calls = run_fake_state(MARKER + "\n" + fields + old_heading_block)
+    expect("file_issue with fields between marker and heading updates the issue",
+           result, "updated issue #7")
+    patches = [(path, body) for method, path, body in calls if method == "PATCH"]
+    expect("file_issue with fields sends one PATCH", len(patches), 1)
+    if patches:
+        expect("file_issue with fields keeps the fields", patches[0][1],
+               {"title": TITLE, "body": fields + new_block})
+    comments = [body for method, path, body in calls
+                if method == "POST" and path == "repos/o/r/issues/7/comments"]
+    expect("file_issue with fields posts one comment", len(comments), 1)
+
+    result, calls = run_fake_state(prefix + new_block)
+    expect("file_issue leaves the issue alone when the text matches",
+           result, "issue #7 already lists these repositories; left as it is")
+    patches = [item for item in calls if item[0] == "PATCH"]
+    expect("file_issue sends no PATCH when the text matches", len(patches), 0)
+
+    result, calls = run_fake_state(
+        prefix + issue_body(rows_behind, 29, sha29, "https://example.invalid/run/0")[0])
+    expect("file_issue leaves the issue alone when only the run link differs",
+           result, "issue #7 already lists these repositories; left as it is")
+    patches = [item for item in calls if item[0] == "PATCH"]
+    expect("file_issue sends no PATCH when only the run link differs", len(patches), 0)
+
+    result, calls = run_fake_state(prefix + new_block + "\n")
+    expect("file_issue leaves the issue alone when only trailing newlines differ",
+           result, "issue #7 already lists these repositories; left as it is")
+    patches = [item for item in calls if item[0] == "PATCH"]
+    expect("file_issue sends no PATCH when only trailing newlines differ", len(patches), 0)
+
     if not ok:
         print("pin_drift selftest: FAILED", file=sys.stderr)
         return 1
-    print("pin_drift selftest: 5 cases pass")
+    print(f"pin_drift selftest: {count} cases pass")
     return 0
 
 
