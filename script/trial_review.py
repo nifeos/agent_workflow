@@ -76,6 +76,8 @@ BUGS
 - A `carry` that is killed between the post and the record of it posts the review again.
 - A pull request that the launcher cannot read counts as one that DeepSeek may not review, so three
   failed reads make the pair `held`.
+- A failure before a run, such as Claude's review that cannot be read, records no run: `tries` stays
+  0, the pair rests and keeps its place, and `again` refuses it.
 - The commands refuse a launched session by its process, as `script/review_wait` does. They do not
   bind another process of the same user, which can write `pairs.json`.
 

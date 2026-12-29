@@ -3436,6 +3436,11 @@ class Round:
         if (self.limited(free, limit, allowed) is not None
                 or not self.load_step('trial_review').waits(self.module)):
             return free, allowed
+        unowned = sum(1 for row in self.module.snapshot()['rows']
+                      if row.get('owner') == 'none' and self.module.is_alive(row.get('pid')))
+        if self.policy['per_owner'] - unowned < 2:
+            self.count('trial-waits', 'owner cap')
+            return free, allowed
         root = None if self.dry else self.run_root()
         if root is None and not self.dry:
             return free, allowed
@@ -9358,11 +9363,15 @@ def selftest(junior, module):
                 return [part for part in result.parts if part.startswith('watch-refused')]
 
             def trial_pass(said='event o/r#7 trial-started\n', code=0, err='', timed_out=False,
-                           dry=False, slots=16, limit=None, **pair):
+                           dry=False, slots=16, limit=None, unowned=0, per_owner=16, **pair):
                 """What a pass with one pair of the trial does: its calls of `trial_review.py`, the
                 parts of its line that name the trial and the starts that it counted."""
                 with scratch():
-                    watch_policy(slots=slots, limit=limit)
+                    watch_policy(slots=slots, limit=limit, per_owner=per_owner)
+                    if unowned:
+                        module.save_state(module.default_state_path(), {
+                            'rows': [row('none') for _ in range(unowned)], 'queue': [],
+                            'last_prune': None})
                     path = os.path.join(folder(module), 'trial', 'pairs.json')
                     module.save_state(path, {'pairs': [{
                         'pull_request': 'o/r#7', 'pid': None, 'held': None, 'timeout': 60,
@@ -9386,6 +9395,11 @@ def selftest(junior, module):
             expect('trial review not due',
                    [trial_pass(comment='u'), trial_pass(slots=1), trial_pass(limit=0)],
                    [([], [], 0)] * 3)
+            expect('trial review owner cap',
+                   [trial_pass(unowned=15, slots=32, per_owner=16),
+                    trial_pass(unowned=14, slots=32, per_owner=16)],
+                   [([], ['trial-waits 1 (owner cap)'], 0),
+                    (trial, ['trial review o/r#7'], 1)])
 
             with scratch(swept=55):
                 watch_policy()

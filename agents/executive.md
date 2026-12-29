@@ -72,7 +72,7 @@ architect.
 9. **Answer the architect's questions** about why the machine behaves as it does and what would
    change it.
 10. **Score the trial reviews.** Run `script/trial_review.py status` at the start of each session,
-    after the files of "At the start", and score each posted pair that has no score. Run
+    after the files of "At the start". Run
     `script/trial_review.py score <owner>/<repo>#<N> --claude <n> --deepseek <n> --missed <n>
     --wrong-claude <n> --wrong-deepseek <n>` for each posted pair that has no score. Read both
     reviews first: count as serious the findings marked Blocking or Should fix that are right, those
