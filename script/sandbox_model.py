@@ -64,7 +64,7 @@ credential allows and with no limit on spending. The body is not read: some feat
 make the provider itself fetch an address (an image or document by URL, a web tool, a remote tool
 server, or a key of the session's own account in the request), so a session can use one to send out
 what it can read. An answer is not searched for the credential. An expired login is not refreshed,
-and a login given only by `CLAUDE_CODE_OAUTH_TOKEN` or a macOS keychain is not found. opencode's
+and a login given only by `CLAUDE_CODE_OAUTH_TOKEN` is not found. opencode's
 store is its own, and a new version can change it. Reading it can leave SQLite's `-wal` and `-shm`
 files beside it. A chunked request is refused, and so is an answer with neither a length nor chunks,
 which a gateway of a host might give. A client that leaves is noticed only when the provider next
@@ -1454,8 +1454,6 @@ def _unix_client(path):
 
 
 def _case_serve(directory):
-    if not sys.platform.startswith("linux"):
-        return
     fixture = _write_serve_fixture(directory)
     credential = "made-up-serve-credential-0123456789"
     credential_bytes = credential.encode()
