@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the executive's daily waits check every day
+
+[Timer]
+OnCalendar=*-*-* 06:41:00 UTC
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

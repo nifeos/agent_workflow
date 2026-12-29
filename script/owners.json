@@ -235,6 +235,11 @@
     "owner": "shepherd",
     "description": "List open pull requests whose lane looks stalled, with its route."
   },
+  "pull_request_figures": {
+    "script": "script/pull_request_figures",
+    "owner": "shepherd",
+    "description": "Print the last 7 days' merge time figures and the open pull requests over 6 hours with their causes."
+  },
   "stable": {
     "script": "script/stable",
     "owner": "senior-engineer",
@@ -304,6 +309,11 @@
     "script": "script/scratch_sweep",
     "owner": "senior-engineer",
     "description": "Remove the folders of ended reviews from the scratch root, dry run by default."
+  },
+  "executive_checks": {
+    "script": "script/executive_checks",
+    "owner": "executive",
+    "description": "Run the executive's hourly dial check and daily waits check, and install or remove their systemd user timers."
   },
   "run_scratch": {
     "script": "script/run_scratch.py",
