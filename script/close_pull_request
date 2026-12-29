@@ -12,7 +12,8 @@ and then closes the pull request. With neither option, it reads every linked iss
 comments: a trusted author's issue body or comment, judged by `trust.py`'s `wait_trust`, must
 carry a matching `Branch:`, `Done:` and `Left:` block in one text. Any other text is refused.
 The branch stays: the script never passes `--delete-branch`. A pull request whose author is
-`dependabot[bot]` is refused with exit 3 and not changed; it is for lane pull requests.
+`app/dependabot` or `dependabot[bot]` is refused with exit 3 and not changed; it is for lane pull
+requests.
 
 Exit 0 when the pull request is closed, 1 for a failure (a failed `gh` call included), 2 for a
 usage error, and 3 for a refusal, when nothing was commented or closed. `--selftest` uses no
@@ -151,7 +152,7 @@ def close_pull_request(target, issues=(), done=None, left=None, run=run_gh, trus
         return 3, f'close_pull_request: refused: {target} is not an open unmerged pull request'
     author = pull.get('author')
     login = author.get('login') if isinstance(author, dict) else None
-    if isinstance(login, str) and login.lower() == 'dependabot[bot]':
+    if isinstance(login, str) and login.lower() in ('app/dependabot', 'dependabot[bot]'):
         return 3, (f'close_pull_request: refused: {target} is a Dependabot pull request; '
                    f'this closes lane pull requests only')
     linked = linked_issues(pull, full_repo, issues)
@@ -299,9 +300,12 @@ def selftest():
         f = Fake(pull(state=state, mergedAt=merged)); code, msg = close(f)
         statuses.append((code, 'is not an open unmerged' in msg, len(f.calls)))
     add('2: merged or closed refused', statuses, [(3, True, 1)] * 2)
-    f = Fake(pull(body='Part of #2', author={'login': 'dependabot[bot]'}), issues={'o/r#2': iss(block)})
-    code, msg = close(f)
-    add('2b: Dependabot pull request refused', (code, 'is a Dependabot pull request; this closes lane pull requests only' in msg, writes(f)), (3, True, []))
+    statuses = []
+    for author in ({'is_bot': True, 'login': 'app/dependabot'}, {'login': 'dependabot[bot]'}):
+        f = Fake(pull(body='Part of #2', author=author), issues={'o/r#2': iss(block)})
+        code, msg = close(f)
+        statuses.append((code, 'is a Dependabot pull request; this closes lane pull requests only' in msg, writes(f)))
+    add('2b: Dependabot pull request refused', statuses, [(3, True, [])] * 2)
     f = Fake(pull()); add('3: no linked issue refused', (close(f)[0], len(f.calls)), (3, 1))
     bodies = ['Part of #5', 'Part of x/y#5', 'Part of [#5](u)', 'Part of [x/y#5](u)',
               '`Part of #5`', '```\nPart of #5\n```']
@@ -366,7 +370,7 @@ def selftest():
     for done, left in (('', 'l'), ('   ', 'l'), ('d', ''), ('d\ne', 'l'), ('d', 'l\nm')):
         f = Fake(pull(body='Part of #2')); statuses.append((close(f, done=done, left=left)[0], writes(f)))
     add('17: empty or newline text refused', statuses, [(3, [])] * 5)
-    f = Fake(pull(body='Part of #2'), fail=('/members',))
+    f = Fake(pull(body='Part of #2'), issues={'o/r#2': iss(block)}, fail=('/members',))
     add('18: failed member read', (close_pull_request(target, run=f, trusted=None)[0], bool(closes(f))), (1, False))
     bad = 0
     for label, got, want in checks:
