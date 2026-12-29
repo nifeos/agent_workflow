@@ -54,6 +54,7 @@ could not be read. CI runs it on every pull request, and a pull request merges o
 `script/merge_records --selftest`, `script/block_edit --selftest`, `script/trial_cost --selftest`,
 `script/pin_drift --selftest`, `script/permission_probe --selftest`,
 `script/pull_request_body --selftest`,
+`script/close_pull_request --selftest`,
 `script/installation_token --selftest`, `script/app_installations --selftest`,
 `script/sandbox --selftest`, `script/sandbox_egress.py --selftest`,
 `script/sandbox_model.py --selftest`, `script/sandbox_token.py --selftest`,
@@ -1357,7 +1358,8 @@ owner first (`script/orchestrator_pass.py`, "THE RETURNS"). It starts the Sonnet
 with `STOP sonnet-fallback` on the STOP, after an answered review, after its junior's end and after
 the end of a named wait (`script/orchestrator_sonnets.py`, "THE SONNET SENIORS"), and, over a
 `claude_seniors` of 0, the Opus senior of a security lane after an answered review, after its
-junior's end and after the end of a named wait ("THE OPUS SENIORS" there).
+junior's end and after the end of a named wait ("THE OPUS SENIORS" there). Before it starts either,
+it can put a clean worktree that is on no branch back on the branch of the lane.
 It starts the first Opus senior of a security issue from the issue, once a trusted
 account has labelled it `security` (`script/orchestrator_opus_issues.py`). Where only a person or
 another agent can clear what stops the start of a Claude senior, Sonnet or Opus, it asks on the pull
@@ -1662,6 +1664,17 @@ It costs one point of the GraphQL allowance, whatever the number of checkouts.
 body changed since the read, so an edit from an old copy does not erase an owner line or another
 session's text. GitHub has no conditional write of a body, so a window of about a second is left
 (BUGS in the script).
+
+## Closing an unmerged pull request
+
+`script/close_pull_request <owner>/<repo>#<N>` closes a lane pull request that cannot merge
+before its work is done, and leaves its branch. It refuses unless the pull request is open and
+unmerged and names at least one issue through its closing references, `Part of #N` or
+`Part of <owner>/<repo>#N` in its body, or `--issue <owner>/<repo>#<M>`. With `--done <text>
+--left <text>` it posts one comment with the `Branch:`, `Done:` and `Left:` lines on every linked
+issue before it closes the pull request. Without them it reads every linked issue and its
+comments, and refuses unless a trusted author's issue body or comment carries a matching `Branch:`,
+`Done:` and `Left:` block in one text. Dependabot pull requests are not changed by this command.
 
 ## Merge records
 
