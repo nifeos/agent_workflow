@@ -91,7 +91,8 @@ Name: `read_refusals_of`, `read_refusals_slice`, `refusals_from`, `refusals_quer
 nifeos/agent_workflow#448; `read_refusals` and `merged_parts` are provisional, minted 2026-12-26
 (UTC) in nifeos/agent_workflow#724. `lane_refusals` is provisional, minted 2026-12-27 (UTC) in
 nifeos/agent_workflow#757. `trusted_close` and `closed_by_another` are provisional, minted
-2026-12-26 (UTC) by lane/blocker-closed-by.
+2026-12-26 (UTC) by lane/blocker-closed-by. The arguments `listed` and `open_refs` of `items` are
+provisional, minted 2026-12-29 (UTC) by lane/812-pass-reads in nifeos/agent_workflow#812.
 
 The waiting graph is every open issue of the trusted organizations, read with one search query,
 `WAITING_QUERY`. `waiting_graph` reads it once with `gh api graphql --paginate --slurp` and returns
@@ -118,7 +119,11 @@ minted 2026-12-28 (UTC) by lane/852-daily-waits-check. The third field `native` 
 [#843](https://github.com/nifeos/agent_workflow/issues/843).
 
 Every command but `refusals` reads at most 1000 open issues and 1000 open pull requests of the
-repository.
+repository. `items` takes an optional `listed` pair `(issues, pulls)` already in the shapes
+`gh issue list` and `gh pr list` give, and makes no list call when it is given. It also takes an
+optional `open_refs` set; for each accepted issue and each `OPEN` node of its native `blockedBy`
+links, the normalized target is added to that set, while the item keeps every non-empty target in
+`blocked_by`, whatever the node's state.
 
 Exit 2 on bad usage, 1 when GitHub fails or `check` finds a problem. `--dry-run` on a command
 other than `migrate` is bad usage, exit 2.
@@ -269,27 +274,36 @@ def edge(item, kind, target):
     return (target, item) if kind == 'blocked-by' else (item, target)
 
 
-def items(repo, settings, trusted=None, reads=None):
+def items(repo, settings, trusted=None, reads=None, listed=None, open_refs=None):
     """The open issues and pull requests through the trust gate, with a body and native
     dependencies only where the item is accepted."""
     if trusted is None:
         trusted = trust.load_trust(settings, run=gh)
     if reads is None:
         reads = trust.ReadBudget(trusted)
-    issues = json.loads(gh('issue', 'list', '-R', repo, '--state', 'open',
-                           '--json', 'number,body,blockedBy,author,labels',
-                           '--limit', '1000') or '[]')
-    pulls = json.loads(gh('pr', 'list', '-R', repo, '--state', 'open',
-                          '--json', 'number,body,author,labels', '--limit', '1000') or '[]')
+    if listed is not None:
+        issues, pulls = listed
+    else:
+        issues = json.loads(gh('issue', 'list', '-R', repo, '--state', 'open',
+                               '--json', 'number,body,blockedBy,author,labels',
+                               '--limit', '1000') or '[]')
+        pulls = json.loads(gh('pr', 'list', '-R', repo, '--state', 'open',
+                              '--json', 'number,body,author,labels', '--limit', '1000') or '[]')
     out = []
     for issue in issues:
         accepted = triage.issue_accepted(repo, issue, trusted, run=gh)
         blocked_by = []
         if accepted:
-            for node in (issue.get('blockedBy') or {}).get('nodes') or []:
-                target = normalize((node or {}).get('url') or '', repo)
+            blocked = issue.get('blockedBy')
+            nodes = blocked.get('nodes') if isinstance(blocked, dict) else None
+            for node in nodes if isinstance(nodes, list) else []:
+                if not isinstance(node, dict):
+                    continue
+                target = normalize(node.get('url') or '', repo)
                 if target and target not in blocked_by:
                     blocked_by.append(target)
+                if open_refs is not None and node.get('state') == 'OPEN' and target:
+                    open_refs.add(target)
         out.append({'ref': f"{repo}#{issue['number']}", 'number': issue['number'],
                     'kind': 'issue', 'accepted': accepted,
                     'body': (issue.get('body') or '') if accepted else '',
@@ -1303,12 +1317,18 @@ def selftest_body():
         return found['trusted_close'] if isinstance(found, dict) else found
 
     def issue(number, body='', author='calef', labels=(), blocked_by=()):
+        nodes = []
+        for target in blocked_by:
+            ref, state = target if isinstance(target, tuple) else (target, None)
+            node = {'url': f'https://github.com/{ref.partition("#")[0]}'
+                           f'/issues/{ref.partition("#")[2]}'}
+            if state is not None:
+                node['state'] = state
+            nodes.append(node)
         return {'number': number, 'body': body,
                 'author': {'login': author, 'is_bot': False} if author else None,
                 'labels': [{'name': name} for name in labels],
-                'blockedBy': {'nodes': [{'url': f'https://github.com/{target.partition("#")[0]}'
-                                                f'/issues/{target.partition("#")[2]}'}
-                                        for target in blocked_by]}}
+                'blockedBy': {'nodes': nodes}}
 
     def pull(number, body='', author='calef', labels=()):
         return {'number': number, 'body': body,
@@ -1361,6 +1381,12 @@ def selftest_body():
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = with_gh(fake, lambda: main(argv))
         return code, out.getvalue().splitlines(), err.getvalue().splitlines()
+
+    open_refs = set()
+    two_blockers = safe(lambda: with_gh(
+        list_gh([issue(2, blocked_by=[('o/r#3', 'OPEN'), ('o/r#4', 'CLOSED')])]),
+        lambda: items('o/r', settings, trusted, trust.ReadBudget(trusted),
+                      open_refs=open_refs)))
 
     cases = [
         ('normalize hash', normalize('#4', 'o/r'), 'o/r#4'),
@@ -1449,6 +1475,10 @@ def selftest_body():
                                                              trust.ReadBudget(trusted)))),
          [{'ref': 'o/r#2', 'number': 2, 'kind': 'issue', 'accepted': True, 'body': '',
            'blocked_by': ['o/r#3']}]),
+        ('items records only open native blockers in open_refs',
+         (two_blockers, sorted(open_refs)),
+         ([{'ref': 'o/r#2', 'number': 2, 'kind': 'issue', 'accepted': True, 'body': '',
+            'blocked_by': ['o/r#3', 'o/r#4']}], ['o/r#3'])),
         ('shipped config equals defaults', settings, config.DEFAULTS),
         ('shipped decision-maker', settings['governance']['decision_maker'], 'calef'),
         ('resolved config keeps prior values', without_ignore, prior_values),

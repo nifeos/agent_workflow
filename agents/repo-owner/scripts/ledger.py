@@ -51,8 +51,12 @@ repository where most issues are `high` stands out. An issue carrying a label in
 not listed in Next and is not counted in Health's `ready` count, as `triage.ready` excludes it, nor
 is an issue that a `Not before:` line holds.
 `Now` lists assigned issues and every lane: an open pull request whose body starts with the owner
-line, draft or ready, whatever owner it names. Open issues are read through `triage.py`'s
-paginated `issues()`, so every open issue is read.
+line, draft or ready, whatever owner it names. Open issues and open pull requests are read once by
+`_listed`: the issues through `triage.py`'s paginated `issues(repo, blockers=True)`, so every open
+issue and its native blockers are read, and the newest 1000 open pull requests with
+`number,title,isDraft,labels,body,author`. `render` and `deps.items` share those lists; the
+rendered ledger keeps the first 200 pull requests, and `deps.items` fills `open_refs` so an open
+item or an open native blocker is known without reading its state again.
 
 An open issue or pull request is read under `trust.py`'s verdict, taken from `deps.items`. One that
 is not accepted, or whose check fails, has only the line `- #<number> untrusted intake`, under
@@ -61,14 +65,17 @@ an accepted item states. The `intake-untrusted` label is not consulted.
 
 Exit 0 on success, 1 when GitHub fails, 2 on bad usage.
 
-BUGS. `read` lists the newest 200 open pull requests; past 200, the oldest pull requests are
-missing from every section, and Health undercounts them. A line already in the ledger stays until
-the owner edits it, even when the item it names stops being accepted. `--write` replaces the body it
-read, so an edit made between the read and the write is lost. An item's text is read before its
-verdict, so an acceptance given between the two, after an edit, prints text this run read before the
-edit; the window is one run's list-to-verdict time. `deps.items` reads the newest 1000 issues, and
-an older one is withheld. Past `pull_request_reads_per_run` outside pull requests in one run, the
-rest are withheld unread, even one that a member's review accepted.
+BUGS. The rendered ledger keeps the first 200 open pull requests; past 200, the oldest pull
+requests are missing from every section, and Health undercounts them, although `deps.items` reads
+all 1000. A line already in the ledger stays until the owner edits it, even when the item it names
+stops being accepted. `--write` replaces the body it read, so an edit made between the read and the
+write is lost. An item's text is read before its verdict, so an acceptance given between the two,
+after an edit, prints text this run read before the edit; the window is one run's list-to-verdict
+time. Past `pull_request_reads_per_run` outside pull requests in one run, the rest are withheld
+unread, even one that a member's review accepted.
+
+Name: `_listed` is provisional, minted 2026-12-29 (UTC) by lane/812-pass-reads in
+nifeos/agent_workflow#812.
 """
 
 import argparse
@@ -110,15 +117,20 @@ def names(item):
     return {label['name'] for label in item.get('labels', [])}
 
 
+def _listed(repo):
+    issues = triage.issues(repo, blockers=True)
+    pulls = json.loads(gh('pr', 'list', '-R', repo, '--state', 'open',
+                          '--json', 'number,title,isDraft,labels,body,author',
+                          '--limit', '1000') or '[]')
+    return issues, pulls
+
+
 def read(repo, labels):
-    issues = triage.issues(repo)
+    issues, pulls = _listed(repo)
     issues = [issue for issue in issues if labels['ledger'] not in names(issue)]
     ignored = set(labels.get('ignore', ()))
     issues = [issue for issue in issues if not (names(issue) & ignored)]
-    pulls = json.loads(gh('pr', 'list', '-R', repo, '--state', 'open',
-                          '--json', 'number,title,isDraft,labels,body',
-                          '--limit', '200') or '[]')
-    return issues, pulls
+    return issues, pulls[:200]
 
 
 def owner_line(body):
@@ -388,12 +400,22 @@ def main(argv):
         settings = config.load()
         labels = settings['labels']
         trusted = trust.load_trust(settings, run=gh)
-        issues, pulls = read(args.repo, labels)
+        issues, pulls = _listed(args.repo)
         # The text is read before the verdict, so an edit after an acceptance is not printed.
-        items = deps.items(args.repo, settings, trusted)
+        open_refs = set()
+        items = deps.items(args.repo, settings, trusted, listed=(issues, pulls),
+                           open_refs=open_refs)
+        open_refs.update(item['ref'] for item in items)
+        open_keys = {ref.lower() for ref in open_refs}
         accepted = {item['number'] for item in items if item['accepted']}
-        state = functools.cache(lambda ref: deps.target_state(ref, trusted))
+        state = functools.cache(
+            lambda ref: {'kind': 'issue', 'state': 'open'} if ref.lower() in open_keys
+            else deps.target_state(ref, trusted))
         edges = deps.graph_from(items, args.repo, state)
+        ignored = set(labels.get('ignore', ()))
+        issues = [issue for issue in issues if labels['ledger'] not in names(issue)]
+        issues = [issue for issue in issues if not (names(issue) & ignored)]
+        pulls = pulls[:200]
         waiting = None
         try:
             waiting = deps.waiting_graph(settings, trusted=trusted, run=gh)
@@ -516,6 +538,9 @@ def selftest():
         def fake(*args, **kwargs):
             calls.append(args)
             if args[:2] == ('pr', 'list'):
+                if (args[7] != 'number,title,isDraft,labels,body,author'
+                        or limit_of(args) != '1000'):
+                    raise AssertionError(args)
                 limit = int(limit_of(args) or 30)
                 return json.dumps(pull_items[:limit])
             raise AssertionError(args)
@@ -530,6 +555,16 @@ def selftest():
     globals()['gh'] = fake_ledger_gh(pulls, read_calls)
     try:
         read_issues, read_pulls = read('o/r', labels)
+    finally:
+        globals()['gh'] = saved_gh
+        triage.gh = saved_triage_gh
+    many_pulls = [{'number': number, 'title': f'pr-{number}', 'isDraft': False,
+                   'labels': [], 'body': ''} for number in range(1, 206)]
+    many_calls = []
+    triage.gh = fake_triage_gh([])
+    globals()['gh'] = fake_ledger_gh(many_pulls, many_calls)
+    try:
+        _, limited_pulls = read('o/r', labels)
     finally:
         globals()['gh'] = saved_gh
         triage.gh = saved_triage_gh
@@ -612,14 +647,16 @@ def selftest():
           '- ready: 1' in text,
           [i['number'] for i in triage.ready(read_issues, labels)].count(17)),
          (True, True, True, 0)),
-        ('read queries open issues through the oldest-first GraphQL read',
+        ('read queries open issues and their blockers through the oldest-first GraphQL read',
          (bool(issue_calls)
           and issue_calls[0][:4] == ('api', 'graphql', '--paginate', '--slurp')
           and 'owner=o' in issue_calls[0] and 'name=r' in issue_calls[0]
-          and 'query=' + triage.ISSUES_QUERY in issue_calls[0]), True),
+          and 'query=' + triage.ISSUES_BLOCKERS_QUERY in issue_calls[0]), True),
         ('read keeps the pull request limit 200',
-         ({args[:2] for args in read_calls} == {('pr', 'list')}
-          and all(limit_of(args) == '200' for args in read_calls)), True),
+         ({args[:2] for args in many_calls} == {('pr', 'list')}
+          and all(limit_of(args) == '1000' for args in many_calls)
+          and len(limited_pulls) == 200
+          and [limited_pulls[0]['number'], limited_pulls[-1]['number']] == [1, 200]), True),
         ('assigned held issue stays blocked', '- #11 heldassigned: needs-bench' in text,
          True),
         ('assigned held issue is not in Now', '#11 heldassigned: calef' in text, False),
@@ -729,7 +766,8 @@ def selftest():
         listed = all_issues if verdict_issues is None else verdict_issues
 
         def with_author(item):
-            return {'number': item['number'], 'body': item.get('body'),
+            return {'number': item['number'], 'title': item.get('title'),
+                    'isDraft': item.get('isDraft', False), 'body': item.get('body'),
                     'labels': item.get('labels', []),
                     'author': item.get('author') or {'login': 'calef', 'is_bot': False}}
 
@@ -758,9 +796,11 @@ def selftest():
                     'pageInfo': {'hasNextPage': False, 'endCursor': None}}}}])
             if args[:2] == ('api', 'graphql'):
                 return json.dumps(issue_pages([as_node(issue) for issue in all_issues]))
-            if args[:2] == ('pr', 'list') and limit_of(args) == '200':
-                return json.dumps(all_pulls)
             if args[:2] == ('pr', 'list'):
+                if (args[7] not in ('number,title,isDraft,labels,body,author',
+                                    'number,body,author,labels')
+                        or limit_of(args) != '1000'):
+                    raise AssertionError(args)
                 return json.dumps([with_author(pull) for pull in all_pulls])
             if args[:2] == ('issue', 'list'):
                 return json.dumps([with_author(issue) for issue in listed])
@@ -874,13 +914,15 @@ def selftest():
         saved_env = os.environ.get(config.ENV)
         saved_gh = globals()['gh']
         saved_deps_gh = deps.gh
-        triage.gh = globals()['gh'] = deps.gh = stand_in([], issues, pulls)
+        render_calls = []
+        triage.gh = globals()['gh'] = deps.gh = stand_in(render_calls, issues, pulls)
         out = io.StringIO()
         err = io.StringIO()
         try:
             os.environ[config.ENV] = render_path
             with contextlib.redirect_stdout(out):
                 code = main(['render', 'o/r'])
+            first_render_calls = list(render_calls)
             os.environ[config.ENV] = retired_path
             with contextlib.redirect_stderr(err):
                 retired_code = main(['render', 'o/r'])
@@ -898,6 +940,11 @@ def selftest():
               '## Now (WIP 4/' not in out.getvalue()), (0, True, True)),
             ('render reads the edges',
              '- o/r#5: waits on o/r#2' in out.getvalue(), True),
+            ('render reads no issue list and one pull request list',
+             (len([call for call in first_render_calls if call[:2] == ('issue', 'list')]),
+              len([call for call in first_render_calls
+                   if call[:2] == ('pr', 'list') and limit_of(call) == '1000'])),
+             (0, 1)),
             ('retired ledger config is refused by render',
              (retired_code, 'unknown section [ledger]' in err.getvalue()), (1, True)),
         ]
@@ -942,8 +989,7 @@ def selftest():
         outsider(60, 'SENTINEL-ISSUE-TITLE', 'SENTINEL-ISSUE-BODY'),
         outsider(61, 'SENTINEL-FAILS'),
         outsider(62, 'welcome', labels_of=('triaged', 'intake-untrusted')),
-        {'number': 63, 'title': 'SENTINEL-UNLISTED', 'body': '', 'assignees': [],
-         'labels': [{'name': 'triaged'}]},
+        outsider(63, 'SENTINEL-UNLISTED', labels_of=('triaged',)),
     ]
     gate_pulls = [
         {**outsider(70, 'SENTINEL-PULL-TITLE',
@@ -952,7 +998,10 @@ def selftest():
          'isDraft': False},
     ]
 
+    acceptance_at = []
+
     def fake_acceptance(repository, item, trust_of, run=None):
+        acceptance_at.append(len(gate_calls))
         if item['number'] == 61:
             raise config.Failure('the check failed')
         return trust.Verdict(item['number'] in (62, 71), 'faked')
@@ -981,10 +1030,12 @@ def selftest():
     withheld = parts.get('blocked', [])
     org_reads = [args[2] for args in gate_calls
                  if args[:2] == ('api', '--paginate') and args[2].startswith('orgs/')]
+    issue_read = next((i for i, args in enumerate(gate_calls)
+                       if args[:2] == ('api', 'graphql')
+                       and 'query=' + triage.ISSUES_BLOCKERS_QUERY in args), None)
     pull_read = next((i for i, args in enumerate(gate_calls)
-                      if args[:2] == ('pr', 'list') and limit_of(args) == '200'), None)
-    verdict_read = next((i for i, args in enumerate(gate_calls)
-                         if args[:2] == ('issue', 'list')), None)
+                      if args[:2] == ('pr', 'list') and limit_of(args) == '1000'), None)
+    verdict_read = min(acceptance_at) if acceptance_at else None
     cases += [
         ('render withholds an unaccepted issue',
          (gate_code, '- #60 untrusted intake' in withheld, 'SENTINEL-ISSUE' in gated,
@@ -1002,7 +1053,13 @@ def selftest():
         ('render withholds an item the verdict read does not return',
          ('- #63 untrusted intake' in withheld, 'SENTINEL-UNLISTED' in gated), (True, False)),
         ('render reads the text before the verdict',
-         pull_read is not None and verdict_read is not None and pull_read < verdict_read, True),
+         (issue_read is not None and pull_read is not None and verdict_read is not None
+          and issue_read < verdict_read and pull_read < verdict_read,
+          len([args for args in gate_calls if args[:2] == ('api', 'graphql')
+               and 'query=' + triage.ISSUES_BLOCKERS_QUERY in args]),
+          len([args for args in gate_calls if args[:2] == ('pr', 'list')
+               and limit_of(args) == '1000'])),
+         (True, 1, 1)),
         ('render loads trust once',
          (sorted(org_reads), len(org_reads) > 0),
          (sorted({f'orgs/{org}/members?per_page=100'
