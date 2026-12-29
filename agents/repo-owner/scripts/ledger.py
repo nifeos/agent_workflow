@@ -29,10 +29,12 @@ per-repository limit: the throttle is the organization's launcher slot pool (`ag
 "The top-up").
 
 Sections, in order: Now, Next, Blocked, Requests from, Dependencies, Not doing, Health. Next is
-ordered as `triage.by_priority` orders it, by the effective Priority and the count of open issues
-behind, then by number; a Next line appends ` [<priority_text>]` only when the waiting graph
-raises the issue's Priority. When the waiting graph cannot be read, the order is each issue's own
-Priority and then its number, with `triage: waiting graph not read` on standard error. The script
+ordered as `triage.by_priority` orders it, by the one order of work (`order_of_work.place`); it
+leaves out an issue in `Backlog` when `triage.backlog_gate()` is true, while Health's ready count
+still counts ready issues. A Next line appends ` [<priority_text>]` only when the waiting graph
+raises the issue's Priority. When the waiting graph cannot be read, the order is still
+`order_of_work.place` from each issue's own level and status, with `triage: waiting graph not read`
+on standard error. The script
 fills what GitHub records. Blocked and
 Dependencies render the active graph from `deps.py` (native and text edges, cleared edges omitted);
 a still-blocking closed target is named in Blocked. The owner edits the prose that GitHub does not
@@ -151,6 +153,7 @@ def sections(repo, issues, pulls, labels, accepted, edges=(), waiting=None):
     out = []
     now_items = []
     next_items = []
+    ready_count = 0
     blocked = []
     requests = []
     for issue in issues:
@@ -184,6 +187,11 @@ def sections(repo, issues, pulls, labels, accepted, edges=(), waiting=None):
         elif not is_ready:
             continue
         else:
+            ready_count += 1
+            if not triage.order_of_work.startable(
+                    triage.order_of_work.issue_item(issue, repo),
+                    backlog_gate=triage.backlog_gate()):
+                continue
             line = f"- #{issue['number']} {issue['title']}"
             entry = ((waiting or {}).get('order') or {}).get(
                 f'{repo}#{issue["number"]}'.lower())
@@ -222,7 +230,7 @@ def sections(repo, issues, pulls, labels, accepted, edges=(), waiting=None):
     out.append(f'- open issues: {len(issues)}')
     out.append(f'- open pull requests: {len(pulls)}')
     out.append(f'- untriaged: {len(triage.untriaged(issues, labels))}')
-    out.append(f'- ready: {len(next_items)}')
+    out.append(f'- ready: {ready_count}')
     levels = dict.fromkeys(triage.LEVELS, 0)
     for issue in issues:
         level = triage.priority_for(issue)
@@ -640,7 +648,7 @@ def selftest():
                  (20, 'none', '', None), (21, 'low', '**Priority:** low', 'low'),
                  (22, 'high', '**Priority:** high', 'high'))
          ], [], labels, everyone).split('## Next (ordered)\n')[1].split('\n\n')[0],
-         '- #22 high\n- #21 low\n- #20 none'),
+         '- #22 high\n- #20 none\n- #21 low'),
         ('health counts open issues at each Priority level',
          '- priority: urgent 1, high 1, medium 1, low 1' in sections('o/r', [
              {'number': 30, 'title': 'urgent', 'labels': [{'name': 'escaped-defect'}],
@@ -693,6 +701,29 @@ def selftest():
         'next shows the bracket of a low blocker raised by a high issue behind it',
         next_with_waiting.split('## Next (ordered)\n')[1].split('\n\n')[0],
         '- #1 low blocker [low, high from o/r#2]\n- #3 medium'))
+
+    backlog_issues = [
+        {'number': 50, 'title': 'backlog high', 'labels': [{'name': 'triaged'}],
+         'assignees': [], 'body': '', 'priority': 'high', 'status': 'Backlog'},
+        {'number': 51, 'title': 'todo low', 'labels': [{'name': 'triaged'}],
+         'assignees': [], 'body': '', 'priority': 'low', 'status': 'Todo'},
+    ]
+    saved_backlog_gate = triage.backlog_gate
+    try:
+        triage.backlog_gate = lambda: True
+        gated_text = sections('o/r', backlog_issues, [], labels, everyone)
+        triage.backlog_gate = lambda: False
+        open_text = sections('o/r', backlog_issues, [], labels, everyone)
+    finally:
+        triage.backlog_gate = saved_backlog_gate
+    gated_next = gated_text.split('## Next (ordered)\n')[1].split('\n\n')[0]
+    open_next = open_text.split('## Next (ordered)\n')[1].split('\n\n')[0]
+    cases += [
+        ('next leaves out a Backlog issue when backlog_gate is true',
+         (gated_next, '- ready: 2' in gated_text), ('- #51 todo low', True)),
+        ('next lists a Backlog issue when backlog_gate is false',
+         open_next, '- #50 backlog high\n- #51 todo low'),
+    ]
 
     date_issues = [
         {'number': 40, 'title': 'future', 'labels': [{'name': 'triaged'}],

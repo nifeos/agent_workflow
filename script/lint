@@ -96,7 +96,7 @@ When `script/hooks/refuse-rule-breaks` exists, it must be executable and pass it
 `script/trial_cost`, `script/pin_drift`, `script/permission_probe`, `script/ownership_table`,
 `script/installation_token`, `script/app_installations`, `script/sandbox`,
 `script/sandbox_egress.py`, `script/sandbox_model.py`, `script/sandbox_token.py`,
-`script/visible_text`,
+`script/order_of_work.py`, `script/visible_text`,
 `script/orchestrator`, `script/gh_reads`, `script/stable`,
 `script/stable_worktree`, `script/canary`, `script/close_pull_request`, `script/pull_request_body`,
 `script/post_review`, `script/fleet_owner.py`, `script/pull_request_figures`, `script/heavy`,
@@ -107,6 +107,8 @@ When `script/hooks/refuse-rule-breaks` exists, it must be executable and pass it
 `--selftest` must exit 0, and
 likewise for `script/opencode_junior`'s `check` and
 `script/owners`'s `check`.
+A module listed in `MODULES` runs its self-test with `python3` and need not be executable, while
+every other `script/` `--selftest` entry must be executable.
 It runs `--selftest` of every executable regular file directly under `agents/<role>/scripts/`, so a
 role script's selftest cannot go unrun. Every executable regular file directly under `script/`,
 `script/hooks/` or `agents/<role>/scripts/` must start with `#!`. Without one, a shell runs a Python
@@ -520,7 +522,12 @@ SELFTESTED = (
     "stable_worktree", "canary", "close_pull_request", "pull_request_body", "post_review",
     "fleet_owner.py", "pull_request_figures", "heavy", "short_wait.py", "reproduction",
     "rework_report", "standard_senior.py", "low_risk_review.py", "trial_review.py",
-    "scratch_sweep", "run_scratch.py", "issue_status", "executive_checks", "executive_guard")
+    "scratch_sweep", "run_scratch.py", "issue_status", "executive_checks", "executive_guard",
+    "order_of_work.py")
+
+# These are listed modules that run with `python3` and are deliberately not executable. The name
+# `MODULES` is provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#965.
+MODULES = ("order_of_work.py",)
 
 # The self-tests that take the longest, longest first, each a (name, argument). They start before
 # the others, so that the longest of all does not start last and add its whole time to the run.
@@ -704,10 +711,12 @@ def scan(root, jobs=None, only=None):
     if only is not None:
         commands, _unknown = only_checks(commands, only)
     results = run_checks(root, commands, jobs or default_jobs())
+    module_paths = {f"script/{entry}" for entry in MODULES}
     for (name, argument), result in zip(commands, results):
         # The scripts of `agents/` are in the list only when they are executable.
         line = f"{name}: not executable"
         if (name.startswith("script/") and argument.split()[0] == "--selftest"
+                and name not in module_paths
                 and not os.access(os.path.join(root, name), os.X_OK) and line not in problems):
             problems.append(line)
         problems += check_problems(name, argument, result)
@@ -915,6 +924,12 @@ def only_details():
         with contextlib.redirect_stdout(io.StringIO()):
             found = scan(tmp, 1, ["script/opencode_junior"])
         ran = "".join(read_marks(tmp, "ran")).splitlines()
+        write_check(tmp, "script/order_of_work.py", "sys.exit(0)\n")
+        os.chmod(os.path.join(tmp, "script/order_of_work.py"), 0o644)
+        baseline = set(label_problems(tmp) + role_name_problems(tmp) + size_problems(tmp))
+        with contextlib.redirect_stdout(io.StringIO()):
+            module_problems = [line for line in scan(tmp, 1, ["script/order_of_work.py"])
+                               if line not in baseline]
     return [
         ("case 8: with no list of cases the self-test runs whole", whole,
          [("script/opencode_junior", "--selftest")]),
@@ -927,6 +942,7 @@ def only_details():
          "executable is named once", found[-3:],
          ["script/opencode_junior: not executable",
           "script/opencode_junior --selftest b failed (exit 1)", "  a case of b failed"]),
+        ("case 8: a listed module is allowed not to be executable", module_problems, []),
     ]
 
 
