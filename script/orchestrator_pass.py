@@ -200,25 +200,29 @@ failure that finds such a senior makes the record `started`. Each time it counts
 slot and no start once the pass gets this far; one that ends before this step (`slots-full`,
 `daily-limit` or `credit-<word>`) leaves it for a later pass.
 
-THE IDLE LANES. After the Claude seniors and before the sweep, the step reads the shared
-`OPEN_BOARD` once (`script/orchestrator_idle.py`, "THE RULE"), also when no senior ended on this host
-within `RETURN_HOURS`, and starts the next Flash senior of
-each open draft whose last senior on this host ended and left nothing to wait for
-(`script/orchestrator_idle.py`, "THE RULE"): no `WAITING`, `STOP` or open `Ask:`, no comment that
-another account edited, no hold in its labels or body, and an owner line that names nobody else. A
-wait, in a `WAITING` or `Blocked-by:` line, whose named items have all ended
-(`script/sonnet_fallback.py`, "WHAT ENDS A WAIT") holds nothing; when GitHub does not answer for an
-item, the pass's line has `idle-wait-unread 1 (<pull request>)`. It leaves the owner line as it is,
-starts none within `SUBAGENT_MINUTES` of a `subagent` senior that has no session state and does not
-count as ended (`script/orchestrator_idle.py`, "THE RULE"), and starts at most `IDLE_RETURNS` on one
-pull request in 24 hours, within `RETURN_LIMIT` senior starts of any kind. It prints `idle <session>
-<pull request>` for each, and `idle-held <pull request> (over the limit)` in each pass while only a
-limit holds the lane. It starts none on a lane whose review is on the list, or that the same pass
-queued. When the step starts nothing, the pass's line has `idle-skipped 1 (<reason>)`
-(`script/orchestrator_idle.py`, "THE RULE"). The same step writes the standing lanes to
-`standing.json`, with the reason (`script/orchestrator_unstarted.py`), and the pass drops from it
-each lane that it moved when the pass finishes (`Round.drop_moved_standing`), so that
-`script/orchestrator status` stops listing it.
+THE IDLE LANES. After the Claude seniors and before the sweep, a pass starts the next Flash senior
+of each open draft that is due per `script/orchestrator_idle.py`, "THE RULE": its last senior on
+this host ended and left nothing to wait for, with no `WAITING`, `STOP` or open `Ask:`, no
+comment that another account edited, no hold in its labels or body, and an owner line that names
+nobody else. The step reads the shared `OPEN_BOARD` once (`script/orchestrator_idle.py`,
+"THE RULE"), also when no senior ended on this host within `RETURN_HOURS`. A label `parked` holds,
+and so does `blocked` outside `SWEEP_SETS_BLOCKED`. It waits ten minutes after a senior that ended
+within 24 hours, and 60 quiet minutes after one that ended over 24 hours ago. A wait, in a
+`WAITING` or `Blocked-by:` line, whose named items have all ended
+(`script/sonnet_fallback.py`, "WHAT ENDS A WAIT") holds nothing; an item that is an open pull
+request of the board is not read and holds the lane. When GitHub does not answer for an item, the
+pass's line has `idle-wait-unread 1 (<pull request>)`. It puts a clean worktree on no branch back on
+the branch before the start, and counts `idle-loose 1 (<pull request>)` when it cannot. It leaves
+the owner line as it is, starts none within `SUBAGENT_MINUTES` of a `subagent` senior that has no
+session state and does not count as ended (`script/orchestrator_idle.py`, "THE RULE"), and starts at
+most `IDLE_RETURNS` on one pull request in 24 hours, within `RETURN_LIMIT` senior starts of any
+kind. It prints `idle <session> <pull request>` for each, and `idle-held <pull request> (over the
+limit)` in each pass while only a limit holds the lane. It starts none on a lane whose review is on
+the list, or that the same pass queued. When the step starts nothing, the pass's line has
+`idle-skipped 1 (<reason>)` (`script/orchestrator_idle.py`, "THE RULE"). The same step writes the
+standing lanes to `standing.json`, with the reason (`script/orchestrator_unstarted.py`), and the
+pass drops from it each lane that it moved when the pass finishes
+(`Round.drop_moved_standing`), so that `script/orchestrator status` stops listing it.
 
 THE SONNET SENIORS. After the returns and before the sweep, a pass starts the Claude Sonnet senior
 of each lane that is due, or releases the lane for the next pass (`script/orchestrator_sonnets.py`,
@@ -12527,6 +12531,31 @@ def selftest(junior, module):
                         'commits': commits, 'mergeStateStatus': merge_state,
                         'mergeQueueEntry': merge_queue, 'autoMergeRequest': auto_merge}
 
+            two_hours = '2026-12-01T10:00:00Z'
+
+            def commit_at(when):
+                return {'nodes': [{'commit': {'committedDate': when,
+                                              'statusCheckRollup': None}}]}
+
+            def rows_of():
+                text = read(unstarted_step.FILE_NAME)
+                if text is None:
+                    return None
+                return [(lane['pull_request'], lane['since'], lane['reason'], lane['task'])
+                        for lane in json.loads(text)['lanes']]
+
+            def row_of(reason, number=3, at='08:00', repository='r', task=True):
+                return (f'nifeos/{repository}#{number}', f'2026-12-01T{at}:00Z', reason, task)
+
+            def standing_parts(result):
+                return [part for part in result.parts if part.startswith('standing')]
+
+            def passing_names_for_status():
+                return types.SimpleNamespace(folder=folder, parse_time=parse_time)
+
+            def status_now(at=now):
+                return unstarted_step.status_lines(passing_names_for_status(), module, at)
+
             class Board(Pulls):
                 """`gh` with the lanes of the board, over that of the returns, and the two writes
                 of an ask."""
@@ -13113,6 +13142,8 @@ def selftest(junior, module):
 
             aw_tree = repository_at('aw-clone', 'https://github.com/nifeos/agent_workflow.git',
                                     'lane/x')[1]
+            blocked_clone, blocked_tree = repository_at(
+                'blocked-clone', 'https://github.com/nifeos/nifefs.git', 'lane/x')
 
             def idle_senior(name='p', minutes=30, began=180, **fields):
                 """An ended senior and its ledger row: `(agent ID, owner)`."""
@@ -13126,10 +13157,11 @@ def selftest(junior, module):
                 return os.path.join(folder(module), 'pass-briefs',
                                     f'idle--nifeos--{repository}--{number}.md')
 
-            def idle_argv(parent, number=3, worktree=tree):
-                return [sys.executable, script, 'start', worktree, idle_brief(number), '--agent',
-                        'senior-engineer', '--parent', parent, '--detach', '--pull-request',
-                        f'nifeos/r#{number}']
+            def idle_argv(parent, number=3, worktree=tree, repository='nifeos/r'):
+                return [sys.executable, script, 'start', worktree,
+                        idle_brief(number, repository.partition('/')[2] or repository),
+                        '--agent', 'senior-engineer', '--parent', parent, '--detach',
+                        '--pull-request', f'{repository}#{number}']
 
             def idle_starts_in(result):
                 return [call for call in result.commands.calls if call[2] == 'start'
@@ -13146,7 +13178,7 @@ def selftest(junior, module):
                 node['body'] += body
                 return node
 
-            def idle_text(ended, owner=None, name='p', items=None):
+            def idle_text(ended, owner=None, name='p', items=None, pull_request=sonnet_pr):
                 left = (' and left no WAITING line, no STOP line and no open Ask:.'
                         if items is None else
                         f'. It waited for {items}, and each has merged or closed.')
@@ -13155,9 +13187,9 @@ def selftest(junior, module):
                     'the body.\n\n')
                 said_owner = '' if owner is None else (
                     f'The owner line still names `{owner}`, whose session has ended. Take the line '
-                    'from it (`script/pull_request_body owner nifeos/r#3 --from '
+                    f'from it (`script/pull_request_body owner {pull_request} --from '
                     f'{owner} --to <your owner>`).\n\n')
-                return ('The event is idle-lane on nifeos/r#3: its last senior, '
+                return (f'The event is idle-lane on {pull_request}: its last senior, '
                         f'{sid(name)}, ended at {ended}{left} No other session works on it on this '
                         'host.\n\n'
                         + taken + said_owner +
@@ -13231,14 +13263,17 @@ def selftest(junior, module):
                     r = passing(gh)
                     return len(idle_starts_in(r)), r.code
 
-            def own_lane(labels):
-                """The same in `nifeos/agent_workflow`, whose label `blocked` holds."""
-                with lanes(seniors=False):
-                    idle_senior(pull_request='nifeos/agent_workflow#3', worktree=aw_tree)
-                    node = idle_lane_of(labels=labels)
-                    node['repository'] = {'nameWithOwner': 'nifeos/agent_workflow'}
-                    r = passing(Board(node))
-                    return len(idle_starts_in(r)), r.code
+            def blocked_lane(repository, worktree):
+                """A pass over one lane of `repository`, whose worktree is `worktree`:
+                `(starts, exit code)`."""
+                def run(labels):
+                    with lanes(seniors=False):
+                        idle_senior(pull_request=f'{repository}#3', worktree=worktree)
+                        node = idle_lane_of(labels=labels)
+                        node['repository'] = {'nameWithOwner': repository}
+                        r = passing(Board(node))
+                        return len(idle_starts_in(r)), r.code
+                return run
 
             def no_owner_line():
                 with lanes(seniors=False):
@@ -13285,8 +13320,11 @@ def selftest(junior, module):
                 'edited comment': idle_not_due(comments=edited_last(said('Pushed.', 8), an_app)),
                 'edited review': idle_not_due(reviews=edited_last(reviewed(hour=8), an_app)),
                 **{label: idle_not_due(labels=[label]) for label in (
-                    'needs-architect', 'needs-bench', 'held-by-lane', 'held-for-red-trunk')},
-                'blocked': own_lane(['blocked']),
+                    'needs-architect', 'needs-bench', 'parked', 'held-by-lane',
+                    'held-for-red-trunk')},
+                'blocked': blocked_lane('nifeos/agent_workflow', aw_tree)(['blocked']),
+                'blocked nifeos/nife': blocked_lane('nifeos/nife', tree)(['blocked']),
+                'blocked nifeos/r': blocked_lane('nifeos/r', tree)(['blocked']),
                 'claude senior': idle_not_due({'model': junior.CLAUDE_SONNET}),
                 'stop mark': idle_not_due({'code': 130, 'launcher_pid': 77}, stop_mark),
                 'newer junior': idle_not_due(arrange=newer_junior),
@@ -13295,8 +13333,6 @@ def selftest(junior, module):
                 'body edited': idle_not_due(edited=ago(minutes=5)),
                 'comment': idle_not_due(comments=[recently]),
                 'ended 9 minutes ago': idle_not_due({'minutes': 9}),
-                'ended 25 hours ago': idle_not_due({'minutes': 25 * 60, 'began': 27 * 60},
-                                                   old_end),
                 'no worktree': idle_not_due({'worktree': os.path.join(checkouts_real, 'gone')}),
                 'blocked-by': idle_not_due(body='\nBlocked-by: nifeos/r#2\n',
                                            items={'nifeos/r#2': open_item}),
@@ -13314,12 +13350,15 @@ def selftest(junior, module):
             expect('idle not due', {row: found for row, found in got.items() if found != (0, 0)},
                    {})
             expect('idle not due: the control lanes start',
-                   [own_lane([]), idle_not_due()], [(1, 0), (1, 0)])
+                   [blocked_lane('nifeos/agent_workflow', aw_tree)([]), idle_not_due()],
+                   [(1, 0), (1, 0)])
 
-            def idle_count(labels=(), comments=(), body=''):
+            def idle_count(labels=(), comments=(), body='', repository='nifeos/r', worktree=tree):
                 with lanes(seniors=False):
-                    idle_senior()
-                    r = passing(Board(idle_lane_of(body, labels=labels, comments=list(comments))))
+                    idle_senior(pull_request=f'{repository}#3', worktree=worktree)
+                    node = idle_lane_of(body, labels=labels, comments=list(comments))
+                    node['repository'] = {'nameWithOwner': repository}
+                    r = passing(Board(node))
                     return len(idle_starts_in(r))
 
             got = {
@@ -13333,7 +13372,8 @@ def selftest(junior, module):
                     comments=edited_last(said('Pushed.', 8, author=stranger), an_app)),
                 'blocked-by none': idle_count(body='\nBlocked-by: none\n'),
                 'blocked on nothing': idle_count(body='\n**Blocked on:** nothing.\n'),
-                'blocked elsewhere': idle_count(labels=['blocked']),
+                'blocked elsewhere': idle_count(labels=['blocked'], repository='nifeos/nifefs',
+                                                worktree=blocked_tree),
             }
             expect('idle old wait', got, dict.fromkeys(got, 1))
 
@@ -13362,6 +13402,8 @@ def selftest(junior, module):
                                        body='\nBlocked-by: nifeos/s#4\n'),
                 'completed': idle_wait({'nifeos/r#2': closed()}, 'nifeos/r#2 to close'),
                 'old senior': idle_wait(one, 'nifeos/r#2', senior=aged, arrange=old_end),
+                'both old': idle_wait({'nifeos/r#2': merged(25 * 60)}, 'nifeos/r#2',
+                                      senior=aged, arrange=old_end),
             }
             expect('idle wait is over', {row: found[0] for row, found in got.items()},
                    dict.fromkeys(got, 1))
@@ -13390,13 +13432,95 @@ def selftest(junior, module):
                 'closed by nobody': idle_wait({'nifeos/r#2': closed(closer=None)}, 'nifeos/r#2'),
                 'one of two': idle_wait({**one, 'nifeos/s#4': open_item},
                                         'nifeos/r#2 and nifeos/s#4'),
-                'both old': idle_wait({'nifeos/r#2': merged(25 * 60)}, 'nifeos/r#2',
-                                      senior=aged, arrange=old_end),
             }
             expect('idle wait still holds',
                    ({row: found for row, found in unread.items() if found != (0, 0)},
                     {row: found[0] for row, found in read_one.items() if found[0] != 0}),
                    ({}, {}))
+
+            def stands(**fields):
+                with lanes(seniors=False):
+                    old_end()
+                    agent, _owner = idle_senior('p', minutes=25 * 60, began=27 * 60)
+                    r = passing(Board(idle_lane_of(**fields)))
+                    return idle_starts_in(r), contents(idle_brief()), idle_argv(agent)
+
+            got = {
+                'edit 59': stands(edited=ago(minutes=59)),
+                'edit 60': stands(edited=ago(minutes=60)),
+                'commit 59': stands(edited='2026-12-01T08:00:00Z',
+                                    commits=commit_at(ago(minutes=59))),
+                'commit 60': stands(edited='2026-12-01T08:00:00Z',
+                                    commits=commit_at(ago(minutes=60))),
+                'commit ahead': stands(edited='2026-12-01T08:00:00Z',
+                                       commits=commit_at('2026-12-01T13:00:00Z')),
+            }
+            expect('idle stands an hour',
+                   {name: (starts, brief) for name, (starts, brief, _argv) in got.items()},
+                   {
+                       'edit 59': ([], None),
+                       'edit 60': ([got['edit 60'][2]],
+                                   idle_text(ago(minutes=25 * 60))),
+                       'commit 59': ([], None),
+                       'commit 60': ([got['commit 60'][2]],
+                                     idle_text(ago(minutes=25 * 60))),
+                       'commit ahead': ([got['commit ahead'][2]],
+                                        idle_text(ago(minutes=25 * 60))),
+                   })
+
+            with lanes(seniors=False):
+                idle_senior()
+                gh = Board(lane(number=2, draft=False),
+                           idle_lane_of('\nBlocked-by: nifeos/r#2\n'))
+                gh.items['nifeos/r#2'] = open_item
+                r = passing(gh)
+                expect('idle open item', (idle_starts_in(r), gh.item_reads), ([], []))
+
+            with lanes(seniors=False):
+                agent, _owner = idle_senior(pull_request='nifeos/agent_workflow#3',
+                                            worktree=aw_tree)
+                node = idle_lane_of(labels=['blocked'], edited=two_hours)
+                node['repository'] = {'nameWithOwner': 'nifeos/agent_workflow'}
+                gh = Board(node)
+                blocked = passing(gh)
+                node['labels'] = {'nodes': []}
+                gh.put(node)
+                unblocked = passing(gh)
+                expect('idle unblocked',
+                       (len(idle_starts_in(blocked)), idle_starts_in(unblocked),
+                        contents(idle_brief(3, 'agent_workflow'))),
+                       (0,
+                        [idle_argv(agent, worktree=aw_tree,
+                                   repository='nifeos/agent_workflow')],
+                        idle_text(ago(minutes=30),
+                                  pull_request='nifeos/agent_workflow#3')))
+
+            with lanes(seniors=False):
+                agent, _owner = idle_senior()
+                gh = Board(idle_lane_of(edited=two_hours))
+                r = passing(gh)
+                first_argv = idle_argv(agent)
+                first = (rows_of(), idle_starts_in(r))
+                with running('s', agent='senior-engineer', pull_request=sonnet_pr,
+                             started=stamp(now), worktree=tree):
+                    passing(gh, at=later(5))
+                    second = (rows_of(), status_now(later(5)))
+            with lanes(seniors=False):
+                idle_senior()
+                with running('s', agent='senior-engineer', pull_request=sonnet_pr,
+                             started=stamp(now), worktree=tree):
+                    gh = Board(idle_lane_of())
+                    passing(gh)
+                    third = rows_of()
+                    gh.put(idle_lane_of(edited=stamp(later(6))))
+                    passing(gh, at=later(10))
+                    fourth = rows_of()
+            expect('idle moved leaves the list',
+                   (first, second, third, fourth),
+                   (([], [first_argv]),
+                    ([], ['standing 0, read 2026-12-01T12:05:00Z']),
+                    [row_of('a run on this host holds it', at='08:00')],
+                    []))
 
             def two_waits(second, items, state=lambda: None):
                 """A pass over two lanes that wait, the senior of `nifeos/r#3` the older one."""
@@ -14345,25 +14469,6 @@ def selftest(junior, module):
             def local_owner(agent='y'):
                 return f'claude-code@{host}/{agent}'
 
-            def rows_of():
-                text = read(unstarted_step.FILE_NAME)
-                if text is None:
-                    return None
-                return [(lane['pull_request'], lane['since'], lane['reason'], lane['task'])
-                        for lane in json.loads(text)['lanes']]
-
-            def row_of(reason, number=3, at='08:00', repository='r', task=True):
-                return (f'nifeos/{repository}#{number}', f'2026-12-01T{at}:00Z', reason, task)
-
-            def standing_parts(result):
-                return [part for part in result.parts if part.startswith('standing')]
-
-            def passing_names_for_status():
-                return types.SimpleNamespace(folder=folder, parse_time=parse_time)
-
-            def status_now(at=now):
-                return unstarted_step.status_lines(passing_names_for_status(), module, at)
-
             def cap_sonnets():
                 """Two running rows of owner `none` put the Sonnet step at `per_owner`."""
                 state_with(rows=2)
@@ -14371,7 +14476,6 @@ def selftest(junior, module):
                 for row in state['rows']:
                     row['owner'] = 'none'
                 module.save_state(module.default_state_path(), state)
-
             def listed_of(senior=None, arrange=lambda: None, body='', repository='r',
                           replace=None, items=None, parts=None, reads=None, claude_seniors=0,
                           commands=None, **fields):
@@ -14437,7 +14541,9 @@ def selftest(junior, module):
                                     reviews=[reviewed(hour=10)]),
                 'words': listed_of(comments=early('WAITING the next part')),
                 'many': listed_of(body=many),
-                'old': listed_of({'minutes': 25 * 60, 'began': 27 * 60}, other_senior),
+                'old': listed_of({'minutes': 25 * 60, 'began': 27 * 60}, other_senior,
+                                 commands=Commands({
+                                     ('start', tree): lambda _argv: (1, '', 'nope', False)})),
                 'no worktree': listed_of({'worktree': os.path.join(checkouts_real, 'gone')}),
                 'items': listed_of(body='\nBlocked-by: nifeos/r#2, nifeos/s#4\n'),
                 'twice': listed_of(arrange=twice),
@@ -14449,7 +14555,9 @@ def selftest(junior, module):
                 'ended long ago': listed_of(
                     {'minutes': 25 * 60, 'began': 27 * 60}, other_senior,
                     body='\nBlocked-by: nifeos/r#2\n',
-                    items={'nifeos/r#2': merged(minutes=25 * 60)}),
+                    items={'nifeos/r#2': merged(minutes=25 * 60)},
+                    commands=Commands({
+                        ('start', tree): lambda _argv: (1, '', 'nope', False)})),
             }
             want = {
                 'label': 'it has the label `held-by-lane`',
@@ -14470,21 +14578,19 @@ def selftest(junior, module):
                 'landed': 'its review landed and no senior followed',
                 'words': 'its `WAITING` line names more than items that can end',
                 'many': 'it waits for too many items',
-                'old': 'its last senior ended over 24 hours ago',
-                'no worktree': 'this host has no worktree of its branch',
+                'old': 'it waits for a senior that a pass starts',
+                'no worktree': 'this host has no clean worktree of its branch',
                 'items': 'it waits for `nifeos/r#2`, `nifeos/s#4`',
                 'twice': 'two starts in 24 hours did not move it',
                 'all starts': '6 senior starts in 24 hours did not move it',
                 'four items': 'it waits for `nifeos/r#2`, `nifeos/s#4`, `nifeos/s#5` and 1 more',
-                'ended long ago': 'what it waited for ended over 24 hours ago',
+                'ended long ago': 'it waits for a senior that a pass starts',
             }
             times = {'ask': '08:10', 'review': '09:30', 'landed': '10:00', 'words': '09:30'}
             expect('unstarted rows', got, {
                 name: [row_of(reason, at=times.get(name, '08:00'),
                               repository='agent_workflow' if name == 'blocked' else 'r')]
                 for name, reason in want.items()})
-
-            two_hours = '2026-12-01T10:00:00Z'
 
             def holder():
                 return running('q', agent='senior-engineer', owner=local_owner(),
@@ -14582,10 +14688,6 @@ def selftest(junior, module):
                 """A lane whose last progress was `minute` minutes ago, as a label held lane."""
                 when = stamp(now - datetime.timedelta(minutes=minute))
                 return listed_of(labels=['held-by-lane'], edited=when, **fields)
-
-            def commit_at(when):
-                return {'nodes': [{'commit': {'committedDate': when,
-                                              'statusCheckRollup': None}}]}
 
             def bot_said(minute=55, hour=11):
                 return {'body': 'hi', 'createdAt': f'2026-12-01T{hour:02d}:{minute:02d}:00Z',
@@ -16314,6 +16416,65 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                 expect("the last run's directory on another branch",
                        (sonnet_starts_in(r), branch_of(tree)),
                        ([sonnet_argv(worktree=tree)], f'refs/heads/{branch}'))
+
+            with lanes(seniors=False):
+                loose_clone, loose_tree, loose_branch = loose('idle-put')
+                idle_senior('o', pull_request='nifeos/r#9', worktree=loose_clone)
+                agent, _owner = idle_senior('p', worktree=gone('idle-put'), minutes=180)
+                r = passing(Board(idle_lane_of(branch=loose_branch)))
+                expect('idle loose worktree put back',
+                       (idle_starts_in(r), branch_of(loose_tree),
+                        f'put-back {sonnet_pr}' in r.parts,
+                        contents(idle_brief())),
+                       ([idle_argv(agent, worktree=loose_tree)],
+                        f'refs/heads/{loose_branch}', True,
+                        idle_text(ago(minutes=180))))
+
+            got = {}
+            for scenario, name in (('gone', 'idle-dirty-gone'), ('tree', 'idle-dirty-tree')):
+                loose_clone, loose_tree, loose_branch = loose(name)
+                with open(os.path.join(loose_tree, 'f'), 'w', encoding='utf-8') as fh:
+                    fh.write('changed\n')
+                before = git_state(loose_tree)
+                with lanes(seniors=False):
+                    if scenario == 'gone':
+                        idle_senior('o', pull_request='nifeos/r#9', worktree=loose_clone)
+                        idle_senior('p', worktree=gone(name), minutes=180)
+                    else:
+                        idle_senior('p', worktree=loose_tree, minutes=180)
+                    r = passing(Board(idle_lane_of(branch=loose_branch)))
+                    got[scenario] = (idle_starts_in(r), rows_of(),
+                                     git_state(loose_tree) == before, branch_of(loose_tree))
+            expect('idle loose worktree left', got, {
+                'gone': ([], [row_of('this host has no clean worktree of its branch')],
+                         True, None),
+                'tree': ([], [row_of('its worktree is on no branch and was not put back')],
+                         True, None),
+            })
+
+            with lanes(seniors=False):
+                loose_clone, loose_tree, loose_branch = loose('idle-dry')
+                before = (git_state(loose_tree), read('pass.json'))
+                idle_senior('o', pull_request='nifeos/r#9', worktree=loose_clone)
+                idle_senior('p', worktree=gone('idle-dry'), minutes=180)
+                r = passing(Board(idle_lane_of(branch=loose_branch)), dry=True)
+                expect('idle loose worktree dry run',
+                       ([line for line in r.lines if line.startswith('would put back')],
+                        any('switch' in call for call in r.commands.gits),
+                        (git_state(loose_tree), read('pass.json')) == before,
+                        os.path.exists(os.path.join(folder(module), 'pass-briefs'))),
+                       ([f'would put back {sonnet_pr}'], False, True, False))
+
+            with lanes(seniors=False):
+                loose_clone, loose_tree, loose_branch = loose('idle-changed')
+                idle_senior('o', pull_request='nifeos/r#9', worktree=loose_clone)
+                idle_senior('p', worktree=gone('idle-changed'), minutes=180)
+                r = passing(Board(idle_lane_of(branch=loose_branch)),
+                            ChangedBetween(loose_tree))
+                expect('idle loose worktree changed before the switch',
+                       (idle_starts_in(r), branch_of(loose_tree), idle_parts(r)),
+                       ([], None, [f'idle-loose 1 ({sonnet_pr})',
+                                   'idle-skipped 1 (none-due)']))
 
             # -- new work while only a dearer route is open (#696) --
 
