@@ -243,7 +243,7 @@
   "low_risk_review": {
     "script": "script/low_risk_review.py",
     "owner": "senior-engineer",
-    "description": "Say whether the files of a pull request are only documents, issue forms or pins of ours."
+    "description": "Say whether the files of a pull request are only documents, issue forms or pins of ours, or a simple code change."
   },
   "starting_context": {
     "script": "script/starting_context",
