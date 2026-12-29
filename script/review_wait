@@ -895,23 +895,47 @@ def review_capability(brief, run=None, pr=None):
 
 
 def review_model(brief, run=None, pr=None):
-    """`(model, why)` for the first listed entry of the capability of `brief`."""
-    capability, why = review_capability(brief, run=run, pr=pr)
+    """`(model, why)` for the first listed entry of the capability of `brief`, in the order the
+    launcher asks."""
+    launcher = load_launcher()
+    opus = launcher.CLAUDE_OPUS
+    final = pr is not None and FINAL_BRIEF.fullmatch(brief)
+    found = final or PLAN_BRIEF.fullmatch(brief)
+    if not found:
+        capability, why = 'code-review', 'the brief is not one plan line'
+    else:
+        named = '{}/{}#{}'.format(*found.groups())
+        if pr is not None and named.lower() != pr.lower():
+            capability, why = 'code-review', f'the brief names {named}'
+        elif final:
+            why = class_refusal(named, run)
+            if why is None:
+                capability, why = 'low-risk-review', 'it is low-risk'
+            else:
+                capability = 'code-review'
+        else:
+            try:
+                url = earlier_review(fetch_pull_request(named))
+                if url is not None:
+                    capability, why = 'plan-review-again', f'{url} reviewed it already'
+                else:
+                    why = security_shown(named, run or trust_gh())
+                    capability = 'security-review' if why is not None else 'plan-review'
+            except Exception as error:
+                capability = 'code-review'
+                why = ('the review history or the security test cannot be read: '
+                       + one_line(str(error)))
     mc = load_model_capabilities()
     try:
-        found = mc.entries(capability)
+        entries = mc.entries(capability)
+        if not entries:
+            raise Failure(str(mc.Waiting(capability, [])))
+        for entry in entries:
+            if mc.listed(capability, entry['model']):
+                return entry['model'], why
+        return entries[0]['model'], why
     except mc.Failure as error:
         raise Failure(str(error))
-    if not found:
-        raise Failure(str(mc.Waiting(capability, [])))
-    for entry in found:
-        try:
-            is_listed = mc.listed(capability, entry['model'])
-        except mc.Failure as error:
-            raise Failure(str(error))
-        if is_listed:
-            return entry['model'], why
-    return found[0]['model'], why
 
 
 def waiting_copy(waiting):
@@ -4032,7 +4056,7 @@ def selftest_choice(check, queue):
 def selftest_model(check, posted, member, stranger):
     """The cases of `review_model` and `review_capability`, with the reads faked as for `kind`."""
     launcher = load_launcher()
-    sonnet, opus, flash = launcher.CLAUDE_SONNET, launcher.CLAUDE_OPUS, launcher.FLASH
+    sonnet, opus = launcher.CLAUDE_SONNET, launcher.CLAUDE_OPUS
     head = 'f' * 40
     state = {}
 
@@ -4062,6 +4086,7 @@ def selftest_model(check, posted, member, stranger):
 
     brief = 'plan https://github.com/o/r/pull/9'
     plain = (opus, 'the brief is not one plan line')
+    unread = 'the review history or the security test cannot be read: '
 
     def ask(label, want, text=brief, comments=(), reviews=(), read=None):
         state['node'] = node() if read is None else read
@@ -4100,13 +4125,12 @@ def selftest_model(check, posted, member, stranger):
     ask('a review by a stranger', (sonnet, None),
         comments=[said('# Review of o/r#9', stranger)])
     ask('a comment that is no review', (sonnet, None), comments=[said('Looks fine')])
-    for label, text in (('a second line', brief + '\nand more'),
+    for label, text in (('a final brief', brief.replace('plan', 'final')),
+                        ('a second line', brief + '\nand more'),
                         ('two newlines', brief + '\n\n'),
                         ('another host', brief.replace('github.com', 'example.com'))):
         ask(label, plain, text)
-    ask('a final brief', (flash, 'it is low-risk'), brief.replace('plan', 'final'))
-    ask('the security test raises', (opus, 'the security test cannot be read: no answer'),
-        read=ValueError('no answer'))
+    ask('the security test raises', (opus, unread + 'no answer'), read=ValueError('no answer'))
     real_fetch = fetch_pull_request
 
     def refuse(_pr):
@@ -4114,8 +4138,7 @@ def selftest_model(check, posted, member, stranger):
 
     globals()['fetch_pull_request'] = refuse
     try:
-        ask('the comments cannot be read',
-            (opus, 'the review history cannot be read: review_wait: gh could not read o/r#9'))
+        ask('the comments cannot be read', (opus, unread + 'review_wait: gh could not read o/r#9'))
     finally:
         globals()['fetch_pull_request'] = real_fetch
 
@@ -4214,7 +4237,7 @@ def selftest_class(check):
     check('review_model: a low-risk final review', review_model(brief, run, pr),
           (launcher.FLASH, 'it is low-risk'))
     check('review_model: a final brief from a caller that names no pull request',
-          review_model(brief, run), (launcher.FLASH, 'it is low-risk'))
+          review_model(brief, run), (launcher.CLAUDE_OPUS, 'the brief is not one plan line'))
 
     real = class_refusal
     try:
