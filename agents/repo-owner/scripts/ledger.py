@@ -156,6 +156,7 @@ def sections(repo, issues, pulls, labels, accepted, edges=(), waiting=None):
     ready_count = 0
     blocked = []
     requests = []
+    gate = triage.backlog_gate()
     for issue in issues:
         if issue['number'] not in accepted:
             blocked.append(f"- #{issue['number']} untrusted intake")
@@ -189,8 +190,7 @@ def sections(repo, issues, pulls, labels, accepted, edges=(), waiting=None):
         else:
             ready_count += 1
             if not triage.order_of_work.startable(
-                    triage.order_of_work.issue_item(issue, repo),
-                    backlog_gate=triage.backlog_gate()):
+                    triage.order_of_work.issue_item(issue, repo), backlog_gate=gate):
                 continue
             line = f"- #{issue['number']} {issue['title']}"
             entry = ((waiting or {}).get('order') or {}).get(

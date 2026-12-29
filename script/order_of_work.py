@@ -4,8 +4,8 @@
 place from that graph and its own fields, `reason` gives the words of that place for status,
 `startable` says whether an item may start, `choose` picks the first startable item, and
 `issue_item` and `pull_request_item` build the plain items `place` reads. Every name here is
-provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#965; the order is in
-`skills/queue/order-of-work.md`.
+provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#965; the order is in this
+docstring until #979 creates `skills/queue/order-of-work.md`.
 
 The order is: a red `main`; urgent work, started or not, oldest first; started work high to low,
 oldest first within each level; work not started high to low, oldest first within each level; with
@@ -349,6 +349,31 @@ def selftest():
            {'ref': 'o/r#90', 'status': None, 'level': 'high',
             'created': '2026-12-04T00:00:00Z', 'red': False, 'started': True,
             'open_pull_request': True}))
+
+    older_urgent_higher = item(raw(44, 'urgent', status=TODO, created='2026-12-01T00:00:00Z'))
+    newer_urgent_lower = item(raw(43, 'urgent', status=TODO, created='2026-12-02T00:00:00Z'))
+    check('older urgent with higher ref before newer urgent',
+          (choose([newer_urgent_lower, older_urgent_higher]) or {}).get('ref'),
+          older_urgent_higher['ref'])
+
+    older_started = item(raw(46, 'high', status='In progress', created='2026-12-01T00:00:00Z'))
+    newer_started = item(raw(45, 'high', status='In progress', created='2026-12-02T00:00:00Z'))
+    check('older started with higher ref before newer started',
+          (choose([newer_started, older_started]) or {}).get('ref'),
+          older_started['ref'])
+
+    older_not_started = item(raw(48, 'medium', status=TODO, created='2026-12-01T00:00:00Z'))
+    newer_not_started = item(raw(47, 'medium', status=TODO, created='2026-12-02T00:00:00Z'))
+    check('older not started with higher ref before newer not started',
+          (choose([newer_not_started, older_not_started]) or {}).get('ref'),
+          older_not_started['ref'])
+
+    started_order = places([raw(49, 'low', status=TODO)], [], started_refs=('O/R#49',))
+    check('started_refs marks an issue started',
+          (started_order['o/r#49'].get('started'),
+           (choose([item(raw(50, 'high', status=TODO)), item(raw(49, 'low', status=TODO))],
+                   places=started_order) or {}).get('ref')),
+          (True, 'o/r#49'))
 
     bad = 0
     for label, got, want in cases:
