@@ -360,13 +360,12 @@ hand-off`, which records the start on that host and prints `WAITING junior-start
 <owner>/<repo>#<N>`. The senior posts that line and ends.
 
 On a lane the trial of #768 picks, the senior makes the change itself and starts no junior
-(`agents/senior-engineer.md`, "Making the change itself"): it makes no hand-off, keeps the owner
-line while it works, and starts the final review, which stays with Claude in a session of its own.
-When that review has to wait, it releases the line as step 5 there says.
+(`agents/senior-engineer.md`, "Making the change itself"): it keeps the owner line while it works,
+and starts the final review. When that review has to wait, it releases the line as step 5 there
+says.
 
-A session may also hand off on another pull request that it, or an agent under it, opened with its
-owner line, in backticks, at the claim. A session that a seat started on an issue stays in that
-issue's repository.
+A session may also hand off on any pull request that it or an agent under it opened with its owner
+line in backticks. A session a seat started on an issue stays in the issue's repository.
 
 When the senior ends, its launcher starts the junior (README, "The chain"). What it leaves, a pass
 starts, or a Claude Code session or a shell on that host, which finds it in the report of a session
