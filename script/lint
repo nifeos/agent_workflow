@@ -1047,7 +1047,7 @@ def size_details():
 
 
 def task_details():
-    """Task-size cases 1 to 5: the limit, the per-file limit, the missing core and the alias."""
+    """Task-size cases 1 to 6: the limit, the per-file limit, the missing core and the alias."""
     def scratch(files):
         tmp = tempfile.TemporaryDirectory()
         for relative, size in files.items():
@@ -1070,6 +1070,10 @@ def task_details():
             task_size_problems(tmp),
             ["agents/tasks/other/task.md: 28001 characters with its core agents/other.md, over "
              "the limit of 28000; move text to the file where it is needed, or cut it"]))
+        results.append((
+            "task 6: scan reports a task over the limit with its core",
+            len([line for line in scan(tmp, 1)
+                 if line.startswith("agents/tasks/other/task.md: 28001 ")]), 1))
     with scratch({"agents/other.md": 16000,
                   "agents/tasks/other/task.md": 16001}) as tmp:
         results.append((
