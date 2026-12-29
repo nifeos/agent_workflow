@@ -61,7 +61,8 @@ handle, the step reads the board for the reviews and starts no idle lane (`fresh
 ended, or was ended by `stop` (line 3). It asks again, of a fresh read of the ledger and the states,
 just before each start, and when either read fails there it counts `return-ledger-unread` and ends
 the pass's new starts. A running sweep alone holds nothing. It starts one Flash senior for each due
-lane, oldest end first, and leaves the owner line, since an owner `none` that nobody follows would
+lane, highest level first, then oldest end, and asks for its reviews highest level first, then
+oldest wait line first, and leaves the owner line, since an owner `none` that nobody follows would
 hide the lane from the sweep. It writes the attempt to the key `idle` of `pass.json` before the
 start, so a start that fails twice ends the loop for the day. A start that fails, is queued or times
 out ends the new starts of the pass.
@@ -644,6 +645,8 @@ def idle(round_, passing, sonnets, report, free, limit, allowed):
     except passing.ReadFailed as err:
         round_.notes.append(f'github-failed {err}')
         return free, allowed, False
+    due = round_.ordered_by_level(due, lambda one: round_.pull_rank(one[0]))
+    reviews = round_.ordered_by_level(reviews, lambda one: round_.pull_rank(one[0]))
     asked = round_.memory.get('review_asks', {})
     gone = set(asked) - {sonnets.pull_request_of(node).lower() for node in drafts}
     if gone:

@@ -5,7 +5,8 @@ sweep when it is due, then seat repository owners.
 `script/orchestrator` imports this module for `pass`, `take` and `status`; it is not a command. A
 pass calls no model, except in the small run that asks a held provider, and it waits for no other
 run. It starts, in this order, the plan and final reviews that
-wait, the junior hand-offs that wait (oldest first), the starts that the launcher queued, the
+wait, the junior hand-offs that wait (highest level first, then oldest), the starts that the
+launcher queued, the
 seniors for the juniors that ended and that nobody took, the Claude Sonnet seniors that are
 due, the seniors for the lanes whose senior ended with nothing to wait for, the sweep that is due,
 the watch runs that ended runs ask for, then, once it has asked whether new work waits ("NEW
@@ -70,7 +71,13 @@ queued start keeps its path and reads it later. `drain-<pid>-<n>.log` (0600) hol
 `n`th `drain` of the pass whose process is `<pid>`. The pass removes it when the command has ended,
 and leaves it otherwise.
 
-THE STEPS, in order. A step that ends the pass writes its line and exits 0. Take the lock, or print
+THE STEPS, in order. The hand-offs, the returns, the Claude Sonnet seniors and the idle lanes (with
+the review asks) order the open pull requests they start or ask for by level, highest first, then
+by the order of that step. A pull request's level is that of the most urgent open issue it closes,
+is part of, or lets go on; one that names no open issue, or whose level cannot be read, counts as
+medium (`PULL_LEVEL_DEFAULT`). A pass that orders two or more pull requests reads the waiting graph
+once, and the hand-off and return steps also read the open board once. A step that ends the pass
+writes its line and exits 0. Take the lock, or print
 that a pass is running. End when the fleet is paused (`paused`). End when the checkout that holds
 the launcher is on a branch other than `main` (`on-branch`) or cannot be read (`checkout-unread`),
 since a run would start with that branch's launcher, roles and hook; a dry run reports any branch,
@@ -141,7 +148,8 @@ meets the same refusal. A stop in `STOPS` of the hand-offs ends the pass here to
 
 THE RETURNS. A pass does what the junior-waiter row of "Routing" says, for the lanes that row lets
 it start, after the queued starts and before the sweep; it calls no model and waits for nothing. It
-takes, oldest end first, each session of a `junior-engineer` that ended between `RETURN_MINUTES` and
+takes, highest level first, then oldest end, each session of a `junior-engineer` that ended
+between `RETURN_MINUTES` and
 `RETURN_HOURS` ago, whose pull request belongs to a ledger owner, that `returns` does not mark done,
 and that nothing else on this host moves: no live session, the junior's own included, and no queue
 entry or hand-off names the pull request, the launcher of the junior's parent does not run, and no
@@ -204,7 +212,9 @@ THE IDLE LANES. After the Claude seniors and before the sweep, a pass starts the
 each open draft that is due per `script/orchestrator_idle.py`, "THE RULE": its last senior on this
 host ended and left nothing to wait for, with no `WAITING`, `STOP` or open `Ask:`, no comment that
 another account edited, no hold in its labels or body, and an owner line that names nobody else. A
-label `parked` holds, and so does `blocked` outside `SWEEP_SETS_BLOCKED`. It waits ten minutes after
+pass starts these lanes highest level first and then oldest end, and asks for their reviews highest
+level first and then oldest wait line first. A label `parked` holds, and so does `blocked` outside
+`SWEEP_SETS_BLOCKED`. It waits ten minutes after
 a senior that ended within 24 hours, and 60 quiet minutes after one that ended over 24 hours ago. A
 wait, in a `WAITING` or `Blocked-by:` line, whose named items have all ended
 (`script/sonnet_fallback.py`, "WHAT ENDS A WAIT") holds nothing; an item that is an open pull
@@ -703,6 +713,11 @@ repository with ready work comes before a listed one that has only untriaged iss
 Name: provisional, minted 2026-12-28 (UTC) by lane/721-checkout-guard: `checkout_changed`,
 `CHANGED_TEXT`, `Round.report_changed` and the word `modes-restored`.
 
+Name: provisional, minted 2026-12-29 (UTC) by lane/844-open-pr-levels: `PULL_LEVEL_DEFAULT`,
+`Round.level_of`, `Round.pull_level`, `Round.default_rank`, `Round.pull_rank`,
+`Round.pull_rank_for`, `Round.board_nodes`, `Round.board`, `Round.pull_levels`,
+`Round.issue_status_module` and `Round.ordered_by_level`.
+
 Name: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544: `Round.item_end` and
 `item_ends`.
 
@@ -918,6 +933,8 @@ CHANGED_MINUTES = 15
 # how long one read of a seating test may take: the `gh` of the repo-owner scripts has no time
 # limit, and a read that hangs would hold `pass.lock` for good
 READ_SECONDS = 120
+# the level of a pull request that names no open issue, or whose level cannot be read
+PULL_LEVEL_DEFAULT = 'medium'
 # seats that the same untriaged issues and lapsed claims get before a pass stops, so
 # that an issue that no owner can finish does not cost a start at every rest
 UNTRIAGED_SEATS = 2
@@ -2290,6 +2307,12 @@ class Round:
         self.lines = {}
         # what `scripts` loads, once in a pass
         self.loaded = None
+        # the nodes of `OPEN_BOARD` for the levels, None while unread
+        self.board = None
+        # the level word by pull request in lower case
+        self.pull_levels = {}
+        # `script/issue_status`, loaded once in a pass
+        self.issue_status_module = None
         # per item of a wait that `item_state` has read in this pass, `((closed, end), None)` or
         # the failure
         self.item_ends = {}
@@ -2836,7 +2859,9 @@ class Round:
 
     def starts(self, records, free, limit, allowed):
         stop = None
-        for record in records:
+        ordered = self.ordered_by_level(
+            records, lambda record: self.pull_rank_for(record.get('pull_request')))
+        for record in ordered:
             if stop is None:
                 if free <= 0:
                     stop = ('slots-full', '')
@@ -3100,6 +3125,8 @@ class Round:
         except self.junior.Failure:
             self.count('return-ledger-unread')
             return free, allowed, True
+        ends = self.ordered_by_level(
+            ends, lambda found: self.pull_rank_for(found.get('pull_request')))
         try:
             answers = self.read_returns(ends)
         except ReadFailed as err:
@@ -3732,6 +3759,126 @@ class Round:
                     self.notes.append(
                         f"circle {scripts.deps.circle_text(cycle, found['issues'])}")
         return self.waiting_map
+
+    def board_nodes(self):
+        """The nodes of `OPEN_BOARD`, read once in a pass; a failed read is kept as `[]` so that
+        no later item reads again, and notes nothing."""
+        if self.board is not None:
+            return self.board
+        try:
+            step = self.load_step('orchestrator_sonnets')
+            stale = self.junior.load_beside('stale_lanes', self.junior.STALE_LANES_PATH)
+            found = step.read_board(self, self.passing_names(), stale, step.OPEN_BOARD)
+        except ReadFailed:
+            found = []
+        self.board = found
+        return found
+
+    def level_of(self, node):
+        """The level word of the board node `node`, from the issues that it closes, is part of,
+        or lets go on."""
+        if self.issue_status_module is None:
+            self.issue_status_module = self.junior.load_beside(
+                'issue_status', os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                             'issue_status'))
+        status = self.issue_status_module
+        scripts = self.scripts()
+        graph = self.waiting_graph(scripts)
+        repository = node['repository']['nameWithOwner']
+        references = set()
+        closing = node['closingIssuesReferences']['nodes']
+        if not isinstance(closing, list):
+            raise ValueError('closingIssuesReferences')
+        for each in closing:
+            references.add(
+                f"{each['repository']['nameWithOwner']}#{each['number']}".lower())
+        for match in status.PART_OF.finditer(status.strip_code(node.get('body') or '')):
+            ref_repo = match.group(1) or repository
+            references.add(f'{ref_repo}#{int(match.group(2))}'.lower())
+        target = node['pull_request'].lower()
+        for issue in (graph.get('issues') or {}).values():
+            if not issue.get('accepted'):
+                continue
+            if scripts.triage.names(issue) & {'needs-bench', 'needs-architect'}:
+                continue
+            if issue.get('title') == scripts.triage.CLEANUP_TITLE:
+                continue
+            for kind, named in scripts.deps.refs(issue.get('body') or '',
+                                                  issue['repository']):
+                if kind == 'blocked-by' and named.lower() == target:
+                    references.add(issue['ref'].lower())
+                    break
+        levels = scripts.triage.LEVELS
+        best = None
+        for reference in references:
+            entry = (graph.get('order') or {}).get(reference)
+            if entry is None:
+                continue
+            level = entry.get('level')
+            if level is None:
+                level = PULL_LEVEL_DEFAULT
+            if level not in levels:
+                raise ValueError('level')
+            if best is None or levels.index(level) > levels.index(best):
+                best = level
+        return PULL_LEVEL_DEFAULT if best is None else best
+
+    def pull_level(self, node):
+        """The level of the pull request of the board node `node`: `low`, `medium`, `high` or
+        `urgent`; `PULL_LEVEL_DEFAULT` on any failure. Cached by pull request in lower case."""
+        try:
+            key = node['pull_request'].lower()
+        except Exception:
+            return PULL_LEVEL_DEFAULT
+        if key in self.pull_levels:
+            return self.pull_levels[key]
+        try:
+            level = self.level_of(node)
+        except Exception:
+            level = PULL_LEVEL_DEFAULT
+        self.pull_levels[key] = level
+        return level
+
+    def default_rank(self):
+        """The rank of `PULL_LEVEL_DEFAULT` in `triage.LEVELS`, or 1 when it cannot be read."""
+        try:
+            return list(self.scripts().triage.LEVELS).index(PULL_LEVEL_DEFAULT)
+        except Exception:
+            return 1
+
+    def pull_rank(self, node):
+        """The index of `pull_level(node)` in `triage.LEVELS`."""
+        try:
+            return list(self.scripts().triage.LEVELS).index(self.pull_level(node))
+        except Exception:
+            return self.default_rank()
+
+    def pull_rank_for(self, pull_request):
+        """The rank of the pull request `pull_request`, read from its cached level or its node
+        of `board_nodes()`, else the rank of `PULL_LEVEL_DEFAULT`; no read for another type."""
+        try:
+            if not isinstance(pull_request, str):
+                return self.default_rank()
+            key = pull_request.lower()
+            if key in self.pull_levels:
+                return list(self.scripts().triage.LEVELS).index(self.pull_levels[key])
+            for node in self.board_nodes():
+                if (isinstance(node, dict) and isinstance(node.get('pull_request'), str)
+                        and node['pull_request'].lower() == key):
+                    return self.pull_rank(node)
+            return self.default_rank()
+        except Exception:
+            return self.default_rank()
+
+    def ordered_by_level(self, items, rank_of):
+        """`items` unchanged when it holds fewer than two, else a stable sort of `items` by
+        descending `rank_of(item)`."""
+        if len(items) < 2:
+            return items
+        try:
+            return sorted(items, key=rank_of, reverse=True)
+        except Exception:
+            return list(items)
 
     def findings_for(self, repository):
         """The daily check's findings of `repository` that no owner seat has read yet."""
@@ -5279,7 +5426,7 @@ def selftest(junior, module):
             repo = {'ready': [1], 'edges': [], 'closers': {}, 'untrusted': (), 'held': 0,
                     'open': 0, 'asks': [], 'updated': '2026-11-30T00:00:00Z', 'fields': {},
                     'untriaged': {}, 'red': {}, 'parts': {}, 'native': {},
-                    'assigned': {}, 'claim_pulls': {}}
+                    'assigned': {}, 'claim_pulls': {}, 'linked': {}}
             repo.update(fields)
             self.repos[name] = repo
             return self
@@ -5360,6 +5507,9 @@ def selftest(junior, module):
                 for number, fields in repo['untriaged'].items():
                     labels = tuple(fields.get('labels', ()))
                     issues.append(self.waiting_issue(name, number, fields, labels))
+                for number, fields in repo.get('linked', {}).items():
+                    labels = tuple(fields.get('labels', ()))
+                    issues.append(self.waiting_issue(name, number, fields, labels))
                 edges.extend(repo.get('edges', ()))
             order, cycles = shipped.deps.waiting_order(issues, edges)
             return {'issues': {issue['ref'].lower(): issue for issue in issues},
@@ -5430,6 +5580,7 @@ def selftest(junior, module):
                     untriaged=shipped.triage.untriaged, for_owner=shipped.triage.for_owner,
                     author_login=shipped.triage.author_login,
                     severity_word=shipped.triage.severity_word, LEVELS=shipped.triage.LEVELS,
+                    names=shipped.triage.names,
                     priority_for=shipped.triage.priority_for,
                     set_filed_priority=shipped.triage.set_filed_priority,
                     CLEANUP_TITLE=shipped.triage.CLEANUP_TITLE,
@@ -10426,6 +10577,8 @@ def selftest(junior, module):
                         data[alias] = {'pullRequest': None if pull['null'] else {
                             'state': pull['state'], 'body': pull['body'],
                             'labels': {'nodes': [{'name': each} for each in pull['labels']]},
+                            'closingIssuesReferences': pull.get(
+                                'closingIssuesReferences', {'nodes': []}),
                             'comments': {
                                 'totalCount': len(pull['comments']) if total is None else total,
                                 'nodes': [{'body': each} for each in pull['comments']]}}}
@@ -12352,7 +12505,7 @@ def selftest(junior, module):
             def lane(number=3, owner='none', comments=None, reviews=(), labels=(), draft=True,
                      fork=False, author=member, branch='lane/x', security=True, edited=None,
                      stated=None, commits=None, merge_state='CLEAN', merge_queue=None,
-                     auto_merge=None):
+                     auto_merge=None, closes=()):
                 if stated is None:
                     stated = 'Security: no' if security else None
                 body = body_of(owner) + ('' if stated is None else f'\n{stated}\n')
@@ -12364,6 +12517,9 @@ def selftest(junior, module):
                         'headRefName': branch, 'isDraft': draft, 'isCrossRepository': fork,
                         'body': body, 'author': author, 'createdAt': created,
                         'lastEditedAt': edited,
+                        'closingIssuesReferences': {'nodes': [
+                            {'number': closing, 'repository': {'nameWithOwner': 'nifeos/r'}}
+                            for closing in closes]},
                         'labels': {'nodes': [{'name': name} for name in labels]},
                         'comments': {'nodes': [stop_comment] if comments is None else comments},
                         'reviews': {'nodes': list(reviews)},
@@ -12474,7 +12630,24 @@ def selftest(junior, module):
                     self.pulls[name] = {
                         'state': 'OPEN', 'body': one['body'], 'labels': [], 'total': None,
                         'comments': [each['body'] for each in one['comments']['nodes']],
-                        'null': False}
+                        'null': False,
+                        'closingIssuesReferences': one.get(
+                            'closingIssuesReferences', {'nodes': []})}
+                    found = one.get('closingIssuesReferences')
+                    if isinstance(found, dict) and isinstance(found.get('nodes'), list):
+                        for ref in found['nodes']:
+                            try:
+                                repository = ref['repository']['nameWithOwner']
+                                number = ref['number']
+                            except (KeyError, TypeError):
+                                continue
+                            repo = self.world.repos.get(repository)
+                            if repo is None or number not in repo.get('fields', {}):
+                                continue
+                            if (number in repo['ready'] or number in repo['untriaged']
+                                    or number in repo['linked']):
+                                continue
+                            repo['linked'][number] = repo['fields'][number]
 
                 def __call__(self, *args):
                     if args[:4] == ('api', '-X', 'GET', 'search/issues'):
@@ -13791,6 +13964,339 @@ def selftest(junior, module):
                 want.append(([ask_argv(agent, kind)], {sonnet_pr: ago(minutes=30)}, True,
                              [f'review-asked 1 ({sonnet_pr} {kind})'], True, [], []))
             expect('ask review', got, want)
+
+            # -- the level order of the open pull requests --
+
+            def level_node(closes=(), body='', number=500, repository='nifeos/r'):
+                return {'number': number, 'pull_request': f'{repository}#{number}',
+                        'repository': {'nameWithOwner': repository}, 'body': body,
+                        'closingIssuesReferences': {'nodes': [
+                            {'number': closing,
+                             'repository': {'nameWithOwner': repository}}
+                            for closing in closes]}}
+
+            def level_world(linked=None):
+                return World().add('nifeos/r', ready=[], untriaged={},
+                                   linked={} if linked is None else linked)
+
+            def level_of(node, world):
+                gh = Board(world=world)
+                round_ = Round(junior, module, None, False, now, gh, None, None, None,
+                               gh.world.scripts)
+                return round_.pull_level(node)
+
+            issues = {
+                1: {'priority': 'Urgent'},
+                2: {'priority': 'Low'}, 3: {'priority': 'Urgent'},
+                4: {'priority': 'High', 'body': 'Blocked-by: #501'},
+                6: {'priority': 'Low'}, 7: {'priority': 'Urgent'},
+                9: {'priority': 'Low'}, 10: {},
+                11: {'priority': 'Urgent', 'labels': ('needs-bench',),
+                     'body': 'Blocked-by: #502'},
+                12: {}, 13: {'priority': 'Urgent'},
+                15: {'priority': 'Low'}, 16: {'priority': 'Medium'},
+                17: {'priority': 'Urgent'}, 18: {'priority': 'High'},
+                19: {'priority': 'High'},
+            }
+            level_w = World().add('nifeos/r', ready=[], untriaged={}, linked=issues,
+                                  edges=[('nifeos/r#2', 'nifeos/r#3')])
+            malformed = level_node([1])
+            malformed['closingIssuesReferences'] = {}
+            got = {
+                'closes urgent': level_of(level_node([1]), level_w),
+                'malformed closing references': level_of(malformed, level_w),
+                'part of': level_of(level_node(body='\nPart of #19\n'), level_w),
+                'urgent waits on low': level_of(level_node([2]), level_w),
+                'blocked-by the pull request': level_of(level_node(number=501), level_w),
+                'own blocked-by ignored': level_of(
+                    level_node([6], '\nBlocked-by: nifeos/r#7\n'), level_w),
+                'closed or absent': level_of(level_node([8]), level_w),
+                'low and no priority': level_of(level_node([9, 10]), level_w),
+                'excluded issue naming it': level_of(level_node(number=502), level_w),
+                'no priority and urgent': level_of(level_node([12, 13]), level_w),
+                'no issue': level_of(level_node(), level_w),
+                'most urgent of several': level_of(
+                    level_node([15, 16, 17, 18]), level_w),
+            }
+            expect('pull level', got, {
+                'closes urgent': 'urgent', 'malformed closing references': 'medium',
+                'part of': 'high',
+                'urgent waits on low': 'urgent', 'blocked-by the pull request': 'high',
+                'own blocked-by ignored': 'low', 'closed or absent': 'medium',
+                'low and no priority': 'medium', 'excluded issue naming it': 'medium',
+                'no priority and urgent': 'urgent', 'no issue': 'medium',
+                'most urgent of several': 'urgent'})
+
+            def graph_issue(number, accepted=True, title='', body=''):
+                return {'ref': f'nifeos/r#{number}', 'repository': 'nifeos/r',
+                        'number': number, 'accepted': accepted, 'title': title,
+                        'body': body, 'labels': []}
+
+            def waiting_world(issues, order):
+                world = level_world()
+                world.waiting = {'issues': issues, 'order': order, 'cycles': []}
+                return world
+
+            not_list = level_node([1])
+            not_list['closingIssuesReferences'] = {'nodes': {}}
+            rejected = waiting_world(
+                {'nifeos/r#8': graph_issue(8, accepted=False, body='Blocked-by: #503')},
+                {'nifeos/r#8': {'level': 'urgent'}})
+            cleanup = waiting_world(
+                {'nifeos/r#9': graph_issue(
+                    9, title=shipped.triage.CLEANUP_TITLE, body='Blocked-by: #504')},
+                {'nifeos/r#9': {'level': 'urgent'}})
+            bad_level = waiting_world(
+                {'nifeos/r#1': graph_issue(1)}, {'nifeos/r#1': {'level': 'bogus'}})
+            expect('pull level guards',
+                   (level_of(not_list, level_w),
+                    level_of(level_node(number=503), rejected),
+                    level_of(level_node(number=504), cleanup),
+                    level_of(level_node([1]), bad_level)),
+                   ('medium', 'medium', 'medium', 'medium'))
+
+            with scratch():
+                gh = Board(world=level_world({1: {'priority': 'Urgent'},
+                                              9: {'priority': 'Low'}}))
+                round_ = Round(junior, module, None, False, now, gh, None, None, None,
+                               gh.world.scripts)
+                missing = round_.pull_level({'number': 1})
+                first = round_.pull_level(level_node([1]))
+                second = round_.pull_level(level_node([9]))
+                expect('pull level missing number and cache',
+                       (missing, first, second, round_.pull_levels.get('nifeos/r#500')),
+                       ('medium', 'urgent', 'urgent', 'urgent'))
+
+            with scratch():
+                gh = Board(world=level_world())
+
+                def no_scripts():
+                    raise junior.Failure('no scripts')
+
+                round_ = Round(junior, module, None, False, now, gh, None, None, None,
+                               no_scripts)
+                expect('pull rank without scripts',
+                       (round_.default_rank(), round_.pull_rank(level_node())), (1, 1))
+
+            with scratch():
+                world = level_world({3: {'priority': 'High'}})
+                gh = Board(lane(3, comments=[], closes=[3]), world=world)
+                round_ = Round(junior, module, None, False, now, gh, None, None, None,
+                               gh.world.scripts)
+                round_.pull_levels['nifeos/r#3'] = 'high'
+                cached = round_.pull_rank_for('nifeos/r#3')
+                no_reads = (len(gh.reads), world.waiting_reads)
+
+                def broken_board():
+                    raise junior.Failure('board broke')
+
+                round_.board_nodes = broken_board
+                broken = round_.pull_rank_for('nifeos/r#9')
+
+                def broken_rank(_item):
+                    raise junior.Failure('rank broke')
+
+                items = ['b', 'a', 'c']
+                expect('pull rank cached, broken board and order',
+                       (cached, no_reads, broken, round_.ordered_by_level(items, broken_rank)),
+                       (2, (0, 0), 1, items))
+
+            with scratch():
+                world = level_world({3: {'priority': 'High'}})
+                gh = Board(lane(3, comments=[], closes=[3]), world=world)
+
+                class NotString:
+                    lowered = False
+
+                    def lower(self):
+                        NotString.lowered = True
+                        return 'nifeos/r#3'
+
+                round_ = Round(junior, module, None, False, now, gh, None, None, None,
+                               gh.world.scripts)
+                got = [round_.pull_rank_for(None), round_.pull_rank_for(42),
+                       round_.pull_rank_for(NotString())]
+                expect('pull rank for a non-string reads nothing',
+                       (got, NotString.lowered, len(gh.reads), world.waiting_reads),
+                       ([1, 1, 1], False, 0, 0))
+
+            def returns_order(world, bad_closing=False):
+                with scratch():
+                    set_policy(slots=2)
+                    state_with(rows=1)
+                    older = ended('j', minutes=40, pull_request='nifeos/r#3')
+                    newer = ended('k', minutes=30, pull_request='nifeos/r#4')
+                    first = lane(3, owner=older['owner'], comments=[], closes=[3])
+                    second = lane(4, owner=newer['owner'], comments=[], closes=[4])
+                    if bad_closing:
+                        second['closingIssuesReferences'] = {}
+                    gh = Board(first, second, world=world)
+                    r = passed(returning(), gh)
+                    return (r.code, [call[-1] for call in seniors(r)],
+                            [part for part in r.parts
+                             if 'waiting' in part or 'level' in part])
+
+            normal = level_world({3: {'priority': 'Medium'},
+                                  4: {'priority': 'High'}})
+            expect('pass high pull request before an older medium',
+                   returns_order(normal), (0, ['nifeos/r#4'], []))
+            failed = level_world({3: {'priority': 'Medium'},
+                                  4: {'priority': 'High'}})
+            failed.waiting_fails = 'boom'
+            bad = level_world({3: {'priority': 'Medium'},
+                               4: {'priority': 'High'}})
+            expect('pass level unreadable leaves medium',
+                   (returns_order(failed), returns_order(bad, bad_closing=True)),
+                   ((0, ['nifeos/r#3'], ['waiting-unread boom']),
+                    (0, ['nifeos/r#3'], [])))
+
+            with scratch():
+                world = level_world({3: {'priority': 'Medium'},
+                                     4: {'priority': 'High'}})
+                gh = Board(lane(3, comments=[], closes=[3]),
+                           lane(4, comments=[], closes=[4]), world=world)
+                hand_off(a, 20, pull_request='nifeos/r#3')
+                hand_off(b, 10, pull_request='nifeos/r#4')
+                hand_off(c, 15, pull_request=42)
+                r = once(gh=gh)
+                expect('pass hand-offs go by level',
+                       (r.code, r.commands.made(), [line for line in r.skips()
+                                                    if 'bad-record' in line]),
+                       (0, [('junior-start', b), ('junior-start', a)],
+                        [f'skip {c} bad-record']))
+
+            with scratch():
+                set_policy(per_owner=4)
+                senior_ran()
+                senior_ran('q', pull_request='nifeos/r#4')
+                world = level_world({3: {'priority': 'Medium'},
+                                     4: {'priority': 'High'}})
+                gh = Board(lane(3, closes=[3]), lane(4, closes=[4]), world=world)
+                r = passing(gh)
+                expect('pass Sonnet seniors go by level',
+                       [call[-1] for call in sonnet_starts_in(r)],
+                       ['nifeos/r#4', 'nifeos/r#3'])
+
+            with lanes(seniors=False, swept=120):
+                idle_senior(minutes=40)
+                idle_senior('q', pull_request='nifeos/r#4')
+                world = level_world({3: {'priority': 'Medium'},
+                                     4: {'priority': 'High'}})
+                gh = Board(idle_lane_of(number=3, closes=[3]),
+                           idle_lane_of(number=4, closes=[4]), world=world)
+                r = passing(gh)
+                expect('pass idle lanes go by level',
+                       [call[-1] for call in idle_starts_in(r)],
+                       ['nifeos/r#4', 'nifeos/r#3'])
+
+            with lanes(seniors=False):
+                idle_senior(minutes=40)
+                idle_senior('q', pull_request='nifeos/r#4')
+                world = level_world({3: {'priority': 'Medium'},
+                                     4: {'priority': 'High'}})
+                gh = Board(
+                    waiting_lane(waited('WAITING final-review on nifeos/r#3'), closes=[3]),
+                    waiting_lane(waited('WAITING final-review on nifeos/r#4'),
+                                 number=4, closes=[4]), world=world)
+                commands = Commands({
+                    ('add', 'nifeos/r#3'): lambda _argv: (4, '', '', False),
+                    ('add', 'nifeos/r#4'): lambda _argv: (4, '', '', False)})
+                r = passing(gh, commands)
+                expect('pass idle review asks go by level',
+                       [call[3] for call in asks_in(r)],
+                       ['nifeos/r#4', 'nifeos/r#3'])
+
+            def hang(*_args):
+                try:
+                    time.sleep(5)
+                except Exception:
+                    pass
+
+            with lanes(seniors=False, swept=120):
+                idle_senior(minutes=40)
+                idle_senior('q', pull_request='nifeos/r#4')
+                world = level_world({3: {'priority': 'Medium'},
+                                     4: {'priority': 'High'}})
+                gh = Board(idle_lane_of(number=3, closes=[3]),
+                           idle_lane_of(number=4, closes=[4]), world=world)
+                world.waiting_graph = hang
+
+                class SlowTriage:
+                    def __init__(self, triage):
+                        self.triage = triage
+
+                    @property
+                    def LEVELS(self):
+                        time.sleep(0.05)
+                        return self.triage.LEVELS
+
+                    def __getattr__(self, name):
+                        return getattr(self.triage, name)
+
+                base = world.scripts()
+                slow = types.SimpleNamespace(**vars(base))
+                slow.triage = SlowTriage(base.triage)
+                world.scripts = lambda: slow
+                before = signal.signal(signal.SIGALRM, lambda *_args: None)
+                seconds = READ_SECONDS
+                globals()['READ_SECONDS'] = 0.2
+                try:
+                    r = passing(gh)
+                finally:
+                    globals()['READ_SECONDS'] = seconds
+                    signal.signal(signal.SIGALRM, before)
+                expect('idle graph timeout',
+                       (r.code, [call[-1] for call in idle_starts_in(r)]),
+                       (0, ['nifeos/r#3', 'nifeos/r#4']))
+
+            class FailingBoard(Board):
+                def __init__(self, *lanes, **fields):
+                    super().__init__(*lanes, **fields)
+                    self.open_board_calls = self.failed = 0
+
+                def sonnet_read(self, args):
+                    if ('query=' + stale_query in args
+                            and 'q=' + open_board_text in args):
+                        self.open_board_calls += 1
+                        if self.open_board_calls == 1:
+                            self.failed += 1
+                            raise junior.Failure('gh: no board')
+                    return super().sonnet_read(args)
+
+            with scratch(swept=120):
+                set_policy(slots=8, per_owner=4)
+                idle_senior(minutes=40)
+                idle_senior('q', pull_request='nifeos/r#4')
+                world = level_world({3: {'priority': 'Medium'},
+                                     4: {'priority': 'High'}})
+                gh = FailingBoard(idle_lane_of(number=3, closes=[3]),
+                                  idle_lane_of(number=4, closes=[4]), world=world)
+                hand_off(a, 20, pull_request='nifeos/r#5')
+                hand_off(b, 10, pull_request='nifeos/r#6')
+                r = once(gh=gh)
+                expect('failed first board read',
+                       (r.code, gh.failed, gh.open_board_calls,
+                        [call[-1] for call in idle_starts_in(r)]),
+                       (0, 1, 2, ['nifeos/r#4', 'nifeos/r#3']))
+
+            def alone(kind):
+                with scratch():
+                    world = level_world({3: {'priority': 'High'}})
+                    gh = Board(lane(3, comments=[], closes=[3]), world=world)
+                    if kind == 'hand-off':
+                        hand_off(a, 10, pull_request='nifeos/r#3')
+                        r = once(gh=gh)
+                    else:
+                        state = ended('j', minutes=30, pull_request='nifeos/r#3')
+                        gh.open(state)
+                        r = passed(returning(), gh)
+                    reads = sum(1 for args in gh.reads
+                                if 'q=' + open_board_text in args)
+                    return (r.code, reads, world.waiting_reads)
+
+            expect('one open pull request reads no board and no graph',
+                   [alone('hand-off'), alone('return')],
+                   [(0, 0, 0), (0, 0, 0)])
 
             # -- the chain --
 
