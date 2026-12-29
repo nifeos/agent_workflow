@@ -1395,7 +1395,8 @@ five, the Claude Sonnet senior of each lane that is
 due, a
 senior for each lane whose senior ended with nothing to wait for, or with a wait whose named items
 have all ended (`script/orchestrator_idle.py`; `script/sonnet_fallback.py`, "WHAT ENDS A WAIT"), the
-hourly sweep when it is due, the watch runs that an ended sweep, shepherd or senior asks for,
+hourly sweep when it is due, the watch runs that an ended sweep, shepherd or senior asks for, the
+trial review that is due ("The trial reviews"),
 and then a repository owner in each repository that passes the seating tests of
 `skills/queue/SKILL.md`, while two slots are free for each. A sweep is due when the previous one
 began an hour ago or longer and none runs or is queued, and it needs one slot. The two free slots
@@ -1662,11 +1663,12 @@ A pass starts, within the limits above: the plan and final reviews that wait for
 whose hand-offs wait; the senior that follows a junior; the starts that the launcher queued; the
 hourly sweep; the Claude Sonnet senior of a lane after a second send-back, which
 `script/opencode_junior` starts when the pull request proves it due; the watch runs that an ended
-sweep, shepherd or senior asks for; and a repository owner in each repository that has work. It does
-not start: the senior that answers a review, other than the Sonnet senior above and a senior whose
-lane was left with no line, which a repository owner's turn or the next sweep starts; a run that a
-reboot or a signal cut short (nifeos/agent_workflow#387); and anything that waits on a person's
-ruling. It merges nothing itself: the runs it starts arm pull requests by their own rules.
+sweep, shepherd or senior asks for; the trial review that is due; and a repository owner in each
+repository that has work. It does not start: the senior that answers a review, other than the
+Sonnet senior above and a senior whose lane was left with no line, which a repository owner's turn
+or the next sweep starts; a run that a reboot or a signal cut short (nifeos/agent_workflow#387); and
+anything that waits on a person's ruling. It merges nothing itself: the runs it starts arm pull
+requests by their own rules.
 
 ## The executive's checks
 
@@ -1864,20 +1866,34 @@ The rule and its assumptions are at the top of `script/trial_cost`.
 
 ## The trial reviews
 
-`script/trial_review.py` keeps the trial of nifeos/agent_workflow#762, in which DeepSeek V4.1 Flash
-1214 reviews simple code changes beside Claude. `script/review_wait` offers it each pull request
-whose first final review by Claude has landed, and it keeps the commit, the base and the body of
-those that count. `script/trial_review.py status` lists the pairs and says how the trial stands.
-Claude's verdict stands, and no review changes its model by it. The top of the script says what is
-taken, what the numbers mean and what ends the trial. It starts no review yet
-(nifeos/agent_workflow#925).
+`script/trial_review.py` runs the trial of nifeos/agent_workflow#762: DeepSeek V4.1 Flash 1214 at
+reasoning effort `max` reviews simple code changes at the commit that Claude's first final review
+read, and neither sees the other's review. Claude's verdict stands. `script/review_wait` notes each
+pair, a pass runs one trial review at a time, and each is posted on #762 beside the link to
+Claude's. The top of the script says what is taken, when a run is thrown away and what ends the
+trial.
 
-The executive reads both reviews of a posted pair and gives its numbers, outside every launched
-session:
+The host needs the model in its two files ("A gateway of the host"): `deepseek-v4.1-flash-max` under
+`models` of `opencode.json`, and in `repo-owner.toml`:
+
+```toml
+[models.trailers."gateway/deepseek-v4.1-flash-max"]
+name = "DeepSeek V4.1 Flash"
+address = "noreply@deepseek.com"
+snapshot = "1214"
+```
+
+Name it under no role: only the trial uses it. Until both are there, the line of a pass has
+`trial-waits` with what is missing. `script/trial_review.py status` lists the pairs and says how the
+trial stands. The executive reads both reviews of a posted pair and gives its numbers, outside every
+launched session:
 
 ```sh
 script/trial_review.py score <owner>/<repo>#<N> --claude 1 --deepseek 0 --missed 1 --wrong-claude 0 --wrong-deepseek 2
 ```
+
+`status` then prints `trial pass` or `trial fail` once the pairs are enough. A pair that is `held`
+had three runs thrown away; `script/trial_review.py again <owner>/<repo>#<N>` gives it three more.
 
 ## Stalled lanes
 

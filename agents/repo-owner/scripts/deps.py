@@ -95,11 +95,13 @@ nifeos/agent_workflow#757. `trusted_close` and `closed_by_another` are provision
 
 The waiting graph is every open issue of the trusted organizations, read with one search query,
 `WAITING_QUERY`. `waiting_graph` reads it once with `gh api graphql --paginate --slurp` and returns
-`issues`, `order` and `cycles`, and `edges`, the accepted active (blocker, blocked) ref pairs it
-computed; each issue carries `updatedAt`; `waiting_order` is the pure computation over accepted issue dicts
-and `(blocker, blocked)` edges. An accepted open issue waits on each accepted open issue it is
-blocked by through its native `blockedBy` nodes whose state is `OPEN` and the `Blocked-by:` and
-`Blocks:` text lines, as `refs` and `edge` map them. In `order`, an issue's `level` is the highest
+`issues`, `order` and `cycles`, and `edges`, the sorted list of accepted active
+`(blocker, blocked, native)` triples it computed: `native` is true when a native `blockedBy` link
+states the edge, also when a `Blocked-by:` or `Blocks:` line states it too, and false when only a
+text line states it. Each issue carries `updatedAt`; `waiting_order` is the pure computation over
+accepted issue dicts and `(blocker, blocked)` edges. An accepted open issue waits on each accepted
+open issue it is blocked by through its native `blockedBy` nodes whose state is `OPEN` and the
+`Blocked-by:` and `Blocks:` text lines, as `refs` and `edge` map them. In `order`, an issue's `level` is the highest
 Priority of itself and every accepted open issue behind it, `behind` counts those issues, and
 `source` names the highest-Priority one behind it when that raises the issue's own Priority.
 `a private repository` stands in place of the ref when the issue behind is private and this one is
@@ -110,7 +112,9 @@ private issues too, so a caller prints a cycle with `circle_text`, which puts `a
 in place of each. `WAITING_QUERY`, `waiting_graph` and `waiting_order` are provisional, minted
 2026-12-26 (UTC) by lane/706-waiting-issues. `circle_text` and `PRIVATE_REF` are provisional, minted
 2026-12-28 (UTC) by lane/475-cleanup-third-batch. The key `edges` of `waiting_graph` is provisional,
-minted 2026-12-28 (UTC) by lane/852-daily-waits-check.
+minted 2026-12-28 (UTC) by lane/852-daily-waits-check. The third field `native` of an edge of
+`waiting_graph` is provisional, minted 2026-12-28 (UTC) in
+[#843](https://github.com/nifeos/agent_workflow/issues/843).
 
 Every command but `refusals` reads at most 1000 open issues and 1000 open pull requests of the
 repository.
@@ -560,7 +564,9 @@ def waiting_graph(settings, trusted=None, run=gh):
     """The open issues of the trusted organizations and their waiting order and circles.
 
     Returns `{'issues': ..., 'order': ..., 'cycles': ..., 'edges': ...}` as the module docstring
-    describes.
+    describes; `edges` is the sorted list of `(blocker, blocked, native)` triples, `native` true
+    when a native `blockedBy` link states the edge, also when a `Blocked-by:` or `Blocks:` line
+    states it too, and false when only a text line states it.
     Raises `Failure` when the answer is malformed or has more open issues than GitHub search
     returns."""
     def malformed():
@@ -638,20 +644,21 @@ def waiting_graph(settings, trusted=None, run=gh):
             issues[key] = issue
             native[key] = targets
     accepted = {key: issue for key, issue in issues.items() if issue['accepted']}
-    raw_edges = set()
+    raw_edges = {}
     for key, issue in accepted.items():
         for target in native.get(key, ()):
             tkey = target.lower()
             if tkey in accepted:
-                raw_edges.add((accepted[tkey]['ref'], issue['ref']))
+                raw_edges[(accepted[tkey]['ref'], issue['ref'])] = True
         for kind, target in refs(issue.get('body') or '', issue['repository']):
             blocker, blocked = edge(issue['ref'], kind, target)
             bkey, ckey = blocker.lower(), blocked.lower()
             if bkey in accepted and ckey in accepted:
-                raw_edges.add((accepted[bkey]['ref'], accepted[ckey]['ref']))
-    order, cycles = waiting_order(list(issues.values()), raw_edges)
+                raw_edges.setdefault((accepted[bkey]['ref'], accepted[ckey]['ref']), False)
+    order, cycles = waiting_order(list(issues.values()), list(raw_edges))
     return {'issues': issues, 'order': order, 'cycles': cycles,
-            'edges': sorted(raw_edges)}
+            'edges': sorted((blocker, blocked, is_native)
+                            for (blocker, blocked), is_native in raw_edges.items())}
 
 
 def closing_issues(ref):
@@ -2506,7 +2513,19 @@ def selftest_body():
         waiting_node(93, 'high')]]))
     cases.append(('waiting graph: edges lists the accepted active pairs and each issue updatedAt',
                   (edges_case['edges'], edges_case['issues']['o/r#92'].get('updatedAt')),
-                  ([('o/r#93', 'o/r#92')], '2026-12-01T00:00:00Z')))
+                  ([('o/r#93', 'o/r#92', False)], '2026-12-01T00:00:00Z')))
+    native_and_text, _calls = waiting_read(waiting_reply([[
+        waiting_node(140, 'high', body='Blocks: #141'),
+        waiting_node(141, 'low', body='Blocked-by: #140', blocked_by=('o/r#140',)),
+        waiting_node(143, 'high'),
+        waiting_node(142, 'low', body='Blocked-by: #143'),
+        waiting_node(144, 'low', body='Blocked-by: #145'),
+        waiting_node(145, 'high', author='stranger')]]))
+    cases.append((
+        'waiting graph: a native edge and a text edge both carry native, and an edge to an '
+        'unaccepted issue is not listed',
+        native_and_text['edges'],
+        [('o/r#140', 'o/r#141', True), ('o/r#143', 'o/r#142', False)]))
     bad = 0
     for label, got, want in cases:
         if got != want:
