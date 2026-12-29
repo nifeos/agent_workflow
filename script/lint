@@ -101,8 +101,9 @@ When `script/hooks/refuse-rule-breaks` exists, it must be executable and pass it
 `script/stable_worktree`, `script/canary`, `script/close_pull_request`, `script/pull_request_body`,
 `script/heavy`,
 `script/short_wait.py`, `script/reproduction`, `script/rework_report`, `script/standard_senior.py`,
-`script/low_risk_review.py`, `script/review_wait`, `script/run_scratch.py`, `script/scratch_sweep`
-or `script/executive_checks` exists, it must be executable and `--selftest` must exit 0, and
+`script/low_risk_review.py`, `script/review_wait`, `script/run_scratch.py`, `script/scratch_sweep`,
+`script/issue_status` or `script/executive_checks` exists, it must be executable and `--selftest`
+must exit 0 (`script/issue_status --selftest` is one of them), and
 likewise for `script/opencode_junior`'s `check` and
 `script/owners`'s `check`.
 It runs `--selftest` of every executable regular file directly under `agents/<role>/scripts/`, so a
@@ -518,7 +519,7 @@ SELFTESTED = (
     "orchestrator", "gh_reads", "stable", "stable_worktree", "canary", "close_pull_request",
     "pull_request_body", "heavy", "short_wait.py", "reproduction", "rework_report",
     "standard_senior.py",
-    "low_risk_review.py", "scratch_sweep", "run_scratch.py", "executive_checks")
+    "low_risk_review.py", "scratch_sweep", "run_scratch.py", "issue_status", "executive_checks")
 
 # The self-tests that take the longest, longest first, each a (name, argument). They start before
 # the others, so that the longest of all does not start last and add its whole time to the run.
