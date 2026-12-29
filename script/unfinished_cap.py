@@ -431,9 +431,14 @@ def selftest(expect):
                         comment('WAITING review O/r#7', editor='outsider',
                                 created='2026-01-02')]),
         waits(comments=[comment('WAITING review O/r#1')]),
-        waits(body='**Lane:** x\nBlocked-by: O/r#1')),
+        waits(body='**Lane:** x\nBlocked-by: O/r#1'),
+        waits(body='**Lane:** x\nDo not mark this pull request ready before #8'),
+        waits(comments=[comment('WAITING on #3', created='2026-01-02'),
+                        comment('WAITING on #2', created='2026-01-01')]),
+        waits(comments=[comment('WAITING on #2\nWAITING on #3')])),
         ({'o/r#7'}, {'o/r#8'}, {'o/r#9'}, {'o/r#7'}, set(), set(),
-         {'o/r#2'}, {'o/r#3'}, {'o/r#4'}, {'o/r#6'}, set(), set()))
+         {'o/r#2'}, {'o/r#3'}, {'o/r#4'}, {'o/r#6'}, set(), set(),
+         {'o/r#8'}, {'o/r#3'}, {'o/r#3'}))
 
     def blocker(number, state='OPEN', children=()):
         one = {'number': number, 'state': state, 'repository': {'nameWithOwner': 'O/r'}}
