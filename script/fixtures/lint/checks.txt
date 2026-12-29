@@ -35,6 +35,7 @@ script/reproduction --selftest
 script/rework_report --selftest
 script/standard_senior.py --selftest
 script/low_risk_review.py --selftest
+script/trial_review.py --selftest
 script/scratch_sweep --selftest
 script/run_scratch.py --selftest
 script/executive_checks --selftest

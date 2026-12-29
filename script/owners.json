@@ -20,6 +20,11 @@
     "owner": "repo-owner",
     "description": "Read, check and migrate the issue and pull request dependency graph, and print what refuses an issue a new lane."
   },
+  "findings": {
+    "script": "agents/repo-owner/scripts/findings.py",
+    "owner": "repo-owner",
+    "description": "Report circles and waits that need an owner across both organizations, and keep their findings."
+  },
   "request": {
     "script": "agents/repo-owner/scripts/request.py",
     "owner": "repo-owner",
@@ -235,6 +240,11 @@
     "owner": "shepherd",
     "description": "List open pull requests whose lane looks stalled, with its route."
   },
+  "pull_request_figures": {
+    "script": "script/pull_request_figures",
+    "owner": "shepherd",
+    "description": "Print the last 7 days' merge time figures and the open pull requests over 6 hours with their causes."
+  },
   "stable": {
     "script": "script/stable",
     "owner": "senior-engineer",
@@ -254,6 +264,11 @@
     "script": "script/low_risk_review.py",
     "owner": "senior-engineer",
     "description": "Say whether the files of a pull request are only documents, issue forms or pins of ours, or a simple code change."
+  },
+  "trial_review": {
+    "script": "script/trial_review.py",
+    "owner": "executive",
+    "description": "Take the simple code changes that DeepSeek reviews beside Claude, and keep the score of the pairs."
   },
   "starting_context": {
     "script": "script/starting_context",

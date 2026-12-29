@@ -99,6 +99,12 @@ def brief_text(issue, may_arm):
         '- When this host has no clone of the repository, clone it into a new directory outside '
         'every checkout. Where the repository has no `AGENTS.md`, claim with an empty `claim:` '
         'commit on the branch and a draft pull request that opens with the lane line.',
+        '- When the fix belongs in another repository of nifeos or partsfoundry, claim in that '
+        'repository instead: file an issue there with its issue form, name the branch '
+        '`lane/<its number>-<slug>`, and open the draft there yourself, with your owner string in '
+        'backticks on its lane line from the start, a line that closes the issue you filed, and '
+        f'the line `Part of {issue}`. `hand-off` takes a junior for a pull request there only when '
+        'that first owner line shows that you opened it.',
         '- If something stops you before the draft exists, say why in a comment on the issue, run '
         f'`agents/repo-owner/scripts/triage.py hold {reference} --label needs-owner`, and end.',
         '- ' + may_arm.replace('this pull request', "the lane's pull request"),

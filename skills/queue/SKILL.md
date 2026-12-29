@@ -235,9 +235,8 @@ A row whose mover is a watcher names it with its evidence, `watcher on <owner>/<
 owner string is the agent that receives its exit, written as on an owner line ("The owner line").
 The row is the local state annotation recorded with `script/ownership_table set watcher
 <owner>/<repo>#<N> --target <owner>/<repo>#<M> --by <owner string> --pid <pid> --host <host>
---start <time>`, for a watcher you started, once it has started: it names `<M>`, the owner string
-that receives the exit, and its pid, host and start. `--host` is the host part of the owner string,
-the text between `@` and the first `/`. It holds while both are true:
+--start <time>`, for a watcher you started, once it has started. `--host` is the host part of the
+owner string, the text between `@` and the first `/`. It holds while both are true:
 
 1. `script/owner_state show <owner string>` prints `running`, or `idle` for a `claude-code` owner;
 2. on the owner's host, `pgrep -f '[p]r_wait <owner>/<repo>#<M>( |$)'` exits 0 (the bracket keeps
@@ -361,12 +360,12 @@ hand-off`, which records the start on that host and prints `WAITING junior-start
 <owner>/<repo>#<N>`. The senior posts that line and ends.
 
 On a lane the trial of #768 picks, the senior makes the change itself and starts no junior
-(`agents/senior-engineer.md`, "Making the change itself"): it makes no hand-off, keeps the owner
-line while it works, and starts the final review, which stays with Claude in a session of its own.
-When that review has to wait, it releases the line as step 5 there says.
+(`agents/senior-engineer.md`, "Making the change itself"): it keeps the owner line while it works,
+and starts the final review. When that review has to wait, it releases the line as step 5 there
+says.
 
-A session started for one pull request may hand off on another that it, or an agent under it,
-opened, when the owner line was written at the claim, with the owner in backticks.
+A session may also hand off on any pull request that it or an agent under it opened with its owner
+line in backticks. A session a seat started on an issue stays in the issue's repository.
 
 When the senior ends, its launcher starts the junior (README, "The chain"). What it leaves, a pass
 starts, or a Claude Code session or a shell on that host, which finds it in the report of a session
@@ -851,10 +850,10 @@ each `CHANGELOG.md` the diff changes. A repository without that file owes no cha
 ## The stalled label
 
 A repository that calls crate-workflows' `stale-pull-requests.yml` (README, "Stale pull requests")
-labels a pull request `stalled` when nothing has happened on it for the idle period, and comments
-asking the owner on its owner line to report progress or release the lane. The label is the
-repository-local sign of a quiet lane. `script/stale_lanes` is the finer test: it also reads the
-owner line, running checks and the merge queue, over a far shorter idle time.
+labels a pull request `stalled` when nothing has happened for the idle period, and comments asking
+its owner to report progress or release the lane. The label is the sign of a quiet lane.
+`script/stale_lanes` is the finer test: it reads the owner line, running checks and the merge queue,
+over a shorter idle time.
 
 - The owner it names reports progress on the pull request, or releases the lane (owner `none`,
   with the time). Either removes the label on the workflow's next run, and so does a hold label
@@ -870,7 +869,7 @@ owner line, running checks and the merge queue, over a far shorter idle time.
 The same workflow puts a second label on a pull request that conflicts with its base, is armed and
 BEHIND, is armed with a failing required check, or is a draft whose body has no visible
 `Blocked on:` line. It takes the label off when none of these holds. The caller's `blocked-label`
-input names the label.
+input names it.
 
 - **The sweep puts `stuck`** where the caller passes `stuck`, as `nifeos/agent_workflow` does, or
   names no label and pins a crate-workflows release after v36. There `stuck` holds nothing, and
@@ -1120,9 +1119,10 @@ Each sweep runs these steps:
    local state holds `parked: sweep (watch queued)` while `script/opencode_junior status` prints a
    `queued` line whose `owner=` is its launcher's owner string keeps its row and gets no line.
    Nothing waits for the next sweep. A review on the review queue is a mover that needs no row.
-10. Update the local state for every annotation the sweep changed, run `script/ownership_table` to
-    render the table, and report one line: open, armed, with a lane, parked, and what moved. Under
-    opencode, end the report with the `WAITING watch` lines "The watch run" gives, one per line.
+10. Update the local state for each changed annotation, run `script/ownership_table` to render the
+    table, and report one line: open, armed, with a lane, parked, and what moved. Under opencode,
+    end the report with the `WAITING watch` lines "The watch run" gives, one per line.
+11. Run `script/pull_request_figures` in a checkout of nifeos/agent_workflow and report its lines.
 
 ### Waiting
 
@@ -1339,6 +1339,8 @@ test says: close it, or file the work that is left.
 When tests 1 and 2 hold and a repository has none of these,
 `script/orchestrator pass` also seats an owner there when an untriaged issue does not wait on its
 author (`agents/repo-owner/scripts/triage.py`, `for_owner`).
+
+A pass also seats a repository for an unread finding of `findings.py` (`script/orchestrator_pass.py`).
 
 It seats one owner at a time, save as this paragraph says below, and only while
 `script/opencode_junior status` prints `slots <used>/<total>` with `<used>` below `<total>`; when
