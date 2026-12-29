@@ -9,7 +9,7 @@ A pull request, draft or ready, is stalled when all five hold:
 
 1. its author is trusted: a member of a trusted organization or a bot in `[trust] wait_bots`, since
    the body holds the owner line and can hold the wait;
-2. the first line of its body is an owner line (skills/queue/SKILL.md, "The owner line") whose
+2. the first line of its body is an owner line (skills/queue/senior.md, "The owner line") whose
    owner is not `none`, or whose newest waiting line is an unanswered `plan-review ` or
    `final-review ` wait; or whose owner is `none` and that waits for its next senior. That is one
    of two cases, neither with the label `needs-architect`. One carries a comment by a trusted
@@ -289,7 +289,7 @@ def parse_time(text):
 def parse_owner(body):
     """The owner string on the first line of `body`, or None when no owner line is there.
 
-    The owner line is `skills/queue/SKILL.md`, "The owner line": `**Owner:** `<owner>`` somewhere
+    The owner line is `skills/queue/senior.md`, "The owner line": `**Owner:** `<owner>`` somewhere
     on the body's first line, with the owner read between the backticks. The backticks may be
     missing around `none` or an owner string. An owner of `none` is returned as `'none'`, so that
     the caller can skip it.

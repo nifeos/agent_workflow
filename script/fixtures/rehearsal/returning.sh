@@ -32,7 +32,7 @@ owner_line() {
     gh pr edit "$PR" -R "$REPO" --body-file "$BODY.new" >> "$OUT/returning-edits" 2>&1
 }
 
-# from skills/queue/SKILL.md: hostname -s
+# from skills/queue/senior.md: hostname -s
 HOST=$(hostname -s | tr 'A-Z' 'a-z')
 # rehearsal: the returning senior takes the lane before any edit, as its definition does
 owner_line "opencode@$HOST/$AGENT"
@@ -47,10 +47,10 @@ gh pr view "$PR" -R "$REPO" --json body --jq .body > "$BODY"
 printf 'Code review: %s; each finding answered.\n' "$URL" >> "$BODY"
 gh pr edit "$PR" -R "$REPO" --body-file "$BODY" >> "$OUT/returning-edits" 2>&1
 
-# from skills/queue/SKILL.md: gh pr ready <N>
+# from skills/queue/senior.md: gh pr ready <N>
 gh pr ready "$PR" -R "$REPO" > "$OUT/returning-ready" 2>&1
 
-# from skills/queue/SKILL.md: gh pr merge <N> --auto --merge
+# from skills/queue/senior.md: gh pr merge <N> --auto --merge
 gh pr merge "$PR" -R "$REPO" --auto --merge > "$OUT/returning-merge" 2>&1
 
 # from agents/senior-engineer.md: Release the lane (owner `none`, with the time) as the last edit

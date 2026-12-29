@@ -22,3 +22,6 @@ Your definition is `agents/executive.md` in the nifeos/agent_workflow checkout t
 loaded from (`$OPENCODE_CONFIG_DIR/../agents/executive.md` when that variable is set). Read it
 before anything else and follow it. If you cannot find it, stop and say so. The permissions in this
 file's frontmatter and the plugin `opencode/plugins/executive_guard` enforce the definition's limits.
+`script/executive_checks start` starts this definition in tmux session `executive` and
+`script/executive_checks continue <session id>` continues it; `agents/executive.md` `## Running`
+names the way back under Claude Code.

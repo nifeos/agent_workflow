@@ -13,7 +13,8 @@ on those repositories is split between agents reads them as the job descriptions
   limits, its report and the skills it loads.
 - `agents/<role>/scripts/`: the action scripts the role owns, one action each, with their templates
   and fixtures. `script/owners.json` registers every action to one script and one owner.
-- `skills/<name>/SKILL.md`: procedures that more than one role follows.
+- `skills/<name>/SKILL.md`: procedures that more than one role follows. `skills/queue/senior.md` is
+  the page of the queue skill that a senior reads in its place.
 - `script/`: the checks this repository runs on itself, and the scripts the agents run.
 - `opencode/`: the opencode configuration and the generated definitions every role runs under
   during quota mode, and that a bracketed lane's junior runs under detached
@@ -620,7 +621,7 @@ another name: the launcher supplies a model's whole trailer, and no model compos
 refusal names the rule, why, and what to do instead.
 
 The hook also refuses `git commit` and `git push` in a worktree whose open pull request names
-another owner (`skills/queue/SKILL.md`, "The owner line"), or, once this machine's ledger knows the
+another owner (`skills/queue/senior.md`, "The owner line"), or, once this machine's ledger knows the
 caller, an owner that is not an agent's UUID in that ledger ("Agent IDs" below). It reads the owner
 with one cached `gh` lookup per commit or push, allows when offline or when no pull request exists,
 and lets a junior work under its senior: a `junior-engineer` whose ancestors in the ledger include
@@ -1720,12 +1721,15 @@ requests by their own rules.
 
 The executive's hourly dial check and daily waits check run from systemd user timers of the host,
 not from the executive session. `script/executive_checks` starts one short executive run for a
-check and installs or removes the timers:
+check, starts or continues the executive under opencode (`start`, `continue <session id>`), and
+installs or removes the timers:
 
 ```
 script/executive_checks dial
 script/executive_checks waits
 script/executive_checks set <dial> <value>
+script/executive_checks start
+script/executive_checks continue <session>
 script/executive_checks timer on
 script/executive_checks timer off
 ```
@@ -1788,6 +1792,35 @@ unit files `agent-workflow-executive-dial.service`, `agent-workflow-executive-di
 `agent-workflow-executive-waits.service` and `agent-workflow-executive-waits.timer`;
 `executive-message.md`; and in `script/orchestrator`, `executive_message_lines`, `MESSAGE_FILE` and
 `MESSAGE_SIZE_MAX`.
+
+Names minted 2026-12-29 (UTC) by lane/932-executive-opencode, provisional: the commands `start` and
+`continue <session>` of `script/executive_checks`, the tmux session `executive`, the skill
+`executive-orders`, and `gateway_environment`, `executive_session`, `session_environment` and
+`run_session`.
+
+## The executive
+
+The executive is the architect's partner session, defined by `agents/executive.md`. Under opencode,
+`script/executive_checks start` starts it in tmux session `executive` from the checkout root on the
+host's route file's model (`OPENCODE_CONFIG`), and `script/executive_checks continue <session id>`
+continues an opencode session. The route-file model rule is for `start`:
+`gateway/deepseek-v4.1-flash-max` when the route file declares
+`providers.gateway.models["deepseek-v4.1-flash-max"]`, else the one model the route file names for
+the executive, else `vercel/deepseek/deepseek-v4.1-flash-1214`. A continued session keeps the model
+stored with it; a new `start` is the way to change it. Under Claude Code,
+`claude --agent executive` from the checkout is the way back, and `model: inherit` runs it on the
+model the session inherits; there neither `script/executive_guard` nor the opencode permissions
+run, so the limits hold by the definition's text alone. The link `.claude/agents/executive.md`
+keeps one definition for both harnesses. Under opencode, the permissions in
+`opencode/agents/executive.md` and `script/executive_guard` with its plugin enforce the definition's
+limits; a file `executive-guard.report` directly in the policy folder puts the guard in report
+mode, which appends to `executive-guard.log` beside the policy file and allows the call, as
+`## The executive's checks` says.
+
+An order from a deeper session has the four-part form in `skills/executive-orders/SKILL.md` and
+`## Orders` of `agents/executive.md`: what to do, in what order, what must not change, and
+`Done when`. The executive reads it back, asks the architect one question where a part is unclear,
+carries it out in that order, checks `Done when`, and reports each part.
 
 ## The promoted commit
 
@@ -2299,7 +2332,7 @@ sweep runs it and puts its lines in the report (`skills/queue/SKILL.md`, step 11
 `.github/workflows/stale-pull-requests.yml` in partsfoundry/crate-workflows is a reusable workflow
 that labels a pull request `stalled` when nothing has happened on it for the idle window, and each
 time it does, posts the caller's message. This repository's message asks the owner on the pull
-request's **Lane:** line (`skills/queue/SKILL.md`, "The owner line") to report progress or release
+request's **Lane:** line (`skills/queue/senior.md`, "The owner line") to report progress or release
 the lane. Any activity (a push, a comment, a body edit, a label) removes the label at the next run.
 It runs `actions/stale` on a hosted runner with the built-in `GITHUB_TOKEN`, and:
 
