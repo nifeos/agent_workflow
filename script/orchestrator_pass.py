@@ -4334,13 +4334,6 @@ class Round:
         if self.board is None:
             return {}
         cap = self.cap()
-        try:
-            board_refs = self.read(lambda: {
-                f"{node['repository']['nameWithOwner']}#{node['number']}".lower()
-                for node in self.board})
-        except ReadFailed as err:
-            self.count('unblock-unread', str(err))
-            return {}
 
         def asks_any():
             for pull in cap.counted(self.board, lambda _author: True):
@@ -4354,6 +4347,9 @@ class Round:
             return False
 
         try:
+            board_refs = self.read(lambda: {
+                f"{node['repository']['nameWithOwner']}#{node['number']}".lower()
+                for node in self.board})
             if not self.read(asks_any):
                 return {}
             trusted = cap.trusted_by(self.trust(scripts), scripts.trust,
@@ -4427,9 +4423,7 @@ class Round:
         order_map = graph.get('order') or {}
         grouped = {}
         for end, (_key, label, between) in found_ends.items():
-            issue = issues.get(end)
-            if issue is None:
-                continue
+            issue = issues[end]
             entry = order_map.get(end)
             level = entry.get('level') if isinstance(entry, dict) else None
             rank = levels.index(level) if level in levels else -1
@@ -15671,6 +15665,44 @@ def selftest(junior, module):
                        (any(part.startswith('unblock-unread') for part in blocker_r.parts),
                         'o/a' in seated_in(blocker_r), blocker_r.code),
                        (True, True, 0))
+
+            with lanes():
+                blocker_world = World('nifeos/s', 'o/a')
+                blocker_world.waiting_fails = True
+                remember(checked={'nifeos/s': blocker_checked})
+                blocker_gh = Board(blocker_draft(), world=blocker_world)
+                blocker_r = blocker_pass(blocker_world, gh=blocker_gh)
+                expect('blocker unread: graph',
+                       (any(part.startswith('unblock-unread') for part in blocker_r.parts),
+                        'o/a' in seated_in(blocker_r), blocker_r.code),
+                       (True, True, 0))
+
+            with lanes():
+                blocker_world = World('nifeos/s', 'o/a')
+                remember(checked={'nifeos/s': blocker_checked})
+                blocker_gh = Board(
+                    blocker_draft(),
+                    blocker_draft(body='', number=8, draft=False),
+                    world=blocker_world)
+                blocker_node = next(one for one in blocker_world.lanes
+                                    if one['number'] == 8)
+                blocker_node['repository'] = {'nameWithOwner': 'nifeos/s'}
+                del blocker_node['headRefName']
+                blocker_r = blocker_pass(blocker_world, gh=blocker_gh)
+                expect('blocker unread: chain ends',
+                       (any(part.startswith('unblock-unread') for part in blocker_r.parts),
+                        'o/a' in seated_in(blocker_r), blocker_r.code,
+                        not any(part.startswith('unblocks') for part in blocker_r.parts)),
+                       (True, True, 0, True))
+
+            with lanes():
+                blocker_world = World('nifeos/s')
+                remember(checked={'nifeos/s': blocker_checked})
+                seat_ran('1', 'nifeos/s', minutes=10, lane=False, started=120)
+                blocker_gh = Board(blocker_draft(), world=blocker_world)
+                blocker_r = blocker_pass(blocker_world, gh=blocker_gh)
+                expect('blocker rests after an ended seat',
+                       blocker_no_seat(blocker_r), ([], []))
 
             with lanes():
                 blocker_world = World('nifeos/s')
