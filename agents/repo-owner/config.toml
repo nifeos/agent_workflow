@@ -204,6 +204,18 @@ non_public = true
 model = "claude-code/claude-opus-5.5"
 non_public = true
 
+[[models.capabilities.security-plan-review-again]]
+model = "claude-code/claude-sonnet-5.6"
+non_public = true
+
+[[models.capabilities.security-plan-review-again]]
+model = "claude-code/claude-opus-5.6"
+non_public = true
+
+[[models.capabilities.security-plan-review-again]]
+model = "claude-code/claude-opus-5.5"
+non_public = true
+
 [[models.capabilities.low-risk-review]]
 route = "pull-request-reviewer"
 non_public = true

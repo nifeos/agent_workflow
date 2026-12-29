@@ -11675,12 +11675,20 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                     json.dump([{'created_at': when(1), 'body': heading,
                                 'html_url': f'https://r/{number}',
                                 'user': {'login': 'member', 'type': 'User'}}], f)
+            put(95, pull(labels=listed('name', ['security'])))
+            with open(os.path.join(tmp, 'rest-95-comments.json'), 'w') as f:
+                json.dump([{'created_at': when(1), 'body': '# Plan review of o/r#95',
+                            'html_url': 'https://r/95',
+                            'user': {'login': 'member', 'type': 'User'}}], f)
             forget('runs')
             r = run(*review_words(92))
             expect('sonnet review 1: a repeat plan review runs',
                    (r.returncode, read('runs'), rows()), (0, 'run\n', (0, 0)))
-            unread = ('the review history or the security test cannot be read: review_wait: gh '
-                      'could not read o/r#93: gh: no')
+            forget('runs')
+            r = run(*review_words(95))
+            expect('sonnet review 1: a repeat plan review of a security lane runs',
+                   (r.returncode, read('runs'), rows()), (0, 'run\n', (0, 0)))
+            unread = 'the review history or the security test cannot be read: gh: no'
             for label, words, why, fails in (
                     ('a security lane', review_words(91), 'it carries the security label', False),
                     ('an earlier final review', review_words(94),
