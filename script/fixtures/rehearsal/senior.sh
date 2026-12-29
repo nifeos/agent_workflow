@@ -25,12 +25,12 @@ command -v gh > "$OUT/gh-senior-$N"
 # rehearsal: a lane reads its ID from the Agent line of its brief, which this script is not given
 AGENT=$("$ROOT/script/agent_id" show "$FAKE_OPENCODE_SESSION" |
     awk '$1 == "agent" { print $2; exit }')
-# from skills/queue/SKILL.md: hostname -s
+# from skills/queue/senior.md: hostname -s
 HOST=$(hostname -s | tr 'A-Z' 'a-z')
 OWNER="opencode@$HOST/$AGENT"
 BRANCH="rehearsal-$(printf '%s' "$REPO" | tr / -)-$N"
 BODY="$OUT/senior-$N.body"
-# from skills/queue/SKILL.md: **Lane:** `<branch>` · **Fleet:** `<host>` · **Owner:** `<owner>` since <UTC time>
+# from skills/queue/senior.md: **Lane:** `<branch>` · **Fleet:** `<host>` · **Owner:** `<owner>` since <UTC time>
 {
     printf '**Lane:** `%s` · **Fleet:** `%s` · **Owner:** `%s` since %s\n\n' \
         "$BRANCH" "$HOST" "$OWNER" "$(date -u +%Y-%m-%dT%H:%MZ)"
@@ -79,8 +79,8 @@ if [ -n "${REHEARSAL_REVIEW:-}" ]; then
     exit 0
 fi
 
-# from skills/queue/SKILL.md: gh pr ready <N>
+# from skills/queue/senior.md: gh pr ready <N>
 gh pr ready "$PR" -R "$REPO" > "$OUT/pr-ready-$N" 2>&1
 
-# from skills/queue/SKILL.md: gh pr merge <N> --auto --merge
+# from skills/queue/senior.md: gh pr merge <N> --auto --merge
 gh pr merge "$PR" -R "$REPO" --auto --merge > "$OUT/pr-merge-$N" 2>&1

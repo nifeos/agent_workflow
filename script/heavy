@@ -32,9 +32,10 @@ is not overtaken by small ones, and a small one can wait behind a large one.
 
 With `OPENCODE_JUNIOR_CALL_SECONDS` and `OPENCODE_JUNIOR_CALLS` set, on Linux the call is a short
 call: it returns with status 76 after that many seconds while its command goes on, and an identical
-call later returns to the same run, prints its whole output and exits with its status. The
-launcher that sets these variables, and the policy that governs them, are work of #763. `--wait`
-counts over all the calls of one run, and the run keeps its place in the queue between them.
+call later returns to the same run, prints its whole output and exits with its status.
+`script/opencode_junior` sets these variables, from `[budget] call_seconds` of the host's policy.
+`--wait` counts over all the calls of one run, and the run keeps its place in the queue between
+them.
 
 The command is started with `exec`, so the process ID, the terminal, the working directory, signals
 and the exit status are the command's own. Under short calls this does not hold for the process ID,
@@ -180,11 +181,20 @@ def parse_call(arguments):
     return memory, DEFAULT_WAIT if wait is None else wait, rest[1:]
 
 
+def find_runtime_directory():
+    """Set XDG_RUNTIME_DIR to `/run/user/<uid>` when it is unset and that directory exists."""
+    runtime = f"/run/user/{os.getuid()}"
+    if not os.environ.get("XDG_RUNTIME_DIR") and os.path.isdir(runtime):
+        os.environ["XDG_RUNTIME_DIR"] = runtime
+
+
 def user_manager():
     """The directory of the user manager's cgroup. Refuses with exit 69 when it cannot serve."""
     def unable(why):
-        return Refusal(69, f"heavy: cannot reserve memory: {why}. Nothing was started; on this "
-                           "host run heavy commands one at a time.")
+        refusal = Refusal(69, f"heavy: cannot reserve memory: {why}. Nothing was started; on this "
+                              "host run heavy commands one at a time.")
+        refusal.why = why
+        return refusal
 
     def output(*command):
         try:
@@ -308,9 +318,7 @@ def call(arguments):
     if memory > limit:
         raise Refusal(2, f"heavy: --memory {size_text(memory)} is above the limit of "
                          f"{size_text(limit)}")
-    runtime = f"/run/user/{os.getuid()}"
-    if not os.environ.get("XDG_RUNTIME_DIR") and os.path.isdir(runtime):
-        os.environ["XDG_RUNTIME_DIR"] = runtime
+    find_runtime_directory()
     manager = user_manager()
     slice_name = os.environ.get("HEAVY_SLICE") or SLICE
     if inside(slice_name):

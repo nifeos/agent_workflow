@@ -49,7 +49,8 @@ app = "reviewer"
 
 # checks, statuses and actions read: the shepherd reads check results and run logs. issues write: it
 # writes the ownership-table issue and closes the issues `script/merge_records` names. actions
-# write: it re-runs a failed job once (`skills/queue/SKILL.md`, "Routing"). contents write: enabling
+# write: it re-runs a failed job once (`skills/queue/senior.md`, "Routing for a senior"). contents
+# write: enabling
 # auto-merge was refused without it on the canary and allowed with it.
 [roles.shepherd]
 permissions = { pull_requests = "write", issues = "write", actions = "write", contents = "write", checks = "read", statuses = "read" }
@@ -69,7 +70,7 @@ token = false
 permissions = {}
 token = false
 
-# no token from this table: the architect chooses the harness, model and permissions at launch.
+# no token from this table: the architect chooses the harness and model at launch; under opencode its permissions are those of opencode/agents/executive.md.
 [roles.executive]
 permissions = {}
 token = false

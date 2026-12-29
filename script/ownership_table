@@ -56,7 +56,7 @@ not read. Its mover is `queue`, its local annotation or `none (unclaimed)`.
 THE MOVER. GitHub records movement in two forms, and the local state adds two:
 
 1. `queue` when the pull request is armed: a merge-queue entry, or auto-merge set ("Armed" in
-   `skills/queue/SKILL.md`). The queue moves it whatever its owner line says, and an armed pull
+   `skills/queue/senior.md`). The queue moves it whatever its owner line says, and an armed pull
    request renders `queue` even when the local state holds a `parked` or `watcher` annotation;
 2. otherwise a `parked` annotation renders its stored string exactly, `parked: sweep`,
    `parked: sweep (<reason>)`, `parked: architect <link>` or `parked: bench <issue>`;
@@ -396,7 +396,7 @@ def locked(path):
 def parse_owner(body):
     """`(owner, since)` from the first line of `body`, either None when it gives none.
 
-    The owner line is `skills/queue/SKILL.md`, "The owner line": `**Owner:** `<owner>`` on the
+    The owner line is `skills/queue/senior.md`, "The owner line": `**Owner:** `<owner>`` on the
     body's first line, with `since <2026-12-14T05:50Z>` after it. The backticks may be missing
     around `none` or an owner string. An empty owner is None.
     """
