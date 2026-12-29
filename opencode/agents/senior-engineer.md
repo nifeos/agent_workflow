@@ -88,25 +88,28 @@ yourself otherwise is a pull request's body or a comment.
    finding, or say on the pull request why not, then record the review.
    For a Flash lane, or a Sonnet senior that took one over, both reviews are due, whatever the
    scope, unless the work is mechanical (the last paragraph of this step) and is not a security
-   lane. Name no `--model`: `script/review_wait` picks it. It gives Claude Sonnet for a plan review
-   of a lane that is not security work, DeepSeek V4.1 Flash 1214 for the final review of a low-risk
-   pull request (`script/review_wait class <owner>/<repo>#<N>` says whether it is one), and Claude
-   Opus for every other review. The Claude models run under Claude Code. Any other reviewer on
-   Flash 1214 is not a plan or final review. You start the reviewer
+   lane. Name no `--model`: the model comes from the capability settings (`[models.capabilities]` in the
+   repo-owner configuration), whose defaults are the models named here: Claude Sonnet 5.6 for a
+   plan review of a lane that is not security work, DeepSeek V4.1 Flash 1214 for the final review
+   of a low-risk pull request (`script/review_wait class <owner>/<repo>#<N>` says whether it is
+   one), and Claude Opus 5.6 for every other review. The Claude models run under Claude Code. Any
+   other reviewer on Flash 1214 is not a plan or final review. You start the reviewer
    yourself through the launcher, the one way an agent starts a session: from a checkout of
    nifeos/agent_workflow, in one foreground shell call whose tool timeout is 3600000 ms, run
    `script/review_wait run <owner>/<repo>#<N> -- start <worktree> <brief-file> --agent
    pull-request-reviewer --parent <your uuid> --line --timeout 3000`, which is the launcher's start
    with a waiter on the reviewer's exit. It prints `review-landed <url>` when a review is on the
    pull request, `review-missing` when the reviewer ended and left no review that counts (a failure:
-   report it and start no second reviewer for that wait), `review-queued` when no slot is free, or
-   when a Sonnet or Flash run left no review that counts and too little time is left for the run on
-   Opus (in both
-   cases the review starts without you: post the wait, release the owner line and end, as below),
-   and `review-refused` when the launcher started none for another reason. A review that Opus 5.6
-   declines it starts once more itself, on Opus 5.5, and a Sonnet or Flash run that ends without a
-   review runs once more on Opus. So does a Flash review of a pull request that stopped being
-   low-risk while the review ran, since that review does not count.
+   report it and start no second reviewer for that wait), `review-queued` when no slot is free,
+   when no entry of the capability can answer (the review waits and names its reason in
+   `script/orchestrator status`), or when a review of the first entry of `plan-review` or a
+   low-risk review left no review that counts and too little time is left for the next entry (in
+   all cases the review starts without you: post the wait, release the owner line and end, as
+   below), and `review-refused` when the launcher started none for another reason. A review starts
+   again on the next entry of its capability when one leaves no review or cannot answer: with the
+   defaults Opus 5.6 then Opus 5.5, Sonnet then Opus 5.6, and a low-risk review DeepSeek then Opus.
+   A low-risk review of a pull request that stopped being low-risk while the review ran does not
+   count and the next entry comes from `code-review`.
    The review of such a second run says so; when `review_wait` prints that
    it does not say so, put the line it prints on the pull request yourself. The brief is one line,
    `plan` or `final` and the pull request's URL, and nothing else, also for a repeat; a longer plan
@@ -406,10 +409,11 @@ every commit after the one it read is one of these three:
   review describes without giving its text, nor any other edit in the same commit, however trivial.
   When you cannot tell, it is not this.
 
-A final review on DeepSeek V4.1 Flash 1214 says so in a line under its heading, `This pull request
-is low-risk, and DeepSeek V4.1 Flash 1214 reviewed it.`, or in a comment that you put there. It is
-clean only while `script/review_wait class <owner>/<repo>#<N>` prints `low-risk` at the current
-head. When that prints anything else, the final review runs again first, whatever the commits are.
+A final review of a low-risk pull request says so in a line under its heading, `This pull request
+is low-risk, and <model name> reviewed it.`, whatever the model, or in a comment that you put
+there. It is clean only while `script/review_wait class <owner>/<repo>#<N>` prints `low-risk` at
+the current head. When that prints anything else, the final review runs again first, whatever the
+commits are.
 
 After any other commit, a merge with a resolved conflict included, the final review runs again
 first. `ruling.py release` still needs a review at the current head (`skills/writing/SKILL.md`,

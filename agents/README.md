@@ -72,6 +72,14 @@ as `agents/senior-engineer.md` ("The bracket") says.
 `TRAILERS` row, or a route `opencode/opencode.json` does not pin is a refusal:
 `script/opencode_junior agent` and `check` exit 1, and the launcher never substitutes another model.
 
+Which model serves a review comes from `[models.capabilities]` in the repo-owner configuration
+(`agents/repo-owner/config.toml`): the capability names are `plan-review`, `plan-review-again`,
+`code-review`, `security-review` and `low-risk-review`, each an ordered list of entries with
+`model` or `route`, `non_public` and `runs`. `script/model_capabilities` reads the settings and
+`script/review_wait` chooses the first entry that can answer; its defaults keep every role's model
+and the review models named in `agents/senior-engineer.md` step 5. The launcher, effort and panels
+are #876.
+
 ## Quota mode
 
 When the Claude subscription's limit is reached (the docstring of
