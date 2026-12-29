@@ -53,7 +53,7 @@ could not be read. CI runs it on every pull request, and a pull request merges o
 `script/lane_tokens --selftest`, `script/dependency_verdict --selftest`,
 `script/merge_records --selftest`, `script/block_edit --selftest`, `script/trial_cost --selftest`,
 `script/pin_drift --selftest`, `script/permission_probe --selftest`,
-`script/pull_request_body --selftest`,
+`script/pull_request_body --selftest`, `script/post_review --selftest`,
 `script/installation_token --selftest`, `script/app_installations --selftest`,
 `script/sandbox --selftest`, `script/sandbox_egress.py --selftest`,
 `script/sandbox_model.py --selftest`, `script/sandbox_token.py --selftest`,
@@ -897,6 +897,15 @@ list changes, and a match closes it. The issue names each installation's setting
 repositories to add and to remove, and it counts private repositories without naming them. It
 holds no run time, so a mismatch that persists leaves it alone, and a failed read touches no issue.
 The repo owner of that repository runs it at most once a day.
+
+### The final review
+
+`script/post_review` posts a final review in nifeos or partsfoundry, taking the event from the
+review text: `merge as is` is an approval; a Blocking finding or `do not merge until the blocking
+items are fixed` is a request for changes; `merge after the should-fix items` or `needs the
+architect`, with no Blocking finding, is a comment. The review posts through the reviewer App, and
+a later review dismisses an earlier approval or request for changes that it contradicts. The login
+never approves: without an App token it posts a comment. Nothing requires the approval yet (#686).
 
 ## Heavy commands
 

@@ -54,6 +54,10 @@ SET_PRIORITY_MUTATION = '36778f020ed7598f832bdd19fd542bcb3f8c1f1dd12cfb1a3250c65
 SET_TYPE_MUTATION = 'd53e32d86c40006773d1208810ed4b465c919e06db9281119254d5689e6d875b'
 # QUERY in script/pr_wait
 PR_WAIT_QUERY = 'ba9422e1bcbc63dc1b8d540640765bb1e6193e09c32bd5a46605488d7e694202'
+# QUERY in script/post_review
+POST_REVIEW_QUERY = '05082e17ce162808f0c696a893dc1f40b5c4350f67969a95dc9c068cdc8bb422'
+# PENDING in script/post_review
+POST_REVIEW_PENDING = '5d10728c6a30c916e532b457ea829f3a8647ecaf7886c5976cecc0edcf9545d7'
 # QUERY in script/stable
 STABLE_QUERY = '1929755cb17d855a525c4bc885f25af6349a0f886ffb082f2815f64e690eda09'
 # CANARY_QUERY in script/stable
@@ -89,6 +93,8 @@ REFUSALS_CALL = ([], {'owner': '-f', 'name': '-f', 'number': '-F'})  # deps.refu
 WAITING_CALL = (['--paginate', '--slurp'], {'search': '-f'})  # deps.waiting_graph
 REFUSALS_OF_CALL = ([], {'owner': '-f', 'name': '-f'})  # deps.read_refusals_of
 PR_WAIT_CALL = ([], {'owner': '-F', 'name': '-F', 'n': '-F'})  # snapshot; no page follows here
+POST_REVIEW_CALL = ([], {'owner': '-f', 'name': '-f', 'number': '-F'})  # post_review.read
+POST_REVIEW_PENDING_CALL = ([], {'o': '-f', 'r': '-f', 'n': '-F'})  # post_review.pending_lines
 DELETE_LABEL_CALL = ([], {'id': '-f'})  # drop_lock
 # unfinished_cap.read; no page follows here
 UNFINISHED_CALL = ([], {'q': '-f', 'owner': '-f', 'name': '-f', 'number': '-F'})
@@ -497,7 +503,8 @@ def graphql(state, words, jq):
              REFUSALS_QUERY: REFUSALS_CALL, REFUSALS_OF_QUERY: REFUSALS_OF_CALL,
              WAITING_QUERY: WAITING_CALL,
              NATIVE_QUERY: NATIVE_CALL,
-             SET_PRIORITY_MUTATION: SET_PRIORITY_CALL, SET_TYPE_MUTATION: SET_TYPE_CALL}
+             SET_PRIORITY_MUTATION: SET_PRIORITY_CALL, SET_TYPE_MUTATION: SET_TYPE_CALL,
+             POST_REVIEW_QUERY: POST_REVIEW_CALL, POST_REVIEW_PENDING: POST_REVIEW_PENDING_CALL}
     wanted = calls.get(known)
     if wanted is None:
         raise Unmatched()
@@ -513,6 +520,14 @@ def graphql(state, words, jq):
         if values['q'] not in (BOARD_SEARCH, OPEN_BOARD_SEARCH):
             raise Unmatched('graphql search')
         return board(state, values['q'] == BOARD_SEARCH)
+    if known == POST_REVIEW_QUERY:
+        repository(state, f'{values["owner"]}/{values["name"]}')
+        return {'data': {'repository': {'defaultBranchRef': {'name': 'main'}, 'pullRequest': {
+            'state': 'OPEN', 'headRefOid': '0' * 40, 'baseRefName': 'main',
+            'timelineItems': {'nodes': []}}}}}
+    if known == POST_REVIEW_PENDING:
+        repository(state, f'{values["o"]}/{values["r"]}')
+        return {'data': {'repository': {'pullRequest': {'reviews': {'nodes': []}}}}}
     if known == WAITING_QUERY:
         if values['search'] != 'is:issue is:open org:nifeos org:partsfoundry':
             raise Unmatched('graphql search')
@@ -595,6 +610,7 @@ def add_entry(github, found, kind, name, anchor, stamp, body, **fields):
     """Add to the `comments` or `reviews` of the pull request `found`, and give the entry."""
     entries = found.setdefault(kind, [])
     entry = {stamp: datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
+             'id': len(entries) + 1,
              'body': body, 'node_id': f'{name}#{found["number"]} {kind} {len(entries) + 1}',
              'html_url': f'https://github.com/{name}/pull/{found["number"]}'
                          f'#{anchor}-{len(entries) + 1}',
@@ -623,16 +639,23 @@ def editors(state, words, jq):
 
 
 def post_review(state, words):
-    """`api repos/<o>/<r>/pulls/<N>/reviews` with its three `-f` fields, in their order."""
-    match = re.fullmatch(r'repos/([^/?]+/[^/?]+)/pulls/([0-9]+)/reviews', words[0])
-    commit = re.fullmatch(r'commit_id=([0-9a-f]{40})', words[2])
-    if (not match or not commit or words[1::2] != ['-f', '-f', '-f']
-            or words[4] != 'event=COMMENT' or not words[6].startswith('body=')):
+    """`api -X POST repos/<o>/<r>/pulls/<N>/reviews --input -` with JSON on stdin."""
+    match = re.fullmatch(r'repos/([^/?]+/[^/?]+)/pulls/([0-9]+)/reviews', words[2])
+    try:
+        body = json.loads(sys.stdin.read())
+    except ValueError:
+        raise Unmatched('review input is not JSON')
+    if (not match or not isinstance(body, dict)
+            or set(body) != {'commit_id', 'event', 'body', 'comments'}
+            or not re.fullmatch(r'[0-9a-f]{40}', str(body.get('commit_id')))
+            or body.get('event') != 'COMMENT'
+            or not isinstance(body.get('body'), str)
+            or not isinstance(body.get('comments'), list)):
         raise Unmatched('review call')
     name = match.group(1)
     found = pull_request_item(state, name, int(match.group(2)))
     return add_entry(state, found, 'reviews', name, 'pullrequestreview', 'submitted_at',
-                     words[6][len('body='):], commit_id=commit.group(1), state='COMMENTED')
+                     body['body'], commit_id=body['commit_id'], state='COMMENTED')
 
 
 def rest_list(state, words, jq):
@@ -677,7 +700,8 @@ def api(state, words):
         if org not in state['members']:
             raise Unmatched(f'unknown organization {org}')
         return emit([{'login': login} for login in state['members'][org]], jq)
-    if len(words) == 7 and words[0].endswith('/reviews') and jq is None:
+    if (len(words) == 5 and words[:2] == ['-X', 'POST'] and words[2].endswith('/reviews')
+            and words[3:] == ['--input', '-'] and jq is None):
         return emit(post_review(state, words))
     match = re.fullmatch(r'repos/([^/?]+/[^/?]+)/labels', words[0] if words else '')
     if match:

@@ -1496,6 +1496,9 @@ def reviewer_refused(scenario, tmp, out, env):
                     (issue.get('state'), issue.get('state_reason')), ('CLOSED', 'completed'))
     scenario.expect('step 7: the owner of the pull request is `none`', owner_released(), True)
     reviews = numbered(3).get('reviews') or [{}]
+    scenario.expect('step 7: the review-post output says no approval',
+                    '; no approval: ' in read_text(os.path.join(folder, 'review-post')), True)
+    scenario.expect('step 7: the review is COMMENTED', reviews[0].get('state'), 'COMMENTED')
     scenario.expect('step 7: the body records the review',
                     f'Code review: {reviews[0].get("html_url")}; each finding answered.'
                     in numbered(3).get('body', ''), True)
