@@ -65,9 +65,10 @@ positive count in `checkRunCountsByState` or `statusContextCountsByState` for on
 
 Each of the others is a task.
 
-THE REASON OF A DRAFT. Two kinds of lane belong to a Claude senior: `opus`, where
-`sonnets.opus_lane` is true, and else `sonnet`, where `fallback.newest_stop` is not None. For
-these, `claude_reason` takes the place of `opus_reason`:
+THE REASON OF A DRAFT. Two kinds of lane could belong to a Claude senior: `opus`, where
+`sonnets.opus_lane` is true (no lane now, since `classes` is None; the path stays with the Opus
+senior for nifeos/agent_workflow#867), and else `sonnet`, where `fallback.newest_stop` is not
+None. For these, `claude_reason` takes the place of `opus_reason`:
 
 1. No owner line, or an owner other than `none`: the reasons of `opus_reason` today, with
    `Claude Opus` or `Claude Sonnet` by kind. Tasks.
