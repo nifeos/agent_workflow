@@ -343,7 +343,8 @@ issue on which no lane may start any more (`refuse_taken_issue`): both when it i
 `drain` starts it, which then drops it. The run counts under the seat's owner string for
 `per_owner`, its state has no `seat_session`, and the end of the seat does not stop it. Names
 `--request`, `requested_by`, `REQUESTED_REASON` and `refuse_taken_issue` are provisional, minted
-2026-12-27 (UTC) in nifeos/agent_workflow#788.
+2026-12-27 (UTC) in nifeos/agent_workflow#788; `refuse_issue_start` is provisional, minted
+2026-12-29 (UTC) in nifeos/agent_workflow#943.
 
 `stop <session> --parent <uuid>` ends a run of this launcher for the agent that started it, and
 prints `stopped <session>` when the run has ended. Only the agent that the ledger records as the
@@ -500,20 +501,24 @@ never `seat`.
 
 Without `--detach`, `--issue` names the issue for the cap on unfinished pull requests and for the
 refusal of an ordinary engineer on private security work (`private_reason`, "THE OPUS SENIOR"),
-and makes no seat lane. A detached start with `--issue` outside a seat is no seat lane either: no
-seat is asked for, its owner is that of `--parent`, `none` for a root, and it may be queued.
+and makes no seat lane. A detached start with `--issue` from outside a launcher session is an
+ordinary lane: no seat is asked for, its owner is that of `--parent`, `none` for a root, it may be
+queued, and it has a proof at the start (`refuse_issue_start`) and a guard against a second start
+(`refuse_second_senior`). Inside a launcher session a caller that is no seat is still refused by
+`seat_of_caller`.
 
-`start <dir> <brief> --agent senior-engineer|lane --parent <uuid> --detach --issue
-<owner>/<repo>#<N>` starts a seat lane. A repository owner seat may run two starts inside its own
-session: this one, and one that names a pull request (below). With `--request` either is queued and
-not run (below). The launcher allows it only when its
+Inside a launcher session, `start <dir> <brief> --agent senior-engineer|lane --parent <uuid>
+--detach --issue <owner>/<repo>#<N>` starts a seat lane. A repository owner seat may run two starts
+inside its own session: this one, and one that names a pull request (below). With `--request`
+either is queued and not run (below). The launcher allows it only when its
 nearest launcher ancestor started an opencode,
 on the caller's own line, whose arguments are a seat's, at the places `run_junior` writes them
 (`run --standalone --agent repo-owner --format json --session <S>`; the seat is read from the
 arguments, not from the caller's environment), that launcher holds the
 orchestrator row of the seat `<S>` for that repository (`repo-owner:<owner>/<repo>`), and
 `--parent` is that seat's agent (`seat_of_caller`); otherwise it is refused, with `--pull-request`,
-`--repository` or `--session`, and with any other `--agent`. Its admission
+`--repository` or `--session`, and with any other `--agent`. Such a start on an issue is also
+refused when a senior already runs or waits on the issue (`refuse_second_senior`). Its admission
 owner is the seat's own owner string, so `per_owner` bounds the lanes one seat runs at once, and
 its lane is the issue, so `status` lists it as `row <session> owner=opencode@<host>/<seat uuid>
 lane=<owner>/<repo>#<N> ...` for its whole run.
@@ -978,7 +983,8 @@ another repository, another parent, a seat that is gone, a launcher's child that
 junior's forged orchestrator state, a row of another session and a seat's words out of place
 refused, both stopped when the seat ends and when it times out, a seat stopped by SIGTERM stopping
 its lane, a seat's senior on a pull request, its `hand-off`, its wait brief, its stop with the seat
-and its refusals, and `--issue` refused outside a seat and inside a seat lane, a seat's requested
+and its refusals, and `--issue` outside a seat as an ordinary lane, and refused inside a seat
+lane, a seat's requested
 start: queued and never run inside the seat, started after the seat ended, dropped when its issue
 is taken, bounded, and refused to every other caller, a nested `start`
 with a
@@ -1159,6 +1165,8 @@ the first owner line to a pull request that another agent opened, without one, a
 began counts as its opener. A caller that sets
 `OPENCODE_BIN` to the self-test's stand-in is not checked by ancestry, so a launched session that
 also unsets the two variables can withdraw or use up a hand-off that is not its own; no model runs.
+It also counts as outside a launcher session, so at full slots it can queue a detached `--issue`
+start, as it already can a `--pull-request` one; the proof is asked again when `drain` starts it.
 Meanwhile the
 orchestrator's queue is machine-local and its disk prune runs a policy command, so the policy is
 part of what a machine trusts. A `continue` with `--model` records that model in the state file of
@@ -1245,7 +1253,9 @@ that never started, so the start limit does not count it. An `Ask:` older than t
 is not seen, and anyone who may comment can push one out of that window; the `needs-architect` label
 still refuses. The test for another senior reads session states, so it does not see a senior started
 without `--detach`, which writes none, nor a detached one between its admission and its state file;
-the owner line is the guard there. Two `drain` runs at one moment can each start one of two queued
+the owner line is the guard there. An issue start checks again just before admission, but two
+starts within the moment between that second check and the state file can both pass, and a
+foreground `--issue` start is not seen by the guard. Two `drain` runs at one moment can each start one of two queued
 seniors of one pull request, and the owner line is the guard there; the copied brief of a queued
 senior is not removed; a requested start is not tested against a senior on the same issue that was
 started without `--detach`, which writes no state; its directory can be gone when `drain` starts
@@ -4718,6 +4728,27 @@ def refuse_taken_issue(issue):
         raise SeniorRefused(f'senior refused: {reason}')
 
 
+def refuse_issue_start(issue):
+    """Raise SeniorRefused when no ordinary lane starts on `issue`: the proof of
+    `script/security_senior.py` refuses it or it cannot be read. Name: provisional, minted
+    2026-12-29 (UTC) in nifeos/agent_workflow#943."""
+    try:
+        repository, _, digits = issue.rpartition('#')
+        number = int(digits)
+        triage = load_repo_script('triage')
+        deps = load_repo_script('deps')
+        trust = load_repo_script('trust')
+        settings = triage.config.load()
+        lists = trust.load_trust(settings, run=gh_read)
+        security = load_beside('security_senior', SECURITY_SENIOR_PATH)
+        reason, _time, _found = security.issue_start_refusal(
+            repository, number, triage, deps, trust, settings, lists, gh_read)
+    except Exception as err:
+        reason = ' '.join(str(err).split())[:200]
+    if reason is not None:
+        raise SeniorRefused(f'senior refused: {reason}')
+
+
 def proof_modules():
     """`(stale, classes, security)`: `script/stale_lanes`, `script/senior_model` and
     `script/security_senior.py` as modules, the first reading the review trust through this
@@ -5141,8 +5172,10 @@ def start_run(args, admitted, held):
         parent = parent_arg(args.parent)
         owner = owner_of(ids, parent)
         session = admitted['session'] if admitted is not None else mint_session()
-    if (swept_by is not None or requested_by is not None
-            or (seat_session is not None and args.pull_request is not None)):
+    proof_issue = (args.detach and issue is not None and seat_session is None
+                   and requested_by is None and swept_by is None and role in LANE_ROLES)
+    if (swept_by is not None or requested_by is not None or seat_session is not None
+            or proof_issue):
         refuse_second_senior(args.pull_request or issue, session)
     if requested_by is not None and issue is not None:
         refuse_taken_issue(issue)
@@ -5154,9 +5187,13 @@ def start_run(args, admitted, held):
         refuse_private_lane(args.pull_request or issue, issue=args.pull_request is None)
         if args.pull_request is None:
             held.append(share_issue(issue))
+            if proof_issue:
+                refuse_issue_start(issue)
     state_path = orchestrator.default_state_path()
     if role in LANE_ROLES and args.pull_request is None:
         refuse_new_lane(orchestrator, issue)
+    if proof_issue or (seat_session is not None and issue is not None):
+        refuse_second_senior(issue, session)
     if admitted is None:
         try:
             policy = orchestrator.load_policy()
@@ -7161,7 +7198,9 @@ def inside_seat(table=None, pid=None):
 
 def seat_of_caller(target, parent, option='--issue', table=None, pid=None, state_path=None):
     """The session of the repo-owner seat this process runs under, which may start a seat lane for
-    `target`, an issue or a pull request that `option` (the flag that named it) named: the nearest
+    `target`, an issue or a pull request that `option` (the flag that named it) named. A detached
+    `--issue` start asks it only inside a launcher session (`inside_lane_session`); one from
+    outside starts an ordinary lane. The nearest
     launcher ancestor (`launcher_ancestor`, always consulted, the stand-in exception included)
     started an opencode, on this process's own line, whose arguments are the ones `run_junior`
     writes for a seat, at their places, naming `--session <seat>` at its place; the launcher must
@@ -7323,7 +7362,7 @@ def parse(argv):
                           '--session')
         if ns.agent not in LANE_ROLES:
             raise Failure('--issue needs --agent senior-engineer or --agent lane')
-        if ns.detach and ns.model != CLAUDE_OPUS:
+        if ns.detach and ns.model != CLAUDE_OPUS and inside_lane_session():
             ns.seat_session = seat_of_caller(ns.issue, ns.parent)
     if (command == 'start' and ns.detach and ns.pull_request is not None
             and ns.agent in LANE_ROLES and ns.session is None

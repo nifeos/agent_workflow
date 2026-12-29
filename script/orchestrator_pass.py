@@ -17983,19 +17983,22 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                 settings=shipped.settings['trust'])
             set_at = '2026-11-30T10:00:00Z'
 
-            def event(actor='m', what='labeled', at=set_at):
-                return {'event': what, 'created_at': at, 'label': 'security',
+            def event(actor='m', what='labeled', at=set_at, label='security'):
+                return {'event': what, 'created_at': at, 'label': label,
                         'actor': {'login': actor, 'type': 'User'}, 'app': False}
 
             class ProofGh:
                 """`gh` for what the proof of an issue reads, of the one issue `o/r#1`."""
 
                 def __init__(self, labels=('triaged', 'security'), author='m', body='',
-                             events=None, listed=True, closers=(), fails=False, over=False):
+                             events=None, listed=True, closers=(), fails=False, over=False,
+                             status=None, sub_issues=(), assignees=()):
                     self.labels, self.author, self.body = list(labels), author, body
                     self.events = [event()] if events is None else events
                     self.listed, self.closers = listed, list(closers)
                     self.fails, self.over = fails, over
+                    self.status = status
+                    self.sub_issues, self.assignees = list(sub_issues), list(assignees)
 
                 def __call__(self, *args, input_text=None):
                     if self.fails:
@@ -18003,7 +18006,13 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                     names = [{'name': name} for name in self.labels]
                     if 'query=' + proof_triage.ISSUES_QUERY in args:
                         node = {'number': 1, 'title': 't', 'labels': {'nodes': names},
-                                'assignees': {'nodes': []}, 'createdAt': set_at,
+                                'assignees': {'nodes': [{'login': login}
+                                                        for login in self.assignees]},
+                                'createdAt': set_at,
+                                'status': {'name': self.status},
+                                'subIssues': {'totalCount': len(self.sub_issues),
+                                              'nodes': [{'state': state}
+                                                        for state in self.sub_issues]},
                                 'body': self.body, 'comments': {'nodes': []},
                                 'author': {'__typename': 'User', 'login': self.author}}
                         return json.dumps([{'data': {'repository': {'issues': {
@@ -18044,6 +18053,21 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                     reason, at, issue = security.issue_refusal(
                         'o/r', 1, proof_triage, proof_deps, proof_trust, shipped.settings,
                         lists, gh)
+                    return reason, at, None if issue is None else issue['number']
+                except Exception as err:
+                    return 'raised', type(err).__name__, str(err)
+                finally:
+                    proof_triage.gh, proof_deps.gh, proof_deps.edges_and_withheld = real
+
+            def started(gh, start_backlog=True, withheld=None):
+                real = proof_triage.gh, proof_deps.gh, proof_deps.edges_and_withheld
+                proof_triage.gh = proof_deps.gh = gh
+                if withheld is not None:
+                    proof_deps.edges_and_withheld = lambda *_args: ([], withheld)
+                try:
+                    reason, at, issue = security.issue_start_refusal(
+                        'o/r', 1, proof_triage, proof_deps, proof_trust, shipped.settings, lists,
+                        gh, start_backlog=start_backlog)
                     return reason, at, None if issue is None else issue['number']
                 except Exception as err:
                     return 'raised', type(err).__name__, str(err)
@@ -18101,6 +18125,75 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                    len(proved(ProofGh(closers=many))[0] or ''), len('test 4 refuses it: ') + 200)
             expect('issue proof: gh fails',
                    proved(ProofGh(fails=True))[0], 'raised')
+
+            ready_event = event(label='triaged')
+            not_ready = refused_as('it is not ready: it is not triaged, is held, or is claimed')
+            expect('issue start proof: a sound issue',
+                   started(ProofGh(labels=('triaged',), events=[ready_event])),
+                   (None, set_at, 1))
+            expect('issue start proof: a sound issue with the security label',
+                   started(ProofGh(labels=('triaged', 'security'), events=[ready_event])),
+                   (None, set_at, 1))
+            backlog = ProofGh(labels=('triaged',), events=[ready_event], status='Backlog')
+            expect('issue start proof: an issue in Backlog with start_backlog false',
+                   started(backlog, start_backlog=False), refused_as('it is in Backlog'))
+            expect('issue start proof: an issue in Backlog with start_backlog true',
+                   started(backlog), (None, set_at, 1))
+            expect('issue start proof: an open sub-issue',
+                   started(ProofGh(labels=('triaged',), events=[ready_event],
+                                   sub_issues=('OPEN',))),
+                   refused_as('it has open sub-issues'))
+            expect('issue start proof: an outsider set the ready label',
+                   started(ProofGh(labels=('triaged',),
+                                   events=[event(actor='x', label='triaged')])),
+                   refused_as('the ready label was not set by a trusted account'))
+            no_event = refused_as('no event shows who set a ready label')
+            expect('issue start proof: no ready label event',
+                   (started(ProofGh(labels=('triaged',), events=[])),
+                    started(ProofGh(labels=('triaged',),
+                                    events=[event(what='unlabeled', label='triaged')]))),
+                   (no_event, no_event))
+            expect('issue start proof: agent-ready removed leaves the triaged time',
+                   started(ProofGh(labels=('triaged',), events=[
+                       event(label='agent-ready', at='2026-11-28T10:00:00Z'),
+                       event(label='triaged', at=set_at),
+                       event(what='unlabeled', label='agent-ready',
+                             at='2026-12-01T10:00:00Z')])),
+                   (None, set_at, 1))
+            expect('issue start proof: an assignee and hold labels are not ready',
+                   (started(ProofGh(labels=('triaged',), events=[ready_event],
+                                    assignees=('x',))),
+                    started(ProofGh(labels=('triaged', 'needs-architect'),
+                                    events=[ready_event])),
+                    started(ProofGh(labels=('triaged', 'needs-bench'),
+                                    events=[ready_event]))),
+                   (not_ready, not_ready, not_ready))
+            expect('issue start proof: an unaccepted author',
+                   started(ProofGh(labels=('triaged',), events=[ready_event], author='x')),
+                   refused_as('its author is not trusted and nobody has accepted it'))
+            expect('issue start proof: an open blocker',
+                   started(ProofGh(labels=('triaged',), events=[ready_event],
+                                   body='Blocked by: #2\n')),
+                   refused_as('another issue blocks it'))
+            expect('issue start proof: withheld Dependencies field',
+                   started(ProofGh(labels=('triaged',), events=[ready_event]),
+                           withheld=['o/r#1']),
+                   refused_as('its Dependencies field was not read'))
+            expect('issue start proof: an open pull request',
+                   started(ProofGh(labels=('triaged',), events=[ready_event],
+                                   closers=[part_of])),
+                   refused_as('test 4 refuses it: o/r#9 OPEN'))
+            expect('issue start proof: a label removed then set again at one time',
+                   started(ProofGh(labels=('triaged',), events=[
+                       event(what='unlabeled', label='triaged', at=set_at),
+                       event(label='triaged', at=set_at)])),
+                   (None, set_at, 1))
+            expect('issue start proof: an outsider labelled last at one time',
+                   started(ProofGh(labels=('triaged',), events=[
+                       event(label='triaged', at=set_at),
+                       event(what='unlabeled', label='triaged', at=set_at),
+                       event(actor='x', label='triaged', at=set_at)])),
+                   refused_as('the ready label was not set by a trusted account'))
 
             # -- silent runs --
             def pass_log_path(at, suffix='.jsonl'):
