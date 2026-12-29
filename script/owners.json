@@ -305,6 +305,11 @@
     "owner": "senior-engineer",
     "description": "Remove the folders of ended reviews from the scratch root, dry run by default."
   },
+  "executive_checks": {
+    "script": "script/executive_checks",
+    "owner": "executive",
+    "description": "Run the executive's hourly dial check and daily waits check, and install or remove their systemd user timers."
+  },
   "run_scratch": {
     "script": "script/run_scratch.py",
     "owner": "senior-engineer",
