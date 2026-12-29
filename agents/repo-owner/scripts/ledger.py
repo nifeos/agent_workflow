@@ -48,10 +48,8 @@ definition, so it excludes ready, claimed, closed-label, ledger-label and ignore
 medium and low, by `triage.priority_for`, so an issue with no level is counted in none. It
 counts the same set as `open issues`, so an issue that trust did not accept counts too; a
 repository where most issues are `high` stands out. An issue carrying a label in `labels.closed` is
-not listed in Next and is not counted in Health's `ready` count, as `triage.ready` excludes it. An
-issue a `Not before:` line holds is listed under Blocked as `- #<N> <title>: Not before <day>`
-(with the ISO date) or `- #<N> <title>: Not before line has no valid date`, and is not in Next or in
-Health's `ready` count.
+not listed in Next and is not counted in Health's `ready` count, as `triage.ready` excludes it, nor
+is an issue that a `Not before:` line holds.
 `Now` lists assigned issues and every lane: an open pull request whose body starts with the owner
 line, draft or ready, whatever owner it names. Open issues are read through `triage.py`'s
 paginated `issues()`, so every open issue is read.

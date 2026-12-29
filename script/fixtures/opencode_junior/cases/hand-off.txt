@@ -20,6 +20,9 @@ hand-off 16 a caller on an issue names only a pull request of its repository
 hand-off 17 a senior that still runs holds its junior back
 hand-off 18 the outside withdraws a record, a launched session only its own
 hand-off 22 a launched session withdraws its own record
+hand-off 36 a worktree of another repository is refused
+hand-off 37 a worktree whose lane.owner is not the junior is refused
+hand-off 38 a worktree whose lane.owner is the junior is accepted
 hand-off 19 a record that hand-off would not write starts nothing
 busy hand-off a junior-start on a busy directory waits
 hand-off 21 the same record, whole and in its own file, starts
@@ -48,6 +51,7 @@ hand-off 4: a null pullRequest refuses with gh gave no history
 hand-off 6: a null userContentEdits refuses with gh gave no history
 hand-off 6: a createdAt that is not a time is refused
 hand-off 5 first_owner: oldest in either order, null diff, and CRLF
+hand-off 39 an owner line without backticks names its owner, but is no proof of who opened the pull request
 hand-off 6: first_owner gives None when userContentEdits is null
 hand-off 6: first_owner gives None when totalCount is null
 hand-off 6: first_owner gives None when a diff is a number

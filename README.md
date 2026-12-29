@@ -54,15 +54,17 @@ could not be read. CI runs it on every pull request, and a pull request merges o
 `script/merge_records --selftest`, `script/block_edit --selftest`, `script/trial_cost --selftest`,
 `script/pin_drift --selftest`, `script/permission_probe --selftest`,
 `script/pull_request_body --selftest`,
+`script/close_pull_request --selftest`,
 `script/installation_token --selftest`, `script/app_installations --selftest`,
 `script/sandbox --selftest`, `script/sandbox_egress.py --selftest`,
-`script/sandbox_token.py --selftest`,
+`script/sandbox_model.py --selftest`, `script/sandbox_token.py --selftest`,
 `script/ownership_table --selftest`,
 `script/visible_text --selftest`, `script/owners --selftest`, `script/gh_reads --selftest`,
 `script/stable --selftest`, `script/stable_worktree --selftest`, `script/canary --selftest`,
 `script/heavy --selftest`, `script/short_wait.py --selftest`, `script/reproduction --selftest`,
 `script/rework_report --selftest`,
-`script/scratch_sweep --selftest`, `script/low_risk_review.py --selftest`,
+`script/scratch_sweep --selftest`, `script/run_scratch.py --selftest`,
+`script/low_risk_review.py --selftest`, `script/executive_checks --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
 The self-test of `script/opencode_junior` runs as one check for each of its parts, at the same time as
 the others: `script/opencode_junior --selftest <part>`. The parts are in
@@ -954,18 +956,25 @@ The exit statuses, and what the limit does not count, are in the docstring of `s
 
 A clone, a `target` folder or other large scratch file goes under
 `${TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/tmp}`, which is on disk when `TMPDIR` is unset or names
-a disk. `/tmp` is memory on many hosts. A host whose runs come from a timer should give them a
-`TMPDIR` on disk.
+a disk. `/tmp` is memory on many hosts. A run of `script/opencode_junior` has a `TMPDIR` of its
+own on disk, `<cache>/tmp/runs/<session>`, where `<cache>` is `$XDG_CACHE_HOME` and else `~/.cache`
+(`script/run_scratch.py`). The launcher removes it when the run ends, except that the folder of a
+`junior-engineer` run that no signal and no token ceiling ended stays, with `<session>.kept` beside
+it, for a day so that `continue` finds it. A clone or worktree that must outlive the run, such as
+the one a lane works in, goes outside it, since `start` and `hand-off` refuse a worktree in
+`<cache>/tmp/runs` and `script/review_wait add` refuses one too. `script/opencode_junior status`
+prints the size and the running, kept and dead folders.
 
 ```
 script/scratch_sweep              print what it would remove, and remove nothing
 script/scratch_sweep --delete     remove it
 ```
 
-It removes folders whose names end `-<number>` in `pr-review`, in the scratch root and in
-`/tmp/pr-review`. It keeps one that holds `.keep`, has anything changed in the last 24 hours, cannot
-be read in full, reaches another file system, or is used by a process of yours. Nothing runs it by
-itself.
+It removes folders whose names end `-<number>` in `pr-review`, in
+`${XDG_CACHE_HOME:-$HOME/.cache}/tmp`, in `TMPDIR` when that is set, and in `/tmp`. It keeps one
+that holds `.keep`, has anything changed in the last 24 hours, cannot be read in full, reaches
+another file system, or is used by a process of yours. Nothing runs it by itself. The review files
+beside those folders stay until a person removes them.
 
 ## The sandbox
 
@@ -1026,6 +1035,17 @@ one. `serve` runs the broker in a process of its own, which writes `ready`, serv
 input ends and then revokes, so a launcher that is killed leaves no token live and never holds one.
 `serve` ignores `SIGTERM`, `SIGINT`, `SIGHUP` and `SIGQUIT`, and keeps the token out of a core dump
 and its memory from other processes of the user. `script/sandbox run --token` starts it.
+
+`script/sandbox_model.py` is a proxy for outside the sandbox that holds one model credential,
+listens on a Unix socket and passes model calls to one fixed provider. Its three routes are `vercel`
+to the Vercel AI Gateway, with the `vercel` key from opencode's store; `claude` to Anthropic, with
+the access token of Claude Code's login; and `gateway` to the address in the host's
+`opencode.json`, with the key file that the same file names. A session gets an address on its
+loopback and no credential, and the proxy does not read the body, so a provider feature that
+fetches an address on its own can send out what the session can read. `serve` runs the proxy in a
+process of its own, which writes `ready`, serves until its standard input ends and keeps the
+credential out of a core dump and its memory from other processes of the user. Nothing starts it
+yet (#773).
 
 Everything a sandbox writes is tainted: a process outside a sandbox never runs git, opencode, an
 editor or anything else that reads repository configuration or hooks in a session directory,
@@ -1339,7 +1359,8 @@ owner first (`script/orchestrator_pass.py`, "THE RETURNS"). It starts the Sonnet
 with `STOP sonnet-fallback` on the STOP, after an answered review, after its junior's end and after
 the end of a named wait (`script/orchestrator_sonnets.py`, "THE SONNET SENIORS"), and, over a
 `claude_seniors` of 0, the Opus senior of a security lane after an answered review, after its
-junior's end and after the end of a named wait ("THE OPUS SENIORS" there).
+junior's end and after the end of a named wait ("THE OPUS SENIORS" there). Before it starts either,
+it can put a clean worktree that is on no branch back on the branch of the lane.
 It starts the first Opus senior of a security issue from the issue, once a trusted
 account has labelled it `security` (`script/orchestrator_opus_issues.py`). Where only a person or
 another agent can clear what stops the start of a Claude senior, Sonnet or Opus, it asks on the pull
@@ -1370,7 +1391,9 @@ no pass starts anything until these are put back`, and the second of them wrote 
 `pass.log` as an `ORCHESTRATOR` line. Last it prints the `standing` line of the standing lanes and
 then one `task` or `waits` line for each, oldest first, with its reason. After those lines it
 prints one `task <session> <m>m lane=<lane> has given no output` line for each live run with no
-output for an hour, oldest first, computed afresh on each call.
+output for an hour, oldest first, computed afresh on each call. Finally it prints `message <line>`
+for each non-empty line of `executive-message.md` beside the policy file, in order, or `message
+unread` when that file cannot be read.
 
 A pass that leaves work waiting with no slot free keeps the slots that this work needs: for 10
 minutes the launcher refuses new work those slots, so that a new lane does not take one before the
@@ -1565,6 +1588,51 @@ repository owner's turn or the next sweep starts; a run that a reboot or a signa
 `claude_seniors` is 0, a senior on Claude for a security lane or issue; and anything that waits on a
 person's ruling. It merges nothing itself: the runs it starts arm pull requests by their own rules.
 
+## The executive's checks
+
+The executive's hourly dial check and daily waits check run from systemd user timers of the host,
+not from the executive session. `script/executive_checks` starts one short executive run for a
+check and installs or removes the timers:
+
+```
+script/executive_checks dial
+script/executive_checks waits
+script/executive_checks timer on
+script/executive_checks timer off
+```
+
+Each run reads its written procedure in `skills/executive-checks/SKILL.md` (`The hourly dial check`
+or `The daily waits check`), starts `opencode` with the definition `agents/executive.md` and the
+model `vercel/deepseek/deepseek-v4.1-flash-1214` (until item 1 of nifeos/agent_workflow#864), and
+has a limit of 840 seconds. It runs even when the fleet is paused and does not depend on the fleet
+gate or `agent-workflow-pass.timer`. A check changes only what its procedure names, writes its
+line to `dial-log.md`, and appends a line to `executive-message.md` only when something needs the
+architect.
+
+`timer on` installs four systemd user units from `script/systemd/`:
+`agent-workflow-executive-dial.service`, `agent-workflow-executive-dial.timer`,
+`agent-workflow-executive-waits.service` and `agent-workflow-executive-waits.timer`. The dial timer
+fires hourly at `*:13` UTC and the waits timer daily at `06:41` UTC. Both timers have
+`Persistent=true`, so a run missed while the host is off runs when it starts again, and both
+services load the optional gateway environment file
+`EnvironmentFile=-%h/.config/agent_workflow/gateway/environment`; a host whose gateway files are
+elsewhere adds a drop-in to each service as it does for the pass unit. `timer on` refuses a
+checkout on a branch, a shell that differs from the systemd user manager, and a missing `gh` or
+`git`, and warns when lingering is off: without `loginctl enable-linger`, no check runs while you
+are logged out, and logging out ends a check that is running. `timer off` disables and stops each
+check timer that exists.
+
+Before `timer on`, delete the two scheduled jobs in the open executive session and remove the
+instruction to create them from its handoff file.
+
+The names are provisional, minted in this lane (nifeos/agent_workflow#864): `script/executive_checks`
+with its commands `dial`, `waits`, `timer on` and `timer off`; `skills/executive-checks/SKILL.md`
+with the heading `The executive's checks` and the sections `The hourly dial check` and `The daily
+waits check`; the four unit files `agent-workflow-executive-dial.service`,
+`agent-workflow-executive-dial.timer`, `agent-workflow-executive-waits.service` and
+`agent-workflow-executive-waits.timer`; `executive-message.md`; and in `script/orchestrator`,
+`executive_message_lines`, `MESSAGE_FILE` and `MESSAGE_SIZE_MAX`.
+
 ## The promoted commit
 
 `stable` names the commit of this repository that the fleet should run. The commit `stable` names is
@@ -1638,6 +1706,17 @@ It costs one point of the GraphQL allowance, whatever the number of checkouts.
 body changed since the read, so an edit from an old copy does not erase an owner line or another
 session's text. GitHub has no conditional write of a body, so a window of about a second is left
 (BUGS in the script).
+
+## Closing an unmerged pull request
+
+`script/close_pull_request <owner>/<repo>#<N>` closes a lane pull request that cannot merge
+before its work is done, and leaves its branch. It refuses unless the pull request is open and
+unmerged and names at least one issue through its closing references, `Part of #N` or
+`Part of <owner>/<repo>#N` in its body, or `--issue <owner>/<repo>#<M>`. With `--done <text>
+--left <text>` it posts one comment with the `Branch:`, `Done:` and `Left:` lines on every linked
+issue before it closes the pull request. Without them it reads every linked issue and its
+comments, and refuses unless a trusted author's issue body or comment carries a matching `Branch:`,
+`Done:` and `Left:` block in one text. Dependabot pull requests are not changed by this command.
 
 ## Merge records
 
@@ -2014,8 +2093,8 @@ decides, so the rules have a selftest there. A second label, which the caller na
 `blocked-label` (`stuck` by default after v36 and `blocked` up to it; this repository passes
 `stuck`), marks the shapes that stall a merge candidate without looking idle: a conflicted branch, a
 BEHIND branch while armed, an armed branch whose required check fails, and a draft whose body
-carries no `Blocked on:` line. The same run opens one issue while the runner pool is starved and
-closes it once the pool runs again.
+carries no visible `Blocked on:` line. The same run opens one issue while the runner pool is starved
+and closes it once the pool runs again.
 
 The workflow lives in partsfoundry/crate-workflows, not here, because the crate repositories allow
 only GitHub's own actions, `taiki-e/install-action` and
@@ -2052,12 +2131,16 @@ jobs:
       contents: read
       issues: write
       pull-requests: write
-    uses: partsfoundry/crate-workflows/.github/workflows/stale-pull-requests.yml@<commit> # v27
+    uses: partsfoundry/crate-workflows/.github/workflows/stale-pull-requests.yml@<commit> # v37
     # Only for a repository with a message or hold labels of its own:
     with:
       message: Reports or releases the lane, please.
       exempt-labels: bump-blocked
 ```
+
+From v37 the called job names no permission of its own and takes what the calling job grants, so the
+`permissions:` block of the caller is the only limit on its token. Grant exactly these three: with
+less, a label or a comment is refused, and with more, the called workflow holds more than it needs.
 
 Limits:
 
