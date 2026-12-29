@@ -1377,10 +1377,10 @@ stops the fleet as `stop --now` does, and writes what it prints to the journal
 (`journalctl -u agent-workflow-shutdown`). The command gives up after 50 seconds and the unit's
 `TimeoutStopSec=60` ends the service within 60. The interrupted list is written before the first
 signal; when the command gives up the shutdown goes on, and the runs that had not ended stay listed.
-A run started from a login session is in that session's scope, which systemd stops at the same time
-as this service, so it can end before the list is written and be missing from it; runs that a pass
-started are listed. The gate says `stopped since <time> (shutdown)` after it. A pause or stop by a
-person that was already there stays as it was.
+The launcher of a run started from a login session is in that session's scope, which systemd stops
+at the same time as this service, so it can end before the list is written and be missing from it;
+runs that a pass started are listed. The gate says `stopped since <time> (shutdown)` after it. A
+pause or stop by a person that was already there stays as it was.
 
 ### One pass
 
@@ -1609,6 +1609,28 @@ steps=<n> tokens=<n> per_step=<n>`, where `per_step` is the reasoning tokens div
 To see whether a change of effort worked, compare `per_step` of one role on one model before and
 after it. Do not compare two providers: a run on `vercel/` records 0 reasoning tokens, whatever the
 model did. `reasoning unread` means that opencode's store could not be read.
+
+### The memory limit of a run
+
+Each run that the launcher starts, under opencode or Claude Code, has a memory limit of its own, so
+that one that grows too far ends alone. The limit is `run_memory` under `[host]` in the host's
+policy file, a size such as `"24G"`, and `16G` when absent. It counts the session and every command
+in it, except a command under `script/heavy`, which has its own limit ("Heavy commands"), and a
+podman container. It bounds each run and not the sum of all of them.
+
+At the limit the kernel ends the whole run. Its summary then has the line `error memory-limit: ...`,
+which names the setting and says not to start the same command again without `script/heavy
+--memory`. An opencode run also has `exit stopped: memory limit`, and its outcome is `failed`.
+
+A run is in a systemd scope of the user manager. This prints the limit of each live one:
+
+```
+systemctl --user show 'agent_workflow_run_*.scope' -p Id -p MemoryMax
+```
+
+On a host with no systemd user manager that can limit memory, a run starts without a limit, and
+the launcher says so on standard error (for a detached run, in the file
+`<session>.launcher` beside the session's state).
 
 ### Short calls
 
