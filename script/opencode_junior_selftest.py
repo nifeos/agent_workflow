@@ -2152,7 +2152,7 @@ def selftest_hand_off(expect):
                 return (f'env -u FAKE_OPENCODE_RUN {q(script)} {" ".join(words)} > {at}.out '
                         f'2> {at}.err; echo $? > {at}.code')
 
-            def inside(role, name, lines, wait=True):
+            def inside(role, name, lines, wait=True, parent='none'):
                 """Run `lines` as the tool call of a launched `role`, and wait for its end; with
                 `wait` false, return the session before its lines have run."""
                 path, done = os.path.join(tmp, name + '.sh'), os.path.join(tmp, name + '.done')
@@ -2161,7 +2161,7 @@ def selftest_hand_off(expect):
                         f"ME=$({q(agent_id)} show $FAKE_OPENCODE_SESSION"
                         " | awk '$1==\"agent\"{print $2; exit}')", *lines,
                         f'touch {q(done)}']) + '\n')
-                r = run('start', tree, brief, '--agent', role, '--parent', 'none', '--detach',
+                r = run('start', tree, brief, '--agent', role, '--parent', parent, '--detach',
                         '--pull-request', 'o/r#3', FAKE_OPENCODE_SAY='done',
                         FAKE_OPENCODE_RUN=f'sh {q(path)}', FAKE_OPENCODE_RUN_DONE=done)
                 session = session_of_text(r.stdout)
@@ -2375,21 +2375,27 @@ def selftest_hand_off(expect):
                    (0, FLASH, FLASH, trailer_note(trailer(FLASH)),
                     f'opencode_junior: {junior} ran on {gateway}, which has no trailer row here; '
                     f'it goes on with {FLASH}\n'))
-            # A seat lane's state names its issue and no pull request. The new state replaces the file
-            # in one step: `wait` reads the file at any moment, and one it finds empty ends it (#674).
-            seat_lane = ('import json, os, sys; p = sys.argv[1]; s = json.load(open(p)); '
-                         's.update(pull_request=None, issue="o/r#9"); f = open(p + ".new", "w"); '
-                         'json.dump(s, f); f.close(); os.replace(p + ".new", p)')
+            # the state of a session on an issue names the issue and no pull request, and that of a
+            # seat lane names its seat too. The new state replaces the file in one step: `wait` reads
+            # the file at any moment, and one it finds empty ends it (#674).
+            def on_issue(seat=None):
+                code = ('import json, os, sys; p = sys.argv[1]; s = json.load(open(p)); '
+                        f's.update(pull_request=None, issue="o/r#9", seat_session={seat!r}); '
+                        'f = open(p + ".new", "w"); json.dump(s, f); f.close(); '
+                        'os.replace(p + ".new", p)')
+                return (f'python3 -I -c {q(code)} '
+                        f'{q(session_path("", ""))}$FAKE_OPENCODE_SESSION.json')
+
             inside('lane', 'seat', [
-                f'python3 -I -c {q(seat_lane)} '
-                f'{q(session_path("", ""))}$FAKE_OPENCODE_SESSION.json',
+                on_issue(),
                 mint_as('later'), call('far', *offer('$J', 'o/other#3')),
                 call('near', *offer('$J', 'o/r#4'))])
             later = read('later')
             expect('hand-off 16 a caller on an issue names only a pull request of its repository',
                    (result('far'), result('near')),
                    (('1', 'opencode_junior: this session works on o/r#9, not in the repository of '
-                          'o/other#3'), ('0', f'WAITING junior-start {later} on o/r#4')))
+                          'o/other#3, and did not open o/other#3'),
+                    ('0', f'WAITING junior-start {later} on o/r#4')))
             by = hand_offs()[0]['by']
             answers(hand_offs()[0]['owner'])
             held = take_lock(session_path(by, '.lock'))
@@ -2954,6 +2960,52 @@ def selftest_hand_off(expect):
                        {'editedAt': '2026-12-24T00:00:01Z', 'diff': 5}]}}), None)
             expect('hand-off 6: is_opened_by is False for a session the ledger does not know',
                    is_opened_by(load_agent_id(), {}, mint_session(), 'o/r#4', 'lane/x'), False)
+
+            # A session on an issue may hand off on a pull request that it opened in another
+            # repository; a seat lane may not (#708). The worktree is one of that repository.
+            subprocess.run(['git', '-C', tree, 'remote', 'set-url', 'origin',
+                            'https://github.com/o/other'], env=env, check=True)
+            inside('senior-engineer', 'issue-opened', [
+                on_issue(), mint_at('issue-junior'), open_line(self_answer),
+                call('issue-own', *offer('$J', 'o/other#4')),
+                mint_at('issue-stranger-j'), open_line(stranger_first),
+                call('issue-stranger', *offer('$J', 'o/other#4'))])
+            inside('lane', 'issue-seat', [
+                on_issue('ses_seat'), mint_at('issue-seat-j'), open_line(self_answer),
+                call('issue-seat', *offer('$J', 'o/other#4'))])
+            # A senior that a seat requested has the seat's agent as its parent and no `seat_session`.
+            seat_handle = mint_session()
+            ids.mint(ids.default_ledger(), None, 'opencode', handle=seat_handle, model=FLASH,
+                     agent_type=SEAT_ROLE)
+            inside('senior-engineer', 'issue-request', [
+                on_issue(), mint_at('issue-request-j'), open_line(self_answer),
+                call('issue-request', *offer('$J', 'o/other#4'))],
+                   parent=agent_of_session(seat_handle))
+            issue_junior = read('issue-junior')
+            watched.append(issue_junior)
+            present = {record['session'] for record in hand_offs()}
+            expect('hand-off issue 1 a pull request that the session opened in another repository',
+                   (result('issue-own'), issue_junior in present),
+                   (('0', f'WAITING junior-start {issue_junior} on o/other#4'), True))
+            expect('hand-off issue 2 one that a stranger opened in another repository is refused',
+                   (result('issue-stranger'), read('issue-stranger-j') in present),
+                   (('1', 'opencode_junior: this session works on o/r#9, not in the repository of '
+                          'o/other#4, and did not open o/other#4'), False))
+            expect('hand-off issue 3 a seat lane is refused one that it opened',
+                   (result('issue-seat'), read('issue-seat-j') in present),
+                   (('1', 'opencode_junior: a repo-owner seat started this session on o/r#9, so it '
+                          'hands off only in that repository, not on o/other#4'), False))
+            expect('hand-off issue 5 a senior that a seat requested is refused one that it opened',
+                   (result('issue-request'), read('issue-request-j') in present),
+                   (('1', 'opencode_junior: a repo-owner seat started this session on o/r#9, so it '
+                          'hands off only in that repository, not on o/other#4'), False))
+            answers(f"opencode@{local_host()}/{agent_of_session(issue_junior)}")
+            r = run('junior-start', issue_junior, **said)
+            run('wait', issue_junior, '--timeout', '60')
+            state = read_state(session_path(issue_junior, '.json')) or {}
+            expect('hand-off issue 4 the junior starts on that pull request',
+                   (r.returncode, session_of_text(r.stdout), state.get('pull_request')),
+                   (0, issue_junior, 'o/other#4'))
     finally:
         for session in watched:
             state = read_state(session_path(session, '.json')) if session else None

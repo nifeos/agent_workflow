@@ -56,3 +56,8 @@ hand-off 6: first_owner gives None when userContentEdits is null
 hand-off 6: first_owner gives None when totalCount is null
 hand-off 6: first_owner gives None when a diff is a number
 hand-off 6: is_opened_by is False for a session the ledger does not know
+hand-off issue 1 a pull request that the session opened in another repository
+hand-off issue 2 one that a stranger opened in another repository is refused
+hand-off issue 3 a seat lane is refused one that it opened
+hand-off issue 5 a senior that a seat requested is refused one that it opened
+hand-off issue 4 the junior starts on that pull request
