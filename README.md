@@ -920,10 +920,12 @@ start it again depends on the harness:
 - **Claude Code**: in the background with `--wait 3600` and a tool timeout of 7200000 ms, the most
   that an unattended session allows. Without the timeout such a session stops the command after 10
   or 30 minutes. The end of the command wakes the session.
-- **opencode**: in the foreground with `--wait 1800` and a tool timeout of 3600000 ms, which leaves
-  the command 30 minutes. Never in the background: nothing wakes the session, and the command is
-  lost when the run ends. The default tool timeout is 120000 ms, so the first call needs the longer
-  one too. opencode states no maximum.
+- **opencode**: in the foreground with `--wait 1800` and a tool timeout of 3600000 ms, the first
+  call too, and never in the background: the command is lost when your turn ends. A call that exits
+  76 has not finished: run exactly that call again at once, with no other call or text before it,
+  until it exits with another status. So make it the last command of its shell call, with no pipe
+  after it, or that status is lost. Put nothing before it there that writes or removes files:
+  change a file in a call of its own, and put it back only after the last result.
 
 Under either harness a run of `script/opencode_junior` ends after 7200 seconds unless `--timeout`
 says otherwise, and the command ends with it.
@@ -1567,6 +1569,37 @@ steps=<n> tokens=<n> per_step=<n>`, where `per_step` is the reasoning tokens div
 To see whether a change of effort worked, compare `per_step` of one role on one model before and
 after it. Do not compare two providers: a run on `vercel/` records 0 reasoning tokens, whatever the
 model did. `reasoning unread` means that opencode's store could not be read.
+
+### Short calls
+
+In a session on DeepSeek V4.1 Flash 1214 that `script/opencode_junior` started (including a role on
+the host's gateway whose trailer names the same snapshot), `script/heavy` and
+`script/opencode_junior wait` return early after `[budget] call_seconds` seconds, 110 when the
+policy does not set it, so that a long call does not lose the prompt cache (#763). `call_seconds` is
+an integer at least 0, and 0 turns short calls off. The launcher sets `OPENCODE_JUNIOR_CALL_SECONDS`
+and `OPENCODE_JUNIOR_CALLS` for those runs, and drops an inherited pair from every other run, so a
+probe, a Claude Code run and a run on another snapshot get neither.
+
+`script/heavy` returns with status 76 while its command goes on, and the next identical call
+returns to it; the command outlives the call (#834). `script/opencode_junior wait` returns exit 2
+at the limit and prints on standard error `opencode_junior: <session> still runs. Run exactly the
+same command again now, with no other call and no text before it.` In both cases run exactly the
+same command again at once, with no other call or text before it. Make it the last command of its
+shell call, with no pipe after it, or the status is lost, and put nothing before it there that
+writes or removes files: change a file in a call of its own, and put it back only after the last
+result.
+
+After a run ends, the launcher reads the records left in `<log base>.calls`, removes the folder,
+and prints `left waiting <label>` through `collapse` right after the `commands` line of its
+summary, one for each record left, including a run that finished and whose result no call
+collected. A session's end also ends the run, since the launcher is its subreaper and kills every
+descendant. A 76 in a command line counts among the `failed` of the `commands` line.
+
+A checkout that knows `[budget]` and not `call_seconds` refuses the whole policy file (`unknown
+key`), so add the key only once every checkout on the host that starts runs has this code. The
+default needs no line in a policy file, and 0 is the way back if seniors end their turn instead of
+calling again. `script/opencode_junior status` prints `call_seconds=<n>` before
+`session_tokens=<n>` on its `policy` line, with `session_tokens` last.
 
 ### The timer
 

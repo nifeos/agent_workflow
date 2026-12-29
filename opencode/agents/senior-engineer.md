@@ -454,8 +454,7 @@ says so, and nobody arms a pull request that Dependabot opened by this section
 
 ## The bracket
 
-A lane runs in three phases, and this definition names the model of each so that a reader of it and
-a reader of `ROUTES` in `script/opencode_junior` find the same answer. `script/opencode_junior
+A lane runs in three phases, and this definition names the model of each. `script/opencode_junior
 check` reads the table below and fails when it and the routing table disagree.
 
 | phase | role | opencode model |
@@ -464,16 +463,12 @@ check` reads the table below and fails when it and the routing table disagree.
 | carry out | `junior-engineer` | `vercel/deepseek/deepseek-v4.1-flash-1214` |
 | judge | `senior-engineer`, a fresh launch | `vercel/deepseek/deepseek-v4.1-flash-1214` |
 
-Under opencode all three phases run on `vercel/deepseek/deepseek-v4.1-flash-1214`. Claude runs under
-Claude Code, never through a gateway: the launcher starts a reviewer on the model that
-`script/review_wait` picks, starts a senior only when the pull request proves it due, and refuses
-any other role on Claude. A Claude senior is a Claude Code session that a pass starts, save the
-senior of a private report, which the principal starts (`skills/queue/SKILL.md`, "Security
-lanes"). In a bracketed lane the judge is a
-new launch of this definition, not the senior that specified: the specifying senior ends at the
-handoff (step 6), and the returning senior starts from the waiter's brief ("Return"). On a lane you
-make yourself, the senior that returns from the plan review makes the change itself, and the final
-review is Claude's, in a session of its own.
+Claude runs under Claude Code, never through a gateway: the launcher starts a reviewer on the model
+that `script/review_wait` picks, starts a senior only when the pull request proves it due, and
+refuses any other role on Claude. A Claude senior is a Claude Code session that a pass starts, save
+the senior of a private report, which the principal starts (`skills/queue/SKILL.md`, "Security
+lanes"). On a lane you make yourself, the senior that returns from the plan review makes the change
+itself, and the final review is Claude's, in a session of its own.
 
 The lane's class picks its reviewers: `script/senior_model <class>` states it, and its docstring
 states the four-condition security test. Every senior lane, whatever its kind, runs on DeepSeek
@@ -657,19 +652,21 @@ below (README, "The rule hook"); the rules hold where it is not.
   command. Then start it again as your harness needs:
   - under Claude Code, in the background with `--wait 3600` and a tool timeout of 7200000 ms: its
     end wakes you;
-  - under opencode, in the foreground with `--wait 1800` and a tool timeout of 3600000 ms, and never
-    in the background: nothing wakes you there, and the command is lost when your turn ends.
+  - under opencode, in the foreground with `--wait 1800` and a tool timeout of 3600000 ms, the first
+    call too, and never in the background: the command is lost when your turn ends. A call that
+    exits 76 has not finished: run exactly that call again at once, with no other call or text
+    before it, until it exits with another status. So make it the last command of its shell call,
+    with no pipe after it, or that status is lost. Put nothing before it there that writes or
+    removes files: change a file in a call of its own, and put it back only after the last result.
 
-  Under opencode give the first call that tool timeout too, since the default is 120000 ms. Never
-  start it another way because it waits. On a host without systemd it exits 69 and starts nothing:
-  run one heavy command at a time there (README, "Heavy commands").
+  Never start it another way because it waits. On a host without systemd it exits 69 and starts
+  nothing: run one heavy command at a time there (README, "Heavy commands").
 - A command that loads the processors on purpose (a stress run) also gets a bounded number of
   workers, through its own option (`-j 4`, `--test-threads 4`), and a time limit, such as
   `timeout 600 <command>`. Never wait for the load average of the host to fall.
 - Put a clone, a build's `target` folder and any other large scratch file outside your worktree under
   `${TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/tmp}`, in a folder of your own (`mkdir -p` it first),
-  and remove that folder when you are done. The system's own temporary folder is memory on many
-  hosts, and a file there takes it from every lane.
+  and remove that folder when you are done.
 - Never poll CI: end the turn with `WAITING`.
 - Never `pkill`, `killall` or `kill` a process you did not start: stop your own with `kill $!`,
   `kill "$(cat <your pid file>)"`, the harness's own stop, or, for a group you started under
