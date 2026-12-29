@@ -365,8 +365,9 @@ On a lane the trial of #768 picks, the senior makes the change itself and starts
 line while it works, and starts the final review, which stays with Claude in a session of its own.
 When that review has to wait, it releases the line as step 5 there says.
 
-A session started for one pull request may hand off on another that it, or an agent under it,
-opened, when the owner line was written at the claim, with the owner in backticks.
+A session may also hand off on another pull request that it, or an agent under it, opened with its
+owner line, in backticks, at the claim. A session that a seat started on an issue stays in that
+issue's repository.
 
 When the senior ends, its launcher starts the junior (README, "The chain"). What it leaves, a pass
 starts, or a Claude Code session or a shell on that host, which finds it in the report of a session
