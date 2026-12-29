@@ -40,7 +40,8 @@ seat fails the finding stays in the state and is printed in `script/orchestrator
 after it was first seen, and the next owner or the architect acts on it; a check that fails for a
 reason other than an unreadable release target records nothing, so `due` stays true and each later
 pass tries it once (at most once per pass); the waiting graph search reads at most 1000 open
-issues.
+issues; a stalled blocker finding reads only the blocker's updatedAt, so an issue filed on a
+long-idle blocker is reported at once.
 
 Name: `findings.py`, `STATE_NAME`, `REPORT_DAYS`, `WAIT_DAYS`,
 `NAMED_WAIT_LABELS`, `WAIT_LINE`, `RELEASE_WAIT`, `TIME_FORMAT`, `USAGE`, `stamp`, `parse_time`,
@@ -132,7 +133,7 @@ def check(settings, trusted=None, run=None, now=None):
         if not issue.get('accepted'):
             continue
         for what, _who in wait_lines(issue.get('body') or ''):
-            match = RELEASE_WAIT.fullmatch(what)
+            match = RELEASE_WAIT.fullmatch(what.replace('`', ''))
             if match:
                 remembered.append((issue['ref'], issue['repository'], match.group(1),
                                    match.group(2)))
@@ -530,11 +531,18 @@ def selftest():
               body='Waits for: release partsfoundry/crate-workflows v37; '
                    'calef looks again Monday')],
         tags={'partsfoundry/crate-workflows': 'v36\n'})
+    found_backticks, calls_backticks = check_of(
+        [node(10, labels=('triaged',),
+              body='Waits for: `release partsfoundry/crate-workflows v37`; '
+                   'calef looks again Monday')],
+        tags={'partsfoundry/crate-workflows': 'v37\n'})
     cases.append((
         'release wait is cut or not, with reads only',
-        (texts_of(found), texts_of(found_none), reads_only(calls), reads_only(calls_none)),
+        (texts_of(found), texts_of(found_none), reads_only(calls), reads_only(calls_none),
+         texts_of(found_backticks), reads_only(calls_backticks)),
         (['release o/r#10 waits for partsfoundry/crate-workflows v37, which is cut'],
-         [], True, True)))
+         [], True, True,
+         ['release o/r#10 waits for partsfoundry/crate-workflows v37, which is cut'], True)))
 
     found, _calls = check_of([
         node(11, body='Blocked-by: #12'),

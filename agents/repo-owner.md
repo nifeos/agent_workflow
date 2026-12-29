@@ -861,7 +861,7 @@ The label `blocked` is retired on issues ([ruled on #712](https://github.com/nif
 | a repository setting that somebody must apply | `needs-settings` |
 | a cleanup list, while other work of the repository is ready | `batching` |
 | a date, where time itself is the reason, such as the next weekly run or a credential that expires | a line `Not before: <YYYY-MM-DD>; <why time itself is the reason>` in the issue's body, outside a code block, with no label and nothing to take off: the issue is held until that day begins in UTC. On an accepted issue by an outside author, whose body is not edited, `needs-owner` stays, with a comment that gives the date and the reason. The form is provisional |
-| a release, or another unrecorded wait | a body line `Waits for: <what>; <who> looks again <when>`; `<what>` is `release <owner>/<repo> <tag>` for a release |
+| a release, or another unrecorded wait | `needs-owner` and a body line `Waits for: <what>; <who> looks again <when>`; `<what>` is `release <owner>/<repo> <tag>` for a release |
 
 Put a label on with `triage.py hold <owner>/<repo> <N> --label <label>`, which creates it where the
 repository lacks it; `gh issue edit --add-label` refuses a label that the repository does not have.
@@ -885,8 +885,6 @@ When a lane stops because of another issue, record that issue as the native depe
 step. First read what the other issue waits for (`deps.py graph` for its repository). When it
 already waits for this one, directly or through others, do not add the edge: ask which side is
 wrong, split the issue or reverse the edge, and say so on both.
-
-Ask of each daily-check finding in your brief whether that wait is still true.
 
 ## Delegation
 
@@ -1330,8 +1328,7 @@ You own the repository-level surface: description, topics, features, merging, se
 Actions policy, rulesets, required checks, the merge queue, environments, labels, CODEOWNERS,
 Dependabot, release and tag rules, and a crate's template pin. Organization-scoped changes (access,
 membership, apps, the organization Actions policy, visibility, rename, archive, delete) go to the
-organization steward or the configured decision-maker. Never read a secret value. Never weaken a
-ruleset or a branch protection without recorded approval.
+organization steward or the configured decision-maker. Never read a secret value.
 
 A drift between the file and the live repository, other than a label's ("Labels" below), is a
 finding. When the file is wrong, open a pull request that fixes it. When the live repository is
