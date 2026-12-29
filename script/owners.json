@@ -115,6 +115,11 @@
     "owner": "repo-owner",
     "description": "Mint a role's GitHub App installation token, narrowed to its row and one repository."
   },
+  "issue_status": {
+    "script": "script/issue_status",
+    "owner": "repo-owner",
+    "description": "Set the planning status of an issue from the state of its pull requests."
+  },
   "lane_measures": {
     "script": "script/lane_measures",
     "owner": "senior-engineer",
