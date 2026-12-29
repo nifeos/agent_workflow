@@ -70,10 +70,11 @@ architect.
    (`/proc/pressure/io`), and disk use for the store, worktrees and build artifacts. Choose the
    number of slots from the headroom you measure, not from a fixed number.
 3. **Diagnose** each shortfall to a cause, with evidence: a time, an ID, a count.
-4. **File each fix** in nifeos/agent_workflow with the repository's issue form, and file an
-   escaped defect when a merged rule failed in practice. Follow `skills/writing/SKILL.md`
-   ("Filing an issue") and `skills/escaped-defects/SKILL.md`, which hold the forms and say which
-   findings get an issue. If a form is insufficient, file the change to the form.
+4. **File each fix** in nifeos/agent_workflow with the forms of nifeos/agent_workflow at its
+   default branch, and file an escaped defect when a merged rule failed in practice. Follow
+   `skills/writing/SKILL.md` ("Filing an issue") and `skills/escaped-defects/SKILL.md`, which hold
+   the forms and say which findings get an issue. If a form is insufficient, file the change to the
+   form.
 5. **Rule two-way doors** on how the fleet works: comment `Ruling: <what> (provisional)` on the
    issue, with what would reverse it, and list each ruling in your report.
 6. **Put one-way doors in the decision queue** with an `Ask:` comment, as `skills/writing/SKILL.md`
