@@ -4810,6 +4810,186 @@ def selftest_provider(expect):
         os.environ.update(saved)
 
 
+def selftest_gateway_credit(expect):
+    """The AI Gateway's prepaid balance (#580): the key, the request, the balance, a redirect and
+    an unusable key. No network and no real opencode."""
+    module = load_beside('gateway_credit', os.path.join(ROOT, 'script', 'gateway_credit.py'))
+    dummy = 'vck-dummy-secret'
+
+    def credential(key, kind='key'):
+        return json.dumps({'type': kind, 'key': key})
+
+    def store_at(path, rows):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        connection = sqlite3.connect(path)
+        try:
+            connection.execute(
+                'create table credential (id integer primary key, integration_id text, '
+                'value text, active integer, time_created integer)')
+            connection.executemany(
+                'insert into credential (id, integration_id, value, active, time_created) '
+                'values (?, ?, ?, ?, ?)', rows)
+            connection.commit()
+        finally:
+            connection.close()
+        return path
+
+    class Answer:
+        def __init__(self, body):
+            self.body = body
+            self.closed = False
+
+        def read(self, size=-1):
+            chunk, self.body = self.body[:size], self.body[size:]
+            return chunk
+
+        def close(self):
+            self.closed = True
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = os.path.realpath(tmp)
+        active_store = store_at(os.path.join(tmp, 'active.db'), [
+            (1, 'vercel', credential(dummy), 1, 10),
+            (2, 'vercel', credential('vck-dummy-newer-inactive'), 0, 999),
+            (3, 'openrouter', credential('vck-dummy-other-integration'), 1, 9999)])
+        variable = 'vck-dummy-variable'
+        inactive_store = store_at(os.path.join(tmp, 'inactive.db'), [
+            (1, 'vercel', credential('vck-dummy-inactive-old'), 0, 100),
+            (2, 'vercel', credential('vck-dummy-inactive-new'), 0, 200)])
+        other_store = store_at(os.path.join(tmp, 'other.db'), [
+            (1, 'openrouter', credential('vck-dummy-other'), 1, 50)])
+        absent_store = os.path.join(tmp, 'absent.db')
+        notable_store = os.path.join(tmp, 'notable.db')
+        connection = sqlite3.connect(notable_store)
+        try:
+            connection.execute('create table other (x)')
+            connection.commit()
+        finally:
+            connection.close()
+        empty_store = store_at(os.path.join(tmp, 'empty.db'), [])
+        wrong_type_store = store_at(os.path.join(tmp, 'wrong-type.db'), [
+            (1, 'vercel', credential('vck-dummy-secret', 'oauth'), 1, 10)])
+        malformed_store = store_at(os.path.join(tmp, 'malformed.db'), [
+            (1, 'vercel', 'not json', 1, 10)])
+        empty_key_store = store_at(os.path.join(tmp, 'empty-key.db'), [
+            (1, 'vercel', credential(''), 1, 10)])
+
+        asked = []
+
+        def counting(request, timeout=None):
+            asked.append(request.full_url)
+            return Answer(b'{"balance": "1.0"}')
+
+        no_key_stores = (absent_store, notable_store, empty_store, other_store,
+                         wrong_type_store, malformed_store, empty_key_store)
+        no_key = [module.read(path, {}, opener=counting) for path in no_key_stores]
+        env = {'AI_GATEWAY_API_KEY': variable}
+        fallbacks = [module._key(path, env) for path in (absent_store, notable_store,
+                                                         empty_store, wrong_type_store,
+                                                         malformed_store, empty_key_store)]
+        home = os.path.join(tmp, 'home')
+        sandbox_store = store_at(os.path.join(home, '.local', 'share', 'opencode', 'opencode.db'),
+                                 [(1, 'vercel', credential('vck-dummy-z' * 2), 1, 10),
+                                  (2, 'vercel', credential('vck-dummy-inactive-newer'), 0, 999),
+                                  (3, 'openrouter', credential('vck-dummy-other'), 1, 9999)])
+        sandbox = load_beside('sandbox_model', os.path.join(ROOT, 'script', 'sandbox_model.py'))
+        expect('gateway-credit the key',
+               {'active': module._key(active_store, env),
+                'newest inactive': module._key(inactive_store, {}),
+                'other integration': (module._key(other_store, {}),
+                                      module._key(other_store, env)),
+                'fallbacks': fallbacks,
+                'no key': no_key,
+                'asked': asked,
+                'sandbox': (sandbox._vercel_key(home), module._key(sandbox_store, {}))},
+               {'active': dummy,
+                'newest inactive': 'vck-dummy-inactive-new',
+                'other integration': (None, variable),
+                'fallbacks': [variable] * 6,
+                'no key': [(False, None)] * len(no_key_stores),
+                'asked': [],
+                'sandbox': ('vck-dummy-z' * 2, 'vck-dummy-z' * 2)})
+
+        store = store_at(os.path.join(tmp, 'request.db'), [
+            (1, 'vercel', credential(dummy), 1, 10)])
+        calls, answer = [], Answer(b'{"balance": "95.50"}')
+
+        def recording(request, timeout=None):
+            calls.append((request.get_method(), request.full_url,
+                          request.get_header('Authorization'), request.get_header('Accept'),
+                          timeout))
+            return answer
+
+        got = module.read(store, {}, opener=recording)
+        expect('gateway-credit the request',
+               (got, calls, answer.closed),
+               ((True, 95.5),
+                [('GET', module.CREDITS_URL, 'Bearer ' + dummy, 'application/json', 5)],
+                True))
+
+        def balance_of(body):
+            return module.read(store, {}, opener=lambda request, timeout=None: Answer(body))
+
+        prefix = b'{"balance": "1.00"}'
+        over = prefix + b' ' * (module.ANSWER_BYTES + 1 - len(prefix))
+        bodies = [b'{"balance": "95.50"}', b'{"balance": 4}', b'{"balance": "-0.10"}',
+                  b'{"balance": true}', b'{"balance": "nan"}', b'{"balance": "inf"}',
+                  b'{"balance": "x"}', b'{"balance": null}', b'{"other": 1}', b'[1, 2]',
+                  b'not json', over]
+        expect('gateway-credit the balance',
+               [balance_of(body) for body in bodies],
+               [(True, 95.5), (True, 4.0), (True, -0.1)] + [(True, None)] * 9)
+
+        import http.server
+        seen = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append(self.path)
+                if self.path == '/first':
+                    self.send_response(302)
+                    self.send_header('Location',
+                                     f'http://127.0.0.1:{self.server.server_port}/second')
+                    self.end_headers()
+                else:
+                    body = b'{"balance": "1.00"}'
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'application/json')
+                    self.send_header('Content-Length', str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        old_url = module.CREDITS_URL
+        try:
+            module.CREDITS_URL = f'http://127.0.0.1:{server.server_port}/first'
+            got = module.read(store, {})
+        finally:
+            module.CREDITS_URL = old_url
+        expect('gateway-credit a redirect', (got, seen), ((True, None), ['/first']))
+
+        out, err = io.StringIO(), io.StringIO()
+        module.CREDITS_URL = f'http://127.0.0.1:{server.server_port}/first'
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                try:
+                    got = module.read(absent_store, {'AI_GATEWAY_API_KEY': 'vck-dummy\nsecret'})
+                except Exception as exc:
+                    got = type(exc).__name__
+        finally:
+            module.CREDITS_URL = old_url
+            server.shutdown()
+            server.server_close()
+            thread.join(5)
+        expect('gateway-credit an unusable key', (got, out.getvalue() + err.getvalue()),
+               ((True, None), ''))
+
+
 def selftest_token_ceiling(expect):
     """The token ceiling (#375): a stopped run and its child and gateway route, the runs that are
     not stopped, a waiting run, a signal, a detached run, the refusals of `continue` and
@@ -14256,6 +14436,7 @@ SELFTEST_PARTS = (
     ('flash-host', selftest_flash_host),
     ('route-file', selftest_route_file),
     ('provider', selftest_provider),
+    ('gateway-credit', selftest_gateway_credit),
     ('token-ceiling', selftest_token_ceiling),
     ('reasoning', selftest_reasoning),
     ('stop', selftest_stop),

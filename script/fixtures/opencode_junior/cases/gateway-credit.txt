@@ -1,0 +1,5 @@
+gateway-credit the key
+gateway-credit the request
+gateway-credit the balance
+gateway-credit a redirect
+gateway-credit an unusable key
