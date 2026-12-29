@@ -1594,6 +1594,30 @@ starts the next senior, as after any senior that ended on a draft with no `WAITI
 ceiling is refused at each `junior-start`: remove it with `script/opencode_junior withdraw
 <session>` and hand off what is left to a fresh junior.
 
+### A run with no event
+
+A run, of opencode or of Claude Code, that has printed no event 15 minutes after its start is ended
+with exit 1 and the lines `exit stopped: no event` and `error no-event: no event in the 900 seconds
+after the start`. The limit is `FIRST_EVENT_SECONDS` in `script/opencode_junior`. The slowest first
+event of 7,700 runs on the fleet's host took 214 seconds.
+
+The next pass starts a detached junior that ended so once more, from the hand-off that its launcher
+leaves, under the same session and owner line. After a second such end on one pull request in 24
+hours the hold binds the sweep and the pass's Claude Sonnet step too: nothing starts there by
+itself, `script/opencode_junior status` prints `held <pull request> (no event twice)`,
+`return-held <pull request> (no event twice)` stands in the line of one pass, and
+`idle-held <pull request> (no event twice)` stands in the pass's line for a senior. Look at the
+host and the provider first; then release the owner line and start a senior or a fresh junior by
+hand, without `script/orchestrator take`. The hold ends when
+`script/opencode_junior start ... --detach --pull-request <owner>/<repo>#<N>` starts a newer run of
+the lane. A foreground start or work outside the launcher does not end it, and the `held` line then
+stays in `status`, even after the pull request is merged. A Claude senior that ends so counts as a
+run that did not move its lane, and a review goes on as after any run that left none.
+
+`script/opencode_junior status` prints the age of each run's last event after its heartbeat:
+`last_event=<n>s`, `last_event=none` before the first event, and `last_event=unknown` when the run's
+log is not found.
+
 `script/opencode_junior status` also shows how much the roles reason. For each role and model with
 a finished step in the last 24 hours it prints `reasoning <role> model=<provider/model>
 steps=<n> tokens=<n> per_step=<n>`, where `per_step` is the reasoning tokens divided by the steps.

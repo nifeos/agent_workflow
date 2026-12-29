@@ -39,6 +39,8 @@ THE RULE. A pull request is due when every line below holds.
    `RETURN_HOURS` ago.
 10. Fewer than `IDLE_RETURNS` starts of this step, and fewer than `RETURN_LIMIT` senior starts of
     any kind, in 24 hours. Over either, a pass notes `idle-held <pull request> (over the limit)`.
+    Before that, a last senior that printed no event, and that was not the first run of the lane to
+    end so in 24 hours (`silent_twice`), holds the lane as `(no event twice)`.
 11. This pass queued no review of the pull request, and no entry of `module.reviews`, read after
     the asks, names it in any case of letters ("THE REVIEWS"). This is silent, and it is asked
     before line 10.
@@ -642,6 +644,10 @@ def idle(round_, passing, sonnets, report, free, limit, allowed):
             if (over is None
                     or min(age_of(passing.parse_time(last['ended'])), age_of(over)) > hours):
                 continue
+        if passing.silent_twice(junior, last, pull_request, round_.clock()):
+            round_.notes.append(f'idle-held {pull_request} (no event twice)')
+            said = True
+            continue
         seniors = [at for at in passing.senior_starts(junior, pull_request, states)
                    if at > day_ago]
         if (len(round_.memory.get('idle', {}).get(key, [])) >= IDLE_RETURNS
