@@ -116,7 +116,8 @@ until these are put back`.
 
 `pass` does one round and exits. It first moves its checkout with `script/stable_worktree move`, and
 ends there when it moved it. Then it starts the waiting reviews, the juniors whose hand-offs wait on
-this host, oldest first, the starts that the launcher queued, a senior for each junior that ended
+this host, highest level first, then oldest, the starts that the launcher queued, a senior for each
+junior that ended
 and that nobody took, and the Claude Sonnet senior of each lane that is due
 (`script/orchestrator_sonnets.py`), then a senior for each lane whose senior ended with nothing
 to wait for, or with a wait whose named items have all ended (`script/orchestrator_idle.py`;
