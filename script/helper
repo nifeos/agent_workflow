@@ -1,0 +1,1462 @@
+#!/usr/bin/env python3
+"""Run a review in the slot of a detached senior, through the server beside its session.
+
+    script/helper review plan|final <owner>/<repo>#<N> <worktree>
+    script/helper serve <session>        (the launcher runs this)
+    script/helper --selftest
+
+The call asks the helper server of the senior's session for a plan or final review of the pull
+request. The server starts `script/review_wait run` outside the senior's session, in the senior's
+slot, and the call waits for its record, prints its output and exits with its status. When the
+review still runs after `CALL_SECONDS`, the call exits `AGAIN` (76) and asks for the same command
+again. A refusal is `helper: <why>` on standard error, exit 3. Bad usage is exit 1.
+
+THE SERVER. `serve <session>` forks: the first process waits up to 20 seconds for the word `ok` on
+a pipe, then exits 0, or 1 without it; the second is the server. The server calls `setsid`, puts
+`/dev/null` and the log in place of the standard streams, removes a socket left over, binds and
+listens on the socket, and writes `ok`. It waits until its parent is no longer the first process,
+then refuses to serve, writes why to the log, removes the socket and exits, when
+`inside_lane_session()` is true or raises, and unless the session's state file names a role of
+`LANE_ROLES`, no `seat_session` and an `owner`. It loops with a wait of one second for a call,
+collects the children that have ended and writes their exit to their record, and removes the
+socket and exits when `launcher_running(session)` is false and no child runs.
+
+A CALL, ON THE SERVER'S SIDE. It reads one line of JSON, at most `REQUEST_BYTES`, within 5
+seconds; takes the caller's process ID from `SO_PEERCRED`; and requires `launched_session`, else
+`launched_claude`, to give this session, a role of `LANE_ROLES`, and the `launcher_pid` of the
+session's state file, read at each call, else refuses with `only the senior that holds this slot
+may call`. `{"delivered": <id>}` marks that record and ends the call. For a review: the kind is
+`plan` or `final`, the pull request has `PULL_REQUEST_FORM`, and the worktree is a folder. The pull
+request is open and the owner line of its body (`OWNER_LINE`) names exactly the owner of the state
+file, else `<pull request> names the owner <name>, not <owner>; take the lane first`; GitHub not
+answering is a refusal too. Each `gh` read has a limit of 30 seconds, and a read that passes it is
+a refusal. The same read gives the head commit and the body.
+
+A record with the same kind, pull request and worktree that is not `delivered` answers the call,
+running or ended, with one exception. The record holds the head commit and the SHA-256 of the
+body. An ended record whose head differs (for `plan`, whose body differs) is marked `delivered`
+and does not answer: a new review starts. A running record that differs answers, and the call then
+prints on standard error `helper: this review began at <head>, before the last change`; its answer
+is `{"id": <id>, "began": <head>}`. When no record answers, the server writes the brief `<id>.md`
+(`plan` or `final`, a space, the pull request's URL and a newline), writes the record, and starts
+
+    script/review_wait run <pr> -- start <worktree> <brief> --agent pull-request-reviewer
+        --parent <agent> --slot <session> --line --timeout 3000
+
+in a session of its own, its output in `<id>.out` and `<id>.err`. It answers `{"id": <id>}` or
+`{"refused": <why>}`. Files beside the session states: the socket `<session>.helper` mode 0600, the
+log `<session>.helper.log`, and the folder `<session>.helpers` mode 0700 with `<id>.json`,
+`<id>.out` and `<id>.err` mode 0600. Both sides change to the folder of the session states and use
+the socket's bare name.
+
+THE CALL ITSELF. It finds the session with `launched_session` or `launched_claude`; none, or a role
+outside `LANE_ROLES`, is refused, and so is an `OPENCODE_SESSION_ID` that names another session,
+which is a subagent. It makes the worktree absolute before it changes folder. It connects: no
+socket, or one that nobody serves, is `no helper server runs for <session>`. `CALL_SECONDS` covers
+the connection and the answer too; with no answer by then the call exits 76 with the message of an
+unfinished review. A connection the server closes with no answer is `the server of <session> has
+gone`, exit 3, as in the next paragraph. It reads the record until it has ended or `CALL_SECONDS`
+have passed since the call began. Ended: it prints `out` on standard output and `err` on standard
+error, flushes, sends `delivered`, and exits with the recorded status, `128 + n` for a signal `n`;
+a call that is killed before `delivered` gets the same result again. Not ended: on standard error
+`helper: NOT FINISHED (exit 76): the <kind> review of <pull request> still runs after <n> s. Run
+exactly the same command again now, with no other call and no text before it.`, exit 76. When the
+server has gone and the record has not ended, the message is `helper: the server of <session> has
+gone`, exit 3.
+
+BUGS. The status is lost when the call is piped; an ended record is kept after the server has gone;
+`per_owner` does not bound helpers; a `continue`d senior and a seat's lane have no server; a
+subagent is refused by its `OPENCODE_SESSION_ID` alone, which it can edit, since it runs inside the
+senior's own process; a review whose senior has ended wakes nobody when it lands, so a sweep finds
+it (`script/stale_lanes`, an answered wait); on Linux an orphan of the senior's own session that
+forges the arguments of its senior is accepted, as in `reviewer_parent_of_caller`.
+
+Name: provisional, minted 2026-12-29 (UTC) by lane/772-slot-is-an-issue.
+"""
+
+import contextlib
+import fcntl
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import select
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REVIEW_WAIT = os.path.join(ROOT, 'script', 'review_wait')
+# Name: provisional, minted 2026-12-29 (UTC) by lane/772-slot-is-an-issue.
+CALL_SECONDS = 110
+AGAIN = 76
+POLL_SECONDS = 0.5
+REVIEW_TIMEOUT = 3000
+REQUEST_BYTES = 65536
+GH_SECONDS = 30
+READ_SECONDS = 5
+START_SECONDS = 20
+USAGE = (
+    'usage: script/helper review plan|final <owner>/<repo>#<N> <worktree>\n'
+    '       script/helper serve <session>\n'
+    '       script/helper --selftest')
+
+_loaded = {}
+
+
+class Failure(Exception):
+    """A message for stderr, exit 1."""
+
+
+class Refusal(Exception):
+    """A refusal the call prints as `helper: <why>`, exit 3."""
+
+
+def load_launcher():
+    """`script/opencode_junior` as a module, loaded once, without `__pycache__` in the checkout."""
+    if 'launcher' not in _loaded:
+        path = os.path.join(ROOT, 'script', 'opencode_junior')
+        saved = sys.dont_write_bytecode
+        sys.dont_write_bytecode = True
+        try:
+            loader = importlib.machinery.SourceFileLoader('opencode_junior', path)
+            spec = importlib.util.spec_from_loader('opencode_junior', loader)
+            module = importlib.util.module_from_spec(spec)
+            loader.exec_module(module)
+        finally:
+            sys.dont_write_bytecode = saved
+        _loaded['launcher'] = module
+    return _loaded['launcher']
+
+
+def sessions_folder(junior):
+    """The folder of the session states."""
+    return os.path.dirname(junior.session_path('x', '.json'))
+
+
+def save_record(path, record):
+    """Write `record` at `path` atomically, mode 0600."""
+    directory = os.path.dirname(path) or '.'
+    fd, temporary = tempfile.mkstemp(dir=directory, prefix='.record-', suffix='.tmp')
+    try:
+        os.chmod(fd, 0o600)
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            json.dump(record, f, sort_keys=True)
+        os.replace(temporary, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
+        raise
+
+
+def load_record(path):
+    try:
+        with open(path, encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def write_text(path, text, mode=0o600):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    try:
+        os.chmod(path, mode)
+    except OSError:
+        pass
+    with os.fdopen(fd, 'w', encoding='utf-8') as f:
+        f.write(text)
+
+
+def unfinished_message(kind, pull_request, elapsed):
+    seconds = max(0, int(elapsed))
+    return (f'helper: NOT FINISHED (exit {AGAIN}): the {kind} review of {pull_request} still '
+            f'runs after {seconds} s. Run exactly the same command again now, with no other call '
+            f'and no text before it.')
+
+
+# ---- the call ----------------------------------------------------------------------------------
+
+def ask_server(socket_name, session, request, deadline, kind, pull_request, began):
+    """Send the review request and return `(answer, exit code or None, reason)`."""
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        sock.settimeout(max(0.001, deadline - time.monotonic()))
+        try:
+            sock.connect(socket_name)
+        except (FileNotFoundError, ConnectionRefusedError):
+            raise Refusal(f'no helper server runs for {session}')
+        except socket.timeout:
+            return None, AGAIN, unfinished_message(kind, pull_request, time.monotonic() - began)
+        except OSError as err:
+            raise Refusal(f'no helper server runs for {session}: {err.strerror}')
+        try:
+            sock.settimeout(max(0.001, deadline - time.monotonic()))
+            sock.sendall(request.encode('utf-8'))
+        except socket.timeout:
+            return None, AGAIN, unfinished_message(kind, pull_request, time.monotonic() - began)
+        except OSError:
+            raise Refusal(f'the server of {session} has gone')
+        data = b''
+        while b'\n' not in data:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None, AGAIN, unfinished_message(kind, pull_request, time.monotonic() - began)
+            sock.settimeout(max(0.001, remaining))
+            try:
+                chunk = sock.recv(4096)
+            except socket.timeout:
+                return None, AGAIN, unfinished_message(kind, pull_request,
+                                                       time.monotonic() - began)
+            except OSError:
+                raise Refusal(f'the server of {session} has gone')
+            if not chunk:
+                if not data:
+                    raise Refusal(f'the server of {session} has gone')
+                break
+            data += chunk
+        line = data.split(b'\n', 1)[0]
+        try:
+            answer = json.loads(line.decode('utf-8'))
+        except (UnicodeError, ValueError):
+            raise Refusal(f'the server of {session} has gone')
+        if not isinstance(answer, dict):
+            raise Refusal(f'the server of {session} has gone')
+        return answer, None, None
+    finally:
+        sock.close()
+
+
+def send_delivered(socket_name, record_id):
+    """Tell the server that the result of `record_id` was delivered; a server that has gone is
+    ignored, since the result was already printed. Wait for the server to answer or close, so the
+    call is still there when the server looks it up."""
+    try:
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            sock.settimeout(2)
+            sock.connect(socket_name)
+            sock.sendall((json.dumps({'delivered': record_id}) + '\n').encode('utf-8'))
+            with contextlib.suppress(OSError):
+                sock.recv(4096)
+        finally:
+            sock.close()
+    except OSError:
+        pass
+
+
+def call_review(kind, pull_request, worktree):
+    """The `review` call: `(exit code)`, printing as the contract says."""
+    junior = load_launcher()
+    try:
+        table = junior.process_arguments()
+        found = junior.launched_session(table) or junior.launched_claude(table)
+        if found is None or found[1] not in junior.LANE_ROLES:
+            raise Refusal('this is not a launched senior session')
+        _launcher_pid, _role, session = found
+        named = os.environ.get('OPENCODE_SESSION_ID')
+        if named and named != session:
+            raise Refusal('a subagent of a session cannot call its helper')
+        worktree = os.path.abspath(worktree)
+        try:
+            os.chdir(sessions_folder(junior))
+        except OSError as err:
+            raise Refusal(f'cannot change to the session folder: {err.strerror}')
+        began = time.monotonic()
+        deadline = began + CALL_SECONDS
+        socket_name = f'{session}.helper'
+        request = json.dumps({'kind': kind, 'pull_request': pull_request,
+                              'worktree': worktree}) + '\n'
+        answer, code, message = ask_server(socket_name, session, request, deadline, kind,
+                                           pull_request, began)
+        if code is not None:
+            print(message, file=sys.stderr)
+            return code
+        if 'refused' in answer:
+            raise Refusal(str(answer['refused']))
+        if 'id' not in answer:
+            raise Refusal(f'the server of {session} has gone')
+        record_id = answer['id']
+        if 'began' in answer:
+            print(f'helper: this review began at {answer["began"]}, before the last change',
+                  file=sys.stderr)
+        helpers = f'{session}.helpers'
+        record_path = os.path.join(helpers, f'{record_id}.json')
+        while True:
+            record = load_record(record_path)
+            if isinstance(record, dict) and 'exit' in record:
+                break
+            if not os.path.exists(socket_name):
+                print(f'helper: the server of {session} has gone', file=sys.stderr)
+                return 3
+            if time.monotonic() >= deadline:
+                print(unfinished_message(kind, pull_request, time.monotonic() - began),
+                      file=sys.stderr)
+                return AGAIN
+            time.sleep(min(POLL_SECONDS, max(0, deadline - time.monotonic())))
+        out_path = os.path.join(helpers, f'{record_id}.out')
+        err_path = os.path.join(helpers, f'{record_id}.err')
+        data_out = b''
+        data_err = b''
+        with contextlib.suppress(OSError):
+            with open(out_path, 'rb') as f:
+                data_out = f.read()
+        with contextlib.suppress(OSError):
+            with open(err_path, 'rb') as f:
+                data_err = f.read()
+        if data_out:
+            if hasattr(sys.stdout, 'buffer'):
+                sys.stdout.buffer.write(data_out)
+            else:
+                sys.stdout.write(data_out.decode('utf-8', 'replace'))
+        if data_err:
+            if hasattr(sys.stderr, 'buffer'):
+                sys.stderr.buffer.write(data_err)
+            else:
+                sys.stderr.write(data_err.decode('utf-8', 'replace'))
+        sys.stdout.flush()
+        sys.stderr.flush()
+        send_delivered(socket_name, record_id)
+        exit_code = record['exit']
+        if isinstance(exit_code, int) and exit_code < 0:
+            exit_code = 128 + (-exit_code)
+        return exit_code if isinstance(exit_code, int) else 1
+    except Refusal as err:
+        print(f'helper: {err}', file=sys.stderr)
+        return 3
+    except junior.Failure as err:
+        print(f'helper: {err}', file=sys.stderr)
+        return 3
+
+
+# ---- the server --------------------------------------------------------------------------------
+
+def caller_state(junior, session, pid):
+    """`(refusal, state)` of the caller `pid` for `session`."""
+    refusal = 'only the senior that holds this slot may call'
+    try:
+        table = junior.process_arguments()
+    except junior.Failure:
+        table = {}
+    try:
+        found = junior.launched_session(table, pid) or junior.launched_claude(table, pid)
+    except junior.Failure:
+        found = None
+    state = junior.read_state(f'{session}.json')
+    if found is None or not isinstance(state, dict):
+        return refusal, state if isinstance(state, dict) else {}
+    launcher, role, caller_session = found
+    if (caller_session != session or role not in junior.LANE_ROLES
+            or launcher != state.get('launcher_pid')):
+        return refusal, state
+    return None, state
+
+
+def gh_read(junior, pull_request):
+    """`(state, head, body)` of `pull_request`; a Refusal when GitHub does not answer."""
+    owner, repo, number = re.fullmatch(junior.PULL_REQUEST_FORM, pull_request).groups()
+    try:
+        result = subprocess.run(
+            ['gh', 'pr', 'view', number, '-R', f'{owner}/{repo}', '--json',
+             'state,headRefOid,body'],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=GH_SECONDS)
+    except subprocess.TimeoutExpired:
+        raise Refusal(f'GitHub did not answer for {pull_request} within {GH_SECONDS} s')
+    except OSError as err:
+        raise Refusal(f'GitHub did not answer for {pull_request}: {err}')
+    if result.returncode != 0:
+        detail = result.stderr.strip() or f'exit {result.returncode}'
+        raise Refusal(f'GitHub did not answer for {pull_request}: {detail}')
+    try:
+        node = json.loads(result.stdout)
+    except ValueError:
+        raise Refusal(f'GitHub did not answer for {pull_request}: response is not JSON')
+    if not isinstance(node, dict) or not all(
+            key in node for key in ('state', 'headRefOid', 'body')):
+        raise Refusal(f'GitHub did not answer for {pull_request}: unexpected response')
+    return node['state'], node['headRefOid'], node['body']
+
+
+def session_agent(junior, session, state):
+    try:
+        found = junior.agent_of_session(session)
+    except Exception:
+        found = None
+    if found:
+        return found
+    owner = state.get('owner') if isinstance(state, dict) else None
+    if isinstance(owner, str) and '/' in owner:
+        tail = owner.rsplit('/', 1)[1]
+        if tail:
+            return tail
+    return None
+
+
+def helpers_folder(session):
+    name = f'{session}.helpers'
+    os.makedirs(name, mode=0o700, exist_ok=True)
+    with contextlib.suppress(OSError):
+        os.chmod(name, 0o700)
+    return name
+
+
+def next_record_id(helpers):
+    highest = 0
+    try:
+        names = os.listdir(helpers)
+    except OSError:
+        names = []
+    for name in names:
+        found = re.fullmatch(r'([0-9]+)\.json', name)
+        if found:
+            highest = max(highest, int(found.group(1)))
+    return str(highest + 1)
+
+
+def matching_records(helpers, kind, pull_request, worktree):
+    found = []
+    try:
+        names = sorted(os.listdir(helpers))
+    except OSError:
+        return found
+    for name in names:
+        entry = re.fullmatch(r'([0-9]+)\.json', name)
+        if not entry:
+            continue
+        path = os.path.join(helpers, name)
+        record = load_record(path)
+        if not isinstance(record, dict) or record.get('delivered') is True:
+            continue
+        if (record.get('kind') == kind and record.get('pull_request') == pull_request
+                and record.get('worktree') == worktree):
+            found.append((int(entry.group(1)), path, record))
+    return sorted(found)
+
+
+def answer_client(conn, payload):
+    try:
+        conn.sendall((json.dumps(payload) + '\n').encode('utf-8'))
+    except OSError:
+        pass
+
+
+def handle_call(conn, session, junior, children):
+    """Handle one connection; returns nothing, sends the answer itself."""
+    try:
+        conn.settimeout(READ_SECONDS)
+        data = b''
+        while b'\n' not in data and len(data) <= REQUEST_BYTES:
+            chunk = conn.recv(4096)
+            if not chunk:
+                break
+            data += chunk
+        if b'\n' in data:
+            line, _rest = data.split(b'\n', 1)
+        else:
+            line = data
+        if len(line) > REQUEST_BYTES:
+            answer_client(conn, {'refused': 'the request is too long'})
+            return
+        if not line:
+            answer_client(conn, {'refused': 'no request arrived'})
+            return
+        try:
+            request = json.loads(line.decode('utf-8'))
+        except (UnicodeError, ValueError):
+            answer_client(conn, {'refused': 'the request is not JSON'})
+            return
+        if not isinstance(request, dict):
+            answer_client(conn, {'refused': 'the request is not an object'})
+            return
+    except socket.timeout:
+        answer_client(conn, {'refused': f'no request within {READ_SECONDS} s'})
+        return
+    except OSError:
+        return
+    try:
+        creds = conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('3i'))
+    except (AttributeError, OSError):
+        answer_client(conn, {'refused': 'this system cannot tell who calls'})
+        return
+    pid = struct.unpack('3i', creds)[0]
+    refusal, state = caller_state(junior, session, pid)
+    if refusal is not None:
+        answer_client(conn, {'refused': refusal})
+        return
+    if 'delivered' in request:
+        record_id = request['delivered']
+        if isinstance(record_id, str) and re.fullmatch(r'[0-9]+', record_id):
+            helpers = f'{session}.helpers'
+            path = os.path.join(helpers, f'{record_id}.json')
+            record = load_record(path)
+            if isinstance(record, dict):
+                record['delivered'] = True
+                save_record(path, record)
+        return
+    kind = request.get('kind')
+    pull_request = request.get('pull_request')
+    worktree = request.get('worktree')
+    if kind not in ('plan', 'final'):
+        answer_client(conn, {'refused': 'the review kind must be plan or final'})
+        return
+    if not isinstance(pull_request, str) \
+            or not re.fullmatch(junior.PULL_REQUEST_FORM, pull_request):
+        answer_client(conn, {'refused': 'bad pull request'})
+        return
+    if not isinstance(worktree, str) or not os.path.isdir(worktree):
+        answer_client(conn, {'refused': f'{worktree} is not a folder'})
+        return
+    try:
+        state_word, head, body = gh_read(junior, pull_request)
+    except Refusal as err:
+        answer_client(conn, {'refused': str(err)})
+        return
+    owner = state.get('owner')
+    if state_word != 'OPEN':
+        answer_client(conn, {'refused': f'{pull_request} is {str(state_word).lower()}'})
+        return
+    named = junior.OWNER_LINE.search(body or '')
+    name = named[1] if named is not None else 'none'
+    if name != owner:
+        answer_client(conn, {'refused': f'{pull_request} names the owner {name}, not {owner}; '
+                                       f'take the lane first'})
+        return
+    body_hash = hashlib.sha256((body or '').encode('utf-8')).hexdigest()
+    helpers = f'{session}.helpers'
+    for _number, path, record in matching_records(helpers, kind, pull_request, worktree):
+        differs = (record.get('head') != head
+                   or (kind == 'plan' and record.get('body') != body_hash))
+        if 'exit' not in record:
+            if differs:
+                answer_client(conn, {'id': record.get('id'), 'began': record.get('head')})
+            else:
+                answer_client(conn, {'id': record.get('id')})
+            return
+        if differs:
+            record['delivered'] = True
+            save_record(path, record)
+            continue
+        answer_client(conn, {'id': record.get('id')})
+        return
+    helpers = helpers_folder(session)
+    record_id = next_record_id(helpers)
+    owner_name, repository, number = re.fullmatch(junior.PULL_REQUEST_FORM, pull_request).groups()
+    url = f'https://github.com/{owner_name}/{repository}/pull/{number}'
+    brief_path = os.path.abspath(os.path.join(helpers, f'{record_id}.md'))
+    write_text(brief_path, f'{kind} {url}\n', 0o600)
+    record = {'id': record_id, 'kind': kind, 'pull_request': pull_request,
+              'worktree': worktree, 'head': head, 'body': body_hash,
+              'delivered': False, 'started': junior.utc_now()}
+    record_path = os.path.join(helpers, f'{record_id}.json')
+    save_record(record_path, record)
+    parent = session_agent(junior, session, state)
+    if parent is None:
+        answer_client(conn, {'refused': 'the session has no agent for the reviewer parent'})
+        return
+    out_path = os.path.join(helpers, f'{record_id}.out')
+    err_path = os.path.join(helpers, f'{record_id}.err')
+    command = [sys.executable, REVIEW_WAIT, 'run', pull_request, '--', 'start', worktree,
+               brief_path, '--agent', 'pull-request-reviewer', '--parent', parent,
+               '--slot', session, '--line', '--timeout', str(REVIEW_TIMEOUT)]
+    out_fd = os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    err_fd = os.open(err_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out_fd,
+                                 stderr=err_fd, start_new_session=True)
+    except OSError as err:
+        record['delivered'] = True
+        record['exit'] = 1
+        save_record(record_path, record)
+        answer_client(conn, {'refused': f'the review could not start: {err}'})
+        return
+    finally:
+        os.close(out_fd)
+        os.close(err_fd)
+    children[child.pid] = (child, record_path)
+    answer_client(conn, {'id': record_id})
+
+
+def reap_children(junior, children):
+    for pid, (child, record_path) in list(children.items()):
+        if child.poll() is None:
+            continue
+        del children[pid]
+        record = load_record(record_path) or {}
+        record['exit'] = child.returncode
+        record['ended'] = junior.utc_now()
+        save_record(record_path, record)
+
+
+def serve_refusal(junior, session):
+    """Why the server must not serve `session`, else None."""
+    try:
+        if junior.inside_lane_session():
+            return 'inside a lane session'
+    except Exception as err:
+        return f'inside_lane_session failed: {err}'
+    state = junior.read_state(f'{session}.json')
+    if not isinstance(state, dict):
+        return 'no session state'
+    if state.get('agent') not in junior.LANE_ROLES:
+        return f"a role of {state.get('agent')!r} is not a lane role"
+    if state.get('seat_session') is not None:
+        return 'a seat lane has no server'
+    if not isinstance(state.get('owner'), str) or not state.get('owner'):
+        return 'the session names no owner'
+    return None
+
+
+def serve(session):
+    """Start the helper server for `session`; `(exit code)` of the first process."""
+    junior = load_launcher()
+    if not re.fullmatch(junior.SESSION_FORM, session):
+        print(f'helper: bad session {session!r}', file=sys.stderr)
+        return 1
+    first = os.getpid()
+    reader, writer = os.pipe()
+    pid = os.fork()
+    if pid != 0:
+        os.close(writer)
+        data = b''
+        deadline = time.monotonic() + START_SECONDS
+        try:
+            while b'ok\n' not in data:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                ready, _, _ = select.select([reader], [], [], remaining)
+                if not ready:
+                    break
+                chunk = os.read(reader, 64)
+                if not chunk:
+                    break
+                data += chunk
+        finally:
+            os.close(reader)
+        os._exit(0 if data == b'ok\n' else 1)
+    os.close(reader)
+    code = 1
+    try:
+        os.setsid()
+        folder = sessions_folder(junior)
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        os.chdir(folder)
+        null = os.open(os.devnull, os.O_RDONLY)
+        log = os.open(f'{session}.helper.log', os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        os.dup2(null, 0)
+        os.dup2(log, 1)
+        os.dup2(log, 2)
+        if null > 2:
+            os.close(null)
+        if log > 2:
+            os.close(log)
+        socket_name = f'{session}.helper'
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(socket_name)
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(socket_name)
+        os.chmod(socket_name, 0o600)
+        server.listen(8)
+        os.write(writer, b'ok\n')
+        os.close(writer)
+        while os.getppid() == first:
+            time.sleep(0.01)
+        why = serve_refusal(junior, session)
+        if why is not None:
+            print(f'helper: refusing to serve {session}: {why}', file=sys.stderr)
+            with contextlib.suppress(OSError):
+                os.unlink(socket_name)
+            server.close()
+            os._exit(1)
+        children = {}
+        while True:
+            reap_children(junior, children)
+            if not junior.launcher_running(session) and not children:
+                with contextlib.suppress(OSError):
+                    os.unlink(socket_name)
+                server.close()
+                os._exit(0)
+            try:
+                ready, _, _ = select.select([server], [], [], 1.0)
+            except InterruptedError:
+                continue
+            if not ready:
+                continue
+            try:
+                conn, _address = server.accept()
+            except OSError:
+                continue
+            try:
+                handle_call(conn, session, junior, children)
+            except Exception as err:
+                answer_client(conn, {'refused': f'the helper server failed: {err}'})
+            finally:
+                conn.close()
+    except BaseException as err:
+        if isinstance(err, SystemExit):
+            code = err.code if isinstance(err.code, int) else 1
+        else:
+            with contextlib.suppress(Exception):
+                print(f'helper: {type(err).__name__}: {err}', file=sys.stderr)
+        code = 1
+    finally:
+        with contextlib.suppress(OSError):
+            os.close(writer)
+        os._exit(code)
+
+
+# ---- the self-test -----------------------------------------------------------------------------
+
+HARNESS = r'''#!/usr/bin/env python3
+import importlib.machinery, importlib.util, json, os, socket, sys
+
+def finish(code):
+    path = os.environ.get('HELPER_TEST_CODE')
+    if path:
+        temporary = path + '.tmp'
+        with open(temporary, 'w', encoding='utf-8') as f:
+            f.write(str(code))
+        os.replace(temporary, path)
+    sys.exit(code)
+
+def load():
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader = importlib.machinery.SourceFileLoader('helper_under_test',
+                                                      os.environ['HELPER_TEST_HELPER'])
+        spec = importlib.util.spec_from_loader('helper_under_test', loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = saved
+    return module
+
+action = os.environ['HELPER_TEST_ACTION']
+module = load()
+if os.environ.get('HELPER_TEST_CALL_SECONDS'):
+    module.CALL_SECONDS = float(os.environ['HELPER_TEST_CALL_SECONDS'])
+if os.environ.get('HELPER_TEST_GH_SECONDS'):
+    module.GH_SECONDS = float(os.environ['HELPER_TEST_GH_SECONDS'])
+if os.environ.get('HELPER_TEST_REVIEW_WAIT'):
+    module.REVIEW_WAIT = os.environ['HELPER_TEST_REVIEW_WAIT']
+if action == 'serve':
+    finish(module.serve(sys.argv[1]))
+if action == 'review':
+    code = module.main(['helper', 'review', os.environ['HELPER_TEST_KIND'],
+                        os.environ['HELPER_TEST_PR'], os.environ['HELPER_TEST_WORKTREE']])
+    finish(code)
+if action == 'raw':
+    with open(os.environ['HELPER_TEST_RAW_FILE'], 'rb') as f:
+        data = f.read()
+    answer = b''
+    os.chdir(os.environ['HELPER_TEST_SESSIONS'])
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.settimeout(float(os.environ.get('HELPER_TEST_RAW_TIMEOUT', '5')))
+    try:
+        sock.connect(os.environ['HELPER_TEST_SOCKET'])
+        sock.sendall(data)
+        try:
+            answer = sock.recv(65536)
+        except socket.timeout:
+            answer = b''
+    except OSError:
+        answer = b''
+    finally:
+        sock.close()
+    with open(os.environ['HELPER_TEST_RAW_ANSWER'], 'wb') as f:
+        f.write(answer)
+    finish(0)
+finish(1)
+'''
+
+SESSION_PROGRAM = r'''#!/usr/bin/env python3
+import json, os, subprocess, sys, time
+start = os.environ.get('HELPER_TEST_START')
+if start:
+    while not os.path.exists(start):
+        time.sleep(0.01)
+caller = json.loads(os.environ['HELPER_TEST_CALLER'])
+mode = os.environ.get('HELPER_TEST_SESSION_MODE', 'wait')
+if mode == 'detach':
+    subprocess.Popen(caller, stdin=subprocess.DEVNULL)
+    os._exit(0)
+code = subprocess.call(caller, stdin=subprocess.DEVNULL)
+os._exit(code)
+'''
+
+LAUNCHER = r'''#!/usr/bin/env python3
+import ctypes, os, subprocess, sys, time
+try:
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.prctl(36, 1, 0, 0, 0)
+except Exception:
+    pass
+role = os.environ.get('HELPER_TEST_ROLE', 'senior-engineer')
+session = os.environ.get('HELPER_TEST_SESSION', 'ses_' + 'a' * 26)
+program = os.environ['HELPER_TEST_SESSION_PROGRAM']
+subprocess.Popen([sys.executable, program, 'run', '--standalone', '--agent', role,
+                  '--format', 'json', '--session', session])
+while True:
+    try:
+        while True:
+            pid, status = os.waitpid(-1, os.WNOHANG)
+            if pid == 0:
+                break
+    except ChildProcessError:
+        pass
+    time.sleep(0.05)
+'''
+
+GH = r'''#!/usr/bin/env python3
+import json, os, sys, time
+try:
+    with open(os.environ['HELPER_TEST_GH'], encoding='utf-8') as f:
+        data = json.load(f)
+except FileNotFoundError:
+    data = {'fail': 'no gh state'}
+if data.get('sleep'):
+    time.sleep(float(data['sleep']))
+if data.get('fail'):
+    print(data['fail'], file=sys.stderr)
+    sys.exit(1)
+print(json.dumps({'state': data.get('state', 'OPEN'),
+                  'headRefOid': data.get('headRefOid', 'a' * 40),
+                  'body': data.get('body', '')}))
+'''
+
+FAKE_REVIEW = r'''#!/usr/bin/env python3
+import json, os, sys, time
+log = os.environ['HELPER_TEST_REVIEW_LOG']
+try:
+    with open(log, encoding='utf-8') as f:
+        count = len(f.read().splitlines())
+except FileNotFoundError:
+    count = 0
+args = sys.argv[1:]
+brief = None
+try:
+    at = args.index('--') + 1
+    if args[at] == 'start':
+        with open(args[at + 2], encoding='utf-8') as f:
+            brief = f.read()
+except Exception:
+    pass
+with open(log, 'a', encoding='utf-8') as f:
+    f.write(json.dumps({'args': args, 'brief': brief}) + '\n')
+try:
+    with open(os.environ['HELPER_TEST_REVIEW_PLAN'], encoding='utf-8') as f:
+        plans = json.load(f)
+except (OSError, ValueError):
+    plans = [{}]
+plan = plans[min(count, len(plans) - 1)] if plans else {}
+if plan.get('sleep'):
+    time.sleep(float(plan['sleep']))
+if plan.get('out'):
+    sys.stdout.write(plan['out'])
+if plan.get('err'):
+    sys.stderr.write(plan['err'])
+sys.exit(int(plan.get('code', 0)))
+'''
+
+
+def write_scripts(box):
+    """Write the stand-in scripts of the cases into `box`."""
+    paths = {}
+    launcher_dir = os.path.join(box, 'launcher')
+    os.makedirs(launcher_dir)
+    paths['launcher'] = os.path.join(launcher_dir, 'opencode_junior')
+    paths['session_program'] = os.path.join(box, 'session_program.py')
+    paths['harness'] = os.path.join(box, 'harness.py')
+    paths['fake_review'] = os.path.join(box, 'fake_review.py')
+    gh_bin = os.path.join(box, 'gh-bin')
+    os.makedirs(gh_bin)
+    paths['gh_bin'] = gh_bin
+    paths['gh'] = os.path.join(gh_bin, 'gh')
+    for name, text in (('launcher', LAUNCHER), ('session_program', SESSION_PROGRAM),
+                       ('harness', HARNESS), ('fake_review', FAKE_REVIEW), ('gh', GH)):
+        with open(paths[name], 'w', encoding='utf-8') as f:
+            f.write(text)
+        os.chmod(paths[name], 0o755)
+    return paths
+
+
+def lane_body(owner):
+    return (f'**Lane:** `lane/x` \u00b7 **Fleet:** `h` \u00b7 **Owner:** `{owner}` '
+            f'since 2026-12-29T00:00Z\n')
+
+
+class World:
+    """A session, its stand-in launcher and its helper server in a scratch folder."""
+
+    def __init__(self, box, scripts, session=None, role='senior-engineer', owner=None,
+                 opencode_bin=True):
+        self.box, self.scripts = box, scripts
+        self.session = session or ('ses_' + 'a' * 26)
+        self.role = role
+        self.owner = owner or ('opencode@h/' + '0' * 36)
+        self.home = tempfile.mkdtemp(dir=box)
+        self.sessions = os.path.join(self.home, 'cache', 'agent_workflow', 'opencode', 'sessions')
+        os.makedirs(self.sessions)
+        self.worktree = os.path.join(self.home, 'worktree')
+        os.makedirs(self.worktree)
+        self.state_path = os.path.join(self.sessions, self.session + '.json')
+        self.socket = os.path.join(self.sessions, self.session + '.helper')
+        self.helpers = os.path.join(self.sessions, self.session + '.helpers')
+        self.gh_path = os.path.join(self.home, 'gh.json')
+        self.review_log = os.path.join(self.home, 'reviews.log')
+        self.review_plan = os.path.join(self.home, 'review-plan.json')
+        self.gh = {'state': 'OPEN', 'headRefOid': 'a' * 40, 'body': lane_body(self.owner)}
+        self.set_gh()
+        self.set_reviews([{}])
+        self.env = {name: value for name, value in os.environ.items()
+                    if not name.startswith(('FAKE_', 'GIT_', 'HELPER_TEST_'))
+                    and name not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
+                                     'OPENCODE_BIN', 'OPENCODE_CONFIG', 'OPENCODE_CONFIG_CONTENT',
+                                     'OPENCODE_CONFIG_DIR', 'REPO_OWNER_CONFIG',
+                                     'AGENT_WORKFLOW_ORCHESTRATOR')}
+        self.env.update({
+            'XDG_CACHE_HOME': os.path.join(self.home, 'cache'),
+            'XDG_STATE_HOME': os.path.join(self.home, 'state'),
+            'XDG_CONFIG_HOME': os.path.join(self.home, 'config'),
+            'AGENT_WORKFLOW_LEDGER': os.path.join(self.home, 'agents.jsonl'),
+            'HELPER_TEST_HELPER': os.path.join(ROOT, 'script', 'helper'),
+            'HELPER_TEST_SESSION_PROGRAM': scripts['session_program'],
+            'HELPER_TEST_REVIEW_WAIT': scripts['fake_review'],
+            'HELPER_TEST_REVIEW_LOG': self.review_log,
+            'HELPER_TEST_REVIEW_PLAN': self.review_plan,
+            'HELPER_TEST_GH': self.gh_path,
+            'HELPER_TEST_HARNESS': scripts['harness'],
+            'PATH': scripts['gh_bin'] + os.pathsep + os.environ.get('PATH', os.defpath),
+            'PYTHONDONTWRITEBYTECODE': '1',
+        })
+        if opencode_bin:
+            self.env['OPENCODE_BIN'] = load_launcher().STAND_IN
+        self.procs = []
+        self.lock_fd = None
+        self.counter = itertools_count()
+        self.start_files = []
+
+    def set_gh(self, **fields):
+        self.gh.update(fields)
+        with open(self.gh_path, 'w', encoding='utf-8') as f:
+            json.dump(self.gh, f)
+
+    def set_reviews(self, plans):
+        with open(self.review_plan, 'w', encoding='utf-8') as f:
+            json.dump(plans, f)
+
+    def reviews(self):
+        try:
+            with open(self.review_log, encoding='utf-8') as f:
+                return [json.loads(line) for line in f.read().splitlines() if line]
+        except FileNotFoundError:
+            return []
+
+    def hold_lock(self):
+        path = os.path.join(self.sessions, self.session + '.lock')
+        self.lock_fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(self.lock_fd, fcntl.LOCK_EX)
+
+    def release_lock(self):
+        if self.lock_fd is not None:
+            os.close(self.lock_fd)
+            self.lock_fd = None
+
+    def write_state(self, launcher_pid=None, **fields):
+        state = {'session': self.session, 'owner': self.owner, 'agent': self.role,
+                 'seat_session': None, 'launcher_pid': launcher_pid, 'status': 'running'}
+        state.update(fields)
+        with open(self.state_path, 'w', encoding='utf-8') as f:
+            json.dump(state, f)
+
+    def start_server(self, gh_seconds=None):
+        env = dict(self.env)
+        env['HELPER_TEST_ACTION'] = 'serve'
+        env['OPENCODE_BIN'] = load_launcher().STAND_IN
+        if gh_seconds is not None:
+            env['HELPER_TEST_GH_SECONDS'] = str(gh_seconds)
+        proc = subprocess.Popen([sys.executable, self.scripts['harness'], self.session],
+                                env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE)
+        deadline = time.monotonic() + 15
+        while not os.path.exists(self.socket) and time.monotonic() < deadline:
+            if proc.poll() is not None and proc.returncode != 0:
+                break
+            time.sleep(0.02)
+        try:
+            out, err = proc.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            out, err = proc.communicate()
+        if not os.path.exists(self.socket):
+            raise AssertionError(f'the helper server did not start: {proc.returncode} '
+                                 f'{err.decode(errors="replace")}')
+
+    def _launch(self, role=None, session=None, action='review', session_mode='wait',
+                env_extra=None, call_seconds=None, gh_seconds=None, launcher_pid=None,
+                code_timeout=20, kind='plan', pull_request='o/r#1'):
+        number = next(self.counter)
+        prefix = os.path.join(self.home, f'call-{number}')
+        out_path, err_path = prefix + '.out', prefix + '.err'
+        code_path, start_path = prefix + '.code', prefix + '.start'
+        self.start_files.append(start_path)
+        harness = self.scripts['harness']
+        caller = [sys.executable, harness]
+        env = dict(self.env)
+        env.update({
+            'HELPER_TEST_ACTION': action, 'HELPER_TEST_KIND': kind,
+            'HELPER_TEST_PR': pull_request, 'HELPER_TEST_WORKTREE': self.worktree,
+            'HELPER_TEST_ROLE': role or self.role, 'HELPER_TEST_SESSION': session or self.session,
+            'HELPER_TEST_SESSION_MODE': session_mode,
+            'HELPER_TEST_CALLER': json.dumps(caller), 'HELPER_TEST_START': start_path,
+            'HELPER_TEST_CODE': code_path,
+        })
+        if call_seconds is not None:
+            env['HELPER_TEST_CALL_SECONDS'] = str(call_seconds)
+        if gh_seconds is not None:
+            env['HELPER_TEST_GH_SECONDS'] = str(gh_seconds)
+        if env_extra:
+            for name, value in env_extra.items():
+                if value is None:
+                    env.pop(name, None)
+                else:
+                    env[name] = value
+        out_file = open(out_path, 'wb')
+        err_file = open(err_path, 'wb')
+        proc = subprocess.Popen([sys.executable, self.scripts['launcher'], 'start'], env=env,
+                                stdin=subprocess.DEVNULL, stdout=out_file, stderr=err_file)
+        self.procs.append(proc)
+        self.write_state(launcher_pid=proc.pid if launcher_pid is None else launcher_pid)
+        with open(start_path, 'w', encoding='utf-8'):
+            pass
+        deadline = time.monotonic() + code_timeout
+        while not os.path.exists(code_path) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        if not os.path.exists(code_path):
+            proc.kill()
+            proc.wait(timeout=5)
+            out_file.close()
+            err_file.close()
+            raise AssertionError(f'caller wrote no code: {self._read(err_path)}')
+        with open(code_path, encoding='utf-8') as f:
+            code = int(f.read().strip())
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
+        proc.wait(timeout=5)
+        out_file.close()
+        err_file.close()
+        return code, self._read(out_path), self._read(err_path)
+
+    @staticmethod
+    def _read(path):
+        try:
+            with open(path, 'rb') as f:
+                return f.read().decode('utf-8', 'replace')
+        except FileNotFoundError:
+            return ''
+
+    def call(self, **options):
+        return self._launch(**options)
+
+    def raw(self, data, timeout=5):
+        number = next(self.counter)
+        raw_path = os.path.join(self.home, f'raw-{number}.in')
+        answer_path = os.path.join(self.home, f'raw-{number}.answer')
+        code_path = os.path.join(self.home, f'raw-{number}.code')
+        with open(raw_path, 'wb') as f:
+            f.write(data)
+        env = dict(self.env)
+        env.update({'HELPER_TEST_ACTION': 'raw', 'HELPER_TEST_RAW_FILE': raw_path,
+                    'HELPER_TEST_SESSIONS': self.sessions,
+                    'HELPER_TEST_SOCKET': f'{self.session}.helper',
+                    'HELPER_TEST_RAW_ANSWER': answer_path,
+                    'HELPER_TEST_RAW_TIMEOUT': str(timeout), 'HELPER_TEST_CODE': code_path})
+        result = subprocess.run([sys.executable, self.scripts['harness']], env=env,
+                                stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout + 10)
+        if result.returncode != 0:
+            raise AssertionError(f'raw request failed: {result.stderr.decode()}')
+        try:
+            with open(answer_path, 'rb') as f:
+                return f.read()
+        except FileNotFoundError:
+            return b''
+
+    def wait_record_exit(self, count=1, timeout=10):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            found = 0
+            try:
+                names = os.listdir(self.helpers)
+            except OSError:
+                names = []
+            for name in names:
+                if name.endswith('.json'):
+                    record = load_record(os.path.join(self.helpers, name))
+                    if isinstance(record, dict) and 'exit' in record:
+                        found += 1
+            if found >= count:
+                return True
+            time.sleep(0.05)
+        return False
+
+    def records(self):
+        found = []
+        try:
+            names = sorted(os.listdir(self.helpers))
+        except OSError:
+            return found
+        for name in names:
+            if name.endswith('.json'):
+                record = load_record(os.path.join(self.helpers, name))
+                if isinstance(record, dict):
+                    found.append(record)
+        return found
+
+    def wait_socket_gone(self, timeout=10):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline and os.path.exists(self.socket):
+            time.sleep(0.05)
+        return not os.path.exists(self.socket)
+
+    def close(self):
+        self.release_lock()
+        for proc in self.procs:
+            with contextlib.suppress(ProcessLookupError, OSError):
+                proc.kill()
+            with contextlib.suppress(Exception):
+                proc.wait(timeout=2)
+        if os.path.exists(self.socket):
+            self.wait_socket_gone(5)
+        self._kill_server()
+
+    def _kill_server(self):
+        """End the server process this World started, if it is still there."""
+        harness = self.scripts['harness']
+        try:
+            result = subprocess.run(['/bin/ps', '-A', '-ww', '-o', 'pid=', '-o', 'args='],
+                                    capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return
+        for line in result.stdout.splitlines():
+            parts = line.split(None, 1)
+            if len(parts) != 2 or not parts[0].isdigit():
+                continue
+            pid = int(parts[0])
+            if pid == os.getpid():
+                continue
+            words = parts[1].split()
+            if harness in words and self.session in words:
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.kill(pid, signal.SIGKILL)
+
+
+def itertools_count():
+    number = 0
+    while True:
+        number += 1
+        yield number
+
+
+def check(failures, label, got, want):
+    if got != want:
+        failures.append(f'{label}: got {got!r}, want {want!r}')
+
+
+def selftest():
+    """The cases of section 5; no network and no model."""
+    failures = []
+    linux = sys.platform.startswith('linux')
+    with tempfile.TemporaryDirectory() as box:
+        scripts = write_scripts(box)
+        try:
+            # 1: a call by the senior starts one review with the arguments above, and prints its
+            # output and status.
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.set_reviews([{'out': 'review out\n', 'err': 'review err\n', 'code': 7}])
+                world.start_server()
+                code, out, err = world.call(kind='plan', pull_request='o/r#1')
+                reviews = world.reviews()
+                got = reviews[0] if reviews else {}
+                args = got.get('args') or []
+                want_args = ['run', 'o/r#1', '--', 'start', world.worktree, args[5] if len(args) > 5 else None,
+                             '--agent', 'pull-request-reviewer', '--parent', world.owner.rsplit('/', 1)[1],
+                             '--slot', world.session, '--line', '--timeout', '3000']
+                check(failures, 'helper 1 output and status', (code, out, err),
+                      (7, 'review out\n', 'review err\n'))
+                check(failures, 'helper 1 one review with the arguments',
+                      (len(reviews), args, got.get('brief')),
+                      (1, want_args, 'plan https://github.com/o/r/pull/1\n'))
+                check(failures, 'helper 1 the brief file and record',
+                      (len(args) > 5 and os.path.dirname(args[5]) == world.helpers
+                       and args[5].endswith('.md'),
+                       [(r.get('delivered'), r.get('exit'), r.get('head')) for r in world.records()]),
+                      (True, [(True, 7, 'a' * 40)]))
+            finally:
+                world.close()
+
+            # 2: a call that ends at its limit exits 76, and the next one joins the same run and
+            # gets the result. A server that does not answer within CALL_SECONDS gives exit 76 too.
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.set_reviews([{'sleep': 1.5, 'out': 'late out\n', 'err': 'late err\n',
+                                    'code': 4}])
+                world.start_server()
+                first = world.call(call_seconds='1.0')
+                second = world.call(call_seconds='1.5')
+                check(failures, 'helper 2 the first call ends at its limit',
+                      (first[0], 'NOT FINISHED (exit 76)' in first[2], first[1]),
+                      (76, True, ''))
+                check(failures, 'helper 2 the next call joins the same run',
+                      (second, len(world.reviews())),
+                      ((4, 'late out\n', 'late err\n'), 1))
+            finally:
+                world.close()
+
+            world = World(box, scripts)
+            listener = None
+            try:
+                world.hold_lock()
+                world.write_state()
+                listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                saved_cwd = os.getcwd()
+                os.chdir(world.sessions)
+                try:
+                    listener.bind(f'{world.session}.helper')
+                finally:
+                    os.chdir(saved_cwd)
+                listener.listen(4)
+                code, out, err = world.call(call_seconds='0.4')
+                check(failures, 'helper 2 a server that does not answer gives 76',
+                      (code, out, 'NOT FINISHED (exit 76)' in err),
+                      (76, '', True))
+            finally:
+                if listener is not None:
+                    listener.close()
+                with contextlib.suppress(OSError):
+                    os.unlink(world.socket)
+                world.close()
+
+            # 3: results and changed heads.
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.set_reviews([
+                    {'sleep': 1.5, 'out': 'first out\n', 'code': 5},
+                    {'out': 'second out\n', 'code': 0},
+                ])
+                world.start_server()
+                first = world.call(call_seconds='1.0')
+                world.wait_record_exit(1, 5)
+                second = world.call(call_seconds='1.0')
+                third = world.call(call_seconds='2.0')
+                check(failures, 'helper 3 a result is given again until delivered, then a new run',
+                      (first[0], second, third, len(world.reviews()),
+                       [r.get('delivered') for r in world.records()]),
+                      (76, (5, 'first out\n', ''), (0, 'second out\n', ''), 2, [True, True]))
+            finally:
+                world.close()
+
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.set_reviews([{'sleep': 1.2, 'out': 'one\n', 'code': 1},
+                                   {'out': 'two\n', 'code': 2}])
+                world.start_server()
+                first = world.call(call_seconds='0.5')
+                world.wait_record_exit(1, 5)
+                world.set_gh(headRefOid='b' * 40)
+                second = world.call(call_seconds='2.0')
+                check(failures, 'helper 3 an ended record does not answer a changed head',
+                      (first[0], second, len(world.reviews()),
+                       sorted(r.get('head') for r in world.records()),
+                       [r.get('delivered') for r in world.records()]),
+                      (76, (2, 'two\n', ''), 2, ['a' * 40, 'b' * 40], [True, True]))
+            finally:
+                world.close()
+
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.set_reviews([{'sleep': 1.2, 'out': 'one\n', 'code': 1},
+                                   {'out': 'two\n', 'code': 2}])
+                world.start_server()
+                first = world.call(kind='plan', call_seconds='0.5')
+                world.wait_record_exit(1, 5)
+                world.set_gh(body=lane_body(world.owner) + 'an edit\n')
+                second = world.call(kind='plan', call_seconds='2.0')
+                check(failures, 'helper 3 an ended plan does not answer a changed body',
+                      (first[0], second, len(world.reviews())),
+                      (76, (2, 'two\n', ''), 2))
+            finally:
+                world.close()
+
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.set_reviews([{'sleep': 2.0, 'out': 'running out\n', 'code': 3}])
+                world.start_server()
+                first = world.call(call_seconds='0.4')
+                world.set_gh(headRefOid='b' * 40)
+                second = world.call(call_seconds='3.0')
+                check(failures, 'helper 3 a running review answers after a change, and says so',
+                      (first[0], second, len(world.reviews())),
+                      (76, (3, 'running out\n',
+                            f'helper: this review began at {"a" * 40}, before the last change\n'),
+                       1))
+            finally:
+                world.close()
+
+            # 4: refusals, and nothing started.
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.start_server(gh_seconds=0.3)
+                checks = []
+
+                def refused(label, **options):
+                    code, out, err = world.call(**options)
+                    checks.append((label, code == 3, 'helper: ' in err, out == ''))
+
+                refused('a junior', role='junior-engineer')
+                refused('a reviewer', role='pull-request-reviewer')
+                if linux:
+                    refused('an orphan', session_mode='detach')
+                refused('a forged other launcher', role='senior-engineer',
+                        launcher_pid=os.getpid())
+                other = 'ses_' + 'b' * 26
+                refused('another senior', session=other, role='senior-engineer')
+                refused('a subagent', env_extra={'OPENCODE_SESSION_ID': other})
+                world.set_gh(body=lane_body('opencode@h/someone'))
+                refused('an owner line that names another')
+                world.set_gh(body=lane_body('none'))
+                refused('an owner line that names none')
+                world.set_gh(state='CLOSED', body=lane_body(world.owner))
+                refused('a closed pull request')
+                world.set_gh(state='OPEN', body=lane_body(world.owner), fail='GitHub is down')
+                refused('GitHub not answering')
+                world.set_gh(fail=None, sleep=1.0, body=lane_body(world.owner))
+                refused('a GitHub read over its limit')
+                world.set_gh(sleep=0, body=lane_body(world.owner))
+                too_long = world.raw(b'x' * (REQUEST_BYTES + 100) + b'\n')
+                not_json = world.raw(b'not json\n')
+                any_caller = world.raw((json.dumps({'kind': 'plan', 'pull_request': 'o/r#1',
+                                                    'worktree': world.worktree}) + '\n').encode())
+                check(failures, 'helper 4 refusals and nothing started',
+                      (checks,
+                       [b'refused' in too_long, b'refused' in not_json,
+                        b'only the senior that holds this slot may call' in any_caller],
+                       len(world.reviews())),
+                      ([('a junior', True, True, True), ('a reviewer', True, True, True)]
+                       + ([('an orphan', True, True, True)] if linux else [])
+                       + [('a forged other launcher', True, True, True),
+                          ('another senior', True, True, True),
+                          ('a subagent', True, True, True),
+                          ('an owner line that names another', True, True, True),
+                          ('an owner line that names none', True, True, True),
+                          ('a closed pull request', True, True, True),
+                          ('GitHub not answering', True, True, True),
+                          ('a GitHub read over its limit', True, True, True)],
+                       [True, True, True], 0))
+            finally:
+                world.close()
+
+            # 5: serve inside a launched session ends without serving.
+            if linux:
+                world = World(box, scripts, opencode_bin=False)
+                try:
+                    world.hold_lock()
+                    world.write_state()
+                    world.env.pop('OPENCODE_BIN', None)
+                    start_path = os.path.join(world.home, 'serve.start')
+                    world.start_files.append(start_path)
+                    env = dict(world.env)
+                    env.update({
+                        'HELPER_TEST_ACTION': 'serve', 'HELPER_TEST_ROLE': 'senior-engineer',
+                        'HELPER_TEST_SESSION': world.session,
+                        'HELPER_TEST_CALLER': json.dumps(
+                            [sys.executable, scripts['harness'], world.session]),
+                        'HELPER_TEST_SESSION_MODE': 'wait', 'HELPER_TEST_START': start_path,
+                    })
+                    proc = subprocess.Popen([sys.executable, scripts['launcher'], 'start'],
+                                            env=env, stdin=subprocess.DEVNULL,
+                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    world.procs.append(proc)
+                    world.write_state(launcher_pid=proc.pid)
+                    with open(start_path, 'w', encoding='utf-8'):
+                        pass
+                    deadline = time.monotonic() + 10
+                    seen = False
+                    while time.monotonic() < deadline:
+                        if os.path.exists(world.socket):
+                            seen = True
+                            break
+                        time.sleep(0.02)
+                    gone = world.wait_socket_gone(10)
+                    log = World._read(os.path.join(world.sessions, world.session + '.helper.log'))
+                    check(failures, 'helper 5 serve inside a launched session ends without serving',
+                          (seen or gone, gone, 'refusing to serve' in log,
+                           'inside a lane session' in log or 'inside_lane_session' in log),
+                          (True, True, True, True))
+                finally:
+                    world.close()
+
+            # 6: the server ends when its senior has gone and no helper runs, and not before.
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.set_reviews([{'sleep': 2.5, 'out': 'late\n', 'code': 0}])
+                world.start_server()
+                code, _out, _err = world.call(call_seconds='0.5')
+                world.release_lock()
+                time.sleep(1.5)
+                still = os.path.exists(world.socket)
+                world.wait_record_exit(1, 5)
+                gone = world.wait_socket_gone(8)
+                check(failures, 'helper 6 the server stays while a helper runs, then ends',
+                      (code, still, gone), (76, True, True))
+            finally:
+                world.close()
+        finally:
+            pass
+    if failures:
+        for failure in failures:
+            print(f'helper selftest: {failure}', file=sys.stderr)
+        return 1
+    print('helper selftest: 6 cases pass')
+    return 0
+
+
+def main(argv):
+    if argv[1:] == ['--selftest']:
+        return selftest()
+    if len(argv) == 3 and argv[1] == 'serve':
+        return serve(argv[2])
+    if len(argv) == 5 and argv[1] == 'review' and argv[2] in ('plan', 'final'):
+        junior = load_launcher()
+        if not re.fullmatch(junior.PULL_REQUEST_FORM, argv[3]):
+            print(USAGE, file=sys.stderr)
+            return 1
+        return call_review(argv[2], argv[3], argv[4])
+    print(USAGE, file=sys.stderr)
+    return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))
