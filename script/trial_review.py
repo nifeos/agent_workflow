@@ -444,7 +444,8 @@ def comment_text(pair, review):
     if len(review) > COMMENT_CHARACTERS:
         review = review[:COMMENT_CHARACTERS] + '\n\nCut here: the review is longer than a comment.'
     # GitHub reads a name after `@` in one piece of text, and a comment in between makes two
-    review = re.sub(r'(?<![\w`])@(?=\w)', '@<!-- -->', review)
+    review = review.replace('<!--', '&lt;!--')
+    review = re.sub(r'(?<!\w)@(?=\w)', '@<!-- -->', review)
     away = thrown(pair)
     return '\n'.join([
         f"Trial review of {pair['pull_request']} at {pair['commit'][:12]} (base "
@@ -720,7 +721,7 @@ def selftest_cases(home, real_host_refusal):
         line = re.search(r'^  `(# Trial review of .*)`$', text, re.MULTILINE)[1]
         if not want.get('silent'):
             write_private(out, f'{line}\n\n**Verdict:** merge as is\n\nWAITING for @calef in '
-                               f"{os.path.expanduser('~')}/x\n")
+                               f"{os.path.expanduser('~')}/x\n\nA <!-- cut and `@code\n")
         code = want.get('code', 0)
         return code, (f"session ses_1\nexit {code}\nlog {log}\ntokens input=1 output=1 "
                       f"reasoning={want.get('reasoning', 9)} cache_read=0\n\n# Review\nlog x\n"), ''
@@ -822,8 +823,9 @@ def selftest_cases(home, real_host_refusal):
     check('the comment', (where, url_of(1) in text, '- Reasoning tokens: 9' in text,
                           '- Runs thrown away before it: none' in text,
                           f'at {commit[:12]} (base {base[:12]})' in text,
-                          '> WAITING for @<!-- -->calef in ~/x' in text),
-          ('repos/nifeos/agent_workflow/issues/762/comments', True, True, True, True, True))
+                          '> WAITING for @<!-- -->calef in ~/x' in text,
+                          '> A &lt;!-- cut and `@<!-- -->code' in text),
+          ('repos/nifeos/agent_workflow/issues/762/comments', True, True, True, True, True, True))
     check('no line of the review stands alone',
           [line for line in text.split('\n') if 'WAITING' in line and line[0] != '>'], [])
     check('no script takes the comment or the file for a review',
