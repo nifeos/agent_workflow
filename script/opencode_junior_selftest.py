@@ -5505,14 +5505,48 @@ def selftest_memory_limit(expect):
             os.environ['PATH'] = empty
             try:
                 got = capture(lambda: run_scope('64M', 's'))
+                no_systemctl = ended_by_memory('x.scope', 1)
             finally:
                 os.environ['PATH'] = saved.get('PATH', os.defpath)
             expect('memory limit a host without systemd starts the run and says so', got,
                    (([], None), '',
                     'opencode_junior: this run has no memory limit: systemctl is missing\n'))
+            expect('memory limit a systemctl that cannot run is no memory end',
+                   no_systemctl, False)
             expect('memory limit no scope, a good exit and a word are no memory end',
                    [ended_by_memory(None, -9), ended_by_memory('x.scope', 0),
                     ended_by_memory('x.scope', 'timeout')], [False] * 3)
+
+            bad_policy = write('bad-policy.toml', '[host]\nrun_memory = 16\n')
+            os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = bad_policy
+            try:
+                stopped = capture(lambda: run_memory(orchestrator))
+            finally:
+                os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = saved['AGENT_WORKFLOW_ORCHESTRATOR']
+            expect('memory limit a policy that cannot be read stops the run', stopped,
+                   (f'raised Failure: {bad_policy}: run_memory must be a size such as "16G" or '
+                    '"512M"', '', ''))
+
+            bindir = os.path.join(tmp, 'systemctl-bin')
+            os.mkdir(bindir)
+            called = os.path.join(tmp, 'systemctl-called')
+            write('systemctl-bin/systemctl', (
+                '#!/bin/sh\n'
+                'if [ "$1" = "--user" ] && [ "$2" = "show" ]; then\n'
+                f'  if [ -e {shlex.quote(called)} ]; then\n'
+                '    printf "ActiveState=failed\\nResult=oom-kill\\n"\n'
+                '  else\n'
+                f'    : > {shlex.quote(called)}\n'
+                '    printf "ActiveState=active\\nResult=success\\n"\n'
+                '  fi\n'
+                'fi\n'
+                'exit 0\n'), 0o755)
+            os.environ['PATH'] = bindir + os.pathsep + saved.get('PATH', os.defpath)
+            try:
+                active = ended_by_memory('x.scope', -9)
+            finally:
+                os.environ['PATH'] = saved.get('PATH', os.defpath)
+            expect('memory limit a scope still active is asked again', active, True)
 
             if capture(lambda: run_scope('64M', 's'))[0] == ([], None):
                 print('opencode_junior: selftest: no user manager, the live memory cases did not '

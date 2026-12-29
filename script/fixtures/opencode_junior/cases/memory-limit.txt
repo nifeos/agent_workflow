@@ -12,3 +12,6 @@ memory limit policy refuses what is not a size
 memory limit none asked for
 memory limit a host without systemd starts the run and says so
 memory limit no scope, a good exit and a word are no memory end
+memory limit a systemctl that cannot run is no memory end
+memory limit a policy that cannot be read stops the run
+memory limit a scope still active is asked again
