@@ -341,7 +341,8 @@ BUGS.
 22. `script/opencode_junior`'s `launchable_count` reads `open_issues`, which carries no body, so it
     still counts an issue that a `Not before:` line holds.
 23. `not_before` takes a fence marker indented by four or more spaces as a fence, so an unpaired one
-    hides a later `Not before:` line.
+    hides a later `Not before:` line. So does a code block that opens on a list item's own line,
+    such as `- ```sh`, since only its closing marker is seen.
 
 Name: the command security is provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495,
 and so are NATIVE_QUERY, SET_PRIORITY_MUTATION, SET_TYPE_MUTATION and write_native, minted

@@ -18,7 +18,7 @@ jobs:
       contents: read
       issues: write
       pull-requests: write
-    uses: partsfoundry/crate-workflows/.github/workflows/stale-pull-requests.yml@0f346c8da981cee625291e9bf184825d578c5157 # v27
+    uses: partsfoundry/crate-workflows/.github/workflows/stale-pull-requests.yml@e801b945beb4f2b1621cc645e3443c247c3ba3f4 # v37
     with:
       # The day this repository has always used, now named in hours.
       idle-hours: 24
@@ -28,6 +28,7 @@ jobs:
         please report progress here or release the lane (owner `none`).
       # needs-architect is exempt in the called workflow; needs-bench is this repository's own.
       exempt-labels: needs-bench
-      # A label of the workflow's own. `blocked`, the default, is a hold here that a person, an
-      # agent or a script sets, and the workflow must neither add it nor take it off.
+      # A label of the workflow's own, and the default after v36. `blocked`, the default up to v36,
+      # is a hold here that a person, an agent or a script sets, and the workflow must neither add it
+      # nor take it off.
       blocked-label: stuck

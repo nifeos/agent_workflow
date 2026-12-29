@@ -180,6 +180,11 @@
     "owner": "senior-engineer",
     "description": "Read and write a pull request's body, and refuse a write that would undo a change made since the read."
   },
+  "close_pull_request": {
+    "script": "script/close_pull_request",
+    "owner": "senior-engineer",
+    "description": "Close an unmerged pull request once its issue names the branch and what is left."
+  },
   "rehearsal": {
     "script": "script/rehearsal",
     "owner": "senior-engineer",
@@ -204,6 +209,11 @@
     "script": "script/sandbox_egress.py",
     "owner": "repo-owner",
     "description": "Carry a sandboxed session's connections to GitHub, and refuse every other."
+  },
+  "sandbox_model": {
+    "script": "script/sandbox_model.py",
+    "owner": "repo-owner",
+    "description": "Pass a sandboxed session's model calls to its provider, with a credential the session never sees."
   },
   "sandbox_token": {
     "script": "script/sandbox_token.py",
@@ -248,7 +258,7 @@
   "low_risk_review": {
     "script": "script/low_risk_review.py",
     "owner": "senior-engineer",
-    "description": "Say whether the files of a pull request are only documents, issue forms or pins of ours."
+    "description": "Say whether the files of a pull request are only documents, issue forms or pins of ours, or a simple code change."
   },
   "starting_context": {
     "script": "script/starting_context",
@@ -299,5 +309,10 @@
     "script": "script/scratch_sweep",
     "owner": "senior-engineer",
     "description": "Remove the folders of ended reviews from the scratch root, dry run by default."
+  },
+  "run_scratch": {
+    "script": "script/run_scratch.py",
+    "owner": "senior-engineer",
+    "description": "Give each run of the launcher a scratch folder on disk, and remove those of ended runs."
   }
 }
