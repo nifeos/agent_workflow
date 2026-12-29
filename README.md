@@ -1398,10 +1398,12 @@ have all ended (`script/orchestrator_idle.py`; `script/sonnet_fallback.py`, "WHA
 hourly sweep when it is due, the watch runs that an ended sweep, shepherd or senior asks for, the
 trial review that is due ("The trial reviews"),
 and then a repository owner in each repository that passes the seating tests of
-`skills/queue/SKILL.md`, while two slots are free for each. Among the open pull requests that a
-step starts or asks for, a pass puts the highest level first and then that step's own order; the
-level of a pull request is that of the most urgent open issue it closes, is part of or lets go
-on, or medium when it names none or cannot be read. A pass that orders two or more pull requests
+`skills/queue/SKILL.md`, while two slots are free for each. Among the hand-offs, the returned
+juniors, the Claude Sonnet seniors, the idle lanes and the reviews that the idle step asks for, a
+pass puts the highest level first and then that step's own order; the waiting reviews keep the order
+of their queue. The level of a pull request is that of the most urgent open issue it closes, is part
+of or lets go on, or medium when it names none or cannot be read.
+A pass that orders two or more pull requests
 reads the waiting graph once, and the hand-off and return steps also read the open board once.
 A sweep is due when the previous one
 began an hour ago or longer and none runs or is queued, and it needs one slot. The two free slots
