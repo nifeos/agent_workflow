@@ -47,6 +47,10 @@ its sections the same way. The label applies only on GitHub's new-issue page: fr
 file with `gh issue create --label escaped-defect --body-file <file>`. When the repository has no
 such label, create it first with `agents/repo-owner/scripts/palette.py create <owner>/<repo> escaped-defect`.
 
+The form asks no Priority. In the same step, set the issue's native `Priority` field with
+`triage.py set-priority <owner>/<repo> <N> --priority <word> --reason "filed as an escaped defect"`:
+`urgent` for Severity `high`, else the Severity.
+
 A line on the cleanup issue carries Severity and Origin at its end, in this line form, and the
 cleanup issue does not carry the label:
 
@@ -69,9 +73,9 @@ gh search prs --limit 1000 --owner nifeos --owner partsfoundry --match body Seve
 Read each result, and count a defect once, only when it has the two lines in the form
 above and no labelled issue of its own. A line moved to the next cleanup issue is still one defect.
 
-Severity sets the floor for Priority: an escaped defect with no Priority takes its Priority from
-its Severity, and a stated Priority may be higher but not lower. A Severity of `high` gives
-`Urgent`, also when the body states `high`; a field already set to `High` is kept.
+Severity gives an escaped defect its first level when the native `Priority` field is unset: `urgent`
+for `high`, else the Severity. A level set later, by a person or by `set-priority`, is kept and not
+raised again.
 
 ## Severity
 

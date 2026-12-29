@@ -635,22 +635,33 @@ def selftest():
         ('next is in priority order',
          sections('o/r', [
              {'number': number, 'title': title, 'labels': [{'name': 'triaged'}],
-              'assignees': [], 'body': body}
-             for number, title, body in ((20, 'none', ''), (21, 'low', '**Priority:** low'),
-                                         (22, 'high', '**Priority:** high'))
+              'assignees': [], 'body': body, **({'priority': priority} if priority else {})}
+             for number, title, body, priority in (
+                 (20, 'none', '', None), (21, 'low', '**Priority:** low', 'low'),
+                 (22, 'high', '**Priority:** high', 'high'))
          ], [], labels, everyone).split('## Next (ordered)\n')[1].split('\n\n')[0],
          '- #22 high\n- #21 low\n- #20 none'),
         ('health counts open issues at each Priority level',
          '- priority: urgent 1, high 1, medium 1, low 1' in sections('o/r', [
              {'number': 30, 'title': 'urgent', 'labels': [{'name': 'escaped-defect'}],
-              'assignees': [], 'body': 'Severity: high\n'},
+              'assignees': [], 'body': 'Severity: high\n', 'priority': 'urgent'},
              {'number': 31, 'title': 'high', 'labels': [], 'assignees': [],
               'body': '', 'priority': 'high'},
              {'number': 32, 'title': 'medium', 'labels': [], 'assignees': [],
-              'body': '**Priority:** medium\n'},
+              'body': '**Priority:** medium\n', 'priority': 'medium'},
              {'number': 33, 'title': 'low', 'labels': [], 'assignees': [],
-              'body': '**Priority:** low\n'},
+              'body': '**Priority:** low\n', 'priority': 'low'},
              {'number': 34, 'title': 'none', 'labels': [], 'assignees': [], 'body': ''},
+         ], [], labels, everyone), True),
+        ('health counts a body Priority line with a medium field as medium',
+         '- priority: urgent 0, high 0, medium 1, low 0' in sections('o/r', [
+             {'number': 35, 'title': 'text high field medium', 'labels': [],
+              'assignees': [], 'body': '**Priority:** high\n', 'priority': 'medium'},
+         ], [], labels, everyone), True),
+        ('health counts a body Priority line with no field in none',
+         '- priority: urgent 0, high 0, medium 0, low 0' in sections('o/r', [
+             {'number': 36, 'title': 'text high no field', 'labels': [],
+              'assignees': [], 'body': '**Priority:** high\n'},
          ], [], labels, everyone), True),
         ('default ledger label', labels['ledger'], 'repo-ledger'),
         ('default ledger title', labels['ledger_title'], 'Repo ledger'),
