@@ -297,6 +297,12 @@ issue or remove the assignee without the decision-maker.
 While you triage, record each wait as `## Dependencies` and "What holds an issue" below say: a
 native dependency.
 
+For a release, open the tag and the soak as issues of their own before the pull request that
+publishes or pins it. When a lane pull request cannot merge until a wait that its issue does not
+name, record the wait on the issue as a native dependency or a `Not before:` line and have the lane
+or a shepherd close the pull request with `script/close_pull_request <pr> --done <done> --left
+<left>`; its branch stays.
+
 An issue labelled `escaped-defect` with no Priority takes it from its Severity when that is `high`,
 `medium` or `low`, and a Severity of `high` gives `urgent`. A stated Priority may be higher than the
 Severity but not lower. `inbox` writes the level to the native `Priority` field, not to the body,
@@ -783,9 +789,11 @@ You own the graph between issues and pull requests, and the record of it:
   pull request's closing issues, and a `Blocked-by:` line that names its own issue stays a line.
   Either target follows the clear rule below: kept while it still blocks, cleared when it has
   merged, or is completed and closed by an account that the rule names.
-- a pull request waits on anything: stays a `Blocked-by:` line in its body (`deps.py` also reads
-  `Blocked on:`), since GitHub has no native form (nifeos/record §201 (one roadmap until a citation
-  has to cross, and the blocked side declares the dependency)).
+- a pull request that can still merge a part while it waits: stays a `Blocked-by:` line in its
+  body (`deps.py` also reads `Blocked on:`), since GitHub has no native form (nifeos/record §201
+  (one roadmap until a citation has to cross, and the blocked side declares the dependency)). A
+  pull request that cannot merge until the wait ends is closed with `script/close_pull_request` as
+  "Triage" says.
 - `Blocks:` lines stay readable by `deps.py` for items written that way.
 - repository to repository: native issue dependencies work across organizations, and the blocked
   side records the dependency and names the other repository's issue or pull request.
@@ -860,6 +868,7 @@ The label `blocked` is retired on issues ([ruled on #712](https://github.com/nif
 | a repository setting that somebody must apply | `needs-settings` |
 | a cleanup list, while other work of the repository is ready | `batching` |
 | a date, where time itself is the reason, such as the next weekly run or a credential that expires | a line `Not before: <YYYY-MM-DD>; <why time itself is the reason>` in the issue's body, outside a code block, with no label and nothing to take off: the issue is held until that day begins in UTC. On an accepted issue by an outside author, whose body is not edited, `needs-owner` stays, with a comment that gives the date and the reason. The form is provisional |
+| a release, or another unrecorded wait | `needs-owner` and a body line `Waits for: <what>; <who> looks again <when>`; `<what>` is `release <owner>/<repo> <tag>` for a release |
 
 Put a label on with `triage.py hold <owner>/<repo> <N> --label <label>`, which creates it where the
 repository lacks it; `gh issue edit --add-label` refuses a label that the repository does not have.
@@ -1166,10 +1175,11 @@ When a start exits 2 and prints `opencode_junior: <count> unfinished pull reques
 new lane for <issue>`, or `opencode_junior: cannot count the unfinished pull requests`, no lane ran
 and nothing was queued. It is not a failure, and running it again changes nothing. Name the issue
 with that line in the ledger's Not doing and in the report. In this run, try no other new issue
-except a launchable one that is a high-severity escaped defect, that an open lane pull request's
-`Blocked-by:` line names, or that `exempt=` in `script/opencode_junior status` names, itself or by
-its repository. Then go on to work that already has an open pull request. The cap may also drop a
-start that was queued, when its turn comes: its issue is not held and stays launchable.
+except a launchable one that is a high-severity escaped defect, that an open lane pull request
+waits for in a line, directly or through a chain of `blocked by` links, or that `exempt=` in
+`script/opencode_junior status` names, itself or by its repository. Then go on to work that already
+has an open pull request. The cap may also drop a start that was queued, when its turn comes: its
+issue is not held and stays launchable.
 
 When a senior launched this way ends at a `WAITING` or `STOP` line, its draft is open and its lane
 is in flight; the report names it. A `WAITING junior-start <session> on <owner>/<repo>#<N>` line is
@@ -1326,8 +1336,7 @@ You own the repository-level surface: description, topics, features, merging, se
 Actions policy, rulesets, required checks, the merge queue, environments, labels, CODEOWNERS,
 Dependabot, release and tag rules, and a crate's template pin. Organization-scoped changes (access,
 membership, apps, the organization Actions policy, visibility, rename, archive, delete) go to the
-organization steward or the configured decision-maker. Never read a secret value. Never weaken a
-ruleset or a branch protection without recorded approval.
+organization steward or the configured decision-maker. Never read a secret value.
 
 A drift between the file and the live repository, other than a label's ("Labels" below), is a
 finding. When the file is wrong, open a pull request that fixes it. When the live repository is

@@ -1,0 +1,9 @@
+scratch 1 the acceptance case
+scratch 2 a shepherd run
+scratch 3 a junior's folder stays with its mark
+scratch 4 a junior ended by SIGTERM
+scratch 5 a Claude reviewer
+scratch 6 the refusal of a scratch worktree
+scratch 7 a scratch root others may write in
+scratch 8 status prints the scratch line
+scratch 9 launcher_notes ends with the scratch note

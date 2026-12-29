@@ -7,6 +7,7 @@ a long wait is taken in slices
 a wait in slices ends at its timeout
 a child that cannot start leaves the signal handlers as they were
 a failure after the start ends the child
+a signal before or after the child does not cost a detached run its result
 a signal at any line before the wait ends the child
 a status row asks from the checkout when the current directory is gone
 a signal during a timeout's ending starts no second one
