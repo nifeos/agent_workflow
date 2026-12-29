@@ -275,11 +275,10 @@ Severity and Origin. A field counts when its line is bold or plain, in any case,
 non-empty text after the colon, or when it is a `### <name>` heading, as an issue form
 renders it, whose section up to the next heading holds text other than `_No response_`;
 `triage.py`'s docstring holds the field shapes, aliases and dependency forms. Filers file
-with the repository's issue form; the body is that form's `### <label>` sections, in order.
-The Work form is `.github/ISSUE_TEMPLATE/work.yml` and the escaped-defect form is
-`.github/ISSUE_TEMPLATE/escaped-defect.yml`. When the repository has no such form, filers
-read it from nifeos/agent_workflow's `.github/ISSUE_TEMPLATE/` and write its sections the same
-way.
+with the forms of nifeos/agent_workflow at its default branch, in whatever repository they
+file, whatever form that repository holds: the body is that form's `### <label>` sections, in
+order. The Work form is `.github/ISSUE_TEMPLATE/work.yml` and the escaped-defect form is
+`.github/ISSUE_TEMPLATE/escaped-defect.yml`, both in nifeos/agent_workflow.
 
 In the triage step, also run `triage.py claimed <owner>/<repo>` as the lapsed-claim report; a
 triage-only run runs it too, since it changes nothing and counts against no budget. It prints
