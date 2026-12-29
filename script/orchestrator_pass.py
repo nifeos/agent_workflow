@@ -278,6 +278,13 @@ A start that is queued ends the pass's starts, as one that fails or times out do
 cannot be read counts `watch-ledger-unread` and ends them too. The pass reads nothing of the pull
 request and writes no row of the ownership table.
 
+THE TRIAL REVIEWS. After the watch runs, or the sweep of a pass that starts no watch run, a pass
+runs `script/trial_review.py next` of the checkout that `run_root` gives when a pair of the trial of
+nifeos/agent_workflow#762 is due (`script/trial_review.py`, "THE RUNS"), within the limits of a
+watch run. It reads the pairs from a file of the host and asks GitHub nothing. It prints `trial
+review <pull request>` for a start, and tallies `trial-waits (<why>)`, `trial-failed (<message>)`
+and `trial-timeout`, which keeps the count of the start. None of these ends the pass.
+
 THE OPUS SENIORS OF ISSUES. No pass runs this step now: `Round.opus_issues` and
 `script/orchestrator_opus_issues.py` go with nifeos/agent_workflow#867. When it ran, after the
 watch runs and before the seats, over a `claude_seniors` of 0 in `[host]`, a pass started at most
@@ -467,7 +474,9 @@ THE HOLD. When the last two owner seats of a repository that say something of it
 host, passes seat it no more and open one issue there, titled `HOLD_TITLE`, or comment on the open
 one of that title that the login wrote; `seat_failed` says which ends count. Only ends later than
 the hold's `since` count: the first pass that has this code, or one that finds no `pass.json`, holds
-nothing. The pass prints `hold <repository>#<number>`; a write that fails is counted as
+nothing. A new hold issue gets Priority `high`; a refused write is counted as
+`hold-unprioritized <repository>#<number>`. The pass prints `hold <repository>#<number>`; a write
+that fails is counted as
 `hold-failed (<repository> <message>)`, tried again after `REST_MINUTES`, and the repository is held
 meanwhile. A pass that would otherwise seat a held repository reads its issue once: while it is open
 the pass counts `held (<repository>#<number>)`, or `held (<repository>)` with no issue yet; once it
@@ -717,7 +726,8 @@ lane/462-pass-moves; `SWEEP_MINUTES`, `previous_sweep`, `sweep_word`, `Round.swe
 `hold_query`, `hold_issue`, `hold_text`, `Round.hold_repositories`, `Round.write_hold`,
 `Round.on_hold`, `Round.holding`, `Round.read_returns`, `UNKNOWN_ANSWER`, the key `holds` of
 `pass.json` and the words `hold`, `held`, `hold-failed`, `hold-unread` and `hold-cleared`,
-provisional, minted 2026-12-23 (UTC) by lane/388-seat-holds; `WATCH_MINUTES`, `WATCH_LIMIT`,
+provisional, minted 2026-12-23 (UTC) by lane/388-seat-holds; the word `hold-unprioritized`,
+provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#822; `WATCH_MINUTES`, `WATCH_LIMIT`,
 `WATCH_RUNS`, `watch_targets`, `Round.watches`, `Round.swept`, the key `watches` of `pass.json` and
 the words `watch`, `watch-refused`, `watch-over-limit`, `watch-held`, `watch-owner-cap`,
 `watch-rests`, `watch-queued`, `watch-failed`, `watch-timeout` and `watch-ledger-unread`,
@@ -782,7 +792,9 @@ minted 2026-12-28 (UTC) in nifeos/agent_workflow#819;
 `Round.github_word`, `chain.log` and its words are provisional, minted 2026-12-28 (UTC) by
 lane/772-chain-steps. `FINDINGS_BRIEF`, `findings_for`, `daily_findings`, `findings.json`,
 `findings-unread` and the note `findings` are provisional, minted 2026-12-28 (UTC) by
-lane/852-daily-waits-check.
+lane/852-daily-waits-check; `Round.trial`, `TRIAL_STARTED_LINE` and the words `trial review`,
+`trial-waits`, `trial-failed` and `trial-timeout` are provisional, minted 2026-12-29 (UTC) by
+lane/925-trial-reviews (#925).
 """
 
 import contextlib
@@ -790,6 +802,8 @@ import datetime
 import fcntl
 import functools
 import hashlib
+import importlib.machinery
+import importlib.util
 import io
 import json
 import os
@@ -966,6 +980,7 @@ REPOSITORY_NAME = re.compile(r'[A-Za-z0-9-]+/[A-Za-z0-9._-]+')
 SESSION_LINE = re.compile(r'session (ses_[A-Za-z0-9]+)')
 QUEUED_PREFIX = 'orchestrator: queued '
 REVIEW_STARTED_LINE = re.compile(r'event (\S+#[0-9]+) review-started')
+TRIAL_STARTED_LINE = re.compile(r'event (\S+#[0-9]+) trial-started')
 REVIEW_DROPPED_LINE = re.compile(r'event (\S+) review-dropped (.+)')
 
 TIME_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
@@ -1809,7 +1824,6 @@ def hold_text(failed, comment):
             '**Scope:** find why the seats below failed, and remove the cause\n'
             '**Acceptance:** the cause is gone and this issue is closed\n'
             '**Dependencies:** none\n'
-            '**Priority:** high\n'
             '\n'
             'The last two repository owner seats for this repository on one host failed, so '
             '`script/orchestrator pass` there (nifeos/agent_workflow) starts no more of them.\n'
@@ -2181,12 +2195,30 @@ def owner_span(body, named):
     return (start - 1, end + 1) if body[end:end + 1] == '`' else (start, end)
 
 
+@functools.lru_cache(maxsize=None)
+def load_fleet_owner():
+    """`script/fleet_owner.py` beside this file, as a module, without writing `__pycache__`."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fleet_owner.py')
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader = importlib.machinery.SourceFileLoader('fleet_owner', path)
+        spec = importlib.util.spec_from_loader('fleet_owner', loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = saved
+    return module
+
+
 def reowned(body, named, owner, at):
     """`body` with the owner that the match `named` of the lane line found replaced by `owner`,
-    since `at`; nothing else changes."""
+    since `at`, and the `**Fleet:**` field added when the line has none; nothing else changes."""
     start, end = owner_span(body, named)
     rest = SINCE.sub('', body[end:], count=1)
-    return f'{body[:start]}`{owner}` since {at}{rest}'
+    fleet = load_fleet_owner()
+    return fleet.with_fleet(f'{body[:start]}`{owner}` since {at}{rest}',
+                            fleet.fleet_for(named[1], owner))
 
 
 # ---- the pass ----------------------------------------------------------------------------------
@@ -2529,6 +2561,7 @@ class Round:
             free, allowed, stopped = self.watches(free, limit, allowed)
             if stopped:
                 return self.finish()
+        free, allowed = self.trial(free, limit, allowed)
         # only when a new lane could still start, so that no other pass asks
         self.new_work_waits = self.room(free, limit, allowed) and self.new_work_held()
         # a new lane goes before new seats, since one seat starts several lanes
@@ -3398,6 +3431,41 @@ class Round:
             RETURN_LIMIT=RETURN_LIMIT, senior_starts=senior_starts, end_ages=end_ages,
             folder=folder)
 
+    # -- the trial reviews --
+
+    def trial(self, free, limit, allowed):
+        """Start the trial review that is due with `trial_review.py next`: `(free, allowed)`."""
+        if (self.limited(free, limit, allowed) is not None
+                or not self.load_step('trial_review').waits(self.module)):
+            return free, allowed
+        unowned = sum(1 for row in self.module.snapshot()['rows']
+                      if row.get('owner') == 'none' and self.module.is_alive(row.get('pid')))
+        if self.policy['per_owner'] - unowned < 2:
+            self.count('trial-waits', 'owner cap')
+            return free, allowed
+        root = None if self.dry else self.run_root()
+        if root is None and not self.dry:
+            return free, allowed
+        at = self.count_start()
+        if self.dry:
+            self.say('trial review')
+        else:
+            self.allow_interrupt()
+            script = os.path.join(root, 'script', 'trial_review.py')
+            code, out, err, timed_out = self.command([sys.executable, script, 'next'],
+                                                     START_SECONDS, STOP_SECONDS)
+            found = TRIAL_STARTED_LINE.fullmatch(out.removesuffix('\n'))
+            if found is None and not timed_out:
+                self.uncount(at)
+                lines = (err if code else out).strip().splitlines() or [f'exit {code}']
+                self.count('trial-failed' if code else 'trial-waits', lines[-1][:LINE_LIMIT])
+                return free, allowed
+            if timed_out:
+                self.count('trial-timeout')
+            else:
+                self.say(f'trial review {found[1]}')
+        return free - 1, allowed if allowed is None else allowed - 1
+
     # -- the Opus seniors of security issues --
 
     def opus_issues(self, free, limit, allowed):
@@ -3958,6 +4026,7 @@ class Round:
     def write_hold(self, repository, entry, failed):
         """Comment on the open hold issue of `repository`, or open one, and keep its number. A
         dry run reads and says so."""
+        opened = False
         try:
             number = self.read(lambda: hold_issue(self.gh_read(
                 'api', 'graphql', '-f', 'query=' + hold_query(repository))))
@@ -3966,6 +4035,7 @@ class Round:
                 print(f'would hold {repository} ({sessions})')
                 return
             if number is None:
+                opened = True
                 number = self.read(lambda: int(self.gh_read(
                     'api', '-X', 'POST', f'repos/{repository}/issues', '-f',
                     f'title={HOLD_TITLE}', '-f', 'body=' + hold_text(failed, False), '--jq',
@@ -3981,6 +4051,12 @@ class Round:
             return
         entry['issue'] = number
         self.save()
+        if opened:
+            try:
+                self.read(lambda: self.scripts().triage.set_filed_priority(
+                    repository, number, 'high', 'seat failures hold', run=self.gh_read))
+            except ReadFailed:
+                self.count('hold-unprioritized', f'{repository}#{number}')
         print(f'hold {repository}#{number}')
         self.count('hold', f'{repository}#{number}')
 
@@ -5351,6 +5427,7 @@ def selftest(junior, module):
                     author_login=shipped.triage.author_login,
                     severity_word=shipped.triage.severity_word, LEVELS=shipped.triage.LEVELS,
                     priority_for=shipped.triage.priority_for,
+                    set_filed_priority=shipped.triage.set_filed_priority,
                     CLEANUP_TITLE=shipped.triage.CLEANUP_TITLE,
                     lapsed_claims=shipped.triage.lapsed_claims,
                     not_before=shipped.triage.not_before,
@@ -5398,6 +5475,47 @@ def selftest(junior, module):
     unstarted_step = junior.load_beside('orchestrator_unstarted', os.path.join(
         os.path.dirname(os.path.abspath(__file__)), 'orchestrator_unstarted.py'))
     board_text, open_board_text = sonnets_step.BOARD, sonnets_step.OPEN_BOARD
+    chain_ends = junior.load_beside('orchestrator_blockers', os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), 'orchestrator_blockers.py')).chain_ends
+    blocker_issued = {key: {'accepted': True}
+                      for key in ('o/r#1', 'o/r#2', 'o/r#3')}
+    blocker_edges = [('o/r#2', 'o/r#1', True), ('o/r#3', 'o/r#2', True)]
+    blocker_graph = {'issues': blocker_issued, 'edges': blocker_edges}
+    expect('blocker chain ends: a chain of three',
+           chain_ends(['o/r#1'], blocker_graph, lambda key, issue: False),
+           {'o/r#3': ('o/r#1', 'o/r#2')})
+    blocker_refused = dict(blocker_issued)
+    blocker_refused['o/r#4'] = {'accepted': False}
+    blocker_refused_graph = {'issues': blocker_refused, 'edges': blocker_edges}
+    expect('blocker chain ends: a taken issue, a non-accepted issue and a missing issue',
+           (chain_ends(['o/r#1'], blocker_graph, lambda key, issue: key == 'o/r#2'),
+            chain_ends(['o/r#4'], blocker_refused_graph, lambda key, issue: False),
+            chain_ends(['o/r#9'], blocker_graph, lambda key, issue: False)),
+           ({}, {}, {}))
+    blocker_circle_graph = {
+        'issues': {key: {'accepted': True} for key in ('o/r#1', 'o/r#2')},
+        'edges': [('o/r#2', 'o/r#1', True), ('o/r#1', 'o/r#2', True)]}
+    expect('blocker chain ends: a circle',
+           chain_ends(['o/r#1'], blocker_circle_graph, lambda key, issue: False), {})
+    expect('blocker chain ends: missing parts',
+           (chain_ends(['o/r#1'], {}, lambda key, issue: False),
+            chain_ends(['o/r#1'], {'issues': {}}, lambda key, issue: False),
+            chain_ends(['o/r#1'], {'edges': []}, lambda key, issue: False)),
+           ({}, {}, {}))
+    expect('blocker chain ends: letter case, two items, two blockers and no blocker',
+           (chain_ends(['O/R#1'], {'issues': blocker_issued,
+                                   'edges': [('O/R#2', 'O/R#1', True)]},
+                       lambda key, issue: False),
+            chain_ends(['o/r#2', 'o/r#1'], blocker_graph, lambda key, issue: False),
+            chain_ends(['o/r#1'], {'issues': blocker_issued,
+                                   'edges': [('o/r#2', 'o/r#1', True),
+                                             ('o/r#3', 'o/r#1', False)]},
+                       lambda key, issue: False),
+            chain_ends(['o/r#3'], blocker_graph, lambda key, issue: False)),
+           ({'o/r#2': ('o/r#1',)},
+            {'o/r#3': ('o/r#1', 'o/r#2')},
+            {'o/r#2': ('o/r#1',), 'o/r#3': ('o/r#1',)},
+            {'o/r#3': ()}))
     comments_query = 'query=' + junior.load_beside('orchestrator_opus_issues', os.path.join(
         os.path.dirname(os.path.abspath(__file__)), 'orchestrator_opus_issues.py')).COMMENTS_QUERY
 
@@ -8148,10 +8266,18 @@ def selftest(junior, module):
                    [ordered(a=(120, low), b=(1, urgent)), ordered(a=(1, high), b=(120, low))],
                    [['o/b', 'o/a'], ['o/b', 'o/a']])
             expect('pass no Priority comes after low', ordered(a=3, b=(2, low)), ['o/b', 'o/a'])
-            expect('pass the Priority is read from the field, the body and the Severity',
+            expect('pass the Priority is read from the field alone',
                    ordered(a=(3, medium), b=(2, {'body': 'Priority: high'}),
-                           c=(1, {'labels': ('escaped-defect',), 'body': 'Severity: high'})),
-                   ['o/c', 'o/b', 'o/a'])
+                           c=(1, {'priority': 'High', 'body': 'Priority: low'})),
+                   ['o/c', 'o/a', 'o/b'])
+            expect('pass a text high with a medium field orders as medium',
+                   ordered(a=(3, {'priority': 'Medium', 'body': 'Priority: high'}),
+                           b=(2, {'priority': 'Low', 'body': 'Priority: high'})),
+                   ['o/a', 'o/b'])
+            expect('pass an escaped defect with Severity high and no field has no level',
+                   ordered(a=(2, low), b=(3, {'labels': ('escaped-defect',),
+                                              'body': 'Severity: high'})),
+                   ['o/a', 'o/b'])
             with scratch():
                 r = seat_pass(waits(a=[(5, medium), (1, high)], b=(0.5, high), c=(2, high)))
                 expect('pass the best issue gives the place, the oldest is named',
@@ -8693,7 +8819,7 @@ def selftest(junior, module):
                        ('lease', ('find_issue', 'parse_table', 'live')),
                        ('triage', ('issues', 'ready', 'untriaged', 'for_owner', 'author_login',
                                    'severity_word', 'LEVELS', 'priority_for', 'not_before',
-                                   '_issue_from_node', 'CLEANUP_TITLE')),
+                                   'set_filed_priority', '_issue_from_node', 'CLEANUP_TITLE')),
                        ('deps', ('graph', 'refs', 'read_refusals', 'merged_parts', 'refusals',
                                  'read_refusals_of', 'edges_and_withheld', 'Failure',
                                  'waiting_graph')),
@@ -9296,6 +9422,45 @@ def selftest(junior, module):
             def refused_part(result):
                 return [part for part in result.parts if part.startswith('watch-refused')]
 
+            def trial_pass(said='event o/r#7 trial-started\n', code=0, err='', timed_out=False,
+                           dry=False, slots=16, limit=None, unowned=0, per_owner=16, **pair):
+                """What a pass with one pair of the trial does: its calls of `trial_review.py`, the
+                parts of its line that name the trial and the starts that it counted."""
+                with scratch():
+                    watch_policy(slots=slots, limit=limit, per_owner=per_owner)
+                    if unowned:
+                        module.save_state(module.default_state_path(), {
+                            'rows': [row('none') for _ in range(unowned)], 'queue': [],
+                            'last_prune': None})
+                    path = os.path.join(folder(module), 'trial', 'pairs.json')
+                    module.save_state(path, {'pairs': [{
+                        'pull_request': 'o/r#7', 'pid': None, 'held': None, 'timeout': 60,
+                        'failed_at': None, 'tries': 0, 'comment': None, 'score': None, **pair}]})
+                    r = watching(dry=dry, answers={('next',): lambda _argv: (
+                        code, said, err, timed_out)})
+                    return ([call for call in r.commands.calls if 'trial_review.py' in call[1]],
+                            [part for part in r.parts if 'trial' in part],
+                            len(memory()['starts']))
+
+            trial = [[sys.executable, os.path.join(detached, 'script', 'trial_review.py'), 'next']]
+            expect('trial review started', trial_pass(), (trial, ['trial review o/r#7'], 1))
+            expect('trial review waits', trial_pass('trial waits: no row\n'),
+                   (trial, ['trial-waits 1 (trial waits: no row)'], 0))
+            expect('trial review failed', trial_pass('', 1, 'trial_review: bad\n'),
+                   (trial, ['trial-failed 1 (trial_review: bad)'], 0))
+            expect('trial review timeout', trial_pass('', timed_out=True),
+                   (trial, ['trial-timeout 1'], 1))
+            expect('trial review dry', trial_pass(dry=True),
+                   ([], ['trial review'], 0))
+            expect('trial review not due',
+                   [trial_pass(comment='u'), trial_pass(slots=1), trial_pass(limit=0)],
+                   [([], [], 0)] * 3)
+            expect('trial review owner cap',
+                   [trial_pass(unowned=15, slots=32, per_owner=16),
+                    trial_pass(unowned=14, slots=32, per_owner=16)],
+                   [([], ['trial-waits 1 (owner cap)'], 0),
+                    (trial, ['trial review o/r#7'], 1)])
+
             with scratch(swept=55):
                 watch_policy()
                 source('w', asks(1, 2, 1), minutes=50)
@@ -9729,6 +9894,7 @@ def selftest(junior, module):
                     super().__init__(world=World(*(names or one)), **fields)
                     self.issues, self.number = {}, 7
                     self.query_fails = self.post_fails = self.view_fails = None
+                    self.field_fails = None
                     self.view_answer = self.on_post = self.on_view = None
 
                 def add(self, number, name='o/r', **fields):
@@ -9781,6 +9947,30 @@ def selftest(junior, module):
                         return json.dumps(next(
                             issue for issue in self.issues[f'{owner}/{name}']
                             if issue['number'] == int(number)))
+                    if args[:2] == ('api', 'graphql') and (
+                            'query=' + shipped.triage.NATIVE_QUERY in args
+                            or 'query=' + shipped.triage.SET_PRIORITY_MUTATION in args):
+                        self.calls.append(args)
+                        if 'query=' + shipped.triage.SET_PRIORITY_MUTATION in args:
+                            if self.field_fails:
+                                raise junior.Failure(self.field_fails)
+                            return '{}'
+                        given = dict(word.split('=', 1) for word in args if '=' in word)
+                        owner, name = given['owner'], given['name']
+                        number = int(given['number'])
+                        field = {'id': 'F_priority', 'name': 'Priority',
+                                 'options': [{'id': f'F_priority_{name}', 'name': name}
+                                             for name in ('Urgent', 'High', 'Medium', 'Low')]}
+                        return json.dumps({'data': {'repository': {
+                            'owner': {'issueTypes': {'nodes': []},
+                                      'issueFields': {'nodes': [field]}},
+                            'issue': {'id': f'I_{owner}/{name}#{number}',
+                                      'viewerCanSetFields': True,
+                                      'issueType': None,
+                                      'issueFieldValues': {'nodes': []}}}}})
+                    if args[:2] == ('issue', 'comment'):
+                        self.calls.append(args)
+                        return ''
                     return super().__call__(*args)
 
             def table(*rows):
@@ -9798,7 +9988,6 @@ def selftest(junior, module):
                         '**Scope:** find why the seats below failed, and remove the cause\n'
                         '**Acceptance:** the cause is gone and this issue is closed\n'
                         '**Dependencies:** none\n'
-                        '**Priority:** high\n'
                         '\n'
                         'The last two repository owner seats for this repository on one host '
                         'failed, so `script/orchestrator pass` there (nifeos/agent_workflow) '
@@ -9825,16 +10014,33 @@ def selftest(junior, module):
                        (gh.of_holds(), mode(os.path.join(folder(module), 'pass.json')),
                         memory()['holds'], seats_of(r), 'hold o/r#7' in r.lines,
                         [part for part in r.parts if part.startswith('hold')
-                         or part.startswith('held')]),
+                         or part.startswith('held')],
+                        [dict(a.split('=', 1) for a in call if '=' in a).get('option')
+                         for call in gh.calls
+                         if 'query=' + shipped.triage.SET_PRIORITY_MUTATION in call],
+                        [call[-1] for call in gh.calls if call[:2] == ('issue', 'comment')]),
                        ([asked,
                          ('api', '-X', 'POST', 'repos/o/r/issues', '-f', f'title={title}', '-f',
                           'body=' + issue_body(*both_rows), '--jq', '.number'),
                          viewed],
                         0o600, held_since({'o/gone': hold_of(3), 'o/r': hold_of(7)}), [], True,
-                        ['hold 1 (o/r#7)', 'held 1 (o/r#7)']))
+                        ['hold 1 (o/r#7)', 'held 1 (o/r#7)'],
+                        ['F_priority_High'],
+                        ['Priority set to high: seat failures hold']))
                 gh.calls = []
                 r = once(gh=gh, at=later(5))
                 expect('hold files one issue', (gh.of_holds(), seats_of(r)), ([viewed], []))
+
+            with scratch():
+                two_failed()
+                remember(holds=held_since())
+                gh = Tracker()
+                gh.field_fails = 'gh: refused'
+                r = once(gh=gh)
+                expect('hold issue keeps its number when the field write is refused',
+                       (memory()['holds']['repositories']['o/r']['issue'], seats_of(r),
+                        [part for part in r.parts if part.startswith('hold-unprioritized')]),
+                       (7, [], ['hold-unprioritized 1 (o/r#7)']))
 
             with scratch():
                 ran('e', minutes=210)
@@ -10136,7 +10342,8 @@ def selftest(junior, module):
                             senior=senior_id)
 
             def lane_line(owner, since='2026-12-01T09:00Z'):
-                return f'**Lane:** `lane/x` \u00b7 **Owner:** `{owner}` since {since}'
+                return (f'**Lane:** `lane/x` \u00b7 **Fleet:** `h` \u00b7 **Owner:** '
+                        f'`{owner}` since {since}')
 
             def body_of(owner, since='2026-12-01T09:00Z'):
                 return (lane_line(owner, since)
@@ -10297,8 +10504,8 @@ def selftest(junior, module):
                 gh = Pulls().open(state, body=older)
                 passed(returning(), gh)
                 expect('return started: a line with no time', gh.edits,
-                       [(pr, f'**Lane:** `lane/x` \u00b7 **Owner:** `none` since {now_minutes} '
-                             '(older)\nbody\n')])
+                       [(pr, f'**Lane:** `lane/x` \u00b7 **Fleet:** `h` \u00b7 **Owner:** '
+                             f'`none` since {now_minutes} (older)\nbody\n')])
 
             got, want = [], []
             for labels, line in (
@@ -10509,8 +10716,16 @@ def selftest(junior, module):
                 expect('reowned keeps the rest of the line, with and without backticks',
                        [reowned(body, junior.OWNER_LINE.search(body), 'none', 'T')
                         for body in found],
-                       ['**Lane:** `lane/x` · **Owner:** `none` since T, and more'] * 2
-                       + ['**Lane:** `lane/x` · **Owner:** `none` since T since x'])
+                       ['**Lane:** `lane/x` · **Fleet:** `h` · **Owner:** `none` since T, '
+                        'and more'] * 2
+                       + [f'**Lane:** `lane/x` · **Fleet:** `{load_fleet_owner().local_fleet()}` '
+                          '· **Owner:** `none` since T since x'])
+                elsewhere = ('**Lane:** `lane/x` · **Fleet:** `elsewhere` · **Owner:** '
+                             '`opencode@h/x` since 2026-12-01T09:00Z, and more')
+                expect('reowned keeps an existing fleet',
+                       reowned(elsewhere, junior.OWNER_LINE.search(elsewhere), 'none', 'T'),
+                       '**Lane:** `lane/x` · **Fleet:** `elsewhere` · **Owner:** `none` since T, '
+                       'and more')
 
             got = []
             for body in ('', 'no lane line\n'):
@@ -10576,7 +10791,7 @@ def selftest(junior, module):
                     gh = Pulls().open(state, body=body_of(
                         state['owner'] if owner == 'junior' else owner, minute(minutes=minutes)))
                     r = passed(returning(start=answer), gh)
-                    return (len(seniors(r)), [text.split('`')[3:4] == [state['owner']]
+                    return (len(seniors(r)), [text.split('`')[5:6] == [state['owner']]
                                               for _name, text in gh.edits],
                             recorded(), parts_of(r))
 
@@ -10612,7 +10827,7 @@ def selftest(junior, module):
                     got = []
                     for minutes in (0, 1) if fails else (0,):
                         r = passed(returning(), gh, dry=dry, at=later(minutes))
-                        owners = [text.split('`')[3:4] == [state['owner']]
+                        owners = [text.split('`')[5:6] == [state['owner']]
                                   for _name, text in gh.edits]
                         got.append((len(seniors(r)), owners, recorded(), parts_of(r)))
                         gh.hooks.pop('before edit', None)

@@ -30,10 +30,10 @@ HOST=$(hostname -s | tr 'A-Z' 'a-z')
 OWNER="opencode@$HOST/$AGENT"
 BRANCH="rehearsal-$(printf '%s' "$REPO" | tr / -)-$N"
 BODY="$OUT/senior-$N.body"
-# from skills/queue/SKILL.md: **Lane:** `<branch>` · **Owner:** `<owner>` since <UTC time>
+# from skills/queue/SKILL.md: **Lane:** `<branch>` · **Fleet:** `<host>` · **Owner:** `<owner>` since <UTC time>
 {
-    printf '**Lane:** `%s` · **Owner:** `%s` since %s\n\n' \
-        "$BRANCH" "$OWNER" "$(date -u +%Y-%m-%dT%H:%MZ)"
+    printf '**Lane:** `%s` · **Fleet:** `%s` · **Owner:** `%s` since %s\n\n' \
+        "$BRANCH" "$HOST" "$OWNER" "$(date -u +%Y-%m-%dT%H:%MZ)"
     # from agents/repo-owner.md: Its pull request has one `Closes #<N>` line for each
     for ISSUE in $ISSUES; do
         printf 'Closes #%s\n' "$ISSUE"

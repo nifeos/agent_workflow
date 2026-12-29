@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Return from a long call early, and deliver its result on a later call.
 
-`script/short_wait.py --selftest` checks this module. Its caller is `script/heavy`.
+`script/short_wait.py --selftest` checks this module. Its callers are `script/heavy` and
+`script/opencode_junior`.
 
 When `OPENCODE_JUNIOR_CALL_SECONDS` and `OPENCODE_JUNIOR_CALLS` are set, a call returns with
 status 76 after that many seconds while its command goes on. The next identical call returns to
@@ -16,6 +17,14 @@ FUNCTIONS.
 - `bare(env)`: a copy of `env` without the two variables.
 - `call_seconds(env)`: the integer above 0 in `SECONDS` when `FOLDER` is set and not empty, else
   None. Anything else in `SECONDS` is None.
+- `left(folder)`: the `label` of each record in `folder`, oldest first by the modification time of
+  its `begun` file. A record is a folder whose name has 32 characters, which leaves out the `.old`
+  folders that `_remove_record` makes. An absent `folder` gives an empty list, and a record without
+  `begun` is left out. A `begun` that cannot be read, or that has no `label` of type string, gives
+  `(unreadable)`. A run that finished and whose result no call collected counts too, since its
+  record is still there. `script/opencode_junior` calls it after `run_child` has ended every process
+  of the session, and then removes the folder; the end of a session ends the run, since the
+  launcher is its subreaper and kills every descendant.
 - `stamp(path)`: the list `[path, inode, st_ctime_ns]` from `lstat`. When the path does not exist,
   the same for the nearest folder above it that does. When `lstat` fails in another way,
   `[path, null, null]`.
@@ -69,13 +78,13 @@ THE CONTRACT OF `run`.
    reach the limit, say `still running after <n> s`, counted from `at`, and return 76. When this
    call did not start the run and `changed` names something at that moment, the message goes on:
    `; <what> changed since it began, so its result may be dropped. If you made that change, first
-   end the run with: kill -- "-$(cat <the record>/pid)"`. That ends the command too, since it is
-   in the group, and it is the form of `kill` that the rule hook allows.
+   end the run with: kill -- "-$(cat <the record>/pid)"`. That ends the command too when it has no
+   `timeout`, since it is in the group, and it is the form of `kill` that the rule hook allows.
 7. A result holds for the files it read. `snapshot()` also holds `folder`, the pair `[st_dev,
    st_ino]` of the working directory, inside a repository or not. `changed` compares it first, also
    when `top` is null, and returns `the working directory`. The comparison of `folder` takes `born`
    with it: the text that `stat -c %w .` prints, the time the folder was made, or null when that
-   command fails or is absent, as on macOS. When either differs, the working directory changed. The
+   command fails or is absent. When either differs, the working directory changed. The
    inode number alone is not enough: once the run has ended, ext4 can give the number of the
    deleted folder to the new one. `top` is the folder that `git rev-parse --show-toplevel` names.
    `head` is `git rev-parse HEAD`. `tree` is the SHA-256 of `git diff HEAD --binary --no-ext-diff
@@ -138,6 +147,9 @@ BUGS.
   does, delivers only when those files were clean at its start.
 - The end of the shell call does not end the command, so a limit such as `timeout 900` bounds it
   only when it stands in the command, and not before the call.
+- "timeout" puts itself and its command in a group of their own, so the kill line of rule 6 ends
+  the supervisor and not the command, and the same call returns 76 until the limit of "timeout"
+  ends it.
 - A process that the command starts in a session of its own is not in the group.
 - Standard input, and each other descriptor that the command inherits, is that of the call that
   starts the run. None is part of the key, so a later call with other input gets the first result.
@@ -185,6 +197,39 @@ def call_seconds(env):
     except (TypeError, ValueError):
         return None
     return seconds if seconds > 0 else None
+
+
+def left(folder):
+    """The label of each record in FOLDER, oldest first by the mtime of its `begun`."""
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return []
+    found = []
+    for name in names:
+        if len(name) != 32:
+            continue
+        record = os.path.join(folder, name)
+        if not os.path.isdir(record):
+            continue
+        begun = os.path.join(record, "begun")
+        try:
+            mtime = os.stat(begun).st_mtime_ns
+        except FileNotFoundError:
+            continue
+        except OSError:
+            mtime = 0
+        label = "(unreadable)"
+        try:
+            with open(begun, encoding="utf-8") as handle:
+                data = json.load(handle)
+            if isinstance(data, dict) and isinstance(data.get("label"), str):
+                label = data["label"]
+        except (OSError, ValueError, TypeError):
+            pass
+        found.append((mtime, name, label))
+    found.sort()
+    return [label for _mtime, _name, label in found]
 
 
 def stamp(path):
@@ -1584,6 +1629,60 @@ def case_12_descriptors(scene):
     _require(status == 0 and out == b"passed on\n", f"{status} {out!r} {err!r}")
 
 
+def case_13_left(scene):
+    absent = os.path.join(scene.root, "absent")
+    _require(left(absent) == [], f"an absent folder gave {left(absent)!r}")
+    folder = scene.folder
+    os.makedirs(folder, exist_ok=True)
+    first = os.path.join(folder, "a" * 32)
+    second = os.path.join(folder, "b" * 32)
+    unreadable = os.path.join(folder, "c" * 32)
+    missing = os.path.join(folder, "d" * 32)
+    old = os.path.join(folder, "e" * 32 + ".1.old")
+    for record in (first, second, unreadable, missing, old):
+        os.mkdir(record)
+    _write(os.path.join(first, "begun"), json.dumps({"label": "first"}))
+    _write(os.path.join(second, "begun"), json.dumps({"label": "second"}))
+    _write(os.path.join(unreadable, "begun"), "not json")
+    _write(os.path.join(old, "begun"), json.dumps({"label": "old"}))
+    os.utime(os.path.join(first, "begun"), (100, 100))
+    os.utime(os.path.join(unreadable, "begun"), (200, 200))
+    os.utime(os.path.join(second, "begun"), (300, 300))
+    got = left(folder)
+    _require(got == ["first", "(unreadable)", "second"], f"left gave {got!r}")
+
+
+def case_14_kill_line(scene):
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    path = os.path.join(root, "agents", "pull-request-reviewer.md")
+    kill_line = None
+    with open(path, encoding="utf-8") as handle:
+        for line in handle:
+            if line.strip().startswith('for p in "$OPENCODE_JUNIOR_CALLS"'):
+                kill_line = line.strip()
+                break
+    _require(kill_line is not None, f"no kill line in {path}")
+    pids = []
+    for index in (1, 2):
+        counter = os.path.join(scene.root, f"counter-{index}")
+        cmdpid = os.path.join(scene.root, f"cmdpid-{index}")
+        release = os.path.join(scene.root, f"release-{index}")
+        command = [sys.executable, "-c", HOLD_PID, counter, cmdpid, release]
+        status, _out, err = scene.call(command, cwd=scene.root, seconds=1).wait()
+        _require(status == 76 and b"still running" in err,
+                 f"run {index}: {status} {err!r}")
+        _wait_until(lambda: os.path.exists(cmdpid),
+                    f"run {index} did not write its command pid within 30 s")
+        with open(cmdpid, encoding="utf-8") as handle:
+            pids.append(int(handle.read().strip()))
+    env = dict(scene.base)
+    env[FOLDER] = scene.folder
+    subprocess.run(["bash", "-c", kill_line], env=env, check=False,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    _wait_until(lambda: all(not _alive(pid) for pid in pids),
+                "the kill line did not end both commands", timeout=30)
+
+
 CASES = (
     case_01_quick,
     case_02_limit_pipe,
@@ -1621,6 +1720,8 @@ CASES = (
     case_11_begun_refused,
     case_11_working_directory_gone,
     case_12_descriptors,
+    case_13_left,
+    case_14_kill_line,
 )
 
 

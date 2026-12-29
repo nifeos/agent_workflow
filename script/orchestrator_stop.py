@@ -71,7 +71,6 @@ import os
 import re
 import signal
 import subprocess
-import sys
 import time
 import uuid
 
@@ -430,7 +429,7 @@ def interrupted_line(entry):
 
 # ---- the self-test -----------------------------------------------------------------------------
 
-# Above the largest pid that Linux and macOS give, so no made-up pid names a process.
+# Above the largest pid that Linux gives, so no made-up pid names a process.
 SEAT_PID, LANE_PID, CONTINUE_PID = 900000001, 900000002, 900000003
 
 
@@ -934,6 +933,24 @@ def selftest(expect, junior, module, going, run_line, say, scratch, person):
                    (0, before_gate, first_line, [session]))
 
     with fleet() as made:
+        module.set_gate(module.PAUSED)
+        expect('still_stopped is false for a gate that is not a dictionary',
+               still_stopped(module, 'paused'), False)
+
+    with fleet() as made:
+        code, lines = made.stop(shutdown=True, table=dict)
+        expect('a shutdown stop with an empty process table cannot read it',
+               (code, made.sent, lines[-1]), (0, [], UNREADABLE))
+
+    with fleet() as made:
+        made.run(name('a'), SEAT_PID)
+        end = made.on_kill[SEAT_PID]
+        made.on_kill[SEAT_PID] = lambda: (end(), module.set_gate(module.STARTED))
+        code, lines = made.stop(shutdown=True)
+        expect('a shutdown stop started again while the runs end',
+               (code, made.pids(), lines[-1]), (1, [SEAT_PID], STARTED_AGAIN))
+
+    with fleet() as made:
         session = name('a')
         made.run(session, SEAT_PID)
         calls, reply = [], [None]
@@ -1012,7 +1029,7 @@ def selftest_launchers(expect, junior, say, scratch, person):
                 pid_files.append(os.path.join(home, f'{number}.pid'))
                 extra = {'FAKE_OPENCODE_PID_FILE': pid_files[-1]}
                 # an orphan is found only where the launcher is a subreaper
-                if number == 2 and sys.platform.startswith('linux'):
+                if number == 2:
                     extra['FAKE_OPENCODE_ORPHAN'] = '1'
                 done = subprocess.run(
                     [script, 'start', folder, brief, '--parent', 'none', '--detach',

@@ -115,6 +115,11 @@
     "owner": "repo-owner",
     "description": "Mint a role's GitHub App installation token, narrowed to its row and one repository."
   },
+  "issue_status": {
+    "script": "script/issue_status",
+    "owner": "repo-owner",
+    "description": "Set the planning status of an issue from the state of its pull requests."
+  },
   "lane_measures": {
     "script": "script/lane_measures",
     "owner": "senior-engineer",
@@ -180,10 +185,20 @@
     "owner": "repo-owner",
     "description": "Report every crate whose crate-workflows pin is behind the newest tag."
   },
+  "post_review": {
+    "script": "script/post_review",
+    "owner": "pull-request-reviewer",
+    "description": "Post a final review through the reviewer App, as an approval, a request for changes or a comment."
+  },
   "pull_request_body": {
     "script": "script/pull_request_body",
     "owner": "senior-engineer",
     "description": "Read and write a pull request's body, and refuse a write that would undo a change made since the read."
+  },
+  "fleet_owner": {
+    "script": "script/fleet_owner.py",
+    "owner": "senior-engineer",
+    "description": "Add the Fleet field to a lane's first line, and read the host from an owner string or this host."
   },
   "close_pull_request": {
     "script": "script/close_pull_request",
@@ -230,6 +245,11 @@
     "owner": "repo-owner",
     "description": "Check a lane's class and print its senior engineer's model, flash for both; the class picks the reviewers."
   },
+  "model_capabilities": {
+    "script": "script/model_capabilities",
+    "owner": "repo-owner",
+    "description": "Read the ordered capability settings and choose the first model that can answer for a capability."
+  },
   "review_wait": {
     "script": "script/review_wait",
     "owner": "shepherd",
@@ -268,7 +288,7 @@
   "trial_review": {
     "script": "script/trial_review.py",
     "owner": "executive",
-    "description": "Take the simple code changes that DeepSeek reviews beside Claude, and keep the score of the pairs."
+    "description": "Have DeepSeek review simple code changes beside Claude, post the pairs and keep their score."
   },
   "starting_context": {
     "script": "script/starting_context",
