@@ -48,7 +48,7 @@ could not be read. CI runs it on every pull request, and a pull request merges o
 `script/hooks/refuse-rule-breaks --selftest`, `script/lane_measures --selftest`,
 `script/starting_context --selftest`, `script/opencode_junior --selftest`,
 `script/opencode_junior check`, `script/orchestrator --selftest`, `script/agent_id --selftest`,
-`script/senior_model --selftest`,
+`script/senior_model --selftest`, `script/pull_request_figures --selftest`,
 `script/stale_lanes --selftest`, `script/review_wait --selftest`, `script/trial_log --selftest`, `script/owner_state --selftest`,
 `script/lane_tokens --selftest`, `script/dependency_verdict --selftest`,
 `script/merge_records --selftest`, `script/block_edit --selftest`, `script/trial_cost --selftest`,
@@ -1393,7 +1393,12 @@ then one `task` or `waits` line for each, oldest first, with its reason. After t
 prints one `task <session> <m>m lane=<lane> has given no output` line for each live run with no
 output for an hour, oldest first, computed afresh on each call. Finally it prints `message <line>`
 for each non-empty line of `executive-message.md` beside the policy file, in order, or `message
-unread` when that file cannot be read.
+unread` when that file cannot be read. It also prints a `finding <days>d <text>` line for each
+finding of the daily wait check (`agents/repo-owner/scripts/findings.py`) that is still present two
+days after it was first seen, and `findings: unread` when its state cannot be read, and
+`findings: last checked <YYYY-MM-DD>` when its state is two days old or more. A pass runs that
+check at most once a UTC day, records its findings in `findings.json` in the pass folder, and notes
+`findings <n>` on its line when it found any.
 
 A pass that leaves work waiting with no slot free keeps the slots that this work needs: for 10
 minutes the launcher refuses new work those slots, so that a new lane does not take one before the
@@ -2070,6 +2075,19 @@ review runs it in item 7 and makes each `refused` line Blocking
 (`agents/pull-request-reviewer.md`). The block is read at the pull request's base commit from a
 nifeos/record checkout: `--record <path>`, or `$NIFE_RECORD`, or `../record`. The rules, the
 output and the exit codes are at the top of the script.
+
+## Pull request figures
+
+`script/pull_request_figures` prints the last 7 days' merge time figures and the open pull requests
+over 6 hours with their causes. It only reads GitHub with `gh api graphql`, runs no model and
+changes nothing. Its first line is `merged last 7 days: n=<N> median=<median> p90=<p90>`, its
+second `open over 6 hours: <k6>; over 24 hours: <k24>`, and each line after them names one open
+pull request over 6 hours, oldest first, as `  <owner>/<repo>#<N> <age>h <cause>`. The cause is the
+first that holds, in this order: a hold label, a fork, a draft, a merge queue entry, auto-merge, a
+conflict with the base, a failed check, running checks, and otherwise `nobody armed it`. The hourly
+sweep runs it and puts its lines in the report (`skills/queue/SKILL.md`, step 11).
+`script/opencode_junior wait --line` does not pass these lines, and `wait <session>` without
+`--line` does. The script's header states the query cost and exit codes.
 
 ## Stale pull requests
 
