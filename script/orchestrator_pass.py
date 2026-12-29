@@ -14339,9 +14339,9 @@ def selftest(junior, module):
                                 if 'q=' + open_board_text in args)
                     return (r.code, reads, world.waiting_reads)
 
-            expect('one open pull request reads no board and no graph',
+            expect('one open pull request reads one board for the deadline and no graph',
                    [alone('hand-off'), alone('return')],
-                   [(0, 0, 0), (0, 0, 0)])
+                   [(0, 1, 0), (0, 1, 0)])
 
             # -- the chain --
 
@@ -15731,6 +15731,101 @@ def selftest(junior, module):
                        [['deadline: no pass has read the pull requests']]
                        + [['deadline: unread']] * 19
                        + [['deadline 0, read 2026-12-01T12:00:00Z']])
+
+            def open_board_searches(gh):
+                return sum(1 for args in gh.reads
+                           if 'query=' + stale_query in args
+                           and 'q=' + open_board_text in args)
+
+            with scratch():
+                world = level_world({3: {'priority': 'Medium'},
+                                     4: {'priority': 'High'}})
+                gh = Board(lane(3, comments=[], closes=[3]),
+                           lane(4, comments=[], closes=[4]), world=world)
+                hand_off(a, 20, pull_request='nifeos/r#3')
+                hand_off(b, 10, pull_request='nifeos/r#4')
+                r = once(gh=gh)
+                expect('shared board read: levels then open_board',
+                       (r.code, open_board_searches(gh)),
+                       (0, 1))
+
+            stale_step = junior.load_beside('stale_lanes', junior.STALE_LANES_PATH)
+
+            def board_read_order(first):
+                with scratch():
+                    world = level_world({3: {'priority': 'High'}})
+                    gh = Board(lane(3, comments=[], closes=[3]), world=world)
+                    round_ = Round(junior, module, None, False, now, gh, None, None, None,
+                                   gh.world.scripts)
+                    if first == 'board_nodes':
+                        nodes = round_.board_nodes()
+                        again = round_.open_board(sonnets_step, stale_step)
+                    else:
+                        nodes = round_.open_board(sonnets_step, stale_step)
+                        again = round_.board_nodes()
+                    return (open_board_searches(gh), nodes == again,
+                            [node['pull_request'] for node in again])
+
+            expect('shared board read: both orders of first read',
+                   [board_read_order('board_nodes'), board_read_order('open_board')],
+                   [(1, True, ['nifeos/r#3']), (1, True, ['nifeos/r#3'])])
+
+            def live_deadline_row(node):
+                with lanes(seniors=False, claude_seniors=0):
+                    with running('q', agent='senior-engineer', pull_request='nifeos/r#3'):
+                        passing(Board(node))
+                    data = deadline_data()
+                    row = data['pull_requests'][0] if data and data['pull_requests'] else None
+                    return None if row is None else (row['reason'], row['task'], row['native'])
+
+            edited_live = deadline_lane(comments=[
+                dict(said('Pushed.', 10, 0), lastEditedAt='2026-12-01T09:00:00Z',
+                     editor=stranger)])
+            expect('deadline live run holds every row as task false',
+                   (live_deadline_row(deadline_lane()),
+                    live_deadline_row(deadline_lane(labels=['parked'])),
+                    live_deadline_row(edited_live)),
+                   (('a run on this host holds it', False, False),
+                    ('it has the label `parked`', False, False),
+                    ('another account edited a comment', False, False)))
+
+            expect('deadline six-hour limit',
+                   (deadline_row(deadline_lane(opened='2026-12-01T06:00:00Z')),
+                    deadline_row(deadline_lane(opened='2026-12-01T06:00:01Z'))),
+                   (('it is ready and nobody armed it', True,
+                     'its senior or the shepherd', False), None))
+
+            with lanes(seniors=False, claude_seniors=0):
+                idle_senior()
+                node = idle_lane_of()
+                node['createdAt'] = '2026-12-01T05:00:00Z'
+                r = passing(Board(node), Commands({('start', tree): refuse('nope')}))
+                data = deadline_data()
+                expect('deadline written when idle stops the starts',
+                       (r.code, os.path.exists(deadline_path()),
+                        None if data is None else
+                        [row['pull_request'] for row in data['pull_requests']]),
+                       (0, True, ['nifeos/r#3']))
+
+            with lanes(seniors=False, claude_seniors=0):
+                passing(Board(deadline_lane(number=3, opened='2026-12-01T05:00:00Z'),
+                              deadline_lane(number=4, opened='2026-11-30T11:00:00Z')))
+                data = deadline_data()
+                expect('deadline oldest first rows',
+                       [row['pull_request'] for row in data['pull_requests']],
+                       ['nifeos/r#4', 'nifeos/r#3'])
+
+            earlier_fails = deadline_lane(opened=opened_25, comments=[
+                said('Ask: first?\nFails the two-way test: because', 9, 0),
+                said('Ask: second?', 10, 0)])
+            later_fails = deadline_lane(opened=opened_25, comments=[
+                said('Ask: first?', 9, 0),
+                said('Ask: second?\nFails the two-way test: because', 10, 0)])
+            expect('deadline newest ask decides',
+                   (deadline_row(earlier_fails), deadline_row(later_fails)),
+                   (('it is ready and nobody armed it', True,
+                     'its senior or the shepherd', False),
+                    ('an `Ask:` has no ruling', False, 'the architect', True)))
 
             # -- the `ORCHESTRATOR` lines of an ended sweep --
 

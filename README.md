@@ -1464,8 +1464,9 @@ then one `task` or `waits` line for each, oldest first, with its reason. After t
 `deadline 0, read <at>`, or `deadline: no pass has read the pull requests` or `deadline: unread`,
 and then one `task` or `waits` line for each open pull request over six hours, oldest first, with
 its age from opening, its missing step and its taker (`; <taker> takes it` on a task). A `waits`
-line names a native hold: a trusted `Not before:` date, `needs-architect`, `needs-bench`, or a
-trusted open `Ask:` carrying `Fails the two-way test:`. After those lines it
+line names a native hold (a trusted `Not before:` date, `needs-architect`, `needs-bench`, or a
+trusted open `Ask:` carrying `Fails the two-way test:`) or a run on this host that holds the pull
+request. After those lines it
 prints one `task <session> <m>m lane=<lane> has given no output` line for each live run with no
 output for an hour, oldest first, computed afresh on each call. Finally it prints `message <line>`
 for each non-empty line of `executive-message.md` beside the policy file, in order, or `message
@@ -1508,10 +1509,12 @@ idle lanes and the reviews, about 3 GraphQL points for each 50, with a sweep run
 GraphQL request for each review that it asks for, with one more for each further 100 files of that
 pull request. It also reads the open pull requests for the six-hour list and the idle lanes once in
 a pass, shared through `Round.open_board`, about 3 GraphQL points for each 50 open pull requests in
-a pass that did not already read the board. It also makes one REST request for each item that
-a lane waits for, once in a pass: for an idle lane that is otherwise due, and for a lane of a Claude
-senior whose wait names items. An item that is an open pull request of the board is not read and
-holds the lane. It also
+a pass that did not already read the board. A pass that reaches the six-hour list with a pull
+request over six hours old also makes the 2 member-list requests, and one REST request for each
+item that such a pull request names and that is not on the board. It also makes one REST request
+for each item that a lane waits for, once in a pass: for an idle lane that is otherwise due, and
+for a lane of a Claude senior whose wait names items. An item that is an open pull request of the
+board is not read and holds the lane. It also
 costs one `git fetch`, and, where following `stable` is on, one more GraphQL request to read the
 record. A pass that has a new junior end to read costs one GraphQL point more. When GitHub does not
 know one of those pull requests, it costs one more for each. The full check of a repository runs at
