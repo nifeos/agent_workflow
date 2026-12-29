@@ -7,6 +7,7 @@ seat lane 6 another parent is refused
 seat lane 7 the seat ends and stops both lanes
 seat lane 8 --issue outside a seat is an ordinary lane
 launcher issue start: the proof refuses at the start
+launcher issue start: a proof that cannot be read refuses
 launcher issue start: a second start is refused
 launcher issue start: a state that appears during the proof refuses
 launcher issue start: drain asks the proof again

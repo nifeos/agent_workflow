@@ -1342,6 +1342,16 @@ def selftest_seat_lanes(expect):
                        (2, 'opencode_junior: senior refused: it is not an open issue',
                         True, None))
 
+                set_proof(events=[{'event': 'labeled'}])
+                before = state_files()
+                r = ordinary_start()
+                clear_proof()
+                expect('launcher issue start: a proof that cannot be read refuses',
+                       (r.returncode, r.stderr.split('\n')[0], state_files() == before,
+                        session_of_text(r.stdout)),
+                       (2, 'opencode_junior: senior refused: o/r#7: a timeline event is malformed',
+                        True, None))
+
                 other_session = 'ses_' + 'b' * 26
                 sessions_dir = os.path.dirname(session_path('x', '.json'))
                 os.makedirs(sessions_dir, exist_ok=True)
