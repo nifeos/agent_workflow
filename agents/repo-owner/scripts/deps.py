@@ -95,7 +95,8 @@ nifeos/agent_workflow#757. `trusted_close` and `closed_by_another` are provision
 
 The waiting graph is every open issue of the trusted organizations, read with one search query,
 `WAITING_QUERY`. `waiting_graph` reads it once with `gh api graphql --paginate --slurp` and returns
-`issues`, `order` and `cycles`; `waiting_order` is the pure computation over accepted issue dicts
+`issues`, `order` and `cycles`, and `edges`, the accepted active (blocker, blocked) ref pairs it
+computed; each issue carries `updatedAt`; `waiting_order` is the pure computation over accepted issue dicts
 and `(blocker, blocked)` edges. An accepted open issue waits on each accepted open issue it is
 blocked by through its native `blockedBy` nodes whose state is `OPEN` and the `Blocked-by:` and
 `Blocks:` text lines, as `refs` and `edge` map them. In `order`, an issue's `level` is the highest
@@ -108,7 +109,8 @@ connected group of two or more accepted open issues and one for each self edge. 
 private issues too, so a caller prints a cycle with `circle_text`, which puts `a private repository`
 in place of each. `WAITING_QUERY`, `waiting_graph` and `waiting_order` are provisional, minted
 2026-12-26 (UTC) by lane/706-waiting-issues. `circle_text` and `PRIVATE_REF` are provisional, minted
-2026-12-28 (UTC) by lane/475-cleanup-third-batch.
+2026-12-28 (UTC) by lane/475-cleanup-third-batch. The key `edges` of `waiting_graph` is provisional,
+minted 2026-12-28 (UTC) by lane/852-daily-waits-check.
 
 Every command but `refusals` reads at most 1000 open issues and 1000 open pull requests of the
 repository.
@@ -181,7 +183,7 @@ query($search: String!, $endCursor: String) {
     issueCount
     pageInfo { hasNextPage endCursor }
     nodes { ... on Issue {
-      number title state body
+      number title state body updatedAt
       repository { nameWithOwner isPrivate }
       author { __typename login }
       labels(first: 100) { nodes { name } }
@@ -557,7 +559,8 @@ def waiting_order(issues, edges):
 def waiting_graph(settings, trusted=None, run=gh):
     """The open issues of the trusted organizations and their waiting order and circles.
 
-    Returns `{'issues': ..., 'order': ..., 'cycles': ...}` as the module docstring describes.
+    Returns `{'issues': ..., 'order': ..., 'cycles': ..., 'edges': ...}` as the module docstring
+    describes.
     Raises `Failure` when the answer is malformed or has more open issues than GitHub search
     returns."""
     def malformed():
@@ -647,7 +650,8 @@ def waiting_graph(settings, trusted=None, run=gh):
             if bkey in accepted and ckey in accepted:
                 raw_edges.add((accepted[bkey]['ref'], accepted[ckey]['ref']))
     order, cycles = waiting_order(list(issues.values()), raw_edges)
-    return {'issues': issues, 'order': order, 'cycles': cycles}
+    return {'issues': issues, 'order': order, 'cycles': cycles,
+            'edges': sorted(raw_edges)}
 
 
 def closing_issues(ref):
@@ -2332,7 +2336,7 @@ def selftest_body():
             blockers.append({'number': int(target_number), 'state': 'OPEN',
                              'repository': {'nameWithOwner': target_repo}})
         return {'number': number, 'title': title if title is not None else f'issue {number}',
-                'state': state, 'body': body,
+                'state': state, 'body': body, 'updatedAt': '2026-12-01T00:00:00Z',
                 'repository': {'nameWithOwner': repo, 'isPrivate': private},
                 'author': {'__typename': 'User', 'login': author},
                 'labels': {'nodes': [{'name': name} for name in labels]},
@@ -2490,6 +2494,12 @@ def selftest_body():
     cases.append(('waiting graph: a Blocks line raises the blocker',
                   blocks_edge['order'].get('o/r#121'),
                   {'own': 'low', 'level': 'high', 'behind': 1, 'source': 'o/r#122'}))
+    edges_case, _calls = waiting_read(waiting_reply([[
+        waiting_node(92, 'low', body='Blocked-by: #93'),
+        waiting_node(93, 'high')]]))
+    cases.append(('waiting graph: edges lists the accepted active pairs and each issue updatedAt',
+                  (edges_case['edges'], edges_case['issues']['o/r#92'].get('updatedAt')),
+                  ([('o/r#93', 'o/r#92')], '2026-12-01T00:00:00Z')))
     bad = 0
     for label, got, want in cases:
         if got != want:

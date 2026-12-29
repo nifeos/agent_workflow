@@ -1327,8 +1327,9 @@ interactive sessions. Only a person runs `pause`, `stop` and `start`: all three 
 session the launcher started, and `status` is allowed there, since it changes nothing. A damaged
 gate, which refuses every start and every command of `script/orchestrator`, is repaired by removing
 the `gate` key from the orchestrator's state file while no launcher runs; no key means started.
-`script/orchestrator timer off` and `script/orchestrator take` are the two commands that a damaged
-gate does not refuse.
+`script/orchestrator timer off`, `script/orchestrator take` and `script/orchestrator shutdown
+install` are the commands that a damaged gate does not refuse, and `script/orchestrator shutdown`
+reads it only when the host is stopping.
 
 To power cycle at once, a person runs `script/orchestrator stop`. It refuses new starts as a pause
 does, waits 10 minutes for the runs that go to finish by themselves, then ends each one that is left
@@ -1348,6 +1349,39 @@ again. `start` does not resume an interrupted run yet (nifeos/agent_workflow#387
 pass returns a senior for a junior that `stop` ended, within the limits of
 `script/orchestrator_pass.py`, and the next sweep queues an interrupted review again. No pass
 returns a run listed as `lost`: a person continues it or starts it again.
+
+To stop the fleet in a hurry, run `script/orchestrator stop --now`: it refuses new starts, signals
+each run at once, and writes the interrupted list before the first signal. For a shutdown of the
+host, a service can do it without a person:
+
+First disable and remove any other unit on the host that runs `script/orchestrator stop` at shutdown
+(`systemctl disable --now <unit>`). With two, the gate can lose its reason.
+
+The service needs root, so a person installs it from the checkout that the fleet runs from with
+`sudo script/orchestrator shutdown install`. It writes
+`/etc/systemd/system/agent-workflow-shutdown.service` with that checkout, the user who ran sudo,
+that user's home and the `PATH` that `sudo` gives the command, which on Ubuntu is its `secure_path`
+and not the `PATH` of the shell, runs `systemctl daemon-reload`, enables it and restarts it, and
+prints `shutdown on`. A refusal prints `orchestrator: <message>` and exits 1.
+`shutdown install` runs the code of this checkout as root, so run it only from the fleet's
+checkout, at a commit of `origin/main`, with no local change (`git status`). It refuses a checkout
+on a branch and one whose git state cannot be read. `script/orchestrator status` prints `shutdown
+on`, `shutdown off`, `shutdown unread` or `<UnitFileState> and <ActiveState>` for it; `shutdown off`
+without a unit file runs no command. Run `shutdown install` again when the checkout, the `PATH` or
+the unit file changes.
+
+The service runs `script/orchestrator shutdown` in its `ExecStop`, ordered after
+`user@<uid>.service` and `network-online.target`, so on shutdown it is stopped before both, with
+`TimeoutStopSec=60`. It does nothing unless `systemctl is-system-running` says `stopping`, so a
+restart of the service alone and a shutdown that is cancelled leave the fleet alone. Otherwise it
+stops the fleet as `stop --now` does, and writes what it prints to the journal
+(`journalctl -u agent-workflow-shutdown`). The command gives up after 50 seconds and the unit's
+`TimeoutStopSec=60` ends the service within 60. The interrupted list is written before the first
+signal; when the command gives up the shutdown goes on, and the runs that had not ended stay listed.
+A run started from a login session is in that session's scope, which systemd stops at the same time
+as this service, so it can end before the list is written and be missing from it; runs that a pass
+started are listed. The gate says `stopped since <time> (shutdown)` after it. A pause or stop by a
+person that was already there stays as it was.
 
 ### One pass
 
@@ -1413,7 +1447,12 @@ then one `task` or `waits` line for each, oldest first, with its reason. After t
 prints one `task <session> <m>m lane=<lane> has given no output` line for each live run with no
 output for an hour, oldest first, computed afresh on each call. Finally it prints `message <line>`
 for each non-empty line of `executive-message.md` beside the policy file, in order, or `message
-unread` when that file cannot be read.
+unread` when that file cannot be read. It also prints a `finding <days>d <text>` line for each
+finding of the daily wait check (`agents/repo-owner/scripts/findings.py`) that is still present two
+days after it was first seen, and `findings: unread` when its state cannot be read, and
+`findings: last checked <YYYY-MM-DD>` when its state is two days old or more. A pass runs that
+check at most once a UTC day, records its findings in `findings.json` in the pass folder, and notes
+`findings <n>` on its line when it found any.
 
 A pass that leaves work waiting with no slot free keeps the slots that this work needs: for 10
 minutes the launcher refuses new work those slots, so that a new lane does not take one before the
