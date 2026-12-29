@@ -23,6 +23,7 @@ script/sandbox_token.py --selftest
 script/visible_text --selftest
 script/owners --selftest
 script/review_wait --selftest
+script/model_capabilities --selftest
 script/orchestrator --selftest
 script/gh_reads --selftest
 script/stable --selftest

@@ -1209,6 +1209,7 @@ def selftest_body():
                     'address': 'noreply@deepseek.com',
                 },
             },
+            'capabilities': config.DEFAULTS['models']['capabilities'],
         },
     }
     without_ignore = dict(settings)

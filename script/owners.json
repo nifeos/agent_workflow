@@ -245,6 +245,11 @@
     "owner": "repo-owner",
     "description": "Check a lane's class and print its senior engineer's model, flash for both; the class picks the reviewers."
   },
+  "model_capabilities": {
+    "script": "script/model_capabilities",
+    "owner": "repo-owner",
+    "description": "Read the ordered capability settings and choose the first model that can answer for a capability."
+  },
   "review_wait": {
     "script": "script/review_wait",
     "owner": "shepherd",
