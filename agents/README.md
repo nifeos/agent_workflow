@@ -127,11 +127,35 @@ that `script/stranger_run` leaves in its logs directory (`journal.md`), the repo
 the repository's `docs/stranger-test.md`, and in a workspace the page of each package the stranger
 used and the root page. It records the assessment as a `| Point | Outcome | Why |` table in the pull
 request that records the run, or after the `Result of that run:` paragraph of
-`docs/stranger-test.md`, files a `missed` or `went wrong` point that the report does not hold as a
-finding, as `skills/writing/SKILL.md` says, and never changes the stranger's report, which is
-committed as written. The calling lane commits that report beside the repository's
-`docs/stranger-test.md`, sets `Last run:` there only after the second step is written, and
-summarizes the result. `script/stranger_run --probe` checks the isolation alone.
+`docs/stranger-test.md`, files each finding of the report, and each `missed` or `went wrong` point
+that the report does not hold, in that repository as `skills/writing/SKILL.md`, "Filing an issue",
+says, and never changes the stranger's report, which is committed as written. The calling lane
+commits that report beside the repository's `docs/stranger-test.md`, sets `Last run:` there only
+after the second step is written, and summarizes the result. `script/stranger_run --probe` checks
+the isolation alone.
+
+A point is one thing the page says a run must reach, or one thing it says the README must name;
+the steps for setting up and recording the run are not points. In a workspace the assessment scores
+the page of each package the stranger used and the root page, and a step counts as named when the
+root README or a document that it links gives it. Each row's outcome is one of:
+
+- `found alone`: the journal or report shows the stranger found or did it without being told;
+- `missed`: the Why column begins with `text absent`, `text hard to find` or `text there and not
+  followed`;
+- `went wrong`: the stranger tried it and the command failed, the answer was wrong, or the text
+  misled it;
+- `not tried`: the stranger did not try it, and that is no failure of the run.
+
+For a point that says what the README or a document must name, first read the clone and decide
+whether the text is there. If it is not there, the outcome is `missed`, `text absent`, whatever the
+stranger did, and the Why column says what the stranger did without it. If it is there, score what
+the stranger did: `found alone`, `went wrong`, `missed` (it needed the step and did not find or
+follow it), or `not tried`. `not tried` is only for a point whose text is there, or a point about an
+action, that the stranger's purpose never led it to. A mechanical point that nobody tried names the
+repository's own check run at the same commit (workflow and run identifier or URL), or says that no
+such run was found. The assessment says whether the journal or report shows the stranger opened
+`docs/stranger-test.md` (a command naming the path or a quotation of its text counts), or that the
+repository has no such file.
 
 `bench-operator` is not launched as a subagent either. It waits on the architect at every
 physical step, and a subagent cannot talk with the person at the desk. The architect starts it as

@@ -628,13 +628,86 @@ def selftest():
 
     with open(os.path.join(ROOT, "agents", "stranger.md"), encoding="utf-8") as f:
         definition = f.read()
+    flat_definition = " ".join(definition.lower().split())
     for term in STRANGER_BANNED:
-        case(f"agents/stranger.md does not name {term}", term not in definition.lower())
+        case(f"agents/stranger.md does not name {term}", term not in flat_definition)
         case(f"TASK does not name {term}", term not in TASK.lower())
     case("TASK contains project of your own", "project of your own" in TASK)
     case("agents/stranger.md contains /work/journal.md", "/work/journal.md" in definition)
     case("agents/stranger.md contains /work/report.md", "/work/report.md" in definition)
     case("agents/stranger.md contains CONTAMINATED", "CONTAMINATED" in definition)
+
+    def stages_double(run_timeout, debrief_timeout, report_present):
+        global claude_exec, podman
+        saved_claude_exec, saved_podman = claude_exec, podman
+        with tempfile.TemporaryDirectory() as logs:
+            def fake_claude_exec(name, model, extra, prompt, out_path, err_path=None,
+                                 timeout=None):
+                if out_path.endswith("probe.jsonl"):
+                    with open(out_path, "w") as f:
+                        f.write(json.dumps({"type": "system", "subtype": "init",
+                                            "tools": [], "mcp_servers": []}) + "\n")
+                        f.write(json.dumps({"type": "result",
+                                            "result": "None.\nCLEAN\n"}) + "\n")
+                    return True
+                if out_path.endswith("stream.jsonl"):
+                    if run_timeout:
+                        return False
+                    with open(out_path, "w") as f:
+                        f.write(json.dumps({"type": "system", "subtype": "init",
+                                            "tools": TOOLS.split(","), "mcp_servers": [],
+                                            "claude_code_version": "2.0.0"}) + "\n")
+                        f.write(json.dumps({"type": "result", "result": "done",
+                                            "total_cost_usd": 0.1, "num_turns": 1}) + "\n")
+                    return True
+                if out_path.endswith("debrief.jsonl"):
+                    if debrief_timeout:
+                        return False
+                    with open(out_path, "w") as f:
+                        f.write(json.dumps({"type": "system", "subtype": "init",
+                                            "tools": [], "mcp_servers": []}) + "\n")
+                        f.write(json.dumps({"type": "result", "result": "None."}) + "\n")
+                    return True
+                return False
+
+            def fake_podman(*args, **kw):
+                if len(args) >= 3 and args[0] == "cp":
+                    src, dest = args[1], args[2]
+                    if src.endswith("/work/journal.md"):
+                        with open(dest, "w") as f:
+                            f.write("journal\n")
+                        return subprocess.CompletedProcess(["podman", *args], 0, "", "")
+                    if src.endswith("/work/report.md"):
+                        if report_present:
+                            with open(dest, "w") as f:
+                                f.write("# Stranger run\n\nDone.\n")
+                            return subprocess.CompletedProcess(["podman", *args], 0, "", "")
+                        return subprocess.CompletedProcess(["podman", *args], 1, "", "")
+                return subprocess.CompletedProcess(["podman", *args], 0, "", "")
+
+            opts = {"out": os.path.join(logs, "out.md"), "hours": 0.75, "memory": "8g",
+                    "keep": False, "probe": False, "repo": "owner/repo"}
+            claude_exec, podman = fake_claude_exec, fake_podman
+            try:
+                import contextlib
+                import io
+                with contextlib.redirect_stdout(io.StringIO()), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    rc = stages(opts, "stranger-test", "sonnet", "Body.", logs, email,
+                                lambda text: text, "a credential", None, ())
+            finally:
+                claude_exec, podman = saved_claude_exec, saved_podman
+            return (rc, os.path.exists(os.path.join(logs, "journal.md")),
+                    os.path.exists(os.path.join(logs, "report.md")))
+
+    rc, journal, report = stages_double(run_timeout=True, debrief_timeout=False,
+                                        report_present=False)
+    case("a timed-out run with no report keeps journal.md (finding 3)",
+         rc == 1 and journal and not report)
+    rc, journal, report = stages_double(run_timeout=False, debrief_timeout=True,
+                                        report_present=True)
+    case("a timed-out debrief keeps journal.md and report.md (finding 5)",
+         rc == 1 and journal and report)
 
     fm, body = split_definition(fixture)
     case("split_definition reads the model and drops the fence", fm["model"] == "sonnet"
@@ -1017,6 +1090,14 @@ def stages(opts, name, model, body, logs, email, mask, auth_desc, secret, homes)
             failed = True
             print(f"stranger_run: run: {p}", file=sys.stderr)
 
+    # Keep the journal and report before the debrief, so a failed debrief keeps them.
+    podman("cp", f"{name}:/work/journal.md", os.path.join(logs, "journal.md"),
+           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    report_path = os.path.join(logs, "report.md")
+    report_copied = podman("cp", f"{name}:/work/report.md", report_path,
+                           stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL).returncode == 0
+
     # The debrief.
     debrief_path = os.path.join(logs, "debrief.jsonl")
     debrief_done = claude_exec(
@@ -1038,11 +1119,7 @@ def stages(opts, name, model, body, logs, email, mask, auth_desc, secret, homes)
     debrief = str(debrief_result.get("result") or "")
 
     # Collect.
-    podman("cp", f"{name}:/work/journal.md", os.path.join(logs, "journal.md"),
-           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    report_path = os.path.join(logs, "report.md")
-    if podman("cp", f"{name}:/work/report.md", report_path,
-              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
+    if not report_copied:
         return fail(f"the stranger wrote no report; its transcript is {stream}")
     commits = podman(
         "exec", name, "sh", "-c",
