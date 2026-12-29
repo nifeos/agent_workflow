@@ -92,12 +92,14 @@ says.
 
 Every other draft takes what `idle.idle_lane` returns. A text is the reason, a task, unless an open
 wait in a comment explains the lane: when `stale.edited_comment(node)` is false, take the line that
-`stale.waiting_state(stale.timed_events(node), '')` gives; when there is one, `named_items` of it
-is not None and `wait_state` of those items is not None, the reason is `it waits for ...` (held) or
+`stale.waiting_state(stale.timed_events(node), '')` gives; when there is one, `named_items` of it is
+not None and `wait_state` of those items is not None, the reason is `it waits for ...` (held) or
 `... closed without ending its wait` (task) in place of the text. None from `idle_lane` is `nothing
 says what is next`, held. A `Due` tuple is a lane that this step may start, and the first of these
-that holds is its reason: `wait_state` of its `items` is not None; the two reasons for the start
-limits, unchanged, as tasks; else `it waits for a senior that a pass starts`, `waits`.
+that holds is its reason: `wait_state` of its `items` is not None; the hold of
+`passing.silent_twice` on its last senior comes next, as a task with the reason `its runs printed no
+event twice, and only a person clears that hold`; the two reasons for the start limits, unchanged,
+as tasks; else `it waits for a senior that a pass starts`, `waits`.
 
 THE FILE. `unstarted(...)` keeps its signature. It builds `{'at': <now>, 'lanes': [{'pull_request',
 'since', 'reason', 'task'}, ...]}`, oldest `since` first and then by name; `since` is the last
@@ -322,6 +324,8 @@ def plain_reason(node, passing, sonnets, idle, step, age_of, state, open_now, re
         if waited is not None:
             return wait_reason(waited)
         pull_request_key = sonnets.pull_request_of(node).lower()
+        if passing.silent_twice(step.junior, result.last, pull_request_key, step.round.clock()):
+            return 'its runs printed no event twice, and only a person clears that hold', 'task'
         if len(step.round.memory.get('idle', {}).get(pull_request_key, [])) >= idle.IDLE_RETURNS:
             return 'two starts in 24 hours did not move it', 'task'
         day_ago = step.round.clock() - datetime.timedelta(hours=24)

@@ -223,7 +223,8 @@ session, since `here` means that session. Act on each line by its route:
   the outcome by its table, its row `parked: sweep (sonnet start)` included, or, when the launcher
   started you, report `STOP sonnet-fallback on <owner>/<repo>#<N>`. Write that line in your report
   still when `script/orchestrator pass` runs on a timer: the pass acts on it from the pull request.
-  Change no owner line.
+  Change no owner line. Do none of this while `script/opencode_junior status` prints
+  `held <pull request> (no event twice)` for it (the `new-lane` route below).
 - `review`: the owner is `none` and the newest waiting line is an unanswered `plan-review` or
   `final-review` wait. Put the review on the review queue, from a checkout of
   nifeos/agent_workflow: `script/review_wait add <owner>/<repo>#<N> plan|final <worktree> --parent
@@ -257,7 +258,11 @@ session, since `here` means that session. Act on each line by its route:
   First run `script/opencode_junior status`, and go no
   further on this route while it prints a `row` with `agent=senior-engineer` whose `target=` is this
   pull request, or whose `target=` or `lane=` is an issue it closes, or a `queued` line whose
-  `worktree=` is this pull request's worktree: an earlier start runs or waits there. Then, when the
+  `worktree=` is this pull request's worktree: an earlier start runs or waits there. `status` also
+  prints `held <pull request> (no event twice)` when the newest run of that lane printed no event
+  and was not the first to end so: start no senior on this route or on the `sonnet` route for that
+  pull request, record `parked: sweep (no event twice)` and report the line to the orchestrator,
+  since only a person clears that hold (README, "A run with no event"). Then, when the
   owner is a junior of this host's launcher, run `script/orchestrator take <session>`, with the
   session that `script/agent_id show <its UUID>` prints, and act on its answer as "The junior
   waiter" (`skills/queue/SKILL.md`) says: on `taken`, read the body again, and release the owner and

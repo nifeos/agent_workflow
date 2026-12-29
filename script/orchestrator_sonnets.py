@@ -14,6 +14,10 @@ carry a trusted `STOP sonnet-fallback`, and drops the entry in `sonnets`
 of `pass.json` of every other pull request. A kept one labelled `needs-architect` or `needs-bench`
 is skipped, and its entry stays.
 
+A lane whose newest run of a lane role or a junior printed no event, and was not the first of its
+lane to end so (`silent_twice` of `script/orchestrator_pass.py`), is not taken: it is counted
+`sonnet-held` (`opus-held` for an Opus lane), and only a person clears that hold.
+
 A lane is due when `stop_refusal` of the launcher's proof gives no reason: on the STOP itself, after
 an answered plan or final review, after its junior's end and after the end of a named wait. The
 `sonnet` route of `script/stale_lanes` is not used, since an edit of the body after a review hides a
@@ -682,6 +686,10 @@ def sonnets(round_, passing, free, limit, allowed):
         known = [state for state in step.states
                  if state.get('agent') in (*junior.LANE_ROLES, junior.AGENT)
                  and str(state.get('pull_request')).lower() == key]
+        last = max(known, key=lambda state: str(state.get('started') or ''), default=None)
+        if last is not None and passing.silent_twice(junior, last, pull_request, round_.clock()):
+            round_.count(f'{kind}-held', f'{pull_request} no event twice')
+            continue
         repository = key.partition('#')[0]
         directories = [state['worktree'] for state in sorted(
             known, key=lambda state: str(state.get('started') or ''), reverse=True)

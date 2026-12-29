@@ -176,12 +176,18 @@ pull request that is closed or merged ends the matter; so does a body with no ow
 still the pass's own: `none`, with exactly the record's `written`. A pass starts only a Flash senior
 on a lane that a Flash or a Claude Opus engineer specified, and holds the others, leaving the line,
 as `return-held <pull request> (<why>)`: `claude lane`, `unknown parent`, `too many labels` (100
-labels), `sonnet fallback` (a comment line `STOP sonnet-fallback`, or over 100 comments),
-`no worktree` and
+labels), `no event twice` (below), `sonnet fallback` (a comment line `STOP sonnet-fallback`, or over
+100 comments), `no worktree` and
 `over the limit` (`RETURN_LIMIT` senior starts on the pull request in 24 hours). A lane held as
 `sonnet fallback` is the next step's. Where the line is the pass's own, the hold writes the junior's
 owner back in the same pass, as giving up does below, and then counts `return-held`; when that edit
 fails, the record stays `releasing` for the next pass.
+
+A junior that printed no event after its start is started once more: its launcher ends it and hands
+it off again (`hand_on` in `script/opencode_junior`), so the hand-offs of the next pass start it and
+no senior returns to it. When it was not the first run of its lane that ended so in 24 hours,
+nothing is handed off, and the pass holds the lane as `no event twice`, before any other reason;
+`take` refuses it too, and the sweep does not route it.
 
 For each other one, while a slot, the daily limit and the credit allow, the pass takes the brief
 from `script/opencode_junior wait <session> --timeout 0` and adds a last line that repeats the rule
@@ -225,10 +231,12 @@ the owner line as it is, starts none within `SUBAGENT_MINUTES` of a `subagent` s
 session state and does not count as ended (`script/orchestrator_idle.py`, "THE RULE"), and starts at
 most `IDLE_RETURNS` on one pull request in 24 hours, within `RETURN_LIMIT` senior starts of any
 kind. It prints `idle <session> <pull request>` for each, and `idle-held <pull request> (over the
-limit)` in each pass while only a limit holds the lane. It starts none on a lane whose review is on
-the list, or that the same pass queued. When the step starts nothing, the pass's line has
-`idle-skipped 1 (<reason>)` (`script/orchestrator_idle.py`, "THE RULE"). The same step writes the
-standing lanes to `standing.json`, with the reason (`script/orchestrator_unstarted.py`).
+limit)` in each pass while only a limit holds the lane, or `idle-held <pull request> (no event
+twice)` when its last senior printed no event and was not the first run of its lane to end so in 24
+hours. It starts none on a lane whose review is on the list, or that the same pass queued. When the
+step starts nothing, the pass's line has `idle-skipped 1 (<reason>)` (`script/orchestrator_idle.py`,
+"THE RULE"). The same step writes the standing lanes to `standing.json`, with the reason
+(`script/orchestrator_unstarted.py`).
 
 THE SONNET SENIORS. After the returns and before the sweep, a pass starts the Claude Sonnet senior
 of each lane that is due, or releases the lane for the next pass (`script/orchestrator_sonnets.py`,
@@ -709,6 +717,9 @@ author is not counted: `triage.issue_accepted` answers no, so its lapsed claim l
 if the read were complete, and a seat can start during a rest. The left-over step for the Opus seniors of
 issues (nifeos/agent_workflow#867) does not follow the line of the directions file. The two rounds of seats stand, so a
 repository with ready work comes before a listed one that has only untriaged issues.
+
+Name: provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#817: `silent_twice` and
+the reason `no event twice`.
 
 Name: provisional, minted 2026-12-28 (UTC) by lane/721-checkout-guard: `checkout_changed`,
 `CHANGED_TEXT`, `Round.report_changed` and the word `modes-restored`.
@@ -2168,6 +2179,16 @@ def senior_starts(junior, pull_request, states=None):
     return [at for at in times if at is not None]
 
 
+def silent_twice(junior, state, pull_request, now):
+    """Whether the run of `state` printed no event, and was not the first of its lane in the 24
+    hours before its end. So the hold stands until a newer run of the lane exists, and does not
+    lapse with time. `now` counts only for a state with no readable end.
+    Name: provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#817."""
+    return (state.get('exit') == junior.NO_EVENT
+            and junior.no_event_ends(session_states(junior), pull_request,
+                                    parse_time(state.get('ended')) or now) > 1)
+
+
 def returns_query(pull_requests):
     """One GraphQL query with an alias `r<n>` for each pull request."""
     parts = []
@@ -3272,6 +3293,8 @@ class Round:
 
     def why_held(self, found, answer, ids, records):
         """Why a pass may not start this senior, or None."""
+        if silent_twice(self.junior, found, found['pull_request'], self.clock()):
+            return 'no event twice'
         own = ids.by_handle(records, found['session'])
         parent = records.get(own['parent']) if own is not None else None
         if parent is None:
@@ -3460,7 +3483,7 @@ class Round:
             ledger_agents=ledger_agents, lane_runs=lane_runs, return_entry=return_entry,
             reowned=reowned, RETURN_MINUTES=RETURN_MINUTES, RETURN_HOURS=RETURN_HOURS,
             RETURN_LIMIT=RETURN_LIMIT, senior_starts=senior_starts, end_ages=end_ages,
-            folder=folder)
+            silent_twice=silent_twice, folder=folder)
 
     # -- the trial reviews --
 
@@ -4929,6 +4952,8 @@ def take(junior, module, session, clock=utc_clock, caller=None, seconds=TAKE_SEC
         if lane_runs(junior, module, module.snapshot(), found, session_states(junior), ids,
                      records, caller):
             return left(found, 'a run has it')
+        if silent_twice(junior, found, found['pull_request'], clock()):
+            return left(found, 'no event twice')
         # a pass takes no other end, so there is nothing to record for one
         if found.get('status') == 'ended' and parse_time(found['ended']) is not None:
             round_.done(found)
@@ -5740,6 +5765,16 @@ def selftest(junior, module):
 
         junior.resolve_models = kept_models
         try:
+            with scratch():
+                fields = {'by': a, 'role': junior.AGENT}
+                ran('a', minutes=0, code=junior.NO_EVENT, agent=junior.AGENT,
+                    pull_request='nifeos/r#3', owner='opencode@h/j', no_event=[ago(minutes=0)])
+                hand_off(a, 0, pull_request='nifeos/r#3', **fields)
+                with held(junior.session_path(a, '.lock')):
+                    waits = once().commands.made()
+                expect('pass starts a run that printed no event once more',
+                       (waits, once().commands.made()), ([], [('junior-start', a)]))
+
             with scratch():
                 hand_off(a)
                 r = once()
@@ -10844,6 +10879,14 @@ def selftest(junior, module):
                     holds(seniors_before=[('pull-request-reviewer', 100, pr)] * 6)],
                    ['started'] * 8)
 
+            silent = {'exit': junior.NO_EVENT, 'no_event': [ago(minutes=30)]}
+            again = dict(silent, no_event=[ago(minutes=90), ago(minutes=30)])
+            old = dict(silent, no_event=[ago(hours=25), ago(minutes=30)])
+            expect('return held: no event twice',
+                   [holds(**again), holds({'labels': ['security']}, **again), holds(**silent),
+                    holds(**old), holds(**dict(again, exit='timeout'))],
+                   [kept('no event twice')] * 2 + ['started'] * 3)
+
             expect('return held: a start that does not parse',
                    holds(seniors_before=six[:5] + [('senior-engineer', None, pr)]), 'started')
 
@@ -12025,6 +12068,14 @@ def selftest(junior, module):
                         kept.get('ended') == state['ended'], seniors(r), gh.queries(), gh.edits),
                        (taken_line, 'done', stamp(now), True, [], [], []))
 
+            with scratch():
+                ended(exit=junior.NO_EVENT, no_event=[ago(minutes=90), ago(minutes=30)])
+                said = taking()
+                expect('take no event twice',
+                       (said, taking(clock=lambda: now + datetime.timedelta(hours=22, minutes=45)),
+                        returns_record()),
+                       (left('no event twice'), left('no event twice'), {}))
+
             def after_take(minutes, senior_at=None, owner=None, role='senior-engineer',
                            named=pr, **pull):
                 """What a pass does `minutes` after a `take`: the starts, the edits, the record
@@ -12802,6 +12853,21 @@ def selftest(junior, module):
                 expect('sonnet release then start', sonnet_starts_in(r), [sonnet_argv()])
 
             got = []
+            for killed in (False, True):
+                with lanes():
+                    if killed:
+                        # a killed launcher leaves `running` in the state file of an older run
+                        senior_ran('q', minutes=300, status='running', ended=None, exit=None)
+                    gh, state = junior_ended(owner_is_junior=True, exit=junior.NO_EVENT,
+                                             started=ago(minutes=45),
+                                             no_event=[ago(minutes=90), ago(minutes=30)])
+                    for minutes in (0, 1):
+                        r = passing(gh, returning(), at=later(minutes))
+                        got.append((sonnet_starts_in(r), gh.edits, sonnet_parts(r)))
+            held_part = [f'sonnet-held 1 ({sonnet_pr} no event twice)']
+            expect('sonnet no event twice', got, [([], [], held_part)] * 4)
+
+            got = []
             for case in ('taken', 'running', 'unmarked'):
                 with lanes():
                     gh, state = junior_ended(owner_is_junior=True,
@@ -13251,6 +13317,20 @@ def selftest(junior, module):
                 got.append(len(idle_starts_in(passing(gh, at=later(24 * 60 + 80)))))
                 expect('idle senior again', got,
                        [1, 0, 1, (0, [f'idle-held {sonnet_pr} (over the limit)']), 1])
+
+            got = []
+            for times in ((30,), (90, 30)):
+                with lanes(seniors=False):
+                    idle_senior(exit=junior.NO_EVENT, no_event=[ago(minutes=n) for n in times])
+                    r = passing(Board(idle_lane_of()))
+                    got.append((len(idle_starts_in(r)), idle_parts(r)))
+                    if len(times) > 1:
+                        r = passing(Board(idle_lane_of()), at=later(22 * 60 + 45))
+                        got.append((len(idle_starts_in(r)), idle_parts(r)))
+            expect('idle no event twice', got,
+                   [(1, [f'idle {seat_session} {sonnet_pr}']),
+                    (0, [f'idle-held {sonnet_pr} (no event twice)']),
+                    (0, [f'idle-held {sonnet_pr} (no event twice)'])])
 
             def merged(minutes=60):
                 return {'state': 'closed', 'closed_at': ago(minutes=minutes),
@@ -14861,6 +14941,10 @@ def selftest(junior, module):
                 'dead run': listed_of(arrange=dead_run),
                 'claude': listed_of({'model': junior.CLAUDE_SONNET}),
                 'stopped': listed_of({'code': 130, 'launcher_pid': 77}, stop_mark),
+                'silent twice': listed_of(
+                    {'exit': junior.NO_EVENT, 'no_event': [ago(minutes=90), ago(minutes=30)]}),
+                'silent once': listed_of(
+                    {'exit': junior.NO_EVENT, 'no_event': [ago(minutes=30)]}),
                 'no ledger entry': listed_of(False, unknown_senior),
                 'unknown owner': listed_of(owner=local_owner()),
                 'held body': listed_of(body='\nHeld on a ruling.\n'),
@@ -14895,6 +14979,9 @@ def selftest(junior, module):
                 'dead run': 'its last run is gone and left no end',
                 'claude': 'its last senior ran on Claude',
                 'stopped': 'its last senior was stopped',
+                'silent twice':
+                    'its runs printed no event twice, and only a person clears that hold',
+                'silent once': 'it waits for a senior that a pass starts',
                 'no ledger entry': 'the ledger has no entry for its last senior',
                 'unknown owner': 'its owner line names a run that this host does not know',
                 'held body': 'a line of its body holds it',

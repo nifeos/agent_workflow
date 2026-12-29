@@ -606,7 +606,10 @@ run's parent ended it on purpose. Never continue or replace the run. Post who st
   never continue the session, which the launcher refuses: hand what is left to a freshly minted
   junior as step 6 of "Work" says, with a brief that says what the branch already holds. A second
   such end in one lane is a stop: the work is too large for one session, so put how to split it as
-  an ask. Otherwise continue the same session once, detached, with a message that says what is left.
+  an ask. For `exit stopped: no event`, never continue the session; hand what is left to a freshly
+  minted junior as step 6 of "Work" says, with a brief that says what the branch already holds (the
+  whole brief when it holds nothing of the junior's). Otherwise continue the same session once,
+  detached, with a message that says what is left.
   A second failure on one item goes to a fresh DeepSeek junior, supervised (step 6).
 - **Refused** (the provider refused the junior's first request). The junior did nothing, so the
   branch is as the handoff left it. Do as for **Failed**; the message says to carry out the whole
