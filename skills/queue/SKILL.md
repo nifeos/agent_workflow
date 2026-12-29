@@ -101,7 +101,8 @@ Agents never poll. `script/pr_wait <owner>/<repo>#<N>` polls for them and exits 
 event. Its header holds the contract: at least 300 seconds between polls, GraphQL only except one
 branch rules read for the pull request's base branch with
 `gh api repos/<owner>/<repo>/rules/branches/<base>`, `mergeQueueEntry { state }` for the queue,
-never `gh run watch`, and it changes nothing. Exit 0 prints `merged <target> <sha>`. Exit 2 prints
+never `gh run watch`, and it changes nothing but the status of the issues of a closed pull request.
+Exit 0 prints `merged <target> <sha>`. Exit 2 prints
 `event <target> <kind> <detail>`, and `<kind>` keys the table below. Start it again after acting on
 its event.
 
@@ -223,11 +224,11 @@ host; the rows stay `parked: sweep (no watch run)` until then. Under Claude Code
 message as a shepherd report: it starts the `WAITING watch` lines it names, and acts on every
 `ORCHESTRATOR` line as "The roles" says.
 
-`script/orchestrator pass` starts them too, from the last messages of the shepherds and seniors that
-ended on its host in the last two hours (`script/orchestrator_pass.py`, "THE WATCH RUNS"). It
-records no row for one that it does not start: its line in `pass.log` says why, and the row stays as
-the sweep left it. While `script/orchestrator status` says `timer on`, the orchestrator's session
-starts none of them, whatever the waiter rows of "Routing" say.
+`script/orchestrator pass` starts them too, from the last messages of shepherds and seniors that
+ended on its host in the last two hours (`script/orchestrator_pass.py`, "THE WATCH RUNS"). A ready
+pull request quiet an hour gets one too. It records no row for one it does not start: its `pass.log`
+line says why, and the row stays as the sweep left it. While `script/orchestrator status` says
+`timer on`, the orchestrator's session starts none, whatever the waiter rows of "Routing" say.
 
 A watch run holds one launcher slot and one of its requester's `per_owner` admissions until it
 ends; the launcher starts one only with `per_owner` at least 2 and two of its owner's admissions
@@ -381,7 +382,10 @@ It holds, with the owner line as it is, or with the junior's owner written back 
 released it, a lane whose junior a Claude agent or an unknown one launched, one with a `STOP
 sonnet-fallback` line, a junior whose worktree is gone, and a pull request on which six seniors
 started in 24 hours. The pass's next step releases and starts a lane with that line ("The Sonnet
-senior"), and the next sweep routes any other held lane. A lane whose
+senior"), and the next sweep routes any other held lane. The sweep does not route a lane held as `no
+event twice`, as `held <pull request> (no event twice)` in `script/opencode_junior status` names
+it, and neither does a pass's Claude Sonnet step: only a person clears that hold (README, "A run
+with no event"). A lane whose
 returned senior ended without taking it gets the junior's owner back too, and the pass starts no
 other senior for that end.
 
@@ -445,7 +449,7 @@ threads-open row instead of arming it. List the threads with the first query in
 | `check-failed`, and the log shows a flake or an infrastructure failure | the `check-failed` row of "Routing for a senior" |
 | `behind`, `dirty`, `check-failed`, `queue-unmergeable`, `ejected` or `threads-open`, on a pull request Dependabot opened | `behind` or `dirty`: first run `script/dependency_verdict stall` ("Dependency reviews"); when it prints `clear`, run `script/dependency_verdict arm-run`. When that prints anything but `none`, act on its row there. On `none`, when `script/dependency_verdict read` does not print `flagged` or `needs-lane`, comment `@dependabot rebase` on it, and its new head waits for a new review. When `read` prints `flagged`, act on that row, and comment `@dependabot rebase` only once its ruling accepts the head. `check-failed`: run `script/dependency_verdict stall`, `arm-run` and then, on `none`, `read`, as "Dependency reviews" says. When `read` prints `needs-lane`, `flagged` or `none`, act on that row. On `nothing-flagged`, do not arm it: when the log shows that code in this repository fails to compile or fails a test because of the new version, act on the `needs-lane` row; for any other cause, report it to the orchestrator. Any other event: report it to the orchestrator. Never push to it, and never brief an agent to push to it or arm it |
 | `check-failed`, `queue-unmergeable` or `ejected`, and an open `main-red` issue by a trusted author (by the test in "Seating owners") in that repository names the failure in the log: the same check and, where the issue names a section or a test, the same one; or a sweep reads an open pull request recorded `parked: sweep (main red)` that has one of these events, or that `script/stale_lanes` prints with the route `arm` | the exceptions first: a pull request Dependabot opened takes the row above, not this one; a pull request that closes such an issue or whose body says `Part of` it, and one whose log shows another failure too, take their own rows below. While any open `main-red` issue by a trusted author stands in that repository, start nothing, arm nothing, and record `parked: sweep (main red)`. At the first sweep that finds none open, act as follows, and clear the record only once the junior has started or the pull request is armed; when a start is refused, keep the record for the next sweep. When the head already contains the fix, or the pull request is a draft, clear the record at once and route it by its own row. For `check-failed`, start a `junior-engineer` to merge main in, and arm the pull request when its checks are green; for `queue-unmergeable` or `ejected` with green checks on the head, arm it again by the table in "Arming, per repository"; when GitHub reports a conflict, use the `dirty` row. A failure after that takes its own row |
-| `unarmed` or `auto-merge-off`, and the pull request is ready and green, and Dependabot did not open it | report one from a fork to the orchestrator; otherwise arm it, by the table in "Arming, per repository"; with an unresolved review thread, take the threads-open row instead |
+| `unarmed` or `auto-merge-off`, and the pull request is ready and green, and Dependabot did not open it | report one from a fork to the orchestrator; otherwise arm it, by the table in "Arming, per repository"; with an unresolved review thread, take the threads-open row instead; watch runs apply "Armed by the sweep" first |
 | `unarmed` or `auto-merge-off` on a pull request Dependabot opened (`dependabot[bot]`) | "Dependency reviews" below |
 | `behind` or `dirty` with a mechanical cause | the `behind` or `dirty` row of "Routing for a senior" |
 | `check-failed` on a real test, proof or design failure; `queue-unmergeable` or `ejected` with a cause in the code | resume the agent the owner line names where its harness has a way to message it (SendMessage, or `script/opencode_junior continue`); otherwise, or when nobody owns the lane, start a `senior-engineer` with the event in its brief. When `continue` refuses the session because it is over the token ceiling, that agent has ended: start a fresh `senior-engineer` with the event in its brief, and release the owner line in that turn, as for the `new-lane` route (`agents/shepherd.md`, "Stalled lanes"). |
@@ -1104,13 +1108,14 @@ issues, and on nothing else there (`script/orchestrator_directions.py`):
 Issues first: <owner>/<repo>#<N> <owner>/<repo>#<N>
 ```
 
-A pass seats the repositories of that line in its order, after those with a due `main-red` issue and
-those of `seat_first`. The seat's brief then has these lines after the others, with the issues of
-its own repository in the line's order:
+A pass seats the repositories of that line in its order, after those with a due `main-red` issue or
+an issue that open pull requests wait for, and those of `seat_first`. The seat's brief then has these
+lines after the others, with the issues of its own repository in the line's order:
 
 ```
 The directions file orders these issues: put them first in Next, in this order, after a main-red
-issue and a high-severity escaped defect. This lifts no test, hold or limit: <issues>
+issue, the issues that open pull requests wait for and a high-severity escaped defect. This lifts
+no test, hold or limit: <issues>
 ```
 
 The orchestrator's session, where it seats, puts the repositories of that line in the same order and
@@ -1158,6 +1163,10 @@ lane before any other.
 
 The orchestrator's session, where it seats, does the same.
 
+A pass also seats a repository for an issue that an open pull request waits for, after those with a
+due `main-red` issue (`script/orchestrator_pass.py`, "A blocker of open work"). The brief then has
+the lines of `BLOCKER_BRIEF` there.
+
 A repository also gets its owner when tests 1 and 2 hold and `agents/repo-owner/scripts/ruling.py
 asks <owner>/<repo>` prints a line whose second word is `owner` or `review`, whatever test 4
 says: an ask waits on the owner. So does a checklist failure that a sweep reports by the `check` row
@@ -1197,8 +1206,8 @@ Only when `wait` prints `repo-owner <session> succeeded`, `failed` or `refused` 
 next repository. With a `seats_max` over 1 in the host's policy, the orchestrator's session does not wait
 for that: it may check and seat the next repository while fewer than `seats_max` owner seats run or
 are queued, and it runs `wait` for each seat that it started. The seat's brief names no item, save
-that of a repository with a due `main-red` issue, those of the directions file, those that only
-merged parts hold and those of the `check` row:
+that of a repository with a due `main-red` issue, those that open pull requests wait for, those of
+the directions file, those that only merged parts hold and those of the `check` row:
 
 ```
 Take the seat for <owner>/<repo> and run one turn as agents/repo-owner.md says: the start of

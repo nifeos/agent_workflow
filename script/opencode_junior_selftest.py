@@ -21,34 +21,103 @@ def drop_no_limit_line(err):
 
 
 def gh_stand_in(tmp):
-    """A directory with a stand-in `gh` for the self-test parts that write only a repository read
-    or a DeepSeek review: `api repos/<owner>/<repo>` answers `{"private": false}`, `api --paginate`
-    answers `member`, and a GraphQL query answers an open pull request by a trusted author that
-    states `Security: no`. Returns the directory, to put first on PATH."""
+    """A directory with a stand-in `gh` for the self-test parts that write only a repository read,
+    a DeepSeek review or the proof of an issue start: `api repos/<owner>/<repo>` answers
+    `{"private": false}`, `api --paginate` answers `member`, a GraphQL query answers an open pull
+    request by a trusted author that states `Security: no`, and the reads of the proof for
+    `o/r#7` answer an open issue labelled `triaged` whose author and ready-label labeller are
+    trusted, with no sub-issue, no blocker and a `labeled` timeline event (`proof.json` beside the
+    stand-in changes those answers). Returns the directory, to put first on PATH."""
     bindir = os.path.join(tmp, 'gh-bin')
     os.makedirs(bindir, exist_ok=True)
     path = os.path.join(bindir, 'gh')
     script = '''#!/usr/bin/env python3
-import json, sys
+import json, os, sys
 args = sys.argv[1:]
+here = os.path.dirname(os.path.abspath(__file__))
+try:
+    with open(os.path.join(here, 'proof.json')) as f:
+        proof = json.load(f)
+except (OSError, ValueError):
+    proof = {}
+labels = proof.get('labels', ['triaged'])
+author = proof.get('author', 'member')
+status = proof.get('status')
+sub_issues = proof.get('sub_issues', [])
+assignees = proof.get('assignees', [])
+body = proof.get('body', '')
+events = proof.get('events', [{'event': 'labeled',
+                               'created_at': '2026-11-30T10:00:00Z',
+                               'label': 'triaged',
+                               'actor': {'login': 'member', 'type': 'User'},
+                               'app': False}])
+query = next((arg[len('query='):] for arg in args if arg.startswith('query=')), '')
+
+def write_state():
+    target = proof.get('write_state')
+    if not isinstance(target, dict):
+        return
+    os.makedirs(os.path.dirname(target['path']), exist_ok=True)
+    with open(target['path'], 'w') as f:
+        json.dump(target['state'], f)
+
 if args[:2] == ['api', 'graphql']:
-    print(json.dumps({'data': {'repository': {'pullRequest': {
-        'state': 'OPEN', 'isDraft': True, 'isCrossRepository': False,
-        'body': 'Security: no\\n', 'lastEditedAt': None,
-        'createdAt': '2026-01-01T00:00:00Z',
-        'author': {'__typename': 'User', 'login': 'member'},
-        'labels': {'totalCount': 0, 'nodes': []},
-        'files': {'totalCount': 0, 'nodes': []},
-        'closingIssuesReferences': {'totalCount': 0, 'nodes': []},
-        'comments': {'nodes': []}, 'reviews': {'nodes': []},
-        'headRefOid': '0' * 40, 'changedFiles': 0}}}}))
+    if 'fragment refusals on Issue' in query:
+        repository = {f'i{n}': {'blockedBy': {'nodes': []},
+                                'closedByPullRequestsReferences': {'nodes': []},
+                                'timelineItems': {'nodes': []}}
+                      for n in range(1, 30) if f'i{n}:issue' in query}
+        print(json.dumps({'data': {'repository': repository}}))
+    elif 'issues(first: 100' in query:
+        write_state()
+        node = {'number': 7, 'title': 't',
+                'labels': {'nodes': [{'name': name} for name in labels]},
+                'assignees': {'nodes': [{'login': login} for login in assignees]},
+                'createdAt': '2026-11-30T10:00:00Z',
+                'updatedAt': '2026-11-30T10:00:00Z',
+                'status': {'name': status},
+                'subIssues': {'totalCount': len(sub_issues),
+                              'nodes': [{'state': state} for state in sub_issues]},
+                'body': body, 'comments': {'nodes': []},
+                'closedByPullRequestsReferences': {'nodes': []},
+                'timelineItems': {'nodes': []},
+                'issueFieldValues': {'nodes': []},
+                'author': {'__typename': 'User', 'login': author}}
+        nodes = [node] if proof.get('listed', True) else []
+        print(json.dumps([{'data': {'repository': {'issues': {'nodes': nodes}}}}]))
+    elif 'issue(number:$number)' in query and 'closedByPullRequestsReferences' in query:
+        print(json.dumps({'data': {'repository': {'issue': {
+            'blockedBy': {'nodes': []},
+            'closedByPullRequestsReferences': {'nodes': []},
+            'timelineItems': {'nodes': []}}}}}))
+    else:
+        print(json.dumps({'data': {'repository': {'pullRequest': {
+            'state': 'OPEN', 'isDraft': True, 'isCrossRepository': False,
+            'body': 'Security: no\\n', 'lastEditedAt': None,
+            'createdAt': '2026-01-01T00:00:00Z',
+            'author': {'__typename': 'User', 'login': 'member'},
+            'labels': {'totalCount': 0, 'nodes': []},
+            'files': {'totalCount': 0, 'nodes': []},
+            'closingIssuesReferences': {'totalCount': 0, 'nodes': []},
+            'comments': {'nodes': []}, 'reviews': {'nodes': []},
+            'headRefOid': '0' * 40, 'changedFiles': 0}}}}))
     sys.exit(0)
 if args[:2] == ['api', '--paginate']:
     print('member')
     sys.exit(0)
+if len(args) >= 2 and args[0] == 'api' and '/timeline?' in args[1]:
+    print('\\n'.join([str(len(events)), *[json.dumps(event) for event in events]]))
+    sys.exit(0)
+if len(args) >= 3 and args[0] == 'api' and args[1] == 'repos/o/r/issues/7':
+    print(json.dumps({'number': 7, 'author': author, 'author_type': 'User',
+                      'labels': labels, 'pull_request': False}))
+    sys.exit(0)
 if len(args) == 2 and args[0] == 'api' and len(args[1].split('/')) == 3 \\
         and args[1].startswith('repos/'):
     print(json.dumps({'private': False}))
+    sys.exit(0)
+if args[:2] in (['issue', 'list'], ['pr', 'list']):
+    print('[]')
     sys.exit(0)
 sys.exit(1)
 '''
@@ -1056,8 +1125,8 @@ subprocess.run = run
 def selftest_seat_lanes(expect):
     """A repo-owner seat that starts seat lanes: both counted, concurrent, bounded by per_owner,
     never queued, held to the seat's repository and agent, and stopped when the seat ends or times
-    out; and the refusals of `--issue` outside a seat and inside a seat lane. Each numbered case is
-    one `expect`."""
+    out; `--issue` outside a seat as an ordinary lane, refused inside a seat lane, and the proof
+    and guard at the start of an ordinary issue lane. Each numbered case is one `expect`."""
     script = os.path.abspath(__file__)
     agent_id = os.path.join(os.path.dirname(script), 'agent_id')
     q = shlex.quote
@@ -1082,7 +1151,8 @@ def selftest_seat_lanes(expect):
                    and key not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID')}
             env['OPENCODE_BIN'] = STAND_IN
             env['GIT_CEILING_DIRECTORIES'] = os.path.dirname(os.path.realpath(tmp))
-            env['PATH'] = gh_stand_in(tmp) + os.pathsep + env.get('PATH', '')
+            gh_bin = gh_stand_in(tmp)
+            env['PATH'] = gh_bin + os.pathsep + env.get('PATH', '')
             ids = load_agent_id()
             ledger = ids.default_ledger()
             other = ids.mint(ledger, None, 'opencode', handle='ses_' + '5' * 26, model=FLASH,
@@ -1233,10 +1303,188 @@ def selftest_seat_lanes(expect):
 
                 refusal = ('opencode_junior: --issue starts a seat lane, which only a '
                            'repo-owner seat may start')
-                r = run('start', tmp, brief, '--agent', 'senior-engineer', '--parent', 'none',
-                        '--detach', '--issue', 'o/r#7')
-                expect('seat lane 8 --issue outside a seat is refused',
-                       (r.returncode, r.stderr.split('\n')[0]), (1, refusal))
+                proof_path = os.path.join(gh_bin, 'proof.json')
+
+                def set_proof(**changes):
+                    with open(proof_path, 'w', encoding='utf-8') as f:
+                        json.dump(changes, f)
+
+                def clear_proof():
+                    with contextlib.suppress(FileNotFoundError):
+                        os.unlink(proof_path)
+
+                def state_files():
+                    directory = os.path.dirname(session_path('x', '.json'))
+                    try:
+                        return {name for name in os.listdir(directory) if name.endswith('.json')}
+                    except FileNotFoundError:
+                        return set()
+
+                def ordinary_start():
+                    return run('start', tmp, brief, '--agent', 'senior-engineer',
+                               '--parent', 'none', '--detach', '--issue', 'o/r#7',
+                               FAKE_OPENCODE_SAY='done')
+
+                r = ordinary_start()
+                ordinary = session_of_text(r.stdout)
+                watched.append(ordinary)
+                if ordinary:
+                    run('wait', ordinary, '--timeout', '30')
+                    give_up = time.monotonic() + 30
+                    while launcher_running(ordinary) and time.monotonic() < give_up:
+                        time.sleep(0.05)
+                ordinary_state = (read_state(session_path(ordinary, '.json'))
+                                  if ordinary else None)
+                expect('seat lane 8 --issue outside a seat is an ordinary lane',
+                       (r.returncode, bool(ordinary), ordinary_state is not None
+                        and ordinary_state.get('seat_session') is None),
+                       (0, True, True))
+
+                set_proof(listed=False)
+                before = state_files()
+                r = ordinary_start()
+                clear_proof()
+                expect('launcher issue start: the proof refuses at the start',
+                       (r.returncode, r.stderr.split('\n')[0], state_files() == before,
+                        session_of_text(r.stdout)),
+                       (2, 'opencode_junior: senior refused: it is not an open issue',
+                        True, None))
+
+                set_proof(events=[{'event': 'labeled'}])
+                before = state_files()
+                r = ordinary_start()
+                clear_proof()
+                expect('launcher issue start: a proof that cannot be read refuses',
+                       (r.returncode, r.stderr.split('\n')[0], state_files() == before,
+                        session_of_text(r.stdout)),
+                       (2, 'opencode_junior: senior refused: o/r#7: a timeline event is malformed',
+                        True, None))
+
+                other_session = 'ses_' + 'b' * 26
+                sessions_dir = os.path.dirname(session_path('x', '.json'))
+                os.makedirs(sessions_dir, exist_ok=True)
+                state_disk = session_path(other_session, '.json')
+                lock_disk = session_path(other_session, '.lock')
+                running = {'session': other_session, 'owner': f'opencode@{host}/{other}',
+                           'agent': 'senior-engineer', 'issue': 'o/r#7',
+                           'pull_request': None, 'status': 'running'}
+                second = ('opencode_junior: senior refused: a senior already runs or waits on '
+                          'o/r#7')
+                with open(state_disk, 'w', encoding='utf-8') as f:
+                    json.dump(running, f)
+                lock_fd = os.open(lock_disk, os.O_RDWR | os.O_CREAT, 0o600)
+                fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                try:
+                    r_state = ordinary_start()
+                finally:
+                    fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                    os.close(lock_fd)
+                    os.unlink(state_disk)
+                    os.unlink(lock_disk)
+                orchestrator = load_orchestrator()
+                queue_state = orchestrator.default_state_path()
+                with orchestrator.locked(queue_state):
+                    saved_queue_state = orchestrator.load_state(queue_state)
+                    queued_entry = {'args': {'session': other_session,
+                                             'agent': 'senior-engineer',
+                                             'issue': 'o/r#7', 'pull_request': None},
+                                    'owner': 'o', 'lane': 'o/r#7', 'reason': 'test',
+                                    'position': 1}
+                    orchestrator.save_state(
+                        queue_state, dict(saved_queue_state,
+                                          queue=[*saved_queue_state['queue'], queued_entry]))
+                try:
+                    r_queued = ordinary_start()
+                finally:
+                    orchestrator.save_state(queue_state, saved_queue_state)
+                seat_blocked_done = os.path.join(tmp, 'seat-blocked.done')
+                blocked_seat = write_script('blocked-seat.sh', [
+                    seat_line, lane_start('o/r#7', '"$SEAT"', 'blocked'),
+                    f'touch {q(seat_blocked_done)}'])
+                with open(state_disk, 'w', encoding='utf-8') as f:
+                    json.dump(running, f)
+                lock_fd = os.open(lock_disk, os.O_RDWR | os.O_CREAT, 0o600)
+                fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                try:
+                    r_blocked = run('start', tmp, brief, '--agent', 'repo-owner',
+                                    '--repository', 'o/r', '--parent', 'none', '--detach',
+                                    FAKE_OPENCODE_SAY='done',
+                                    FAKE_OPENCODE_RUN=f'sh {q(blocked_seat)}',
+                                    FAKE_OPENCODE_RUN_DONE=seat_blocked_done)
+                    blocked_seat_session = session_of_text(r_blocked.stdout)
+                    watched.append(blocked_seat_session)
+                    if blocked_seat_session:
+                        run('wait', blocked_seat_session, '--timeout', '60')
+                finally:
+                    fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                    os.close(lock_fd)
+                    os.unlink(state_disk)
+                    os.unlink(lock_disk)
+                expect('launcher issue start: a second start is refused',
+                       (r_state.returncode, r_state.stderr.split('\n')[0],
+                        r_queued.returncode, r_queued.stderr.split('\n')[0],
+                        first('blocked.code'), first('blocked.err')),
+                       (2, second, 2, second, '2', second))
+
+                write_running = {'path': state_disk, 'state': running}
+                set_proof(write_state=write_running)
+                lock_fd = os.open(lock_disk, os.O_RDWR | os.O_CREAT, 0o600)
+                fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                try:
+                    r_appears = ordinary_start()
+                finally:
+                    clear_proof()
+                    fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                    os.close(lock_fd)
+                    with contextlib.suppress(FileNotFoundError):
+                        os.unlink(state_disk)
+                    with contextlib.suppress(FileNotFoundError):
+                        os.unlink(lock_disk)
+                expect('launcher issue start: a state that appears during the proof refuses',
+                       (r_appears.returncode, r_appears.stderr.split('\n')[0]),
+                       (2, second))
+
+                def issue_request(session):
+                    return {'worktree': os.path.abspath(tmp),
+                            'brief': os.path.abspath(brief),
+                            'model': None, 'title': None, 'timeout': DEFAULT_TIMEOUT,
+                            'session': session, 'detach': True, 'pull_request': None,
+                            'parent': 'none', 'agent': 'senior-engineer',
+                            'repository': None, 'rank': None, 'line': False,
+                            'issue': 'o/r#7', 'swept_by': None, 'requested_by': None}
+
+                def enqueue_issue(session):
+                    orchestrator.enqueue(queue_state, issue_request(session), 'none', 'o/r#7',
+                                         'test')
+
+                refused_drain_session = 'ses_' + 'c' * 26
+                sound_drain_session = 'ses_' + 'd' * 26
+                set_proof(listed=False)
+                before = state_files()
+                enqueue_issue(refused_drain_session)
+                r_refused = run('drain', FAKE_OPENCODE_SAY='done')
+                clear_proof()
+                refused_output = (r_refused.returncode,
+                                  'opencode_junior: dropped the queued start of o/r#7: '
+                                  'senior refused: it is not an open issue' in r_refused.stderr,
+                                  state_files() == before,
+                                  orchestrator.snapshot(queue_state)['queue'] == [],
+                                  session_of_text(r_refused.stdout))
+                enqueue_issue(sound_drain_session)
+                r_sound = run('drain', FAKE_OPENCODE_SAY='done')
+                started = session_of_text(r_sound.stdout)
+                watched.append(started)
+                if started:
+                    run('wait', started, '--timeout', '30')
+                    give_up = time.monotonic() + 30
+                    while launcher_running(started) and time.monotonic() < give_up:
+                        time.sleep(0.05)
+                sound_state = read_state(session_path(started, '.json')) if started else None
+                expect('launcher issue start: drain asks the proof again',
+                       (refused_output, r_sound.returncode, started == sound_drain_session,
+                        sound_state is not None and sound_state.get('issue') == 'o/r#7'
+                        and sound_state.get('seat_session') is None),
+                       ((0, True, True, True, None), 0, True, True))
 
                 junior_done = os.path.join(tmp, 'junior.done')
                 forged_home = os.path.join(tmp, 'forged')
@@ -4010,7 +4258,8 @@ def selftest_busy(expect):
             got.append(seen())
             globals()['load_orchestrator'] = real_loader
             let_go()
-            line = f'continue {listed} agent={AGENT} target=o/r#3 dir={work}'
+            line = (f'continue {listed} agent={AGENT} target=o/r#3 last_event=unknown '
+                    f'dir={work}')
             # the last view's `slots` line is the first snapshot's, taken before the admission
             expect('status continues', got,
                    [((0, '', [rowed], 0, 0), ['slots 1/9', 'continues 1', line]),
@@ -6010,6 +6259,253 @@ def selftest_short_calls(expect):
         os.environ.update(saved)
 
 
+
+def selftest_no_event(expect):
+    """A run that prints no event after its start (#817): the reason it ends with, one whose first
+    event is late, the hand-off that starts a junior once more, the second such end of a lane, a
+    Claude Code run, and what `status` says of a run's last event. No model, no network."""
+    saved = dict(os.environ)
+    names = ('WATCH_SECONDS', 'WAIT_SLICE', 'FIRST_EVENT_SECONDS', 'view_pull_request')
+    real = {name: globals()[name] for name in names}
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = os.path.realpath(tmp)
+
+            def write(name, text, mode=0o644):
+                path = os.path.join(tmp, name)
+                with open(path, 'w', encoding='utf-8') as f:
+                    f.write(text)
+                os.chmod(path, mode)
+                return path
+
+            brief = write('brief.md', 'do the thing')
+            env = {name: value for name, value in saved.items()
+                   if not name.startswith(('FAKE_OPENCODE_', 'GIT_'))
+                   and name not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
+                                    'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG', 'OPENCODE_CONFIG',
+                                    'OPENCODE_CONFIG_CONTENT')}
+            env.update(OPENCODE_BIN=STAND_IN, HOME=tmp,
+                       PATH=gh_stand_in(tmp) + os.pathsep + saved.get('PATH', ''),
+                       XDG_CACHE_HOME=os.path.join(tmp, 'cache'),
+                       XDG_STATE_HOME=os.path.join(tmp, 'state'),
+                       XDG_CONFIG_HOME=os.path.join(tmp, 'config'),
+                       OPENCODE_DB=os.path.join(tmp, 'opencode.db'),
+                       AGENT_WORKFLOW_ORCHESTRATOR=write(
+                           'policy.toml', '[host]\nslots = 1024\nper_owner = 1024\n'
+                           'disk_floor_gb = 0\n\n[remediate]\nprune_command = ""\n'),
+                       AGENT_WORKFLOW_LEDGER=os.path.join(tmp, 'agents.jsonl'),
+                       INSTALLATION_TOKEN_CONFIG=os.path.join(tmp, 'no-tokens.toml'),
+                       GIT_CEILING_DIRECTORIES=os.path.dirname(tmp),
+                       FAKE_OPENCODE_EXPORT='1', FAKE_OPENCODE_EXPORT_DIRECTORY=tmp,
+                       FAKE_OPENCODE_PID_FILE=os.path.join(tmp, 'pid'))
+            os.environ.clear()
+            os.environ.update(env)
+            ids = load_agent_id()
+            globals().update(WATCH_SECONDS=0.1, WAIT_SLICE=0.1)
+            told = 'error no-event: no event in the {} seconds after the start'
+
+            def quiet(thunk):
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    try:
+                        return thunk(), out.getvalue(), err.getvalue()
+                    except Failure as story:
+                        return str(story), out.getvalue(), err.getvalue()
+
+            def minted():
+                session = mint_session()
+                ids.mint(ids.default_ledger(), None, 'opencode', handle=session, model=FLASH,
+                         agent_type=AGENT)
+                return session
+
+            def ended(session):
+                """The state of `session` once its launcher has gone."""
+                for _ in range(1200):
+                    state = read_state(session_path(session, '.json'))
+                    if (state is not None and state['status'] == 'ended'
+                            and not launcher_running(session)):
+                        return state
+                    time.sleep(0.05)
+                return {}
+
+            def silent(limit, thunk, **extra):
+                """`thunk` with a limit of `limit` seconds and a stand-in that prints nothing."""
+                globals()['FIRST_EVENT_SECONDS'] = limit
+                os.environ.update(FAKE_OPENCODE_SILENT='1', **extra)
+                try:
+                    return quiet(thunk)
+                finally:
+                    globals()['FIRST_EVENT_SECONDS'] = real['FIRST_EVENT_SECONDS']
+                    for name in ('FAKE_OPENCODE_SILENT', *extra):
+                        del os.environ[name]
+
+            def detached(session, pull_request, *words):
+                return run_start(parse(['start', tmp, brief, '--session', session, '--detach',
+                                        '--pull-request', pull_request, '--timeout', '60',
+                                        *words])[1])
+
+            began = time.monotonic()
+            code, out, _err = silent(0, lambda: run_start(parse(
+                ['start', tmp, brief, '--session', minted(), '--timeout', '60'])[1]))
+            lines = out.split('\n')
+            expect('no event a foreground run ends with its reason',
+                   (code, 'exit stopped: no event' in lines, told.format(0) in lines,
+                    time.monotonic() - began < 30), (1, True, True, True))
+            late = ('sleep 1; echo \'{"type":"step_start","sessionID":"ses_x"}\'; sleep 6')
+            code, out, _err = silent(
+                5, lambda: run_start(parse(['start', tmp, brief, '--session', minted(),
+                                            '--timeout', '60'])[1]),
+                FAKE_OPENCODE_RUN=late, FAKE_OPENCODE_RUN_DONE=brief, FAKE_OPENCODE_SAY='done')
+            expect('no event a run whose first event is late goes on',
+                   (code, 'exit 0' in out.split('\n'), out.endswith('\n\ndone\n')),
+                   (0, True, True))
+            log = write('log.jsonl', 'a warning\n[1]\n')
+            found = [has_event(log), has_event(os.path.join(tmp, 'absent'))]
+            write('log.jsonl', 'a warning\n{"type": "x"}\n')
+            expect('no event what counts as an event', [*found, has_event(log)],
+                   [False, True, True])
+
+            session, pull_request = minted(), 'o/r#3'
+            silent(0, lambda: detached(session, pull_request))
+            state = ended(session)
+            records = hand_offs()
+            owner = state.get('owner')
+            expect('no event a detached junior is handed off again',
+                   (state.get('exit'), outcome(state), refused_start(state),
+                    state.get('no_event'), len(records),
+                    records and {key: records[0][key] for key in (
+                        'session', 'owner', 'kind', 'worktree', 'pull_request', 'timeout', 'by',
+                        'role')},
+                    records and read_text(records[0]['text'], 'text')),
+                   (NO_EVENT, 'failed', None, [state.get('ended')], 1,
+                    {'session': session, 'owner': owner, 'kind': 'start', 'worktree': tmp,
+                     'pull_request': pull_request, 'timeout': 60, 'by': session, 'role': AGENT},
+                    'do the thing'))
+            answer = {'state': 'OPEN',
+                      'body': f'**Lane:** `x` \u00b7 **Owner:** `{owner}` since t\n'}
+            globals()['view_pull_request'] = lambda *_words: json.dumps(answer)
+
+            def again(one):
+                return run_junior_start(parse(['junior-start', one])[1])
+
+            path = session_path(session, '.json')
+            write_state(path, dict(state, exit='timeout'))
+            refused = quiet(lambda: again(session))[0]
+            write_state(path, state)
+            expect('no event its record is refused for any other end', (refused, len(hand_offs())),
+                   (f'the hand-off of {session} is not one that hand-off writes', 1))
+            answer['body'] = answer['body'].replace(owner, 'none')
+            refused = quiet(lambda: again(session))[0]
+            answer['body'] = answer['body'].replace('none', owner)
+            expect('no event a lane that somebody took is left',
+                   (refused, len(hand_offs()), read_state(path)),
+                   (f'{pull_request} names the owner none, not {owner}; nothing started', 1,
+                    state))
+            expect('no event only a hand-off starts the session again',
+                   quiet(lambda: detached(session, pull_request))[0],
+                   f'session {session} already has a state file')
+            os.environ['FAKE_OPENCODE_SAY'] = 'Outcome: done'
+            code = quiet(lambda: again(session))[0]
+            del os.environ['FAKE_OPENCODE_SAY']
+            second = ended(session)
+            expect('no event the second start runs under the same owner',
+                   (code, outcome(second), second.get('runs'), second.get('owner'),
+                    second.get('no_event'), hand_offs()),
+                   (0, 'done', 2, owner, state['no_event'], []))
+
+            message = write('message.md', 'fix it')
+            other = 'o/r#4'
+            lane = minted()
+            os.environ['FAKE_OPENCODE_SAY'] = 'Outcome: done'
+            quiet(lambda: detached(lane, other))
+            ended(lane)
+            del os.environ['FAKE_OPENCODE_SAY']
+            silent(0, lambda: run_continue(parse(['continue', tmp, lane, message, '--detach',
+                                                  '--timeout', '60'])[1]))
+            state = ended(lane)
+            records = hand_offs()
+
+            def held_lines():
+                return [line.lower() for line in quiet(lambda: run_status(None))[1].split('\n')
+                        if line.startswith('held ')]
+
+            first_held = held_lines()
+            expect('no event a continued junior is handed off again',
+                   (state.get('exit'), [(one['session'], one['kind']) for one in records],
+                    records and read_text(records[0]['text'], 'text')),
+                   (NO_EVENT, [(lane, 'continue')], 'fix it'))
+            answer['body'] = f"**Lane:** `x` \u00b7 **Owner:** `{state['owner']}` since t\n"
+            silent(0, lambda: again(lane))
+            state = ended(lane)
+            newer = minted()
+            silent(0, lambda: detached(newer, other.upper()))
+            third = ended(newer)
+            now = utc_clock()
+            states = [state, third]
+            expect('no event status names a held lane after its second end only',
+                   (first_held, held_lines()),
+                   ([], [f'held {other} (no event twice)']))
+            expect('no event a second end of the lane is not handed off',
+                   (state.get('runs'), len(state.get('no_event', ())), third.get('exit'),
+                    hand_offs(), no_event_ends(states, other, now),
+                    no_event_ends(states, other, now + datetime.timedelta(hours=25)),
+                    no_event_ends([{'pull_request': other, 'no_event': ['x', None]},
+                                   {'pull_request': other, 'no_event': 3}], other, now)),
+                   (3, 2, NO_EVENT, [], 3, 0, 0))
+            senior = silent(0, lambda: run_start(parse(
+                ['start', tmp, brief, '--agent', 'senior-engineer', '--parent', 'none',
+                 '--detach', '--pull-request', 'o/r#5', '--timeout', '60'])[1]))[1]
+            state = ended(session_of_text(senior))
+            expect('no event a senior is not handed off',
+                   (state.get('exit'), len(state.get('no_event', ())), hand_offs()),
+                   (NO_EVENT, 1, []))
+
+            claude = write('claude', '#!/bin/sh\ncat > /dev/null\nexec sleep 60\n', 0o755)
+            globals()['FIRST_EVENT_SECONDS'] = 0
+            try:
+                text, exit_code, code = run_claude(claude, tmp, mint_session(), CLAUDE_OPUS,
+                                                   REVIEW_ROLE, 'review it', 60)
+            finally:
+                globals()['FIRST_EVENT_SECONDS'] = real['FIRST_EVENT_SECONDS']
+            expect('no event a Claude Code run ends the same way',
+                   (exit_code, code, 'exit stopped: no event' in text.split('\n'),
+                    told.format(0) in text.split('\n')), (1, NO_EVENT, True, True))
+
+            orchestrator = load_orchestrator()
+            pid, started = os.getpid(), utc_now()
+            base = os.path.join(cache_dir(), utc_clock().strftime('%Y%m%dT%H%M%SZ') + f'-{pid}')
+            for one in os.listdir(cache_dir()):
+                if one.endswith(f'-{pid}.jsonl'):
+                    os.unlink(os.path.join(cache_dir(), one))
+            orchestrator.save_state(orchestrator.default_state_path(), {
+                'rows': [{'session': mint_session(), 'owner': 'o', 'lane': 'l', 'pid': pid,
+                          'started': started, 'heartbeat': started, 'dir': tmp}],
+                'queue': [], 'last_prune': None})
+
+            def shown():
+                rows = [line for line in quiet(lambda: run_status(None))[1].split('\n')
+                        if line.startswith('row ')]
+                return [word for line in rows for word in line.split()
+                        if word.startswith(('heartbeat=', 'last_event='))]
+
+            said = [shown()]
+            open(base + '.jsonl', 'w', encoding='utf-8').close()
+            said.append(shown())
+            with open(base + '.jsonl', 'w', encoding='utf-8') as f:
+                f.write('{"type": "step_start"}\n')
+            os.utime(base + '.jsonl', (time.time() - 3600, time.time() - 3600))
+            said.append(shown())
+            ages = [words[1:] for words in said]
+            expect('no event status shows the age of the last event',
+                   (ages[:2], 3600 <= int(ages[2][0][len('last_event='):-1]) < 3660),
+                   ([['last_event=unknown'], ['last_event=none']], True))
+    finally:
+        globals().update(real)
+        os.environ.clear()
+        os.environ.update(saved)
+
+
+
 def selftest_reasoning(expect):
     """The reasoning lines of `status` (#737): the lines for each role and model, the shapes
     `reasoning_steps` skips, a window with no step, a store that cannot be read, and
@@ -6644,7 +7140,7 @@ def selftest_route_file(expect):
             calls = []
 
             def fake(command, worktree, env, timeout, stdin=None, seat=None, paths=None,
-                     collected=None, watch=None):
+                     collected=None, watch=None, silent=None):
                 log, err = paths or log_paths()
                 write(log, '')
                 write(err, '')
@@ -9262,7 +9758,7 @@ def selftest_orchestrator(expect):
 
                 path = capped('cap-unchecked', 0)
                 unfinished(0, fail='api')
-                globals()['detach'] = lambda *a: 0
+                globals()['detach'] = lambda *a, **_again: 0
                 globals()['git_out'] = lambda *a: 'x'
                 lane_tree = os.path.join(work, 'lane-tree')
                 os.mkdir(lane_tree)
@@ -9317,7 +9813,8 @@ def selftest_orchestrator(expect):
                 queue_of(path, entry(1, issue='o/r#7'),
                          entry(2, pull_request='o/r#3', detach=True))
                 started = []
-                globals()['detach'] = lambda path, state, work: started.append(state) or 0
+                globals()['detach'] = lambda path, state, work, **_again: (
+                    started.append(state) or 0)
                 globals()['git_out'] = lambda *a: 'x'
                 code, refusal, _processes, out, err = drained()
                 globals()['detach'], globals()['git_out'] = real_detach, real_git_out
@@ -9363,7 +9860,8 @@ def selftest_orchestrator(expect):
                 path = capped('cap-queued-named', 0, slots=1)
                 orchestrator.save_state(path, seeded)
                 unfinished(0, fail='api')
-                globals()['detach'] = lambda path, state, work: started.append(state) or 0
+                globals()['detach'] = lambda path, state, work, **_again: (
+                    started.append(state) or 0)
                 globals()['git_out'] = lambda *a: 'x'
                 queued = called(lambda: run_start(lane_args(pull_request='o/r#3', detach=True)))
                 state = orchestrator.load_state(path)
@@ -12408,6 +12906,14 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                    [finished(flash_words('o/private#325')),
                     finished(words_of('o/private#325'))],
                    [flash_refused(no_line), sonnet_refused(no_line)])
+            put(326, pull(body=lane_body + 'Security: no, I think\n'))
+            quoted_line = private('its body has no Security: no line; the line "Security: no, I '
+                                  'think" has text after Security: no that is not a reason in '
+                                  'parentheses')
+            expect('security 5 a private pull request with a refused Security: no line quotes it',
+                   [finished(flash_words('o/private#326')),
+                    finished(words_of('o/private#326'))],
+                   [flash_refused(quoted_line), sonnet_refused(quoted_line)])
             bound(1)
             host_lines[0] = ('unfinished_exempt = ["o/r", "nifeos/agent_workflow", '
                              '"o/private"]\n')
@@ -12800,7 +13306,7 @@ def selftest_stable(expect):
 
             globals().update({'export_session': export_session,
                               'check_hand_off': lambda record, session: None,
-                              'detach': lambda path, state, work: 0})
+                              'detach': lambda path, state, work, **_again: 0})
             globals()['run_junior'] = lambda *a, **k: ('', 0, 0)
             gone_tree = os.path.join(work, 'gone')
             code, _out, err = launch('continue', gone_tree, session, brief)
@@ -14367,6 +14873,7 @@ SELFTEST_PARTS = (
     ('token-ceiling', selftest_token_ceiling),
     ('memory-limit', selftest_memory_limit),
     ('short-calls', selftest_short_calls),
+    ('no-event', selftest_no_event),
     ('reasoning', selftest_reasoning),
     ('stop', selftest_stop),
     ('claude', selftest_claude),

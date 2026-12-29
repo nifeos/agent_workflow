@@ -6,13 +6,18 @@ left-over `refuse_opus_start` with `script/security_senior.py` goes with nifeos/
 stays the only judge of a start: every test here only withholds one.
 
 THE SONNET SENIORS. With no slot, start of the day or credit left, the step reads nothing. Else it
-reads the draft pull requests of both organizations with the query of `script/stale_lanes` and
-`BOARD`, in pages, until there is no next one. A failed, malformed or too long answer, and a failed
-read of the trust, is noted as `github-failed <message>`; nothing starts, the memory stays and the
-pass goes on. It keeps a draft that is not from a fork, whose author is trusted and whose comments
-carry a trusted `STOP sonnet-fallback`, and drops the entry in `sonnets`
+reads the open pull requests of both organizations once per pass with the query of
+`script/stale_lanes` and `OPEN_BOARD`, in pages, until there is no next one; this is the shared
+board of the idle step (`script/orchestrator_idle.py`). A failed, malformed or too long answer, and
+a failed read of the trust, is noted as `github-failed <message>`; nothing starts, the memory stays
+and the pass goes on. It keeps a draft that is not from a fork, whose author is trusted and whose
+comments carry a trusted `STOP sonnet-fallback`, and drops the entry in `sonnets`
 of `pass.json` of every other pull request. A kept one labelled `needs-architect` or `needs-bench`
 is skipped, and its entry stays.
+
+A lane whose newest run of a lane role or a junior printed no event, and was not the first of its
+lane to end so (`silent_twice` of `script/orchestrator_pass.py`), is not taken: it is counted
+`sonnet-held` (`opus-held` for an Opus lane), and only a person clears that hold.
 
 A lane is due when `stop_refusal` of the launcher's proof gives no reason: on the STOP itself, after
 an answered plan or final review, after its junior's end and after the end of a named wait. The
@@ -169,8 +174,11 @@ def board_item_end(round_, passing, pull_request, item, wait_trusted):
         return None
 
 
-def read_board(round_, passing, stale, board=BOARD):
-    """The nodes of every page of the board `board`; `passing.ReadFailed` otherwise."""
+def read_board(round_, passing, stale, board=OPEN_BOARD):
+    """The nodes of every page of the board `board`; `passing.ReadFailed` otherwise. A successful
+    read of `OPEN_BOARD` is kept on `round_` for the rest of the pass."""
+    if board == OPEN_BOARD and getattr(round_, 'open_board_nodes', None) is not None:
+        return round_.open_board_nodes
     nodes, after = [], None
     for _ in range(PAGES):
         def page():
@@ -195,6 +203,8 @@ def read_board(round_, passing, stale, board=BOARD):
         found, more, after = round_.read(page)
         nodes += found
         if not more:
+            if board == OPEN_BOARD:
+                round_.open_board_nodes = nodes
             return nodes
     raise passing.ReadFailed(f'the board is over {PAGES} pages')
 
@@ -682,6 +692,10 @@ def sonnets(round_, passing, free, limit, allowed):
         known = [state for state in step.states
                  if state.get('agent') in (*junior.LANE_ROLES, junior.AGENT)
                  and str(state.get('pull_request')).lower() == key]
+        last = max(known, key=lambda state: str(state.get('started') or ''), default=None)
+        if last is not None and passing.silent_twice(junior, last, pull_request, round_.clock()):
+            round_.count(f'{kind}-held', f'{pull_request} no event twice')
+            continue
         repository = key.partition('#')[0]
         directories = [state['worktree'] for state in sorted(
             known, key=lambda state: str(state.get('started') or ''), reverse=True)

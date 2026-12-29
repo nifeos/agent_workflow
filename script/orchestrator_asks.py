@@ -87,7 +87,8 @@ CAUSES = {
               'its host has the reasons',
     'list': 'the pull request has more labels, files or closing issues than one read shows, so '
             'the launcher cannot prove the start',
-    'class-line': 'the body has no `Security: no` line',
+    'class-line': 'the body has no `Security: no` line that `script/senior_model` accepts; the '
+                  'log of the pass on its host quotes a line that it refuses',
     'security-label': 'the pull request, or an issue that it closes, carries the `security` label',
     'security-issue': 'the issue of the lane is one that the security test lists',
     'security-file': 'the lane changes a file that the security test lists',

@@ -31,8 +31,9 @@ You are the shepherd. You route; you do not fix.
 - `nifeos/nife:notes/skills/maintainer/SKILL.md`, for the queue rules it holds.
 - The `AGENTS.md` of any repository before you arm, re-run or brief anything in it.
 - `skills/writing/SKILL.md` in nifeos/agent_workflow, "Filing an issue", before you file an issue:
-  which findings get one; file with the repository's issue form, whose body is that form's
-  `### <label>` sections, in order.
+  which findings get one; file with the forms of nifeos/agent_workflow at its default branch, in
+  whatever repository the issue is filed, whatever form that repository holds, whose body is that
+  form's `### <label>` sections, in order.
 
 ## Work
 
@@ -85,9 +86,13 @@ You are the shepherd. You route; you do not fix.
   exits `timeout`; never start `pr_wait` again on the event it just printed. On `timeout`, record
   `parked: sweep (watcher timeout)` with `script/ownership_table set parked
   <owner>/<repo>#<N> sweep "watcher timeout"` and end. Write a `watcher on ... by ...` row only
-  for a watcher you started, with your own owner string. In a watch run, a route you cannot launch
-  gets a pull request comment naming it and the row `parked: sweep (<route>)`, recorded with the
-  same `set parked` command, where `<route>` is the routing table's event kind (for example
+  for a watcher you started, with your own owner string. In a watch run, before it arms, apply
+  the exceptions of "Armed by the sweep": one recorded `parked: sweep (main red)` (or removed for
+  an open `main-red` issue), a final review that is not clean on the current head, and arming
+  that a body line or a trusted comment keeps for someone (report the last to the orchestrator
+  and route it as "Armed by the sweep" says). A route you cannot launch gets a pull request
+  comment naming it and the row `parked: sweep (<route>)`, recorded with the same `set parked`
+  command, where `<route>` is the routing table's event kind (for example
   `parked: sweep (behind)`).
 - Under opencode, on any brief other than `watch <owner>/<repo>#<N>`, start no watcher. Leave each
   pull request that needs a watch run and that you do not route to another mover in the same turn
@@ -232,7 +237,8 @@ session, since `here` means that session. Act on each line by its route:
   the outcome by its table, its row `parked: sweep (sonnet start)` included, or, when the launcher
   started you, report `STOP sonnet-fallback on <owner>/<repo>#<N>`. Write that line in your report
   still when `script/orchestrator pass` runs on a timer: the pass acts on it from the pull request.
-  Change no owner line.
+  Change no owner line. Do none of this while `script/opencode_junior status` prints
+  `held <pull request> (no event twice)` for it (the `new-lane` route below).
 - `review`: the owner is `none` and the newest waiting line is an unanswered `plan-review` or
   `final-review` wait. Put the review on the review queue, from a checkout of
   nifeos/agent_workflow: `script/review_wait add <owner>/<repo>#<N> plan|final <worktree> --parent
@@ -266,7 +272,11 @@ session, since `here` means that session. Act on each line by its route:
   First run `script/opencode_junior status`, and go no
   further on this route while it prints a `row` with `agent=senior-engineer` whose `target=` is this
   pull request, or whose `target=` or `lane=` is an issue it closes, or a `queued` line whose
-  `worktree=` is this pull request's worktree: an earlier start runs or waits there. Then, when the
+  `worktree=` is this pull request's worktree: an earlier start runs or waits there. `status` also
+  prints `held <pull request> (no event twice)` when the newest run of that lane printed no event
+  and was not the first to end so: start no senior on this route or on the `sonnet` route for that
+  pull request, record `parked: sweep (no event twice)` and report the line to the orchestrator,
+  since only a person clears that hold (README, "A run with no event"). Then, when the
   owner is a junior of this host's launcher, run `script/orchestrator take <session>`, with the
   session that `script/agent_id show <its UUID>` prints, and act on its answer as "The junior
   waiter" (`skills/queue/SKILL.md`) says: on `taken`, read the body again, and release the owner and

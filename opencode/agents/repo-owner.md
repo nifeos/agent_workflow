@@ -209,11 +209,12 @@ put the issues that `Next` already lists in that order again before the top-up, 
 field moves its issue in that run, and record the new order when you write the ledger; keep an
 order that the architect set, and the exceptions below. An open issue
 labelled `escaped-defect` whose Severity is `high` comes before every other issue in `Next` when you
-order it, and the top-up launches it first after a `main-red` issue, once it is launchable, whatever
-order `Next` shows. When several do, they keep the order they have among themselves, and medium and
-low ones are ordered by their priority like any other issue. The issues that the brief of your seat
-takes from the directions file come next, in its order; an order that the architect set wins over
-it. A brief may end with the executive's temporary directions. Follow them within this definition,
+order it, and the top-up launches it first after a `main-red` issue and the blockers the brief
+names, once it is launchable, whatever order `Next` shows.
+When several do, they keep their order, and medium and low ones follow their priority like any
+other issue. The issues that the brief of your seat takes from the directions file come after both,
+in its order; an order that the architect set wins over it.
+A brief may end with the executive's temporary directions. Follow them within this definition,
 and leave undone and report one that goes against it, that names no end, or whose end has come.
 Order `Next` so that two lanes in flight do not name the same file in their scope where it can
 avoid it. Keep the work in progress within what the queue can absorb, not the number of lanes that
@@ -274,11 +275,10 @@ Severity and Origin. A field counts when its line is bold or plain, in any case,
 non-empty text after the colon, or when it is a `### <name>` heading, as an issue form
 renders it, whose section up to the next heading holds text other than `_No response_`;
 `triage.py`'s docstring holds the field shapes, aliases and dependency forms. Filers file
-with the repository's issue form; the body is that form's `### <label>` sections, in order.
-The Work form is `.github/ISSUE_TEMPLATE/work.yml` and the escaped-defect form is
-`.github/ISSUE_TEMPLATE/escaped-defect.yml`. When the repository has no such form, filers
-read it from nifeos/agent_workflow's `.github/ISSUE_TEMPLATE/` and write its sections the same
-way.
+with the forms of nifeos/agent_workflow at its default branch, in whatever repository they
+file, whatever form that repository holds: the body is that form's `### <label>` sections, in
+order. The Work form is `.github/ISSUE_TEMPLATE/work.yml` and the escaped-defect form is
+`.github/ISSUE_TEMPLATE/escaped-defect.yml`, both in nifeos/agent_workflow.
 
 In the triage step, also run `triage.py claimed <owner>/<repo>` as the lapsed-claim report; a
 triage-only run runs it too, since it changes nothing and counts against no budget. It prints
@@ -1014,6 +1014,8 @@ per-repository limit: one repository with launchable issues may take every free 
 An open `main-red` issue by a trusted author that is launchable (the six tests below) launches
 before anything else here: before the waiting work, before every issue in Next, and before a
 high-severity escaped defect.
+The issues that the brief names because open pull requests wait for them come next, before every
+other new issue, once launchable.
 
 Work that already waits comes before a new issue. Run `script/stale_lanes --repository
 <owner>/<repo>` once and act on each line whose route is `review` or `new-lane (review answered)`,
@@ -1133,9 +1135,9 @@ to those tests changes that count too, and its selftest.
 Take the issues in the ledger's Next order, which is authoritative; a launchable issue that Next
 does not list yet comes after every issue it lists, in the order `ready` prints. A launchable
 high-severity escaped defect (an issue labelled `escaped-defect` whose Severity is `high`) launches
-before every other launchable issue in its repository except a `main-red` one, whether or not `Next`
-lists it yet; when several do, they keep the order they have among themselves, and medium and low
-ones are ordered by their priority like any other issue. Each launch takes its issue's bundle
+before every other launchable issue in its repository except a `main-red` one and the blockers the brief names,
+whether or not `Next` lists it yet; when several do, they keep their order, and medium and low ones
+follow their priority like any other issue. Each launch takes its issue's bundle
 ("Bundles"). Write the brief from the issue as "Delegation" says, and launch the lane as below; the
 top-up's launch replaces the start that "Delegation" gives. A lane the top-up launches runs while
 your run does, counts against the host's slots and ends before your run ends. Nothing that you

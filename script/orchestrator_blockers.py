@@ -19,9 +19,8 @@ the graph is never an end, whatever their state; an issue with no blocker in the
 and the first walk that reaches it records `end -> between`, where `between` is the tuple of the
 lower-case keys walked from the item down to but not including the end, empty when the item itself
 has no blocker; if an issue has several blockers, they are followed in the edges' order, and each
-chain that reaches an end is recorded. No pass imports this module yet: the rest of
-nifeos/agent_workflow#843 adds the caller, and the limitations under BUGS that speak of a pass or
-a seat are those of that caller.
+chain that reaches an end is recorded. `script/orchestrator_pass.py` (`Round.waited_for`) calls
+it, and the limitations under BUGS that speak of a pass or a seat are those of that caller.
 
 WHAT IS LEFT ALONE. It reads no GitHub and changes no pass behavior by itself. The seat still goes
 through the launcher and the same launchable tests. An open pull request that is waited for needs

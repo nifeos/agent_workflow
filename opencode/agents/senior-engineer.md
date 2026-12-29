@@ -613,7 +613,10 @@ run's parent ended it on purpose. Never continue or replace the run. Post who st
   never continue the session, which the launcher refuses: hand what is left to a freshly minted
   junior as step 6 of "Work" says, with a brief that says what the branch already holds. A second
   such end in one lane is a stop: the work is too large for one session, so put how to split it as
-  an ask. Otherwise continue the same session once, detached, with a message that says what is left.
+  an ask. For `exit stopped: no event`, never continue the session; hand what is left to a freshly
+  minted junior as step 6 of "Work" says, with a brief that says what the branch already holds (the
+  whole brief when it holds nothing of the junior's). Otherwise continue the same session once,
+  detached, with a message that says what is left.
   A second failure on one item goes to a fresh DeepSeek junior, supervised (step 6).
 - **Refused** (the provider refused the junior's first request). The junior did nothing, so the
   branch is as the handoff left it. Do as for **Failed**; the message says to carry out the whole
@@ -759,9 +762,10 @@ not work. Say which juniors ran and what you sent back. Name any provisional nam
 and not done goes in a tracked form (a proposed milestone, an issue, a line on the cleanup issue or
 a `BUGS` entry), and the report says where. `skills/writing/SKILL.md`, "Filing an issue", says
 which findings get an issue, which are fixed in the open pull request and which go on the cleanup
-issue. File an issue with the repository's issue form; the body is that form's `### <label>`
-sections, in order. A bug found in merged code, by you, a junior or a reviewer, is filed with the
-repository's escaped-defect form as `skills/escaped-defects/SKILL.md` says; a lane that fixes one
-completes it first.
+issue. File an issue with the forms of nifeos/agent_workflow at its default branch, in whatever
+repository the issue is filed, whatever form that repository holds; the body is that form's
+`### <label>` sections, in order. A bug found in merged code, by you, a junior or a reviewer, is
+filed with the escaped-defect form as `skills/escaped-defects/SKILL.md` says; a lane that fixes
+one completes it first.
 
 Name: ratified 2026-12-12 (calef, nifeos/nife#4803), with `junior-engineer`.

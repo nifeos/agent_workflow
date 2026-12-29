@@ -68,7 +68,8 @@ are provisional.
 repository owners it seats, from `PASS_DEFAULTS`. `seat_first` and `seat_skip` are lists of
 `<owner>/<repo>` strings, compared without case, and are `[]` when absent: a pass seats the
 repositories of `seat_first` before the others, in that order, save a repository with a due
-`main-red` issue, which comes before them, and seats none of `seat_skip`, which wins over
+`main-red` issue, which comes before them, and one with an issue that open pull requests wait for,
+which comes after it, and seats none of `seat_skip`, which wins over
 `seat_first`. `seat_skip` also keeps a pass from starting a lane from an issue there.
 The launcher does not read it, so a start by hand is not refused for it.
 `script/opencode_junior status --line` leaves the repositories of `seat_skip` out of its launchable
