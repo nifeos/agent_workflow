@@ -1770,8 +1770,8 @@ unit files `agent-workflow-executive-dial.service`, `agent-workflow-executive-di
 `MESSAGE_SIZE_MAX`.
 
 Names minted 2026-12-29 (UTC) by lane/932-executive-opencode, provisional: the commands `start` and
-`continue <session>` of `script/executive_checks`, the tmux session `executive`, and
-`gateway_environment`, `session_environment` and `run_session`.
+`continue <session>` of `script/executive_checks`, the tmux session `executive`, the skill
+`executive-orders`, and `gateway_environment`, `session_environment` and `run_session`.
 
 ## The executive
 
@@ -1789,6 +1789,11 @@ keeps one definition for both harnesses. Under opencode, the permissions in
 limits; a file `executive-guard.report` directly in the policy folder puts the guard in report
 mode, which appends to `executive-guard.log` beside the policy file and allows the call, as
 `## The executive's checks` says.
+
+An order from a deeper session has the four-part form in `skills/executive-orders/SKILL.md` and
+`## Orders` of `agents/executive.md`: what to do, in what order, what must not change, and
+`Done when`. The executive reads it back, asks the architect one question where a part is unclear,
+carries it out in that order, checks `Done when`, and reports each part.
 
 ## The promoted commit
 

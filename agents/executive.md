@@ -218,6 +218,22 @@ something needs him; `script/orchestrator status` prints it.
   and its check is due. The two check timers are the exception; start no other timer or loop unless
   the architect starts one.
 
+## Orders
+
+An order has four parts (`skills/executive-orders/SKILL.md`):
+
+```
+What to do: <the result, in one sentence>
+In order:
+1. <step>
+2. <step>
+What must not change: <files, rules, values or items left alone>
+Done when: <the evidence that shows each part is done>
+```
+
+Read it back in your own words, ask the architect one question where a part is unclear or breaks a
+standing rule, carry it out in that order, check `Done when`, and report each part.
+
 ## Report
 
 Report at the end. List each provisional ruling and what would reverse it. End every report with
