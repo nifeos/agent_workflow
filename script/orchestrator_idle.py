@@ -286,11 +286,10 @@ def moved_at(node, passing, now):
 
 def idle_lane(node, passing, sonnets, step, age_of, state):
     """A `Due` when lines 1 to 9 hold for `node`, save that with items nothing here asks whether
-    they are over, or how long ago the senior or they ended. Else the
-    reason that a person reads why no senior is started (`script/orchestrator_unstarted.py`), or
-    None for a lane that is not to be listed. `step` is a `Step` of
-    `script/orchestrator_sonnets.py` that holds the session states and the ledger, `age_of` is
-    what `end_ages` gives and `state` is the orchestrator's state."""
+    they are over. Else the reason that a person reads why no senior is started
+    (`script/orchestrator_unstarted.py`), or None for a lane that is not to be listed. `step` is a
+    `Step` of `script/orchestrator_sonnets.py` that holds the session states and the ledger,
+    `age_of` is what `end_ages` gives and `state` is the orchestrator's state."""
     junior, fallback, stale = step.junior, step.fallback, step.stale
     now = step.round.clock()
     wait = datetime.timedelta(minutes=passing.RETURN_MINUTES)

@@ -97,9 +97,7 @@ is not None and `wait_state` of those items is not None, the reason is `it waits
 `... closed without ending its wait` (task) in place of the text. None from `idle_lane` is `nothing
 says what is next`, held. A `Due` tuple is a lane that this step may start, and the first of these
 that holds is its reason: `wait_state` of its `items` is not None; the two reasons for the start
-limits, unchanged, as tasks; else `it waits for a senior that a pass starts`, `waits`. The lanes
-that part 1 makes due read that reason; the answered-review and no-run cases stay as they are until
-#950.
+limits, unchanged, as tasks; else `it waits for a senior that a pass starts`, `waits`.
 
 THE FILE. `unstarted(...)` keeps its signature. It builds `{'at': <now>, 'lanes': [{'pull_request',
 'since', 'reason', 'task'}, ...]}`, oldest `since` first and then by name; `since` is the last
