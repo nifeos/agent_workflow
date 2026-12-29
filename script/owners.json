@@ -200,6 +200,11 @@
     "owner": "senior-engineer",
     "description": "Add the Fleet field to a lane's first line, and read the host from an owner string or this host."
   },
+  "fleet_claim": {
+    "script": "script/fleet_claim.py",
+    "owner": "senior-engineer",
+    "description": "Claim an issue or a repository seat for a fleet on GitHub before a start."
+  },
   "close_pull_request": {
     "script": "script/close_pull_request",
     "owner": "senior-engineer",

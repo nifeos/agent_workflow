@@ -55,7 +55,7 @@ could not be read. CI runs it on every pull request, and a pull request merges o
 `script/merge_records --selftest`, `script/block_edit --selftest`, `script/trial_cost --selftest`,
 `script/pin_drift --selftest`, `script/permission_probe --selftest`,
 `script/pull_request_body --selftest`, `script/post_review --selftest`,
-`script/fleet_owner.py --selftest`,
+`script/fleet_owner.py --selftest`, `script/fleet_claim.py --selftest`,
 `script/close_pull_request --selftest`,
 `script/installation_token --selftest`, `script/app_installations --selftest`,
 `script/sandbox --selftest`, `script/sandbox_egress.py --selftest`,
