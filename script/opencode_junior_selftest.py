@@ -10675,10 +10675,8 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                    [None, 'it waits on plan-review o/r#2', none, none, none, none])
 
             # 4: a security lane: the class picks the reviewers, not the Sonnet proof
-            unstated = ('its body has no Security: no line; apply the test in '
-                        'script/senior_model, then add the line')
             lane = body.replace('Security: no\n', '')
-            expect('sonnet 4 a security lane is refused',
+            expect('sonnet 4 a security lane is not refused',
                    [proof(pull(labels=listed('name', ['security']))),
                     proof(pull(files=listed('path', ['kernel/src/revoke.rs'])), 'nifeos/nife#2'),
                     proof(pull(body=lane + 'Security: yes (a token)\n')),
@@ -10688,7 +10686,7 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                    [None] * 6)
             issue = {'number': 156, 'repository': {'nameWithOwner': 'nifeos/agent_workflow'},
                      'labels': listed('name', [])}
-            expect('sonnet 4 a security issue is refused',
+            expect('sonnet 4 a security issue is not refused',
                    proof(pull(closingIssuesReferences={'totalCount': 1, 'nodes': [issue]})),
                    None)
 
@@ -11824,7 +11822,7 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                    [flash_refused(advisory), sonnet_refused(advisory)])
             put(325, pull(body=lane_body))
             no_line = private('its body has no Security: no line')
-            expect('security 5 a private privacy pull request with no class line is refused',
+            expect('security 5 a private pull request with no class line is refused',
                    [finished(flash_words('o/private#325')),
                     finished(words_of('o/private#325'))],
                    [flash_refused(no_line), sonnet_refused(no_line)])

@@ -18,8 +18,8 @@ unfinished_exempt = ["o/r", "o/r#7"]
 # The end time of standard Opus seniors, a UTC time such as "2027-01-03T23:00:00Z"; absent is off
 # and a time in the past means off. It is read and starts nothing: no senior runs on Claude Opus,
 # and nifeos/agent_workflow#867 removes the key. A checkout older than this key refuses the file
-# ("unknown key"), so add it only once every checkout on the host that starts runs has it, and take it out
-# before one goes back.
+# ("unknown key"), so add it only once every checkout on the host that starts runs has it, and
+# take it out before one goes back.
 # claude_standard_until = "2027-01-03T23:00:00Z"
 # What serves the Flash routes: `token-pass` when absent; the other values spend prepaid credit.
 # A checkout older than this key refuses the file ("unknown key").

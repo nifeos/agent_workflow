@@ -13,8 +13,8 @@ sonnet review 4: a junior on Sonnet is refused
 sonnet review 5: with no script/review_wait to ask, the start is refused
 sonnet 2 with no STOP nothing starts
 sonnet 3 the STOP line and its author
-sonnet 4 a security lane is refused
-sonnet 4 a security issue is refused
+sonnet 4 a security lane is not refused
+sonnet 4 a security issue is not refused
 sonnet 5 the pull request itself
 sonnet 6 a stale or answered STOP
 sonnet 7 a second start while the first runs is refused
@@ -56,7 +56,7 @@ security 5 a private report is refused
 security 5 a private report is refused for a listed path
 security 5 a private report is refused for Security: yes
 security 5 an advisory fork is refused
-security 5 a private privacy pull request with no class line is refused
+security 5 a private pull request with no class line is refused
 security 5 a private issue is refused
 security 6 a private lane that is not security work starts
 security 6 a private issue with no class line starts

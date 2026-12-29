@@ -953,9 +953,9 @@ what it may run inside itself, `status`, the refusal of a start without `--detac
 `--pull-request` or with `--issue`, and the refusal to continue its session. It runs the security
 refusals of an engineer and of a DeepSeek reviewer over the same stand-ins, at `claude_seniors` 0
 and 1: private security work, an unreadable repository, a missing `Security: no` line, a DeepSeek
-review by URL, issue or `--pull-request`, the dependency brief, and an `--issue` start beside an
-Opus senior's lock. It also keeps the left-over Opus proof's tests, with `claude_seniors` in the
-policy file.
+review by URL, `<owner>/<repo>#<N>` or `--pull-request`, the dependency brief, and an `--issue`
+start beside an Opus senior's lock. It also keeps the left-over Opus proof's tests, with
+`claude_seniors` in the policy file.
 
 On Linux it also runs `reap_orphans` in process, where it must collect a finished child and leave a
 stand-in for opencode to report its own exit code, and runs `fake_opencode` with a command that
@@ -1204,12 +1204,11 @@ checks out, nor an `AGENTS.md` that opencode finds behind a link to a folder. A 
 is in no git worktree is not checked, so it can also meet such a link in a checkout below that
 folder. A Claude senior that is refused for a link counts as a launcher error, so it holds back the
 next Claude senior as any launcher error does, and it is refused again at each try until the link is
-gone. `refuse_flash_review` does not judge a brief that names its pull request in another form;
-neither is a reviewer that
-opencode's `subagent` tool starts; and a first line that names an issue is refused, since the
-class of a pull request cannot be read from it. A review that is not judged is no plan or final
-review (`agents/senior-engineer.md`, step 5). Nothing mechanical checks which model wrote a review
-when a pull request is armed, as for every lane today.
+gone. `refuse_flash_review` does not judge a brief that names its pull request in another form, nor
+a reviewer that opencode's `subagent` tool starts; and it refuses a first line that names an issue,
+since the class of a pull request cannot be read from it. A review that is not judged is no plan or
+final review (`agents/senior-engineer.md`, step 5). Nothing mechanical checks which model wrote
+a review when a pull request is armed, as for every lane today.
 """
 
 import concurrent.futures
