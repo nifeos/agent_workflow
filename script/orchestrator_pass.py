@@ -4541,7 +4541,8 @@ class Round:
                 return True
             repository = str(issue.get('repository', '')).lower()
             prefix = f"lane/{issue['number']}-"
-            return any(str(node['repository']['nameWithOwner']).lower() == repository
+            return any(node['isCrossRepository'] is False
+                       and str(node['repository']['nameWithOwner']).lower() == repository
                        and str(node['headRefName']).startswith(prefix)
                        for node in self.board)
 
@@ -15791,6 +15792,18 @@ def selftest(junior, module):
                 blocker_gh = Board(blocker_draft(), world=blocker_world)
                 blocker_got.append(blocker_no_seat(blocker_pass(blocker_world, gh=blocker_gh)))
             expect('blocker with a live lane', blocker_got, [([], [])] * 6)
+
+            with lanes():
+                blocker_world = World().add('nifeos/r', ready=[1])
+                remember(checked={'nifeos/r': blocker_checked})
+                blocker_gh = Board(blocker_draft(body='\nBlocked-by: nifeos/r#1\n'),
+                                   idle_lane_of(number=8, branch='lane/1-x', fork=True),
+                                   world=blocker_world)
+                blocker_r = blocker_pass(blocker_world, gh=blocker_gh)
+                expect('blocker with a fork branch',
+                       (seated_in(blocker_r),
+                        'unblocks nifeos/r#1 for nifeos/r#9' in blocker_r.parts),
+                       (['nifeos/r'], True))
 
             blocker_got = []
             blocker_edges = [('nifeos/a#2', 'nifeos/a#1', True),

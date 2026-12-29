@@ -202,8 +202,8 @@ put the issues that `Next` already lists in that order again before the top-up, 
 field moves its issue in that run, and record the new order when you write the ledger; keep an
 order that the architect set, and the exceptions below. An open issue
 labelled `escaped-defect` whose Severity is `high` comes before every other issue in `Next` when you
-order it, and the top-up launches it first after a `main-red` issue and the issues that the brief
-names because open pull requests wait for them, once it is launchable, whatever order `Next` shows.
+order it, and the top-up launches it first after a `main-red` issue and the blockers the brief
+names, once it is launchable, whatever order `Next` shows.
 When several do, they keep their order, and medium and low ones follow their priority like any
 other issue. The issues that the brief of your seat takes from the directions file come after both,
 in its order; an order that the architect set wins over it.

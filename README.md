@@ -1515,7 +1515,7 @@ An open issue with the label `main-red` by a trusted author, which says that mai
 both rests and puts its repository first, for up to two seats that end.
 An open issue which an open pull request waits for, itself or through a chain of blockers, puts its
 repository next, for up to two seats in 24 hours, and the cap on unfinished pull requests does not
-hold its lane.
+hold its lane when the wait is direct or through a chain of at most three native links.
 A ready issue that only merged lane pull requests hold, each saying `Part of` it, gives its
 repository a seat to close it or file the work that is left, and again only after something newer
 or 7 days.
