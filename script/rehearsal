@@ -2346,7 +2346,7 @@ def hand_off_number(scenario, tmp, out, env):
 def instructions_reordered(scenario, tmp, out, env):
     """A continued session keeps the instruction files in the order opencode's store holds for it,
     though the launcher names them from the outermost folder inwards (nifeos/agent_workflow#738)."""
-    home = env['HOME']
+    home = os.path.realpath(env['HOME'])
     worktree = os.path.join(home, 'worktree')
     brief = os.path.join(tmp, 'brief.md')
     with open(brief, 'w', encoding='utf-8') as f:
