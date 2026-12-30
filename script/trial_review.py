@@ -392,6 +392,21 @@ def other_review(pair):
                       *(comment['body'] or '' for page in pages for comment in page)])
 
 
+def reviewer_definition(root=ROOT):
+    """The reviewer's core and every task file under `agents/tasks/pull-request-reviewer/`, in
+    name order. `reviewer_definition` is a provisional name, minted 2026-12-30 (UTC) in
+    nifeos/agent_workflow#981."""
+    paths = [os.path.join(root, 'agents', 'pull-request-reviewer.md')]
+    folder = os.path.join(root, 'agents', 'tasks', 'pull-request-reviewer')
+    paths += [os.path.join(folder, name) for name in sorted(os.listdir(folder))
+              if name.endswith('.md')]
+    texts = []
+    for path in paths:
+        with open(path, encoding='utf-8') as handle:
+            texts.append(handle.read())
+    return '\n'.join(texts)
+
+
 def review_once(orchestrator, pair):
     """One run of `pair`: `(run, refused)`, one of them None. `run` holds `session`, `reasoning`
     and `thrown`, why the run is thrown away or None; `refused` is the launcher's refusal."""
@@ -403,8 +418,7 @@ def review_once(orchestrator, pair):
     # Before the run, so that none is spent when it cannot be judged.
     with open(body, encoding='utf-8') as f:
         known = text + f.read()
-    with open(os.path.join(ROOT, 'agents', 'pull-request-reviewer.md'), encoding='utf-8') as f:
-        known += f.read()
+    known += reviewer_definition()
     words = own_words(other_review(pair), known)
     if not words:
         raise Failure("Claude's review has no words of its own to search for")
@@ -990,6 +1004,18 @@ def selftest_cases(home, real_host_refusal, real_start):
         f'# {words}', f'> {words}', f'"{words}"', f'`{words}`', f'```\n{words}\n```', 'short']),
         ''), [])
     check('known words', own_words(words, f'As the body says: {words}.'), [])
+    with open(os.path.join(ROOT, 'agents', 'pull-request-reviewer.md'), encoding='utf-8') as f:
+        core = f.read()
+    task_folder = os.path.join(ROOT, 'agents', 'tasks', 'pull-request-reviewer')
+    names = sorted(name for name in os.listdir(task_folder) if name.endswith('.md'))
+    task_texts = []
+    for name in names:
+        with open(os.path.join(task_folder, name), encoding='utf-8') as f:
+            task_texts.append(f.read())
+    check('the reviewer definition reads its core and every task file',
+          (reviewer_definition() == '\n'.join([core, *task_texts]), names),
+          (True, ['code-review.md', 'dependency-review.md', 'method.md', 'plan-review.md',
+                  'repeat-review.md']))
     check('words escaped in JSON', own_words(f'{words[:40]} \u2014 {words[40:]}', '')[0]
           in plain(re.sub(r'\\u[0-9a-f]{4}', '', json.dumps(f'{words[:40]} \u2014 {words[40:]}'))),
           True)

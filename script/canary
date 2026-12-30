@@ -198,10 +198,11 @@ Rules of this run. Put them, whole, in every brief you write.
 - Change no setting of {repository} and delete nothing in it but a branch you made.
 """
 WAITED_BRIEF = """\
-Take the lane of {pull_request} as its returning senior. The senior before you ended waiting for a
-{kind} review, and in this run no sweep starts one. Read the pull request. When a review newer than
-that wait is there, answer it. Otherwise start the review yourself with `script/review_wait run`, as
-step 5 of "Work" in agents/senior-engineer.md says, and answer it. Then go on with the lane.
+The event is the end of a wait on {pull_request}: take the lane as its returning senior. The senior
+before you ended waiting for a {kind} review, and in this run no sweep starts one. Read the pull
+request. When a review newer than that wait is there, answer it. Otherwise start the review
+yourself with `script/review_wait run`, as step 5 of "Work" in
+agents/tasks/senior-engineer/specify.md says, and answer it. Then go on with the lane.
 """
 # A subagent has no session lock and no ledger row, so its tokens are found through its parent.
 TOKENS_QUERY = (
@@ -1343,7 +1344,7 @@ with sqlite3.connect({self.store!r}, timeout={WAIT_SECONDS}) as store:
                   (os.environ['FAKE_OPENCODE_SESSION'],))
 ''')
         insert = f'"{sys.executable}" -I "{row}"'
-        brief = self.write('lane.md', 'take the issue')
+        brief = self.write('lane.md', 'plan-review of o/r#1: take the issue')
         agent = f'$("{os.path.join(ROOT, "script", "agent_id")}" show "$FAKE_OPENCODE_SESSION" | ' \
             "awk '$1 == \"agent\" { print $2; exit }')"
         script = [insert, f'AGENT={agent}']
@@ -1453,7 +1454,7 @@ sed "s|\\$OWNER|$OWNER|" "{self.path('body.in')}" > "{self.path('body')}"
         before = set(canary.sessions())
         brief = self.path('review.md')
         with open(brief, 'w', encoding='utf-8') as f:
-            f.write('review o/r#1')
+            f.write('final o/r#1')
         process = self.launch(
             canary, ['start', self.tmp, brief, '--agent', 'pull-request-reviewer', '--model', OPUS,
                      '--parent', 'none'],
@@ -1608,7 +1609,7 @@ def check_sessions(rig, expect):
     junior, _module = modules()
     brief = rig.path('lane.md')
     with open(brief, 'w', encoding='utf-8') as f:
-        f.write('take the issue')
+        f.write('plan-review of o/r#1: take the issue')
     lane_pid = rig.path('lane.pid')
     seat_script = rig.path('seat.sh')
     agent_id = os.path.join(ROOT, 'script', 'agent_id')
@@ -1764,7 +1765,7 @@ def check_time(rig, expect):
     found = {}
     brief = rig.path('second.md')
     with open(brief, 'w', encoding='utf-8') as f:
-        f.write('another lane')
+        f.write('plan-review of o/r#2: another lane')
 
     def then(seat):
         rig.row(seat)
@@ -2567,10 +2568,28 @@ def selftest():
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, 'bin'))
             calls = os.path.join(tmp, 'gh.calls')
+            fleet_owner = load_file('fleet_owner',
+                                    os.path.join(ROOT, 'script', 'fleet_owner.py'))
+            fleet = fleet_owner.local_fleet()
             gh = (f'#!/bin/sh\necho "$@" >> "{calls}"\n'
                   'if [ "$1" = api ] && [ "$2" = "repos/o/r" ]; then\n'
                   '  printf \'%s\\n\' \'{"private": false}\'\n'
                   '  exit 0\n'
+                  'fi\n'
+                  'if [ "$1" = api ] && [ "$2" = "--paginate" ] && [ "$4" = "--jq" ] '
+                  '&& [ "$5" = ".[].login" ]; then\n'
+                  '  case "$3" in\n'
+                  '    orgs/*/members\\?per_page=100) printf \'member\\n\'; exit 0;;\n'
+                  '  esac\n'
+                  'fi\n'
+                  'if [ "$1" = api ] && [ "$2" = "--paginate" ] && [ "$3" = "--slurp" ]; then\n'
+                  '  case "$4" in\n'
+                  '    repos/o/r/issues/*/comments\\?per_page=100)\n'
+                  '      N=${4#repos/o/r/issues/}\n'
+                  '      N=${N%%/*}\n'
+                  f'      printf \'[[{{"id":1,"body":"<!-- fleet-claim: kind=issue target=o/r#%s fleet={fleet} -->","created_at":"%s","user":{{"login":"member","type":"User"}}}}]]\\n\' "$N" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"\n'
+                  '      exit 0;;\n'
+                  '  esac\n'
                   'fi\n'
                   '[ -n "${FAKE_GH:-}" ] && exec sh "$FAKE_GH" "$@"\nexit 1\n')
             for name, text in (('gh', gh),
@@ -2600,8 +2619,12 @@ def selftest():
                 with open(calls, encoding='utf-8') as f:
                     made = f.read()
             expect(15, 'gh was called on o/r alone', [line for line in made.splitlines()
-                if not re.match(r'pr (list|view|edit) (.* )?(-R|--repo) o/r( |$)|api repos/o/r$',
-                                line)], [])
+                if not re.match(
+                    r'pr (list|view|edit) (.* )?(-R|--repo) o/r( |$)'
+                    r'|api repos/o/r$'
+                    r'|api --paginate orgs/[^/]+/members\?per_page=100 --jq \.\[\]\.login$'
+                    r'|api --paginate --slurp repos/o/r/issues/[0-9]+/comments\?per_page=100$',
+                    line)], [])
     finally:
         START_SECONDS, GH_SECONDS = saved_seconds
         os.environ.clear()

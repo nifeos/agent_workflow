@@ -91,7 +91,8 @@ Name: `read_refusals_of`, `read_refusals_slice`, `refusals_from`, `refusals_quer
 nifeos/agent_workflow#448; `read_refusals` and `merged_parts` are provisional, minted 2026-12-26
 (UTC) in nifeos/agent_workflow#724. `lane_refusals` is provisional, minted 2026-12-27 (UTC) in
 nifeos/agent_workflow#757. `trusted_close` and `closed_by_another` are provisional, minted
-2026-12-26 (UTC) by lane/blocker-closed-by.
+2026-12-26 (UTC) by lane/blocker-closed-by. The arguments `listed` and `open_refs` of `items` are
+provisional, minted 2026-12-29 (UTC) by lane/812-pass-reads in nifeos/agent_workflow#812.
 
 The waiting graph is every open issue of the trusted organizations, read with one search query,
 `WAITING_QUERY`. `waiting_graph` reads it once with `gh api graphql --paginate --slurp` and returns
@@ -99,11 +100,16 @@ The waiting graph is every open issue of the trusted organizations, read with on
 `(blocker, blocked, native)` triples it computed: `native` is true when a native `blockedBy` link
 states the edge, also when a `Blocked-by:` or `Blocks:` line states it too, and false when only a
 text line states it. Each issue carries `updatedAt`; `waiting_order` is the pure computation over
-accepted issue dicts and `(blocker, blocked)` edges. An accepted open issue waits on each accepted
-open issue it is blocked by through its native `blockedBy` nodes whose state is `OPEN` and the
-`Blocked-by:` and `Blocks:` text lines, as `refs` and `edge` map them. In `order`, an issue's `level` is the highest
-Priority of itself and every accepted open issue behind it, `behind` counts those issues, and
-`source` names the highest-Priority one behind it when that raises the issue's own Priority.
+accepted issue dicts and `(blocker, blocked)` edges; its `order` comes from `order_of_work.places`
+and the order of work is in the docstring of `script/order_of_work.py` until #979 creates
+`skills/queue/order-of-work.md`. An accepted open issue waits on each
+accepted open issue it is blocked by through its native `blockedBy` nodes whose state is `OPEN` and
+the `Blocked-by:` and `Blocks:` text lines, as `refs` and `edge` map them. In `order`, an issue's
+`level` is the highest effective Priority of itself and every accepted open issue behind it, with
+an unset Priority counting as medium while `own` stays None; `behind` counts those issues, `source`
+names the highest-Priority one behind it when that raises the issue's own effective level, and
+`started` is true when the issue's status is in `order_of_work.STARTED` or any issue that waits
+for it is started.
 `a private repository` stands in place of the ref when the issue behind is private and this one is
 public. An issue carrying `needs-bench` or `needs-architect`, or whose title is the cleanup title,
 does not count and is not walked through. `cycles` holds one tuple of display refs for each strongly
@@ -118,7 +124,11 @@ minted 2026-12-28 (UTC) by lane/852-daily-waits-check. The third field `native` 
 [#843](https://github.com/nifeos/agent_workflow/issues/843).
 
 Every command but `refusals` reads at most 1000 open issues and 1000 open pull requests of the
-repository.
+repository. `items` takes an optional `listed` pair `(issues, pulls)` already in the shapes
+`gh issue list` and `gh pr list` give, and makes no list call when it is given. It also takes an
+optional `open_refs` set; for each accepted issue and each `OPEN` node of its native `blockedBy`
+links, the normalized target is added to that set, while the item keeps every non-empty target in
+`blocked_by`, whatever the node's state.
 
 Exit 2 on bad usage, 1 when GitHub fails or `check` finds a problem. `--dry-run` on a command
 other than `migrate` is bad usage, exit 2.
@@ -156,7 +166,10 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                '..', '..', '..', 'script'))
 import config  # noqa: E402
+import order_of_work  # noqa: E402
 import triage  # noqa: E402
 import trust  # noqa: E402
 
@@ -269,27 +282,36 @@ def edge(item, kind, target):
     return (target, item) if kind == 'blocked-by' else (item, target)
 
 
-def items(repo, settings, trusted=None, reads=None):
+def items(repo, settings, trusted=None, reads=None, listed=None, open_refs=None):
     """The open issues and pull requests through the trust gate, with a body and native
     dependencies only where the item is accepted."""
     if trusted is None:
         trusted = trust.load_trust(settings, run=gh)
     if reads is None:
         reads = trust.ReadBudget(trusted)
-    issues = json.loads(gh('issue', 'list', '-R', repo, '--state', 'open',
-                           '--json', 'number,body,blockedBy,author,labels',
-                           '--limit', '1000') or '[]')
-    pulls = json.loads(gh('pr', 'list', '-R', repo, '--state', 'open',
-                          '--json', 'number,body,author,labels', '--limit', '1000') or '[]')
+    if listed is not None:
+        issues, pulls = listed
+    else:
+        issues = json.loads(gh('issue', 'list', '-R', repo, '--state', 'open',
+                               '--json', 'number,body,blockedBy,author,labels',
+                               '--limit', '1000') or '[]')
+        pulls = json.loads(gh('pr', 'list', '-R', repo, '--state', 'open',
+                              '--json', 'number,body,author,labels', '--limit', '1000') or '[]')
     out = []
     for issue in issues:
         accepted = triage.issue_accepted(repo, issue, trusted, run=gh)
         blocked_by = []
         if accepted:
-            for node in (issue.get('blockedBy') or {}).get('nodes') or []:
-                target = normalize((node or {}).get('url') or '', repo)
+            blocked = issue.get('blockedBy')
+            nodes = blocked.get('nodes') if isinstance(blocked, dict) else None
+            for node in nodes if isinstance(nodes, list) else []:
+                if not isinstance(node, dict):
+                    continue
+                target = normalize(node.get('url') or '', repo)
                 if target and target not in blocked_by:
                     blocked_by.append(target)
+                if open_refs is not None and node.get('state') == 'OPEN' and target:
+                    open_refs.add(target)
         out.append({'ref': f"{repo}#{issue['number']}", 'number': issue['number'],
                     'kind': 'issue', 'accepted': accepted,
                     'body': (issue.get('body') or '') if accepted else '',
@@ -438,21 +460,14 @@ def circle_text(cycle, issues, private=False):
 def waiting_order(issues, edges):
     """The waiting order and the circles of accepted issue dicts and `(blocker, blocked)` edges.
 
-    Returns `(order, cycles)`: per lowercased ref, `{'own', 'level', 'behind', 'source'}` as
-    `waiting_graph` describes; and one tuple of display refs per strongly connected group of two or
-    more issues and per self edge."""
+    Returns `(order, cycles)`: per lowercased ref, `{'own', 'level', 'behind', 'source',
+    'started'}` from `order_of_work.places` as `waiting_graph` describes; and one tuple of display
+    refs per strongly connected group of two or more issues and per self edge."""
     by_key = {}
     for issue in issues:
         if not issue.get('accepted'):
             continue
         by_key[issue['ref'].lower()] = issue
-    levels = triage.LEVELS
-    excluded_labels = {'needs-bench', 'needs-architect'}
-
-    def excluded(issue):
-        return (bool(triage.names(issue) & excluded_labels)
-                or issue.get('title') == triage.CLEANUP_TITLE)
-
     adjacency = {key: set() for key in by_key}
     for blocker, blocked in edges:
         bkey, ckey = blocker.lower(), blocked.lower()
@@ -460,40 +475,7 @@ def waiting_order(issues, edges):
             adjacency[bkey].add(ckey)
     adjacency = {key: sorted(targets) for key, targets in adjacency.items()}
 
-    order = {}
-    for root_key in sorted(by_key):
-        root = by_key[root_key]
-        own = triage.priority_for(root)
-        visited = {root_key}
-        stack = list(adjacency[root_key])
-        reachable = []
-        while stack:
-            key = stack.pop()
-            if key in visited:
-                continue
-            visited.add(key)
-            if excluded(by_key[key]):
-                continue
-            reachable.append(key)
-            stack.extend(adjacency[key])
-        winner = own
-        for key in reachable:
-            level = triage.priority_for(by_key[key])
-            if level is not None and (winner is None or levels.index(level) > levels.index(winner)):
-                winner = level
-        source = None
-        if winner is not None and (own is None or levels.index(winner) > levels.index(own)):
-            at_winner = [key for key in reachable
-                         if triage.priority_for(by_key[key]) == winner]
-            chosen = min(at_winner, key=lambda key: (by_key[key]['repository'].lower(),
-                                                     by_key[key]['number']))
-            issue = by_key[chosen]
-            if issue.get('private') and not root.get('private'):
-                source = PRIVATE_REF
-            else:
-                source = issue['ref']
-        order[root_key] = {'own': own, 'level': winner, 'behind': len(reachable),
-                           'source': source}
+    order = order_of_work.places(issues, edges)
 
     keys = sorted(by_key)
     reverse = {key: [] for key in keys}
@@ -1303,12 +1285,18 @@ def selftest_body():
         return found['trusted_close'] if isinstance(found, dict) else found
 
     def issue(number, body='', author='calef', labels=(), blocked_by=()):
+        nodes = []
+        for target in blocked_by:
+            ref, state = target if isinstance(target, tuple) else (target, None)
+            node = {'url': f'https://github.com/{ref.partition("#")[0]}'
+                           f'/issues/{ref.partition("#")[2]}'}
+            if state is not None:
+                node['state'] = state
+            nodes.append(node)
         return {'number': number, 'body': body,
                 'author': {'login': author, 'is_bot': False} if author else None,
                 'labels': [{'name': name} for name in labels],
-                'blockedBy': {'nodes': [{'url': f'https://github.com/{target.partition("#")[0]}'
-                                                f'/issues/{target.partition("#")[2]}'}
-                                        for target in blocked_by]}}
+                'blockedBy': {'nodes': nodes}}
 
     def pull(number, body='', author='calef', labels=()):
         return {'number': number, 'body': body,
@@ -1361,6 +1349,12 @@ def selftest_body():
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = with_gh(fake, lambda: main(argv))
         return code, out.getvalue().splitlines(), err.getvalue().splitlines()
+
+    open_refs = set()
+    two_blockers = safe(lambda: with_gh(
+        list_gh([issue(2, blocked_by=[('o/r#3', 'OPEN'), ('o/r#4', 'CLOSED')])]),
+        lambda: items('o/r', settings, trusted, trust.ReadBudget(trusted),
+                      open_refs=open_refs)))
 
     cases = [
         ('normalize hash', normalize('#4', 'o/r'), 'o/r#4'),
@@ -1449,6 +1443,10 @@ def selftest_body():
                                                              trust.ReadBudget(trusted)))),
          [{'ref': 'o/r#2', 'number': 2, 'kind': 'issue', 'accepted': True, 'body': '',
            'blocked_by': ['o/r#3']}]),
+        ('items records only open native blockers in open_refs',
+         (two_blockers, sorted(open_refs)),
+         ([{'ref': 'o/r#2', 'number': 2, 'kind': 'issue', 'accepted': True, 'body': '',
+            'blocked_by': ['o/r#3', 'o/r#4']}], ['o/r#3'])),
         ('shipped config equals defaults', settings, config.DEFAULTS),
         ('shipped decision-maker', settings['governance']['decision_maker'], 'calef'),
         ('resolved config keeps prior values', without_ignore, prior_values),
@@ -2251,20 +2249,22 @@ def selftest_body():
                           closers=(closer(stamp=when),)), clear))
 
     def waiting_issue(number, priority=None, labels=(), title=None, body='',
-                      ref=None, private=False, accepted=True):
+                      ref=None, private=False, accepted=True, status=None):
         return {'ref': ref or f'o/r#{number}', 'repository': (ref or f'o/r#{number}').partition('#')[0],
                 'private': private, 'number': number, 'accepted': accepted,
                 'title': title if title is not None else f'issue {number}',
                 'labels': [{'name': name} for name in labels], 'body': body,
-                'priority': priority}
+                'priority': priority, 'status': status}
 
     low_high = waiting_order(
         [waiting_issue(1, 'low'), waiting_issue(2, 'high')],
         [('o/r#1', 'o/r#2')])
     cases.append(('waiting order: a low blocker takes high from the issue behind it',
                   low_high,
-                  ({'o/r#1': {'own': 'low', 'level': 'high', 'behind': 1, 'source': 'o/r#2'},
-                    'o/r#2': {'own': 'high', 'level': 'high', 'behind': 0, 'source': None}},
+                  ({'o/r#1': {'own': 'low', 'level': 'high', 'behind': 1, 'source': 'o/r#2',
+                              'started': False},
+                    'o/r#2': {'own': 'high', 'level': 'high', 'behind': 0, 'source': None,
+                              'started': False}},
                    [])))
     two_medium = waiting_order(
         [waiting_issue(10, 'medium'), waiting_issue(11, 'medium'),
@@ -2280,7 +2280,7 @@ def selftest_body():
     cases.append(('waiting order: a body Priority line gives no level and the field counts',
                   {key: (value['own'], value['level'])
                    for key, value in body_priority[0].items()},
-                  {'o/r#30': (None, None), 'o/r#31': ('medium', 'medium')}))
+                  {'o/r#30': (None, 'medium'), 'o/r#31': ('medium', 'medium')}))
     excluded = waiting_order(
         [waiting_issue(20, 'low'), waiting_issue(21, 'high', labels=('needs-bench',)),
          waiting_issue(22, 'low'), waiting_issue(23, 'high', labels=('needs-architect',)),
@@ -2306,7 +2306,7 @@ def selftest_body():
     cases.append(('waiting order: a private high issue raises a public low issue',
                   private[0]['o/r#40'],
                   {'own': 'low', 'level': 'high', 'behind': 1,
-                   'source': 'a private repository'}))
+                   'source': 'a private repository', 'started': False}))
     circle = waiting_order(
         [waiting_issue(50, 'low'), waiting_issue(51, 'medium')],
         [('o/r#50', 'o/r#51'), ('o/r#51', 'o/r#50')])
@@ -2405,7 +2405,8 @@ def selftest_body():
                    unaccepted[0]['order'].get('o/r#80'),
                    'o/r#81' in unaccepted[0]['order']),
                   (['o/r#80', 'o/r#81'],
-                   {'own': 'low', 'level': 'low', 'behind': 0, 'source': None}, False)))
+                   {'own': 'low', 'level': 'low', 'behind': 0, 'source': None,
+                    'started': False}, False)))
     paged_reply = waiting_reply([[waiting_node(90, 'low')], [waiting_node(91, 'medium')]])
     paged, paged_calls = waiting_read(paged_reply)
     cases.append(('waiting graph: one paged search read names WAITING_QUERY',
@@ -2511,7 +2512,8 @@ def selftest_body():
         'waiting graph: a node whose state is not OPEN is left out',
         (sorted(non_open['issues']), non_open['order'], non_open['cycles']),
         (['o/r#94'],
-         {'o/r#94': {'own': 'low', 'level': 'low', 'behind': 0, 'source': None}},
+         {'o/r#94': {'own': 'low', 'level': 'low', 'behind': 0, 'source': None,
+                     'started': False}},
          [])))
     loaded, loaded_calls = waiting_read(
         waiting_reply([[waiting_node(95, 'medium')]]), trusted_value=None)
@@ -2519,7 +2521,8 @@ def selftest_body():
     cases.append((
         'waiting graph: trusted None loads trust through run and accepts a member issue',
         (loaded['issues']['o/r#95']['accepted'], loaded['order']['o/r#95'], member_reads),
-        (True, {'own': 'medium', 'level': 'medium', 'behind': 0, 'source': None},
+        (True, {'own': 'medium', 'level': 'medium', 'behind': 0, 'source': None,
+                'started': False},
          [('api', '--paginate', 'orgs/nifeos/members?per_page=100'),
           ('api', '--paginate', 'orgs/partsfoundry/members?per_page=100')])))
     native_edge, _calls = waiting_read(waiting_reply([[
@@ -2527,19 +2530,38 @@ def selftest_body():
         waiting_node(102, 'high', blocked_by=('o/r#101',))]]))
     cases.append(('waiting graph: a native edge raises the blocker',
                   native_edge['order'].get('o/r#101'),
-                  {'own': 'low', 'level': 'high', 'behind': 1, 'source': 'o/r#102'}))
+                  {'own': 'low', 'level': 'high', 'behind': 1, 'source': 'o/r#102',
+                   'started': False}))
     blocked_by_edge, _calls = waiting_read(waiting_reply([[
         waiting_node(111, 'low'),
         waiting_node(112, 'high', body='Blocked-by: #111')]]))
     cases.append(('waiting graph: a Blocked-by line raises the blocker',
                   blocked_by_edge['order'].get('o/r#111'),
-                  {'own': 'low', 'level': 'high', 'behind': 1, 'source': 'o/r#112'}))
+                  {'own': 'low', 'level': 'high', 'behind': 1, 'source': 'o/r#112',
+                   'started': False}))
     blocks_edge, _calls = waiting_read(waiting_reply([[
         waiting_node(121, 'low', body='Blocks: #122'),
         waiting_node(122, 'high')]]))
     cases.append(('waiting graph: a Blocks line raises the blocker',
                   blocks_edge['order'].get('o/r#121'),
-                  {'own': 'low', 'level': 'high', 'behind': 1, 'source': 'o/r#122'}))
+                  {'own': 'low', 'level': 'high', 'behind': 1, 'source': 'o/r#122',
+                   'started': False}))
+    started_case = waiting_order(
+        [waiting_issue(130, 'low', status='Todo'),
+         waiting_issue(131, 'high', status='In progress')],
+        [('o/r#130', 'o/r#131')])
+    cases.append(('waiting order: a blocker of a started high issue is started and high',
+                  started_case[0].get('o/r#130'),
+                  {'own': 'low', 'level': 'high', 'behind': 1, 'source': 'o/r#131',
+                   'started': True}))
+    unset_raised = waiting_order(
+        [waiting_issue(132, None, status='Todo'),
+         waiting_issue(133, 'high', status='Todo')],
+        [('o/r#132', 'o/r#133')])
+    cases.append(('waiting order: an issue with no Priority behind a high issue is raised to high',
+                  unset_raised[0].get('o/r#132'),
+                  {'own': None, 'level': 'high', 'behind': 1, 'source': 'o/r#133',
+                   'started': False}))
     edges_case, _calls = waiting_read(waiting_reply([[
         waiting_node(92, 'low', body='Blocked-by: #93'),
         waiting_node(93, 'high')]]))
