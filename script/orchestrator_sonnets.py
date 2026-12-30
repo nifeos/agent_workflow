@@ -569,11 +569,14 @@ class Step:
             return
         round_.asks_posted += 1
         text = asks.text_of(kind, key, event, self.classes is not None)
-        if asks.post(round_, self.passing, pull_request, text, kind):
+
+        def posted():
             entry['asked'] = key
             round_.save()
             print(f'asked {pull_request} {key}')
             round_.count('asked', f'{pull_request} {key}')
+
+        asks.post(round_, self.passing, pull_request, text, kind, posted)
 
     def release(self, kind, pull_request, found, entry, new, node, event):
         """Set the owner line of a lane that names its ended junior `found` to `none`, when the

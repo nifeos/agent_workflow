@@ -13209,6 +13209,8 @@ def selftest(junior, module):
                     # each write of an ask that was made or refused, and each other call with `-X`
                     self.posts, self.unexpected = [], []
                     self.refuse_comment = self.refuse_label = None
+                    self.unlabel_missing = False
+                    self.refuse_unlabel = None
                     self.interrupt = False
                     self.poster, self.posted_at = member, '2026-12-01T12:00:00Z'
                     # the issues that the search lists, what it and its answer do wrong, the
@@ -13231,44 +13233,71 @@ def selftest(junior, module):
 
                 def write(self, args):
                     """The answer to a write of an ask."""
-                    found = re.fullmatch(r'repos/nifeos/([rs])/issues/([0-9]+)/(comments|labels)',
-                                         args[3] if len(args) == 6 else '')
-                    if args[:3] == ('api', '-X', 'POST') and found and args[4] == '-f':
-                        number, what = int(found[2]), found[3]
-                        name = f'nifeos/{found[1]}#{number}'
-                        if found[1] == 's':
-                            if what == 'comments' and args[5].startswith('body='):
+                    if args[:3] == ('api', '-X', 'POST') and len(args) >= 5:
+                        found = re.fullmatch(
+                            r'repos/nifeos/([rs])/issues/([0-9]+)/(comments|labels)', args[3])
+                        if found is not None:
+                            number, what = int(found[2]), found[3]
+                            name = f'nifeos/{found[1]}#{number}'
+                            if (what == 'comments' and len(args) == 6 and args[4] == '-f'
+                                    and args[5].startswith('body=')):
                                 text = args[5].removeprefix('body=')
+                                if found[1] == 's':
+                                    self.posts.append(('comment', name, text))
+                                    self.threads.setdefault(number, []).append(
+                                        {'body': text, 'author': self.poster})
+                                    return '{}'
+                                if self.interrupt:
+                                    self.interrupt = False
+                                    raise KeyboardInterrupt
                                 self.posts.append(('comment', name, text))
-                                self.threads.setdefault(number, []).append(
-                                    {'body': text, 'author': self.poster})
+                                if self.refuse_comment:
+                                    raise junior.Failure(self.refuse_comment)
+                                one = self.lane_of(number)
+                                one['comments'] = {'nodes': [*self.comments_of(number), {
+                                    'body': text, 'createdAt': self.posted_at,
+                                    'author': self.poster,
+                                    'url': f'https://github.com/nifeos/r/pull/{number}#ask'}]}
                                 return '{}'
-                            if what == 'labels' and args[5] == 'labels[]=needs-owner':
-                                self.posts.append(('label', name, 'needs-owner'))
-                                fields = self.world.repos['nifeos/s']['fields'][number]
-                                fields['labels'] = (*fields['labels'], 'needs-owner')
-                                return '[]'
-                        if what == 'comments' and args[5].startswith('body='):
-                            if self.interrupt:
-                                self.interrupt = False
-                                raise KeyboardInterrupt
-                            text = args[5].removeprefix('body=')
-                            self.posts.append(('comment', name, text))
-                            if self.refuse_comment:
-                                raise junior.Failure(self.refuse_comment)
-                            one = self.lane_of(number)
-                            one['comments'] = {'nodes': [*self.comments_of(number), {
-                                'body': text, 'createdAt': self.posted_at, 'author': self.poster,
-                                'url': f'https://github.com/nifeos/r/pull/{number}#ask'}]}
-                            return '{}'
-                        if what == 'labels' and args[5] == 'labels[]=blocked':
-                            self.posts.append(('label', name, 'blocked'))
-                            if self.refuse_label:
-                                raise junior.Failure(self.refuse_label)
-                            one = self.lane_of(number)
-                            one['labels'] = {'nodes': [*one['labels']['nodes'],
-                                                       {'name': 'blocked'}]}
-                            return '[]'
+                            if what == 'labels':
+                                rest = args[4:]
+                                labels = []
+                                if len(rest) % 2 == 0:
+                                    labels = [rest[index + 1].removeprefix('labels[]=')
+                                              for index in range(0, len(rest), 2)
+                                              if rest[index] == '-f'
+                                              and rest[index + 1].startswith('labels[]=')]
+                                    if len(labels) != len(rest) // 2:
+                                        labels = []
+                                allowed = ({'needs-owner', 'needs-architect'}
+                                           if found[1] == 's'
+                                           else {'blocked', 'needs-architect'})
+                                if labels and all(label in allowed for label in labels):
+                                    for label in labels:
+                                        self.posts.append(('label', name, label))
+                                    if found[1] == 's':
+                                        fields = self.world.repos['nifeos/s']['fields'][number]
+                                        fields['labels'] = (*fields['labels'], *labels)
+                                        return '[]'
+                                    if self.refuse_label:
+                                        raise junior.Failure(self.refuse_label)
+                                    one = self.lane_of(number)
+                                    one['labels'] = {'nodes': [
+                                        *one['labels']['nodes'],
+                                        *({'name': label} for label in labels)]}
+                                    return '[]'
+                    if args[:3] == ('api', '-X', 'DELETE') and len(args) == 4:
+                        found = re.fullmatch(
+                            r'repos/nifeos/([rs])/issues/([0-9]+)/labels/architect-ruled',
+                            args[3])
+                        if found is not None:
+                            name = f'nifeos/{found[1]}#{int(found[2])}'
+                            if self.unlabel_missing:
+                                raise junior.Failure('gh: Not Found (HTTP 404)')
+                            if self.refuse_unlabel:
+                                raise junior.Failure(self.refuse_unlabel)
+                            self.posts.append(('unlabel', name, 'architect-ruled'))
+                            return ''
                     self.unexpected.append(args)
                     raise junior.Failure('unexpected write')
 
@@ -17532,8 +17561,12 @@ def selftest(junior, module):
                 return refusing('sonnet senior refused: ' + refusals[key])
 
             def both(text, name=sonnet_pr):
-                """The two writes of one ask."""
-                return [('comment', name, text), ('label', name, 'blocked')]
+                """The writes of one ask."""
+                found = [('comment', name, text), ('label', name, 'blocked')]
+                if asks.architect_ask(text):
+                    found += [('label', name, 'needs-architect'),
+                              ('unlabel', name, 'architect-ruled')]
+                return found
 
             def told(gh):
                 """The causes of the asks that `gh` was sent, by their `Cause:` lines; a text
@@ -17612,12 +17645,23 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                                 for call in (*gh.posts, *gh.calls) for part in call)
                     got[key] = (gh.posts, sonnet_parts(results[-1])[-1], named, gh.unexpected)
                     want[key] = (both(asks.sonnet_text(key, stop_event, False)),
-                                 f'asked 1 ({sonnet_pr} {key})', False, [])
+                                 f'asked 1 ({sonnet_pr} {key})', key in asks.SECURITY, [])
             expect('ask each cause', got, want)
             expect('ask whole text', (got['worktree'][0][0][2], got['security-file'][0][0][2]),
                    (worktree_text, file_text))
             expect('ask with the two-way line is whole for the gate',
                    shipped.ruling.lacks(got['security-file'][0][0][2], True), [])
+
+            categories = ('one-way door', 'security and trust', 'money', 'outward step',
+                          'public name', 'standing approval')
+            samples = [f'Ask: which option?\n\nFails the two-way test: {category}; it matters.'
+                       for category in categories]
+            samples += ['Ask: which option?\n\nFails the two-way test: money',
+                        'Ask: which option?\n\nFails the two-way test: naming; it is a name.',
+                        'Ask: which option?\n\nNo line.']
+            expect('architect ask matches the two-way test',
+                   [asks.architect_ask(text) for text in samples],
+                   [shipped.ruling.fails_category(text) is not None for text in samples])
 
             with lanes(seniors=False):
                 senior_ran(worktree=gone)
@@ -17793,19 +17837,43 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                        (first, gh.posts == both(worktree_text), gh.unexpected),
                        ((True, [], False), True, []))
 
-            with lanes(seniors=False):
-                senior_ran(worktree=gone)
-                gh = Board(lane())
-                gh.refuse_label = 'boom'
-                r = passing(gh)
-                first = (sonnet_parts(r)[1:], entries()[sonnet_key].get('asked'))
-                for minutes in (61, 122):
-                    passing(gh, at=later(minutes))
-                expect('ask with the label refused',
-                       (first, [one[0] for one in gh.posts], gh.unexpected),
-                       (([f'ask-label-failed 1 ({sonnet_pr} boom)',
-                          f'asked 1 ({sonnet_pr} worktree)'], 'worktree'),
-                        ['comment', 'label'], []))
+            got = []
+            for poster in (member, stranger):
+                with lanes(seniors=False):
+                    senior_ran(worktree=gone)
+                    gh = Board(lane())
+                    gh.poster = poster
+                    gh.refuse_label = 'boom'
+                    r = passing(gh)
+                    first = (r.code, 'ask labels not set: boom' in r.err,
+                             'pass: failed' in (read('pass.log') or ''),
+                             entries()[sonnet_key].get('asked'))
+                    for minutes in (61, 122):
+                        passing(gh, at=later(minutes))
+                    got.append((first, [one[0] for one in gh.posts], gh.unexpected))
+            expect('ask with the label refused', got,
+                   [((1, True, True, 'worktree'), ['comment', 'label'], [])] * 2)
+
+            text = asks.sonnet_text('security-file', stop_event, False)
+            normal = missing = refused = None
+            for case in ('normal', 'missing', 'refused'):
+                with lanes():
+                    gh = Board(lane())
+                    if case == 'missing':
+                        gh.unlabel_missing = True
+                    if case == 'refused':
+                        gh.refuse_unlabel = 'boom'
+                    r = passing(gh, refused_for('security-file'))
+                    if case == 'normal':
+                        normal = (r.code, gh.posts == both(text), gh.unexpected)
+                    elif case == 'missing':
+                        missing = (r.code, gh.posts == both(text)[:3], gh.unexpected)
+                    else:
+                        refused = (r.code, 'architect-ruled not removed: boom' in r.err,
+                                   gh.posts == both(text)[:3], gh.unexpected)
+            expect('architect-ruled removed with needs-architect',
+                   (normal, missing, refused),
+                   ((0, True, []), (0, True, []), (1, True, True, [])))
 
             class Changed(Board):
                 """A board that changes between its search and the read of one lane."""
