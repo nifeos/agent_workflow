@@ -379,15 +379,16 @@ asked again:
    `agents/repo-owner/scripts/ruling.py release <owner>/<repo>#<N>` from a checkout of
    nifeos/agent_workflow at current `main`. The script checks the review, the rulings and who set
    the label, posts a comment naming them, and removes `needs-architect` alone. A new commit
-   ends the release: the labeler judges it again and needs a new final review.
+   ends the release: the labeler judges it again, and it needs a new final review.
 
 A `needs-architect` that a labeler puts on again after the ruling stops arming only, not the next senior or review.
 
 When the script refuses, the hold stays. When the final review is missing, older than the label or
-a ruling on it, at another head, lacks a line or adds words to its verdict, get a new one. When a
-link is missing or is not the comment's address, correct it. When GitHub does not answer, run it
-again. Post the ask when the review lists a change as not covered, when a ruling it names does not
-count, or when the script does not take the hold. Never take the label off in another way.
+a ruling on the pull request, at another head, lacks a line or adds words to its verdict, get a new
+one. When a link is missing or is not the comment's address, correct it. When GitHub does not
+answer, run it again. Post the ask when the review lists a change as not covered, when a ruling it
+names does not count, or when the script does not take the hold. Never take the label off in
+another way.
 
 **No agent writes a ruling to clear a hold.** A `Ruling:` line in the architect's name is written by
 him, or by the agent he himself told, in his meaning and on the item he ruled. Every agent shares

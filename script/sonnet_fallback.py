@@ -151,7 +151,6 @@ FILES_QUERY = (
 MAXIMUM_FILES = 3000
 FILES_MOVED = 'its head commit or its count of files changed while its files were read'
 UNREADABLE = 'the pull request cannot be read'
-WAITS_ON_A_PERSON = ('needs-architect', 'needs-bench')
 LABELER_LOGINS = frozenset(('github-actions[bot]', 'nife-smelter[bot]'))
 JUNIOR_WAIT = re.compile(r'junior(?:-start)? (ses_[0-9a-f]{26})(?: on \S+)?')
 RULING_HEADING = re.compile(r'#{1,6}\s+Ruling\b')
