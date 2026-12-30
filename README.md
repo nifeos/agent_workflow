@@ -1454,8 +1454,11 @@ starts that the launcher queued (`script/opencode_junior drain`, once for each),
 junior that ended and that nobody took in ten minutes, or whose taker started no senior within
 five, the Claude Sonnet senior of each lane that is
 due, a
-senior for each lane whose senior ended with nothing to wait for, or with a wait whose named items
-have all ended, whether or not that end was over 24 hours ago (`script/orchestrator_idle.py`;
+senior for each idle lane that is due: its senior ended with nothing to wait for or with a wait
+whose named items have all ended, its last run is an ended junior, no run of it is known on this
+host, or an answered review has no senior after it, save that a lane whose `**Fleet:**` field
+names another fleet is held when no run is known, and an ended junior whose ledger record names a
+parent that the ledger lacks is held (`script/orchestrator_idle.py`, "THE RULE";
 `script/sonnet_fallback.py`, "WHAT ENDS A WAIT"), the hourly sweep when it is due, the watch runs
 that an ended sweep, shepherd or senior asks for, or that a ready pull request quiet for an hour
 needs, the
@@ -1463,8 +1466,15 @@ trial review that is due ("The trial reviews"),
 the starts of the ordinary engineers of the next launchable issues ("The issue starts"),
 and then a repository owner in each repository that passes the seating tests of
 `skills/queue/SKILL.md`, while two slots are free for each. An idle lane's senior starts ten
-minutes after a senior that ended within 24 hours, and after 60 quiet minutes when it ended over 24
-hours ago. A `parked` label holds it, and `blocked` holds outside `SWEEP_SETS_BLOCKED`. A pass puts
+minutes after a senior that ended within 24 hours or a junior that ended without a result, and
+after 60 quiet minutes when an answered review leaves no senior after it, its last run is an ended
+junior that left a result, no run of it is known, or its senior ended over 24 hours ago. Its parent
+is the ledger agent of a senior, the parent of a
+junior's record, or the worktree's `lane.owner` agent when no run is known, else `none`; a start
+with parent `none` keeps one `per_owner` admission for the sweep and counts `idle-owner-cap` when
+fewer than two remain. A `WAITING junior` line whose session state is `ended` holds nothing, while
+`running` and `unknown` still wait. A `parked` label holds it, and `blocked` holds outside
+`SWEEP_SETS_BLOCKED`. A pass puts
 a clean worktree on no branch back on the branch before starting one, and names in `idle-loose` a
 lane it left. Among the hand-offs, the returned juniors, the Claude Sonnet seniors, the idle lanes
 and the reviews that the idle step asks for, a pass puts the highest level first and then that
