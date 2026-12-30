@@ -11817,6 +11817,19 @@ def selftest_claude(expect):
                     got[got.index('--resume') + 1] if '--resume' in got else None),
                    (0, True, False, opus_resume))
 
+            r = launcher(*start, '--resume', opus_resume, FAKE_CLAUDE_CODE='1')
+            expect('a resumed claude run that exits 1 with no result object',
+                   (r.returncode, load_review_wait().RESUME_FAILED in r.stderr),
+                   (1, True))
+
+            r = launcher(*start, '--resume', opus_resume, FAKE_CLAUDE_CODE='1',
+                         FAKE_CLAUDE_OUT=result(is_error=True,
+                                                subtype='error_during_execution',
+                                                num_turns=0, total_cost_usd=0, result=''))
+            expect('a resumed claude run that exits 1 with an error result before its first turn',
+                   (r.returncode, load_review_wait().RESUME_FAILED in r.stderr),
+                   (1, True))
+
             many = {'totalCount': 0, 'nodes': []}
             node = {'state': 'OPEN', 'isDraft': True, 'isCrossRepository': False,
                     'body': 'Security: no', 'lastEditedAt': None, 'createdAt': '',

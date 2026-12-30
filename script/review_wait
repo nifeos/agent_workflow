@@ -403,8 +403,8 @@ and may make a short review full (`agents/tasks/pull-request-reviewer/repeat-rev
 
 - A review session's record is lost when `review_wait` is killed after the review posts and before
   `record_review_session` writes the record, so the next review starts a new reviewer.
-- The clock comparison of `continuation` uses this host's clock: a host whose clock is ahead of
-  GitHub's can see a session as ended in the future and start a new reviewer.
+- `continuation` compares two times of this host's clock: when the clock is set back between them,
+  the session can seem to end in the future, and a new reviewer starts.
 - `kind` tests an old commit with today's rules for files. When those become narrower, a review of a
   commit that was low-risk under the old ones counts as a review of the whole change.
 - While a pull request has low-risk files and is not low-risk for another reason, such as a senior

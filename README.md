@@ -1244,22 +1244,20 @@ Some work stays on Claude:
   The launcher runs a reviewer on Claude Opus and refuses every other role on it. The senior of a
   private report is started by the principal on Claude Opus, in a Claude Code session of its own,
   not through the launcher (`skills/queue/SKILL.md`, "Security lanes"). The launcher also accepts
-  Claude Sonnet 5.6
-  for a plan review of a lane that is not security work or a repeat plan review of a security lane,
-  and refuses it for every other review. A
-  review that Opus 5.6 declines runs once more on Opus 5.5 (`script/review_wait`). The brief of a
-  final review gets a last line, `Review kind: <line>`, that says whether the review is short or
-  full and, for a short one, the commit that the last review read; the reviewer still runs
-  `script/review_wait kind` itself, since commits can land in between. During the trial of
-  nifeos/agent_workflow#767, `script/review_wait` continues the Claude Code session of the earlier
-  review of the same kind and model when it ended under 55 minutes ago, can be resumed on this
-  host and the lane is not a security lane, and starts a new reviewer in every other case,
-  including the full-review exceptions of #692; it passes `--resume <uuid>` to the launcher, which
-  accepts it only for a foreground `pull-request-reviewer` on a Claude Code model whose transcript
-  is on this host and whose ledger row is that reviewer. Each landed review's session record is
-  kept in `review_sessions` beside the orchestrator state, and the log line `review continued in
-  <uuid>: <why>` or `review new: <why>` says which ran and why. The trial's 30-pull-request
-  acceptance is in #767. A launched senior
+  Claude Sonnet 5.6 for a plan review of a lane that is not security work or a repeat plan review
+  of a security lane, and refuses it for every other review. A review that Opus 5.6 declines runs
+  once more on Opus 5.5 (`script/review_wait`). The brief of a final review gets a last line,
+  `Review kind: <line>`, that says whether the review is short or full and, for a short one, the
+  commit that the last review read; the reviewer still runs `script/review_wait kind` itself, since
+  commits can land in between. During the trial of nifeos/agent_workflow#767, `script/review_wait`
+  continues the Claude Code session of the earlier review of the same kind and model when it ended
+  under 55 minutes ago, can be resumed on this host and the lane is not a security lane, and starts
+  a new reviewer in every other case, including the full-review exceptions of #692; it passes
+  `--resume <uuid>` to the launcher, which accepts it only for a foreground `pull-request-reviewer`
+  on a Claude Code model whose transcript is on this host and whose ledger row is that reviewer.
+  Each landed review's session record is kept in `review_sessions` beside the orchestrator state,
+  and the log line `review continued in <uuid>: <why>` or `review new: <why>` says which ran and
+  why. The trial's 30-pull-request acceptance is in nifeos/agent_workflow#1083. A launched senior
   starts its own reviewer in the foreground (`start --agent pull-request-reviewer --parent <its
   agent>`), counted in `status`; a refused one waits in the host's review list
   (`script/review_wait`), and the rule hook refuses a bare `claude -p` or `opencode run`
