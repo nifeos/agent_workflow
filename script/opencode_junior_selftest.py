@@ -11189,6 +11189,7 @@ sys.exit(1)
         reset_outputs()
         write_session(session_id(2), pull_request='o/r#2', model=FLASH, started=utc_now(),
                       exit='launcher error', status='ended', agent=AGENT)
+        write(os.path.join(sessions, session_id(99) + '.json'), 'not json')
         cfg = config_for('second.toml', 'junior-engineer', [(FLASH, True), (FLASH_EARLIER, True)])
         r, session = start('start', tree, brief_agent, '--parent', 'none', '--agent', AGENT,
                            '--detach', '--pull-request', 'o/r#2', REPO_OWNER_CONFIG=cfg)
@@ -11296,11 +11297,17 @@ sys.exit(1)
                          [(FLASH, True), (FLASH_EARLIER, True)])
         r, session = start('start', tree, brief_agent, '--parent', 'none', '--agent', AGENT,
                            '--detach', '--pull-request', 'o/r#10', REPO_OWNER_CONFIG=cfg)
+        bad_choice = io.StringIO()
+        with contextlib.redirect_stderr(bad_choice):
+            post_model_choice('bad-ref', {'capability': 'junior-engineer', 'model': FLASH,
+                                          'skipped': []})
         expect('capabilities: a choice writes on the pull request and names skipped entries',
-               (r.returncode, read_session(session)['model'], read_tmp('comments.log').strip()),
+               (r.returncode, read_session(session)['model'], read_tmp('comments.log').strip(),
+                bad_choice.getvalue().splitlines()),
                (0, FLASH_EARLIER,
                 f'Model choice for junior-engineer: {FLASH_EARLIER} ran. Earlier entries did not '
-                f'answer: {FLASH}: its limit of 1 run(s) is reached'))
+                f'answer: {FLASH}: its limit of 1 run(s) is reached',
+                ["opencode_junior: the model choice was not posted: bad pull request 'bad-ref'"]))
         words()
 
         # 11: a senior on a trusted STOP selects senior-fallback
@@ -11541,9 +11548,22 @@ sys.exit(1)
                     {'session': mark_session, 'agent': AGENT, 'target': 'o/r#23',
                      'capability': 'code-review',
                      'waiting': 'no entry for code-review can answer: x', 'at': utc_now()})
+        invalid_marks = [
+            (session_id(231), ['not', 'an', 'object']),
+            (session_id(232), {'session': session_id(232), 'agent': AGENT,
+                               'target': 'o/r#232', 'capability': 'code-review',
+                               'waiting': 'x', 'at': 42}),
+            (session_id(233), {'session': session_id(233), 'agent': AGENT,
+                               'target': 'o/r#233', 'capability': 'code-review',
+                               'waiting': 'x', 'at': 'not-a-time'}),
+            (session_id(234), {'session': session_id(234), 'agent': AGENT,
+                               'target': 'o/r#234', 'capability': 'code-review',
+                               'at': utc_now()}),
+        ]
+        for name, mark in invalid_marks:
+            write_state(os.path.join(sessions, name + WAITING_START_MARK), mark)
         r = run('status')
-        lines = [line for line in r.stdout.split('\n')
-                 if line == 'start wait o/r#23 no entry for code-review can answer: x']
+        lines = [line for line in r.stdout.split('\n') if line.startswith('start wait ')]
         expect('capabilities: status names a waiting start',
                (r.returncode, lines),
                (0, ['start wait o/r#23 no entry for code-review can answer: x']))
@@ -11554,6 +11574,210 @@ sys.exit(1)
         defaults = {role: mc.entries(role, env={})[0]['model'] for role in ROLES}
         expect('capabilities: the shipped defaults give each role the same model',
                defaults, {role: routes[role] for role in ROLES})
+
+        # 25: a capability read failure refuses before admission
+        reset_outputs()
+
+        class ReadFailure(Exception):
+            pass
+
+        def fail_with(message):
+            def fail(*_args, **_kwargs):
+                raise ReadFailure(message)
+            return fail
+
+        fake_review = types.SimpleNamespace(
+            Failure=ReadFailure,
+            DEPENDENCY_BRIEF=DEPENDENCY_BRIEF,
+            PLAN_BRIEF=re.compile(r'plan https://github\.com/\S+/pull/[1-9][0-9]*\n?'),
+            FINAL_BRIEF=re.compile(r'final https://github\.com/\S+/pull/[1-9][0-9]*\n?'),
+            security_shown=lambda ref, run=None: None,
+            review_capability=fail_with('review read failed'),
+            work_private=fail_with('work private failed'))
+        fake_mc = types.SimpleNamespace(
+            Failure=ReadFailure,
+            work_non_public=fail_with('work non public failed'),
+            listed=fail_with('listed failed'))
+        saved_loaders = {name: globals()[name]
+                         for name in ('load_beside', 'load_model_capabilities')}
+        globals()['load_beside'] = lambda name, path: fake_review
+        globals()['load_model_capabilities'] = lambda *args, **kwargs: fake_mc
+        try:
+            args = types.SimpleNamespace(pull_request='o/r#25')
+            plan25 = 'plan https://github.com/o/r/pull/25\n'
+            no_why = raised(lambda: start_capability(REVIEW_ROLE, args, plan25))
+            fake_review.security_shown = lambda ref, run=None: 'security work'
+            with_why = raised(lambda: start_capability(REVIEW_ROLE, args, plan25))
+            private_err = raised(lambda: start_non_public(REVIEW_ROLE, args, plan25))
+            repo_err = raised(lambda: start_non_public(AGENT, args, plan25))
+            listed_err = raised(lambda: check_review_listed('plan-review', FLASH, True, plan25))
+        finally:
+            globals().update(saved_loaders)
+        expect('capabilities: a capability read failure refuses before admission',
+               [(isinstance(err, Failure), str(err)) for err in
+                (no_why, with_why, private_err, repo_err, listed_err)],
+               [(True, 'review read failed'), (True, 'review read failed'),
+                (True, 'work private failed'), (True, 'work non public failed'),
+                (True, 'listed failed')])
+
+        # 26: a retry that still cannot answer writes its waiting mark
+        reset_outputs()
+        for name in os.listdir(sessions):
+            if name.endswith(WAITING_START_MARK):
+                os.unlink(os.path.join(sessions, name))
+        write_session(session_id(26), pull_request='o/private#26', model=CLAUDE_SONNET,
+                      started=utc_now(), exit='launcher error', status='ended', agent=AGENT)
+        cfg = config('retry-wait.toml',
+                     '[[models.capabilities.junior-engineer]]\n'
+                     'model = "gateway/pub"\nnon_public = false\n'
+                     '[[models.capabilities.junior-engineer]]\n'
+                     f'model = "{CLAUDE_SONNET}"\nnon_public = true\nruns = 1\n')
+        usage = os.path.join(state_home, 'claude-usage.json')
+        write(usage, json.dumps({'read': utc_now(), 'status': 'rejected', 'week': None}))
+        r, _session = start('start', tree, brief_agent, '--parent', 'none', '--agent', AGENT,
+                            '--detach', '--pull-request', 'o/private#26',
+                            REPO_OWNER_CONFIG=cfg)
+        os.unlink(usage)
+        marks = []
+        for name in os.listdir(sessions):
+            if name.endswith(WAITING_START_MARK):
+                mark = read_state(os.path.join(sessions, name))
+                if isinstance(mark, dict):
+                    marks.append((name, mark))
+        reason = (f'no entry for {AGENT} can answer: gateway/pub: it may see public text only; '
+                  f'{CLAUDE_SONNET}: the Claude subscription allowance is used up')
+        expect('capabilities: a retry that still cannot answer writes its waiting mark',
+               (r.returncode, r.stderr.split('\n')[0] == f'opencode_junior: {reason}',
+                [(mark.get('target'), mark.get('capability'), mark.get('agent'),
+                  mark.get('waiting'), name == mark.get('session') + WAITING_START_MARK)
+                 for name, mark in marks]),
+               (2, True, [('o/private#26', AGENT, AGENT, reason, True)]))
+        for name, _mark in marks:
+            os.unlink(os.path.join(sessions, name))
+
+        # 27: a continue that waits writes its waiting mark and refuses
+        reset_outputs()
+        for name in os.listdir(sessions):
+            if name.endswith(WAITING_START_MARK):
+                os.unlink(os.path.join(sessions, name))
+        session = mint_session('gateway/old')
+        cfg = config_for('continue-wait.toml', AGENT, [(CLAUDE_SONNET, True)])
+        usage = os.path.join(state_home, 'claude-usage.json')
+        write(usage, json.dumps({'read': utc_now(), 'status': 'rejected', 'week': None}))
+        r = run('continue', tree, session, brief_agent, REPO_OWNER_CONFIG=cfg)
+        os.unlink(usage)
+        marks = []
+        for name in os.listdir(sessions):
+            if name.endswith(WAITING_START_MARK):
+                mark = read_state(os.path.join(sessions, name))
+                if isinstance(mark, dict):
+                    marks.append((name, mark))
+        reason = (f'no entry for {AGENT} can answer: {CLAUDE_SONNET}: the Claude subscription '
+                  'allowance is used up')
+        expect('capabilities: a continue that waits writes its waiting mark and refuses',
+               (r.returncode, r.stderr.split('\n')[0] == f'opencode_junior: {reason}',
+                [(mark.get('target'), mark.get('agent'), mark.get('capability'),
+                  mark.get('waiting'), name == mark.get('session') + WAITING_START_MARK)
+                 for name, mark in marks]),
+               (2, True, [('session', AGENT, AGENT, reason, True)]))
+        for name, _mark in marks:
+            os.unlink(os.path.join(sessions, name))
+
+        # 28: a queued start whose waiting is not the provider's is dropped
+        reset_outputs()
+        hold_slot()
+        cfg_answer = config_for('queue-drop-answer.toml', AGENT, [(FLASH, True)])
+        r, _session = start('start', tree, brief_agent, '--parent', 'none', '--agent', AGENT,
+                            '--detach', '--pull-request', 'o/private#28',
+                            REPO_OWNER_CONFIG=cfg_answer,
+                            AGENT_WORKFLOW_ORCHESTRATOR=one_policy)
+        cfg_wait = config_for('queue-drop-wait.toml', AGENT, [('gateway/pub', False)])
+        drained = run('drain', REPO_OWNER_CONFIG=cfg_wait)
+        after = json.loads(read_file(os.path.join(state_home, 'orchestrator.json')))
+        reason = f'no entry for {AGENT} can answer: gateway/pub: it may see public text only'
+        expect("capabilities: a queued start whose waiting is not the provider's is dropped",
+               (r.returncode, r.stdout.startswith('orchestrator: queued 1'),
+                drained.returncode,
+                drained.stderr.split('\n')[0] ==
+                f'opencode_junior: dropped the queued start of tree: {reason}',
+                after.get('queue')),
+               (0, True, 0, True, []))
+
+        # 29: drain refuses when the release or the queue fails
+        reset_outputs()
+
+        class DrainError(Exception):
+            pass
+
+        class DrainGateClosed(DrainError):
+            pass
+
+        def drain_raiser(exception, message):
+            def fail(*_args, **_kwargs):
+                raise exception(message)
+            return fail
+
+        real_drain = {name: globals()[name] for name in ('load_orchestrator', 'run_start')}
+        failures = []
+        for release, enqueue in (
+                (drain_raiser(DrainError, 'release failed'), None),
+                (None, drain_raiser(DrainGateClosed, 'gate closed')),
+                (None, drain_raiser(DrainError, 'enqueue failed'))):
+            module = types.SimpleNamespace(
+                Error=DrainError, GateClosed=DrainGateClosed,
+                require_open=lambda: None,
+                load_policy=lambda *args, **kwargs: {'reserve_usd': 0, 'flash_host': None},
+                credit_state=lambda *args, **kwargs: (None, None),
+                snapshot=lambda *args, **kwargs: {'queue': [{}]},
+                default_state_path=lambda *args, **kwargs: os.path.join(tmp, 'drain-state.json'),
+                release=release or (lambda *args, **kwargs: None),
+                enqueue=enqueue or (lambda *args, **kwargs: {'position': 1}),
+                drain=lambda *args, **kwargs: {
+                    'started': True, 'session': session_id(29),
+                    'request': {'args': {}, 'owner': 'owner', 'lane': 'o/r#29'}})
+
+            def wait_for_model(*_args, **_kwargs):
+                waiting = types.SimpleNamespace(
+                    capability=AGENT, reasons=[('x', 'provider held', 'provider')])
+                raise WaitForModel(waiting, 'no entry for junior-engineer can answer: x')
+
+            globals()['load_orchestrator'] = lambda module=module: module
+            globals()['run_start'] = wait_for_model
+            try:
+                with temp_env(env):
+                    failures.append(raised(lambda: run_drain(types.SimpleNamespace())))
+            finally:
+                globals()['load_orchestrator'] = real_drain['load_orchestrator']
+                globals()['run_start'] = real_drain['run_start']
+        expect('capabilities: drain refuses when the release or the queue fails',
+               [(isinstance(err, Refusal), str(err)) for err in failures],
+               [(False, 'release failed'), (True, 'gate closed'),
+                (False, 'enqueue failed')])
+
+        # 30: a reviewer silent repeat still checks its listed model
+        reset_outputs()
+        cfg = config_for('review-silent.toml', 'plan-review', [(FLASH, True)])
+        review_session = 'ses_' + secrets.token_hex(13)
+        ids.mint(env['AGENT_WORKFLOW_LEDGER'], None, 'opencode', handle=review_session,
+                 model=FLASH, agent_type=REVIEW_ROLE)
+        write_session(review_session, worktree=os.path.realpath(tree),
+                      pull_request='o/r#30', model=FLASH, runs=1, no_event=[],
+                      status='ended', exit=NO_EVENT, started=utc_now(), agent=REVIEW_ROLE)
+        write_pr(30)
+        review_brief = brief('plan30.md', 'plan https://github.com/o/r/pull/30\n')
+        review_env = dict(env, REPO_OWNER_CONFIG=cfg)
+        with temp_env(review_env):
+            args = parse(['start', tree, review_brief, '--session', review_session,
+                          '--detach', '--pull-request', 'o/r#30'])[1]
+            args.handed_off = True
+            with contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                err = raised(lambda: run_start(args))
+        run('wait', review_session, '--timeout', '30', REPO_OWNER_CONFIG=cfg)
+        at, _prompt, _config = words()
+        expect('capabilities: a reviewer silent repeat still checks its listed model',
+               (err is None, read_session(review_session)['model'], model_word(at)),
+               (True, FLASH, FLASH))
 
 
 def selftest_reap(expect):

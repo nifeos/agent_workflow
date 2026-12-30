@@ -13555,6 +13555,35 @@ def selftest(junior, module):
 
             with lanes():
                 gh = Board(lane())
+                invalid = ('[[models.capabilities.senior-fallback]]\n'
+                           'unknown = true\n')
+                bad_path = os.path.join(os.path.dirname(os.environ['XDG_STATE_HOME']),
+                                        'capabilities.toml')
+                resolved[(bad_path, invalid.encode('utf-8'))] = resolve()
+                real_load_repo_script = junior.load_repo_script
+
+                def valid_triage_config(name, *args, **kwargs):
+                    loaded = real_load_repo_script(name, *args, **kwargs)
+                    if name == 'triage':
+                        loaded.config = types.SimpleNamespace(
+                            load=lambda env=None: shipped.settings)
+                    return loaded
+
+                junior.load_repo_script = valid_triage_config
+                try:
+                    with owner_config(invalid):
+                        r = passing(gh)
+                finally:
+                    junior.load_repo_script = real_load_repo_script
+                expect('sonnet settings failure counted without a start',
+                       ([call for call in r.commands.calls if call[2] == 'start'],
+                        sonnet_parts(r)),
+                       ([], [f"sonnet-failed 1 ({sonnet_pr} {bad_path}: unknown key 'unknown' "
+                             "in entry 0 of capability 'senior-fallback' in "
+                             "[models.capabilities])"]))
+
+            with lanes():
+                gh = Board(lane())
                 passing(gh)
                 r = passing(gh, at=later(59))
                 expect('sonnet again in the next pass',

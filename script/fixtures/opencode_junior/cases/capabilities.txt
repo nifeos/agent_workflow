@@ -22,3 +22,9 @@ capabilities: a continue keeps its recorded model and a fresh one asks its capab
 capabilities: a start with --session asks its capability and a silent repeat keeps its model
 capabilities: status names a waiting start
 capabilities: the shipped defaults give each role the same model
+capabilities: a capability read failure refuses before admission
+capabilities: a retry that still cannot answer writes its waiting mark
+capabilities: a continue that waits writes its waiting mark and refuses
+capabilities: a queued start whose waiting is not the provider's is dropped
+capabilities: drain refuses when the release or the queue fails
+capabilities: a reviewer silent repeat still checks its listed model
