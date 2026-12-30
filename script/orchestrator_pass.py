@@ -5480,32 +5480,30 @@ SELFTEST_PARTS = ('start', 'seats', 'second-round', 'sweep', 'returns', 'provide
 
 
 def selftest(junior, module, chosen_part):
-    if chosen_part == 'start':
-        """Every case of one part over a scratch state, cache and policy, with stand-ins for the reads
+    """Every case of one part over a scratch state, cache and policy, with stand-ins for the reads
     of GitHub and for the commands that run `review_wait next`, `junior-start`, `withdraw`, `drain`
     and `start`, and a fixed clock; no network and no opencode. The stand-ins for `next` and `drain`
     change the scratch state as those commands do. `chosen_part` names the part to run. Returns
     `(cases, failures, labels)`, where `labels` are the labels of the `expect` calls that ran, in
     the order they ran."""
-        import copy
-        import importlib.machinery
-        import importlib.util
-        import itertools
-        import shlex
-        import shutil
-        import sqlite3
-        import textwrap
-        import time
+    import copy
+    import importlib.machinery
+    import importlib.util
+    import itertools
+    import shlex
+    import shutil
+    import sqlite3
+    import textwrap
+    import time
 
-        names = ('XDG_STATE_HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME', 'AGENT_WORKFLOW_ORCHESTRATOR',
-                 'OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID', 'OPENCODE_BIN',
-                 'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG', 'AGENT_WORKFLOW_LEDGER', 'OPENCODE_DB')
-        saved = {name: os.environ.get(name) for name in names}
-        interrupt = signal.getsignal(signal.SIGINT)
+    names = ('XDG_STATE_HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME', 'AGENT_WORKFLOW_ORCHESTRATOR',
+             'OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID', 'OPENCODE_BIN',
+             'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG', 'AGENT_WORKFLOW_LEDGER', 'OPENCODE_DB')
+    saved = {name: os.environ.get(name) for name in names}
+    interrupt = signal.getsignal(signal.SIGINT)
     now = datetime.datetime(2026, 12, 1, 12, 0, 0, tzinfo=datetime.timezone.utc)
     failures = []
-    if chosen_part == 'start':
-        cases = 0
+    cases = 0
     labels = []
 
     def expect(label, got, want):
@@ -5515,9 +5513,8 @@ def selftest(junior, module, chosen_part):
         if got != want:
             failures.append(f'{label}: got {got!r}, want {want!r}')
 
-    if chosen_part == 'start':
-        if chosen_part not in SELFTEST_PARTS:
-            return (0, [f"no part {chosen_part!r}; the parts are {', '.join(SELFTEST_PARTS)}"], [])
+    if chosen_part not in SELFTEST_PARTS:
+        return (0, [f"no part {chosen_part!r}; the parts are {', '.join(SELFTEST_PARTS)}"], [])
 
     def ago(**span):
         return stamp(now - datetime.timedelta(**span))
@@ -6282,8 +6279,7 @@ def selftest(junior, module, chosen_part):
         def skips(self):
             return [line for line in self.lines if line.startswith('skip ')]
 
-    if chosen_part == 'start':
-        os.environ.pop('REPO_OWNER_CONFIG', None)
+    os.environ.pop('REPO_OWNER_CONFIG', None)
     shipped = seat_scripts(junior)
     cap = junior.load_unfinished_cap()
     stale_query = junior.load_beside('stale_lanes', junior.STALE_LANES_PATH).SEARCH_QUERY
