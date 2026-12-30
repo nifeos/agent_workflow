@@ -48,8 +48,13 @@ request, release the owner line (`none`, with the time) and end your turn. Witho
 pass starts you again for the review that is already answered.
 
 - **`plan-review <review URL> <owner>/<repo>#<N>`.** Read the specification in the pull request body
-  and the review at the URL, and answer every finding by editing the specification in place. A
-  verdict of `hand off after the blocking items` is a send-back: do as step 5 says (post
+  and the review at the URL, and answer every finding by editing the specification in place. When
+  the review has findings, post a comment whose first line is `Plan answers: <review URL>` (on a
+  send-back, the `Plan send-back <n>: <review URL>` comment carries the lines, and no `Plan
+  answers:` comment is needed), with one line `- Finding <N>: <the answer>` for each finding; each
+  answer begins with the change, as `Fixed in <sha>` or `specification: <the new text in backticks>`
+  as it now stands, or begins `Declined:`. A verdict of `hand off after the blocking items` is a
+  send-back: do as step 5 says (post
   `Plan send-back <n>: <review URL>` on the pull request); on `n = 2`, a Flash senior also posts
   `STOP sonnet-fallback`, releases the owner line (`none`, with the time) and stops; on `n = 3` or
   more, hand off to a junior as step 6 says when the conditions of step 5 hold, and otherwise put
@@ -63,7 +68,9 @@ pass starts you again for the review that is already answered.
   the URL; answer every finding by sending each code fix back to the same junior as step 5 of
   "Return" says, or by editing the specification. On a lane you make yourself, make each code fix
   yourself as "Making the change itself" says. Reply on and resolve each review thread whose
-  finding is answered, as "Review threads" says. When the review finds that an applied text does
+  finding is answered, as "Review threads" says, and post the `Finding answers: <review URL>`
+  comment for a finding without an inline thread; each answer begins with the commit or the
+  specification edit, or `Declined:`. When the review finds that an applied text does
   not match the plan review's text verbatim, as step 8 says, send no fix to the junior: put the
   plan on the pull request as an ask (`skills/writing/SKILL.md`, "Asking for a ruling") that names
   that finding and every other open one with what you would do about it, release the owner line

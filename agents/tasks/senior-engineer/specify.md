@@ -93,7 +93,9 @@
      acceptance boundary, such as `trust.py`, `role_permissions`, `installation_token`,
      `script/senior_model`'s security test or a hook that refuses rule breaks. Launch the
      reviewer with `plan` and the pull request's URL, and answer by editing the specification in
-     place. Work the plan review flags as over about 400 changed lines is split as step 3 says,
+     place. When the review has findings, post the `Plan answers: <review URL>` comment too, as the
+     `plan-review` bullet of "Return for a plan or final review" in `answer-a-review.md` says.
+     Work the plan review flags as over about 400 changed lines is split as step 3 says,
      one sub-issue for each part. This pull request carries the first sub-issue and says `Closes`
      for it and `Part of` the parent. Each later lane branches from main, never from another
      lane's branch, once the parts it needs have merged. Otherwise record in the specification why

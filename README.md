@@ -2096,21 +2096,52 @@ script/stable show
 ## Lane measures
 
 The senior engineer records each lane before its report (`agents/senior-engineer.md`, "Report"): the
-junior stops by cause, each review's findings and how many were real, the senior's own UUID
-("Agent IDs"), and each junior it ran by UUID.
-`script/lane_measures record` writes that as the `Lane measures:` line of the pull request body,
-beside the plan review and code review lines. It reads each junior's harness and model from the
-agent ledger, so `junior_models` names the model the junior ran on, or `unknown` when the ledger
-cannot say, never the routing table's default. The format is at the top of `script/lane_measures`.
+junior stops by cause, the senior's own UUID ("Agent IDs"), and each junior it ran by UUID.
+`script/lane_measures record` reads the pull request from GitHub and writes the `Lane measures:`
+line of its body, beside the plan review and code review lines:
+
+```
+script/lane_measures record <owner>/<repo>#<N> --junior-stops <none|cause,...> \
+    --senior <uuid> [--junior <uuid>]... [--ledger PATH] [--dry-run]
+```
+
+`record` counts each review's useful findings by severity from the reviews and the answers, and it
+no longer takes the four count flags. A finding is useful only when its answer names a change:
+`Fixed in <sha>` for a commit in the pull request that changes a file, or `specification: <text in
+backticks>` whose text now stands in the specification. A `Declined:` answer, and any other answer,
+counts as not useful. Answers are read from inline replies on a thread whose first comment begins
+`<Severity> (finding <N>):`, or from an issue comment whose first line is `Finding answers:
+<review URL>`, `Plan answers: <review URL>` or `Plan send-back <n>: <review URL>`, with one
+`- Finding <N>: <the answer>` line per finding. `record` reads each junior's harness and model from
+the agent ledger, so `junior_models` names the model the junior ran on, or `unknown` when the
+ledger cannot say, never the routing table's default. `--dry-run` reads the pull request from
+GitHub and prints the line without writing anything. The line format is at the top of
+`script/lane_measures`:
+
+    Lane measures: junior_stops=<none|cause,...> junior_models=<m>[,<m>...] plan_blocking=<u/f> plan_should_fix=<u/f> plan_nit=<u/f> plan_question=<u/f> code_blocking=<u/f> code_should_fix=<u/f> code_nit=<u/f> code_question=<u/f> senior=<agent>
+
+The earlier form `plan_findings`, `plan_real`, `code_findings` and `code_real` is still read.
 
 The orchestrator runs `script/lane_measures summary` each week and brings its paragraph and table to
-the architect. It reads that line from each body, with what GitHub shows about the closed pull
-requests of nifeos and partsfoundry: pushes before green, failed runs, draft-to-merge time,
-follow-ups and reverts. When the body has no line, it reads the newest comment by the pull request's
-author, so a lane whose body becomes its merge message is still counted.
+the architect. Its paragraph and table call the review counts `useful` rather than `real`. It reads
+that line from each body, with what GitHub shows about the closed pull requests of nifeos and
+partsfoundry: pushes before green, failed runs, draft-to-merge time, follow-ups and reverts. When the
+body has no line, it reads the newest comment by the pull request's author, so a lane whose body
+becomes its merge message is still counted.
 
 The cost is one GraphQL query per 25 pull requests, about 11 points each, and one search per day of
 the range.
+
+The limits are in `BUGS` of `script/lane_measures`: a `specification:` answer counts only while its
+quoted text stands in the body when `record` runs, and `record` does not check that the text is
+new; a finding whose answer does not follow the forms above, or a declined finding, is not useful;
+an edit above the `## Specification` line is not counted; a finding or answer by an untrusted
+author is ignored; an edit that only removes text counts only when the answer quotes what now
+stands around the removal; a reply on a thread whose first comment does not begin
+`<Severity> (finding <N>):` is not read; findings answered before these forms were required count
+as not useful; a commit named in an answer must be in the pull request and change at least one
+file; and two review items of one kind with the same findings (for example a review posted twice at
+the same head) count each copy's findings.
 
 ## Rework report
 
