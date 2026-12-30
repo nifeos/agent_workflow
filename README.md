@@ -1573,16 +1573,17 @@ has been free for a day while a slot was free (`script/orchestrator_issue_states
 lines.
 
 A pass also runs the mechanical triage of every repository after the issue starts and before the
-seats: it searches both organizations once each for open unassigned issues without a ready, closed,
-ignore or ledger label, writes `untriaged.json` with their count and oldest creation, runs
-`triage.py inbox` with `comment=False` once for each repository whose `(number, updatedAt)` digest
-changed or whose last run stopped at its budget, prints each incomplete or untrusted line as
-`triage <owner>/<repo> <line>`, notes `triaged <n>` when it labelled any issue, and keeps
-`triage_seen` per repository in `pass.json`. A pass that ends before that step (for example for
-slots, the daily limit, a credit word, GitHub low, or a stopped word of an earlier step) triages
-nothing (`script/orchestrator_triage.py`). The triage step and its names `untriaged.json`,
-`triage_seen`, `triage-unread`, `triage-failed` and `triaged` are provisional, minted 2026-12-30
-(UTC) in nifeos/agent_workflow#1035.
+seats: it searches both organizations once each for open, unassigned issues of repositories that are
+not archived and carry no ready, closed, ignore or ledger label, writes `untriaged.json` with their
+count and oldest creation, runs `triage.py inbox` with `comment=False` once for each repository
+whose `(number, updatedAt)` digest changed or whose last run stopped at its budget or had an
+unread acceptance, prints each line that holds ` missing: `, `untrusted intake` or ` not written: `,
+or ends with ` no priority`, as `triage <owner>/<repo> <line>`, notes one `triaged <total>` when it
+labelled any issue, and keeps `triage_seen` per repository in `pass.json`. A pass that ends before
+that step (for example for slots, the daily limit, a credit word, GitHub low, or a stopped word of
+an earlier step) triages nothing (`script/orchestrator_triage.py`). The triage step and its names
+`untriaged.json`, `triage_seen`, `triage-unread`, `triage-failed` and `triaged` are provisional,
+minted 2026-12-30 (UTC) in nifeos/agent_workflow#1035.
 
 A pass that leaves work waiting with no slot free keeps the slots that this work needs: for 10
 minutes the launcher refuses new work those slots, so that a new lane does not take one before the

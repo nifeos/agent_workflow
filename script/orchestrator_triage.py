@@ -3,31 +3,34 @@
 THE STEP. After the issue-start step and before the seats, a pass runs `triage`, called by
 `Round.triage_step` (`script/orchestrator_pass.py`). It reads the untriaged issues of both
 organizations once each with `triage.untriaged_search`: one GraphQL search per organization in
-`[trust] organizations`, for open unassigned issues that carry none of the configured ready,
-closed, ignore or ledger labels, with private repositories included. A failed or malformed search
-counts `triage-unread <message>`, leaves the last `untriaged.json` as it is, and ends the step.
-A pass that ends before this step (for example `slots-full`, `seat-slots`, `daily-limit`, a credit
-word, `github-low` or a stopped word of an earlier step) triages nothing.
+`[trust] organizations`, for open issues of repositories that are not archived, unassigned, that
+carry none of the configured ready, closed, ignore or ledger labels, with private repositories
+included. A failed or malformed search counts `triage-unread <message>`, leaves the last
+`untriaged.json` as it is, and ends the step. A pass that ends before this step (for example
+`slots-full`, `seat-slots`, `daily-limit`, a credit word, `github-low` or a stopped word of an
+earlier step) triages nothing.
 
 For each repository the search finds, the pass computes a digest, the `sha256` of
 `json.dumps(sorted((number, updatedAt) for each issue))`. A repository whose `triage_seen` entry
-holds that digest and whose last `inbox` did not stop at its budget is skipped, with no read of its
-issues and no `inbox` call. Otherwise the pass loads `trusted = round_.trust(scripts)` once (a
-`ReadFailed` counts `triage-failed trust <message>` and returns), calls
-`triage.inbox(repository, settings, False, False, trusted, result)` in process with stdout
+holds that digest and whose last `inbox` did not stop at its budget or have an unread acceptance
+is skipped, with no read of its issues and no `inbox` call. Otherwise the pass loads `trusted =
+round_.trust(scripts)` once (a `ReadFailed` counts `triage-failed trust <message>` and returns),
+calls `triage.inbox(repository, settings, False, False, trusted, result)` in process with stdout
 captured, and after it returns drops the repository's issues from `round_.issues`, also when
 `inbox` failed. `comment=False` means that `inbox` labels complete issues (held ones included),
 prints `#<N> missing: <names>` for incomplete accepted issues, and posts no comment; an untrusted
-issue prints `#<N> untrusted intake` and is left alone. Each captured line holding ` missing: ` or
-`untrusted intake` is printed as `triage <owner>/<repo> <line>`, so that the output names what was
-left; each captured `#<N> triaged: ` line is counted into the note `triaged <n>` when `n > 0`.
-The pass then writes `triage_seen[repository] = {'digest': <digest>, 'more':
-<bool(result['stopped'])>}` and saves. A failure of `inbox` counts `triage-failed <repository>
-<message>`, leaves `triage_seen` as it was, and the pass goes on to the next repository. After a
-successful search, and not in a dry run, the pass drops every `triage_seen` entry whose repository
-the search did not return, and saves. A dry run reads no issues, calls no `inbox` and writes
-nothing: it prints `would triage <repository>` or `skip triage <repository> unchanged`, and does
-not write the record.
+issue prints `#<N> untrusted intake` and is left alone. Each captured line holding ` missing: `,
+`untrusted intake` or ` not written: `, or ending with ` no priority`, is printed as `triage
+<owner>/<repo> <line>`, so that the output names what was left. Each captured `#<N> triaged: `
+line is added to a total for the pass, and after the loop over repositories one note `triaged
+<total>` is appended when the total is over 0. The pass then writes `triage_seen[repository] =
+{'digest': <digest>, 'more': <bool(result['stopped'] or result['unread'])>}` and saves, so that a
+repository with an unread acceptance is read again at the next pass. A failure of `inbox` counts
+`triage-failed <repository> <message>`, leaves `triage_seen` as it was, and the pass goes on to
+the next repository. After a successful search, and not in a dry run, the pass drops every
+`triage_seen` entry whose repository the search did not return, and saves. A dry run reads no
+issues, calls no `inbox` and writes nothing: it prints `would triage <repository>` or `skip triage
+<repository> unchanged`, and does not write the record.
 
 THE RECORD AND STATUS LINES. After every successful search, and not in a dry run, the pass writes
 `untriaged.json` (mode 0600, written through a temporary file and `os.replace`) in its state
@@ -44,7 +47,8 @@ BUGS. A pass that ends before the step in `Round.run` triages nothing. The searc
 1,000 issues, since GitHub search returns no more. A label changed between the search and `inbox`
 is still passed to `inbox`. `result['issues']` is the list before `inbox` labelled any of it.
 A repository whose `inbox` stopped at its budget is searched and read again on the next pass even
-when its issues did not change.
+when its issues did not change. An acceptance read that keeps failing makes its repository be read
+at every pass, since `result['unread']` keeps its `triage_seen` entry `more` true.
 
 Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1035: this module,
 `UNTRIAGED_FILE`, `write_record`, `read_record`, `status_lines` and `triage`.
@@ -134,7 +138,7 @@ def status_lines(folder_path, now):
 
 def triage(round_, passing):
     """Run `triage.inbox` once for each changed repository, record the untriaged count, and note
-    `triaged <n>` when any issue was labelled."""
+    `triaged <total>` once when any issue was labelled."""
     try:
         scripts = round_.scripts()
     except passing.ReadFailed as err:
@@ -160,6 +164,7 @@ def triage(round_, passing):
         oldest = min(issue['createdAt'] for issue in found) if count else None
         write_record(passing.folder(round_.module), now.strftime(TIME_FORMAT), count, oldest)
     trusted = None
+    triaged_total = 0
     for repository in sorted(by_repository):
         issues_for = by_repository[repository]
         digest = hashlib.sha256(json.dumps(
@@ -194,11 +199,13 @@ def triage(round_, passing):
         round_.issues.pop(repository, None)
         lines = captured.getvalue().splitlines()
         for line in lines:
-            if ' missing: ' in line or 'untrusted intake' in line:
+            if (' missing: ' in line or 'untrusted intake' in line
+                    or ' not written: ' in line or line.endswith(' no priority')):
                 print(f'triage {repository} {line}')
-        triaged = sum(1 for line in lines if TRIAGED_LINE.match(line))
-        if triaged > 0:
-            round_.notes.append(f'triaged {triaged}')
+        triaged_total += sum(1 for line in lines if TRIAGED_LINE.match(line))
         round_.memory.setdefault('triage_seen', {})[repository] = {
-            'digest': digest, 'more': bool(result.get('stopped'))}
+            'digest': digest,
+            'more': bool(result.get('stopped') or result.get('unread'))}
         round_.save()
+    if triaged_total > 0:
+        round_.notes.append(f'triaged {triaged_total}')

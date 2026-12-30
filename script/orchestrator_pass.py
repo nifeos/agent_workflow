@@ -41,7 +41,8 @@ the newest, and `claims`, the lines of lapsed claims kept for that digest: the l
 with each fresh line a partial read sees replacing the stored line of its number and the other
 stored lines staying; `triage_seen`, per repository, `digest`, the `sha256` of the sorted
 `(number, updatedAt)` pairs of its untriaged issues from the triage search, and `more`, true when
-the last `inbox` stopped at its budget (`script/orchestrator_triage.py`); and `holds`, `since`,
+the last `inbox` stopped at its budget or had an unread acceptance (`script/orchestrator_triage.py`);
+and `holds`, `since`,
 the time from which failed seats count, and
 `repositories`, per repository `since`, `issue` (its hold issue, or null) and `tried` (the time the
 issue last could not be written, or null). `seats`, `checked` and `untriaged` drop every name that
@@ -485,14 +486,15 @@ pass that reaches that line calls `Round.triage_step`, which runs `script/orches
 (`triage`). A pass that ends before that line (for example `slots-full`, `seat-slots`,
 `daily-limit`, a credit word, `github-low` or a stopped word of an earlier step) triages nothing,
 and the triage call runs whether or not `new_work_waits`. The step searches each organization once
-for untriaged issues, records `untriaged.json`, runs `triage.inbox` with `comment=False` once for
-each repository whose `(number, updatedAt)` digest changed or whose last `inbox` stopped at its
-budget, prints the lines it left as `triage <owner>/<repo> <line>`, notes `triaged <n>` when it
-labelled any issue, counts `triage-unread <message>` on a failed search and `triage-failed
-<repository> <message>` on a failed `inbox`, and keeps `triage_seen` per repository in `pass.json`.
-A dry run makes the search and prints `would triage <repository>` or `skip triage <repository>
-unchanged`, and runs no `inbox` and writes no file of the pass. The module's docstring states the
-step, the record and its status lines.
+for untriaged issues of unarchived repositories, records `untriaged.json`, runs `triage.inbox` with
+`comment=False` once for each repository whose `(number, updatedAt)` digest changed or whose last
+`inbox` stopped at its budget or had an unread acceptance, prints each line that holds ` missing: `,
+`untrusted intake` or ` not written: `, or ends with ` no priority`, as `triage <owner>/<repo>
+<line>`, notes one `triaged <total>` when it labelled any issue, counts `triage-unread <message>` on
+a failed search and `triage-failed <repository> <message>` on a failed `inbox`, and keeps
+`triage_seen` per repository in `pass.json`. A dry run makes the search and prints `would triage
+<repository>` or `skip triage <repository> unchanged`, and runs no `inbox` and writes no file of
+the pass. The module's docstring states the step, the record and its status lines.
 
 A red main lifts a rest. An open issue with the label `main-red`, by an author that
 `trust.author_trusted` accepts, says that main is red in its repository. It is due when it has none
@@ -6322,13 +6324,15 @@ def selftest(junior, module):
             pending = sorted(shipped.triage.untriaged(items, labels),
                              key=lambda issue: (issue.get('createdAt') or '', issue['number']))
             acted = triaged = missing = 0
+            unread = []
             stopped = False
             for issue in pending:
                 if acted >= budget:
                     stopped = True
                     break
                 number = issue['number']
-                if not shipped.triage.issue_accepted(repository, issue, trusted):
+                if not shipped.triage.issue_accepted(repository, issue, trusted,
+                                                      unread=unread):
                     print(f'#{number} untrusted intake')
                     continue
                 absent = shipped.triage.missing_fields(
@@ -6338,6 +6342,9 @@ def selftest(junior, module):
                     if not dry_run:
                         fields = self.repos[repository]['untriaged'].get(number)
                         if fields is not None:
+                            reason = fields.get('native_not_written')
+                            if reason is not None:
+                                print(f'#{number} native field not written: {reason}')
                             names = list(fields.get('labels', ()))
                             if labels['primary_ready'] not in names:
                                 names.append(labels['primary_ready'])
@@ -6370,6 +6377,7 @@ def selftest(junior, module):
                 result['missing'] = missing
                 result['stopped'] = stopped and len(pending) > triaged
                 result['issues'] = list(pending)
+                result['unread'] = list(unread)
             return 0
 
         def scripts(self):
@@ -21248,6 +21256,109 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                        (['triage-failed 1 (nifeos/r inbox down)'],
                         [('nifeos/r', False), ('partsfoundry/p', False)],
                         True, False, ['partsfoundry/p']))
+
+            with scratch():
+                set_policy(slots=16, seat_skip=['nifeos/r'])
+                world = World().add('nifeos/r', ready=[], untriaged={
+                    5: {'title': 'complete', 'body': complete, 'priority': 'High',
+                        'native_not_written': 'HTTP 502'}})
+                r = once(gh=Allowance(world=world))
+                expect('pass triage forwards a native not written line',
+                       ('triage nifeos/r #5 native field not written: HTTP 502'
+                        in r.lines,
+                        'triage nifeos/r #5 no priority' in r.lines),
+                       (True, False))
+
+            with scratch():
+                set_policy(slots=16, seat_skip=['nifeos/r'])
+                world = World().add('nifeos/r', ready=[], untriaged={
+                    6: {'title': 'complete', 'body': complete}})
+                r = once(gh=Allowance(world=world))
+                expect('pass triage forwards a no priority line',
+                       'triage nifeos/r #6 no priority' in r.lines, True)
+
+            with scratch():
+                set_policy(slots=16, seat_skip=['nifeos/r'])
+                world = World().add('nifeos/r', ready=[], untriaged={
+                    5: {'title': 'outside', 'body': complete, 'author': 'stranger',
+                        'updatedAt': '2026-12-01T00:00:00Z'}})
+                real_acceptance = shipped.triage.trust.acceptance
+                calls = {'count': 0}
+
+                def acceptance(repository, item, trust, run=None):
+                    calls['count'] += 1
+                    if calls['count'] == 1:
+                        raise shipped.triage.Failure('acceptance unreadable')
+                    return shipped.triage.trust.Verdict(
+                        True, shipped.triage.trust.ACCEPTED)
+
+                shipped.triage.trust.acceptance = acceptance
+                try:
+                    first = once(gh=Allowance(world=world))
+                    first_more = ((memory().get('triage_seen', {}).get('nifeos/r') or {})
+                                  .get('more'))
+                    second = once(gh=Allowance(world=world))
+                finally:
+                    shipped.triage.trust.acceptance = real_acceptance
+                expect('pass triage reads again when an acceptance read failed',
+                       (first_more, len(world.inbox_calls),
+                        'triaged' in world.repos['nifeos/r']['untriaged'][5]
+                        .get('labels', ()),
+                        'triage nifeos/r #5 untrusted intake' in first.lines),
+                       (True, 2, True, True))
+
+            with scratch():
+                set_policy(slots=16, seat_skip=['nifeos/a', 'partsfoundry/b'])
+                world = World().add('nifeos/a', ready=[], untriaged={
+                    1: {'title': 'a', 'body': incomplete_body,
+                        'updatedAt': '2026-12-01T00:00:00Z'}})
+                world.add('partsfoundry/b', ready=[], untriaged={
+                    2: {'title': 'b', 'body': incomplete_body,
+                        'updatedAt': '2026-12-01T00:00:00Z'}})
+                once(gh=Allowance(world=world))
+                world.repos['nifeos/a']['untriaged'][1]['updatedAt'] = (
+                    '2026-12-02T00:00:00Z')
+                before_calls = list(world.inbox_calls)
+                base = folder(module)
+
+                def snapshot():
+                    return {name: contents(os.path.join(base, name))
+                            for name in sorted(os.listdir(base))
+                            if os.path.isfile(os.path.join(base, name))}
+
+                before_files = snapshot()
+                r = once(gh=Allowance(world=world), dry=True)
+                expect('pass triage dry run names changed and unchanged repositories',
+                       ('would triage nifeos/a' in r.lines,
+                        'skip triage partsfoundry/b unchanged' in r.lines,
+                        world.inbox_calls == before_calls, snapshot() == before_files),
+                       (True, True, True, True))
+
+            with scratch():
+                set_policy(slots=16, seat_skip=['nifeos/r'])
+                world = World().add('nifeos/r', ready=[], untriaged={
+                    1: {'title': 'x', 'body': incomplete_body}})
+                world.trust_fails = True
+                r = once(gh=Allowance(world=world))
+                expect('pass triage trust read failure counts triage-failed and calls no inbox',
+                       (triage_part(r, 'triage-failed'), world.inbox_calls,
+                        'nifeos/r' in memory().get('triage_seen', {})),
+                       (['triage-failed 1 (trust trust refused)'], [], False))
+
+            with scratch():
+                set_policy(slots=16, seat_skip=['nifeos/a', 'partsfoundry/b'])
+                world = World().add('nifeos/a', ready=[], untriaged={
+                    1: {'title': 'a', 'body': complete}})
+                world.add('partsfoundry/b', ready=[], untriaged={
+                    2: {'title': 'b', 'body': complete}})
+                r = once(gh=Allowance(world=world))
+                expect('pass triage notes one total for two repositories',
+                       (triage_part(r, 'triaged'),
+                        'triaged' in world.repos['nifeos/a']['untriaged'][1]
+                        .get('labels', ()),
+                        'triaged' in world.repos['partsfoundry/b']['untriaged'][2]
+                        .get('labels', ())),
+                       (['triaged 2'], True, True))
         finally:
             junior.resolve_models = resolve
             signal.signal(signal.SIGINT, interrupt)
