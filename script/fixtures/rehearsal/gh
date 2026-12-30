@@ -21,7 +21,13 @@ first, each a `commit` and a `task`. A pull request that has been reviewed or co
 `submitted_at`) are the real UTC time, since `script/review_wait` counts only what is dated at or
 after the start of the reviewer. `api repos/<o>/<r>` answers `{'private': <the repository's
 private, default false>}`, and `api -X POST repos/<o>/<r>/issues/<N>/comments -f body=<text>`
-records an issue comment by `calef` as the reviews POST does. Every call holds an exclusive `flock`
+records an issue comment by `calef` as the reviews POST does.
+`api --paginate orgs/<org>/repos?type=all&per_page=100 --jq
+'.[] | [.full_name, .archived, .has_issues, .disabled] | @tsv'` answers one tab-separated line for
+each repository of that organization, with `false`, `true` and `false` for its archived, issues and
+disabled fields.
+`api repos/<o>/<r>/actions/runs?branch=main&status=completed&event=push&per_page=30&page=1 --jq
+.workflow_runs` answers `{'total_count': 0, 'workflow_runs': []}`. Every call holds an exclusive `flock`
 on `$REHEARSAL_GITHUB.lock`, and a write is atomic (`os.replace`).
 
 BUGS. The state is the scenario's, not GitHub's: only what `script/rehearsal` writes exists, and a
@@ -73,9 +79,9 @@ UNFINISHED_QUERY = '5917b8c8ac8bb246e39e69307396d54df6fb79968d713767ae0bd9e09362
 # SEARCH in script/unfinished_cap.py
 UNFINISHED_SEARCH = 'org:nifeos org:partsfoundry is:pr is:open'
 # QUERY in script/sonnet_fallback.py
-LANE_QUERY = '4aa4a8ce5b6113a997072038a7115b18b4af5b784d24b13db22efe0a9f5375a6'
+LANE_QUERY = 'ff6b4d5f7784504d0455bcf50b487ea2621318601c406ef61e3fe3994cc35bab'
 # SEARCH_QUERY in script/stale_lanes
-BOARD_QUERY = '6ea02ac424bcece578ab03b1cc4ea9a305dbca42ab1e520cbabb155751c58a44'
+BOARD_QUERY = '68fc4de8e5094954d9acaae4fd841ae5a7ce09e519a36c40752b22071f610fda'
 # BOARD and OPEN_BOARD in script/orchestrator_sonnets.py
 BOARD_SEARCH = ('is:pr is:open is:public draft:true archived:false org:nifeos '
                 'org:partsfoundry')
@@ -452,7 +458,8 @@ def lane(state, name, number):
              'labels': labels(one)}
             for one in repo['items'] if one['kind'] == 'issue' and one['number'] in numbers]),
         'comments': entries('comments', 'created_at', 'createdAt'),
-        'reviews': entries('reviews', 'submitted_at', 'submittedAt')}}}}
+        'reviews': entries('reviews', 'submitted_at', 'submittedAt'),
+        'timelineItems': {'nodes': []}}}}}
 
 
 def board(state, drafts):
@@ -818,12 +825,22 @@ def api(state, words):
         if len(words) != 2 or jq is None:
             raise Unmatched('api --paginate call')
         match = re.fullmatch(r'orgs/([^/]+)/members\?per_page=100', words[1])
-        if not match:
-            raise Unmatched('api ' + words[1])
-        org = match.group(1)
-        if org not in state['members']:
-            raise Unmatched(f'unknown organization {org}')
-        return emit([{'login': login} for login in state['members'][org]], jq)
+        if match:
+            org = match.group(1)
+            if org not in state['members']:
+                raise Unmatched(f'unknown organization {org}')
+            return emit([{'login': login} for login in state['members'][org]], jq)
+        match = re.fullmatch(r'orgs/([^/]+)/repos\?type=all&per_page=100', words[1])
+        if match:
+            org = match.group(1)
+            if (org not in state['members']
+                    or jq != '.[] | [.full_name, .archived, .has_issues, .disabled] | @tsv'):
+                raise Unmatched('api ' + words[1])
+            return emit([{'full_name': name, 'archived': False, 'has_issues': True,
+                          'disabled': False}
+                         for name in state['repositories']
+                         if name.split('/', 1)[0] == org], jq)
+        raise Unmatched('api ' + words[1])
     if (len(words) == 5 and words[:2] == ['-X', 'POST'] and words[2].endswith('/reviews')
             and words[3:] == ['--input', '-'] and jq is None):
         return emit(post_review(state, words))
@@ -864,6 +881,12 @@ def api(state, words):
         if len(parts) == 2 and query is None:
             name = f'{parts[0]}/{parts[1]}'
             return emit({'private': repository(state, name).get('private', False)}, jq)
+        if (len(parts) == 4 and parts[2:] == ['actions', 'runs']
+                and query == 'branch=main&status=completed&event=push&per_page=30&page=1'
+                and jq == '.workflow_runs'):
+            name = f'{parts[0]}/{parts[1]}'
+            repository(state, name)
+            return emit({'total_count': 0, 'workflow_runs': []}, jq)
         if len(parts) == 4 and parts[2] == 'issues' and parts[3].isdigit() and query is None:
             name = f'{parts[0]}/{parts[1]}'
             _repo, found = item(state, name, int(parts[3]))

@@ -78,6 +78,10 @@ the others: `script/opencode_junior --selftest <part>`. The parts are in
 `script/opencode_junior_selftest.py`, and `script/fixtures/opencode_junior/cases/<part>.txt` lists the
 cases that a part must run. With no part named, `--selftest` runs them all at the same time, and a
 named part runs alone.
+The self-test of `script/orchestrator` runs the same way: `script/orchestrator --selftest <part>`,
+with its parts in `script/orchestrator` and `script/orchestrator_pass.py`, and
+`script/fixtures/orchestrator/cases/<part>.txt` lists the cases that a part must run. With no part
+named, `--selftest` runs up to four at a time, and a named part runs alone.
 While editing, `script/lint --only <script>...` runs the text checks and the self-tests of the named
 scripts alone: name each script with a self-test that you changed, or that loads or runs a file that
 you changed. A file with no self-test of its own, such as `script/orchestrator_pass.py`, is refused:
@@ -1318,7 +1322,8 @@ fleet. Helpers for juniors and the role texts follow in #891 and #892.
 ## The orchestrator
 
 The orchestrator is the primary opencode agent `.opencode/agents/orchestrator.md`. It seats
-repository owners and starts sweeps as `skills/queue/SKILL.md` says. Start it from a checkout of
+repository owners and starts sweeps as `skills/queue/SKILL.md` says. The session must run inside
+`tmux`, or no pass can wake it (`script/orchestrator_wake.py`). Start it from a checkout of
 this repository that nothing else works in, since each check for a due sweep moves that checkout to
 the commit the fleet runs:
 
@@ -1534,6 +1539,10 @@ early for slots, notes `no-output <n>` on its line when `n` live runs have given
 hour (`script/orchestrator_silent.py`), from host files only. A pass calls no
 model, except in the small run that asks a held provider, and it waits for no other run. A person
 runs it, or the timer below, once a person has turned that on.
+Before the paused return, a started pass wakes an orchestrator session that has ended its turn
+(`script/orchestrator_wake.py`, the home of its rules, record and notification). The pass line and
+`status` name a program that ended, a second stop within an hour, a line not taken and a held
+pass, and the host is notified when the program ended, the stop is new or the line was not taken.
 Like `pause` and `start`, it is refused inside a session the launcher started. `script/orchestrator
 pass --dry-run` prints what a pass would do, starts nothing and is allowed there.
 `script/orchestrator status` also prints the
@@ -1545,7 +1554,10 @@ no pass starts anything until these are put back`, and the second of them wrote 
 `pass.log` as an `ORCHESTRATOR` line. Last it prints the `standing` line of the standing lanes and
 then one `task` or `waits` line for each, oldest first, with its reason. After those lines it
 prints one `task <session> <m>m lane=<lane> has given no output` line for each live run with no
-output for an hour, oldest first, computed afresh on each call. Finally it prints `message <line>`
+output for an hour, oldest first, computed afresh on each call. Then it prints the wake lines of
+`script/orchestrator_wake.py`: `wake <session> stopped <time> within an hour of <time>`,
+`wake <session> program ended; not started`, `wake <session> did not take the line of <sent>` and
+`wake <session> held: <reason>`. Finally it prints `message <line>`
 for each non-empty line of `executive-message.md` beside the policy file, in order, or `message
 unread` when that file cannot be read. It also prints a `finding <days>d <text>` line for each
 finding of the daily wait check (`agents/repo-owner/scripts/findings.py`) that is still present two
@@ -1579,6 +1591,16 @@ the seniors for ended juniors, and `new_work_status` does not hold it. The line 
 `kept <n>` then. With passes every 5 minutes the slots stay kept while the work waits, and where no
 pass runs they are free again after 10 minutes (`script/orchestrator_pass.py`, "THE KEPT SLOTS").
 
+A pass raises or names a red `main` after the GitHub allowance check and before any limit that ends
+it for slots, the daily limit or the credit word, so with the 5-minute timer it files an issue
+within 15 minutes of a failed run. A repository's `main` is red when, for some workflow, the newest
+completed `push` run on `main` that ran failed. The check reads the newest completed push run of
+each workflow on `main` of every repository of both organizations that is not archived, disabled or
+without issues (`script/orchestrator_pass.py`, "THE RED MAIN"). When a repository is red it names
+the newest open `main-red` issue by a trusted author on its line and files nothing; with no such
+issue it creates the label where missing, files the issue with the Work form's fields and the label
+`main-red`, and sets its Priority `urgent` in the same step.
+
 A pass ends without a start when the fleet is paused, when the checkout that holds the launcher is
 on a branch that `script/stable_worktree move` does not detach, when it moved the checkout, when its
 checkout has changes or could not be moved, when no slot is free, when the daily limit is used up,
@@ -1589,9 +1611,16 @@ and the line of the pass then names the run and the error.
 `script/orchestrator_pass.py` states each limit and what each refusal of `junior-start` and `drain`
 does to a pass, and every pass adds one line to `pass.log`, beside the orchestrator's state file.
 
-An idle pass costs 1 REST request and, for each full 50 repositories with a ledger, 4 GraphQL points
-and about 1 for a small remainder, and once an hour 1 search request; at a pass every 5 minutes that
-is 288 REST requests a day and 288 times those GraphQL points. A pass with a free slot also reads
+An idle pass costs the allowance read (1 REST request), the repository lists of both organizations
+when the hour-old cache is gone (2 REST requests), and one run-list read for each repository checked,
+stopping after 3 failed reads in a row; for each full 50 repositories with a ledger it also costs 4
+GraphQL points and about 1 for a small remainder, and once an hour 1 search request; at a pass every
+5 minutes the allowance read is 288 a day, the repository lists 2 an hour, and the run-list reads are
+60 a pass and 720 an hour at 60 repositories, plus 288 times those GraphQL points. A red repository
+costs one more REST request for its open `main-red` issues, plus 2 requests for the trusted author
+lists in the pass, and filing one costs 5 requests: 1 label create (passed over when the label
+exists), 1 issue create, 1 GraphQL read of the native Priority field, 1 GraphQL mutation to set it
+and 1 issue comment. A pass with a free slot also reads
 the trust lists, the whole waiting graph and the proofs of the issues it starts. In every pass that
 passes the GitHub floor, including a pass at the daily limit, the Sonnet seniors, the idle lanes, the
 reviews, the standing lanes, the ready watch targets and the issue-state step share one read of the
@@ -2175,7 +2204,8 @@ a pull request with owner `none` that waits for its next senior: one whose revie
 by a review that nobody has taken up, and one that `STOP sonnet-fallback` hands to a Claude Sonnet
 senior. It also lists a pull request with owner `none` whose `WAITING` reason makes it wait on
 itself (its own pull request, on itself, on the orchestrator, the principal or the architect, or the
-orchestrator or the principal on it), whatever its other labels are except `needs-architect`;
+orchestrator or the principal on it), whatever its other labels are except `needs-architect`, save
+on a draft for which `ruled_labeler_hold` of `script/sonnet_fallback.py` is true;
 `needs-bench` and `blocked` do not leave it out.
 One with a comment or review of a trusted author that another account edited is listed for
 the orchestrator, unless it already waits for the architect. Only a pull request by a trusted author

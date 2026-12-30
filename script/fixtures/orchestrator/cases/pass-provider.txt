@@ -1,0 +1,77 @@
+held checkout
+make fails after a return: boom
+make fails after a return: exit 2
+make fails after a return: timeout
+make fails after a return: unexpected answer
+make fails after a return: unexpected answer
+make fails with a review waiting: boom
+make fails with a review waiting: exit 2
+make fails with a review waiting: timeout
+make fails with a review waiting: unexpected answer
+make fails with a review waiting: unexpected answer
+make fails: boom
+make fails: exit 2
+make fails: timeout
+make fails: unexpected answer
+make fails: unexpected answer
+pass line names the hold
+provider a continued Vercel session stops only its own hand-off
+provider a dry run leaves the record of another host
+provider a dry run says what it would do and does neither
+provider a hand-off that waited through a hold of 20 days starts
+provider a hold is reported once in five passes
+provider a hold of a host that is no longer set ends
+provider a hold older than a refusal lasts is refused
+provider a hold stops nothing when every role moved
+provider a hold stops the pass while one role is left
+provider a hold stops the pass with the shipped routes
+provider a hold that an answer ended counts as an answered run
+provider a hold with another word is reported again
+provider a junior cut off before two holds in a row is returned to
+provider a junior that the refusal cut off is returned to
+provider a pause made while the probe runs ends the pass
+provider a probe runs once an hour
+provider a refusal of another host says nothing, and one with no host does
+provider a refused gateway run counts when every role moved
+provider a release under way before a hold of 2 days is not given up
+provider an answer on Vercel says nothing when every role moved
+provider an answered probe lets the same pass start work
+provider an end done before two holds in a row stays done
+provider an end that was done before a hold of 20 days stays done
+provider the own drain of the launcher lets the pass reach its returns
+provider the report comes at a full table and at the daily limit
+return beside a watch run
+return beside a watch run
+return beside a watch run
+return second look
+return worktree in use
+return worktree in use
+runs from a worktree
+runs from a worktree: a dry run
+runs from a worktree: none starts
+runs from the checkout
+take
+take after a hold
+take after a pass
+take beside a run
+take beside a run
+take no event twice
+take of a stale state
+take of an old end
+take of an old end
+take refuses
+take refuses
+take refuses
+take refuses
+take refuses
+take that a start followed
+take that a subagent followed
+take that no start followed
+take that no start followed is returned once
+take that no start followed: held, released and taken lanes
+take twice
+take while a pass runs
+take while a pass runs
+take, then a new end
+watch after a take
+watch after a take that a subagent followed
