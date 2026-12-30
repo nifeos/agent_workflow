@@ -1295,7 +1295,7 @@ reviews").
 
 A comment hides the lane for an hour: post none that says only that you saw it.
 
-After the standing lines, `deadline` lines name each open pull request over six hours, oldest first, with its age from opening, missing step and who takes it. Act on each `task` line as for `standing`. A `waits` line names a native hold (the date, architect question or bench step) or a run on this host; a pass writes `deadline.json`.
+After the standing lines, `deadline` lines name each open pull request over six hours, oldest first, with its age from opening, missing step and taker. Act on each `task` line as for `standing`. A `waits` line names a native hold (the date, architect question or bench step) or a run on this host; a pass writes `deadline.json`.
 
 ## Rollout
 
