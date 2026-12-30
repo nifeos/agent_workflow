@@ -328,8 +328,6 @@ def _read_hello(client, rest):
         client.settimeout(left)
         try:
             piece = client.recv(HELLO_LIMIT)
-        except (TimeoutError, socket.timeout):
-            return True, None, data
         except OSError:
             return True, None, data
         if not piece:
@@ -1460,12 +1458,17 @@ def _case_hello(directory):
     def sni(value):
         entry = b"\x00" + len(value).to_bytes(2, "big") + value
         return extension(0, len(entry).to_bytes(2, "big") + entry)
+
+    def raw(body):
+        return _tls_record(b"\x01" + len(body).to_bytes(3, "big") + body)
+    prefix = b"\x03\x03" + bytes(32)
     hello = _client_hello("github.com")
     table = [
         (_client_hello("github.com"), (False, "github.com")),
         (_client_hello("API.GitHub.COM"), (False, "API.GitHub.COM")),
         (_client_hello("github.com", split=True), (False, "github.com")),
         (_client_hello("github.com", extra=b"after"), (False, "github.com")),
+        (_client_hello("github.com", extensions=extension(0x000a, b"") + sni(b"github.com")), (False, "github.com")),
         (_client_hello(None), (False, None)),
         (_client_hello("github.com", extensions=b"\x00\x00\x00\x02\x00\x00"), (False, None)),
         (_client_hello("github.com", names=[(1, b"x")]), (False, None)),
@@ -1480,6 +1483,15 @@ def _case_hello(directory):
         (_client_hello("github.com", names=[(0, b"github.com\xff")]), (False, None)),
         (_client_hello("github.com", extensions=extension(0, b"\x00\x10\x00\x00\x00")), (False, None)),
         (_client_hello("github.com", extensions=extension(0, b"\x00\x04\x00\x00\x09a")), (False, None)),
+        (raw(bytes(34)), (False, None)),
+        (raw(prefix + b"\x05\x00"), (False, None)),
+        (raw(prefix + b"\x00\x00\x10\x00\x2f"), (False, None)),
+        (raw(prefix + b"\x00\x00\x02\x00\x2f\x05\x00"), (False, None)),
+        (raw(prefix + b"\x00\x00\x02\x00\x2f\x01\x00\x00\x10\x00"), (False, None)),
+        (raw(prefix + b"\x00\x00\x02\x00\x2f\x01\x00\x00\x00\x00"), (False, None)),
+        (raw(prefix + b"\x00\x00\x02\x00\x2f\x01\x00\x00\x02\x00\x00"), (False, None)),
+        (raw(prefix + b"\x00\x00\x02\x00\x2f\x01\x00\x00\x05\x00\x0a\x00\x10\x00"), (False, None)),
+        (_client_hello("github.com", extensions=extension(0, b"\x00\x01\x00")), (False, None)),
         (b"early", (False, None)),
         (b"", (True, None)),
     ]
@@ -1565,10 +1577,11 @@ def _case_tls_name(directory):
         _expect(rig.calls == [], f"connected to {rig.calls}")
     with _patched(HELLO_LIMIT=64):
         rig = fresh()
-        request = (_connect_head("github.com:443")
-                   + _tls_record(b"\x01\0\0\x40" + bytes(28)) + _tls_record(bytes(28)))
-        client = rig.client(request)
+        client = rig.client(_connect_head("github.com:443"))
         opened(client)
+        hello = (_tls_record(b"\x01\0\0\x40" + bytes(28)) + _tls_record(bytes(28))
+                 + bytes(256))
+        client.sendall(hello)
         ends(client)
         _expect(rig.calls == [], f"connected to {rig.calls}")
     rig = fresh()
