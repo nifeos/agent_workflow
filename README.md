@@ -2180,7 +2180,8 @@ a pull request with owner `none` that waits for its next senior: one whose revie
 by a review that nobody has taken up, and one that `STOP sonnet-fallback` hands to a Claude Sonnet
 senior. It also lists a pull request with owner `none` whose `WAITING` reason makes it wait on
 itself (its own pull request, on itself, on the orchestrator, the principal or the architect, or the
-orchestrator or the principal on it), whatever its other labels are except `needs-architect`;
+orchestrator or the principal on it), whatever its other labels are except `needs-architect`, save
+on a draft for which `ruled_labeler_hold` of `script/sonnet_fallback.py` is true;
 `needs-bench` and `blocked` do not leave it out.
 One with a comment or review of a trusted author that another account edited is listed for
 the orchestrator, unless it already waits for the architect. Only a pull request by a trusted author
