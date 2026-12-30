@@ -342,7 +342,7 @@ holds is printed:
 
 Any other failed read is exit 1 with a message on stderr and nothing on stdout, and the reviewer
 then reads the whole change. `kind` does not judge what the later commits do: the reviewer does,
-and may make a short review full (`agents/pull-request-reviewer.md`, "Method", step 3).
+and may make a short review full (`agents/tasks/pull-request-reviewer/repeat-review.md`, "A later final review").
 
 # BUGS
 

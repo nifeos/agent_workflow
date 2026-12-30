@@ -6,7 +6,8 @@ it loads. Procedures shared between roles live in `../skills/`; rules live in
 
 A definition may be split into a core, `agents/<role>.md`, and one file for each task under
 `agents/tasks/<role>/`. The core lists its task files. A core may have 16,000 characters, and a
-core with any one of its task files may have 28,000.
+core with any one of its task files may have 28,000. The definitions split this way are
+`senior-engineer` (and its alias `lane`) and `pull-request-reviewer`.
 
 | agent | model | tools | role | loads |
 |---|---|---|---|---|

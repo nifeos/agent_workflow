@@ -195,7 +195,6 @@ TASK_DIRECTORY = os.path.join("agents", "tasks")
 STEP_CHARACTERS = 1000
 # The files over MAXIMUM_CHARACTERS when the rule came. A number only falls, and no entry is added.
 OVER_LIMIT = {
-    "agents/pull-request-reviewer.md": 45000,
     "agents/repo-owner.md": 108000,
     "agents/shepherd.md": 31000,
     "skills/queue/SKILL.md": 117000,
