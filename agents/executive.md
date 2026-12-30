@@ -176,8 +176,9 @@ something needs him; `script/orchestrator status` prints it.
     `seat-briefs/` and `executive-message.md` for the architect: you may leave a message there,
     and answer the architect in the session; you have no tool to message another session or the
     principal directly, and list in your report what you put in those files. Prompts for the
-    orchestrator still go through the architect or the directions file; when the orchestrator
-    needs to act, give the architect the exact prompt to send.
+    orchestrator still go through the architect or the directions file; a pass wakes a session
+    that has ended its turn, and the executive still sends it no text. When the orchestrator needs
+    to act, give the architect the exact prompt to send.
   - Fixes reach the fleet only through issues.
   - No commit, push, merge or review anywhere; no `subagent` call; no command that starts
     `claude`, `opencode`, `tmux` or a launcher start; no change of repository settings, secrets
