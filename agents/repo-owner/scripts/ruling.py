@@ -1778,7 +1778,7 @@ def selftest():
         comment(1113, '2027-03-01T03:00:00Z', 'Hello.', editor=app)]])
     listing('o/owner', LABEL, [8, 9])
     listing('o/owner', OWNER_HOLD, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
-    
+
     report = trust.HOSTILE_REPORT
     add('o/report', 1, comments=[[comment(970, asked, report, bot),
                                   comment(971, asked, 'Stale.', bot)]])

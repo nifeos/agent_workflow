@@ -242,8 +242,8 @@ architect's alone").
    <owner>/<repo> <N> --label needs-owner`, from a checkout of nifeos/agent_workflow, which creates
    a missing label, and a pull request with the label `needs-owner`. On a ready pull request the
    author also makes it a draft (`gh pr ready <N> --undo`), which holds it. No author but
-   `script/orchestrator_asks.py` adds `needs-architect` for a valid `Fails the two-way test:`
-   line, else `needs-owner`. With a labeler hold on, the author leaves every label as it is.
+   `script/orchestrator_asks.py` adds `needs-architect`, which it does for a valid
+   `Fails the two-way test:` line. With a labeler hold on, the author leaves every label as it is.
 2. The repository owner reviews the ask at its next turn. It checks the `Standing rulings:` line
    first: it opens each link, and leaves out an option that a standing rule forbids. Then it checks
    the `Fails the two-way test:` line against the options that are left. When the line is missing or
