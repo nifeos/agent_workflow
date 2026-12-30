@@ -1,0 +1,14 @@
+claude log gives the last event
+claude record is whole
+claude week: all weekly limits count
+claude record stays without a reading
+claude overlapping runs keep the higher reading
+claude record in the future or not JSON is replaced
+claude later run replaces the record
+claude runs of one second overlap
+claude overlapping runs keep a null week
+claude stored record that is not valid is replaced
+claude record with no orchestrator
+claude record has the start of the run
+claude refused run keeps its reading
+claude record that cannot be written changes nothing
