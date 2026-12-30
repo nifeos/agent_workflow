@@ -102,8 +102,7 @@ step 8 says, and mark the pull request ready and arm it as step 9 says once the 
 clean on the current head. Start no junior. When the branch already holds part of the change, because
 an earlier session ended, go on from there. The final review is always due, also when step 5 calls
 the work mechanical, and it stays with Claude in a session of its own. Make the fix for a finding of
-the final review, or of a review thread, yourself. Such a pull request is not counted among the 20
-of the trial of nifeos/agent_workflow#762.
+the final review, or of a review thread, yourself.
 
 If the change grows past 100 changed lines of source, turns `Security: yes`, needs a change to a
 file of nife's kernel or components, or needs a new decision, stop making it yourself: commit and

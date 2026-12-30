@@ -1,0 +1,5 @@
+routes: a foreground continue runs on the ledger row's model (#557)
+routes: a foreground continue reads the state before the ledger row
+routes: a foreground continue with --model
+routes: a continue with --model after the host's routes are gone says nothing
+routes: a foreground continue of a Claude Opus session is refused

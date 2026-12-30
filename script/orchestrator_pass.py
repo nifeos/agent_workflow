@@ -61,7 +61,9 @@ a key added again starts the hours afresh. It
 is written through a temporary file and `os.replace`.
 `pass.log` has one line for each pass, and `chain.log` one for each chain ("THE CHAIN"). The
 folder also holds `findings.json` (0600), written by `agents/repo-owner/scripts/findings.py`, the
-state of the daily wait check. A
+state of the daily wait check, and `wake.json` (0600), the wake record of
+`script/orchestrator_wake.py`: `session`, `sent`, `woke_for`, `stop`, `program`, `unanswered`,
+`held` and `socket`. A
 `pass.json` that cannot be parsed refuses the pass, because
 the count of starts is unknown. A pass that holds the lock and fails writes `<time> pass: failed
 <error>` there and exits 1. The folder `pass-briefs/` (0700) holds one brief for each repository a
@@ -88,7 +90,9 @@ medium (`PULL_LEVEL_DEFAULT`). A pass that orders two or more pull requests read
 once, and the hand-off, return and waiting-review steps also read the open board once. Each read is
 shared by every step of the pass. A step that ends the pass
 writes its line and exits 0. Take the lock, or print
-that a pass is running. End when the fleet is paused (`paused`). End when the checkout that holds
+that a pass is running. Before the paused return, a started pass wakes an ended orchestrator
+session with `script/orchestrator_wake.py`, and a dry run writes and sends nothing. End when the
+fleet is paused (`paused`). End when the checkout that holds
 the launcher is on a branch other than `main` (`on-branch`) or cannot be read (`checkout-unread`),
 since a run would start with that branch's launcher, roles and hook; a dry run reports any branch,
 `main` too, or `checkout-unread`, and goes on. Run `script/stable_worktree move`, which detaches a
@@ -113,16 +117,17 @@ fleet paused meanwhile ends the pass (`paused`). Then report a hold on the provi
 due, ask the provider again ("THE CREDIT"). End when no slot is free (`slots-full`). When no
 review, hand-off or queued start waits and every free slot is spoken for, end without a read of
 GitHub (`seat-slots`), unless a sweep is due or an ended junior waits to be returned to. A ledger
-that cannot be read fails the pass before anything starts. End on the daily limit (`daily-limit`,
-`[pass] starts_per_day`). Every pass that read its memory and policy, one that ends early too, says
-on its line when starts come back, after `credit <word>` and `kept <n>`: `starts <n>/<limit>, back
-<time>` at the limit, `starts <n>/<limit>, seats back <time>` from the share at which seats stop
-("THE SEATS"), and `starts <n>/0`, with no time, under a limit of 0. The time is the earliest one,
-since starts made in the meantime move it back. End on `credit-<word>` when the word allows nothing
-and no review waits: reviews run on the Claude subscription, save the final review of a low-risk
-pull request (`script/review_wait`, "THE CLASS"), so the word of the fleet's provider does not stop
-the others. End when GitHub's hourly GraphQL or REST allowance is under `GITHUB_FLOOR`
-(`github-low`) or cannot be read (`github-failed`).
+that cannot be read fails the pass before anything starts. End on `credit-<word>` when the word
+allows nothing and no review waits: reviews run on the Claude subscription, save the final review
+of a low-risk pull request (`script/review_wait`, "THE CLASS"), so the word of the fleet's provider
+does not stop the others. End when GitHub's hourly GraphQL or REST allowance is under
+`GITHUB_FLOOR` (`github-low`) or cannot be read (`github-failed`). Between those ends and the daily
+limit, the pass computes the issue states ("THE ISSUE STATES"). End on the daily limit
+(`daily-limit`, `[pass] starts_per_day`) after the issue-state step. Every pass that read its
+memory and policy, one that ends early too, says on its line when starts come back, after `credit
+<word>` and `kept <n>`: `starts <n>/<limit>, back <time>` at the limit, `starts <n>/<limit>, seats
+back <time>` from the share at which seats stop ("THE SEATS"), and `starts <n>/0`, with no time,
+under a limit of 0. The time is the earliest one, since starts made in the meantime move it back.
 
 THE REVIEWS. When a review waits and does not rest after a failure, run `script/review_wait next`
 of the checkout that `run_root` gives, once, so that the shepherd that follows a review uses it too.
@@ -347,13 +352,6 @@ A start that is queued ends the pass's starts, as one that fails or times out do
 cannot be read counts `watch-ledger-unread` and ends them too. The pass reads no comment of the pull
 request and writes no row of the ownership table.
 
-THE TRIAL REVIEWS. After the watch runs, or the sweep of a pass that starts no watch run, a pass
-runs `script/trial_review.py next` of the checkout that `run_root` gives when a pair of the trial of
-nifeos/agent_workflow#762 is due (`script/trial_review.py`, "THE RUNS"), within the limits of a
-watch run. It reads the pairs from a file of the host and asks GitHub nothing. It prints `trial
-review <pull request>` for a start, and tallies `trial-waits (<why>)`, `trial-failed (<message>)`
-and `trial-timeout`, which keeps the count of the start. None of these ends the pass.
-
 THE ISSUE STARTS. After the watch runs and before the seats, a pass starts the ordinary engineer
 of the next launchable triaged open issue(s): `start --agent senior-engineer --parent none --detach
 --issue <issue>` with no `--model`, from the checkout that `run_root` gives. The search is the
@@ -464,6 +462,24 @@ and records its findings in `findings.json` in its folder; the line of the pass 
 repository with an unread finding of the check is seated even when no other work is there, and the
 seat's brief carries `FINDINGS_BRIEF` with the findings; the pass marks them handed when that seat
 starts.
+
+THE ISSUE STATES. After the GitHub floor and before the daily limit and the reviews, every pass
+calls `Round.issue_states`, which runs `script/orchestrator_issue_states.py` (`issue_states`) over
+the pass's cached waiting graph (`Round.waiting_graph`), the open pull-request board read through
+`orchestrator_sonnets.read_board` with `OPEN_BOARD`, the comments of classified issues with a
+person-hold label, and test 4 of the launchable test for the classified issues that states 1 to 4
+and `not-triaged` do not settle. The module's docstring states the rule: every accepted issue of
+the target set gets the first state that holds among `working`, `waits-issue`, `waits-person`,
+`waits-date` and `free`; an issue with none gives one alarm of kind `merged-part`, `refused`,
+`bad-date`, `hold-unwritten`, `claimed`, `closed-label`, `not-triaged` or `no-state`, a circle of
+wait edges gives a `circle` alarm, and a free issue a day old while a slot was free gives a
+`free-waiting` alarm. It writes `issue-states.json` in the pass folder (0600, a 0700 folder),
+merging alarms and the unbroken `free_since` runs with the previous file. The line of the pass
+notes `issue-states <n> alarms` when `n > 0`, and a failed read notes `issue-states-unread
+(<message>)` once, writes no file and returns `(free, allowed, False)`. `script/orchestrator status`
+prints the counts and each alarm from that file and makes no GitHub read. On a dry run the module
+makes the same reads and writes no file. In this part no engineer is started for an alarm and
+`stop` is always False; the alarm engineer start is Part 2 (nifeos/agent_workflow#1007).
 
 A red main lifts a rest. An open issue with the label `main-red`, by an author that
 `trust.author_trusted` accepts, says that main is red in its repository. It is due when it has none
@@ -902,14 +918,19 @@ provisional, minted 2026-12-27 (UTC) in nifeos/agent_workflow#757; `holds` and `
 an entry of `untriaged`, are provisional, minted 2026-12-27 (UTC) in nifeos/agent_workflow#790;
 `Round.review_trust`, `Round.item_state` and `standing.json` are provisional, minted 2026-12-28
 (UTC) in nifeos/agent_workflow#689; `Round.note_silent` and the word `no-output` are provisional,
-minted 2026-12-28 (UTC) in nifeos/agent_workflow#819;
+minted 2026-12-28 (UTC) in nifeos/agent_workflow#819; `Round.note_wake`, `wake_step`, `wake.json`,
+the keys `sent`, `woke_for`, `stop`, `program`, `unanswered`, `held` and `socket`, and the words
+`woke`, `wake-stopped`, `wake-ended`, `wake-held`, `wake-failed`, `wake-notify-failed`,
+`wake-unanswered` and `would-wake*` are provisional, minted 2026-12-30 (UTC) in
+nifeos/agent_workflow#966;
 `chain`, `CHAIN_SECONDS`, `wait_for_lock`, `checkout_commit`, `Round.chain`, `Round.credit`,
 `Round.github_word`, `chain.log` and its words are provisional, minted 2026-12-28 (UTC) by
 lane/772-chain-steps. `FINDINGS_BRIEF`, `findings_for`, `daily_findings`, `findings.json`,
 `findings-unread` and the note `findings` are provisional, minted 2026-12-28 (UTC) by
-lane/852-daily-waits-check; `Round.trial`, `TRIAL_STARTED_LINE` and the words `trial review`,
-`trial-waits`, `trial-failed` and `trial-timeout` are provisional, minted 2026-12-29 (UTC) by
-lane/925-trial-reviews (#925). `BLOCKER_SEATS`, `BLOCKER_HOURS`, `BLOCKER_ISSUES`,
+lane/852-daily-waits-check; `Round.issue_states`, `script/orchestrator_issue_states.py` with its
+names, `issue-states.json`, the words `issue-states` and `issue-states-unread`, the note
+`issue-states` and the states and alarm kinds of that module are provisional, minted 2026-12-30
+(UTC) in nifeos/agent_workflow#998; `BLOCKER_SEATS`, `BLOCKER_HOURS`, `BLOCKER_ISSUES`,
 `BLOCKER_BRIEF`, `Round.waited_for`, `Round.unblocking`, `Round.wanted`, the key `blockers` of
 `pass.json`, the word `unblock-unread` and the note `unblocks` are provisional, minted 2026-12-28
 (UTC) in [#843](https://github.com/nifeos/agent_workflow/issues/843).
@@ -1117,7 +1138,6 @@ REPOSITORY_NAME = re.compile(r'[A-Za-z0-9-]+/[A-Za-z0-9._-]+')
 SESSION_LINE = re.compile(r'session (ses_[A-Za-z0-9]+)')
 QUEUED_PREFIX = 'orchestrator: queued '
 REVIEW_STARTED_LINE = re.compile(r'event (\S+#[0-9]+) review-started')
-TRIAL_STARTED_LINE = re.compile(r'event (\S+#[0-9]+) trial-started')
 REVIEW_DROPPED_LINE = re.compile(r'event (\S+) review-dropped (.+)')
 
 TIME_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
@@ -2495,12 +2515,13 @@ class Round:
     """One pass: its memory in `pass.json`, and the tally that its log line states."""
 
     def __init__(self, junior, module, checkout, dry, clock, gh_read, command, spawn_command,
-                 credit_state, load_scripts, opener=None):
+                 credit_state, load_scripts, opener=None, wake=None):
         self.junior, self.module, self.checkout, self.dry = junior, module, checkout, dry
         self.clock, self.gh_read, self.command = clock, gh_read, command
         self.credit_state, self.load_scripts = credit_state, load_scripts
         self.spawn_command = spawn_command
         self.opener = opener
+        self.wake_step = wake
         # whether the gateway's status holds back new work in this pass
         self.new_work_waits = False
         self.policy = None
@@ -2777,6 +2798,7 @@ class Round:
         # before every end of a pass, since a seat is seen only for a few passes
         self.record_capped(state)
         self.note_silent(state)
+        self.note_wake(state)
         if self.module.gate(state)[0] == self.module.PAUSED:
             return self.finish('paused')
         word = checkout_word(self.checkout, moves=not self.dry)
@@ -2824,14 +2846,18 @@ class Round:
                 and free - self.held(state) < 1 and not due):
             return self.end(records, 'seat-slots', free)
         limit = policy['starts_per_day']
-        if len(self.memory['starts']) >= limit:
-            return self.end(records, 'daily-limit', free)
+        at_limit = len(self.memory['starts']) >= limit
         allowed = self.credit(policy)
         if allowed == 0 and not reviews:
-            return self.end(records, f'credit-{self.word}', free)
+            return self.end(records, 'daily-limit' if at_limit else f'credit-{self.word}', free)
         word = self.github_word()
         if word is not None:
             return self.end(records, word, free)
+        free, allowed, stop = self.issue_states(free, limit, allowed)
+        if stop:
+            return self.finish()
+        if at_limit:
+            return self.end(records, 'daily-limit', free)
         free, word = self.reviews(reviews, free, limit)
         if word is not None:
             return self.end(records, word, free)
@@ -2864,7 +2890,6 @@ class Round:
             free, allowed, stopped = self.watches(free, limit, allowed)
             if stopped:
                 return self.finish()
-        free, allowed = self.trial(free, limit, allowed)
         # only when a new lane could still start, so that no other pass asks
         self.new_work_waits = self.room(free, limit, allowed) and self.new_work_held()
         if self.dry or not self.new_work_waits:
@@ -3011,6 +3036,15 @@ class Round:
             self.junior, self.module, state, self.clock())
         if runs:
             self.notes.append(f'no-output {len(runs)}')
+
+    def note_wake(self, state):
+        """Wake an ended orchestrator session (`script/orchestrator_wake.py`) and note what the
+        step found."""
+        step = self.wake_step if self.wake_step is not None else self.load_step(
+            'orchestrator_wake')
+        self.notes.extend(step.wake(
+            self.junior, folder(self.module), self.clock(),
+            self.module.gate(state)[0] == self.module.STARTED, dry=self.dry))
 
     def record_capped(self, state):
         """Keep in `capped_seats` each seat that runs, or ended a moment ago, when the kept count
@@ -3767,41 +3801,6 @@ class Round:
             STANDING_WATCH_MINUTES=STANDING_WATCH_MINUTES, silent_twice=silent_twice,
             folder=folder, seat_limit=seat_limit)
 
-    # -- the trial reviews --
-
-    def trial(self, free, limit, allowed):
-        """Start the trial review that is due with `trial_review.py next`: `(free, allowed)`."""
-        if (self.limited(free, limit, allowed) is not None
-                or not self.load_step('trial_review').waits(self.module)):
-            return free, allowed
-        unowned = sum(1 for row in self.module.snapshot()['rows']
-                      if row.get('owner') == 'none' and self.module.is_alive(row.get('pid')))
-        if self.policy['per_owner'] - unowned < 2:
-            self.count('trial-waits', 'owner cap')
-            return free, allowed
-        root = None if self.dry else self.run_root()
-        if root is None and not self.dry:
-            return free, allowed
-        at = self.count_start()
-        if self.dry:
-            self.say('trial review')
-        else:
-            self.allow_interrupt()
-            script = os.path.join(root, 'script', 'trial_review.py')
-            code, out, err, timed_out = self.command([sys.executable, script, 'next'],
-                                                     START_SECONDS, STOP_SECONDS)
-            found = TRIAL_STARTED_LINE.fullmatch(out.removesuffix('\n'))
-            if found is None and not timed_out:
-                self.uncount(at)
-                lines = (err if code else out).strip().splitlines() or [f'exit {code}']
-                self.count('trial-failed' if code else 'trial-waits', lines[-1][:LINE_LIMIT])
-                return free, allowed
-            if timed_out:
-                self.count('trial-timeout')
-            else:
-                self.say(f'trial review {found[1]}')
-        return free - 1, allowed if allowed is None else allowed - 1
-
     # -- the issue starts --
 
     def opus_issues(self, free, limit, allowed):
@@ -4249,6 +4248,19 @@ class Round:
         scripts.findings.record(path, found, self.clock())
         if found:
             self.notes.append(f'findings {len(found)}')
+
+    def issue_states(self, free, limit, allowed):
+        """Give every accepted issue a state and note any alarm (`script/orchestrator_issue_states.py`):
+        `(free, allowed, stop)`."""
+        step = self.load_step('orchestrator_issue_states')
+        try:
+            scripts = self.scripts()
+        except ReadFailed as err:
+            if not any(note.startswith('issue-states-unread') for note in self.notes):
+                message = (str(err).splitlines() or [type(err).__name__])[0]
+                self.notes.append(f'issue-states-unread ({message})')
+            return free, allowed, False
+        return step.issue_states(self, self.passing_names(), scripts, free, limit, allowed)
 
     def cap(self):
         """script/unfinished_cap.py, loaded once in a pass."""
@@ -5332,12 +5344,13 @@ class Round:
 
 
 def run_pass(junior, module, checkout, dry=False, clock=utc_clock, gh_read=None, command=None,
-             credit_state=None, scripts=None, spawn_command=spawn_command, opener=None):
+             credit_state=None, scripts=None, spawn_command=spawn_command, opener=None, wake=None):
     """Carry out one pass over the checkout `checkout`; its exit code."""
     round_ = Round(junior, module, checkout, dry, clock, gh_read or junior.gh_read,
                    command or run_command, spawn_command,
                    credit_state or module.credit_state,
-                   scripts or (lambda: seat_scripts(junior)), opener or status_opener())
+                   scripts or (lambda: seat_scripts(junior)), opener or status_opener(),
+                   wake=wake)
     errors = (junior.Failure, module.Error, OSError)
     lock = None
     try:
@@ -5894,6 +5907,22 @@ def selftest(junior, module):
                 return json.dumps({'data': {'search': {
                     'issueCount': len(nodes), 'nodes': nodes,
                     'pageInfo': {'hasNextPage': False, 'endCursor': None}}}})
+            if 'comments(last:100)' in query:
+                words = dict(word.split('=', 1) for word in args if '=' in word[:8])
+                name = f"{words.get('owner', '')}/{words.get('name', '')}"
+                repo = self.world.repos.get(name, {})
+                data = {}
+                for alias, number in re.findall(
+                        r'(i[0-9]+):issue\(number:([0-9]+)\)', query):
+                    fields = repo.get('fields', {}).get(int(number), {})
+                    nodes = fields.get('comments', [])
+                    data[alias] = {'comments': {'nodes': [
+                        node if isinstance(node, dict) else {
+                            'body': str(node), 'createdAt': '2026-11-30T00:00:00Z',
+                            'author': {'__typename': 'User', 'login': 'm'},
+                            'lastEditedAt': None, 'editor': None}
+                        for node in nodes]}}
+                return json.dumps({'data': {'repository': data}})
             if query == junior.load_repo_script('deps').REFUSALS_QUERY:
                 words = dict(word.split('=', 1) for word in args if '=' in word[:8])
                 name = f"{words['owner']}/{words['name']}"
@@ -6257,11 +6286,15 @@ def selftest(junior, module):
                     read_refusals_of=self.read_refusals_of, Failure=shipped.deps.Failure,
                     read_refusals=shipped.deps.read_refusals,
                     merged_parts=shipped.deps.merged_parts,
+                    waiting_order=shipped.deps.waiting_order,
+                    PRIVATE_REF=shipped.deps.PRIVATE_REF,
+                    refused_by=shipped.deps.refused_by,
                     waiting_graph=self.waiting_graph, circle_text=shipped.deps.circle_text),
                 trust=types.SimpleNamespace(
                     load_trust=self.load_trust, item=self.item,
                     wait_trust=shipped.trust.wait_trust,
                     author_trusted=shipped.trust.author_trusted,
+                    edited_by_another=shipped.trust.edited_by_another,
                     acceptance=self.acceptance, timeline=self.timeline,
                     ReadBudget=shipped.trust.ReadBudget, TRUSTED=shipped.trust.TRUSTED,
                     ACCEPTED=shipped.trust.ACCEPTED),
@@ -6271,7 +6304,8 @@ def selftest(junior, module):
                 findings=types.SimpleNamespace(
                     due=self.findings_due_now, check=self.findings_check,
                     record=self.findings_record, pending=self.findings_pending,
-                    mark_handed=self.findings_mark_handed))
+                    mark_handed=self.findings_mark_handed,
+                    WAIT_LINE=shipped.findings.WAIT_LINE))
 
     class Result:
         def __init__(self, code, out, err, commands, gh):
@@ -6356,7 +6390,7 @@ def selftest(junior, module):
         script = os.path.join(detached, 'script', 'opencode_junior')
 
         def once(commands=None, gh=None, dry=False, at=now, checkout=detached, credit=None,
-                 scripts=None, opener=None):
+                 scripts=None, opener=None, wake=None):
             commands = Commands() if commands is None else commands
             gh = Allowance() if gh is None else gh
             gh.claim_at = stamp(at)
@@ -6369,7 +6403,8 @@ def selftest(junior, module):
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 code = run_pass(junior, module, checkout, dry=dry, clock=lambda: at, gh_read=gh,
                                 command=commands, spawn_command=commands.spawn,
-                                credit_state=credit or no_credit, scripts=scripts, opener=opener)
+                                credit_state=credit or no_credit, scripts=scripts, opener=opener,
+                                wake=wake)
             return Result(code, out.getvalue(), err.getvalue(), commands, gh)
 
         def argv(verb, session):
@@ -6496,7 +6531,50 @@ def selftest(junior, module):
                 with open(os.path.join(folder(module), 'pass.json'), 'w', encoding='utf-8') as f:
                     json.dump({'hand_offs': {}, 'starts': [ago(hours=1), ago(hours=23)]}, f)
 
-            ends('pass daily limit reads nothing', 'daily-limit', arrange=used_up)
+            # A pass at the daily limit whose credit allows a start now reads the GitHub floor, the
+            # waiting graph and the board and computes the state before it ends daily-limit; its
+            # gh.calls are no longer empty and its report line carries the credit word, not `-`.
+            with scratch():
+                used_up()
+                hand_off(a)
+                r = once()
+                expect('pass daily limit reads the board before it ends',
+                       (r.code, r.commands.calls, bool(r.gh.calls), r.parts[-1],
+                        'credit answers' in r.parts),
+                       (0, [], True, 'daily-limit', True))
+
+            with scratch():
+                used_up()
+                world = World().add('o/r', ready=[1], fields={1: {'status': 'Todo'}})
+                old_free = ago(hours=25)
+                with open(os.path.join(folder(module), 'issue-states.json'), 'w',
+                          encoding='utf-8') as f:
+                    json.dump({'at': old_free,
+                               'counts': {'working': 0, 'free': 0, 'waits-issue': 0,
+                                          'waits-person': 0, 'waits-date': 0},
+                               'alarms': [], 'kinds': {},
+                               'free_since': {'o/r#1': old_free}}, f)
+                r = once(gh=Allowance(world=world))
+                saved_state = json.loads(read('issue-states.json'))
+                free_alarm = next((alarm for alarm in saved_state['alarms']
+                                   if alarm['key'] == 'free-waiting:o/r#1'), None)
+                expect('pass daily limit saves the free-waiting reason',
+                       (r.code, r.parts[-1], free_alarm['reason'] if free_alarm else None,
+                        saved_state['free_since'].get('o/r#1')),
+                       (0, 'daily-limit', 'the daily limit is reached', old_free))
+
+            with scratch():
+                used_up()
+
+                def no_scripts():
+                    raise junior.Failure('no scripts')
+
+                r = once(scripts=no_scripts)
+                expect('pass scripts read fails notes issue-states-unread once and writes no state',
+                       (r.code, [part for part in r.parts
+                                 if part.startswith('issue-states-unread')],
+                        read('issue-states.json')),
+                       (0, ['issue-states-unread (no scripts)'], None))
             ends('pass credit reads nothing', 'credit-refused', credit='refused',
                  arrange=lambda: ran('8', minutes=5, code=1,
                                      summary=f'session {sid("8")}\nexit 1\n'
@@ -9288,6 +9366,8 @@ def selftest(junior, module):
             with scratch():
                 world = World().add('o/a', ready=[], untriaged={1: {}})
                 r = seat_pass(world)
+                # The issue-state step reads the waiting graph once in every pass that passes the
+                # GitHub floor.
                 expect('pass with nothing startable reads the waiting graph once',
                        (seated_in(r), world.waiting_reads), (['o/a'], 1))
 
@@ -10298,45 +10378,6 @@ def selftest(junior, module):
 
             def refused_part(result):
                 return [part for part in result.parts if part.startswith('watch-refused')]
-
-            def trial_pass(said='event o/r#7 trial-started\n', code=0, err='', timed_out=False,
-                           dry=False, slots=16, limit=None, unowned=0, per_owner=16, **pair):
-                """What a pass with one pair of the trial does: its calls of `trial_review.py`, the
-                parts of its line that name the trial and the starts that it counted."""
-                with scratch():
-                    watch_policy(slots=slots, limit=limit, per_owner=per_owner)
-                    if unowned:
-                        module.save_state(module.default_state_path(), {
-                            'rows': [row('none') for _ in range(unowned)], 'queue': [],
-                            'last_prune': None})
-                    path = os.path.join(folder(module), 'trial', 'pairs.json')
-                    module.save_state(path, {'pairs': [{
-                        'pull_request': 'o/r#7', 'pid': None, 'held': None, 'timeout': 60,
-                        'failed_at': None, 'tries': 0, 'comment': None, 'score': None, **pair}]})
-                    r = watching(dry=dry, answers={('next',): lambda _argv: (
-                        code, said, err, timed_out)})
-                    return ([call for call in r.commands.calls if 'trial_review.py' in call[1]],
-                            [part for part in r.parts if 'trial' in part],
-                            len(memory()['starts']))
-
-            trial = [[sys.executable, os.path.join(detached, 'script', 'trial_review.py'), 'next']]
-            expect('trial review started', trial_pass(), (trial, ['trial review o/r#7'], 1))
-            expect('trial review waits', trial_pass('trial waits: no row\n'),
-                   (trial, ['trial-waits 1 (trial waits: no row)'], 0))
-            expect('trial review failed', trial_pass('', 1, 'trial_review: bad\n'),
-                   (trial, ['trial-failed 1 (trial_review: bad)'], 0))
-            expect('trial review timeout', trial_pass('', timed_out=True),
-                   (trial, ['trial-timeout 1'], 1))
-            expect('trial review dry', trial_pass(dry=True),
-                   ([], ['trial review'], 0))
-            expect('trial review not due',
-                   [trial_pass(comment='u'), trial_pass(slots=1), trial_pass(limit=0)],
-                   [([], [], 0)] * 3)
-            expect('trial review owner cap',
-                   [trial_pass(unowned=15, slots=32, per_owner=16),
-                    trial_pass(unowned=14, slots=32, per_owner=16)],
-                   [([], ['trial-waits 1 (owner cap)'], 0),
-                    (trial, ['trial review o/r#7'], 1)])
 
             with scratch(swept=55):
                 watch_policy()
@@ -13899,12 +13940,14 @@ def selftest(junior, module):
                 with open(os.path.join(folder(module), 'pass.json'), 'w', encoding='utf-8') as f:
                     json.dump({'hand_offs': {}, 'starts': [ago(hours=1)]}, f)
 
+            # The issue-state step reads the board in the entries that pass the GitHub floor, and
+            # the daily-limit end moved after that step, so those entries now read GitHub.
             expect('sonnet limits', [
                 limit(rows=4), limit(rows=3, arrange=lambda: hand_off(a)),
                 limit(arrange=day_used),
                 limit(answered=False, arrange=lambda: hand_off(a)),
                 limit(per_owner=1), limit(rows=3),
-            ], [(0, False, []), (0, False, []), (0, False, []), (0, False, []),
+            ], [(0, False, []), (0, True, []), (0, True, []), (0, True, []),
                 (0, True, [f'sonnet-owner-cap 1']), (1, True, [f'sonnet {seat_session} '
                                                                 f'{sonnet_pr}'])])
 
@@ -14720,11 +14763,14 @@ def selftest(junior, module):
                     return len(asked) if fails else sum(
                         1 for args in gh.reads if 'query=' + stale_query in args)
 
+            # Each entry that reaches the GitHub floor now has one shared OPEN_BOARD read; the
+            # failed board read is not kept, so the first failed read and the issue-state step's
+            # read make 2.
             expect('idle reads nothing',
                    [board_reads({}), board_reads(),
                     board_reads({'minutes': 25 * 60, 'began': 27 * 60}),
                     board_reads({}, rows=3), board_reads({}, fails=True)],
-                   [1, 1, 1, 0, 1])
+                   [1, 1, 1, 1, 2])
 
             with lanes(seniors=False, answered=False, swept=None):
                 # an exit of 1 says nothing of the provider, so the credit word stays `unproven`
@@ -15214,6 +15260,27 @@ def selftest(junior, module):
                        (got, NotString.lowered, len(gh.reads), world.waiting_reads),
                        ([1, 1, 1], False, 0, 0))
 
+            with scratch():
+                class BoardFails(Board):
+                    def __init__(self, *lanes, **fields):
+                        super().__init__(*lanes, **fields)
+                        self.board_calls = 0
+
+                    def sonnet_read(self, args):
+                        if ('query=' + stale_query in args
+                                and 'q=' + open_board_text in args):
+                            self.board_calls += 1
+                            raise junior.Failure('board broke')
+                        return super().sonnet_read(args)
+
+                gh = BoardFails(world=World('o/r'))
+                round_ = Round(junior, module, None, False, now, gh, None, None, None,
+                               gh.world.scripts)
+                got = round_.board_nodes()
+                again = round_.board_nodes()
+                expect('board nodes failed read kept as empty and not reread',
+                       (got, again, gh.board_calls), ([], [], 1))
+
             def returns_order(world, bad_closing=False):
                 with scratch():
                     set_policy(slots=2)
@@ -15388,6 +15455,8 @@ def selftest(junior, module):
                                 if 'q=' + open_board_text in args)
                     return (r.code, reads, world.waiting_reads)
 
+            # The issue-state step reads the waiting graph once and reuses the one shared board
+            # read for both the hand-off and the return.
             expect('one open pull request reads one shared board and the waiting graph once',
                    [alone('hand-off'), alone('return')],
                    [(0, 1, 1), (0, 1, 1)])
@@ -17763,6 +17832,8 @@ def selftest(junior, module):
 
             with lanes():
                 blocker_world = World('nifeos/s', 'o/a')
+                # The issue-state step's graph read consumes the first failed trust read, so the
+                # blocker step still sees its own failed trust read.
                 blocker_world.trust_fails = 2
                 remember(checked={'nifeos/s': blocker_checked})
                 blocker_gh = Board(blocker_draft(), world=blocker_world)
@@ -17804,10 +17875,56 @@ def selftest(junior, module):
                 remember(checked={'nifeos/s': blocker_checked})
                 blocker_gh = Board(blocker_draft(), world=blocker_world)
                 blocker_r = blocker_pass(blocker_world, gh=blocker_gh)
+                # The issue-state step reads the graph first, so the parts carry waiting-unread and
+                # issue-states-unread; the merged blocker step also counts unblock-unread when the
+                # cached graph was not read.
                 expect('blocker unread: graph',
-                       (any(part.startswith('unblock-unread') for part in blocker_r.parts),
+                       (any(part.startswith('waiting-unread') for part in blocker_r.parts),
+                        any(part.startswith('issue-states-unread') for part in blocker_r.parts),
                         'o/a' in seated_in(blocker_r), blocker_r.code),
-                       (True, True, 0))
+                       (True, True, True, 0))
+
+            with lanes():
+                blocker_world = World('nifeos/s')
+                remember(checked={'nifeos/s': blocker_checked},
+                         seats={'nifeos/s': {'at': ago(hours=2)}})
+                seat_ran('1', 'nifeos/s', minutes=60, lane=False, started=120)
+                blocker_gh = FailingBoard(blocker_draft(), world=blocker_world)
+                blocker_r = blocker_pass(blocker_world, gh=blocker_gh)
+                expect('blocker seats after a failed issue-state board read',
+                       (blocker_gh.failed, blocker_gh.open_board_calls,
+                        blocker_world.waiting_reads,
+                        any(part.startswith('issue-states-unread')
+                            for part in blocker_r.parts),
+                        seated_in(blocker_r)),
+                       (1, 2, 1, True, ['nifeos/s']))
+
+            with scratch():
+                blocker_world = World('nifeos/s')
+                blocker_gh = Board(blocker_draft(), world=blocker_world)
+                round_ = Round(junior, module, None, False, now, blocker_gh, None, None,
+                               None, blocker_gh.world.scripts)
+                round_.board = blocker_gh.world.lanes
+                wanted = round_.waited_for(blocker_gh.world.scripts(), module.snapshot())
+                expect('waited_for reads the waiting graph when none was read',
+                       (blocker_world.waiting_reads, round_.waiting_whole,
+                        sorted(wanted),
+                        [issue['ref'] for issue, _pull, _between
+                         in wanted.get('nifeos/s', [])]),
+                       (1, True, ['nifeos/s'], ['nifeos/s#1']))
+
+            with scratch():
+                blocker_world = World('nifeos/s')
+                blocker_world.waiting_fails = 'boom'
+                blocker_gh = Board(blocker_draft(), world=blocker_world)
+                round_ = Round(junior, module, None, False, now, blocker_gh, None, None,
+                               None, blocker_gh.world.scripts)
+                round_.board = blocker_gh.world.lanes
+                wanted = round_.waited_for(blocker_gh.world.scripts(), module.snapshot())
+                expect('waited_for notes a failed waiting graph read when none was read',
+                       (blocker_world.waiting_reads, round_.waiting_whole, wanted,
+                        round_.tally),
+                       (1, False, {}, {('unblock-unread', 'boom'): 1}))
 
             with lanes():
                 blocker_world = World('nifeos/s', 'o/a')
@@ -18831,9 +18948,11 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                 second = (issue_refs(r2), 'issue-rests 1' in r2.parts, len(world.test_4))
                 dry = issue_pass(issue_board(world=world), minutes=1, dry=True)
                 skipped = [line for line in dry.lines if line.startswith('skip issue ')]
+                # The issue-state step reads test 4 once for issue #1 before the issue step reads
+                # it, so each count is one more than before.
                 expect('issue skip: an open pull request is left and rests',
                        (first[0], first[1] == {'at': stamp(now)}, first[2], second, skipped),
-                       ([], True, 1, ([], True, 1),
+                       ([], True, 2, ([], True, 3),
                         ['skip issue nifeos/s#1 it rests']))
 
             real_private = junior.private_reason
@@ -19145,10 +19264,12 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                                              for n in range(1, 7)})
                 issue_policy(world, slots=1)
                 r = issue_pass(issue_board(world=world))
+                # The issue-state step reads test 4 for the six candidates before the issue step
+                # reads it once for issue #1, so the count is one more than before.
                 expect('issue start: the proof limit',
                        (issue_refs(r), 'issue-free 1 (proof-limit)' in r.parts,
                         sorted(memory().get('opus_issues') or {}), len(world.test_4)),
-                       ([], True, [f'nifeos/s#{n}' for n in range(1, 6)], 1))
+                       ([], True, [f'nifeos/s#{n}' for n in range(1, 6)], 2))
 
             with lanes(seniors=False):
                 world = issue_world([1])
@@ -20701,6 +20822,126 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
             expect('silent pass line opencode',
                    (child_active, child_over, tool_within, tool_over, bad_store, old_log),
                    ((0, []), (0, True), (0, []), (0, True), (0, True), (0, [])))
+
+            # -- the wake step --
+            class WakeStub:
+                def __init__(self, notes):
+                    self.notes = notes
+                    self.calls = []
+
+                def wake(self, junior_, directory, now_, started, dry=False, **options):
+                    self.calls.append((junior_, directory, now_, started, dry, options))
+                    return list(self.notes)
+
+            woke_note = f'woke {sid("w")} 2026-12-01T12:00:00Z'
+            with scratch():
+                set_policy(slots=1)
+                live_row_state()
+                stub = WakeStub([woke_note])
+                r = passing(Board(), wake=stub)
+                call = stub.calls[0] if stub.calls else (None, None, None, None, None, {})
+                expect('wake step note on the pass line',
+                       (r.code, woke_note in r.parts, len(stub.calls), call[1], call[3],
+                        call[4]),
+                       (0, True, 1, folder(module), True, False))
+
+            with scratch():
+                set_policy(slots=1)
+                state_with(gate={'state': 'paused', 'since': ago(hours=1)})
+                stopped_note = f'wake-stopped {sid("w")} 2026-12-01T12:05:00Z'
+                stub = WakeStub([stopped_note])
+                r = passing(Board(), wake=stub)
+                call = stub.calls[0] if stub.calls else (None, None, None, None, None, {})
+                expect('wake step runs before the paused return',
+                       (r.code, len(stub.calls), call[3], stopped_note in r.parts,
+                        r.parts[-1] if r.parts else None),
+                       (0, 1, False, True, 'paused'))
+
+            with scratch():
+                set_policy(slots=1)
+                live_row_state()
+                module.snapshot()
+
+                def folder_files():
+                    path = folder(module)
+                    if not os.path.isdir(path):
+                        return {}
+                    found = {}
+                    for name in sorted(os.listdir(path)):
+                        with open(os.path.join(path, name), 'rb') as handle:
+                            found[name] = handle.read()
+                    return found
+
+                before = folder_files()
+                stub = WakeStub([f'would-wake {sid("w")} 2026-12-01T12:00:00Z'])
+                r = passing(Board(), dry=True, wake=stub)
+                after = folder_files()
+                call = stub.calls[0] if stub.calls else (None, None, None, None, None, {})
+                expect('wake step on a dry pass writes nothing',
+                       (r.code, len(stub.calls), call[4], before == after),
+                       (0, 1, True, True))
+
+            if os.path.isdir('/proc'):
+                with scratch() as home:
+                    set_policy(slots=1)
+                    live_row_state()
+                    wake_session = sid('w')
+                    store_path = os.environ['OPENCODE_DB']
+                    os.makedirs(os.path.dirname(store_path), exist_ok=True)
+                    with contextlib.closing(sqlite3.connect(store_path)) as db:
+                        db.execute('create table session_v2 (id text, parent_id text, '
+                                   'directory text, time_updated integer, '
+                                   'time_created integer, agent text)')
+                        db.execute('create table session_message (id text, session_id text, '
+                                   'type text, seq integer, time_created integer, data text)')
+                        db.execute('insert into session_v2 values (?, ?, ?, ?, ?, ?)',
+                                   (wake_session, None, os.getcwd(), ms(now), ms(now),
+                                    'orchestrator'))
+                        db.execute('insert into session_message values (?, ?, ?, ?, ?, ?)',
+                                   ('m1', wake_session, 'idle', 1,
+                                    ms(now - datetime.timedelta(minutes=15)), None))
+                        db.commit()
+                    bin_dir = os.path.join(home, 'bin')
+                    os.makedirs(bin_dir, exist_ok=True)
+                    tmux_log = os.path.join(home, 'tmux.log')
+                    screen_lines = ['  \u2503', '  \u2503 Orchestrator',
+                                    '  \u2579' + '\u2580' * 80]
+                    tmux_script = (
+                        f'#!{sys.executable}\n'
+                        'import json, sys\n'
+                        f'with open({tmux_log!r}, "a") as handle:\n'
+                        '    handle.write(json.dumps(sys.argv[1:]) + "\\n")\n'
+                        'args = sys.argv[1:]\n'
+                        'if "list-clients" in args:\n'
+                        '    print("client")\n'
+                        'elif "display-message" in args and "-p" in args:\n'
+                        '    print("0")\n'
+                        'elif "capture-pane" in args:\n'
+                        + ''.join(f'    print({line!r})\n' for line in screen_lines))
+                    tmux_path = os.path.join(bin_dir, 'tmux')
+                    with open(tmux_path, 'w', encoding='utf-8') as handle:
+                        handle.write(tmux_script)
+                    os.chmod(tmux_path, 0o755)
+                    old_path = os.environ.get('PATH')
+                    os.environ['PATH'] = bin_dir + os.pathsep + (old_path or '')
+                    child = subprocess.Popen(
+                        ['opencode', '-c', 'import time; time.sleep(120)', '--standalone',
+                         '--session', wake_session],
+                        executable=sys.executable,
+                        env={**os.environ, 'TMUX': '/sock,1,0', 'TMUX_PANE': '%5'},
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    try:
+                        r = passing(Board())
+                        pass_log = read('pass.log') or ''
+                        got = (r.code, f'woke {wake_session} {stamp(now)}' in pass_log)
+                    finally:
+                        child.kill()
+                        child.wait()
+                        if old_path is None:
+                            os.environ.pop('PATH', None)
+                        else:
+                            os.environ['PATH'] = old_path
+                    expect('wake real module wakes a live orchestrator session', got, (0, True))
 
             # -- the security tests of the passes --
 

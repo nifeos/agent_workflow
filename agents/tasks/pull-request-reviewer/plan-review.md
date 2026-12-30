@@ -53,6 +53,10 @@ specification names at the base, and the code around it, and check each item:
    - the role has no recorded sessions, and the plan neither says so nor names how it will measure
      before the change is enforced, for example by reporting would-be refusals without refusing
      them.
+10. **One piece of work.** When the specification needs several pull requests, each part has its
+    own issue as `skills/writing/one-piece.md`, "Several pull requests are split before the first
+    one opens", says. A specification that leaves a part without an issue is a Blocking finding,
+    and the verdict is `hand off after the blocking items`.
 
 A plan review reads the proofs, tests and falsification patches that the specification touches. It
 does not run a whole suite of them: no full `cargo kani`, no whole falsification run, no complete
