@@ -6463,6 +6463,39 @@ def selftest(junior, module):
                        (r.code, r.commands.calls, bool(r.gh.calls), r.parts[-1],
                         'credit answers' in r.parts),
                        (0, [], True, 'daily-limit', True))
+
+            with scratch():
+                used_up()
+                world = World().add('o/r', ready=[1], fields={1: {'status': 'Todo'}})
+                old_free = ago(hours=25)
+                with open(os.path.join(folder(module), 'issue-states.json'), 'w',
+                          encoding='utf-8') as f:
+                    json.dump({'at': old_free,
+                               'counts': {'working': 0, 'free': 0, 'waits-issue': 0,
+                                          'waits-person': 0, 'waits-date': 0},
+                               'alarms': [], 'kinds': {},
+                               'free_since': {'o/r#1': old_free}}, f)
+                r = once(gh=Allowance(world=world))
+                saved_state = json.loads(read('issue-states.json'))
+                free_alarm = next((alarm for alarm in saved_state['alarms']
+                                   if alarm['key'] == 'free-waiting:o/r#1'), None)
+                expect('pass daily limit saves the free-waiting reason',
+                       (r.code, r.parts[-1], free_alarm['reason'] if free_alarm else None,
+                        saved_state['free_since'].get('o/r#1')),
+                       (0, 'daily-limit', 'the daily limit is reached', old_free))
+
+            with scratch():
+                used_up()
+
+                def no_scripts():
+                    raise junior.Failure('no scripts')
+
+                r = once(scripts=no_scripts)
+                expect('pass scripts read fails notes issue-states-unread once and writes no state',
+                       (r.code, [part for part in r.parts
+                                 if part.startswith('issue-states-unread')],
+                        read('issue-states.json')),
+                       (0, ['issue-states-unread (no scripts)'], None))
             ends('pass credit reads nothing', 'credit-refused', credit='refused',
                  arrange=lambda: ran('8', minutes=5, code=1,
                                      summary=f'session {sid("8")}\nexit 1\n'
@@ -14885,6 +14918,27 @@ def selftest(junior, module):
                        (got, NotString.lowered, len(gh.reads), world.waiting_reads),
                        ([1, 1, 1], False, 0, 0))
 
+            with scratch():
+                class BoardFails(Board):
+                    def __init__(self, *lanes, **fields):
+                        super().__init__(*lanes, **fields)
+                        self.board_calls = 0
+
+                    def sonnet_read(self, args):
+                        if ('query=' + stale_query in args
+                                and 'q=' + open_board_text in args):
+                            self.board_calls += 1
+                            raise junior.Failure('board broke')
+                        return super().sonnet_read(args)
+
+                gh = BoardFails(world=World('o/r'))
+                round_ = Round(junior, module, None, False, now, gh, None, None, None,
+                               gh.world.scripts)
+                got = round_.board_nodes()
+                again = round_.board_nodes()
+                expect('board nodes failed read kept as empty and not reread',
+                       (got, again, gh.board_calls), ([], [], 1))
+
             def returns_order(world, bad_closing=False):
                 with scratch():
                     set_policy(slots=2)
@@ -17307,6 +17361,21 @@ def selftest(junior, module):
                         any(part.startswith('issue-states-unread') for part in blocker_r.parts),
                         'o/a' in seated_in(blocker_r), blocker_r.code),
                        (True, True, True, 0))
+
+            with lanes():
+                blocker_world = World('nifeos/s')
+                remember(checked={'nifeos/s': blocker_checked},
+                         seats={'nifeos/s': {'at': ago(hours=2)}})
+                seat_ran('1', 'nifeos/s', minutes=60, lane=False, started=120)
+                blocker_gh = FailingBoard(blocker_draft(), world=blocker_world)
+                blocker_r = blocker_pass(blocker_world, gh=blocker_gh)
+                expect('blocker reads the graph itself after a failed issue-state board read',
+                       (blocker_gh.failed, blocker_gh.open_board_calls,
+                        blocker_world.waiting_reads,
+                        any(part.startswith('issue-states-unread')
+                            for part in blocker_r.parts),
+                        seated_in(blocker_r)),
+                       (1, 2, 1, True, ['nifeos/s']))
 
             with lanes():
                 blocker_world = World('nifeos/s', 'o/a')

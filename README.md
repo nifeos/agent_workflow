@@ -1532,15 +1532,11 @@ days after it was first seen, and `findings: unread` when its state cannot be re
 prints the issue states from `issue-states.json`: `issue states working <n> free <n> waits-issue
 <n> waits-person <n> waits-date <n>, read <at>` and one `alarm <key> <kind> <reason>` line per
 alarm, or `issue states: no pass has read them` or `issue states: unread`
-(`script/orchestrator_issue_states.py`). A pass runs that check at most once a UTC day, records
-its findings in `findings.json` in the pass folder, and notes `findings <n>` on its line when it
-found any. A pass that passes the GitHub floor reads the open issues and the open pull-request
-board, once each for the pass (5 GraphQL requests for the 460 open issues measured on 2026-12-30
-and 1 for the 31 open pull requests), reads comments for the issues with a person-hold label (one
-request for each 20 person-hold issues in a repository, at least one for each repository that holds
-one), and reads test 4 for the issues that states 1 to 4 and `not-triaged` do not settle (one
-request for each 20 of them in a repository, at least one for each repository that holds one);
-`script/orchestrator status` makes no GitHub read.
+(`script/orchestrator_issue_states.py`). A pass runs the daily wait check at most once a UTC day,
+records its findings in `findings.json` in the pass folder, and notes `findings <n>` on its line
+when it found any. A pass that passes the GitHub floor reads the open issues, the open
+pull-request board, the comments of person-hold issues and test 4 as the cost paragraph below says;
+`script/orchestrator status` makes no GitHub read for these lines.
 
 A pass also computes a state for every accepted issue and every open issue an accepted issue or an
 open pull request waits for, from the waiting graph and the open pull-request board it already
@@ -1574,10 +1570,20 @@ does to a pass, and every pass adds one line to `pass.log`, beside the orchestra
 An idle pass costs 1 REST request and, for each full 50 repositories with a ledger, 4 GraphQL points
 and about 1 for a small remainder, and once an hour 1 search request; at a pass every 5 minutes that
 is 288 REST requests a day and 288 times those GraphQL points. A pass with a free slot also reads
-the trust lists, the whole waiting graph and the proofs of the issues it starts. With a slot free, a start left and
-the credit, the Sonnet seniors, the idle lanes, the reviews, the standing lanes and the ready watch
-targets share one read of the open pull requests, about 3 GraphQL points for each 50, and, while
-a lane has a STOP or waits for a review of itself, 2 REST requests for the member lists. Before
+the trust lists, the whole waiting graph and the proofs of the issues it starts. In every pass that
+passes the GitHub floor, including a pass at the daily limit, the Sonnet seniors, the idle lanes, the
+reviews, the standing lanes, the ready watch targets and the issue-state step share one read of the
+open pull requests, about 3 GraphQL points for each 50. The member lists cost 2 REST requests at the
+measured two organizations: the reviews read them while a lane has a STOP or waits for a review of
+itself, and the issue-state step reads them through `Round.review_trust` for
+`stale.wait_author_trusted`, shared with the reviews when they read it. The issue-state step also
+reads the comments of person-hold issues (one GraphQL request for each 20 in a repository, at least
+one for each repository that holds one) and test 4 for the issues that states 1 to 4 and
+`not-triaged` do not settle (one request for each 20 in a repository, at least one for each
+repository that holds one, halved on failure). At the measured snapshot that is 27 calls of `gh`
+for comments and test 4 in every pass that reaches the step (5 comments and 22 test 4), and up to 4
+more for the board (1), the open issues (1 paginated call) and the member lists (2) when nothing
+else read them. Before
 it starts a watch run for a ready target it reads that pull request's review threads, one GraphQL
 request and one more for each further 100 threads; a failed read or an unresolved thread starts
 none. It also makes one

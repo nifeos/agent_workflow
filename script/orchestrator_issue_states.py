@@ -78,7 +78,9 @@ BUGS. A pass with no credit and no waiting review ends before this step, so it c
 and `status` shows an older `read <at>`. A start by another fleet (`script/fleet_claim.py`) is not
 seen as `working` until its pull request is open. The board holds every open public, unarchived
 pull request of the trusted organizations, so an absent open pull request is private or archived
-and no read says which. The waiting graph search reads at most 1000 open issues.
+and no read says which. The waiting graph search reads at most 1000 open issues. A circle's key
+and `refs` name private issues even though its reason writes `a private repository`, so a caller
+that writes public text must not copy them.
 
 Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#998.
 """
@@ -1333,24 +1335,27 @@ def selftest():
         class ReadFailed(Exception):
             pass
 
-        def __init__(self, folder):
+        def __init__(self, folder, sessions=()):
             self._folder = folder
+            self._sessions = list(sessions)
 
         def folder(self, _module):
             return self._folder
 
         def session_states(self, _junior):
-            return []
+            return list(self._sessions)
 
     class FakeModule:
-        def __init__(self, folder):
+        def __init__(self, folder, snapshot=None, alive=()):
             self._folder = folder
+            self._snapshot = snapshot or {'rows': [], 'queue': []}
+            self._alive = set(alive)
 
         def snapshot(self):
-            return {'rows': [], 'queue': []}
+            return self._snapshot
 
-        def is_alive(self, _pid):
-            return False
+        def is_alive(self, pid):
+            return pid in self._alive
 
         def default_state_path(self):
             return os.path.join(self._folder, 'state.json')
@@ -1371,8 +1376,9 @@ def selftest():
         LANE_ROLES = ('senior-engineer', 'lane')
         STALE_LANES_PATH = '/nonexistent/stale_lanes'
 
-        def __init__(self, passing):
+        def __init__(self, passing, running=()):
             self.passing = passing
+            self.running = set(running)
 
         def load_beside(self, name, _path):
             if name == 'stale_lanes':
@@ -1389,27 +1395,31 @@ def selftest():
         def load_sonnet_fallback(self):
             return fallback
 
-        def launcher_running(self, _session):
-            return False
+        def launcher_running(self, session):
+            return session in self.running
 
     class FakeRound:
         def __init__(self, folder, passing, graph, nodes, comments_fail=None,
                      refusals_fail=None, comments_fail_multi=False, refusals_fail_multi=False,
-                     board_fail=None, trust_fail=None, dry=False, notes=None, tally=None):
+                     board_fail=None, trust_fail=None, dry=False, notes=None, tally=None,
+                     at=None, starts=(), word='-', snapshot=None, alive=(), running=(),
+                     comments_by_number=None):
             self.notes = list(notes or [])
             self.tally = dict(tally or {})
-            self.memory = {'starts': []}
-            self.word = '-'
+            self.memory = {'starts': list(starts)}
+            self.word = word
             self.dry = dry
             self.board = None
             self.open_board_nodes = None
             self.passing = passing
-            self.junior = FakeJunior(passing)
-            self.module = FakeModule(folder)
+            self.junior = FakeJunior(passing, running)
+            self.module = FakeModule(folder, snapshot, alive)
             self.sonnets = FakeSonnets(passing, nodes, board_fail)
             self.graph = graph
             self.trust_fail = trust_fail
             self.trusted = trusted
+            self._at = now if at is None else at
+            self.comments_by_number = dict(comments_by_number or {})
             self.gh_read = self.make_reader(
                 comments_fail=comments_fail, refusals_fail=refusals_fail,
                 comments_fail_multi=comments_fail_multi,
@@ -1417,7 +1427,7 @@ def selftest():
             self.calls = []
 
         def clock(self):
-            return now
+            return self._at
 
         def load_step(self, name):
             if name == 'orchestrator_sonnets':
@@ -1454,8 +1464,9 @@ def selftest():
                     if comments_fail_multi and len(aliases) > 1:
                         raise deps.Failure('comments multi failed')
                     data = {}
-                    for alias, _number in aliases:
-                        data[alias] = {'comments': {'nodes': []}}
+                    for alias, number in aliases:
+                        data[alias] = {'comments': {
+                            'nodes': list(round_.comments_by_number.get(int(number), []))}}
                     return json.dumps({'data': {'repository': data}})
                 if query == deps.REFUSALS_QUERY or 'fragment refusals' in query:
                     if refusals_fail is not None:
@@ -1610,6 +1621,130 @@ def selftest():
         expect('case 9: a dry run makes the reads and writes no file',
                (dry_result, os.path.exists(existing), bool(dry_round.calls)),
                ((2, 5, False), False, True))
+
+    # 10. the pass step feeds every rule into the saved state.
+    def step_node(number, body='**Lane:** x', author='m', fork=False, closes=(),
+                  comment_nodes=()):
+        return {
+            'number': number, 'repository': {'nameWithOwner': 'o/r'},
+            'headRefName': 'lane/x', 'isDraft': False, 'isCrossRepository': fork,
+            'body': body, 'author': {'__typename': 'User', 'login': author},
+            'pull_request': f'o/r#{number}',
+            'closingIssuesReferences': {'nodes': [
+                {'number': close, 'repository': {'nameWithOwner': 'o/r'}}
+                for close in closes]},
+            'labels': {'nodes': []}, 'comments': {'nodes': list(comment_nodes)},
+            'reviews': {'nodes': []}, 'createdAt': '2026-12-01T00:00:00Z',
+            'lastEditedAt': None,
+        }
+
+    step_issues = [
+        issue(1, labels=('triaged',)), issue(2, labels=('triaged',)),
+        issue(3, labels=('triaged',)), issue(4, labels=('triaged',)),
+        issue(5, labels=('triaged',)),
+        issue(6, status='Backlog', labels=('triaged',)),
+        issue(7, status='Backlog', labels=('triaged',)),
+        issue(8, status='Backlog', labels=('triaged',), open_sub_issues=1),
+        issue(9, status='Backlog', labels=('triaged',), open_sub_issues=1),
+        issue(10, labels=('needs-owner',)),
+        issue(11, labels=('triaged',)), issue(12, labels=('triaged',)),
+        issue(13, labels=('triaged',)),
+    ]
+    step_graph = {
+        'issues': as_map(step_issues),
+        'edges': [('o/r#11', 'o/r#12', False), ('o/r#12', 'o/r#11', False)],
+    }
+    step_nodes = [
+        step_node(90, body='**Lane:** x\nPart of #4'),
+        step_node(91, closes=(5,)),
+        step_node(92, body='**Lane:** x\nPart of #6', closes=(6,), fork=True),
+        step_node(93, body='**Lane:** x\nPart of #7', closes=(7,), author='outsider'),
+        step_node(94, body='**Lane:** x\nBlocked-by: o/r#8'),
+        step_node(95, comment_nodes=({
+            'body': 'WAITING o/r#9', 'createdAt': '2026-12-01T10:00:00Z',
+            'author': {'__typename': 'User', 'login': 'm'},
+            'lastEditedAt': None, 'editor': None},)),
+    ]
+    step_snapshot = {
+        'rows': [{'pid': 101, 'lane': 'o/r#1'}],
+        'queue': [{'args': {'agent': 'lane', 'issue': 'o/r#2'}}],
+    }
+    step_sessions = [{'agent': 'lane', 'session': 'ses_live', 'issue': 'o/r#3'}]
+    step_kwargs = {
+        'snapshot': step_snapshot, 'alive': {101}, 'running': {'ses_live'},
+        'comments_by_number': {10: [comment('Ask: who?')]},
+    }
+    with tempfile.TemporaryDirectory() as temp:
+        passing = FakePassing(temp, step_sessions)
+        round_ = FakeRound(temp, passing, step_graph, step_nodes, **step_kwargs)
+        result = issue_states(round_, passing, scripts, 0, 10, 5)
+        status, saved = read_state(temp)
+        expect('case 10: first pass feeds live lanes, board links and waits',
+               (result, status, saved['counts']),
+               ((0, 5, False), 'ok',
+                {WORKING: 5, FREE: 1, WAITS_ISSUE: 4, WAITS_PERSON: 1, WAITS_DATE: 0}))
+        expect('case 10: first pass circle alarm, kinds and free_since',
+               (saved['alarms'], saved['kinds'], saved['free_since']),
+               ([{'key': 'circle:o/r#11->o/r#12', 'kind': CIRCLE, 'issue': None,
+                  'refs': ['o/r#11', 'o/r#12', 'o/r#11'],
+                  'reason': 'circle o/r#11 -> o/r#12 -> o/r#11',
+                  'first_seen': stamp(now)}],
+                {CIRCLE: {'count': 1, 'last': stamp(now),
+                          'key': 'circle:o/r#11->o/r#12'}},
+                {'o/r#13': stamp(now)}))
+        expect('case 10: first pass status lines', status_lines(temp, now),
+               [f'issue states working 5 free 1 waits-issue 4 waits-person 1 waits-date 0, '
+                f'read {stamp(now)}',
+                'alarm circle:o/r#11->o/r#12 circle circle o/r#11 -> o/r#12 -> o/r#11'])
+
+        later = now + datetime.timedelta(hours=25)
+        round_ = FakeRound(temp, passing, step_graph, step_nodes, at=later,
+                           starts=[stamp(now - datetime.timedelta(hours=1))],
+                           **step_kwargs)
+        result = issue_states(round_, passing, scripts, 1, 1, 5)
+        status, saved = read_state(temp)
+        free_alarm = next((alarm for alarm in saved['alarms']
+                           if alarm['key'] == 'free-waiting:o/r#13'), None)
+        circle_alarm = next((alarm for alarm in saved['alarms']
+                             if alarm['key'] == 'circle:o/r#11->o/r#12'), None)
+        expect('case 10: a second pass 25 hours later keeps first_seen and free_since',
+               (result, status, saved['counts'], saved['free_since'],
+                circle_alarm['first_seen'] if circle_alarm else None,
+                free_alarm['first_seen'] if free_alarm else None,
+                free_alarm['reason'] if free_alarm else None,
+                saved['kinds']),
+               ((1, 5, False), 'ok',
+                {WORKING: 5, FREE: 1, WAITS_ISSUE: 4, WAITS_PERSON: 1, WAITS_DATE: 0},
+                {'o/r#13': stamp(now)}, stamp(now), stamp(later),
+                'the daily limit is reached',
+                {CIRCLE: {'count': 1, 'last': stamp(now),
+                          'key': 'circle:o/r#11->o/r#12'},
+                 FREE_WAITING: {'count': 1, 'last': stamp(later),
+                                'key': 'free-waiting:o/r#13'}}))
+        expect('case 10: second pass status lines', status_lines(temp, later),
+               [f'issue states working 5 free 1 waits-issue 4 waits-person 1 waits-date 0, '
+                f'read {stamp(later)}',
+                'alarm circle:o/r#11->o/r#12 circle circle o/r#11 -> o/r#12 -> o/r#11',
+                'alarm free-waiting:o/r#13 free-waiting the daily limit is reached'])
+
+    with tempfile.TemporaryDirectory() as temp:
+        passing = FakePassing(temp, step_sessions)
+        old_free = stamp(now - datetime.timedelta(hours=25))
+        save_state(temp, {
+            'at': old_free, 'counts': {word: 0 for word in STATES}, 'alarms': [],
+            'kinds': {}, 'free_since': {'o/r#13': old_free}})
+        round_ = FakeRound(temp, passing, step_graph, step_nodes, word='refused',
+                           **step_kwargs)
+        result = issue_states(round_, passing, scripts, 1, 10, 0)
+        status, saved = read_state(temp)
+        free_alarm = next((alarm for alarm in saved['alarms']
+                           if alarm['key'] == 'free-waiting:o/r#13'), None)
+        expect('case 10: a credit pass gives the credit free-waiting reason',
+               (result, status, saved['free_since'],
+                free_alarm['reason'] if free_alarm else None,
+                free_alarm['first_seen'] if free_alarm else None),
+               ((1, 0, False), 'ok', {'o/r#13': old_free},
+                'the credit word refused allows no start', stamp(now)))
 
     for failure in failures:
         print(f'orchestrator_issue_states selftest: {failure}', file=sys.stderr)
