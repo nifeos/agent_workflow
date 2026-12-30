@@ -16421,6 +16421,156 @@ def selftest_helpers(expect):
                     in '\n'.join(notes19),
                     start_j19.returncode, (state19 or {}).get('owner'), claude_owner19),
                    (True, 0, claude_owner19, claude_owner19))
+
+            # 20: a continue --slot for a junior refuses what it cannot admit.
+            group('f', policies['two'], gh_plain_dir)
+            ids20 = load_agent_id()
+            ledger20 = ids20.default_ledger()
+            senior20 = 'ses_a0b1c2d3e4f5a6b7c8d9e0f1a2'
+            senior20_agent = ids20.mint(ledger20, None, 'opencode', handle=senior20,
+                                        model=FLASH, agent_type='senior-engineer')
+            senior20_owner = owner_of(ids20, senior20_agent)
+            junior20 = 'ses_a0b1c2d3e4f5a6b7c8d9e0f1a3'
+            ids20.mint(ledger20, senior20_agent, 'opencode', handle=junior20,
+                       model=FLASH, agent_type=AGENT)
+            not_junior20 = 'ses_a0b1c2d3e4f5a6b7c8d9e0f1a4'
+            ids20.mint(ledger20, None, 'opencode', handle=not_junior20, model=FLASH,
+                       agent_type='senior-engineer')
+            other20_agent = ids20.mint(ledger20, None, 'opencode', model=FLASH,
+                                       agent_type='senior-engineer')
+            wrong_parent20 = 'ses_a0b1c2d3e4f5a6b7c8d9e0f1a5'
+            ids20.mint(ledger20, other20_agent, 'opencode', handle=wrong_parent20,
+                       model=FLASH, agent_type=AGENT)
+            message20 = os.path.join(tmp, 'message-20')
+            with open(message20, 'w', encoding='utf-8') as f:
+                f.write('carry on')
+            state20_base = {
+                'session': junior20, 'status': 'ended', 'exit': 0, 'summary': '',
+                'model': FLASH, 'ended': utc_now(), 'agent': AGENT,
+                'owner': senior20_owner, 'worktree': worktree, 'pull_request': 'o/r#1',
+                'branch': 'lane/x', 'base': '', 'runs': 1, 'helper_of': senior20,
+            }
+            for name20 in (junior20, not_junior20, wrong_parent20):
+                write_state(session_path(name20, '.json'),
+                            dict(state20_base, session=name20))
+
+            def rows20(any_rows=True):
+                slot_rows = [{'session': senior20, 'owner': senior20_owner, 'lane': 'l',
+                              'pid': os.getpid(), 'started': utc_now(),
+                              'heartbeat': utc_now(), 'dir': worktree, 'writes': True}] \
+                    if any_rows else []
+                orchestrator.save_state(state_path(), {'rows': slot_rows, 'queue': [],
+                                                       'last_prune': None})
+
+            rows20()
+
+            def nothing20(any_rows=True):
+                snap = snapshot()
+                state_now = read_state(session_path(junior20, '.json')) or {}
+                return (len(orchestrator.helpers(snap)),
+                        [row.get('session') for row in snap['rows']],
+                        len(snap['queue']), launcher_running(junior20),
+                        state_now.get('status'))
+
+            def cont20(session=junior20, **env):
+                return run('continue', worktree, session, message20, '--detach', '--slot',
+                           senior20, '--pull-request', 'o/r#1', **env)
+
+            continue_wrapper = os.path.join(tmp, 'continue-wrapper-20.py')
+            with open(continue_wrapper, 'w', encoding='utf-8') as f:
+                f.write('import importlib.machinery, importlib.util, os, sys\n'
+                        'sys.dont_write_bytecode = True\n'
+                        f'path = {script!r}\n'
+                        "loader = importlib.machinery.SourceFileLoader('opencode_junior', path)\n"
+                        "spec = importlib.util.spec_from_loader('opencode_junior', loader)\n"
+                        'module = importlib.util.module_from_spec(spec)\n'
+                        'loader.exec_module(module)\n'
+                        'orchestrator = module.load_orchestrator()\n'
+                        'module.load_orchestrator = lambda *a, **k: orchestrator\n'
+                        'mode = os.environ.get("CONTINUE_TEST_PATCH")\n'
+                        'if mode == "policy-gate":\n'
+                        '    def load_policy(*a, **k):\n'
+                        '        raise orchestrator.GateClosed("fleet paused for helper 20")\n'
+                        '    orchestrator.load_policy = load_policy\n'
+                        'elif mode == "credit-error":\n'
+                        '    def credit_state(*a, **k):\n'
+                        '        raise orchestrator.Error("credit unreadable for helper 20")\n'
+                        '    orchestrator.credit_state = credit_state\n'
+                        'elif mode == "admit-gate":\n'
+                        '    def admit_helper(*a, **k):\n'
+                        '        raise orchestrator.GateClosed("admission gate for helper 20")\n'
+                        '    orchestrator.admit_helper = admit_helper\n'
+                        'elif mode == "admit-error":\n'
+                        '    def admit_helper(*a, **k):\n'
+                        '        raise orchestrator.Error("admission error for helper 20")\n'
+                        '    orchestrator.admit_helper = admit_helper\n'
+                        'elif mode == "detach-fail":\n'
+                        '    def detach(*a, **k):\n'
+                        '        raise module.Failure("detach failed for helper 20")\n'
+                        '    module.detach = detach\n'
+                        'elif mode == "detach-release-fail":\n'
+                        '    def detach(*a, **k):\n'
+                        '        raise module.Failure("detach failed for helper 20")\n'
+                        '    module.detach = detach\n'
+                        '    def release(*a, **k):\n'
+                        '        raise orchestrator.Error("release failed for helper 20")\n'
+                        '    orchestrator.release = release\n'
+                        "sys.exit(module.main(['opencode_junior', *sys.argv[1:]]))\n")
+
+            def wrapped20(mode, **env):
+                return subprocess.run(
+                    [sys.executable, continue_wrapper, 'continue', worktree, junior20,
+                     message20, '--detach', '--slot', senior20, '--pull-request', 'o/r#1'],
+                    env=dict(os.environ, CONTINUE_TEST_PATCH=mode, **env),
+                    stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+
+            got20, want20 = [], []
+
+            def refusal20(result, line, code=1, any_rows=True):
+                got20.append((result.returncode, result.stderr.split('\n')[0],
+                              nothing20(any_rows)))
+                want20.append((code, f'opencode_junior: {line}',
+                               (0, [senior20] if any_rows else [], 0, False, 'ended')))
+
+            bad_ledger20 = os.path.join(tmp, 'ledger-20')
+            os.mkdir(bad_ledger20)
+            refusal20(cont20(AGENT_WORKFLOW_LEDGER=bad_ledger20),
+                      f'cannot read the agent ledger {bad_ledger20}: Is a directory')
+            junior_message20 = f'--slot needs a junior of {senior20_agent}, the agent of that slot'
+            refusal20(cont20(not_junior20), junior_message20)
+            refusal20(cont20(wrong_parent20), junior_message20)
+            wrong_pr_state20 = dict(state20_base, pull_request='o/r#2')
+            write_state(session_path(junior20, '.json'), wrong_pr_state20)
+            refusal20(cont20(), "--slot's junior worked on o/r#2, not o/r#1")
+            write_state(session_path(junior20, '.json'), state20_base)
+            missing_policy20 = os.path.join(tmp, 'missing-policy-20.toml')
+            refusal20(cont20(AGENT_WORKFLOW_ORCHESTRATOR=missing_policy20),
+                      f'{missing_policy20}: no such policy file')
+            refusal20(wrapped20('policy-gate'), 'fleet paused for helper 20', code=2)
+            refusal20(wrapped20('credit-error'), 'credit unreadable for helper 20')
+            rows20(any_rows=False)
+            refusal20(cont20(FAKE_OPENCODE_EXPORT='1',
+                             FAKE_OPENCODE_EXPORT_DIRECTORY=worktree),
+                      f'helper not admitted ({senior20} holds no slot); a helper is never queued',
+                      any_rows=False)
+            rows20()
+            refusal20(wrapped20('admit-gate', FAKE_OPENCODE_EXPORT='1',
+                                FAKE_OPENCODE_EXPORT_DIRECTORY=worktree),
+                      'admission gate for helper 20', code=2)
+            refusal20(wrapped20('admit-error', FAKE_OPENCODE_EXPORT='1',
+                                FAKE_OPENCODE_EXPORT_DIRECTORY=worktree),
+                      'admission error for helper 20')
+            refusal20(wrapped20('detach-fail', FAKE_OPENCODE_EXPORT='1',
+                                FAKE_OPENCODE_EXPORT_DIRECTORY=worktree),
+                      'detach failed for helper 20')
+            release_fail20 = wrapped20('detach-release-fail', FAKE_OPENCODE_EXPORT='1',
+                                       FAKE_OPENCODE_EXPORT_DIRECTORY=worktree)
+            got20.append((release_fail20.returncode, release_fail20.stderr.split('\n')[0],
+                          len(helpers_now()), launcher_running(junior20)))
+            want20.append((1, 'opencode_junior: release failed for helper 20', 1, False))
+            rows20()
+            expect('helper 20 a continue --slot for a junior refuses what it cannot admit',
+                   (tuple(got20),), (tuple(want20),))
     finally:
         for proc in procs:
             if proc.poll() is None:
