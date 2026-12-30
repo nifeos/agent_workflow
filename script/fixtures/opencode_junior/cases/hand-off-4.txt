@@ -1,0 +1,3 @@
+hand-off 36 a worktree of another repository is refused
+hand-off 37 a worktree whose lane.owner is not the junior is refused
+hand-off 38 a worktree whose lane.owner is the junior is accepted

@@ -1145,14 +1145,14 @@ to do first among what the session may do already: it never raises a limit of th
 changes a model, a review rule or another gate, or allows what the session's definition or this
 skill forbids. The session leaves such a direction undone and says so in its reply.
 
-A red main lifts a repository's rest. Whoever or whatever files the issue for a red main, a failure
-that every pull request there meets, sets the label `main-red` on it; a repository that has no such
-label gets it with `agents/repo-owner/scripts/palette.py create <owner>/<repo> main-red`. The label counts only on an issue
-by a trusted author, which here means that `agents/repo-owner/scripts/trust.py check
-<owner>/<repo>#<N>` prints `trusted author`; a bot in `[trust] bots`
-(`agents/repo-owner/config.toml`), such as `nife-smelter[bot]`, counts. Set it when you file the
-issue: a pass counts seats from when the issue was opened, so on an issue older than two ended seats
-it lifts nothing. File a new issue then. When such an issue is due (`script/orchestrator_pass.py`,
+A red main lifts a repository's rest. Each pass (every 5 minutes with the timer) files or names a
+`main-red` issue for each repository of both organizations where a workflow's newest completed push
+run on `main` failed (`script/orchestrator_pass.py`, "THE RED MAIN"). Whoever else files one sets
+`main-red` on it, creating a missing label with `agents/repo-owner/scripts/palette.py create
+<owner>/<repo> main-red`. It counts only from a trusted author
+(`agents/repo-owner/scripts/trust.py check <owner>/<repo>#<N>` prints `trusted author`), a bot in
+`[trust] bots` like `nife-smelter[bot]` included. Set it when you file: seats count from the
+issue's opening, so after two ended seats it lifts nothing. File a new one then. When such an issue is due (`script/orchestrator_pass.py`,
 "THE SEATS"), the next pass seats that repository's owner before any other, whatever rest or
 `nothing-new` stands; `seat_skip`, a hold, `seats_max`, the slots, the daily limit and the cap on
 unfinished pull requests still apply. That seat's brief has these lines after the usual ones, with
@@ -1196,7 +1196,7 @@ When tests 1 and 2 hold and a repository has none of these,
 `script/orchestrator pass` also seats an owner there when an untriaged issue does not wait on its
 author (`agents/repo-owner/scripts/triage.py`, `for_owner`).
 
-A pass also seats a repository for an unread finding of `findings.py` (`script/orchestrator_pass.py`).
+A pass also seats a repository for an unread finding of `findings.py` or `security_findings.py` (`script/orchestrator_pass.py`).
 
 It seats one owner at a time, save as this paragraph says below, and only while
 `script/opencode_junior status` prints `slots <used>/<total>` with `<used>` below `<total>`; when

@@ -25,6 +25,11 @@
     "owner": "repo-owner",
     "description": "Report circles and waits that need an owner across both organizations, and keep their findings."
   },
+  "security_findings": {
+    "script": "agents/repo-owner/scripts/security_findings.py",
+    "owner": "repo-owner",
+    "description": "Report open security reports and alerts across both organizations, and keep their findings."
+  },
   "request": {
     "script": "agents/repo-owner/scripts/request.py",
     "owner": "repo-owner",

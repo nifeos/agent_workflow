@@ -1,0 +1,8 @@
+sonnet 10b every page is read, and one page costs one read
+sonnet 10b a listed path on the last page only
+sonnet 10b a list that is not whole is refused
+sonnet 10b the most files that GitHub lists
+sonnet 11 the usage limit changes nothing
+sonnet 11 the usage limit reads refused
+sonnet 11 a stream cut off with code 0 fails
+claude worked then crashed

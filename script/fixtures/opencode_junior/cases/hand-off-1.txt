@@ -1,0 +1,10 @@
+hand-off 1 a launched senior records its junior and prints the wait line
+hand-off 2 a second hand-off of one session is refused
+hand-off 3 status names the waiting hand-off
+hand-off 4 junior-start is refused inside a lane session
+hand-off 5 a junior minted elsewhere is refused
+hand-off 6 another pull request is refused
+hand-off 7 a directory that is no worktree is refused
+hand-off 8 a session the launcher did not start is refused
+hand-off 9 a junior is refused
+hand-off 23 a launched session finds the read-only gh first, and it falls back

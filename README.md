@@ -78,6 +78,10 @@ the others: `script/opencode_junior --selftest <part>`. The parts are in
 `script/opencode_junior_selftest.py`, and `script/fixtures/opencode_junior/cases/<part>.txt` lists the
 cases that a part must run. With no part named, `--selftest` runs them all at the same time, and a
 named part runs alone.
+The self-test of `script/orchestrator` runs the same way: `script/orchestrator --selftest <part>`,
+with its parts in `script/orchestrator` and `script/orchestrator_pass.py`, and
+`script/fixtures/orchestrator/cases/<part>.txt` lists the cases that a part must run. With no part
+named, `--selftest` runs up to four at a time, and a named part runs alone.
 While editing, `script/lint --only <script>...` runs the text checks and the self-tests of the named
 scripts alone: name each script with a self-test that you changed, or that loads or runs a file that
 you changed. A file with no self-test of its own, such as `script/orchestrator_pass.py`, is refused:
@@ -804,6 +808,8 @@ Measured by https://github.com/calef/agent-workflow-permission-canary/actions/ru
 | `other-comment-edit` | allowed | allowed | allowed | allowed | allowed | allowed | refused (permission) | allowed | allowed | allowed | refused (permission) | refused (permission) |
 | `auto-merge` | refused (permission) | allowed | allowed | allowed | allowed | allowed | refused (permission) | allowed | refused (permission) | allowed | allowed | refused (permission) |
 
+The `bench-operator` column was measured before its row lost `pull_requests` write (#1064); `pull-request-comment` and `pull-request-review` have not been measured again for it.
+
 ### Known gaps
 
 - `label-create`: every row holding `issues` write or `pull_requests` write creates a label.
@@ -863,6 +869,8 @@ Measured on 2026-12-19 (UTC) from nifeos/agent_workflow@`48901b87b56d` with run 
 | `user-read` | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) |
 | `hooks-read` | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) |
 | `variables-read` | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) |
+
+The `bench-operator` column was measured before its row lost `pull_requests` write (#1064); `pull-request-comment` and `pull-request-review` have not been measured again for it.
 
 Every grant GitHub reported held `metadata: read`.
 
@@ -1561,6 +1569,18 @@ when it found any. A pass that passes the GitHub floor reads the open issues, th
 pull-request board, the comments of person-hold issues and test 4 as the cost paragraph below says;
 `script/orchestrator status` makes no GitHub read for these lines.
 
+It also prints `security: <n> open, oldest <days>d` for the security findings of
+`agents/repo-owner/scripts/security_findings.py`, with `; <n> sources unread` when a source could
+not be read, and `security: unread` when its state cannot be read. When the state is more than 3
+hours old, the line ends with `; last checked <checked_at>`. A pass runs that check at most
+once an hour, records its findings in `security.json` in the pass folder, and notes `security <n>`,
+`security-calef <n>` or `security-unread <n>` on its line. A repository with an unread `report` or
+`close` finding is seated even when no other work is there, and the seat's brief carries
+`SECURITY_FINDINGS_BRIEF` with the findings; one rule holds for every finding, our own as well as
+one that somebody else reports: it is private until its fix has merged, and no public branch,
+issue, pull request or ledger line speaks of it before that. Each new `calef` line is written once
+to `executive-message.md` beside the policy file.
+
 A pass also computes a state for every accepted issue and every open issue an accepted issue or an
 open pull request waits for, from the waiting graph and the open pull-request board it already
 reads: `working`, `waits-issue`, `waits-person`, `waits-date` and `free`, and gives an alarm for
@@ -1580,6 +1600,16 @@ the seniors for ended juniors, and `new_work_status` does not hold it. The line 
 `kept <n>` then. With passes every 5 minutes the slots stay kept while the work waits, and where no
 pass runs they are free again after 10 minutes (`script/orchestrator_pass.py`, "THE KEPT SLOTS").
 
+A pass raises or names a red `main` after the GitHub allowance check and before any limit that ends
+it for slots, the daily limit or the credit word, so with the 5-minute timer it files an issue
+within 15 minutes of a failed run. A repository's `main` is red when, for some workflow, the newest
+completed `push` run on `main` that ran failed. The check reads the newest completed push run of
+each workflow on `main` of every repository of both organizations that is not archived, disabled or
+without issues (`script/orchestrator_pass.py`, "THE RED MAIN"). When a repository is red it names
+the newest open `main-red` issue by a trusted author on its line and files nothing; with no such
+issue it creates the label where missing, files the issue with the Work form's fields and the label
+`main-red`, and sets its Priority `urgent` in the same step.
+
 A pass ends without a start when the fleet is paused, when the checkout that holds the launcher is
 on a branch that `script/stable_worktree move` does not detach, when it moved the checkout, when its
 checkout has changes or could not be moved, when no slot is free, when the daily limit is used up,
@@ -1590,9 +1620,16 @@ and the line of the pass then names the run and the error.
 `script/orchestrator_pass.py` states each limit and what each refusal of `junior-start` and `drain`
 does to a pass, and every pass adds one line to `pass.log`, beside the orchestrator's state file.
 
-An idle pass costs 1 REST request and, for each full 50 repositories with a ledger, 4 GraphQL points
-and about 1 for a small remainder, and once an hour 1 search request; at a pass every 5 minutes that
-is 288 REST requests a day and 288 times those GraphQL points. A pass with a free slot also reads
+An idle pass costs the allowance read (1 REST request), the repository lists of both organizations
+when the hour-old cache is gone (2 REST requests), and one run-list read for each repository checked,
+stopping after 3 failed reads in a row; for each full 50 repositories with a ledger it also costs 4
+GraphQL points and about 1 for a small remainder, and once an hour 1 search request; at a pass every
+5 minutes the allowance read is 288 a day, the repository lists 2 an hour, and the run-list reads are
+60 a pass and 720 an hour at 60 repositories, plus 288 times those GraphQL points. A red repository
+costs one more REST request for its open `main-red` issues, plus 2 requests for the trusted author
+lists in the pass, and filing one costs 5 requests: 1 label create (passed over when the label
+exists), 1 issue create, 1 GraphQL read of the native Priority field, 1 GraphQL mutation to set it
+and 1 issue comment. A pass with a free slot also reads
 the trust lists, the whole waiting graph and the proofs of the issues it starts. In every pass that
 passes the GitHub floor, including a pass at the daily limit, the Sonnet seniors, the idle lanes, the
 reviews, the standing lanes, the ready watch targets and the issue-state step share one read of the
