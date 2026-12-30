@@ -28,7 +28,7 @@ while :; do
     sleep 0.1
 done
 
-# from agents/pull-request-reviewer.md: In a code review in nifeos or partsfoundry, first
+# from agents/tasks/pull-request-reviewer/method.md: In a code review in nifeos or partsfoundry, first
 # run `script/post_review start <owner>/<repo>#<N> <start file>` from a checkout of
 # nifeos/agent_workflow at current `main`, and review the head it prints.
 # from agents/pull-request-reviewer.md: A code review in nifeos or partsfoundry: run `script/post_review post <owner>/<repo>#<N>

@@ -9,7 +9,7 @@
     script/dependency_verdict arm-run <owner>/<repo>#<N>
     script/dependency_verdict --selftest
 
-A `pull-request-reviewer` in dependency mode (agents/pull-request-reviewer.md) reviews the upstream
+A `pull-request-reviewer` in dependency mode (agents/tasks/pull-request-reviewer/dependency-review.md) reviews the upstream
 change a Dependabot pull request brings in, and the shepherd arms the pull request on its verdict
 (skills/queue/SKILL.md, "Dependency reviews"). The shepherd arms third-party code on this verdict,
 so its format is code both sides run and not prose one side parses.

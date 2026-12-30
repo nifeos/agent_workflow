@@ -372,7 +372,7 @@ asked again:
 
 1. The body of the pull request links the comment of each ruling.
 2. The final review at the current head lists each such change with its ruling, and says that no
-   other is left (`agents/pull-request-reviewer.md`, "Changes that a ruling covers"). The author of
+   other is left (`agents/tasks/pull-request-reviewer/code-review.md`, "Changes that a ruling covers"). The author of
    the change is never the only judge.
 3. When each finding is answered with no new commit, the lane's senior runs
    `agents/repo-owner/scripts/ruling.py release <owner>/<repo>#<N>` from a checkout of

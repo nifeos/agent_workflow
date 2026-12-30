@@ -1121,8 +1121,9 @@ An issue is launchable when all six tests hold. The action scripts are in
    doubt is `security`. When tests 1 to 5 hold and the lane is security work, run
    `agents/repo-owner/scripts/triage.py security <owner>/<repo> <N>`, which adds the label
    `security`, and launch the lane as any other: the label picks its reviewers. When the launcher
-   answers `senior refused: <reason>`, no lane ran and nothing was queued: name the issue with that
-   line in the ledger's Not doing and in the report, and go on to the next issue. When the reason
+   answers `senior refused: <reason>` or `claim refused: <reason>`, no lane ran and nothing was
+   queued: name the issue with that line in the ledger's Not doing and in the report, and go on to
+   the next issue. When the reason
    ends `the principal starts the senior of a private report`, write only that ending, and nothing
    of the report.
 

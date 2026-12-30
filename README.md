@@ -58,7 +58,7 @@ could not be read. CI runs it on every pull request, and a pull request merges o
 `script/merge_records --selftest`, `script/block_edit --selftest`, `script/trial_cost --selftest`,
 `script/pin_drift --selftest`, `script/permission_probe --selftest`,
 `script/pull_request_body --selftest`, `script/post_review --selftest`,
-`script/fleet_owner.py --selftest`,
+`script/fleet_owner.py --selftest`, `script/fleet_claim.py --selftest`,
 `script/close_pull_request --selftest`,
 `script/installation_token --selftest`, `script/app_installations --selftest`,
 `script/sandbox --selftest`, `script/sandbox_egress.py --selftest`,
@@ -1379,6 +1379,18 @@ be powered off`. On `do not power off the host`, read each process that a `still
 with `ps -p <pid>`, and wait until they are gone. Run `stop --now` again only for a run that is not
 already ending. A line with `-` for the session can be a canary, which `script/canary stop` ends.
 
+When a person's `stop` ends with `nothing that the launcher started is running; the host can be
+powered off`, the line before it offers the handover:
+`hand this fleet's pull requests to another fleet: script/orchestrator handover --to <fleet>`.
+`script/orchestrator handover --to <fleet> [<owner>/<repo>#<N>...]` moves the `**Fleet:**` field
+of the named pull requests through `script/pull_request_body fleet`, and with none named selects
+the local fleet's open pull requests in public repositories whose first line starts with `**Lane:**`
+and whose fleet is not already the target. When `--to` names this host's fleet, it takes a named
+pull request of another fleet only when that fleet has shown no activity on any of its open pull
+requests, nor an owner `since`, within 120 minutes, and refuses (exit 3) when the fleet is active.
+It reads only the pull requests of trusted authors, and prints `handover: no pull requests
+selected` when nothing is named and none is selected.
+
 After the boot, `script/orchestrator status` still says `stopped since`, and lists what was
 interrupted, with `(cannot be resumed: <reason>)` after a run that the fleet will not resume by
 itself, as far as the files of the host say. A person can still continue some of them, such as a
@@ -1573,6 +1585,20 @@ both rests and puts its repository first, for up to two seats that end.
 An open issue which an open pull request waits for, itself or through a chain of blockers, puts its
 repository next, for up to two seats in 24 hours, and the cap on unfinished pull requests does not
 hold its lane when the wait is direct or through a chain of at most three native links.
+
+Before a detached issue start, the fleet claims the issue on GitHub (`script/fleet_claim.py`): a
+comment on the issue itself. It reads the live claims first: when the earliest is this fleet's it
+posts nothing and goes on; when it is another fleet's it posts nothing and refuses; otherwise it
+posts a claim, reads the comments back, and deletes its own comment when another fleet's is older.
+A claim counts for 60 minutes from its comment's time; it is not renewed or released, and a handover
+leaves the old fleet's claims live until they end. A refused claim exits 2 before admission. A
+non-detached start reads no claim. A claim is made before admission, so a start that is then
+refused, queued or fails leaves its claim until its 60 minutes end. Another fleet does not start the
+work in that time; the same fleet can. A queued start claims again when `drain` starts it, and is
+dropped when another fleet holds the claim by then or when GitHub cannot be read. A start that goes
+on with a live claim of its own fleet does not renew it. When that claim ends before the lane has a
+pull request that closes the issue, another fleet can claim the issue and start it too.
+
 A ready issue that only merged lane pull requests hold, each saying `Part of` it, gives its
 repository a seat to close it or file the work that is left, and again only after something newer
 or 7 days.
@@ -2423,7 +2449,7 @@ and gives a status or a delivery citation, when the status it declares is termin
 declares a status and names none of the blocks read; otherwise the plan reviewer judges that. Exit
 is 3 on a refusal and 5 when every named block is already terminal at the base commit. The plan
 review runs it in item 7 and makes each `refused` line Blocking
-(`agents/pull-request-reviewer.md`). The block is read at the pull request's base commit from a
+(`agents/tasks/pull-request-reviewer/plan-review.md`). The block is read at the pull request's base commit from a
 nifeos/record checkout: `--record <path>`, or `$NIFE_RECORD`, or `../record`. The rules, the
 output and the exit codes are at the top of the script.
 
@@ -2540,7 +2566,7 @@ items whose reason the owner audits.
 ## Dependency reviews
 
 A Dependabot pull request that is not armed, labelled `dependency-review` or not, waits for a
-`pull-request-reviewer` in dependency mode (`agents/pull-request-reviewer.md`), unless the arm
+`pull-request-reviewer` in dependency mode (`agents/tasks/pull-request-reviewer/dependency-review.md`), unless the arm
 workflow judged that every change in it is ours. The reviewer reads the upstream change between the
 two versions without building or running it, and posts one review that ends with a verdict line.
 `script/dependency_verdict read` gives the verdict at the pull request's current head, counting only
