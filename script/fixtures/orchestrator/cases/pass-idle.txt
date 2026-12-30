@@ -17,6 +17,8 @@ idle old wait
 idle open item
 idle over all starts
 idle reads nothing
+idle ruling wait
+idle self wait
 idle senior again
 idle skipped
 idle stands an hour

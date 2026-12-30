@@ -2754,8 +2754,8 @@ class Round:
         self.pull_levels = {}
         # `script/issue_status`, loaded once in a pass
         self.issue_status_module = None
-        # per item of a wait that `item_state` has read in this pass, `((closed, end), None)` or
-        # the failure
+        # per item of a wait and whether it is read for a ruling, that `item_state` has read in
+        # this pass, `((closed, end), None)` or the failure
         self.item_ends = {}
         # the trusted reviewers, read once in a pass: `(triage, trusted)`
         self.reviewers = None
@@ -4136,25 +4136,26 @@ class Round:
 
     # -- the seats --
 
-    def item_state(self, item, wait_trusted):
-        """`item_state` of `script/sonnet_fallback.py` for `item`, read once in a pass; ReadFailed
-        when it cannot be read, and again for each later ask."""
-        if item not in self.item_ends:
+    def item_state(self, item, wait_trusted, ruling=False):
+        """`item_state` of `script/sonnet_fallback.py` for `item`, read once in a pass by `(item,
+        ruling)`; ReadFailed when it cannot be read, and again for each later ask."""
+        if (item, ruling) not in self.item_ends:
             fallback = self.junior.load_sonnet_fallback()
             try:
-                self.item_ends[item] = (self.read(fallback.item_state, self.gh_read, item,
-                                                  wait_trusted), None)
+                self.item_ends[item, ruling] = (self.read(
+                    fallback.item_state, self.gh_read, item, wait_trusted, ruling), None)
             except ReadFailed as err:
-                self.item_ends[item] = (None, err)
-        state, failed = self.item_ends[item]
+                self.item_ends[item, ruling] = (None, err)
+        state, failed = self.item_ends[item, ruling]
         if failed is not None:
             raise failed
         return state
 
-    def item_end(self, item, wait_trusted):
-        """`item_end` of `script/sonnet_fallback.py` for `item`, read once in a pass; ReadFailed
-        when it cannot be read, and again for each later ask."""
-        return self.item_state(item, wait_trusted)[1]
+    def item_end(self, item, wait_trusted, ruling=False):
+        """`item_end` of `script/sonnet_fallback.py` for `item`, or with `ruling` the newest
+        trusted ruling on it, read once in a pass; ReadFailed when it cannot be read, and again for
+        each later ask."""
+        return self.item_state(item, wait_trusted, ruling)[1]
 
     def read(self, function, *args):
         """`function(*args)`, a read of GitHub, within `READ_SECONDS`; ReadFailed otherwise. A
@@ -14743,6 +14744,8 @@ def selftest(junior, module, chosen_part):
                     self.reads_of_comments = []
                     # what GitHub says of each item of a wait, and the reads of them
                     self.items, self.item_reads = {}, []
+                    # the comments of each item, and the edit record of each comment
+                    self.item_comments, self.item_edits = {}, {}
                     for one in lanes:
                         self.put(one)
 
@@ -14849,6 +14852,21 @@ def selftest(junior, module, chosen_part):
                             repo['linked'][number] = repo['fields'][number]
 
                 def __call__(self, *args):
+                    if args[:3] == ('api', '--paginate', '--slurp') and len(args) == 4:
+                        found = re.fullmatch(
+                            r'repos/([^/]+/[^/]+)/issues/([0-9]+)/comments\?per_page=100', args[3])
+                        if found:
+                            name = f'{found[1]}#{found[2]}'
+                            if name in self.item_comments:
+                                self.item_reads.append(name)
+                                return json.dumps([self.item_comments[name]])
+                    if args[:2] == ('api', 'graphql') and any(
+                            arg.startswith('ids[]=') for arg in args):
+                        ids = [arg.removeprefix('ids[]=') for arg in args
+                               if arg.startswith('ids[]=')]
+                        if any(one not in self.item_edits for one in ids):
+                            raise junior.Failure('gh: no edit record')
+                        return json.dumps([self.item_edits[one] for one in ids])
                     said = self.claim_call(args)
                     if said is not None:
                         return said
@@ -15642,7 +15660,8 @@ def selftest(junior, module, chosen_part):
                 }
                 expect('idle old wait', got, dict.fromkeys(got, 1))
 
-            def idle_wait(items, line=None, body='', senior=None, arrange=lambda: None):
+            def idle_wait(items, line=None, body='', senior=None, arrange=lambda: None,
+                          item_comments=None, item_edits=None):
                 """`(idle starts, reads of items)` of a pass over one lane that waits."""
                 with lanes(seniors=False):
                     idle_senior(**(senior or {}))
@@ -15650,8 +15669,20 @@ def selftest(junior, module, chosen_part):
                     comments = [] if line is None else waiting(f'WAITING {line}')
                     gh = Board(idle_lane_of(body, comments=comments))
                     gh.items.update(items)
+                    gh.item_comments.update({name: [] for name in items})
+                    gh.item_comments.update(item_comments or {})
+                    gh.item_edits.update(item_edits or {})
                     r = passing(gh)
                     return len(idle_starts_in(r)), len(gh.item_reads)
+
+            def ruling_comment(body='Ruling: go on.', at='2026-12-01T11:00:00Z', user='m',
+                               node_id='C_1'):
+                return {'user': {'login': user}, 'created_at': at, 'body': body,
+                        'node_id': node_id}
+
+            def edit_record(body='Ruling: go on.', edited=None, editor=None):
+                return {'id': 'C_1', 'body': body, 'lastEditedAt': edited,
+                        'author': {'__typename': 'User', 'login': 'm'}, 'editor': editor}
 
             if chosen_part == 'idle':
                 one = {'nifeos/r#2': merged()}
@@ -15679,7 +15710,6 @@ def selftest(junior, module, chosen_part):
                     'itself': idle_wait({}, sonnet_pr),
                     'another organization': idle_wait({'o/r#2': merged()}, 'o/r#2 to merge'),
                     'bumps': idle_wait(one, 'nifeos/r#2 on the bumps'),
-                    'ruling': idle_wait(one, 'ruling on nifeos/r#2'),
                     'plan-review': idle_wait(one, 'plan-review on nifeos/r#2'),
                     'soak': idle_wait(one, body='\nBlocked-by: nifeos/r#2 and a week of soak\n'),
                     'held on': idle_wait(one, body='\nHeld on nifeos/r#2\n'),
@@ -15703,6 +15733,83 @@ def selftest(junior, module, chosen_part):
                        ({row: found for row, found in unread.items() if found != (0, 0)},
                         {row: found[0] for row, found in read_one.items() if found[0] != 0}),
                        ({}, {}))
+
+                ruling = ruling_comment()
+                unedited = edit_record()
+                got = {
+                    'no ruling': idle_wait(one, 'ruling on nifeos/r#2'),
+                    'a ruling': idle_wait(one, 'ruling on nifeos/r#2',
+                                          item_comments={'nifeos/r#2': [ruling]},
+                                          item_edits={'C_1': unedited}),
+                    'a heading': idle_wait(
+                        one, 'ruling on nifeos/r#2',
+                        item_comments={'nifeos/r#2': [ruling_comment('## Ruling\n\ngo on.')]},
+                        item_edits={'C_1': unedited}),
+                    'older': idle_wait(
+                        one, 'ruling on nifeos/r#2',
+                        item_comments={'nifeos/r#2': [
+                            ruling_comment(at='2026-12-01T10:00:00Z')]},
+                        item_edits={'C_1': unedited}),
+                    'same time': idle_wait(
+                        one, 'ruling on nifeos/r#2',
+                        item_comments={'nifeos/r#2': [
+                            ruling_comment(at='2026-12-01T10:30:00Z')]},
+                        item_edits={'C_1': unedited}),
+                    'by a stranger': idle_wait(
+                        one, 'ruling on nifeos/r#2',
+                        item_comments={'nifeos/r#2': [ruling_comment(user='x')]}),
+                    'an ask': idle_wait(
+                        one, 'ruling on nifeos/r#2',
+                        item_comments={'nifeos/r#2': [
+                            ruling_comment('Ask: which?\nRuling: go on.')]}),
+                    'fenced': idle_wait(
+                        one, 'ruling on nifeos/r#2',
+                        item_comments={'nifeos/r#2': [
+                            ruling_comment('```\nRuling: go on.\n```\n')]}),
+                    'two items': idle_wait(
+                        two, 'ruling on nifeos/r#2 and nifeos/s#4',
+                        item_comments={'nifeos/r#2': [ruling], 'nifeos/s#4': [ruling]},
+                        item_edits={'C_1': unedited}),
+                    'one of two open': idle_wait(
+                        two, 'ruling on nifeos/r#2 and nifeos/s#4',
+                        item_comments={'nifeos/r#2': [ruling]},
+                        item_edits={'C_1': unedited}),
+                    'edited by a stranger': idle_wait(
+                        one, 'ruling on nifeos/r#2',
+                        item_comments={'nifeos/r#2': [ruling]},
+                        item_edits={'C_1': edit_record(
+                            edited='2026-12-01T11:30:00Z',
+                            editor={'__typename': 'User', 'login': 'x'})}),
+                    'edited by a member': idle_wait(
+                        one, 'ruling on nifeos/r#2',
+                        item_comments={'nifeos/r#2': [ruling]},
+                        item_edits={'C_1': edit_record(
+                            edited='2026-12-01T11:30:00Z',
+                            editor={'__typename': 'User', 'login': 'm'})}),
+                    'body ruling': idle_wait(
+                        one, body='\nBlocked on: ruling on nifeos/r#2\n'),
+                }
+                expect('idle ruling wait', got, {
+                    'no ruling': (0, 1), 'a ruling': (1, 1), 'a heading': (1, 1),
+                    'older': (0, 1), 'same time': (0, 1), 'by a stranger': (0, 1),
+                    'an ask': (0, 1), 'fenced': (0, 1), 'two items': (1, 2),
+                    'one of two open': (0, 2), 'edited by a stranger': (0, 1),
+                    'edited by a member': (1, 1), 'body ruling': (0, 0)})
+
+                got = {
+                    'itself': idle_wait({}, sonnet_pr),
+                    'itself beside an item': idle_wait(one, f'{sonnet_pr} on nifeos/r#2'),
+                    'itself beside an open item': idle_wait(
+                        {'nifeos/r#2': open_item}, f'{sonnet_pr} on nifeos/r#2'),
+                    'a ruling on itself': idle_wait(
+                        {}, f'ruling on {sonnet_pr}',
+                        item_comments={sonnet_pr: [ruling]},
+                        item_edits={'C_1': unedited}),
+                }
+                expect('idle self wait', got, {
+                    'itself': (0, 0), 'itself beside an item': (1, 1),
+                    'itself beside an open item': (0, 1),
+                    'a ruling on itself': (1, 1)})
 
             def stands(**fields):
                 with lanes(seniors=False):
@@ -17448,8 +17555,8 @@ def selftest(junior, module, chosen_part):
                 module.save_state(module.default_state_path(), state)
 
             def listed_of(senior=None, arrange=lambda: None, body='', repository='r',
-                          replace=None, items=None, parts=None, reads=None, claude_seniors=0,
-                          commands=None, **fields):
+                          replace=None, items=None, item_comments=None, parts=None, reads=None,
+                          claude_seniors=0, commands=None, **fields):
                 """The rows of a pass over one lane and its senior; None: no senior. `parts`
                 takes the parts of the pass's line, and `reads` the items read."""
                 with lanes(seniors=False, claude_seniors=claude_seniors):
@@ -17463,6 +17570,7 @@ def selftest(junior, module, chosen_part):
                     gh = Board(node)
                     gh.items.update({'nifeos/r#2': open_item, 'nifeos/s#4': open_item}
                                     if items is None else items)
+                    gh.item_comments.update(item_comments or {})
                     r = passing(gh, commands)
                     if parts is not None:
                         parts.extend(r.parts)
@@ -18311,6 +18419,20 @@ def selftest(junior, module, chosen_part):
                             ['nifeos/r#2'])
                 expect('standing named wait: closed without ending its wait', got, want)
 
+                expect('standing ruling wait: closed with no ruling',
+                       listed_of(senior={'began': 240}, edited='2026-12-01T09:00:00Z',
+                                 items={'nifeos/r#2': closed()},
+                                 comments=[said('WAITING ruling on nifeos/r#2', 9, 0)],
+                                 item_comments={'nifeos/r#2': []}),
+                       [row_of('it waits for a ruling on `nifeos/r#2`', at='09:00')])
+
+                expect('standing a ruling',
+                       listed_of(edited='2026-12-01T09:00:00Z',
+                                 comments=[said(stopped_line, 8, 0),
+                                           said('WAITING a ruling on nifeos/r#2', 9, 0)],
+                                 item_comments={'nifeos/r#2': []}),
+                       [row_of('it waits for a ruling on `nifeos/r#2`', at='09:00')])
+
                 # -- standing other host --
                 expect('standing other host',
                        listed_of(owner=f'claude-code@{other_host}/y', edited=two_hours), [])
@@ -18654,6 +18776,8 @@ def selftest(junior, module, chosen_part):
                         draft=False, edited=two_hours, auto_merge=steps_auto,
                         body='\nHeld on a thing\n'),
                 }
+                steps_got['self wait'] = listed_of(
+                    edited=two_hours, comments=[said(f'WAITING {sonnet_pr}', 10, 0)])
                 expect('standing steps: a line that matches none keeps its reason',
                        steps_got,
                        {
@@ -18662,6 +18786,8 @@ def selftest(junior, module, chosen_part):
                                at='10:00')],
                            'draft body none': [row_of('a line of its body holds it', at='10:00')],
                            'ready body none': [row_of('a line of its body holds it', at='10:00')],
+                           'self wait': [row_of(
+                               'a WAITING line waits on its own pull request', at='10:00')],
                        })
 
                 with lanes(seniors=False, claude_seniors=0):
@@ -19568,10 +19694,45 @@ def selftest(junior, module, chosen_part):
                                     entries().get(sonnet_key, {}).get('event')))
                 expect('sonnet ended wait', got, [(1, f'wait nifeos/r#2 {hour}'), (0, None)])
 
-            def proofs(item, reader=True):
+                ruling_at = '2026-12-01T11:00:00Z'
+                ruling = {'user': member, 'created_at': ruling_at, 'body': 'Ruling: go on.',
+                          'node_id': 'C_1'}
+                unedited = {'id': 'C_1', 'body': 'Ruling: go on.', 'lastEditedAt': None,
+                            'author': {'__typename': 'User', 'login': 'm'}, 'editor': None}
+                got = []
+                for blocked in (None, merged()):
+                    with lanes():
+                        one = lane(comments=[stop_comment,
+                                             said('WAITING ruling on nifeos/r#2', 10, 30)])
+                        if blocked is not None:
+                            one['body'] += '\nBlocked-by: nifeos/s#4\n'
+                        gh = Board(one)
+                        gh.items['nifeos/r#2'] = open_item
+                        gh.item_comments['nifeos/r#2'] = [ruling]
+                        gh.item_edits['C_1'] = unedited
+                        if blocked is not None:
+                            gh.items['nifeos/s#4'] = blocked
+                        r = passing(gh)
+                        text = contents(sonnet_brief()) or ''
+                        got.append((len(sonnet_starts_in(r)),
+                                    entries().get(sonnet_key, {}).get('event'),
+                                    text.split('\n')[0],
+                                    'Take each `Blocked on:` or `Blocked-by:` line that names '
+                                    'only nifeos/s#4 out of the body.' in text))
+                expect('sonnet ended ruling wait', got, [
+                    (1, f'wait nifeos/r#2 {ruling_at}',
+                     'The event is the end of a wait on nifeos/r#3: each of nifeos/r#2 has a '
+                     'newer trusted ruling.', False),
+                    (1, f'wait nifeos/r#2 nifeos/s#4 {ruling_at}',
+                     'The event is the end of a wait on nifeos/r#3: each of nifeos/r#2 has a '
+                     'newer trusted ruling. Its body waited for nifeos/s#4, and each has '
+                     'ended.', True)])
+
+            def proofs(item, reader=True, comments=None, edits=None, line='nifeos/r#2'):
                 '''`(the answer of the Opus proof, of the Sonnet one, the reads of items)` on the
                 node that `read` gives over a stand-in `run`, without its reader if not
-                `reader`.'''
+                `reader`. `comments` is the answer to the comments read, `edits` the edit record
+                of each node ID, and `line` the wait line.'''
                 proof = junior.load_sonnet_fallback()
                 sweep = junior.load_beside('stale_lanes', junior.STALE_LANES_PATH)
                 sweep.wait_author_trusted = sweep.review_author_trusted = (
@@ -19579,14 +19740,22 @@ def selftest(junior, module, chosen_part):
                 classes = junior.load_beside('senior_model', junior.SENIOR_MODEL_PATH)
                 security = junior.load_beside('security_senior', junior.SECURITY_SENIOR_PATH)
                 answers, reads = [], []
-                for one in (waits('nifeos/r#2'),
-                            lane(comments=[stop_comment, said('WAITING nifeos/r#2', 10, 30)])):
+                for one in (waits(line),
+                            lane(comments=[stop_comment, said(f'WAITING {line}', 10, 30)])):
                     one['state'] = 'OPEN'
                     for key in ('labels', 'files', 'closingIssuesReferences'):
                         found = one.get(key, {'nodes': []})['nodes']
                         one[key] = {'totalCount': len(found), 'nodes': found}
 
                     def run(*args, one=one):
+                        if args[:3] == ('api', '--paginate', '--slurp'):
+                            reads.append(args[-1])
+                            return json.dumps([[]] if comments is None else comments)
+                        if args[:2] == ('api', 'graphql') and any(
+                                arg.startswith('ids[]=') for arg in args):
+                            ids = [arg.removeprefix('ids[]=') for arg in args
+                                   if arg.startswith('ids[]=')]
+                            return json.dumps([(edits or {})[one_id] for one_id in ids])
                         if args[:2] == ('api', 'graphql'):
                             return json.dumps({'data': {'repository': {'pullRequest': one}}})
                         reads.append(args[-1])
@@ -19610,6 +19779,20 @@ def selftest(junior, module, chosen_part):
                         answers.append(str(err))
                 return (*answers, reads)
 
+            def proof_without_reader(line):
+                '''The answer of the Sonnet proof for `line` over a `stale_lanes` namespace with
+                only the four functions of `waits_for_sonnet`, on a node with no reader.'''
+                proof = junior.load_sonnet_fallback()
+                sweep = junior.load_beside('stale_lanes', junior.STALE_LANES_PATH)
+                sweep.wait_author_trusted = sweep.review_author_trusted = (
+                    lambda author: author == member)
+                sparse = types.SimpleNamespace(
+                    parse_owner=sweep.parse_owner, timed_events=sweep.timed_events,
+                    waiting_state=sweep.waiting_state, edited_comment=sweep.edited_comment)
+                node = lane(comments=[stop_comment, said(f'WAITING {line}', 10, 30)])
+                return proof.stop_refusal(node, sparse, lambda author: author == member,
+                                          lambda session: 'unknown')
+
             if chosen_part == 'blockers':
                 asked_for = ['repos/nifeos/r/issues/2'] * 2
                 stands = 'it waits on nifeos/r#2'
@@ -19617,6 +19800,49 @@ def selftest(junior, module, chosen_part):
                        [proofs(merged()), proofs(open_item), proofs(None), proofs(merged(), False)],
                        [(None, None, asked_for), (stands, stands, asked_for),
                         ('gh: no item', 'gh: no item', asked_for), (stands, stands, [])])
+
+                expect('launcher proofs without a reader',
+                       [proof_without_reader('nifeos/r#2'),
+                        proof_without_reader('ruling on nifeos/r#2')],
+                       ['it waits on nifeos/r#2', 'it waits on ruling on nifeos/r#2'])
+
+                ruling_at = '2026-12-01T11:00:00Z'
+                ruling = {'user': member, 'created_at': ruling_at, 'body': 'Ruling: go on.',
+                          'node_id': 'C_1'}
+                unedited = {'id': 'C_1', 'body': 'Ruling: go on.', 'lastEditedAt': None,
+                            'author': {'__typename': 'User', 'login': 'm'}, 'editor': None}
+                ruling_reads = ['repos/nifeos/r/issues/2/comments?per_page=100'] * 2
+                refuses = 'it waits on ruling on nifeos/r#2'
+                expect('launcher proofs of a ruling wait',
+                       [proofs(open_item, comments=[[ruling]], edits={'C_1': unedited},
+                               line='ruling on nifeos/r#2'),
+                        proofs(open_item, comments=[[]], line='ruling on nifeos/r#2'),
+                        proofs(open_item,
+                               comments=[[dict(ruling, created_at='2026-12-01T09:00:00Z')]],
+                               edits={'C_1': unedited}, line='ruling on nifeos/r#2'),
+                        proofs(open_item, comments=[[ruling]],
+                               edits={'C_1': dict(
+                                   unedited, lastEditedAt='2026-12-01T11:30:00Z',
+                                   editor={'__typename': 'User', 'login': 'x'})},
+                               line='ruling on nifeos/r#2'),
+                        proofs(open_item, comments=[[ruling]],
+                               edits={'C_1': dict(
+                                   unedited, lastEditedAt='2026-12-01T11:30:00Z',
+                                   editor={'__typename': 'User', 'login': 'm'})},
+                               line='ruling on nifeos/r#2')],
+                       [(None, None, ruling_reads), (refuses, refuses, ruling_reads),
+                        (refuses, refuses, ruling_reads), (refuses, refuses, ruling_reads),
+                        (None, None, ruling_reads)])
+
+                beside_reads = ['repos/nifeos/r/issues/2'] * 2
+                beside = 'it waits on nifeos/r#3 on nifeos/r#2'
+                expect('launcher proofs of a wait naming the lane',
+                       [proofs(open_item, line='nifeos/r#3'),
+                        proofs(merged(), line='nifeos/r#3 on nifeos/r#2'),
+                        proofs(open_item, line='nifeos/r#3 on nifeos/r#2')],
+                       [('a WAITING line waits on its own pull request',
+                         'a WAITING line waits on its own pull request', []),
+                        (None, None, beside_reads), (beside, beside, beside_reads)])
 
             did_not_start = 'Claude Code did not start the senior-engineer: x'
 

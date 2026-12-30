@@ -1657,7 +1657,8 @@ GraphQL request for each review that it asks for, with one more for each further
 pull request. It also makes one REST request for each item that
 a lane waits for, once in a pass: for an idle lane that is otherwise due, and for a lane of a Claude
 senior whose wait names items. An item that is an open pull request of the board is not read and
-holds the lane. It also
+holds the lane. For a wait for a ruling it reads the comments of each item instead, one request for
+each 100, also when the item is on the board. It also
 costs one `git fetch`, and, where following `stable` is on, one more GraphQL request to read the
 record. A pass that has a new junior end to read costs one GraphQL point more. When GitHub does not
 know one of those pull requests, it costs one more for each. The full check of a repository runs at
