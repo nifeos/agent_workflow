@@ -1,0 +1,4 @@
+routes: a continue of a session that began on the shipped route stays there
+routes: a continue of a session on the host's route ('--detach',)
+routes: a continue of a session on the host's route ()
+routes: a queued start takes the route in effect when it is let go
