@@ -17,8 +17,8 @@ searched with `SEARCH_QUERY`, `default_trusted(run)` trusts the members of the c
 organizations and `[trust] wait_bots` read from `agents/repo-owner/scripts/triage.py`, and
 `fleet_read(run=None, trusted=None, local=None)` returns the pairs of trusted authors' open pull
 requests. `local_fleet()` is this host's fleet, and `active_others(pairs, local, now=None)` returns
-the other fleets active within `RECENT_MINUTES`, sorted by name. `selftest(expect)` checks the
-cases above the self-test of `script/orchestrator`.
+the other fleets active within `RECENT_MINUTES`, sorted by name. `selftest(expect)` runs this
+module's cases inside the self-test of `script/orchestrator`.
 
 BUGS. The search sees at most `PAGES` pages of 50 open pull requests, so a fleet active only beyond
 the last page is not seen; only authors trusted by `[trust] wait_bots` and the organizations count,

@@ -197,8 +197,8 @@ argument list prints the usage on stderr and exits 2, and an `Error` or a `Failu
 `orchestrator: <message>` on stderr and exits 1. `--selftest` runs the command in process over a
 scratch `XDG_STATE_HOME`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME` and `AGENT_WORKFLOW_ORCHESTRATOR`,
 with no network, and prints `orchestrator selftest: <n> cases pass`, the cases of
-`script/orchestrator_pass.py`, `script/orchestrator_timer.py`, `script/orchestrator_stop.py` and
-`script/orchestrator_shutdown.py` among them.
+`script/orchestrator_pass.py`, `script/orchestrator_timer.py`, `script/orchestrator_stop.py`,
+`script/orchestrator_start.py` and `script/orchestrator_shutdown.py` among them.
 
 BUGS. A launcher from a checkout older than this change does not read the gate, so it starts while
 the fleet is paused. A person who works inside a launched session is refused too, since the launcher
@@ -1293,6 +1293,19 @@ def selftest_cases():
                    (1, '', 'orchestrator: another fleet could not be read: no network\n', True,
                     0, 'orchestrator: another fleet could not be read: no network; '
                         'confirmed second\n', True, module.STARTED))
+
+        with scratch():
+            path = module.default_state_path()
+            write(path, empty(gate={'state': 'paused', 'since': '2026-01-01T00:00:00Z'}))
+            at, real_read = minutes_ago(5), start.fleet_read
+            start.fleet_read = lambda: [('elsewhere', start.parse_time(at))]
+            try:
+                told = say('start', **person)
+            finally:
+                start.fleet_read = real_read
+            expect('start with no reader given reads through fleet_read',
+                   (told[0], f'elsewhere since {at}' in told[2],
+                    module.gate(module.snapshot())[0]), (1, True, module.PAUSED))
 
         with scratch():
             real_run, asked = globals()['run'], []
