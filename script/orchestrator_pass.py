@@ -6284,9 +6284,8 @@ def selftest(junior, module, chosen_part):
     cap = junior.load_unfinished_cap()
     stale_query = junior.load_beside('stale_lanes', junior.STALE_LANES_PATH).SEARCH_QUERY
     proof_query = junior.load_sonnet_fallback().QUERY
-    if chosen_part == 'start':
-        sonnets_step = junior.load_beside('orchestrator_sonnets', os.path.join(
-            os.path.dirname(os.path.abspath(__file__)), 'orchestrator_sonnets.py'))
+    sonnets_step = junior.load_beside('orchestrator_sonnets', os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), 'orchestrator_sonnets.py'))
     unstarted_step = junior.load_beside('orchestrator_unstarted', os.path.join(
         os.path.dirname(os.path.abspath(__file__)), 'orchestrator_unstarted.py'))
     idle_step = junior.load_beside('orchestrator_idle', os.path.join(
@@ -7051,8 +7050,7 @@ def selftest(junior, module, chosen_part):
                 except FileNotFoundError:
                     return None
 
-            if chosen_part == 'seats':
-                one = ['o/r']
+            one = ['o/r']
             three = ['o/a', 'o/b', 'o/c']
 
             if chosen_part == 'seats':
@@ -7199,8 +7197,9 @@ def selftest(junior, module, chosen_part):
             if chosen_part == 'seats':
                 one_repository('pass test 1 leased', 'leased', lease('2026-12-01T11:00Z'))
                 one_repository('pass test 1 stale lease seats', None, lease('2026-12-01T07:00Z'))
-                gone = subprocess.Popen([sys.executable, '-c', ''])
-                gone.wait()
+            gone = subprocess.Popen([sys.executable, '-c', ''])
+            gone.wait()
+            if chosen_part == 'seats':
                 one_repository('pass test 2 row', 'seated',
                                lambda _world: only_row(row(seat_owner('o/r'))))
                 one_repository('pass test 2 dead row seats', None,
@@ -10972,8 +10971,7 @@ def selftest(junior, module, chosen_part):
                         'repository again. If two more seats fail after that, a pass opens a new '
                         'one.')
 
-            if chosen_part == 'sweep':
-                query = ('query=query{repository(owner:"o",name:"r"){issues(states:OPEN,first:100,'
+            query = ('query=query{repository(owner:"o",name:"r"){issues(states:OPEN,first:100,'
                      'orderBy:{field:CREATED_AT,direction:DESC}){nodes{number title '
                      'viewerDidAuthor}}}}')
             asked = ('api', 'graphql', '-f', query)
@@ -16888,7 +16886,8 @@ def selftest(junior, module, chosen_part):
                 expect('standing named wait: open item on a WAITING line and one unread',
                        got, dict.fromkeys(got, []))
 
-                reads = []
+            reads = []
+            if chosen_part == 'standing':
                 expect('standing named wait: listed once the item has ended',
                        listed_of(False, other_senior, edited=two_hours,
                                  comments=[said('WAITING nifeos/r#2', 10, 0)],
@@ -18264,11 +18263,11 @@ def selftest(junior, module, chosen_part):
                 stop_event = 'stop 2026-12-01T10:00:00Z'
                 review_url = 'https://github.com/nifeos/r/pull/3#r9'
                 gone = os.path.join(checkouts_real, 'gone')
-                security_reasons = {
-                    'security-label': 'it carries the security label',
-                    'security-issue': 'its issue is nifeos/agent_workflow#156, a security lane',
-                    'security-file': 'it changes script/hooks/x, which the security test lists',
-                    'security-body': 'its body says Security: yes'}
+            security_reasons = {
+                'security-label': 'it carries the security label',
+                'security-issue': 'its issue is nifeos/agent_workflow#156, a security lane',
+                'security-file': 'it changes script/hooks/x, which the security test lists',
+                'security-body': 'its body says Security: yes'}
             refusals = dict(security_reasons, **{'class-line': (
                 'its body has no Security: no line; apply the test in script/senior_model, then '
                 'add the line'), 'list': (
