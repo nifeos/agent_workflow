@@ -1066,6 +1066,7 @@ fallback), the depth refusal of a marked foreground `start`, a marked `continue`
 process tables (a launcher above opencode, a shell whose command names the launcher, the process
 itself, a loop, a table without the process, a parent the table contradicts, the stand-in
 exception), and prints `opencode_junior selftest: <n> cases pass`. No network and no real opencode.
+With no part named, `--selftest` runs every part at the same time, and a named part runs alone.
 
 It also runs the Claude Sonnet senior over a stand-in `claude` and a stand-in `gh` that answers only
 the fields the query asks for: the start, each refusal of the proof, the lock, the start limit, a
@@ -1134,7 +1135,9 @@ the fleet is paused or the provider is held, and 1 on bad usage or any failure.
 Name: provisional, minted 2026-12-13 (UTC) in nifeos/agent_workflow#37.
 
 BUGS. A clone that a run makes in its scratch folder goes with the run, with any commit that was not
-pushed. While a queued start with its own `--model vercel/…` waits, a hold on the host of `flash_host`
+pushed. A signal sent only to a `--selftest` with no part named does not end the parts that it
+started. While a queued start
+with its own `--model vercel/…` waits, a hold on the host of `flash_host`
 stops the whole drain, even when every role has moved off `vercel/`.
 The token ceiling is read every `WATCH_SECONDS`, so a run can pass it by what it uses in that
 time; a store that cannot be read stops nothing and prints one line on stderr, and Claude Code runs
@@ -7740,6 +7743,65 @@ def session_of_text(text):
     return None
 
 
+# Names: `run_selftest_parts`, `start_selftest_part` and `run_whole_selftest` are provisional,
+# minted 2026-12-30 (UTC) by lane/991-selftest-parts.
+def run_selftest_parts(name, parts, run_one, limit=None):
+    """Run `run_one` for each part at once, up to `limit` at a time, and sum their cases."""
+    if limit is None:
+        if hasattr(os, 'sched_getaffinity'):
+            limit = len(os.sched_getaffinity(0))
+        else:
+            limit = os.cpu_count() or 1
+    with concurrent.futures.ThreadPoolExecutor(max_workers=limit) as pool:
+        futures = [pool.submit(run_one, part) for part in parts]
+        results = [future.result() for future in futures]
+    pattern = re.compile(rf'{re.escape(name)} selftest: ([0-9]+) cases pass')
+    total = 0
+    failed = []
+    for part, (code, stdout, stderr) in zip(parts, results):
+        if code != 0:
+            line = f'{name} selftest: part {part} failed (exit status {code})'
+        else:
+            count = None
+            for text in stdout.splitlines():
+                match = pattern.fullmatch(text)
+                if match:
+                    count = int(match.group(1))
+                    break
+            if count is None:
+                line = f'{name} selftest: part {part} printed no summary'
+            elif count == 0:
+                line = f'{name} selftest: part {part} ran no case'
+            else:
+                total += count
+                continue
+        if stderr and not stderr.endswith('\n'):
+            stderr += '\n'
+        failed.append(stderr + line + '\n')
+    if failed:
+        return 1, '', ''.join(failed)
+    return 0, f'{name} selftest: {total} cases pass\n', ''
+
+
+def start_selftest_part(part):
+    """Run one self-test part in a child launcher process."""
+    result = subprocess.run(
+        [sys.executable, '-I', os.path.abspath(__file__), '--selftest', part],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, errors='replace')
+    return result.returncode, result.stdout, result.stderr
+
+
+def run_whole_selftest():
+    """Run every part at once, print its output and return its exit code."""
+    code, out, err = run_selftest_parts('opencode_junior',
+                                        [name for name, _ in SELFTEST_PARTS],
+                                        start_selftest_part)
+    sys.stdout.write(out)
+    sys.stderr.write(err)
+    return code
+
+
 def run_selftest(part=None):
     """Run the self-test, or one part of it. Its file runs in the names of this script, because the
     cases replace functions here, and no other command reads it: a start of the launcher then
@@ -7749,7 +7811,7 @@ def run_selftest(part=None):
     with open(SELFTEST_PATH, encoding='utf-8') as f:
         code = compile(f.read(), SELFTEST_PATH, 'exec')
     exec(code, globals())
-    return selftest(part)
+    return run_whole_selftest() if part is None else selftest(part)
 
 
 if __name__ == '__main__':
