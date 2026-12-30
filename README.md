@@ -1037,10 +1037,12 @@ must be installed, and `run` passes a signal on and leaves no container behind. 
 and its forwarder, and `run --egress github` uses them.
 
 `script/sandbox_egress.py` is an HTTP CONNECT proxy that listens on a Unix socket outside a
-sandbox. It admits `github.com` and `api.github.com` on port 443, as exact names, connects only to
-a public address and logs one line for each request. The model hosts are not among the two: a
-proxy of this kind cannot read what TLS carries, so it limits a session to a front end and not to a
-site, and the front ends of the model hosts also serve other sites.
+sandbox. It admits `github.com` and `api.github.com` on port 443, as exact names, and requires the
+TLS ClientHello after the 200 to name the same host as the CONNECT target. It connects only to a
+public address and logs one line for each request. It does not read the request inside TLS, so it
+limits a session to a front end and not to a site: a request under the TLS name `github.com` whose
+`Host` is `gist.github.com` still reaches that site. The model hosts are not among the two, because
+their front ends also serve sites of other owners.
 `script/sandbox_egress.py forward --socket PATH -- COMMAND` is the other end, inside the sandbox: it
 listens on the loopback, offers itself as `HTTPS_PROXY` and carries each
 connection to that socket. It decides nothing, since the boundary is the sandbox's lack of a
