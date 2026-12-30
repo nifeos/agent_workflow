@@ -1,0 +1,6 @@
+security 5 a private report is refused
+security 5 a private report is refused for a listed path
+security 5 a private report is refused for Security: yes
+security 5 an advisory fork is refused
+security 5 a private pull request with no class line is refused
+security 5 a private pull request with a refused Security: no line quotes it
