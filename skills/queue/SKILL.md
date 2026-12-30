@@ -251,11 +251,6 @@ for a mechanical cause) mints the junior, takes the lane for it and runs `script
 hand-off`, which records the start on that host and prints `WAITING junior-start <session> on
 <owner>/<repo>#<N>`. The senior posts that line and ends.
 
-On a lane the trial of #768 picks, the senior makes the change itself and starts no junior
-(`agents/senior-engineer.md`, "Making the change itself"): it keeps the owner line while it works,
-and starts the final review. When that review has to wait, it releases the line as step 5 there
-says.
-
 When the senior ends, its launcher starts the junior (README, "The chain"). What it leaves, a pass
 starts, or a Claude Code session or a shell on that host, which finds it in the report of a session
 it launched, in `script/opencode_junior status`, or by the `junior-start` route of
@@ -1300,7 +1295,7 @@ reviews").
 
 A comment hides the lane for an hour: post none that says only that you saw it.
 
-After the standing lines, `deadline` lines name each open pull request over six hours, oldest first, with its age from opening, missing step and who takes it. Act on each `task` line as for `standing`. A `waits` line names a native hold (the date, architect question or bench step) or a run on this host that holds it; a pass writes `deadline.json`.
+After the standing lines, `deadline` lines name each open pull request over six hours, oldest first, with its age from opening, missing step and who takes it. Act on each `task` line as for `standing`. A `waits` line names a native hold (the date, architect question or bench step) or a run on this host; a pass writes `deadline.json`.
 
 ## Rollout
 
