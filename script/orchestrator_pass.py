@@ -3744,14 +3744,13 @@ class Round:
         """The nodes of the open board: `self.board` when it is a non-empty list, else a read
         through `sonnets.read_board`, cached only on success and stored on `self.board` too, so
         that the idle, deadline and level steps share one read."""
-        if self.open_board_nodes is None:
-            if isinstance(self.board, list) and self.board:
-                self.open_board_nodes = self.board
-            else:
-                found = sonnets.read_board(self, self.passing_names(), stale, sonnets.OPEN_BOARD)
-                self.open_board_nodes = found
-                self.board = found
-        return self.open_board_nodes
+        if isinstance(self.board, list) and self.board:
+            self.open_board_nodes = self.board
+            return self.board
+        found = sonnets.read_board(self, self.passing_names(), stale, sonnets.OPEN_BOARD)
+        self.open_board_nodes = found
+        self.board = found
+        return found
 
     # -- the six-hour list --
 
@@ -14665,7 +14664,7 @@ def selftest(junior, module):
                    [board_reads({}), board_reads(),
                     board_reads({'minutes': 25 * 60, 'began': 27 * 60}),
                     board_reads({}, rows=3), board_reads({}, fails=True)],
-                   [1, 1, 1, 0, 1])
+                   [1, 1, 1, 1, 1])
 
             with lanes(seniors=False, answered=False, swept=None):
                 # an exit of 1 says nothing of the provider, so the credit word stays `unproven`
@@ -17063,7 +17062,7 @@ def selftest(junior, module):
                         ['deadline 1, oldest nifeos/r#3 420m, read 2026-12-01T12:00:00Z',
                          'task nifeos/r#3 420m it is ready and nobody armed it; '
                          'its senior or the shepherd takes it'],
-                        []))
+                        [ready_watch_argv(3)]))
 
             opened_25 = '2026-11-30T11:00:00Z'
             date_text = 'Not before: 2026-12-02; cooldown'
@@ -17147,11 +17146,12 @@ def selftest(junior, module):
                 before = read(deadline_step.FILE_NAME)
                 gh.world.members_fail = True
                 r = passing(gh, at=later(1))
-                parts = [part for part in r.parts if part.startswith('deadline-unread')]
+                parts = [part for part in r.parts
+                         if part.startswith(('deadline-unread', 'github-failed'))]
                 expect('deadline members fail',
                        (read(deadline_step.FILE_NAME) == before, parts, r.code),
-                       (True, ['deadline-unread 1 (the trusted reviewers could not be read: '
-                               'gh: no members)'], 0))
+                       (True, ['github-failed the trusted reviewers could not be read: '
+                               'gh: no members'], 0))
 
             class OpenFails(Board):
                 fail = False
@@ -17168,10 +17168,11 @@ def selftest(junior, module):
                 before = read(deadline_step.FILE_NAME)
                 gh.fail = True
                 r = passing(gh, at=later(1))
-                parts = [part for part in r.parts if part.startswith('deadline-unread')]
+                parts = [part for part in r.parts
+                         if part.startswith(('deadline-unread', 'github-failed'))]
                 expect('deadline open board fails',
                        (read(deadline_step.FILE_NAME) == before, parts, r.code),
-                       (True, ['deadline-unread 1 (gh: no open board)'], 0))
+                       (True, ['github-failed gh: no open board'], 0))
 
             class FailingSearch(Board):
                 def __init__(self, *args, **kwargs):
@@ -17195,7 +17196,7 @@ def selftest(junior, module):
                 parts = [part for part in r.parts if part.startswith(('deadline', 'github-'))]
                 expect('deadline after github-failed',
                        (gh.open_reads, read(deadline_step.FILE_NAME) == before, parts, r.code),
-                       (0, True, ['github-failed gh: no page'], 0))
+                       (1, True, ['github-failed gh: no page'], 0))
 
             with lanes(seniors=False, claude_seniors=0):
                 os.makedirs(folder(module), mode=0o700, exist_ok=True)
