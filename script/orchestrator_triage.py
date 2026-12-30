@@ -1,0 +1,204 @@
+"""Run the mechanical triage of every repository in a pass, and record what was untriaged.
+
+THE STEP. After the issue-start step and before the seats, a pass runs `triage`, called by
+`Round.triage_step` (`script/orchestrator_pass.py`). It reads the untriaged issues of both
+organizations once each with `triage.untriaged_search`: one GraphQL search per organization in
+`[trust] organizations`, for open unassigned issues that carry none of the configured ready,
+closed, ignore or ledger labels, with private repositories included. A failed or malformed search
+counts `triage-unread <message>`, leaves the last `untriaged.json` as it is, and ends the step.
+A pass that ends before this step (for example `slots-full`, `seat-slots`, `daily-limit`, a credit
+word, `github-low` or a stopped word of an earlier step) triages nothing.
+
+For each repository the search finds, the pass computes a digest, the `sha256` of
+`json.dumps(sorted((number, updatedAt) for each issue))`. A repository whose `triage_seen` entry
+holds that digest and whose last `inbox` did not stop at its budget is skipped, with no read of its
+issues and no `inbox` call. Otherwise the pass loads `trusted = round_.trust(scripts)` once (a
+`ReadFailed` counts `triage-failed trust <message>` and returns), calls
+`triage.inbox(repository, settings, False, False, trusted, result)` in process with stdout
+captured, and after it returns drops the repository's issues from `round_.issues`, also when
+`inbox` failed. `comment=False` means that `inbox` labels complete issues (held ones included),
+prints `#<N> missing: <names>` for incomplete accepted issues, and posts no comment; an untrusted
+issue prints `#<N> untrusted intake` and is left alone. Each captured line holding ` missing: ` or
+`untrusted intake` is printed as `triage <owner>/<repo> <line>`, so that the output names what was
+left; each captured `#<N> triaged: ` line is counted into the note `triaged <n>` when `n > 0`.
+The pass then writes `triage_seen[repository] = {'digest': <digest>, 'more':
+<bool(result['stopped'])>}` and saves. A failure of `inbox` counts `triage-failed <repository>
+<message>`, leaves `triage_seen` as it was, and the pass goes on to the next repository. After a
+successful search, and not in a dry run, the pass drops every `triage_seen` entry whose repository
+the search did not return, and saves. A dry run reads no issues, calls no `inbox` and writes
+nothing: it prints `would triage <repository>` or `skip triage <repository> unchanged`, and does
+not write the record.
+
+THE RECORD AND STATUS LINES. After every successful search, and not in a dry run, the pass writes
+`untriaged.json` (mode 0600, written through a temporary file and `os.replace`) in its state
+folder with `at`, the time of the read, `count`, the number of issues the search returned, and
+`oldest`, the earliest `createdAt` or null when the count is 0. `read_record(folder_path)` returns
+the record when `at` and `oldest` parse as `YYYY-MM-DDTHH:MM:SSZ`, `count` is an integer at least
+0, and `oldest` is null exactly when `count` is 0; otherwise None. `status_lines(folder_path, now)`
+makes no GitHub call and returns `untriaged <n>, oldest <hours>h, read <at>` with
+`max(0, int((now - oldest).total_seconds() // 3600))` hours, or `untriaged 0, read <at>`,
+`untriaged: no pass has read them` when the file is absent, and `untriaged: unread` when it is
+malformed.
+
+BUGS. A pass that ends before the step in `Round.run` triages nothing. The search returns at most
+1,000 issues, since GitHub search returns no more. A label changed between the search and `inbox`
+is still passed to `inbox`. `result['issues']` is the list before `inbox` labelled any of it.
+A repository whose `inbox` stopped at its budget is searched and read again on the next pass even
+when its issues did not change.
+
+Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1035: this module,
+`UNTRIAGED_FILE`, `write_record`, `read_record`, `status_lines` and `triage`.
+"""
+
+import contextlib
+import datetime
+import hashlib
+import io
+import json
+import os
+import re
+import tempfile
+
+UNTRIAGED_FILE = 'untriaged.json'
+TIME_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
+TRIAGED_LINE = re.compile(r'^#[0-9]+ triaged: ')
+
+
+def _parse_time(text):
+    """The aware UTC time `text` names, or None when it is not a UTC stamp."""
+    if not isinstance(text, str) or not re.fullmatch(
+            r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z', text):
+        return None
+    try:
+        return datetime.datetime.strptime(text, TIME_FORMAT).replace(
+            tzinfo=datetime.timezone.utc)
+    except ValueError:
+        return None
+
+
+def write_record(folder_path, at, count, oldest):
+    """Write `untriaged.json` atomically, 0600 in a 0700 folder, through a temporary file."""
+    os.makedirs(folder_path, mode=0o700, exist_ok=True)
+    os.chmod(folder_path, 0o700)
+    text = json.dumps({'at': at, 'count': count, 'oldest': oldest}, sort_keys=True) + '\n'
+    fd, temporary = tempfile.mkstemp(dir=folder_path, prefix='.untriaged-', suffix='.tmp')
+    try:
+        os.chmod(fd, 0o600)
+        with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+            handle.write(text)
+        os.replace(temporary, os.path.join(folder_path, UNTRIAGED_FILE))
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
+        raise
+
+
+def read_record(folder_path):
+    """The validated `untriaged.json` record, or None when absent or malformed."""
+    path = os.path.join(folder_path, UNTRIAGED_FILE)
+    try:
+        with open(path, encoding='utf-8') as handle:
+            record = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict) or set(record) != {'at', 'count', 'oldest'}:
+        return None
+    if _parse_time(record.get('at')) is None:
+        return None
+    count = record.get('count')
+    if type(count) is not int or count < 0:
+        return None
+    oldest = record.get('oldest')
+    if count == 0:
+        if oldest is not None:
+            return None
+    elif _parse_time(oldest) is None:
+        return None
+    return record
+
+
+def status_lines(folder_path, now):
+    """The lines `script/orchestrator status` prints for the untriaged record, from the file alone."""
+    path = os.path.join(folder_path, UNTRIAGED_FILE)
+    if not os.path.exists(path):
+        return ['untriaged: no pass has read them']
+    record = read_record(folder_path)
+    if record is None:
+        return ['untriaged: unread']
+    if record['count'] == 0:
+        return [f"untriaged 0, read {record['at']}"]
+    oldest = _parse_time(record['oldest'])
+    hours = max(0, int((now - oldest).total_seconds() // 3600))
+    return [f"untriaged {record['count']}, oldest {hours}h, read {record['at']}"]
+
+
+def triage(round_, passing):
+    """Run `triage.inbox` once for each changed repository, record the untriaged count, and note
+    `triaged <n>` when any issue was labelled."""
+    try:
+        scripts = round_.scripts()
+    except passing.ReadFailed as err:
+        round_.count('triage-unread', str(err))
+        return
+    try:
+        found = round_.read(scripts.triage.untriaged_search, scripts.settings, round_.gh_read)
+    except passing.ReadFailed as err:
+        round_.count('triage-unread', str(err))
+        return
+    by_repository = {}
+    for issue in found:
+        by_repository.setdefault(issue['repository'], []).append(issue)
+    dry = getattr(round_, 'dry', False)
+    if not dry:
+        seen = round_.memory.setdefault('triage_seen', {})
+        for repository in list(seen):
+            if repository not in by_repository:
+                del seen[repository]
+        round_.save()
+        now = round_.clock()
+        count = len(found)
+        oldest = min(issue['createdAt'] for issue in found) if count else None
+        write_record(passing.folder(round_.module), now.strftime(TIME_FORMAT), count, oldest)
+    trusted = None
+    for repository in sorted(by_repository):
+        issues_for = by_repository[repository]
+        digest = hashlib.sha256(json.dumps(
+            sorted((issue['number'], issue['updatedAt']) for issue in issues_for)
+        ).encode('utf-8')).hexdigest()
+        entry = (round_.memory.get('triage_seen') or {}).get(repository)
+        changed = not (isinstance(entry, dict) and entry.get('digest') == digest
+                       and entry.get('more') is False)
+        if not changed:
+            if dry:
+                print(f'skip triage {repository} unchanged')
+            continue
+        if dry:
+            print(f'would triage {repository}')
+            continue
+        if trusted is None:
+            try:
+                trusted = round_.trust(scripts)
+            except passing.ReadFailed as err:
+                round_.count('triage-failed', f'trust {err}')
+                return
+        result = {}
+        captured = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(captured):
+                round_.read(scripts.triage.inbox, repository, scripts.settings,
+                            False, False, trusted, result)
+        except passing.ReadFailed as err:
+            round_.issues.pop(repository, None)
+            round_.count('triage-failed', f'{repository} {err}')
+            continue
+        round_.issues.pop(repository, None)
+        lines = captured.getvalue().splitlines()
+        for line in lines:
+            if ' missing: ' in line or 'untrusted intake' in line:
+                print(f'triage {repository} {line}')
+        triaged = sum(1 for line in lines if TRIAGED_LINE.match(line))
+        if triaged > 0:
+            round_.notes.append(f'triaged {triaged}')
+        round_.memory.setdefault('triage_seen', {})[repository] = {
+            'digest': digest, 'more': bool(result.get('stopped'))}
+        round_.save()
