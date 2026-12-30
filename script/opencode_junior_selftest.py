@@ -1,7 +1,7 @@
 # The self-test of script/opencode_junior, in parts.
 #
-#     script/opencode_junior --selftest        every part, one after another
-#     script/opencode_junior --selftest PART   one part, such as `hand-off`
+#     script/opencode_junior --selftest        every part at the same time
+#     script/opencode_junior --selftest PART   one part alone, such as `hand-off`
 #
 # The launcher runs this file in its own names (`run_selftest`), so a case can replace a function
 # of the launcher in `globals()`, and `__file__` is the launcher. That is why this file imports
@@ -5514,6 +5514,18 @@ def selftest_token_ceiling(expect):
             state_file = orchestrator.default_state_path()
             hold = load_provider_hold()
             record_file = hold.path(state_file)
+            tokens_module = load_session_tokens()
+            expect('token ceiling weighted_total counts output at four times input',
+                   tokens_module.weighted_total(input=1000, output=1), 1004)
+            expect('token ceiling weighted_total counts a cache read at a fiftieth',
+                   tokens_module.weighted_total(cache_read=1000), 20)
+            expect('token ceiling weighted_total counts the measured session',
+                   tokens_module.weighted_total(input=3063490, output=141432, reasoning=209253,
+                                                cache_read=146631596), 7398862)
+            expect('token ceiling weighted_total of 150000000 input is unchanged',
+                   tokens_module.weighted_total(input=150000000), 150000000)
+            expect('token ceiling weighted_total of nothing is zero',
+                   tokens_module.weighted_total(), 0)
 
             def clear_record():
                 with contextlib.suppress(FileNotFoundError):
@@ -5641,7 +5653,7 @@ def selftest_token_ceiling(expect):
             lines = out.split('\n')
             expect('token ceiling a foreground start is stopped',
                    (code, 'exit stopped: token ceiling' in lines,
-                    'error token-ceiling: 1001 tokens, over [budget] session_tokens = 1000'
+                    'error token-ceiling: 1004 weighted tokens, over [budget] session_tokens = 1000'
                     in lines, free, err, pid is not None and gone(pid), taken < 30),
                    (1, True, True, True, '', True, True))
             scratch_top = os.path.join(tmp, 'cache', 'tmp', 'runs')
@@ -5651,10 +5663,10 @@ def selftest_token_ceiling(expect):
                    (True, []))
 
             code, out, err, free, _taken, session = foreground(
-                lambda s: [(s, None, {}), ('ses_child', s, {'input': 1001})], seconds=60)
+                lambda s: [(s, None, {}), ('ses_child', s, {'reasoning': 251})], seconds=60)
             expect('token ceiling a child session is counted',
                    (code, 'exit stopped: token ceiling' in out.split('\n'),
-                    'error token-ceiling: 1001 tokens, over [budget] session_tokens = 1000'
+                    'error token-ceiling: 1004 weighted tokens, over [budget] session_tokens = 1000'
                     in out.split('\n'), free, err), (1, True, True, True, ''))
 
             original_agent = ROUTES[AGENT]
@@ -5662,17 +5674,17 @@ def selftest_token_ceiling(expect):
             TRAILERS['gateway/ceiling-1214'] = {'name': 'Test', 'address': 'noreply@example.com'}
             try:
                 code, out, err, free, _taken, session = foreground(
-                    lambda s: [(s, None, {'input': 1001})], seconds=60)
+                    lambda s: [(s, None, {'cache_write': 1001})], seconds=60)
             finally:
                 ROUTES[AGENT] = original_agent
                 TRAILERS.pop('gateway/ceiling-1214', None)
             expect('token ceiling a gateway run has the ceiling too',
                    (code, 'exit stopped: token ceiling' in out.split('\n'),
-                    'error token-ceiling: 1001 tokens, over [budget] session_tokens = 1000'
+                    'error token-ceiling: 1001 weighted tokens, over [budget] session_tokens = 1000'
                     in out.split('\n'), free, err), (1, True, True, True, ''))
 
             code, out, err, free, _taken, session = foreground(
-                lambda s: [(s, None, {'cache_read': 1000})], seconds=0.8)
+                lambda s: [(s, None, {'input': 1000})], seconds=0.8)
             expect('token ceiling exactly the ceiling is not stopped',
                    (code, 'exit timeout' in out.split('\n'), free, 'cannot be read' in err),
                    (1, True, True, False))
@@ -5683,6 +5695,26 @@ def selftest_token_ceiling(expect):
             expect('token ceiling an unrelated session is not counted',
                    (code, 'exit timeout' in out.split('\n'), free, 'cannot be read' in err),
                    (1, True, True, False))
+
+            set_policy(tokens=150000000)
+            try:
+                code, out, err, free, _taken, session = foreground(
+                    lambda s: [(s, None, {'input': 3063490, 'output': 141432,
+                                          'reasoning': 209253, 'cache_read': 146631596})],
+                    seconds=0.8)
+                expect('token ceiling a cache-read-heavy session is not stopped',
+                       (code, 'exit timeout' in out.split('\n'), free, 'cannot be read' in err),
+                       (1, True, True, False))
+
+                code, out, err, free, _taken, session = foreground(
+                    lambda s: [(s, None, {'input': 150045771})], seconds=60)
+                expect('token ceiling a session of the same raw length is stopped',
+                       (code, 'exit stopped: token ceiling' in out.split('\n'),
+                        'error token-ceiling: 150045771 weighted tokens, over [budget] '
+                        'session_tokens = 150000000' in out.split('\n'), free, err),
+                       (1, True, True, True, ''))
+            finally:
+                set_policy()
 
             code, out, err, free, _taken, session = foreground(
                 lambda s: [], no_store=True, seconds=0.8)
@@ -5774,7 +5806,7 @@ def selftest_token_ceiling(expect):
             failure, code = failure_of(lambda: run_continue(continue_args(over_session)))
             orchestrator_after = (open(state_file, 'rb').read()
                                   if os.path.exists(state_file) else None)
-            message = (f'session {over_session} has used 1001 tokens, over [budget] '
+            message = (f'session {over_session} has used 1001 weighted tokens, over [budget] '
                        f'session_tokens = 1000; mint a fresh session for what is left')
             expect('token ceiling continue over the ceiling is refused',
                    (failure, code, open(session_path(over_session, '.json'), 'rb').read()
@@ -5889,7 +5921,7 @@ def selftest_token_ceiling(expect):
                             os.unlink(session_path(junior, ending))
 
             failure, code, out, exists, unchanged, same, junior = hand_off_case(1001)
-            message = (f'session {junior} has used 1001 tokens, over [budget] '
+            message = (f'session {junior} has used 1001 weighted tokens, over [budget] '
                        f'session_tokens = 1000; mint a fresh session for what is left')
             expect('token ceiling hand-off over the ceiling is refused',
                    (failure, code, out, exists, unchanged, same),
@@ -14263,7 +14295,7 @@ def selftest_claude_run_configuration(expect):
 RUN_SCOPE = run_scope
 
 
-def selftest(part=None):
+def selftest(part):
     """The self-test, with the agent ledger, the orchestrator state and policy, the config and the
     cache in a scratch directory."""
     names = ('AGENT_WORKFLOW_LEDGER', 'OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
@@ -15317,6 +15349,114 @@ def selftest_base(expect):
     config = os.environ.get('INSTALLATION_TOKEN_CONFIG')
     expect('selftest names a missing installation token configuration',
            bool(config) and not os.path.exists(config), True)
+
+    barrier = threading.Barrier(2, timeout=30)
+
+    def together(part):
+        try:
+            barrier.wait()
+        except threading.BrokenBarrierError:
+            return (1, '', '')
+        return (0, f'x selftest: {2 if part == "two" else 3} cases pass\n', '')
+
+    expect('selftest parts: two run at the same time and their counts add',
+           run_selftest_parts('x', ['two', 'three'], together, limit=2),
+           (0, 'x selftest: 5 cases pass\n', ''))
+
+    lock = threading.Lock()
+    state = {'running': 0, 'most': 0}
+
+    def counted(part):
+        with lock:
+            state['running'] += 1
+            state['most'] = max(state['most'], state['running'])
+        time.sleep(0.05)
+        with lock:
+            state['running'] -= 1
+        return (0, 'x selftest: 1 cases pass\n', '')
+
+    run_selftest_parts('x', ['a', 'b', 'c'], counted, limit=1)
+    expect('selftest parts: a limit of one runs one at a time', state['most'], 1)
+
+    def one_failed(part):
+        if part == 'bad':
+            return (1, '', 'boom\n')
+        return (0, 'x selftest: 1 cases pass\n', '')
+
+    code, out, err = run_selftest_parts('x', ['ok', 'bad'], one_failed, limit=2)
+    expect('selftest parts: a failed part fails the run with its stderr',
+           (code, out, 'boom' in err and 'part bad failed (exit status 1)' in err),
+           (1, '', True))
+
+    def no_summary(part):
+        return (0, 'hello\n', '')
+
+    code, out, err = run_selftest_parts('x', ['p'], no_summary, limit=1)
+    expect('selftest parts: a part with no summary fails',
+           (code, 'printed no summary' in err), (1, True))
+
+    def zero_cases(part):
+        return (0, 'x selftest: 0 cases pass\n', '')
+
+    code, out, err = run_selftest_parts('x', ['p'], zero_cases, limit=1)
+    expect('selftest parts: a part with a summary of no case fails',
+           (code, 'ran no case' in err), (1, True))
+
+    def killed(part):
+        return (-9, '', '')
+
+    code, out, err = run_selftest_parts('x', ['p'], killed, limit=1)
+    expect('selftest parts: a part ended by a signal names its status',
+           (code, 'exit status -9' in err), (1, True))
+
+    seen = []
+
+    def recorded(part):
+        seen.append(part)
+        return (0, 'opencode_junior selftest: 1 cases pass\n', '')
+
+    real_start = globals()['start_selftest_part']
+    globals()['start_selftest_part'] = recorded
+    out, err = io.StringIO(), io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = run_whole_selftest()
+    finally:
+        globals()['start_selftest_part'] = real_start
+    names = sorted(name for name, _ in SELFTEST_PARTS)
+    expect('selftest parts: the run with no part starts each part once',
+           (code, sorted(seen), out.getvalue(), err.getvalue()),
+           (0, names, f'opencode_junior selftest: {len(names)} cases pass\n', ''))
+
+    globals()['start_selftest_part'] = lambda part: (1, '', 'boom\n')
+    out, err = io.StringIO(), io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = run_whole_selftest()
+    finally:
+        globals()['start_selftest_part'] = real_start
+    expect('selftest parts: the run with no part passes a failure on',
+           (code, out.getvalue(), err.getvalue().count('boom')), (1, '', len(names)))
+
+    code, out, err = start_selftest_part('nope')
+    expect('selftest parts: a child runs the launcher with the part it is given',
+           (code, out, err.startswith("opencode_junior selftest: no part 'nope'")),
+           (1, '', True))
+
+    real_parts = SELFTEST_PARTS
+    real_missing = globals()['selftest_missing']
+    globals()['SELFTEST_PARTS'] = (('empty', lambda expect: None),)
+    globals()['selftest_missing'] = lambda part, labels: []
+    err = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            code = selftest_cases('empty')
+    finally:
+        globals()['SELFTEST_PARTS'] = real_parts
+        globals()['selftest_missing'] = real_missing
+    expect('selftest parts: a part that runs no case fails',
+           (code, 'empty: ran no case' in err.getvalue()), (1, True))
+
     selftest_parts_listed(expect)
 
 
@@ -16002,11 +16142,11 @@ def selftest_parts_listed(expect):
            sorted(name + '.txt' for name, _ in SELFTEST_PARTS))
 
 
-# The parts, in the order that the whole self-test runs them. `script/lint` runs each part as a check
-# of its own, by the names of the files in `SELFTEST_CASES`. A new function of cases gets a line
-# here and a file there. Names: `SELFTEST_PARTS`, `SELFTEST_CASES`, `selftest_base`,
-# `selftest_parts_listed`, `selftest_missing` and the names of the parts are provisional, minted
-# 2026-12-28 (UTC) by lane/690-split-launcher-selftest.
+# The parts, in the order that the whole self-test starts them and reports their failures.
+# `script/lint` runs each part as a check of its own, by the names of the files in `SELFTEST_CASES`.
+# A new function of cases gets a line here and a file there. Names: `SELFTEST_PARTS`,
+# `SELFTEST_CASES`, `selftest_base`, `selftest_parts_listed`, `selftest_missing` and the names of
+# the parts are provisional, minted 2026-12-28 (UTC) by lane/690-split-launcher-selftest.
 SELFTEST_CASES = os.path.join(FIXTURES, 'cases')
 SELFTEST_PARTS = (
     ('base', selftest_base),
@@ -16064,7 +16204,7 @@ def selftest_missing(part, labels):
     return listed
 
 
-def selftest_cases(part=None):
+def selftest_cases(part):
     failures = []
     cases = 0
     labels = []
@@ -16077,18 +16217,21 @@ def selftest_cases(part=None):
             failures.append(f'{label}: got {got!r}, want {want!r}')
 
     names = [name for name, _ in SELFTEST_PARTS]
-    if part is not None and part not in names:
+    if part not in names:
         print(f'opencode_junior selftest: no part {part!r}; the parts are {", ".join(names)}',
               file=sys.stderr)
         return 1
     for name, run in SELFTEST_PARTS:
-        if part in (None, name):
+        if part == name:
             labels.clear()
             try:
                 run(expect)
             except Exception:
                 # The cases before it are printed too: what they found is often the cause (#674).
                 failures.append(f'{name}: ended early: {traceback.format_exc()}')
+                continue
+            if not labels:
+                failures.append(f'{name}: ran no case')
                 continue
             failures += [f'{name}: a case on its list did not run: {label}'
                          for label in selftest_missing(name, labels)]
