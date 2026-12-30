@@ -1,0 +1,35 @@
+idle after a subagent
+idle after a young subagent senior whose parent runs
+idle beside a sweep
+idle beside a young subagent senior whose parent ended
+idle beside other rows
+idle dry run
+idle ended senior
+idle failed start
+idle interrupted senior
+idle issue senior
+idle ledger unread beside an ended senior
+idle moved leaves the list
+idle no event twice
+idle not due
+idle not due: the control lanes start
+idle old wait
+idle open item
+idle over all starts
+idle reads nothing
+idle senior again
+idle skipped
+idle stands an hour
+idle subagent late
+idle subagent senior alone reads the board
+idle subagent senior ended with its parent
+idle subagent senior not due
+idle trust list fails
+idle unblocked
+idle unproven
+idle wait brief
+idle wait is over
+idle wait over the limit
+idle wait read once
+idle wait still holds
+idle wait unread

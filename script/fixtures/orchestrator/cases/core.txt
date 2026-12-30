@@ -1,0 +1,427 @@
+a command that is missing, slow or failing
+a command that is missing, slow or failing
+a damaged interrupted lists nothing
+a disk that stays full is refused
+a foreground continue with a launcher that is gone
+a foreground continue with an earlier end
+a gate with a list refuses every command
+a gate with a missing since refuses every command
+a gate with a reason that is not a string refuses every command
+a gate with an unknown word refuses every command
+a helper that stop --now ends
+a lane continued in the foreground, its state ended
+a lane continued in the foreground, its state running with its launcher gone
+a pass and a refresh read through the session gh, which falls back
+a pause during the prune counts
+a person pauses or stops a shutdown gate
+a person stops over a pause during the shutdown wait
+a person's stop during the shutdown wait
+a person's stop offers handover on the line before POWER_OFF
+a pid that is no launcher run gets no signal
+a prune command that reads the state ends, and the start is admitted
+a run that finishes by itself loses its entry, and 143 keeps it
+a run that ignores its signal: the shutdown stop gives up after 50 seconds
+a run with no row counts
+a saved row and queue survive pause and start byte for byte apart from gate
+a seat ends its lane
+a second caller is refused when the wait for the prune ends
+a second caller waits for the prune, runs none and is admitted
+a second caller waits for the prune, runs none and is refused
+a second stop, a recent entry
+a second stop, a recent entry with another pid
+a second stop, an older entry
+a shutdown gate starts again
+a shutdown leaves a gate that a person pauses before it alone
+a shutdown leaves a gate that a person stops before it alone
+a shutdown stop does not print HANDOVER_OFFER
+a shutdown stop started again while the runs end
+a shutdown stop whose run ends says the shutdown goes on
+a shutdown stop with an empty process table cannot read it
+a shutdown that is not stopping: a missing command
+a shutdown that is not stopping: degraded
+a shutdown that is not stopping: running
+a shutdown that is stopping stops the fleet
+a slot taken during the prune counts
+a state whose gate is paused since 2026-01-01T00:00:00Z
+a stopped fleet refuses as a paused one does
+a stopped fleet through pause, status and start
+account gives the user, home and uid
+account refuses
+active_others keeps other fleets under 60 minutes old
+activities ignores comments, reviews and edits
+activities of a body without a Lane first line
+activities of a handover
+activities of a recent head commit
+admit prunes a full disk
+admit_helper checks the disk and retries after a prune
+an empty table with a run going
+an empty table with nothing going
+checkout changed
+checkout changed
+checkout not moved
+checkout on a branch
+compiled_once keeps an unchanged script and compiles a changed one again
+drain prunes a full disk
+drain starts what the queue holds after the prune
+fleet_read refuses an empty member list
+fleet_read trusts only trusted authors
+handover counts an owner since within 120 minutes as activity
+handover counts only trusted comments and reviews as activity
+handover hands a named lane to another fleet without reading the board
+handover ignores an untrusted author pull request for selection, activity and takes
+handover reads the fleet and the reference without case
+handover refuses a named take not on the open board
+handover refuses a quiet pull request of an active fleet
+handover refuses a take on a trusted review or a recent body edit
+handover returns 1 on an edit error and 3 on an edit refusal
+handover returns 1 when an edit is refused and another fails
+handover runs inside a launched session and reports an error
+handover says a named take that is already local and edits nothing
+handover selects only first-line Lane local pull requests not already of the target
+handover takes a quiet pull request of an idle fleet
+handover takes an idle fleet while other fleets are active
+handover to the local fleet selects nothing and says so
+handover treats exactly 120 minutes as idle and 119 minutes as active
+handover usage
+helpers refuses a value that is not a list of objects
+helpers_per_slot policy key
+helpers_per_slot policy key refused
+interrupted in the grace period
+interrupted while the runs end
+is_stopping
+no state file reads started
+not running: a claude of another role
+not running: a claude with other arguments
+not running: an opencode run of a session unknown here
+owner_since reads from the Owner field
+owner_since refuses a bad time, invalid date and no Owner
+pass dry run allowed inside a session
+pass refused inside a session
+pause is refused in a launched environment
+pause is refused under a launcher
+read_open follows a second page and leaves out None and untrusted authors
+read_open follows the cursor
+read_open reads one page
+read_open refuses a malformed answer
+read_open refuses a malformed answer and too many pages
+read_open stops after PAGES pages
+reclaim_stale treats helpers as rows
+release treats helpers as rows
+render refuses bad values
+render replaces every token
+resume pull request: a foreground start on the issue
+resume pull request: a hand-off that starts while GitHub is read
+resume pull request: a junior of a security lane
+resume pull request: a killed foreground start on the issue
+resume pull request: a lane of a seat
+resume pull request: a lane of a seat on another issue
+resume pull request: a lane of a seat that ended
+resume pull request: a lane of a seat that starts while GitHub is read
+resume pull request: a lane of a seat whose launcher was killed
+resume pull request: a pull request that GitHub does not know
+resume pull request: a queued start on the issue
+resume pull request: a released lane
+resume pull request: a senior
+resume pull request: a senior of a lane that says it is one
+resume pull request: a senior of a private security lane
+resume pull request: a senior of a security lane
+resume pull request: a senior of a security lane on a host with no Claude senior
+resume pull request: another owner
+resume pull request: many issues
+resume pull request: merged
+resume pull request: no answer
+resume pull request: no lane line
+resume pull request: ours
+resume pull request: the run ends by itself while GitHub is read
+resume reason: a Sonnet senior
+resume reason: a foreground continue
+resume reason: a foreground continue in another worktree
+resume reason: a foreground continue with the row of a killed start
+resume reason: a foreground start on an issue
+resume reason: a hand-off in its worktree
+resume reason: a hand-off that ends as the states are read
+resume reason: a junior whose parent runs
+resume reason: a killed foreground launcher
+resume reason: a killed foreground launcher on an issue
+resume reason: a killed launcher of a Claude senior
+resume reason: a later reviewer
+resume reason: a later run
+resume reason: a launcher error
+resume reason: a launcher in its worktree
+resume reason: a power loss
+resume reason: a pull request of a stranger
+resume reason: a queued review
+resume reason: a queued run that writes nothing in its worktree
+resume reason: a queued start
+resume reason: a queued start on an issue in another worktree
+resume reason: a queued start on an issue in its worktree
+resume reason: a review that runs
+resume reason: a reviewer
+resume reason: a row from before the boot, whose pid another process has
+resume reason: a senior
+resume reason: a senior whose parent runs
+resume reason: a start that the ledger does not know yet
+resume reason: an earlier run
+resume reason: an earlier run whose launcher was killed
+resume reason: it ended by itself
+resume reason: its own row, whose pid another process has
+resume reason: left by a pass
+resume reason: no process table
+resume reason: no pull request
+resume reason: no state file
+resume reason: no worktree
+resume reason: opencode still runs
+resume reason: released by a pass
+resume reason: returned by a pass
+resume reason: taken by an agent
+resume slot: a busy worktree
+resume slot: a helper in its worktree
+resume slot: a launcher that took it over keeps it
+resume slot: a stopped fleet
+resume slot: all taken
+resume slot: an unforeseen error leaves no row
+resume slot: an unforeseen error leaves the row of a launcher that took it over
+resume slot: free
+resume slot: its launcher
+resume slot: no launcher loses a row that it was given
+resume slot: the cap of its owner
+resume slot: the owner of the agent that started it
+resume slot: the row of the run that was cut short
+resume: the lock of a pass
+resume: the look after the slot finds nothing else
+resume: the look after the slot finds the program of a killed foreground launcher
+return_review keeps a stored rank for new rank 0
+return_review keeps a stored rank for new rank None
+review_rank gives the four valid ranks
+review_rank reads a damaged value as medium
+run_command limits
+selftest: the lists of cases are those of the parts
+set_review_ranks ignores an invalid value
+set_review_ranks sets the ranks and writes only once
+set_shutdown from no gate, from a pause and from a stop
+set_stopped from no gate, from a pause and twice
+shutdown inside a session: a launched environment
+shutdown inside a session: a launcher
+shutdown install reports a refusal
+shutdown install through the command
+shutdown usage
+start --confirm-second names another fleet and starts
+start and pause leave the timer
+start ignores this fleet and an old fleet
+start names active fleets in name order
+start refuses while another fleet is active
+start reports an unreadable fleet list
+start usage
+start with no gate says started and writes nothing
+start with no reader given reads through fleet_read
+start_reviews reads a damaged rank as medium
+start_reviews starts the entry without a waiting text before a waiting one
+start_reviews starts the higher rank first
+start_reviews starts the older queued first at one rank
+started again in the grace period
+started again while the runs end
+started again, then interrupted in the grace period
+status alone reads no count
+status findings
+status issue states
+status last pass
+status last pass none
+status names a hold on the provider while it stands
+status names a waiting review
+status next sweep
+status prints an older count when a refresh is refused
+status prints executive-message lines
+status prints the wake lines in order
+status prints unread executive-message lines
+status shutdown off without a file
+status shutdown on at line 3
+status silent
+status silent claude
+status silent errors
+status silent opencode
+status silent order
+status standing
+status takes --refresh alone
+status timer unread with no configuration folder
+status timer word
+status with a damaged pass.json
+status with an unreadable ledger
+status with one live row and one dead one lists the live one alone
+still running: a Claude Code reviewer with no launcher
+still running: a Claude Code senior with no launcher
+still running: a launcher run
+still running: an opencode run of a session known here
+still_stopped is false for a gate that is not a dictionary
+stop ends two real launchers
+stop inside a session: a launched environment
+stop inside a session: a launcher
+stop usage
+stopped_reason
+take runs inside a launched session
+take usage
+the dry run runs without the lock too, and a stale row stays reclaimed
+the entry is saved before the signal
+the grace period
+the line of an interrupted run
+the real command is out of reach
+the real kill is out of reach
+the shutdown gate differs from a person's close
+the shutdown unit template has its directives
+the slot refusal over a waiting entry leaves no rest_until
+the stand-in opens no gate
+timer defaults
+timer inside a session: a launched environment
+timer inside a session: a launcher
+timer off
+timer off failure is reported
+timer off with a damaged gate
+timer off with no file
+timer on again
+timer on command fails: daemon-reload
+timer on command fails: enable
+timer on command fails: restart
+timer on refusal through the command
+timer on refusals: AGENT_WORKFLOW_LEDGER set only in the manager
+timer on refusals: AGENT_WORKFLOW_LEDGER set only in the shell
+timer on refusals: AGENT_WORKFLOW_ORCHESTRATOR set only in the manager
+timer on refusals: AGENT_WORKFLOW_ORCHESTRATOR set only in the shell
+timer on refusals: XDG_CACHE_HOME set only in the manager
+timer on refusals: XDG_CACHE_HOME set only in the shell
+timer on refusals: XDG_CONFIG_HOME set only in the manager
+timer on refusals: XDG_CONFIG_HOME set only in the shell
+timer on refusals: XDG_STATE_HOME set only in the manager
+timer on refusals: XDG_STATE_HOME set only in the shell
+timer on refusals: a PATH with a quote
+timer on refusals: a checkout with %
+timer on refusals: a relative checkout
+timer on refusals: no configuration folder
+timer on refusals: no gh
+timer on refusals: no gh and no user manager
+timer on refusals: no git
+timer on refusals: no user manager
+timer on refusals: on a branch
+timer on refusals: on a branch and no gh
+timer on refusals: unread checkout
+timer on takes unset and empty as the same
+timer on through the command
+timer on while paused
+timer on with a damaged gate
+timer on without linger: no
+timer on without linger: unread
+timer on without linger: yes
+timer on write fails leaves no temporary file
+timer on writes and enables
+timer usage
+timer word active but disabled
+timer word enabled but inactive
+timer word failed
+timer word off
+timer word off with no file
+timer word on
+timer word unread for a failure
+timer word unread with no ActiveState
+timer word unread with no UnitFileState
+turn_on again replaces the unit and keeps the folder mode
+turn_on command fails: agent-workflow-shutdown.service
+turn_on command fails: agent-workflow-shutdown.service
+turn_on command fails: daemon-reload
+turn_on refuses before writing: account
+turn_on refuses before writing: checkout-unread
+turn_on refuses before writing: on-branch
+turn_on refuses before writing: render
+turn_on write fails leaves no temporary file
+turn_on writes and enables
+unit files keep the runs
+unit folder under HOME when XDG_CONFIG_HOME is relative or unset
+wake accepts a fallback process started no later than time_updated
+wake clears held when not started or the end is recent
+wake clears held when the session works
+wake clears program when the process is alive again
+wake clears unanswered when the session works
+wake default_agent_of reads the configuration
+wake default_agent_of returns None for bad json
+wake does not notify a second time for the same stop
+wake does not notify a second time for the same unanswered line
+wake does not notify again for the same ended program
+wake drops a fallback process started after time_updated
+wake dry run returns would-wake and writes and sends nothing
+wake holds for a shell footer through the real readers
+wake holds for a typed input line
+wake holds for an ambiguous program
+wake holds for an unknown turn
+wake holds for typed text through the real readers
+wake holds when the pane is in a mode
+wake keeps sent after a failed Enter
+wake leaves no sent after a failed literal send
+wake notes a second stop and notifies once
+wake notes an ended program and notifies once
+wake notes an unanswered line and notifies once
+wake notes the unanswered line fifteen minutes after a failed Enter
+wake notifies on the stored socket when the program ends
+wake notify_host needs a socket and a client
+wake notify_host tells each client
+wake pane_env parses TMUX and TMUX_PANE
+wake pane_in_mode arguments
+wake pane_in_mode returns None on failure
+wake pane_in_mode runs display-message
+wake pane_of reads the environment
+wake process_for drops a fallback whose default agent is None
+wake process_for drops a fallback whose default agent is executive
+wake process_for drops a later or unreadable start time
+wake process_for fallback matches --standalone
+wake process_for fallback removes a --session pair
+wake process_for fallback removes an -s pair
+wake process_for matches --session and ignores run
+wake process_for reports two fallback candidates
+wake read_record reads a malformed record as None
+wake reads the older idle session with its running program
+wake record is mode 0600 and reads back
+wake send_wake reports a failed Enter
+wake send_wake sends the fixed line and Enter
+wake send_wake stops on a failed literal send
+wake sends again after the hour and clears stop
+wake sends for an empty composer through the real readers
+wake sends nothing for a recent end
+wake sends nothing for a working session
+wake sends nothing on a second pass of the same end
+wake sends nothing on the next pass after a failed Enter
+wake sends nothing when the record cannot be written
+wake sends nothing while paused
+wake sends on the next pass after a failed literal send
+wake sends once for an idle session fifteen minutes old
+wake session_state falls back to the newest for an unknown record
+wake session_state ignores a kv row outside background jobs
+wake session_state keeps an idle older row with a program
+wake session_state picks the orchestrator row with a program
+wake session_state reads a assistant last message as working
+wake session_state reads a background job that bad recovery as unknown
+wake session_state reads a background job that bad status as unknown
+wake session_state reads a background job that malformed json as unknown
+wake session_state reads a background job that names parent as unknown
+wake session_state reads a background job that names session as unknown
+wake session_state reads a background job that not an object as unknown
+wake session_state reads a damaged store as unread
+wake session_state reads a pending inbox row as working
+wake session_state reads a store with a job table as unknown
+wake session_state reads a store with no orchestrator row as none
+wake session_state reads a store without the columns as unread
+wake session_state reads a user last message as working
+wake session_state reads an absent store as unread
+wake session_state reads an idle last message as ended
+wake session_state reads the newer session with a --session program
+wake session_state uses the newest row without a program or record
+wake session_state uses the recorded session
+wake started_of reads btime and field 22
+wake started_of returns None without proc stat
+wake started_of returns None without the pid stat
+wake stores the pane socket on a working pass
+wake stores the socket from pane_of on a working pass
+wake typed_text reads the composer
+what was interrupted
+word mixed
+word off
+word off with no file
+word on
+word unread for a failure
+word unread with no ActiveState
+word unread with no UnitFileState
