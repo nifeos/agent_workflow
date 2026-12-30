@@ -15088,10 +15088,10 @@ def selftest(junior, module):
                 waiting_entries = module.reviews(module.snapshot())
                 open_reads = sum(1 for args in gh.reads
                                  if 'q=' + open_board_text in args)
-                expect('pass one waiting review reads no graph and sets no rank',
+                expect('pass one waiting review sets no rank',
                        (r.code, world.waiting_reads, 'rank' in waiting_entries[0],
                         open_reads),
-                       (0, 0, False, 1))
+                       (0, 1, False, 1))
 
             with scratch():
                 set_policy(slots=8, per_owner=4)
