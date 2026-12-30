@@ -22,9 +22,9 @@ exit 1. Any other argument list prints this usage and exits 2.
 
 BUGS. nife's `script/claim` writes the owner line without the field, so it appears at the first
 owner edit through `script/pull_request_body owner` or the pass. `pull_request_body write` does not
-refuse a body that drops the field. Only `pull_request_body fleet` and `script/orchestrator start`
-(through `script/orchestrator_start.py`) read the field; handover (the second part of #918), #919
-and #920 do not yet.
+refuse a body that drops the field. Only `pull_request_body fleet`, `script/orchestrator start`
+(through `script/orchestrator_start.py`) and `script/orchestrator handover` read the field; #919 and
+#920 do not yet.
 
 The names `**Fleet:**`, `fleet_owner.py`, `local_fleet`, `owner_host`, `fleet_for` and `with_fleet`
 are provisional, minted 2026-12-29 (UTC) by lane/802-fleet-ownership. The names `FLEET`,

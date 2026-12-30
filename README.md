@@ -1379,6 +1379,18 @@ be powered off`. On `do not power off the host`, read each process that a `still
 with `ps -p <pid>`, and wait until they are gone. Run `stop --now` again only for a run that is not
 already ending. A line with `-` for the session can be a canary, which `script/canary stop` ends.
 
+When a person's `stop` ends with `nothing that the launcher started is running; the host can be
+powered off`, the line before it offers the handover:
+`hand this fleet's pull requests to another fleet: script/orchestrator handover --to <fleet>`.
+`script/orchestrator handover --to <fleet> [<owner>/<repo>#<N>...]` moves the `**Fleet:**` field
+of the named pull requests through `script/pull_request_body fleet`, and with none named selects
+the local fleet's open pull requests in public repositories whose first line starts with `**Lane:**`
+and whose fleet is not already the target. When `--to` names this host's fleet, it takes a named
+pull request of another fleet only when that fleet has shown no activity on any of its open pull
+requests, nor an owner `since`, within 120 minutes, and refuses (exit 3) when the fleet is active.
+It reads only the pull requests of trusted authors, and prints `handover: no pull requests
+selected` when nothing is named and none is selected.
+
 After the boot, `script/orchestrator status` still says `stopped since`, and lists what was
 interrupted, with `(cannot be resumed: <reason>)` after a run that the fleet will not resume by
 itself, as far as the files of the host say. A person can still continue some of them, such as a
