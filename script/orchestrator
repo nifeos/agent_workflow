@@ -125,7 +125,12 @@ the host's files on every call (`script/orchestrator_silent.py`). After those li
 `finding <days>d <text>` line for each finding of the daily wait check that is still present two
 days after it was first seen (`agents/repo-owner/scripts/findings.py`), and `findings: unread` when
 its state cannot be read, and `findings: last checked <YYYY-MM-DD>` when its state is two days old
-or more. Finally, `status` prints `message <line>` for each non-empty line of `executive-message.md`
+or more. Beside the findings lines it prints the issue states of
+`script/orchestrator_issue_states.py` from `issue-states.json`: `issue states working <n> free <n>
+waits-issue <n> waits-person <n> waits-date <n>, read <at>`, then `alarm <key> <kind> <reason>` for
+each alarm in sorted key order, or `issue states: no pass has read them` when no pass has read
+them, or `issue states: unread` when the file cannot be read; it makes no GitHub read for those
+lines. Finally, `status` prints `message <line>` for each non-empty line of `executive-message.md`
 beside the policy file, in order, or `message unread` when that file cannot be read.
 
 After the gate line, `status` also prints `last pass <the last line of pass.log>`, or `last pass
@@ -148,11 +153,9 @@ until these are put back`.
 `pass` does one round and exits. It first moves its checkout with `script/stable_worktree move`, and
 ends there when it moved it. Then it starts the waiting reviews, the juniors whose hand-offs wait on
 this host, highest level first, then oldest, the starts that the launcher queued, a senior for each
-junior that ended
-and that nobody took, and the Claude Sonnet senior of each lane that is due
-(`script/orchestrator_sonnets.py`), then a senior for each lane whose senior ended with nothing
-to wait for, or with a wait whose named items have all ended (`script/orchestrator_idle.py`;
-`script/sonnet_fallback.py`, "WHAT ENDS A WAIT"), within the limits of
+junior that ended and that nobody took, and the Claude Sonnet senior of each lane that is due
+(`script/orchestrator_sonnets.py`), then a senior for each idle lane that is due
+(`script/orchestrator_idle.py`, "THE RULE"), within the limits of
 `script/orchestrator_pass.py`, which says each step, its limits and its files. It then starts a
 repository owner in each repository that passes the seating tests of `skills/queue/SKILL.md`, within
 the policy's `[pass]` `seat_first`, `seat_skip` and `seats_max` and the cap on unfinished pull
@@ -283,6 +286,8 @@ its names; and by lane/387-status-reasons: `script/orchestrator_resume.py` with 
 `load_unstarted`: provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#689.
 `load_silent`: provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#819.
 `load_findings`: provisional, minted 2026-12-28 (UTC) by lane/852-daily-waits-check.
+`load_issue_states` and `ISSUE_STATES_PATH`: provisional, minted 2026-12-30 (UTC) in
+nifeos/agent_workflow#998.
 Provisional, minted 2026-12-28 (UTC) by lane/774-app-reads: `status --refresh` and
 `use_session_gh`.
 Provisional, minted 2026-12-28 (UTC) by lane/864-executive-checks (nifeos/agent_workflow#864):
@@ -344,6 +349,7 @@ RESUME_PATH = os.path.join(ROOT, 'script', 'orchestrator_resume.py')
 UNSTARTED_PATH = os.path.join(ROOT, 'script', 'orchestrator_unstarted.py')
 SILENT_PATH = os.path.join(ROOT, 'script', 'orchestrator_silent.py')
 FINDINGS_PATH = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'findings.py')
+ISSUE_STATES_PATH = os.path.join(ROOT, 'script', 'orchestrator_issue_states.py')
 STOP_PATH = os.path.join(ROOT, 'script', 'orchestrator_stop.py')
 SHUTDOWN_PATH = os.path.join(ROOT, 'script', 'orchestrator_shutdown.py')
 START_PATH = os.path.join(ROOT, 'script', 'orchestrator_start.py')
@@ -447,6 +453,13 @@ def load_findings():
     if 'findings' not in _MODULES:
         _MODULES['findings'] = load_file('findings', FINDINGS_PATH)
     return _MODULES['findings']
+
+
+def load_issue_states():
+    """`script/orchestrator_issue_states.py` as a module, read once."""
+    if 'issue_states' not in _MODULES:
+        _MODULES['issue_states'] = load_file('orchestrator_issue_states', ISSUE_STATES_PATH)
+    return _MODULES['issue_states']
 
 
 def modules():
@@ -681,6 +694,8 @@ def command_status(junior, module, count=None, timer=None, refresh=False, shutdo
     for line in load_silent().status_lines(junior, module, state, now):
         print(line)
     for line in load_findings().status_lines(passes.folder(module), now):
+        print(line)
+    for line in load_issue_states().status_lines(passes.folder(module), now):
         print(line)
     for line in executive_message_lines(module):
         print(line)
@@ -2052,6 +2067,41 @@ def selftest_cases():
                    ((0, True), (0, []), (0, True), (0, True)))
 
         with scratch():
+            passes = load_pass()
+            directory = passes.folder(module)
+            os.makedirs(directory, mode=0o700, exist_ok=True)
+            path = os.path.join(directory, 'issue-states.json')
+            now = datetime.datetime.now(datetime.timezone.utc)
+            at = now.strftime(TIME_FORMAT)
+            state = {
+                'at': at,
+                'counts': {'working': 1, 'free': 2, 'waits-issue': 3, 'waits-person': 4,
+                           'waits-date': 5},
+                'alarms': [{
+                    'key': 'refused:o/r#2', 'kind': 'refused', 'issue': 'o/r#2', 'refs': [],
+                    'reason': 'test 4 refuses it: closedBy', 'first_seen': at}],
+                'kinds': {'refused': {'count': 1, 'last': at, 'key': 'refused:o/r#2'}},
+                'free_since': {},
+            }
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump(state, f)
+            code, out, _err = say('status', count=lambda: 0, **person)
+            lines = out.split('\n')
+            counts_line = ('issue states working 1 free 2 waits-issue 3 waits-person 4 '
+                           f'waits-date 5, read {at}')
+            alarm_line = 'alarm refused:o/r#2 refused test 4 refuses it: closedBy'
+            good = (code, counts_line in lines, alarm_line in lines)
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write('{')
+            code, out, _err = say('status', count=lambda: 0, **person)
+            unread = (code, 'issue states: unread' in out.split('\n'))
+            os.unlink(path)
+            code, out, _err = say('status', count=lambda: 0, **person)
+            missing = (code, 'issue states: no pass has read them' in out.split('\n'))
+            expect('status issue states', (good, unread, missing),
+                   ((0, True, True), (0, True), (0, True)))
+
+        with scratch():
             path = module.default_state_path()
             write(path, empty())
             kept = _junior.launchable_path(module)
@@ -2443,6 +2493,13 @@ def helper_selftest(expect, module, scratch, empty, row):
 
 def review_selftest(expect, module, scratch, empty):
     """The review queue's waiting order and its waiting `rest_until`."""
+
+    def review(pull_request, queued, owner='o', **fields):
+        entry = {'pull_request': pull_request, 'owner': owner, 'requested': queued,
+                 'queued': queued, 'accepted': True, 'failures': 0, 'timeout': 3000}
+        entry.update(fields)
+        return entry
+
     with scratch():
         path = module.default_state_path()
         module.save_state(path, empty(reviews=[
@@ -2480,6 +2537,102 @@ def review_selftest(expect, module, scratch, empty):
         expect('the slot refusal over a waiting entry leaves no rest_until',
                (position, 'rest_until' in after, after.get('model'), after.get('accepted')),
                (1, False, 'claude-code/claude-opus-5.6', True))
+
+    with scratch():
+        path = module.default_state_path()
+        module.save_state(path, empty(reviews=[
+            review('o/r#1', '2026-12-01T00:00:00Z', rank=1),
+            review('o/r#2', '2026-12-01T00:01:00Z', rank=2),
+        ]))
+        started = []
+        result = module.start_reviews(
+            {'slots': 2, 'per_owner': 2},
+            lambda pull_request: started.append(pull_request) or 4242, path)
+        expect('start_reviews starts the higher rank first',
+               (result, started), ((['o/r#2', 'o/r#1'], [], 0, None), ['o/r#2', 'o/r#1']))
+
+    with scratch():
+        path = module.default_state_path()
+        module.save_state(path, empty(reviews=[
+            review('o/r#1', '2026-12-01T00:00:00Z', rank=1),
+            review('o/r#2', '2026-12-01T00:01:00Z', rank=1),
+        ]))
+        started = []
+        result = module.start_reviews(
+            {'slots': 2, 'per_owner': 2},
+            lambda pull_request: started.append(pull_request) or 4242, path)
+        expect('start_reviews starts the older queued first at one rank',
+               (result, started), ((['o/r#1', 'o/r#2'], [], 0, None), ['o/r#1', 'o/r#2']))
+
+    with scratch():
+        path = module.default_state_path()
+        module.save_state(path, empty(reviews=[
+            review('o/r#1', '2026-12-01T00:00:00Z', owner='a', rank=0),
+            review('o/r#2', '2026-12-01T00:01:00Z', owner='b', rank='bogus'),
+            review('o/r#3', '2026-12-01T00:02:00Z', owner='c', rank=2),
+        ]))
+        started = []
+        result = module.start_reviews(
+            {'slots': 3, 'per_owner': 1},
+            lambda pull_request: started.append(pull_request) or 4242, path)
+        expect('start_reviews reads a damaged rank as medium',
+               (result, started),
+               ((['o/r#3', 'o/r#2', 'o/r#1'], [], 0, None), ['o/r#3', 'o/r#2', 'o/r#1']))
+
+    expect('review_rank reads a damaged value as medium',
+           [module.review_rank(entry) for entry in (
+               {}, {'rank': None}, {'rank': True}, {'rank': -1}, {'rank': 4},
+               {'rank': 'bogus'}, None)],
+           [1] * 7)
+    expect('review_rank gives the four valid ranks',
+           [module.review_rank({'rank': value}) for value in range(4)], [0, 1, 2, 3])
+
+    for new_rank, want_rank in ((None, 2), (0, 0)):
+        with scratch():
+            path = module.default_state_path()
+            pid = os.getpid()
+            module.save_state(path, empty(reviews=[
+                review('o/r#1', '2026-12-01T00:00:00Z', rank=2, pid=pid,
+                       held=module.utc_now()),
+            ]))
+            new = {'pull_request': 'o/r#1', 'owner': 'o',
+                   'requested': '2026-12-01T00:01:00Z',
+                   'queued': '2026-12-01T00:01:00Z', 'accepted': False,
+                   'failures': 0, 'timeout': 3000}
+            if new_rank is not None:
+                new['rank'] = new_rank
+            position = module.return_review('o/r#1', pid, entry=new, path=path)
+            after = module.reviews(module.load_state(path))[0]
+            expect(f'return_review keeps a stored rank for new rank {new_rank}',
+                   (position, after.get('rank'), after.get('accepted')),
+                   (1, want_rank, True))
+
+    with scratch():
+        path = module.default_state_path()
+        module.save_state(path, empty(reviews=[
+            review('O/R#1', '2026-12-01T00:00:00Z'),
+            review('o/r#2', '2026-12-01T00:01:00Z'),
+        ]))
+        first = module.set_review_ranks({'o/r#1': 2, 'o/r#2': 1}, path)
+        entries = module.reviews(module.load_state(path))
+        before = os.stat(path).st_ino
+        second = module.set_review_ranks({'o/r#1': 2, 'o/r#2': 1}, path)
+        after = os.stat(path).st_ino
+        expect('set_review_ranks sets the ranks and writes only once',
+               (first, [entry.get('rank') for entry in entries], second, before == after),
+               (2, [2, 1], 0, True))
+
+    with scratch():
+        path = module.default_state_path()
+        module.save_state(path, empty(reviews=[
+            review('O/R#1', '2026-12-01T00:00:00Z'),
+            review('o/r#2', '2026-12-01T00:01:00Z'),
+        ]))
+        got = [module.set_review_ranks({key: value}, path)
+               for value in (9, 'high', True) for key in ('o/r#1', 'o/r#2')]
+        entries = module.reviews(module.load_state(path))
+        expect('set_review_ranks ignores an invalid value',
+               (got, [entry.get('rank') for entry in entries]), ([0] * 6, [None, None]))
 
 
 def prune_selftest(expect, module, scratch, empty, row):
