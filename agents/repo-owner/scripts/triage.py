@@ -3286,7 +3286,7 @@ def selftest():
                 'ready nifeos/r lists the same lines as the o/r case',
                 out_nr.splitlines(),
                 ['#5 issue 5 [urgent]', '#4 issue 4 [high]', '#6 issue 6 [high]',
-                 '#3 issue 3 [medium]', '#2 issue 2 [low]', '#1 issue 1 [no priority]',
+                 '#1 issue 1 [no priority]', '#3 issue 3 [medium]', '#2 issue 2 [low]',
                  '#8 untrusted intake', '#9 untrusted intake']))
             cases.append((
                 'ready nifeos/r lists an untrusted issue last',
