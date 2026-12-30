@@ -5504,12 +5504,12 @@ def selftest(junior, module, chosen_part):
     now = datetime.datetime(2026, 12, 1, 12, 0, 0, tzinfo=datetime.timezone.utc)
     failures = []
     cases = 0
-    labels = []
+    labels_ran = []
 
     def expect(label, got, want):
         nonlocal cases
         cases += 1
-        labels.append(label)
+        labels_ran.append(label)
         if got != want:
             failures.append(f'{label}: got {got!r}, want {want!r}')
 
@@ -20987,8 +20987,8 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                               sonnet_pr, 'plan', review_tree, '--parent', agent]
                 review_wait = junior.load_beside('review_wait', junior.REVIEW_WAIT_PATH)
                 real_fetch, real_stale = review_wait.fetch_pull_request, review_wait.load_stale_lanes
-                many = {'totalCount': 0, 'nodes': [],
-                        'pageInfo': {'hasNextPage': False, 'endCursor': None}}
+            many = {'totalCount': 0, 'nodes': [],
+                    'pageInfo': {'hasNextPage': False, 'endCursor': None}}
             node = dict(lane(labels=['security']), state='OPEN', lastEditedAt=None,
                         labels={'totalCount': 1, 'nodes': [{'name': 'security'}]},
                         files=dict(many), closingIssuesReferences=dict(many),
@@ -21029,4 +21029,4 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                     os.environ.pop(name, None)
                 else:
                     os.environ[name] = value
-    return cases, failures, labels
+    return cases, failures, labels_ran
