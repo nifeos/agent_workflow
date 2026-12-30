@@ -23,6 +23,14 @@ An agent definition is `agents/<name>.md`; a skill is `skills/<name>/SKILL.md`. 
 they must agree apart from the frontmatter `name:` line and the paragraph opening `Name:`, which
 records each name's own provenance.
 
+`check_draft_row` holds the `behind` or `dirty` row of "Routing for a senior" in
+`skills/queue/senior.md` to "A fix to a ready pull request" in `agents/senior-engineer.md` or one of
+its task files: the row must name that paragraph and say a ready pull request is disarmed and made
+a draft before the junior starts and gets a new final review, and the paragraph must hold the
+commands that do it. `check_draft_row`, `draft_problems`, `draft_row_action`, `draft_paragraph`,
+`DRAFT_HEADING` and `DRAFT_ROW` are provisional names, minted 2026-12-29 (UTC) in
+nifeos/agent_workflow#987.
+
 For every Markdown file in the tree (fenced code blocks and inline code skipped):
 
 - no contraction ("don't", "it's", "won't" and the rest); the house rule is to spell them out;
@@ -560,6 +568,82 @@ def check_same(alias, alias_text, definition, definition_text):
     return []
 
 
+DRAFT_HEADING = '**A fix to a ready pull request.**'
+DRAFT_ROW = '`behind` or `dirty`'
+
+
+def draft_row_action(text):
+    """The action cell of the `behind` or `dirty` row of "Routing for a senior", or None."""
+    for line in text.split('\n'):
+        cells = line.split('|')
+        if len(cells) == 4 and cells[1].strip().startswith(DRAFT_ROW):
+            return cells[2].strip()
+    return None
+
+
+def draft_paragraph(texts):
+    """The path and "A fix to a ready pull request" paragraph that the first text holds."""
+    for path, text in texts:
+        start = text.find(DRAFT_HEADING)
+        if start >= 0:
+            end = text.find('\n\n', start)
+            paragraph = text[start:] if end < 0 else text[start:end]
+            return path, ' '.join(paragraph.split())
+    return None, None
+
+
+def check_draft_row(queue_senior, senior_texts):
+    """Problems that keep the `behind` or `dirty` row and "A fix to a ready pull request" together."""
+    action = draft_row_action(queue_senior)
+    if action is None:
+        return ['skills/queue/senior.md: no `behind` or `dirty` row in "Routing for a senior"']
+    path, paragraph = draft_paragraph(senior_texts)
+    if paragraph is None:
+        return ['agents/senior-engineer.md: no "A fix to a ready pull request" paragraph']
+    problems = []
+    for phrase, what in (
+            ('draft', 'make a ready pull request a draft'),
+            ('disarm', 'disarm it when it is armed'),
+            (f'`{path}`, "A fix to a ready pull request"',
+             f'name "A fix to a ready pull request" in {path}'),
+            ('final review', 'give a resolved merge a new final review')):
+        if phrase not in action:
+            problems.append(f'skills/queue/senior.md: the `behind` or `dirty` row does not {what}')
+    for phrase, what in (
+            ('Make it a draft before you push', 'make the pull request a draft before the push'),
+            ('--disable-auto', 'clear auto-merge with --disable-auto'),
+            ('autoMergeRequest', 'confirm autoMergeRequest is null'),
+            ('mergeQueueEntry', 'confirm mergeQueueEntry is null'),
+            ('--undo', 'run `gh pr ready --undo`')):
+        if phrase not in paragraph:
+            problems.append(
+                f'{path}: "A fix to a ready pull request" does not {what}')
+    return problems
+
+
+def draft_problems(root):
+    """The problems of the `behind` or `dirty` row against "A fix to a ready pull request"."""
+    queue = os.path.join(root, 'skills', 'queue', 'senior.md')
+    if not os.path.isfile(queue):
+        return []
+    texts = []
+    senior = os.path.join(root, 'agents', 'senior-engineer.md')
+    if os.path.isfile(senior):
+        with open(senior, encoding='utf-8') as handle:
+            texts.append(('agents/senior-engineer.md', handle.read()))
+    tasks = os.path.join(root, 'agents', 'tasks', 'senior-engineer')
+    if os.path.isdir(tasks):
+        for name in sorted(os.listdir(tasks)):
+            if name.endswith('.md'):
+                path = f'agents/tasks/senior-engineer/{name}'
+                with open(os.path.join(tasks, name), encoding='utf-8') as handle:
+                    texts.append((path, handle.read()))
+    if not texts:
+        return []
+    with open(queue, encoding='utf-8') as handle:
+        return check_draft_row(handle.read(), texts)
+
+
 # The files under `script/` whose `--selftest` runs.
 SELFTESTED = (
     "lane_measures", "lane_tokens", "starting_context", "agent_id", "senior_model", "stale_lanes",
@@ -717,6 +801,7 @@ def scan(root, jobs=None, only=None):
         a, d = os.path.join(root, alias), os.path.join(root, definition)
         if os.path.isfile(a) and os.path.isfile(d):
             problems += check_same(alias, open(a).read(), definition, open(d).read())
+    problems += draft_problems(root)
     agents = os.path.join(root, "agents")
     if os.path.isdir(agents):
         for f in sorted(os.listdir(agents)):
@@ -1159,6 +1244,45 @@ def selftest():
         ("an alias whose body differs fails", check_same(
             "l", "---\nname: l\n---\nBody.\n\nName: provisional.\n",
             "s", "---\nname: s\n---\nBody!\n\nName: ratified 2026-12-12.\n"), 1),
+        ("the behind or dirty row and the draft paragraph agree",
+         check_draft_row(
+             "| `behind` or `dirty` with a mechanical cause | a `junior-engineer`. When the pull "
+             "request is ready and the junior will push a commit after which the final review runs "
+             'again (a merge with a resolved conflict, a pin bump), the session that starts or '
+             'hands off the junior first disarms it and makes it a draft '
+             '(`agents/tasks/senior-engineer/ready-and-arm.md`, '
+             '"A fix to a ready pull request"), and it gets a new final review |\n',
+             [('agents/tasks/senior-engineer/ready-and-arm.md',
+               "**A fix to a ready pull request.** Make it a draft before you push a commit. "
+               "--disable-auto autoMergeRequest mergeQueueEntry --undo.\n")]), 0),
+        ("a row that does not name the final review fails",
+         check_draft_row(
+             "| `behind` or `dirty` | a `junior-engineer`. disarms it and makes it a draft "
+             '(`agents/tasks/senior-engineer/ready-and-arm.md`, "A fix to a ready pull request") '
+             '|\n',
+             [('agents/tasks/senior-engineer/ready-and-arm.md',
+               "**A fix to a ready pull request.** Make it a draft before you push a commit. "
+               "--disable-auto autoMergeRequest mergeQueueEntry --undo.\n")]), 1),
+        ("a draft paragraph that lacks --undo fails",
+         check_draft_row(
+             "| `behind` or `dirty` | disarms it and makes it a draft "
+             '(`agents/tasks/senior-engineer/ready-and-arm.md`, "A fix to a ready pull request"), '
+             'and it gets a new final review |\n',
+             [('agents/tasks/senior-engineer/ready-and-arm.md',
+               "**A fix to a ready pull request.** Make it a draft before you push a commit. "
+               "--disable-auto autoMergeRequest mergeQueueEntry.\n")]), 1),
+        ("a missing behind or dirty row fails",
+         check_draft_row(
+             "No table here.\n",
+             [('agents/tasks/senior-engineer/ready-and-arm.md',
+               "**A fix to a ready pull request.** Make it a draft before you push a commit. "
+               "--disable-auto autoMergeRequest mergeQueueEntry --undo.\n")]), 1),
+        ("a missing draft paragraph fails",
+         check_draft_row(
+             "| `behind` or `dirty` | disarms it and makes it a draft "
+             '(`agents/tasks/senior-engineer/ready-and-arm.md`, "A fix to a ready pull request"), '
+             'and it gets a new final review |\n',
+             [('agents/tasks/senior-engineer/ready-and-arm.md', "No such heading.\n")]), 1),
         ("a fallback to /tmp fails",
          check_scratch("agents/a.md", "`${TMPDIR:-/tmp}`\n"), 1),
         ("the scratch root passes",
@@ -1288,6 +1412,29 @@ def selftest():
         with open(os.path.join(tmp, "agents", "repo-owner", "label_palette.json"), "w",
                   encoding="utf-8") as handle:
             handle.write("{}\n")
+        os.makedirs(os.path.join(tmp, "skills", "queue"))
+        os.makedirs(os.path.join(tmp, "agents", "tasks", "senior-engineer"))
+        good_row = (
+            "| `behind` or `dirty` with a mechanical cause | a `junior-engineer`. When the pull "
+            "request is ready and the junior will push a commit after which the final review runs "
+            'again (a merge with a resolved conflict, a pin bump), the session that starts or '
+            'hands off the junior first disarms it and makes it a draft '
+            '(`agents/tasks/senior-engineer/ready-and-arm.md`, '
+            '"A fix to a ready pull request"), and it gets a new final review |\n')
+        good_paragraph = (
+            "**A fix to a ready pull request.** Make it a draft before you push a commit. "
+            "--disable-auto autoMergeRequest mergeQueueEntry --undo.\n")
+        with open(os.path.join(tmp, "skills", "queue", "senior.md"), "w",
+                  encoding="utf-8") as handle:
+            handle.write(good_row)
+        with open(os.path.join(tmp, "agents", "tasks", "senior-engineer", "ready-and-arm.md"),
+                  "w", encoding="utf-8") as handle:
+            handle.write(good_paragraph)
+        draft_quiet = draft_problems(tmp)
+        with open(os.path.join(tmp, "skills", "queue", "senior.md"), "w",
+                  encoding="utf-8") as handle:
+            handle.write("| `behind` or `dirty` | a `junior-engineer` |\n")
+        draft_missing = draft_problems(tmp)
         found = label_problems(tmp)
         role_found = role_name_problems(tmp)
         temp_details = [
@@ -1310,6 +1457,8 @@ def selftest():
                  for line in role_found), True),
             ("role_name_problems does not read script/lint",
              any(line.startswith("script/lint:") for line in role_found), False),
+            ("draft_problems is quiet on the two texts together", draft_quiet, []),
+            ("draft_problems names what the row misses", len(draft_missing), 4),
         ]
         for label, got, want in temp_details:
             if got != want:
