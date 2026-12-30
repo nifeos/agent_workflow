@@ -629,15 +629,16 @@ you are sure that the match is false. A ruling that he gave elsewhere releases i
 exact change, and only through `ruling.py release`, after a final review at the current head
 (`skills/writing/SKILL.md`, "Release a hold under a ruling"). The lane's senior runs it. When the
 owner line is `none`, you are the mover, because no sweep starts a reviewer or a senior on a pull
-request that carries `needs-architect`. When its implementation is pushed and no final review has
+request that carries `needs-architect`, save a draft for which `ruled_labeler_hold` of
+`script/sonnet_fallback.py` is true. When its implementation is pushed and no final review has
 read the head, run
 `script/review_wait add <owner>/<repo>#<N> final <worktree> --parent <your uuid>`. When the final
 review at the head lists a ruling for every change and has no open finding, run
 `ruling.py release <owner>/<repo>#<N>`; the next sweep then routes the lane to a senior, which marks
 it ready and arms it. When that review has an open finding, or the script refuses for a reason that
-a new review or a corrected link does not end, post the ask, since no senior can start there while
-the label is on. It refuses a new correction of error, whose hold waits for a ruling on the pull
-request itself. So whatever this section says elsewhere, never rule an ask about the hold,
+a new review or a corrected link does not end, post the ask. It refuses a new correction of error,
+whose hold waits for a ruling on the pull request itself. So whatever this section says elsewhere,
+never rule an ask about the hold,
 provisionally or otherwise, never write a ruling to clear it, and never remove the label by
 hand. An ask about anything else on the same pull request is answered as usual, with the label left
 on.

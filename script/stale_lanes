@@ -12,7 +12,8 @@ A pull request, draft or ready, is stalled when all five hold:
 2. the first line of its body is an owner line (skills/queue/senior.md, "The owner line") whose
    owner is not `none`, or whose newest waiting line is an unanswered `plan-review ` or
    `final-review ` wait; or whose owner is `none` and that waits for its next senior. That is one
-   of two cases, neither with the label `needs-architect`. One carries a comment by a trusted
+   of two cases, neither with the label `needs-architect`, save on a draft for which
+   `ruled_labeler_hold(node, wait_author_trusted)` is true. One carries a comment by a trusted
    author with the line `STOP sonnet-fallback` and waits for a Sonnet senior: it is a draft, not
    from a fork, without `needs-bench`, `stop_refusal` in `script/sonnet_fallback.py` gives no line,
    and either no trusted review is newer than the STOP or the newest review is unread. The other
@@ -22,8 +23,10 @@ A pull request, draft or ready, is stalled when all five hold:
    account edited (below) is listed too, whatever its other labels are, unless it carries
    `needs-architect`: a person has to look at the comment before anyone reads the lane again. A
    pull request with owner `none` whose reason names itself (`names_itself`, below) is listed too,
-   whatever its other labels are, except `needs-architect`; `needs-bench` and `blocked` do not
-   leave it out. Any other pull request with owner `none` and any other waiting reason, an
+   whatever its other labels are, except `needs-architect`, save a draft for which
+   `ruled_labeler_hold(node, wait_author_trusted)` is true; `needs-bench` and `blocked` do not
+   leave it out. A ready pull request with the label still stays out of `arm`, and an edited
+   comment still holds. Any other pull request with owner `none` and any other waiting reason, an
    answered review wait, or no waiting reason stays skipped;
 3. neither its head commit nor its body has changed for N minutes (default 20): the newer of the
    head commit's `committedDate` and the body's `lastEditedAt` (its `createdAt` when never edited)
@@ -157,8 +160,9 @@ before ` waiting`, so an ended reviewer routes `new-lane (owner ended)` with
 `answered waiting plan-review on <target>` and the sweep launches the fresh senior on the lane's
 arm. With owner `none`, an answered wait whose newest review is unread routes `new-lane
 (review answered)`, so that it is found when the reviewer's wake is lost. A pull request with owner
-`none` labelled `needs-architect` is never routed to a reviewer, since a parked pull request is not
-waiting for one.
+`none` labelled `needs-architect` is never routed to a reviewer, save a draft for which
+`ruled_labeler_hold(node, wait_author_trusted)` is true; a ready pull request with the label still
+stays out of `arm`, and an edited comment still holds.
 
 Exit 0 when no pull request is listed, 1 when any is, 2 on bad usage, when GitHub gives no answer,
 when the trusted authors cannot be read, or when its answer has an unexpected shape (one line on
@@ -190,13 +194,15 @@ It shares one API budget with every agent and script on the account, so:
    `is:pr is:open is:public archived:false org:nifeos org:partsfoundry`, or with
    `--repository <owner>/<repo>`, whose owner is one of those two, `repo:<owner>/<repo>` in place of
    the `org:` words, 50 pull requests a page
-   (about 3 points a page), through `gh api graphql`. Each node reads its body, its `author`, its
-   `comments(last:100)` and `reviews(last:100)` for the waiting line and the remote owner's activity,
-   its `labels(first:20)`, and `isCrossRepository`, `mergeStateStatus` and `autoMergeRequest` for
-   the arm route. It also reads `headRefName`, `closingIssuesReferences(first:20)` (the first 20
-   issues a pull request closes, for the level of `script/orchestrator_pass.py`), and the `url` of
-   each comment and review, which this script does not use: `script/orchestrator_sonnets.py` and
-   `script/orchestrator_pass.py` run the same query, and a field costs no point. It never runs
+   (about 4 points a page, the `timelineItems` connection the fourth), through `gh api graphql`.
+   Each node reads its body, its `author`, its `comments(last:100)` and `reviews(last:100)` for the
+   waiting line and the remote owner's activity, its `labels(first:20)`,
+   `timelineItems(last:100,itemTypes:[LABELED_EVENT])` for the labeler hold, and
+   `isCrossRepository`, `mergeStateStatus` and `autoMergeRequest` for the arm route. It also reads
+   `headRefName`, `closingIssuesReferences(first:20)` (the first 20 issues a pull request closes,
+   for the level of `script/orchestrator_pass.py`), and the `url` of each comment and review, which
+   this script does not use: `script/orchestrator_sonnets.py` and `script/orchestrator_pass.py` run
+   the same query, and a scalar field costs no point. It never runs
    `gh pr checks`, whose gh 2.106.0 has no `--json`, nor `gh pr view
    --json`, which has no `mergeQueueEntry`. When an idle pull request has an owner line, when one
    that looks ready to arm does, or when one with a remote owner has any comment or review, it also
@@ -211,6 +217,7 @@ returns at most 1000 pull requests; past that, one line on stderr names the coun
 not read. Private repositories are left out on purpose (`is:public`), since a WAITING reason from
 one could carry machine-local text into the public ownership table; a lane there is swept by hand.
 Only the last 100 comments and the last 100 reviews are read, for a WAITING reason and for activity.
+Only the last 100 labeled events are read, so an older labeler event leaves the hold standing.
 An owner line anywhere but the body's first line is not read. An owner on another machine is judged
 by its pull request alone, never by asking that machine, so a remote owner that works for more than
 two hours without a push, an edit or a comment is released, and any trusted author's comment, a
@@ -277,6 +284,7 @@ mergeStateStatus autoMergeRequest{enabledAt} mergeQueueEntry{state}
 labels(first:20){nodes{name}}
 comments(last:100){nodes{body createdAt url author{__typename login} lastEditedAt editor{__typename login}}}
 reviews(last:100){nodes{body submittedAt url author{__typename login} lastEditedAt editor{__typename login}}}
+timelineItems(last:100,itemTypes:[LABELED_EVENT]){nodes{... on LabeledEvent{createdAt actor{__typename login} label{name}}}}
 commits(last:1){nodes{commit{oid committedDate statusCheckRollup{contexts(first:1){checkRunCountsByState{state count} statusContextCountsByState{state count}}}}}}}}}}'''
 
 
@@ -738,9 +746,11 @@ def assess(node, now, minutes, local_host=None):
     where `sonnet` is true, the reason None and `answered` False, and when its reason names itself
     (`names_itself`), where the reason is `SELF_WAIT` and `answered` False; the answered review wait
     and the Sonnet wait not with the `needs-bench` label, and with the `needs-architect` label it is
-    skipped, the self-wait included. When another account
-    edited a comment (`edited_comment`), no event is read: the reason is `EDITED_COMMENT`, `arm` and
-    `sonnet` are False, and an owner of `none` is accepted unless the pull request carries
+    skipped, the self-wait included, unless it is a draft and
+    `ruled_labeler_hold(node, wait_author_trusted)` is true. A ready pull request with the label
+    still stays out of `arm`, and an edited comment still holds. When another account edited a
+    comment (`edited_comment`), no event is read: the reason is `EDITED_COMMENT`, `arm` and `sonnet`
+    are False, and an owner of `none` is accepted unless the pull request carries
     `needs-architect`. Otherwise the reason comes from the newest event by a trusted author that
     states a WAITING line, else the body (`timed_events` and `waiting_state`); `waited` is
     `waited_owners` of the uncut line the reason comes from. The reason is `cut_reason` of that line
@@ -787,7 +797,10 @@ def assess(node, now, minutes, local_host=None):
     if not (stale_remote or arm):
         if not quiet:
             return None
-        if owner == 'none' and 'needs-architect' in labels:
+        if (owner == 'none' and 'needs-architect' in labels
+                and not (node.get('isDraft') is True
+                         and load_sonnet_fallback().ruled_labeler_hold(
+                             node, wait_author_trusted))):
             return None
         if owner == 'none':
             bench = 'needs-bench' in labels
@@ -1089,6 +1102,7 @@ def selftest():
                   'labels': {'nodes': []},
                   'comments': {'nodes': []},
                   'reviews': {'nodes': []},
+                  'timelineItems': {'nodes': []},
                   'committedDate': '2026-12-13T11:00:00Z',
                   'rollup': None}
         fields.update(kw)
@@ -1107,6 +1121,7 @@ def selftest():
             'labels': fields['labels'],
             'comments': fields['comments'],
             'reviews': fields['reviews'],
+            'timelineItems': fields['timelineItems'],
             'commits': {'nodes': [{'commit': {
                 'oid': '0' * 40,
                 'committedDate': fields['committedDate'],
@@ -1904,7 +1919,9 @@ def selftest():
                  'headRefName', 'closingIssuesReferences(first:20)',
                  'body createdAt url author{__typename login} lastEditedAt editor{__typename login}',
                  'body submittedAt url author{__typename login} lastEditedAt '
-                 'editor{__typename login}'):
+                 'editor{__typename login}',
+                 'timelineItems(last:100,itemTypes:[LABELED_EVENT])',
+                 '... on LabeledEvent{createdAt actor{__typename login} label{name}}'):
         check(48, f'the query reads {text}', text in SEARCH_QUERY, True)
     check(48, 'a wait followed by 99 comments that hold none', assess(node(
         comments={'nodes': [asked] + [comment('Pushed.', later)] * 99}), now, 20),
@@ -2133,6 +2150,39 @@ def selftest():
         fields = ' body author{__typename login} lastEditedAt editor{__typename login}'
         check(58, "the proof's query reads who edited comments and reviews",
               [time + fields in proof for time in ('createdAt', 'submittedAt')], [True, True])
+
+        labeler = {'__typename': 'Bot', 'login': 'github-actions'}
+        ask_said = comment('Ask: which?', on('10:00'))
+        ruling_said = comment('Ruling: go on.', on('10:10'))
+
+        def relabel(at, actor=labeler):
+            return {'createdAt': at, 'actor': actor, 'label': {'name': 'needs-architect'}}
+
+        def ruled_lane(comments=None, events=None, labels=None, draft=True, **kw):
+            return node(
+                body=none_body, isDraft=draft,
+                labels={'nodes': [{'name': name} for name in
+                                  (['needs-architect'] if labels is None else labels)]},
+                comments={'nodes': [ask_said, ruling_said, asked]
+                          if comments is None else comments},
+                timelineItems={'nodes': [relabel(on('10:20'))] if events is None else events},
+                **kw)
+
+        ruled = ('nifeos/nife#1', 'none', 60, final, [], False, False, False, False, False)
+        check(59, 'a labeler relabel after a ruled Ask',
+              assess(ruled_lane(), now, 20), ruled)
+        check(59, 'a relabel with no ruling still holds',
+              assess(ruled_lane(comments=[ask_said, asked]), now, 20), None)
+        check(59, 'a relabel before the ruling still holds',
+              assess(ruled_lane(events=[relabel(on('10:05'))]), now, 20), None)
+        check(59, 'a ruled Ask that an app edited still holds',
+              assess(ruled_lane(comments=[edited(ask_said, smelter), ruling_said, asked]),
+                     now, 20), None)
+        ready_hold = ruled_lane(draft=False, mergeStateStatus='CLEAN')
+        check(59, 'a ready pull request with the ruled labeler hold is still skipped',
+              assess(ready_hold, now, 20), None)
+        check(59, 'a ready pull request with the ruled labeler hold is not armable',
+              is_armable(ready_hold), False)
 
         stop_said = comment(stop, on('11:00'))
 

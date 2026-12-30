@@ -12242,6 +12242,16 @@ def selection(i):
     tree, i = {}, i + 1
     while tokens[i] != '}':
         name, i = tokens[i], i + 1
+        if name == '...':
+            if tokens[i] == 'on':
+                i += 1
+                if tokens[i] not in ('{', '}'):
+                    i += 1
+            sub = {}
+            if tokens[i] == '{':
+                sub, i = selection(i)
+            tree.update(sub)
+            continue
         if tokens[i] == '(':
             i = past(i)
         sub = {}
@@ -12301,7 +12311,8 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                 'labels': listed('name', []), 'files': listed('path', []),
                 'closingIssuesReferences': {'totalCount': 0, 'nodes': []},
                 'comments': {'nodes': [said(1, stop)] if comments is None else list(comments)},
-                'reviews': {'nodes': list(reviews)}}
+                'reviews': {'nodes': list(reviews)},
+                'timelineItems': {'nodes': []}}
         node.update(changes)
         return node
 
@@ -12865,6 +12876,59 @@ def selftest_sonnet_senior_2(expect):
                            reviews=[f.reviewed(3, '## Rulings read')]))],
                ['its owner line names claude-code@h/x', f.draft, f.draft, f.ours, f.ours,
                 'it waits on needs-architect', f.asked, f.asked, None, f.asked])
+
+        def label_event(hour, actor):
+            return {'createdAt': f.when(hour), 'actor': actor,
+                    'label': {'name': 'needs-architect'}}
+
+        labelers = ({'__typename': 'Bot', 'login': 'github-actions'},
+                    {'__typename': 'Bot', 'login': 'nife-smelter'})
+        ruled_comments = [f.said(1, f.stop), f.said(2, 'Ask: which way?'),
+                          f.said(3, 'Ruling: go on.')]
+
+        def labeler_pull(comments, hour, actor, labels=('needs-architect',)):
+            return f.pull(labels=f.listed('name', list(labels)), comments=comments,
+                          timelineItems={'nodes': [label_event(hour, actor)]})
+
+        expect('sonnet 5 a labeler relabel after a ruled Ask',
+               [f.proof(labeler_pull(ruled_comments, 4, labeler)) for labeler in labelers]
+               + [
+                   f.proof(labeler_pull([f.said(1, f.stop), f.said(2, 'Ask: which way?')], 3,
+                                        labelers[0])),
+                   f.proof(labeler_pull(ruled_comments, 2, labelers[0])),
+                   f.proof(labeler_pull(ruled_comments, 4, f.member)),
+                   f.proof(labeler_pull(ruled_comments, 4,
+                                        {'__typename': 'User', 'login': 'github-actions'})),
+                   f.proof(labeler_pull(ruled_comments, 4,
+                                        {'__typename': 'Bot', 'login': None})),
+                   f.proof(labeler_pull(
+                       [f.said(1, f.stop),
+                        dict(f.said(2, 'Ask: which way?'), lastEditedAt=f.when(4),
+                             editor=f.outsider),
+                        f.said(3, 'Ruling: go on.')], 4, labelers[0])),
+                   f.proof(labeler_pull(ruled_comments, 4, labelers[0],
+                                        labels=('needs-architect', 'needs-bench'))),
+               ],
+               [None, None,
+                'it waits on needs-architect', 'it waits on needs-architect',
+                'it waits on needs-architect', 'it waits on needs-architect',
+                'it waits on needs-architect', 'it waits on needs-architect',
+                'it waits on needs-bench'])
+        expect('sonnet labeler logins match ruling.LABELERS',
+               set(load_sonnet_fallback().LABELER_LOGINS),
+               set(load_repo_script('ruling').LABELERS))
+        fb = load_sonnet_fallback()
+        wait_trusted = lambda author: author == f.member
+        guard_node = f.pull(labels=f.listed('name', ['needs-architect']),
+                            comments=[f.said(2, 'Ask: which way?'), f.said(3, 'Ruling: go on.')])
+        no_timeline = dict(guard_node)
+        del no_timeline['timelineItems']
+        expect('sonnet 5 a labeler hold covers its guards',
+               [fb.ruled_labeler_hold(f.pull(labels=f.listed('name', [])), wait_trusted),
+                fb.ruled_labeler_hold(no_timeline, wait_trusted),
+                fb.ruled_labeler_hold(dict(guard_node, timelineItems={'nodes': []}),
+                                      wait_trusted)],
+               [False, False, False])
 
         # 6: what followed the STOP
         gone_junior, busy_junior, no_junior = ('ses_' + c * 26 for c in 'abc')
