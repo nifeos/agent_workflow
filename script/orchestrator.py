@@ -54,8 +54,9 @@ one goes back behind it. The name `run_memory` is provisional, minted 2026-12-28
 lane/629-run-memory-limit.
 
 `[host]` `helpers_per_slot` is an integer at least 0 and is 0 when absent, from `CAP_DEFAULTS`.
-Over 0 a detached senior gets a helper server beside its session and may run reviews in its slot
-(`script/helper`, README "Helpers in a slot"). A checkout older than the key refuses a whole policy
+Over 0 a detached senior gets a helper server beside its session and may run reviews and juniors in
+its slot (`script/helper`, README "Helpers in a slot"). A checkout older than the key refuses a
+whole policy
 file that holds it (`unknown key`), so a person adds it only once every checkout on the host that
 starts runs has this code, and takes it out before one goes back behind it. The name
 `helpers_per_slot` is provisional, minted 2026-12-29 (UTC) by lane/772-slot-is-an-issue.

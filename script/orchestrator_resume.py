@@ -4,7 +4,9 @@
 `interrupted` lines of `status`, each with the reason of `local_reason` when this host's files
 already say that the fleet will not resume the run by itself: it is not a detached run of a lane
 on a pull request, a Claude Code session ran it, it ended by itself, a session of its lane still
-runs, a pass, an agent or a later run has its lane, or its worktree is gone. It asks GitHub
+runs, a pass, an agent or a later run has its lane, or its worktree is gone. `later_run` leaves
+out a helper junior of the run: a state whose `helper_of` is the record's session is not a later
+run of it. It asks GitHub
 nothing, so a line with no reason does not promise that the pull request is still open or that the
 lane still names the run.
 
@@ -61,13 +63,16 @@ def lane_run(junior, record):
 
 
 def later_run(junior, record, states):
-    """Whether another run with a lane's role started on the pull request of `record` after it."""
+    """Whether another run with a lane's role started on the pull request of `record` after it.
+    A helper junior of `record` (`helper_of` is its session) is left out. Name: provisional,
+    minted 2026-12-30 (UTC) by lane/891-junior-helper for the `helper_of` rule."""
     def order(state):
         return str(state.get('started')), str(state.get('session'))
 
     return any(str(other.get('pull_request')).lower() == record['pull_request'].lower()
                and other.get('session') != record['session']
                and other.get('agent') in junior.WRITING_ROLES and order(other) > order(record)
+               and other.get('helper_of') != record['session']
                for other in states)
 
 
@@ -429,11 +434,11 @@ def selftest(expect, junior, module, passes, stopping, say, scratch, person):
             return real(*words)
         made.patch(passes, 'session_states', read)
 
-    def another(started, agent='lane'):
+    def another(started, agent='lane', **fields):
         return lambda made: junior.write_state(
             junior.session_path(name('b'), '.json'),
             {'session': name('b'), 'agent': agent, 'started': started, 'status': 'ended',
-             'ended': late, 'exit': 0, 'pull_request': 'NifeOS/example#1'})
+             'ended': late, 'exit': 0, 'pull_request': 'NifeOS/example#1', **fields})
 
     def row_of(letter, words, **fields):
         """A row of the session in the run's worktree, whose pid the process `words` has, or no
@@ -549,6 +554,8 @@ def selftest(expect, junior, module, passes, stopping, say, scratch, person):
             ('a start that the ledger does not know yet', {},
              row_of('b', launcher, writes=False), 'a run or a waiting start has its lane'),
             ('a later run', {}, another('2099-01-01T00:00:00Z'), 'a later run has its lane'),
+            ('a later helper junior', {}, another('2099-01-01T00:00:00Z', helper_of=name('a')),
+             None),
             ('an earlier run', {}, another(old), None),
             ('a later reviewer', {}, another('2099-01-01T00:00:00Z', junior.REVIEW_ROLE), None),
             ('released by a pass', {}, of_pass('releasing', written='2026-12-01T00:00Z'), taken),

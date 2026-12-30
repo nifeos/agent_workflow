@@ -1317,7 +1317,7 @@ The setting is 0 when absent, so no server starts and nothing changes until a pe
 it off by setting it back to 0, or by removing the key. A checkout older than the key refuses the
 whole policy file (`unknown key`), so every checkout of the host needs this code before a person
 sets it. After that a person may set it to 2 on one host as a trial; #892 turns it on for the
-fleet. Helpers for juniors and the role texts follow in #891 and #892.
+fleet. The role texts follow in #892.
 
 ## The orchestrator
 
