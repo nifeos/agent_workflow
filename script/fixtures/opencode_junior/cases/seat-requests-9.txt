@@ -1,0 +1,2 @@
+seat request 6 the same reading refuses the request itself
+seat request 9 the bound counts live rows and queued starts of that owner alone

@@ -1,0 +1,4 @@
+routes: a detached continue after the host's routes are gone
+routes: a detached continue of a recorded model with a row says nothing
+routes: a foreground continue after the host's routes are gone
+routes: a foreground continue of a recorded model with a row says nothing
