@@ -130,7 +130,12 @@ the host's files on every call (`script/orchestrator_silent.py`). After those li
 `finding <days>d <text>` line for each finding of the daily wait check that is still present two
 days after it was first seen (`agents/repo-owner/scripts/findings.py`), and `findings: unread` when
 its state cannot be read, and `findings: last checked <YYYY-MM-DD>` when its state is two days old
-or more. Finally, `status` prints `message <line>` for each non-empty line of `executive-message.md`
+or more. Beside the findings lines it prints the issue states of
+`script/orchestrator_issue_states.py` from `issue-states.json`: `issue states working <n> free <n>
+waits-issue <n> waits-person <n> waits-date <n>, read <at>`, then `alarm <key> <kind> <reason>` for
+each alarm in sorted key order, or `issue states: no pass has read them` when no pass has read
+them, or `issue states: unread` when the file cannot be read; it makes no GitHub read for those
+lines. Finally, `status` prints `message <line>` for each non-empty line of `executive-message.md`
 beside the policy file, in order, or `message unread` when that file cannot be read.
 
 After the gate line, `status` also prints `last pass <the last line of pass.log>`, or `last pass
@@ -290,6 +295,8 @@ its names; and by lane/387-status-reasons: `script/orchestrator_resume.py` with 
 provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#855.
 `load_silent`: provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#819.
 `load_findings`: provisional, minted 2026-12-28 (UTC) by lane/852-daily-waits-check.
+`load_issue_states` and `ISSUE_STATES_PATH`: provisional, minted 2026-12-30 (UTC) in
+nifeos/agent_workflow#998.
 Provisional, minted 2026-12-28 (UTC) by lane/774-app-reads: `status --refresh` and
 `use_session_gh`.
 Provisional, minted 2026-12-28 (UTC) by lane/864-executive-checks (nifeos/agent_workflow#864):
@@ -352,6 +359,7 @@ UNSTARTED_PATH = os.path.join(ROOT, 'script', 'orchestrator_unstarted.py')
 DEADLINE_PATH = os.path.join(ROOT, 'script', 'orchestrator_deadline.py')
 SILENT_PATH = os.path.join(ROOT, 'script', 'orchestrator_silent.py')
 FINDINGS_PATH = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'findings.py')
+ISSUE_STATES_PATH = os.path.join(ROOT, 'script', 'orchestrator_issue_states.py')
 STOP_PATH = os.path.join(ROOT, 'script', 'orchestrator_stop.py')
 SHUTDOWN_PATH = os.path.join(ROOT, 'script', 'orchestrator_shutdown.py')
 START_PATH = os.path.join(ROOT, 'script', 'orchestrator_start.py')
@@ -462,6 +470,13 @@ def load_findings():
     if 'findings' not in _MODULES:
         _MODULES['findings'] = load_file('findings', FINDINGS_PATH)
     return _MODULES['findings']
+
+
+def load_issue_states():
+    """`script/orchestrator_issue_states.py` as a module, read once."""
+    if 'issue_states' not in _MODULES:
+        _MODULES['issue_states'] = load_file('orchestrator_issue_states', ISSUE_STATES_PATH)
+    return _MODULES['issue_states']
 
 
 def modules():
@@ -698,6 +713,8 @@ def command_status(junior, module, count=None, timer=None, refresh=False, shutdo
     for line in load_silent().status_lines(junior, module, state, now):
         print(line)
     for line in load_findings().status_lines(passes.folder(module), now):
+        print(line)
+    for line in load_issue_states().status_lines(passes.folder(module), now):
         print(line)
     for line in executive_message_lines(module):
         print(line)
@@ -2156,6 +2173,41 @@ def selftest_cases():
             expect('status findings',
                    (found_line, no_finding, last_checked, unread),
                    ((0, True), (0, []), (0, True), (0, True)))
+
+        with scratch():
+            passes = load_pass()
+            directory = passes.folder(module)
+            os.makedirs(directory, mode=0o700, exist_ok=True)
+            path = os.path.join(directory, 'issue-states.json')
+            now = datetime.datetime.now(datetime.timezone.utc)
+            at = now.strftime(TIME_FORMAT)
+            state = {
+                'at': at,
+                'counts': {'working': 1, 'free': 2, 'waits-issue': 3, 'waits-person': 4,
+                           'waits-date': 5},
+                'alarms': [{
+                    'key': 'refused:o/r#2', 'kind': 'refused', 'issue': 'o/r#2', 'refs': [],
+                    'reason': 'test 4 refuses it: closedBy', 'first_seen': at}],
+                'kinds': {'refused': {'count': 1, 'last': at, 'key': 'refused:o/r#2'}},
+                'free_since': {},
+            }
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump(state, f)
+            code, out, _err = say('status', count=lambda: 0, **person)
+            lines = out.split('\n')
+            counts_line = ('issue states working 1 free 2 waits-issue 3 waits-person 4 '
+                           f'waits-date 5, read {at}')
+            alarm_line = 'alarm refused:o/r#2 refused test 4 refuses it: closedBy'
+            good = (code, counts_line in lines, alarm_line in lines)
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write('{')
+            code, out, _err = say('status', count=lambda: 0, **person)
+            unread = (code, 'issue states: unread' in out.split('\n'))
+            os.unlink(path)
+            code, out, _err = say('status', count=lambda: 0, **person)
+            missing = (code, 'issue states: no pass has read them' in out.split('\n'))
+            expect('status issue states', (good, unread, missing),
+                   ((0, True, True), (0, True), (0, True)))
 
         with scratch():
             path = module.default_state_path()
