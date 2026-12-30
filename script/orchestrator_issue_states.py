@@ -1403,7 +1403,7 @@ def selftest():
                      refusals_fail=None, comments_fail_multi=False, refusals_fail_multi=False,
                      board_fail=None, trust_fail=None, dry=False, notes=None, tally=None,
                      at=None, starts=(), word='-', snapshot=None, alive=(), running=(),
-                     comments_by_number=None):
+                     comments_by_number=None, refusal_events=None):
             self.notes = list(notes or [])
             self.tally = dict(tally or {})
             self.memory = {'starts': list(starts)}
@@ -1420,6 +1420,7 @@ def selftest():
             self.trusted = trusted
             self._at = now if at is None else at
             self.comments_by_number = dict(comments_by_number or {})
+            self.refusal_events = dict(refusal_events or {})
             self.gh_read = self.make_reader(
                 comments_fail=comments_fail, refusals_fail=refusals_fail,
                 comments_fail_multi=comments_fail_multi,
@@ -1477,9 +1478,21 @@ def selftest():
                     empty = {'blockedBy': {'nodes': []},
                              'closedByPullRequestsReferences': {'nodes': []},
                              'timelineItems': {'nodes': []}}
+
+                    def refusal_issue(number):
+                        data = dict(empty)
+                        events = round_.refusal_events.get(int(number)) \
+                            if number is not None else None
+                        if events:
+                            data['timelineItems'] = {'nodes': list(events)}
+                        return data
+
                     if query == deps.REFUSALS_QUERY:
-                        return json.dumps({'data': {'repository': {'issue': empty}}})
-                    data = {alias: dict(empty) for alias, _number in aliases}
+                        number = next((arg[len('number='):] for arg in args
+                                       if arg.startswith('number=')), None)
+                        return json.dumps({'data': {'repository': {
+                            'issue': refusal_issue(number)}}})
+                    data = {alias: refusal_issue(number) for alias, number in aliases}
                     return json.dumps({'data': {'repository': data}})
                 raise AssertionError(f'unexpected read: {args}')
 
@@ -1648,7 +1661,7 @@ def selftest():
         issue(9, status='Backlog', labels=('triaged',), open_sub_issues=1),
         issue(10, labels=('needs-owner',)),
         issue(11, labels=('triaged',)), issue(12, labels=('triaged',)),
-        issue(13, labels=('triaged',)),
+        issue(13, labels=('triaged',)), issue(14, labels=('triaged',)),
     ]
     step_graph = {
         'issues': as_map(step_issues),
@@ -1673,6 +1686,12 @@ def selftest():
     step_kwargs = {
         'snapshot': step_snapshot, 'alive': {101}, 'running': {'ses_live'},
         'comments_by_number': {10: [comment('Ask: who?')]},
+        'refusal_events': {14: [{
+            '__typename': 'CrossReferencedEvent',
+            'source': {'number': 90, 'state': 'MERGED',
+                       'body': '**Lane:** x\nPart of #14',
+                       'repository': {'nameWithOwner': 'o/r'},
+                       'mergedAt': '2026-12-01T00:00:00Z'}}]},
     }
     with tempfile.TemporaryDirectory() as temp:
         passing = FakePassing(temp, step_sessions)
@@ -1683,19 +1702,25 @@ def selftest():
                (result, status, saved['counts']),
                ((0, 5, False), 'ok',
                 {WORKING: 5, FREE: 1, WAITS_ISSUE: 4, WAITS_PERSON: 1, WAITS_DATE: 0}))
-        expect('case 10: first pass circle alarm, kinds and free_since',
+        expect('case 10: first pass circle and merged-part alarms, kinds and free_since',
                (saved['alarms'], saved['kinds'], saved['free_since']),
                ([{'key': 'circle:o/r#11->o/r#12', 'kind': CIRCLE, 'issue': None,
                   'refs': ['o/r#11', 'o/r#12', 'o/r#11'],
                   'reason': 'circle o/r#11 -> o/r#12 -> o/r#11',
+                  'first_seen': stamp(now)},
+                 {'key': 'merged-part:o/r#14', 'kind': MERGED_PART, 'issue': 'o/r#14',
+                  'refs': [], 'reason': 'refused only by merged part: o/r#90',
                   'first_seen': stamp(now)}],
                 {CIRCLE: {'count': 1, 'last': stamp(now),
-                          'key': 'circle:o/r#11->o/r#12'}},
+                          'key': 'circle:o/r#11->o/r#12'},
+                 MERGED_PART: {'count': 1, 'last': stamp(now),
+                               'key': 'merged-part:o/r#14'}},
                 {'o/r#13': stamp(now)}))
         expect('case 10: first pass status lines', status_lines(temp, now),
                [f'issue states working 5 free 1 waits-issue 4 waits-person 1 waits-date 0, '
                 f'read {stamp(now)}',
-                'alarm circle:o/r#11->o/r#12 circle circle o/r#11 -> o/r#12 -> o/r#11'])
+                'alarm circle:o/r#11->o/r#12 circle circle o/r#11 -> o/r#12 -> o/r#11',
+                'alarm merged-part:o/r#14 merged-part refused only by merged part: o/r#90'])
 
         later = now + datetime.timedelta(hours=25)
         round_ = FakeRound(temp, passing, step_graph, step_nodes, at=later,
@@ -1720,12 +1745,15 @@ def selftest():
                 {CIRCLE: {'count': 1, 'last': stamp(now),
                           'key': 'circle:o/r#11->o/r#12'},
                  FREE_WAITING: {'count': 1, 'last': stamp(later),
-                                'key': 'free-waiting:o/r#13'}}))
+                                'key': 'free-waiting:o/r#13'},
+                 MERGED_PART: {'count': 1, 'last': stamp(now),
+                               'key': 'merged-part:o/r#14'}}))
         expect('case 10: second pass status lines', status_lines(temp, later),
                [f'issue states working 5 free 1 waits-issue 4 waits-person 1 waits-date 0, '
                 f'read {stamp(later)}',
                 'alarm circle:o/r#11->o/r#12 circle circle o/r#11 -> o/r#12 -> o/r#11',
-                'alarm free-waiting:o/r#13 free-waiting the daily limit is reached'])
+                'alarm free-waiting:o/r#13 free-waiting the daily limit is reached',
+                'alarm merged-part:o/r#14 merged-part refused only by merged part: o/r#90'])
 
     with tempfile.TemporaryDirectory() as temp:
         passing = FakePassing(temp, step_sessions)

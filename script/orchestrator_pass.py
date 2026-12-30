@@ -17818,13 +17818,40 @@ def selftest(junior, module):
                 seat_ran('1', 'nifeos/s', minutes=60, lane=False, started=120)
                 blocker_gh = FailingBoard(blocker_draft(), world=blocker_world)
                 blocker_r = blocker_pass(blocker_world, gh=blocker_gh)
-                expect('blocker reads the graph itself after a failed issue-state board read',
+                expect('blocker seats after a failed issue-state board read',
                        (blocker_gh.failed, blocker_gh.open_board_calls,
                         blocker_world.waiting_reads,
                         any(part.startswith('issue-states-unread')
                             for part in blocker_r.parts),
                         seated_in(blocker_r)),
                        (1, 2, 1, True, ['nifeos/s']))
+
+            with scratch():
+                blocker_world = World('nifeos/s')
+                blocker_gh = Board(blocker_draft(), world=blocker_world)
+                round_ = Round(junior, module, None, False, now, blocker_gh, None, None,
+                               None, blocker_gh.world.scripts)
+                round_.board = blocker_gh.world.lanes
+                wanted = round_.waited_for(blocker_gh.world.scripts(), module.snapshot())
+                expect('waited_for reads the waiting graph when none was read',
+                       (blocker_world.waiting_reads, round_.waiting_whole,
+                        sorted(wanted),
+                        [issue['ref'] for issue, _pull, _between
+                         in wanted.get('nifeos/s', [])]),
+                       (1, True, ['nifeos/s'], ['nifeos/s#1']))
+
+            with scratch():
+                blocker_world = World('nifeos/s')
+                blocker_world.waiting_fails = 'boom'
+                blocker_gh = Board(blocker_draft(), world=blocker_world)
+                round_ = Round(junior, module, None, False, now, blocker_gh, None, None,
+                               None, blocker_gh.world.scripts)
+                round_.board = blocker_gh.world.lanes
+                wanted = round_.waited_for(blocker_gh.world.scripts(), module.snapshot())
+                expect('waited_for notes a failed waiting graph read when none was read',
+                       (blocker_world.waiting_reads, round_.waiting_whole, wanted,
+                        round_.tally),
+                       (1, False, {}, {('unblock-unread', 'boom'): 1}))
 
             with lanes():
                 blocker_world = World('nifeos/s', 'o/a')
