@@ -12,19 +12,22 @@
 `label:needs-architect org:nifeos org:partsfoundry`, picks items in their own order, and replies on
 the item with a line that starts `Ruling:`. This script finds that trusted reply and swaps
 `needs-architect` for `architect-ruled`; the owner records the ruling where the repository keeps
-decisions.
+decisions. An item held with `needs-owner` loses that label alone when a trusted ruling answers its
+newest ask.
 
-`pending` reads the open issues and pull requests of one repository that carry the label, in
-ascending item number, and prints one line, `<owner>/<repo>#<N> <ruling text>`, for each item whose
-newest trusted `Ruling:` line is newer than its newest `needs-architect` label event. It changes
-nothing.
+`pending` reads the open issues and pull requests of one repository that carry `needs-architect` or
+`needs-owner`, in ascending item number, and prints one line,
+`<owner>/<repo>#<N> <ruling text>`, for each item whose newest trusted `Ruling:` line answers it:
+newer than its newest `needs-architect` label event, or, for a `needs-owner` item, newer than its
+newest trusted `Ask:` and its newest `needs-owner` label event. It changes nothing.
 
-`apply` acts on one item. It prints `<owner>/<repo>#<N> unchanged: no needs-architect` and returns
-0 when the item does not carry the label; it prints `<owner>/<repo>#<N> unchanged: no trusted
-ruling` and returns 0 when no trusted ruling is newer than the newest label event; otherwise it
-removes `needs-architect` and adds `architect-ruled`, and prints the ruling to record. With
-`--dry-run` it prints that it would remove `needs-architect`, add `architect-ruled` and record the
-ruling, and changes nothing.
+`apply` acts on one item. It prints `<owner>/<repo>#<N> unchanged: no needs-architect or
+needs-owner` and returns 0 when the item carries neither label; it prints
+`<owner>/<repo>#<N> unchanged: no trusted ruling` and returns 0 when no trusted ruling answers the
+item; otherwise it removes `needs-architect` and adds `architect-ruled`, and prints the ruling to
+record, or removes `needs-owner` alone and prints the ruling to record. With `--dry-run` it prints
+that it would remove the label, add `architect-ruled` where it would, and record the ruling, and
+changes nothing.
 
 `release` removes a labeler's `needs-architect` from one pull request under rulings that the
 architect gave elsewhere. It reads all of its proof at the moment of the release: the newest final
@@ -42,10 +45,8 @@ standard error, and the label stays on.
 
 `asks` prints `<owner>/<repo>#<N> <verdict> <URL>` for each open item whose newest trusted `Ask:`
 has no trusted ruling after it, and changes nothing. It reads the open items carrying
-`needs-architect`, those carrying `needs-owner`, those carrying `blocked`, and every open pull
-request, because a stale pull
-requests workflow that labels with `blocked` also removes it from a pull request that still has an
-ask. The verdict is `owner` for an ask the owner rules provisionally or has to check before it goes
+`needs-architect` or `needs-owner` and every open pull request, because an ask can be on a pull
+request with neither label. The verdict is `owner` for an ask the owner rules provisionally or has to check before it goes
 on, `review` for an ask that claims a category, has both lines (`Fails the two-way test:` and
 `Standing rulings:`) and waits for the owner's check, `architect` for one that fails the two-way
 test, and `owner no-ask` for an item that carries `needs-architect` with no ask. An item that
@@ -61,9 +62,9 @@ author who can write to the repository carries a valid `Fails the two-way test:`
 `Standing rulings:` line; when there is no ask, the item's own body counts only for an author who
 can write, and needs both lines. A line that says `none found in` is not valid on an item that has
 an earlier ruling by such an author: a comment older than the ask, or any comment when there is no
-ask. Otherwise it adds `needs-owner` to an issue and `blocked` to a pull request, removes
-`needs-architect`, and says in a comment what the item lacks, in that order, so the item is never
-without a hold. When the item carries `architect-ruled`,
+ask. Otherwise it adds `needs-owner` to an issue or a pull request, removes `needs-architect`, and
+says in a comment what the item lacks, in that order, so the item is never without a hold. When the
+item carries `architect-ruled`,
 a new `needs-architect` label removes it in the same call, in both the kept branch and the branch
 that replaces the label with the hold, so an older ruling cannot release the new hold. It changes
 nothing when the label is absent. Write permission is what it reads, not organization membership:
@@ -79,8 +80,8 @@ author's comment is not decided here, since an older ask or ruling must not spea
 `pending` leaves it out, `apply` prints `<owner>/<repo>#<N> unchanged: another account edited a
 comment`, and `asks` prints it as `owner` with the comment's URL. The owner reads what was edited; a
 member then deletes the comment, or vouches for its text by an edit that changes it. `gate` replaces
-the label with `needs-owner` on an issue and `blocked` on a pull request on such an item, so the
-owner reads it; there the authors and the editors
+the label with `needs-owner` on an issue or a pull request on such an item, so the owner reads it;
+there the authors and the editors
 that count are instead those who can write to the repository, member or not, and an editor is a
 person.
 
@@ -90,7 +91,8 @@ printed or returned. Membership is read once per run. A comment whose body start
 never rules: the ask comment is the question, and a ruling quoted inside it is not an answer to it.
 A trusted `Ruling:` line that carries a provisional mark, `(provisional)` or `<letter>,
 provisional (<date>)`, is the repository owner's provisional ruling on a two-way door, so `pending`
-and `apply` do not read it and it adds no `architect-ruled`.
+and `apply` do not read it on a `needs-architect` item and it adds no `architect-ruled`; on a
+`needs-owner` item they read it.
 
 Exit 0 on success, 1 when GitHub or the configuration fails or a release is refused, 2 on bad
 usage.
@@ -128,8 +130,9 @@ lane/242-edited-comments (#242): `own_comments` and `LACKS_OWN_WORDS`. Provision
 2026-12-25 (UTC) by lane/683-ruled-hold-release: `release`, `LANE_HOLD`, `LABELERS`,
 `RECORD`, `CORRECTION`, `COMMENT_URL`, `COVERED`, `UNCOVERED`, `LOOSE`, `MERGES`, `pull_request`,
 `labeler_hold`, `clean_review`, `named_ruling`, `release_cases`, and the line forms
-`Covered by a ruling:` and `Not covered by a ruling:`. `OWNER_HOLD` and `ask_hold` are
-provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#808. `ask_label_verdict` is
+`Covered by a ruling:` and `Not covered by a ruling:`. `OWNER_HOLD` is provisional, minted
+2026-12-28 (UTC) in nifeos/agent_workflow#808; `HOLD` and `ask_hold` are removed 2026-12-30 (UTC)
+in nifeos/agent_workflow#1036. `ask_label_verdict` is
 provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#948. `UNDATED_RULED` is provisional,
 minted 2026-12-30 (UTC) in nifeos/agent_workflow#990.
 """
@@ -148,8 +151,7 @@ import config  # noqa: E402
 import trust  # noqa: E402
 
 LABEL = 'needs-architect'
-HOLD = 'blocked'  # holds an ask on a pull request
-OWNER_HOLD = 'needs-owner'  # holds an ask on an issue until its owner has reviewed it
+OWNER_HOLD = 'needs-owner'  # holds an ask until a trusted ruling answers it
 RULED = 'architect-ruled'
 RULING = re.compile(r'^Ruling:[ \t]*(.+?)[ \t]*$', re.M)
 ASK_RULED = re.compile(
@@ -231,15 +233,16 @@ def own_comments(repo, number, trusted):
     return without_reports(comments, trusted.bots), edited[0] if edited else None
 
 
-def find_ruling(comments, trusted, since):
+def find_ruling(comments, trusted, since, provisional=False):
     """The newest trusted ruling as `(comment id, text)`, or None.
 
     A comment counts only when its author is a trusted human member and its `created_at` is
     strictly after `since`, or always when `since` is None. Its first `Ruling:` line with text
     after the colon is the ruling, stripped, so a line of whitespace or a carriage return is not
     one. A ruling that carries a provisional mark, `(provisional)` or `<letter>, provisional
-    (<date>)`, is the owner's provisional ruling on a two-way door and is not read. A comment
-    whose body starts with `Ask:` never rules, and an untrusted comment is never read."""
+    (<date>)`, is the owner's provisional ruling on a two-way door and is not read unless
+    `provisional` is true. A comment whose body starts with `Ask:` never rules, and an untrusted
+    comment is never read."""
     found = None
     for comment in comments:
         if not isinstance(comment, dict):
@@ -254,7 +257,7 @@ def find_ruling(comments, trusted, since):
             continue
         for match in RULING.finditer(body):
             text = match.group(1).strip()
-            if text and not PROVISIONAL.search(text):
+            if text and (provisional or not PROVISIONAL.search(text)):
                 found = (comment.get('id'), text)
                 break
     return found
@@ -282,14 +285,14 @@ def ask_ruled(comments, trusted, since, pattern=ASK_RULED):
     return False
 
 
-def latest_label_since(events):
-    """The `created_at` of the newest label event for the architect hold, or None."""
+def latest_label_since(events, label=LABEL):
+    """The `created_at` of the newest label event for `label`, or None."""
     newest = None
     for event in events:
         if not isinstance(event, dict) or event.get('event') != 'labeled':
             continue
-        label = event.get('label')
-        if not isinstance(label, dict) or label.get('name') != LABEL:
+        found = event.get('label')
+        if not isinstance(found, dict) or found.get('name') != label:
             continue
         created = event.get('created_at')
         if not isinstance(created, str):
@@ -336,17 +339,39 @@ def labelled(repo, label):
 
 
 def pending(repo, settings):
-    """Print the trusted ruling of each labelled item, and change nothing."""
+    """Print the trusted ruling of each labelled item, and change nothing.
+
+    Reads the open items carrying `needs-architect` or `needs-owner`. For one carrying
+    `needs-architect`, a non-provisional trusted ruling newer than its newest `needs-architect`
+    label event is printed. For one carrying only `needs-owner`, it needs a newest trusted, not
+    withdrawn `Ask:` whose body does not fail the two-way test, and a trusted ruling, provisional
+    or not, newer than that ask and its newest `needs-owner` label event. An item whose trusted
+    comment another account edited is left out."""
     trusted = trust.load_trust(settings, run=gh)
-    numbers = {found['number'] for found in labelled(repo, LABEL)}
-    for number in sorted(numbers):
+    items = {}
+    for label in (LABEL, OWNER_HOLD):
+        for found in labelled(repo, label):
+            items.setdefault(found['number'], found)
+    for number in sorted(items):
+        found = items[number]
+        labels = item_names(found, f'{repo}#{number}')
         events = pages(f'repos/{repo}/issues/{number}/events?per_page=100')
         comments, edited = own_comments(repo, number, trusted)
         if edited is not None:
             continue
-        found = find_ruling(comments, trusted, latest_label_since(events))
-        if found is not None:
-            print(f'{repo}#{number} {found[1]}')
+        if LABEL in labels:
+            ruling = find_ruling(comments, trusted, latest_label_since(events, LABEL))
+        else:
+            ask = newest_ask(comments, lambda user: trusted_ask(user, trusted))
+            if ask is None or fails_category(ask.get('body')) is not None:
+                continue
+            since = ask['created_at']
+            label_since = latest_label_since(events, OWNER_HOLD)
+            if label_since is not None and label_since > since:
+                since = label_since
+            ruling = find_ruling(comments, trusted, since, provisional=True)
+        if ruling is not None:
+            print(f'{repo}#{number} {ruling[1]}')
     return 0
 
 
@@ -482,16 +507,14 @@ def item_names(found, reference):
             if isinstance(label, dict) and isinstance(label.get('name'), str)}
 
 
-def ask_hold(found):
-    """The label that holds an ask on this item, as the issues API gives it."""
-    return HOLD if found.get('pull_request') is not None else OWNER_HOLD
-
-
 def asks(repo, settings):
-    """Print each open item whose newest trusted ask waits on a ruling, and change nothing."""
+    """Print each open item whose newest trusted ask waits on a ruling, and change nothing.
+
+    Reads items carrying `needs-architect` or `needs-owner` and every open pull request, because
+    an ask can be on a pull request with neither label."""
     trusted = trust.load_trust(settings, run=gh)
     items = {}
-    for label in (LABEL, OWNER_HOLD, HOLD):
+    for label in (LABEL, OWNER_HOLD):
         for found in labelled(repo, label):
             items.setdefault(found['number'], found)
     for found in pages(f'repos/{repo}/pulls?state=open&per_page=100'):
@@ -555,7 +578,7 @@ def writes(repo, user, bots):
 
 def gate(target, settings):
     """Keep the architect hold on a valid one-way ask, or replace it with `needs-owner` on an
-    issue and `blocked` on a pull request.
+    issue or a pull request.
 
     Both branches remove a stale `architect-ruled`, so an older ruling cannot release the new
     hold."""
@@ -600,7 +623,7 @@ def gate(target, settings):
             print(f'{reference} removed architect-ruled')
         print(f'{reference} kept needs-architect: {fails_category(text)}')
         return 0
-    hold = ask_hold(found)
+    hold = OWNER_HOLD
     gh('api', '--method', 'POST', f'repos/{repo}/issues/{number}/labels',
        '-f', f'labels[]={hold}')
     gh('api', '-X', 'DELETE', f'repos/{repo}/issues/{number}/labels/{LABEL}')
@@ -616,34 +639,86 @@ def gate(target, settings):
 
 
 def apply(target, settings, dry_run):
-    """Swap the architect hold for `architect-ruled` on one item with a trusted ruling, and
-    print the ruling."""
+    """Apply a trusted ruling to one item and print the ruling.
+
+    An item carrying `needs-architect` swaps that label for `architect-ruled` when a
+    non-provisional trusted ruling is newer than its newest `needs-architect` label event; when it
+    also carries `needs-owner` and the same ruling answers its newest trusted, not withdrawn
+    `Ask:` and its newest `needs-owner` label event, it removes `needs-owner` in the same step.
+    An item carrying only `needs-owner` needs a newest trusted, not withdrawn `Ask:` whose body
+    does not fail the two-way test and a trusted ruling, provisional or not, newer than that ask
+    and its newest `needs-owner` label event; it removes `needs-owner` alone and never adds
+    `architect-ruled`. An item carrying neither label is left alone with no read of its comments
+    or events. An item whose trusted comment another account edited is left alone."""
     repo, _, number_text = target.partition('#')
     number = int(number_text)
     reference = f'{repo}#{number}'
-    trusted = trust.load_trust(settings, run=gh)
-    if LABEL not in item_labels(repo, number):
-        print(f'{reference} unchanged: no needs-architect')
+    labels = item_labels(repo, number)
+    if LABEL not in labels and OWNER_HOLD not in labels:
+        print(f'{reference} unchanged: no needs-architect or needs-owner')
         return 0
+    trusted = trust.load_trust(settings, run=gh)
     events = pages(f'repos/{repo}/issues/{number}/events?per_page=100')
     comments, edited = own_comments(repo, number, trusted)
     if edited is not None:
         print(f'{reference} unchanged: another account edited a comment')
         return 0
-    found = find_ruling(comments, trusted, latest_label_since(events))
+    if LABEL in labels:
+        found = find_ruling(comments, trusted, latest_label_since(events, LABEL))
+        if found is None:
+            print(f'{reference} unchanged: no trusted ruling')
+            return 0
+        remove_owner = False
+        if OWNER_HOLD in labels:
+            ask = newest_ask(comments, lambda user: trusted_ask(user, trusted))
+            if ask is not None:
+                since = ask['created_at']
+                label_since = latest_label_since(events, OWNER_HOLD)
+                if label_since is not None and label_since > since:
+                    since = label_since
+                created = next((comment.get('created_at') for comment in comments
+                                if isinstance(comment, dict)
+                                and comment.get('id') == found[0]), None)
+                remove_owner = isinstance(created, str) and created > since
+        if dry_run:
+            print(f'{reference} would remove needs-architect')
+            print(f'{reference} would add architect-ruled')
+            print(f'{reference} would record ruling: {found[1]}')
+            if remove_owner:
+                print(f'{reference} would remove needs-owner')
+            return 0
+        gh('api', '--method', 'POST', f'repos/{repo}/issues/{number}/labels',
+           '-f', f'labels[]={RULED}')
+        gh('api', '-X', 'DELETE', f'repos/{repo}/issues/{number}/labels/{LABEL}')
+        if remove_owner:
+            gh('api', '-X', 'DELETE', f'repos/{repo}/issues/{number}/labels/{OWNER_HOLD}')
+        print(f'{reference} removed needs-architect')
+        print(f'{reference} added architect-ruled')
+        print(f'{reference} record ruling: {found[1]}')
+        if remove_owner:
+            print(f'{reference} removed needs-owner')
+        return 0
+    ask = newest_ask(comments, lambda user: trusted_ask(user, trusted))
+    if ask is None:
+        print(f'{reference} unchanged: no ruled ask')
+        return 0
+    if fails_category(ask.get('body')) is not None:
+        print(f'{reference} unchanged: the ask fails the two-way test')
+        return 0
+    since = ask['created_at']
+    label_since = latest_label_since(events, OWNER_HOLD)
+    if label_since is not None and label_since > since:
+        since = label_since
+    found = find_ruling(comments, trusted, since, provisional=True)
     if found is None:
         print(f'{reference} unchanged: no trusted ruling')
         return 0
     if dry_run:
-        print(f'{reference} would remove needs-architect')
-        print(f'{reference} would add architect-ruled')
+        print(f'{reference} would remove needs-owner')
         print(f'{reference} would record ruling: {found[1]}')
         return 0
-    gh('api', '--method', 'POST', f'repos/{repo}/issues/{number}/labels',
-       '-f', f'labels[]={RULED}')
-    gh('api', '-X', 'DELETE', f'repos/{repo}/issues/{number}/labels/{LABEL}')
-    print(f'{reference} removed needs-architect')
-    print(f'{reference} added architect-ruled')
+    gh('api', '-X', 'DELETE', f'repos/{repo}/issues/{number}/labels/{OWNER_HOLD}')
+    print(f'{reference} removed needs-owner')
     print(f'{reference} record ruling: {found[1]}')
     return 0
 
@@ -1484,12 +1559,12 @@ def selftest():
     add('o/asks', 40, [LABEL], comments=[[
         comment(400, '2027-02-01T05:00:00Z', 'Ask: which option?\n\nNo line.'),
         comment(401, '2027-02-01T05:01:00Z', 'Ruling: Do it.')]])
-    add('o/asks', 41, [HOLD], comments=[[
+    add('o/asks', 41, [OWNER_HOLD], comments=[[
         comment(410, '2027-02-01T05:00:00Z', 'Ask: which option?\n\nNo line.', url=u41)]])
     add('o/asks', 42, [LABEL], comments=[[
         comment(420, '2027-02-01T05:00:00Z',
                 'Ask: which option?\n\nFails the two-way test: money; it costs.', url=u42)]])
-    add('o/asks', 43, [HOLD], comments=[[
+    add('o/asks', 43, [OWNER_HOLD], comments=[[
         comment(430, '2027-02-01T05:00:00Z',
                 'Ask: which option?\n\nFails the two-way test: security and trust; it does.'
                 + second, url=u43)]])
@@ -1499,7 +1574,7 @@ def selftest():
     add('o/asks', 46, [LABEL], body='Fails the two-way test: money; it costs.')
     add('o/asks', 61)
     listing('o/asks', LABEL, [40, 42, 44, 45, 46])
-    listing('o/asks', HOLD, [41, 43])
+    listing('o/asks', OWNER_HOLD, [41, 43])
     pulls('o/asks', [61])
 
     u50 = 'https://github.com/o/mixed/issues/50#issuecomment-500'
@@ -1513,33 +1588,33 @@ def selftest():
     can('o/mixed', 'stranger', 'read')
 
     u55 = 'https://github.com/o/newest/issues/55#issuecomment-551'
-    add('o/newest', 55, [HOLD], comments=[[
+    add('o/newest', 55, [OWNER_HOLD], comments=[[
         comment(550, '2027-02-01T07:01:00Z',
                 'Ask: which option?\n\nFails the two-way test: money; it costs.'),
         comment(551, '2027-02-01T07:02:00Z', 'Ask: which option?\n\nNo line.', url=u55)]])
-    listing('o/newest', HOLD, [55])
+    listing('o/newest', OWNER_HOLD, [55])
 
     u52 = 'https://github.com/o/rulingheading/issues/52#issuecomment-520'
     u53 = 'https://github.com/o/rulingheading/issues/53#issuecomment-530'
-    add('o/rulingheading', 51, [HOLD], comments=[[
+    add('o/rulingheading', 51, [OWNER_HOLD], comments=[[
         comment(510, '2027-01-01T04:06:00Z', 'Ask: which option?\n\nNo line.'),
         comment(511, '2027-01-01T04:07:00Z', '## Ruling (member, 04:07Z)')]])
-    add('o/rulingheading', 52, [HOLD], comments=[[
+    add('o/rulingheading', 52, [OWNER_HOLD], comments=[[
         comment(520, '2027-01-01T04:08:00Z', 'Ask: which option?\n\nNo line.', url=u52),
         comment(521, '2027-01-01T04:07:00Z', '## Ruling (member, 04:07Z)')]])
-    add('o/rulingheading', 53, [HOLD], comments=[[
+    add('o/rulingheading', 53, [OWNER_HOLD], comments=[[
         comment(530, '2027-01-01T04:06:00Z', 'Ask: which option?\n\nNo line.', url=u53),
         comment(531, '2027-01-01T04:07:00Z', '## Ruling (member, 04:07Z)', stranger)]])
-    listing('o/rulingheading', HOLD, [51, 52, 53])
+    listing('o/rulingheading', OWNER_HOLD, [51, 52, 53])
 
     u610 = 'https://github.com/o/pulls/issues/61#issuecomment-610'
     u620 = 'https://github.com/o/pulls/issues/62#issuecomment-620'
     add('o/pulls', 61, comments=[[
         comment(610, '2027-02-01T08:00:00Z', 'Ask: which option?\n\nNo line.', url=u610)]])
-    add('o/pulls', 62, [LABEL, HOLD], comments=[[
+    add('o/pulls', 62, [LABEL, OWNER_HOLD], comments=[[
         comment(620, '2027-02-01T08:00:00Z', 'Ask: which option?\n\nNo line.', url=u620)]])
     listing('o/pulls', LABEL, [62])
-    listing('o/pulls', HOLD, [62])
+    listing('o/pulls', OWNER_HOLD, [62])
     pulls('o/pulls', [61, 62])
 
     u101 = 'https://github.com/o/datedruled/issues/101#issuecomment-1010'
@@ -1552,11 +1627,11 @@ def selftest():
     add('o/datedruled', 102, [LABEL], comments=[[
         comment(1020, '2027-02-03T00:00:00Z', dated_line, url=u102),
         comment(1021, '2027-02-03T00:01:00Z', 'Ruling: B.')]])
-    add('o/datedruled', 103, [HOLD], comments=[[
+    add('o/datedruled', 103, [OWNER_HOLD], comments=[[
         comment(1030, '2027-02-03T00:00:00Z', dated_line, url=u103),
         comment(1031, '2027-02-03T00:01:00Z', 'Ruling (calef, 2027-02-03 UTC): B.')]])
     listing('o/datedruled', LABEL, [101, 102])
-    listing('o/datedruled', HOLD, [103])
+    listing('o/datedruled', OWNER_HOLD, [103])
 
     failing_line = 'Ask: which option?\n\nFails the two-way test: money; it costs.' + second
     plain_line = 'Ask: which option?\n\nNo line.'
@@ -1568,7 +1643,7 @@ def selftest():
         return f'https://github.com/o/withdrawn/issues/{number}#issuecomment-{comment_id}'
 
     def withdrawn_item(number, asked, *after):
-        add('o/withdrawn', number, [HOLD], comments=[[
+        add('o/withdrawn', number, [OWNER_HOLD], comments=[[
             comment(comment_id, at, body, url=url_of(number, comment_id))
             for comment_id, at, body in asked] + list(after)])
 
@@ -1580,7 +1655,7 @@ def selftest():
     withdrawn_item(94, [(41, at, plain_line)], withdrawal(941, url_of(94, 410)))
     withdrawn_item(95, [(950, at, plain_line), (951, '2027-02-01T06:00:00Z', failing_line)],
                    withdrawal(952, url_of(95, 951), tail='\nmore'))
-    listing('o/withdrawn', HOLD, [90, 91, 92, 93, 94, 95])
+    listing('o/withdrawn', OWNER_HOLD, [90, 91, 92, 93, 94, 95])
     add('o/gatewithdrawn', 96, [LABEL], user=member, body='No line here.', comments=[[
         comment(960, at, failing_line),
         withdrawal(961, 'https://github.com/o/r/issues/0#issuecomment-960')]])
@@ -1645,17 +1720,65 @@ def selftest():
     can('o/lines', 'member', 'admin')
     can('o/lines', 'stranger', 'read')
 
-    for number, labels, lines in ((330, [HOLD], [two_way]), (331, [HOLD], [two_way, named]),
+    for number, labels, lines in ((330, [OWNER_HOLD], [two_way]), (331, [OWNER_HOLD], [two_way, named]),
                                   (332, [LABEL], [two_way]),
                                   (333, [OWNER_HOLD], [two_way, named])):
         add('o/verdicts', number, labels, comments=[[
             comment(number, '2027-02-01T09:00:00Z',
                     '\n\n'.join(['Ask: which option?', *lines]),
                     url=f'https://github.com/o/verdicts/issues/{number}')]])
-    listing('o/verdicts', HOLD, [330, 331])
+    listing('o/verdicts', OWNER_HOLD, [330, 331, 333])
     listing('o/verdicts', LABEL, [332])
-    listing('o/verdicts', OWNER_HOLD, [333])
 
+    # Owner-held asks: a two-way door ask is released only by a trusted ruling newer than the ask
+    # and its newest needs-owner label event.
+    own_events = [[event('labeled', '2027-03-01T00:00:00Z', OWNER_HOLD)]]
+    ask_plain = 'Ask: which option?\n\nNo line.'
+    ask_fails = 'Ask: which option?\n\nFails the two-way test: money; it costs.'
+    add('o/owner', 1, [OWNER_HOLD], events=own_events, comments=[[
+        comment(1001, '2027-03-01T01:00:00Z', ask_plain),
+        comment(1002, '2027-03-01T02:00:00Z', 'Ruling: A (provisional).')]])
+    add('o/owner', 2, [OWNER_HOLD], events=own_events, comments=[[
+        comment(1011, '2027-03-01T01:00:00Z', ask_plain),
+        comment(1012, '2027-03-01T02:00:00Z', 'Ruling: B.')]])
+    add('o/owner', 3, [OWNER_HOLD],
+        events=[[event('labeled', '2027-03-01T02:00:00Z', OWNER_HOLD)]], comments=[[
+            comment(1021, '2027-03-01T00:30:00Z', ask_plain),
+            comment(1022, '2027-03-01T01:00:00Z', 'Ruling: C.')]])
+    add('o/owner', 4, [OWNER_HOLD], events=own_events, comments=[[
+        comment(1031, '2027-03-01T01:00:00Z', ask_plain)]])
+    add('o/owner', 5, [OWNER_HOLD], events=own_events, comments=[[
+        comment(1041, '2027-03-01T01:00:00Z', ask_plain),
+        comment(1042, '2027-03-01T02:00:00Z', 'Ruling: D.', stranger)]])
+    add('o/owner', 6, [OWNER_HOLD], events=own_events, comments=[[
+        comment(1051, '2027-03-01T01:00:00Z', ask_plain, stranger),
+        comment(1052, '2027-03-01T02:00:00Z', 'Ruling: E.')]])
+    add('o/owner', 7, [OWNER_HOLD], events=own_events, comments=[[
+        comment(1061, '2027-03-01T01:00:00Z', ask_plain),
+        comment(1062, '2027-03-02T00:00:00Z', 'Ruling: F.'),
+        comment(1063, '2027-03-03T00:00:00Z', ask_plain)]])
+    both_events = [[event('labeled', '2027-03-01T00:00:00Z', LABEL),
+                    event('labeled', '2027-03-01T00:30:00Z', OWNER_HOLD)]]
+    add('o/owner', 8, [LABEL, OWNER_HOLD], events=both_events, comments=[[
+        comment(1071, '2027-03-01T01:00:00Z', ask_plain),
+        comment(1072, '2027-03-01T02:00:00Z', 'Ruling: G.')]])
+    add('o/owner', 9, [LABEL, OWNER_HOLD], events=both_events, comments=[[
+        comment(1081, '2027-03-01T00:45:00Z', ask_plain),
+        comment(1082, '2027-03-01T01:00:00Z', 'Ruling: H.'),
+        comment(1083, '2027-03-01T02:00:00Z', ask_plain)]])
+    add('o/owner', 10, [OWNER_HOLD], events=own_events, comments=[[
+        comment(1091, '2027-03-01T01:00:00Z', ask_fails),
+        comment(1092, '2027-03-01T02:00:00Z', 'Ruling: I (provisional).')]])
+    add('o/owner', 11, [OWNER_HOLD], events=own_events, comments=[[
+        comment(1101, '2027-03-01T01:00:00Z', ask_fails),
+        comment(1102, '2027-03-01T02:00:00Z', 'Ruling: J.')]])
+    add('o/owner', 12, [OWNER_HOLD], events=own_events, comments=[[
+        comment(1111, '2027-03-01T01:00:00Z', ask_plain),
+        comment(1112, '2027-03-01T02:00:00Z', 'Ruling: K.'),
+        comment(1113, '2027-03-01T03:00:00Z', 'Hello.', editor=app)]])
+    listing('o/owner', LABEL, [8, 9])
+    listing('o/owner', OWNER_HOLD, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
+    
     report = trust.HOSTILE_REPORT
     add('o/report', 1, comments=[[comment(970, asked, report, bot),
                                   comment(971, asked, 'Stale.', bot)]])
@@ -1845,7 +1968,7 @@ def selftest():
         cases.append((
             'an item without the label gets no read of its comments',
             (rc, out, made_writes, reads(made_calls)),
-            (0, 'o/r#8 unchanged: no needs-architect\n', (), [])))
+            (0, 'o/r#8 unchanged: no needs-architect or needs-owner\n', (), [])))
 
         rc, out, err, made_calls, made_writes = run_main(['pending', 'o/r'])
         cases.append((
@@ -1929,10 +2052,10 @@ def selftest():
 
         rc, out, err, made_calls, made_writes = run_main(['gate', 'o/gatepull#82'])
         cases.append((
-            'gate replaces the label with blocked on a pull request',
+            'gate replaces the label with needs-owner on a pull request',
             (rc, out, made_writes),
-            (0, 'o/gatepull#82 replaced needs-architect with blocked\n',
-             replaced_writes('o/gatepull', 82, label=HOLD))))
+            (0, 'o/gatepull#82 replaced needs-architect with needs-owner\n',
+             replaced_writes('o/gatepull', 82, label=OWNER_HOLD))))
 
         rc, out, err, made_calls, made_writes = run_main(['gate', 'o/gatelabel#75'])
         cases.append((
@@ -2187,6 +2310,92 @@ def selftest():
             ('the confirmation form filled in is whole',
              lacks(re.sub(r'<[^>\n]*>', 'x', confirm), True), []),
         ]
+
+        rc, out, err, made_calls, made_writes = run_main(['pending', 'o/owner'])
+        cases.append((
+            'pending lists owner-held asks answered by a trusted ruling',
+            (rc, out, made_writes),
+            (0, 'o/owner#1 A (provisional).\n'
+                'o/owner#2 B.\n'
+                'o/owner#8 G.\n'
+                'o/owner#9 H.\n', ())))
+
+        rc, out, err, made_calls, made_writes = run_main(
+            ['apply', 'o/owner#1', '--dry-run'])
+        cases.append((
+            'a dry run on an owner-held ask with a provisional ruling changes nothing',
+            (rc, out, made_writes),
+            (0, 'o/owner#1 would remove needs-owner\n'
+                'o/owner#1 would record ruling: A (provisional).\n', ())))
+
+        rc, out, err, made_calls, made_writes = run_main(['apply', 'o/owner#1'])
+        cases.append((
+            'an owner-held ask with a provisional ruling loses needs-owner alone',
+            (rc, out, made_writes),
+            (0, 'o/owner#1 removed needs-owner\n'
+                'o/owner#1 record ruling: A (provisional).\n',
+             (('api', '-X', 'DELETE', 'repos/o/owner/issues/1/labels/needs-owner'),))))
+
+        rc, out, err, made_calls, made_writes = run_main(['apply', 'o/owner#2'])
+        cases.append((
+            'an owner-held ask with a plain ruling loses needs-owner alone',
+            (rc, out, made_writes),
+            (0, 'o/owner#2 removed needs-owner\n'
+                'o/owner#2 record ruling: B.\n',
+             (('api', '-X', 'DELETE', 'repos/o/owner/issues/2/labels/needs-owner'),))))
+
+        for number, name in ((3, 'a ruling older than its label event'),
+                             (4, 'no ruling'),
+                             (5, 'only an untrusted ruling'),
+                             (7, 'a ruling older than the newest ask')):
+            rc, out, err, made_calls, made_writes = run_main(['apply', f'o/owner#{number}'])
+            cases.append((
+                f'an owner-held ask with {name} gets no trusted ruling',
+                (rc, out, made_writes),
+                (0, f'o/owner#{number} unchanged: no trusted ruling\n', ())))
+
+        rc, out, err, made_calls, made_writes = run_main(['apply', 'o/owner#6'])
+        cases.append((
+            'an owner-held item with no trusted ask is unchanged',
+            (rc, out, made_writes),
+            (0, 'o/owner#6 unchanged: no ruled ask\n', ())))
+
+        rc, out, err, made_calls, made_writes = run_main(['apply', 'o/owner#8'])
+        cases.append((
+            'a ruling that answers the newest ask removes both labels',
+            (rc, out, made_writes),
+            (0, 'o/owner#8 removed needs-architect\n'
+                'o/owner#8 added architect-ruled\n'
+                'o/owner#8 record ruling: G.\n'
+                'o/owner#8 removed needs-owner\n',
+             (('api', '--method', 'POST', 'repos/o/owner/issues/8/labels',
+               '-f', 'labels[]=architect-ruled'),
+              ('api', '-X', 'DELETE', 'repos/o/owner/issues/8/labels/needs-architect'),
+              ('api', '-X', 'DELETE', 'repos/o/owner/issues/8/labels/needs-owner')))))
+
+        rc, out, err, made_calls, made_writes = run_main(['apply', 'o/owner#9'])
+        cases.append((
+            'a ruling older than the newest ask leaves needs-owner',
+            (rc, out, made_writes),
+            (0, 'o/owner#9 removed needs-architect\n'
+                'o/owner#9 added architect-ruled\n'
+                'o/owner#9 record ruling: H.\n',
+             (('api', '--method', 'POST', 'repos/o/owner/issues/9/labels',
+               '-f', 'labels[]=architect-ruled'),
+              ('api', '-X', 'DELETE', 'repos/o/owner/issues/9/labels/needs-architect')))))
+
+        for number in (10, 11):
+            rc, out, err, made_calls, made_writes = run_main(['apply', f'o/owner#{number}'])
+            cases.append((
+                f'an owner-held ask that fails the two-way test is not released ({number})',
+                (rc, out, made_writes),
+                (0, f'o/owner#{number} unchanged: the ask fails the two-way test\n', ())))
+
+        rc, out, err, made_calls, made_writes = run_main(['apply', 'o/owner#12'])
+        cases.append((
+            'an owner-held item with an edited comment is unchanged',
+            (rc, out, made_writes),
+            (0, 'o/owner#12 unchanged: another account edited a comment\n', ())))
 
         bad_asks = run_main(['asks'])
         bad_gate = run_main(['gate', 'o/r'])

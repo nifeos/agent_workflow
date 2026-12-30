@@ -12868,6 +12868,7 @@ def selftest_sonnet_senior_2(expect):
                 f.proof(f.pull(state='CLOSED')), f.proof(f.pull(isDraft=False)),
                 f.proof(f.pull(isCrossRepository=True)), f.proof(f.pull(author=f.outsider)),
                 f.proof(f.pull(labels=f.listed('name', ['needs-architect']))),
+                f.proof(f.pull(labels=f.listed('name', ['needs-owner']))),
                 f.proof(f.pull(comments=[f.said(1, f.stop), f.said(2, 'Ask: which way?')])),
                 f.proof(f.pull(comments=[f.said(1, 'Ask: which way?'), f.said(2, f.stop)])),
                 f.proof(f.pull(comments=[f.said(1, 'Ask: which way?'),
@@ -12875,7 +12876,8 @@ def selftest_sonnet_senior_2(expect):
                 f.proof(f.pull(comments=[f.said(1, f.stop), f.said(2, 'Ask: which way?')],
                            reviews=[f.reviewed(3, '## Rulings read')]))],
                ['its owner line names claude-code@h/x', f.draft, f.draft, f.ours, f.ours,
-                'it waits on needs-architect', f.asked, f.asked, None, f.asked])
+                'it waits on needs-architect', 'it waits on needs-owner', f.asked, f.asked, None,
+                f.asked])
 
         def label_event(hour, actor):
             return {'createdAt': f.when(hour), 'actor': actor,
@@ -13396,6 +13398,7 @@ def selftest_sonnet_senior_6(expect):
         expect('opus 5 the pull request itself',
                [f.opus_proof(f.secured(body=f.secure.replace('`none`', '`claude-code@h/x`'))),
                 f.opus_proof(f.secured(labels=f.listed('name', ['needs-architect']))),
+                f.opus_proof(f.secured(labels=f.listed('name', ['needs-owner']))),
                 f.opus_proof(f.secured(isDraft=False)),
                 f.opus_proof(f.secured(files=f.listed('path', ['README.md'], total=2))),
                 running_one, unread,
@@ -13403,7 +13406,8 @@ def selftest_sonnet_senior_6(expect):
                 f.opus_proof(f.secured(body=waits_in_body)),
                 f.opus_proof(f.secured(body=waits_in_body, reviews=[
                     f.reviewed(3, '# Plan review of o/r#41\n\nfine')]))],
-               ['its owner line names claude-code@h/x', 'it waits on needs-architect', f.draft,
+               ['its owner line names claude-code@h/x', 'it waits on needs-architect',
+                'it waits on needs-owner', f.draft,
                 'it has more files than one read shows', f'it waits on junior {busy_junior}',
                 'gh: no', None, on_review, None])
 
