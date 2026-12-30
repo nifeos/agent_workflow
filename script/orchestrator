@@ -121,7 +121,10 @@ oldest <pull request> <m>m, read <at>` or `standing: no pass has read the lanes`
 unread`, and then a `task` or a `waits` line for each lane, oldest first, with its reason. After
 the standing lines it prints one `task <session> <m>m lane=<lane> has given no output` line for
 each live run that has given no output for `SILENT_MINUTES` minutes, oldest first, computed from
-the host's files on every call (`script/orchestrator_silent.py`). After those lines it prints one
+the host's files on every call (`script/orchestrator_silent.py`). Then it prints the wake lines of
+`script/orchestrator_wake.py`: `wake <session> stopped <time> within an hour of <time>`,
+`wake <session> program ended; not started`, `wake <session> did not take the line of <sent>` and
+`wake <session> held: <reason>`. After those lines it prints one
 `finding <days>d <text>` line for each finding of the daily wait check that is still present two
 days after it was first seen (`agents/repo-owner/scripts/findings.py`), and `findings: unread` when
 its state cannot be read, and `findings: last checked <YYYY-MM-DD>` when its state is two days old
@@ -154,7 +157,9 @@ first of the newest passes that all ended so. When the last two passes or more a
 until these are put back`.
 
 `pass` does one round and exits. It first moves its checkout with `script/stable_worktree move`, and
-ends there when it moved it. Then it starts the waiting reviews, the juniors whose hand-offs wait on
+ends there when it moved it. A started pass wakes an orchestrator session that has ended its turn
+(`script/orchestrator_wake.py`), before the paused return. Then it starts the waiting reviews, the
+juniors whose hand-offs wait on
 this host, highest level first, then oldest, the starts that the launcher queued, a senior for each
 junior that ended and that nobody took, and the Claude Sonnet senior of each lane that is due
 (`script/orchestrator_sonnets.py`), then a senior for each idle lane that is due
@@ -288,6 +293,8 @@ Provisional, minted 2026-12-23 (UTC) by lane/387-stop: `stop`, `--now`, `--grace
 its names; and by lane/387-status-reasons: `script/orchestrator_resume.py` with its names.
 `load_unstarted`: provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#689.
 `load_silent`: provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#819.
+`load_wake`, `WAKE_PATH` and `script/orchestrator_wake.py`: provisional, minted 2026-12-30 (UTC)
+in nifeos/agent_workflow#966.
 `load_findings`: provisional, minted 2026-12-28 (UTC) by lane/852-daily-waits-check.
 `load_security_findings`, `SECURITY_PATH`, the line `security: <n> open, oldest <days>d` and the
 line `security: unread`: provisional, minted 2026-12-30 (UTC) by lane/1025-security-findings
@@ -354,6 +361,7 @@ TIMER_PATH = os.path.join(ROOT, 'script', 'orchestrator_timer.py')
 RESUME_PATH = os.path.join(ROOT, 'script', 'orchestrator_resume.py')
 UNSTARTED_PATH = os.path.join(ROOT, 'script', 'orchestrator_unstarted.py')
 SILENT_PATH = os.path.join(ROOT, 'script', 'orchestrator_silent.py')
+WAKE_PATH = os.path.join(ROOT, 'script', 'orchestrator_wake.py')
 FINDINGS_PATH = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'findings.py')
 SECURITY_PATH = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'security_findings.py')
 ISSUE_STATES_PATH = os.path.join(ROOT, 'script', 'orchestrator_issue_states.py')
@@ -453,6 +461,13 @@ def load_silent():
     if 'silent' not in _MODULES:
         _MODULES['silent'] = load_file('orchestrator_silent', SILENT_PATH)
     return _MODULES['silent']
+
+
+def load_wake():
+    """`script/orchestrator_wake.py` as a module, read once."""
+    if 'wake' not in _MODULES:
+        _MODULES['wake'] = load_file('orchestrator_wake', WAKE_PATH)
+    return _MODULES['wake']
 
 
 def load_findings():
@@ -707,6 +722,8 @@ def command_status(junior, module, count=None, timer=None, refresh=False, shutdo
     for line in load_unstarted().status_lines(passes, module, now):
         print(line)
     for line in load_silent().status_lines(junior, module, state, now):
+        print(line)
+    for line in load_wake().status_lines(passes.folder(module)):
         print(line)
     for line in load_findings().status_lines(passes.folder(module), now):
         print(line)
@@ -2465,6 +2482,7 @@ def selftest_cases():
         helper_selftest(expect, module, scratch, empty, row)
         prune_selftest(expect, module, scratch, empty, row)
         review_selftest(expect, module, scratch, empty)
+        wake_selftest(expect, module, scratch, say, person)
         load_stop().selftest(expect, _junior, module, going, run_line, say, scratch, person)
         load_resume().selftest(expect, _junior, module, load_pass(), load_stop(), say, scratch,
                                person)
@@ -2489,6 +2507,754 @@ def selftest_cases():
         return 1
     print(f'orchestrator selftest: {cases} cases pass')
     return 0
+
+
+def wake_selftest(expect, module, scratch, say, person):
+    """The wake step of `script/orchestrator_wake.py` and the wake lines of `status`."""
+    import sqlite3
+
+    w = load_wake()
+    now = datetime.datetime(2026, 12, 1, 12, 0, 0, tzinfo=datetime.timezone.utc)
+    session = 'ses_' + 'w' * 26
+    other = 'ses_' + 'o' * 26
+    fixed_line = ('Read ~/.config/agent_workflow/directions.md again and go on with the '
+                  'round loop. A round never ends your turn.')
+
+    def at(minutes=0, seconds=0):
+        return now + datetime.timedelta(minutes=minutes, seconds=seconds)
+
+    def ms(when):
+        return int(when.timestamp() * 1000)
+
+    with scratch() as home:
+        counter = 0
+
+        def fresh(name):
+            nonlocal counter
+            counter += 1
+            return os.path.join(home, f'{name}-{counter}')
+
+        def make_store(path, rows=(), messages=(), inbox=None, kv=None, job=False,
+                       columns=True):
+            if os.path.exists(path):
+                os.unlink(path)
+            with contextlib.closing(sqlite3.connect(path)) as db:
+                if columns:
+                    db.execute('create table session_v2 (id text, parent_id text, directory text, '
+                               'time_updated integer, time_created integer, agent text)')
+                    db.execute('create table session_message (id text, session_id text, type text, '
+                               'seq integer, time_created integer, data text)')
+                    db.executemany('insert into session_v2 values (?, ?, ?, ?, ?, ?)', rows)
+                    db.executemany('insert into session_message values (?, ?, ?, ?, ?, ?)',
+                                   messages)
+                else:
+                    db.execute('create table session_v2 (id text)')
+                if inbox is not None:
+                    db.execute('create table session_inbox (session_id text)')
+                    db.executemany('insert into session_inbox values (?)', [(s,) for s in inbox])
+                if kv is not None:
+                    db.execute('create table kv (key text, value text)')
+                    db.executemany('insert into kv values (?, ?)', kv)
+                if job:
+                    db.execute('create table job (id text)')
+                db.commit()
+
+        def one_row(name=session, agent='orchestrator', directory='/d', updated=None,
+                    created=None, parent=None):
+            return (name, parent, directory, ms(now) if updated is None else updated,
+                    ms(now) if created is None else created, agent)
+
+        def idle_message(name=session, when=None, seq=1, ident='m1', kind='idle'):
+            return (ident, name, kind, seq, ms(at(-20) if when is None else when), None)
+
+        def state_of(path, has_program=None, recorded=None):
+            return w.session_state(path, has_program or (lambda *_args: False), recorded)
+
+        # -- session_state --
+        store = fresh('state') + '.db'
+        old = 'ses_' + 'a' * 26
+        mid = 'ses_' + 'b' * 26
+        newer = 'ses_' + 'c' * 26
+        boss = 'ses_' + 'd' * 26
+        make_store(store, [
+            one_row(old, updated=ms(at(-50)), created=ms(at(-50)), directory='/old'),
+            one_row(mid, updated=ms(at(-30)), created=ms(at(-30)), directory='/mid'),
+            one_row(newer, updated=ms(at(-10)), created=ms(at(-10)), directory='/new'),
+            one_row(boss, agent='executive', updated=ms(now), created=ms(now), directory='/boss'),
+        ], [idle_message(old, at(-60), 1, 'm1'), idle_message(mid, at(-40), 1, 'm2'),
+            idle_message(newer, at(-20), 1, 'm3'), idle_message(boss, at(-1), 1, 'm4')])
+        got = state_of(store, lambda name, *_args: name == mid)
+        expect('wake session_state picks the orchestrator row with a program',
+               (got['session'], got['status'], got['directory'], got['time_updated']),
+               (mid, 'ended', '/mid', ms(at(-30))))
+        got = state_of(store, lambda name, *_args: name == old)
+        expect('wake session_state keeps an idle older row with a program',
+               (got['session'], got['status']), (old, 'ended'))
+        got = state_of(store, None, recorded=mid)
+        expect('wake session_state uses the recorded session',
+               (got['session'], got['status']), (mid, 'ended'))
+        got = state_of(store, None, recorded=None)
+        expect('wake session_state uses the newest row without a program or record',
+               (got['session'], got['status']), (newer, 'ended'))
+        got = state_of(store, None, recorded='ses_' + 'z' * 26)
+        expect('wake session_state falls back to the newest for an unknown record',
+               got['session'], newer)
+
+        same_store = fresh('same') + '.db'
+        make_store(same_store, [
+            one_row(old, updated=ms(at(-30)), created=ms(at(-30)), directory='/same'),
+            one_row(newer, updated=ms(at(-10)), created=ms(at(-10)), directory='/same'),
+        ], [idle_message(old, at(-20), 1, 'm1'), idle_message(newer, at(-15), 1, 'm2')])
+        table = {200: (1, ['opencode', '--standalone', '--session', newer])}
+        got = w.session_state(
+            same_store,
+            lambda name, directory, updated: w.process_for(
+                table, name, directory, None, None, None, updated)[1] > 0, None)
+        expect('wake session_state reads the newer session with a --session program',
+               (got['session'], got['status']), (newer, 'ended'))
+
+        for kind in ('assistant', 'user'):
+            path = fresh('kind') + '.db'
+            make_store(path, [one_row()], [
+                idle_message(session, at(-20), 1, 'm1'),
+                ('m2', session, kind, 2, ms(at(-1)), None)])
+            got = state_of(path)
+            expect(f'wake session_state reads a {kind} last message as working',
+                   (got['session'], got['status']), (session, 'working'))
+
+        path = fresh('idle') + '.db'
+        when = at(-20)
+        make_store(path, [one_row()], [idle_message(session, when)])
+        got = state_of(path)
+        expect('wake session_state reads an idle last message as ended',
+               (got['status'], got['ended']),
+               ('ended', datetime.datetime.fromtimestamp(ms(when) // 1000,
+                                                        datetime.timezone.utc)))
+
+        path = fresh('inbox') + '.db'
+        make_store(path, [one_row()], [idle_message(session)],
+                   inbox=[session])
+        expect('wake session_state reads a pending inbox row as working',
+               state_of(path)['status'], 'working')
+        for label, key, value in (
+                ('names session', 'job.background/1',
+                 json.dumps({'recovery': {'sessionID': session}, 'status': 'x'})),
+                ('names parent', 'job.background/2',
+                 json.dumps({'recovery': {'parentSessionID': session}, 'status': 'x'})),
+                ('malformed json', 'job.background/3', 'not json'),
+                ('not an object', 'job.background/4', '[]'),
+                ('bad recovery', 'job.background/5',
+                 json.dumps({'recovery': [], 'status': 'x'})),
+                ('bad status', 'job.background/6',
+                 json.dumps({'recovery': {}, 'status': 5}))):
+            path = fresh('kv') + '.db'
+            make_store(path, [one_row()], [idle_message(session)], kv=[(key, value)])
+            expect(f'wake session_state reads a background job that {label} as unknown',
+                   state_of(path)['status'], 'unknown')
+        path = fresh('kv-other') + '.db'
+        make_store(path, [one_row()], [idle_message(session)],
+                   kv=[('other', 'not json')])
+        expect('wake session_state ignores a kv row outside background jobs',
+               state_of(path)['status'], 'ended')
+
+        path = fresh('job') + '.db'
+        make_store(path, [one_row()], [idle_message(session)], job=True)
+        expect('wake session_state reads a store with a job table as unknown',
+               state_of(path)['status'], 'unknown')
+
+        unread = {'session': None, 'status': 'unread', 'ended': None, 'directory': None,
+                  'time_updated': None}
+        expect('wake session_state reads an absent store as unread',
+               state_of(fresh('absent') + '.db'), unread)
+        path = fresh('damaged') + '.db'
+        with open(path, 'w', encoding='utf-8') as handle:
+            handle.write('not a database\n')
+        expect('wake session_state reads a damaged store as unread', state_of(path), unread)
+        path = fresh('columns') + '.db'
+        make_store(path, columns=False)
+        expect('wake session_state reads a store without the columns as unread',
+               state_of(path), unread)
+        path = fresh('none') + '.db'
+        make_store(path, [one_row(boss, agent='executive')],
+                   [idle_message(boss)])
+        expect('wake session_state reads a store with no orchestrator row as none',
+               state_of(path)['status'], 'none')
+
+        # -- process_for and the /proc readers --
+        primary = {100: (1, ['/usr/bin/opencode', '--standalone', '--session', session])}
+        run_row = {101: (1, ['opencode', 'run', '--session', session])}
+        expect('wake process_for matches --session and ignores run',
+               (w.process_for(primary, session), w.process_for(run_row, session)),
+               ((100, 1), (None, 0)))
+
+        work = fresh('work')
+        os.makedirs(work, exist_ok=True)
+        target = os.path.realpath(work)
+        limit = ms(now)
+        cwd_reader = lambda _pid: target
+        began_ok = lambda _pid: limit / 1000
+        agent_ok = lambda _pid: 'orchestrator'
+        fallback = {200: (1, ['opencode', '--standalone', '--session', other])}
+        expect('wake process_for fallback removes a --session pair',
+               w.process_for(fallback, session, work, cwd_reader, began_ok, agent_ok, limit),
+               (200, 1))
+        fallback_s = {201: (1, ['opencode', '-s', other])}
+        expect('wake process_for fallback removes an -s pair',
+               w.process_for(fallback_s, session, work, cwd_reader, began_ok, agent_ok, limit),
+               (201, 1))
+        plain = {202: (1, ['opencode', '--standalone'])}
+        expect('wake process_for fallback matches --standalone',
+               w.process_for(plain, session, work, cwd_reader, began_ok, agent_ok, limit),
+               (202, 1))
+        two = {200: (1, ['opencode']), 202: (1, ['opencode'])}
+        expect('wake process_for reports two fallback candidates',
+               w.process_for(two, session, work, cwd_reader, began_ok, agent_ok, limit),
+               (None, 2))
+        late = lambda _pid: limit / 1000 + 1
+        unreadable = lambda _pid: None
+        expect('wake process_for drops a later or unreadable start time',
+               (w.process_for(plain, session, work, cwd_reader, late, agent_ok, limit),
+                w.process_for(plain, session, work, cwd_reader, unreadable, agent_ok, limit),
+                w.process_for(plain, session, work, cwd_reader, began_ok, agent_ok, None),
+                w.process_for(plain, session, None, cwd_reader, began_ok, agent_ok, limit)),
+               ((None, 0), (None, 0), (None, 0), (None, 0)))
+        for label, agent in (('executive', 'executive'), ('None', None)):
+            reader = lambda _pid, value=agent: value
+            alone = w.process_for(plain, session, work, cwd_reader, began_ok, reader, limit)
+            beside = w.process_for({202: plain[202], 203: (1, ['opencode'])}, session, work,
+                                   cwd_reader, began_ok,
+                                   lambda pid: 'orchestrator' if pid == 203 else agent,
+                                   limit)
+            expect(f'wake process_for drops a fallback whose default agent is {label}',
+                   (alone, beside), ((None, 0), (203, 1)))
+
+        proc = fresh('proc')
+        os.makedirs(os.path.join(proc, '77'), exist_ok=True)
+        with open(os.path.join(proc, 'stat'), 'w', encoding='utf-8') as handle:
+            handle.write('cpu 0 0 0 0 0 0 0 0 0 0\nbtime 1000000\n')
+        fields = ['S'] + ['0'] * 18 + ['12345']
+        with open(os.path.join(proc, '77', 'stat'), 'w', encoding='utf-8') as handle:
+            handle.write('77 (opencode) ' + ' '.join(fields) + '\n')
+        expected_start = 1000000 + 12345 / os.sysconf('SC_CLK_TCK')
+        expect('wake started_of reads btime and field 22',
+               w.started_of(77, proc), expected_start)
+        os.unlink(os.path.join(proc, '77', 'stat'))
+        expect('wake started_of returns None without the pid stat',
+               w.started_of(77, proc), None)
+        proc2 = fresh('proc2')
+        os.makedirs(os.path.join(proc2, '77'), exist_ok=True)
+        with open(os.path.join(proc2, '77', 'stat'), 'w', encoding='utf-8') as handle:
+            handle.write('77 (opencode) ' + ' '.join(fields) + '\n')
+        expect('wake started_of returns None without proc stat',
+               w.started_of(77, proc2), None)
+
+        expect('wake pane_env parses TMUX and TMUX_PANE',
+               (w.pane_env({'TMUX': '/sock,1,0', 'TMUX_PANE': '%5'}),
+                w.pane_env({'TMUX_PANE': '%5'}),
+                w.pane_env({'TMUX': '/sock,1,0'}),
+                w.pane_env({})),
+               (('/sock', '%5'), (None, '%5'), None, None))
+        environ_path = os.path.join(proc, '77', 'environ')
+        with open(environ_path, 'wb') as handle:
+            handle.write(b'TMUX=/sock,1,0\x00TMUX_PANE=%5\x00')
+        expect('wake pane_of reads the environment',
+               (w.pane_of(77, proc), w.pane_of(88, proc)), (('/sock', '%5'), None))
+        with open(environ_path, 'wb') as handle:
+            handle.write(b'OPENCODE_CONFIG_CONTENT={"default_agent": "orchestrator"}\x00')
+        with open(os.path.join(proc, 'stat'), 'w', encoding='utf-8') as handle:
+            handle.write('btime 1000000\n')
+        expect('wake default_agent_of reads the configuration',
+               (w.default_agent_of(77, proc), w.default_agent_of(88, proc)),
+               ('orchestrator', None))
+        with open(environ_path, 'wb') as handle:
+            handle.write(b'OPENCODE_CONFIG_CONTENT=not json\x00')
+        expect('wake default_agent_of returns None for bad json',
+               w.default_agent_of(77, proc), None)
+
+        calls = []
+
+        def mode_run(argv, text=None):
+            calls.append(list(argv))
+            return 0, '0\n', ''
+
+        expect('wake pane_in_mode runs display-message',
+               (w.pane_in_mode('/sock', '%5', mode_run),
+                w.pane_in_mode(None, '%5', mode_run)),
+               ('0', '0'))
+        expect('wake pane_in_mode arguments',
+               calls,
+               ([['tmux', '-S', '/sock', 'display-message', '-p', '-t', '%5',
+                  '#{pane_in_mode}'],
+                 ['tmux', 'display-message', '-p', '-t', '%5', '#{pane_in_mode}']]))
+        expect('wake pane_in_mode returns None on failure',
+               w.pane_in_mode('/sock', '%5', lambda argv, text=None: (1, '', 'x')), None)
+
+        border = '  \u2579' + '\u2580' * 80
+        footer = '  \u2503 Orchestrator'
+        screens = {
+            'empty': f'  \u2503\n{footer}\n{border}\n',
+            'ask': f'  \u2503 Ask anything, / for commands, @ for context\n{footer}\n{border}\n',
+            'run': f'  \u2503 Run a command\n{footer}\n{border}\n',
+            'typed': f'  \u2503 hello\n{footer}\n{border}\n',
+            'noborder': f'  \u2503 hello\n{footer}\n',
+            'nofooter': f'  \u2503 hello\nplain\n{border}\n',
+            'shell': f'  \u2503 hello\n  \u2503 Shell\n{border}\n',
+            'sidebar': f'  \u2503' + ' ' * (len(border) - 3) + f'sidebar\n{footer}\n{border}\n',
+        }
+        got = {name: w.typed_text(text) for name, text in screens.items()}
+        expect('wake typed_text reads the composer',
+               got,
+               {'empty': False, 'ask': False, 'run': True, 'typed': True, 'noborder': None,
+                'nofooter': None, 'shell': None, 'sidebar': False})
+
+        # -- send_wake and notify_host --
+        class Run:
+            def __init__(self, literal=(0, '', ''), enter=(0, '', ''), clients=('c1',),
+                         mode='0\n', screen='', list_code=0, notify_code=0):
+                self.calls = []
+                self.literal, self.enter = literal, enter
+                self.clients, self.mode, self.screen = clients, mode, screen
+                self.list_code, self.notify_code = list_code, notify_code
+
+            def __call__(self, argv, text=None):
+                self.calls.append(list(argv))
+                if 'list-clients' in argv:
+                    out = ''.join(name + '\n' for name in self.clients)
+                    return self.list_code, out, ''
+                if 'display-message' in argv:
+                    if '-p' in argv:
+                        return 0, self.mode, ''
+                    return self.notify_code, '', ''
+                if 'capture-pane' in argv:
+                    return 0, self.screen, ''
+                if 'send-keys' in argv:
+                    return self.literal if '-l' in argv else self.enter
+                return 0, '', ''
+
+        sender = Run()
+        result = w.send_wake('/sock', '%5', sender)
+        expect('wake send_wake sends the fixed line and Enter',
+               (result, sender.calls),
+               ((True, ''), [
+                   ['tmux', '-S', '/sock', 'send-keys', '-t', '%5', '-l', fixed_line],
+                   ['tmux', '-S', '/sock', 'send-keys', '-t', '%5', 'Enter']]))
+        failed = Run(literal=(1, '', 'boom\nmore'))
+        expect('wake send_wake stops on a failed literal send',
+               (w.send_wake('/sock', '%5', failed), failed.calls),
+               ((False, 'boom'), [['tmux', '-S', '/sock', 'send-keys', '-t', '%5', '-l',
+                                   fixed_line]]))
+        noenter = Run(enter=(1, '', 'bad\nmore'))
+        expect('wake send_wake reports a failed Enter',
+               (w.send_wake('/sock', '%5', noenter), len(noenter.calls)),
+               ((None, 'bad'), 2))
+        told = Run(clients=('a', 'b'))
+        expect('wake notify_host tells each client',
+               (w.notify_host('/sock', 'message', told), told.calls),
+               ((True, ''), [
+                   ['tmux', '-S', '/sock', 'list-clients', '-F', '#{client_name}'],
+                   ['tmux', '-S', '/sock', 'display-message', '-d', '0', '-c', 'a', 'message'],
+                   ['tmux', '-S', '/sock', 'display-message', '-d', '0', '-c', 'b', 'message']]))
+        quiet = Run(clients=())
+        expect('wake notify_host needs a socket and a client',
+               (w.notify_host(None, 'message', quiet),
+                w.notify_host('/sock', 'message', quiet), quiet.calls),
+               ((False, 'no terminal'), (False, 'no terminal'),
+                [['tmux', '-S', '/sock', 'list-clients', '-F', '#{client_name}']]))
+
+        # -- wake --
+        class Junior:
+            def __init__(self, table):
+                self.table = table
+
+            def process_arguments(self):
+                return self.table
+
+        def table_for(*names):
+            return {100 + index: (1, ['opencode', '--standalone', '--session', name])
+                    for index, name in enumerate(names)}
+
+        def turn(name=session, status='ended', ended=None, directory='/d', updated=None):
+            return {'session': name, 'status': status, 'ended': ended, 'directory': directory,
+                    'time_updated': ms(now) if updated is None else updated}
+
+        def call(directory, when, table, turn_, started=True, **options):
+            options.setdefault('typed', False)
+            options.setdefault('pane', ('/sock', '%1'))
+            return w.wake(Junior(table), directory, when, started, table=table, turn=turn_,
+                          **options)
+
+        table = table_for(session)
+        directory = fresh('send')
+        sender = Run()
+        notes = call(directory, now, table, turn(ended=at(-15)), run=sender)
+        expect('wake sends once for an idle session fifteen minutes old',
+               (notes, sender.calls),
+               ([f'woke {session} {w.stamp(now)}'], [
+                   ['tmux', '-S', '/sock', 'send-keys', '-t', '%1', '-l', fixed_line],
+                   ['tmux', '-S', '/sock', 'send-keys', '-t', '%1', 'Enter']]))
+        second = Run()
+        notes = call(directory, now, table, turn(ended=at(-15)), run=second)
+        expect('wake sends nothing on a second pass of the same end',
+               (notes, second.calls), ([], []))
+
+        directory = fresh('paused')
+        sender = Run()
+        notes = call(directory, now, table, turn(ended=at(-20)), started=False, run=sender)
+        record = w.read_record(directory)
+        expect('wake sends nothing while paused',
+               (notes, sender.calls, record is None or 'sent' not in record),
+               ([], [], True))
+
+        directory = fresh('recent')
+        sender = Run()
+        notes = call(directory, now, table, turn(ended=at(-10)), run=sender)
+        record = w.read_record(directory)
+        expect('wake sends nothing for a recent end',
+               (notes, sender.calls, record is None or 'sent' not in record),
+               ([], [], True))
+
+        directory = fresh('working')
+        sender = Run()
+        notes = call(directory, now, table, turn(status='working', ended=None), run=sender)
+        record = w.read_record(directory)
+        expect('wake sends nothing for a working session',
+               (notes, sender.calls, record is None or 'sent' not in record),
+               ([], [], True))
+
+        directory = fresh('typed')
+        sender = Run()
+        notes = call(directory, now, table, turn(ended=at(-20)), typed=True, run=sender)
+        record = w.read_record(directory)
+        expect('wake holds for a typed input line',
+               (notes, record.get('held') if record else None,
+                sender.calls, record is None or 'sent' not in record,
+                w.status_lines(directory)),
+               (['wake-held (text typed)'], 'text typed', [], True,
+                [f'wake {session} held: text typed']))
+        notes = call(directory, at(1), table, turn(status='working', ended=None), run=Run())
+        record = w.read_record(directory)
+        expect('wake clears held when the session works',
+               (notes, record.get('held') if record else None, w.status_lines(directory)),
+               ([], None, []))
+
+        directory = fresh('dry')
+        sender = Run()
+        notes = call(directory, now, table, turn(ended=at(-20)), dry=True, run=sender)
+        expect('wake dry run returns would-wake and writes and sends nothing',
+               (notes, sender.calls, w.read_record(directory)),
+               ([f'would-wake {session} {w.stamp(now)}'], [], None))
+
+        directory = fresh('unknown')
+        notes = call(directory, now, table, turn(status='unknown', ended=None), run=Run())
+        record = w.read_record(directory)
+        expect('wake holds for an unknown turn',
+               (notes, record.get('held') if record else None),
+               (['wake-held (turn unknown)'], 'turn unknown'))
+
+        directory = fresh('mode')
+        sender = Run(mode='1\n')
+        notes = call(directory, now, table, turn(ended=at(-20)), typed=None, run=sender)
+        record = w.read_record(directory)
+        expect('wake holds when the pane is in a mode',
+               (notes, record.get('held') if record else None,
+                any('display-message' in argv for argv in sender.calls)),
+               (['wake-held (pane in a mode)'], 'pane in a mode', True))
+
+        directory = fresh('ambiguous')
+        ambiguous = {100: (1, ['opencode', '--session', session]),
+                     101: (1, ['opencode', '-s', session])}
+        notes = call(directory, now, ambiguous, turn(ended=at(-20)), run=Run())
+        record = w.read_record(directory)
+        expect('wake holds for an ambiguous program',
+               (notes, record.get('held') if record else None),
+               (['wake-held (program not identified)'], 'program not identified'))
+
+        # the real pane readers
+        shell_screen = f'  \u2503 hello\n  \u2503 Shell\n{border}\n'
+        empty_screen = f'  \u2503\n{footer}\n{border}\n'
+        typed_screen = f'  \u2503 hello\n{footer}\n{border}\n'
+        directory = fresh('shell-screen')
+        sender = Run(screen=shell_screen)
+        notes = call(directory, now, table, turn(ended=at(-20)), typed=None, run=sender)
+        record = w.read_record(directory)
+        expect('wake holds for a shell footer through the real readers',
+               (notes, record.get('held') if record else None,
+                sum('send-keys' in argv for argv in sender.calls)),
+               (['wake-held (input line unread)'], 'input line unread', 0))
+        directory = fresh('empty-screen')
+        sender = Run(screen=empty_screen)
+        notes = call(directory, now, table, turn(ended=at(-20)), typed=None, run=sender)
+        expect('wake sends for an empty composer through the real readers',
+               (notes, sum('send-keys' in argv for argv in sender.calls)),
+               ([f'woke {session} {w.stamp(now)}'], 2))
+        directory = fresh('typed-screen')
+        sender = Run(screen=typed_screen)
+        notes = call(directory, now, table, turn(ended=at(-20)), typed=None, run=sender)
+        record = w.read_record(directory)
+        expect('wake holds for typed text through the real readers',
+               (notes, record.get('held') if record else None,
+                sum('send-keys' in argv for argv in sender.calls)),
+               (['wake-held (text typed)'], 'text typed', 0))
+
+        # held clears when the fleet is not started or the end is recent
+        directory = fresh('held-clear')
+        call(directory, now, table, turn(ended=at(-20)), typed=True, run=Run())
+        held_status = w.status_lines(directory)
+        notes = call(directory, now, table, turn(ended=at(-20)), started=False, run=Run())
+        record = w.read_record(directory)
+        paused_clear = (notes, record.get('held') if record else None,
+                        w.status_lines(directory))
+        call(directory, now, table, turn(ended=at(-20)), typed=True, run=Run())
+        notes = call(directory, now, table, turn(ended=at(-10)), run=Run())
+        record = w.read_record(directory)
+        recent_clear = (notes, record.get('held') if record else None,
+                        w.status_lines(directory))
+        expect('wake clears held when not started or the end is recent',
+               (held_status, paused_clear, recent_clear),
+               ([f'wake {session} held: text typed'],
+                ([], None, []),
+                ([], None, [])))
+
+        # a second stop within the hour
+        directory = fresh('stop')
+        t0 = now
+        call(directory, t0, table, turn(ended=at(-15)), run=Run())
+        call(directory, at(1), table, turn(status='working', ended=None), run=Run())
+        end = at(5)
+        notifier = Run(clients=('c1',))
+        notes = call(directory, at(20), table, turn(ended=end), run=notifier)
+        expect('wake notes a second stop and notifies once',
+               (notes,
+                sum('list-clients' in argv for argv in notifier.calls),
+                sum('display-message' in argv for argv in notifier.calls),
+                w.status_lines(directory)),
+               ([f'wake-stopped {session} {w.stamp(end)}'], 1, 1,
+                [f'wake {session} stopped {w.stamp(end)} within an hour of {w.stamp(t0)}']))
+        again = Run()
+        notes = call(directory, at(21), table, turn(ended=end), run=again)
+        expect('wake does not notify a second time for the same stop',
+               (notes, sum('list-clients' in argv for argv in again.calls)),
+               ([f'wake-stopped {session} {w.stamp(end)}'], 0))
+        sender = Run()
+        notes = call(directory, at(75), table, turn(ended=at(60)), run=sender)
+        record = w.read_record(directory)
+        expect('wake sends again after the hour and clears stop',
+               (notes, record.get('stop') if record else None,
+                sum('send-keys' in argv for argv in sender.calls)),
+               ([f'woke {session} {w.stamp(at(75))}'], None, 2))
+
+        # the line was not taken
+        directory = fresh('unanswered')
+        end = at(-15)
+        call(directory, t0, table, turn(ended=end), run=Run())
+        notifier = Run(clients=('c1',))
+        notes = call(directory, at(15), table, turn(ended=end), run=notifier)
+        record = w.read_record(directory)
+        expect('wake notes an unanswered line and notifies once',
+               (notes, record.get('unanswered') if record else None,
+                sum('list-clients' in argv for argv in notifier.calls),
+                sum('display-message' in argv for argv in notifier.calls),
+                sum('send-keys' in argv for argv in notifier.calls),
+                w.status_lines(directory)),
+               ([f'wake-unanswered {session} {w.stamp(end)}'], w.stamp(end), 1, 1, 0,
+                [f'wake {session} did not take the line of {w.stamp(t0)}']))
+        again = Run()
+        notes = call(directory, at(16), table, turn(ended=end), run=again)
+        expect('wake does not notify a second time for the same unanswered line',
+               (notes, sum('list-clients' in argv for argv in again.calls)),
+               ([f'wake-unanswered {session} {w.stamp(end)}'], 0))
+        call(directory, at(17), table, turn(status='working', ended=None), run=Run())
+        record = w.read_record(directory)
+        expect('wake clears unanswered when the session works',
+               (record.get('unanswered') if record else None, w.status_lines(directory)),
+               (None, []))
+
+        # the program ended
+        directory = fresh('ended')
+        call(directory, now, table, turn(status='working', ended=None), run=Run())
+        record = w.read_record(directory)
+        expect('wake stores the pane socket on a working pass',
+               record.get('socket') if record else None, '/sock')
+        empty_table = {1: (0, ['init'])}
+        notifier = Run(clients=('c1',))
+        notes = call(directory, at(1), empty_table, turn(ended=at(-20)), run=notifier)
+        record = w.read_record(directory)
+        expect('wake notes an ended program and notifies once',
+               (notes, record.get('program') if record else None,
+                any('list-clients' in argv and '/sock' in argv for argv in notifier.calls),
+                sum('display-message' in argv for argv in notifier.calls),
+                sum('send-keys' in argv for argv in notifier.calls),
+                w.status_lines(directory)),
+               ([f'wake-ended {session}'], w.stamp(at(1)), True, 1, 0,
+                [f'wake {session} program ended; not started']))
+        again = Run()
+        notes = call(directory, at(2), empty_table, turn(ended=at(-20)), run=again)
+        expect('wake does not notify again for the same ended program',
+               (notes, sum('list-clients' in argv for argv in again.calls)),
+               ([f'wake-ended {session}'], 0))
+        call(directory, at(3), table, turn(status='working', ended=None), run=Run())
+        record = w.read_record(directory)
+        expect('wake clears program when the process is alive again',
+               (record.get('program') if record else None, w.status_lines(directory)),
+               (None, []))
+
+        # a working pass through pane_of stores the socket
+        directory = fresh('socket')
+        original_pane_of = w.pane_of
+        w.pane_of = lambda _pid: ('/sock2', '%2')
+        try:
+            call(directory, now, table, turn(status='working', ended=None), pane=None, run=Run())
+        finally:
+            w.pane_of = original_pane_of
+        record = w.read_record(directory)
+        expect('wake stores the socket from pane_of on a working pass',
+               record.get('socket') if record else None, '/sock2')
+        notifier = Run(clients=('c1',))
+        notes = call(directory, at(1), empty_table, turn(ended=at(-20)), run=notifier)
+        expect('wake notifies on the stored socket when the program ends',
+               (notes,
+                any('list-clients' in argv and '/sock2' in argv for argv in notifier.calls),
+                sum('display-message' in argv for argv in notifier.calls)),
+               ([f'wake-ended {session}'], True, 1))
+
+        # the real session_state picks the older session with a program
+        directory = fresh('realstate')
+        store = fresh('realstore') + '.db'
+        older = 'ses_' + 'a' * 26
+        newer = 'ses_' + 'b' * 26
+        make_store(store, [
+            one_row(older, updated=ms(now), created=ms(at(-40)), directory='/old'),
+            one_row(newer, updated=ms(now) + 1000, created=ms(at(-10)), directory='/new'),
+        ], [idle_message(older, at(-20), 1, 'm1'),
+            idle_message(newer, at(-1), 1, 'm2')])
+        older_table = table_for(older)
+        sender = Run()
+        notes = w.wake(Junior(older_table), directory, now, True,
+                       env={'OPENCODE_DB': store}, table=older_table, turn=None,
+                       pane=('/sock', '%1'), typed=False, run=sender,
+                       cwd_of=lambda _pid: None, started_of=lambda _pid: None,
+                       default_agent_of=lambda _pid: None)
+        expect('wake reads the older idle session with its running program',
+               notes, [f'woke {older} {w.stamp(now)}'])
+
+        # a fallback process started after time_updated is dropped
+        work = fresh('fallback-work')
+        os.makedirs(work, exist_ok=True)
+        target = os.path.realpath(work)
+        fallback_table = {300: (1, ['opencode', '--standalone'])}
+        fallback_turn = turn(ended=at(-20), directory=work, updated=ms(now))
+        cwd_reader = lambda _pid: target
+        agent_reader = lambda _pid: 'orchestrator'
+        directory = fresh('fallback-late')
+        w.write_record(directory, {'session': session, 'socket': '/sock'})
+        sender = Run()
+        notes = call(directory, now, fallback_table, fallback_turn, run=sender,
+                     cwd_of=cwd_reader, started_of=lambda _pid: ms(now) / 1000 + 1,
+                     default_agent_of=agent_reader)
+        expect('wake drops a fallback process started after time_updated',
+               (notes, sum('send-keys' in argv for argv in sender.calls)),
+               ([f'wake-ended {session}'], 0))
+        directory = fresh('fallback-ok')
+        sender = Run()
+        notes = call(directory, now, fallback_table, fallback_turn, run=sender,
+                     cwd_of=cwd_reader, started_of=lambda _pid: ms(now) / 1000,
+                     default_agent_of=agent_reader)
+        expect('wake accepts a fallback process started no later than time_updated',
+               (notes, sum('send-keys' in argv for argv in sender.calls)),
+               ([f'woke {session} {w.stamp(now)}'], 2))
+
+        # the record file
+        directory = fresh('record')
+        record = {'session': session, 'sent': w.stamp(now)}
+        written = w.write_record(directory, record)
+        path = os.path.join(directory, 'wake.json')
+        expect('wake record is mode 0600 and reads back',
+               (written, stat.S_IMODE(os.stat(path).st_mode), w.read_record(directory)),
+               (True, 0o600, record))
+        bad = fresh('bad')
+        os.makedirs(bad, exist_ok=True)
+        bad_path = os.path.join(bad, 'wake.json')
+        reads = []
+        for text in ('not json', '[]', '{"session": 5}', '{"sent": "bad"}', '{"held": 1}'):
+            with open(bad_path, 'w', encoding='utf-8') as handle:
+                handle.write(text)
+            reads.append(w.read_record(bad))
+        expect('wake read_record reads a malformed record as None',
+               reads, [None] * len(reads))
+
+        # an unwritable record
+        directory = fresh('unwritable')
+        os.makedirs(directory, exist_ok=True)
+        os.mkdir(os.path.join(directory, 'wake.json'))
+        sender = Run()
+        notes = call(directory, now, table, turn(ended=at(-20)), run=sender)
+        expect('wake sends nothing when the record cannot be written',
+               (notes, sum('send-keys' in argv for argv in sender.calls)),
+               ([f'wake-failed {session} (record not written)'], 0))
+
+        # a failed literal send and a failed Enter
+        directory = fresh('literal')
+        end = at(-20)
+        sender = Run(literal=(1, '', 'boom\nmore'))
+        notes = call(directory, now, table, turn(ended=end), run=sender)
+        record = w.read_record(directory)
+        expect('wake leaves no sent after a failed literal send',
+               (notes, record.get('sent') if record else None,
+                sum('send-keys' in argv for argv in sender.calls)),
+               ([f'wake-failed {session} (boom)'], None, 1))
+        sender = Run()
+        notes = call(directory, at(1), table, turn(ended=end), run=sender)
+        expect('wake sends on the next pass after a failed literal send',
+               (notes, sum('send-keys' in argv for argv in sender.calls)),
+               ([f'woke {session} {w.stamp(at(1))}'], 2))
+
+        directory = fresh('enter')
+        sender = Run(enter=(1, '', 'bad\nmore'))
+        notes = call(directory, now, table, turn(ended=end), run=sender)
+        record = w.read_record(directory)
+        expect('wake keeps sent after a failed Enter',
+               (notes, record.get('sent') if record else None,
+                record.get('woke_for') if record else None),
+               ([f'wake-failed {session} (bad)'], w.stamp(now), w.stamp(end)))
+        again = Run()
+        notes = call(directory, at(1), table, turn(ended=end), run=again)
+        expect('wake sends nothing on the next pass after a failed Enter',
+               (notes, sum('send-keys' in argv for argv in again.calls)), ([], 0))
+        notifier = Run(clients=('c1',))
+        notes = call(directory, at(15), table, turn(ended=end), run=notifier)
+        expect('wake notes the unanswered line fifteen minutes after a failed Enter',
+               (notes, sum('send-keys' in argv for argv in notifier.calls)),
+               ([f'wake-unanswered {session} {w.stamp(end)}'], 0))
+
+        # -- status prints the wake lines --
+        passes = load_pass()
+        state_folder = passes.folder(module)
+        os.makedirs(state_folder, exist_ok=True)
+        wake_path = os.path.join(state_folder, 'wake.json')
+        if os.path.exists(wake_path):
+            os.unlink(wake_path)
+
+        def wake_out(told):
+            return [line for line in told[1].split('\n') if line.startswith('wake ')]
+
+        empty = say('status', count=lambda: 0, **person)
+        record = {'session': session, 'sent': w.stamp(now), 'woke_for': w.stamp(at(-15)),
+                  'stop': w.stamp(at(5)), 'program': w.stamp(at(6)),
+                  'unanswered': w.stamp(at(7)), 'held': 'text typed', 'socket': '/sock'}
+        with open(wake_path, 'w', encoding='utf-8') as handle:
+            json.dump(record, handle)
+        full = say('status', count=lambda: 0, **person)
+        with open(wake_path, 'w', encoding='utf-8') as handle:
+            handle.write('not json')
+        malformed = say('status', count=lambda: 0, **person)
+        os.unlink(wake_path)
+        expect('status prints the wake lines in order',
+               (wake_out(empty), wake_out(full), wake_out(malformed)),
+               ([], [
+                   f'wake {session} stopped {w.stamp(at(5))} within an hour of {w.stamp(now)}',
+                   f'wake {session} program ended; not started',
+                   f'wake {session} did not take the line of {w.stamp(now)}',
+                   f'wake {session} held: text typed'], []))
 
 
 def helper_selftest(expect, module, scratch, empty, row):
