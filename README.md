@@ -808,6 +808,8 @@ Measured by https://github.com/calef/agent-workflow-permission-canary/actions/ru
 | `other-comment-edit` | allowed | allowed | allowed | allowed | allowed | allowed | refused (permission) | allowed | allowed | allowed | refused (permission) | refused (permission) |
 | `auto-merge` | refused (permission) | allowed | allowed | allowed | allowed | allowed | refused (permission) | allowed | refused (permission) | allowed | allowed | refused (permission) |
 
+The `bench-operator` column was measured before its row lost `pull_requests` write (#1064); `pull-request-comment` and `pull-request-review` have not been measured again for it.
+
 ### Known gaps
 
 - `label-create`: every row holding `issues` write or `pull_requests` write creates a label.
@@ -867,6 +869,8 @@ Measured on 2026-12-19 (UTC) from nifeos/agent_workflow@`48901b87b56d` with run 
 | `user-read` | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) |
 | `hooks-read` | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) |
 | `variables-read` | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) |
+
+The `bench-operator` column was measured before its row lost `pull_requests` write (#1064); `pull-request-comment` and `pull-request-review` have not been measured again for it.
 
 Every grant GitHub reported held `metadata: read`.
 
@@ -1578,6 +1582,18 @@ records its findings in `findings.json` in the pass folder, and notes `findings 
 when it found any. A pass that passes the GitHub floor reads the open issues, the open
 pull-request board, the comments of person-hold issues and test 4 as the cost paragraph below says;
 `script/orchestrator status` makes no GitHub read for these lines.
+
+It also prints `security: <n> open, oldest <days>d` for the security findings of
+`agents/repo-owner/scripts/security_findings.py`, with `; <n> sources unread` when a source could
+not be read, and `security: unread` when its state cannot be read. When the state is more than 3
+hours old, the line ends with `; last checked <checked_at>`. A pass runs that check at most
+once an hour, records its findings in `security.json` in the pass folder, and notes `security <n>`,
+`security-calef <n>` or `security-unread <n>` on its line. A repository with an unread `report` or
+`close` finding is seated even when no other work is there, and the seat's brief carries
+`SECURITY_FINDINGS_BRIEF` with the findings; one rule holds for every finding, our own as well as
+one that somebody else reports: it is private until its fix has merged, and no public branch,
+issue, pull request or ledger line speaks of it before that. Each new `calef` line is written once
+to `executive-message.md` beside the policy file.
 
 A pass also computes a state for every accepted issue and every open issue an accepted issue or an
 open pull request waits for, from the waiting graph and the open pull-request board it already
@@ -2561,8 +2577,9 @@ It runs `actions/stale` on a hosted runner with the built-in `GITHUB_TOKEN`, and
 as a push (actions/stale#1378, open), and its saved state can skip an idle pull request for good.
 One step after it corrects both directions, and `helpers/stale_pull_requests.py` in crate-workflows
 decides, so the rules have a selftest there. A second label, which the caller names with
-`blocked-label` (`stuck` by default after v36 and `blocked` up to it; this repository passes
-`stuck`), marks the shapes that stall a merge candidate without looking idle: a conflicted branch, a
+`blocked-label` (`stuck` by default after v36 and `blocked` up to it; this repository passes the
+empty value, which turns the second sweep off until partsfoundry/crate-workflows#645 turns it on
+again), marks the shapes that stall a merge candidate without looking idle: a conflicted branch, a
 BEHIND branch while armed, an armed branch whose required check fails, and a draft whose body
 carries no visible `Blocked on:` line. The same run opens one issue while the runner pool is starved
 and closes it once the pool runs again.
@@ -2580,8 +2597,9 @@ documents them.
 
 agent_workflow calls it every hour from `.github/workflows/schedule-stale-pull-requests.yml`, which
 is the caller stub that crate-workflows' `scaffold/caller-workflows/` generates, with this
-repository's message, `idle-hours: 24`, `exempt-labels: needs-bench` and `blocked-label: stuck`
-added. So the workflow never touches `blocked` here, where that label is always a hold. A crate
+repository's message, `idle-hours: 24`, `exempt-labels: needs-bench` and an empty `blocked-label`
+added. The empty value turns the second sweep off until partsfoundry/crate-workflows#645 turns it
+on again, so the workflow never touches `blocked` here, where that label is always a hold. A crate
 repository takes the same stub at its next adoption of the template. Any other repository adds the
 file with the reference pinned to a full commit of crate-workflows, as GitHub requires of a
 cross-repository `uses:`:
