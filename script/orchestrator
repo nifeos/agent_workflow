@@ -150,9 +150,8 @@ ends there when it moved it. Then it starts the waiting reviews, the juniors who
 this host, highest level first, then oldest, the starts that the launcher queued, a senior for each
 junior that ended
 and that nobody took, and the Claude Sonnet senior of each lane that is due
-(`script/orchestrator_sonnets.py`), then a senior for each lane whose senior ended with nothing
-to wait for, or with a wait whose named items have all ended (`script/orchestrator_idle.py`;
-`script/sonnet_fallback.py`, "WHAT ENDS A WAIT"), within the limits of
+(`script/orchestrator_sonnets.py`), then a senior for each idle lane that is due (`script/orchestrator_idle.py`, "THE RULE"), within
+the limits of
 `script/orchestrator_pass.py`, which says each step, its limits and its files. It then starts a
 repository owner in each repository that passes the seating tests of `skills/queue/SKILL.md`, within
 the policy's `[pass]` `seat_first`, `seat_skip` and `seats_max` and the cap on unfinished pull
