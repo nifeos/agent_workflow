@@ -2991,6 +2991,10 @@ class Round:
                 self.security_findings(self.scripts())
             except ReadFailed as err:
                 self.notes.append(f'security-failed ({err})')
+            # the security check takes time, and a person can pause the fleet while it runs
+            state = self.module.snapshot()
+            if self.module.gate(state)[0] == self.module.PAUSED:
+                return self.finish('paused')
         records = self.junior.hand_offs()
         left = {record.get('session') for record in
                 records + self.junior.hand_offs(self.junior.HAND_OFF_STARTING)
@@ -6607,6 +6611,7 @@ def selftest(junior, module):
             self.security_due = False
             self.security_found = {'findings': [], 'unread': []}
             self.security_fails = False
+            self.security_pauses = False
             # the issues whose timeline was read
             self.timelines = []
             # the repositories whose issues were read, and the reads of the lease issue
@@ -6764,6 +6769,8 @@ def selftest(junior, module):
         def security_check(self, _settings, _trusted, _run, _now):
             if self.security_fails:
                 raise shipped.security_findings.Failure('security check failed')
+            if self.security_pauses:
+                module.set_gate(module.PAUSED)
             return copy.deepcopy(self.security_found)
 
         def security_record(self, folder, result, now):
@@ -8375,6 +8382,23 @@ def selftest(junior, module):
                 r = once(gh=Allowance(world=world))
                 expect('a failing security check is noted',
                        any(part.startswith('security-failed (') for part in r.parts), True)
+
+            with scratch():
+                run = {'id': 71, 'workflow_id': 1, 'name': 'check', 'conclusion': 'failure',
+                       'event': 'push', 'created_at': '2026-12-30T04:40:00Z',
+                       'updated_at': '2026-12-30T04:45:00Z', 'head_sha': 'a' * 40,
+                       'html_url': 'https://github.com/o/r/actions/runs/71',
+                       'head_commit': {'message': 'Fix the thing',
+                                       'timestamp': '2026-12-30T04:39:00Z'}}
+                world = World().add('o/r', ready=[], runs=[run])
+                world.security_due = True
+                world.security_pauses = True
+                r = once(gh=Allowance(world=world))
+                writes = [call for call in r.gh.calls
+                          if call[:2] == ('api', '-X') or call[:2] == ('label', 'create')]
+                expect('a security check that sees a pause ends the pass before writing',
+                       (r.parts[-1], writes, seats_of(r), r.commands.calls),
+                       ('paused', [], [], []))
 
             # -- the seating values and the cap --
 

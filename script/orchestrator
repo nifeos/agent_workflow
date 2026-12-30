@@ -130,8 +130,9 @@ days after it was first seen (`agents/repo-owner/scripts/findings.py`), and `fin
 its state cannot be read, and `findings: last checked <YYYY-MM-DD>` when its state is two days old
 or more. It also prints `security: <n> open, oldest <days>d` for the security findings of
 `agents/repo-owner/scripts/security_findings.py`, with `; <n> sources unread` when a source could
-not be read, and `security: unread` when its state cannot be read. Beside the findings lines it
-prints the issue states of
+not be read, and `security: unread` when its state cannot be read. When the state is more than 3
+hours old, the line ends with `; last checked <checked_at>`. Beside the findings lines it prints the
+issue states of
 `script/orchestrator_issue_states.py` from `issue-states.json`: `issue states working <n> free <n>
 waits-issue <n> waits-person <n> waits-date <n>, read <at>`, then `alarm <key> <kind> <reason>` for
 each alarm in sorted key order, or `issue states: no pass has read them` when no pass has read
@@ -2110,10 +2111,10 @@ def selftest_cases():
             first_created = (now - datetime.timedelta(days=2)).strftime(TIME_FORMAT)
             second_created = (now - datetime.timedelta(days=1)).strftime(TIME_FORMAT)
 
-            def security_status(created_a, created_b, unread=()):
+            def security_status(created_a, created_b, unread=(), checked_at=None):
                 with open(path, 'w', encoding='utf-8') as f:
                     json.dump({
-                        'checked_at': at,
+                        'checked_at': at if checked_at is None else checked_at,
                         'findings': {
                             'advisories:o/r:GHSA-1': {
                                 'repository': 'o/r', 'number': 'GHSA-1', 'severity': 'high',
@@ -2141,6 +2142,12 @@ def selftest_cases():
                 first_created, second_created,
                 [{'repository': 'o/r', 'source': 'code-scanning'}])
             with_unread = (code, 'security: 2 open, oldest 2d; 1 sources unread' in lines)
+            old_checked = (now - datetime.timedelta(hours=4)).strftime(TIME_FORMAT)
+            code, lines = security_status(
+                first_created, second_created,
+                [{'repository': 'o/r', 'source': 'code-scanning'}], old_checked)
+            stale = (code, f'security: 2 open, oldest 2d; 1 sources unread; '
+                           f'last checked {old_checked}' in lines)
             with open(path, 'w', encoding='utf-8') as f:
                 f.write('{')
             code, out, _err = say('status', count=lambda: 0, **person)
@@ -2149,8 +2156,8 @@ def selftest_cases():
             code, out, _err = say('status', count=lambda: 0, **person)
             no_line = (code, [line for line in out.split('\n') if line.startswith('security:')])
             expect('status security findings',
-                   (good, with_unread, malformed, no_line),
-                   ((0, True), (0, True), (0, True), (0, [])))
+                   (good, with_unread, stale, malformed, no_line),
+                   ((0, True), (0, True), (0, True), (0, True), (0, [])))
 
         with scratch():
             passes = load_pass()

@@ -23,8 +23,8 @@ report or an issue. A line names only the action, repository, number, severity a
 The state is `security.json` in the pass folder. The pass runs the check at most once an hour,
 records its findings in `security.json` in the pass folder, hands `report` and `close` lines to the
 repository's owner seat, and writes a `calef` line to `executive-message.md` once per alert.
-`script/orchestrator status` prints the open count and the age of the oldest, and the unread source
-count.
+`script/orchestrator status` prints the open count and the age of the oldest, the unread source
+count, and `; last checked <checked_at>` when the state is more than `STALE_HOURS` hours old.
 
 Exit 0 on a printed check, 1 on a GitHub or configuration failure with
 `security_findings.py: <message>` on stderr, and 2 on bad usage.
@@ -40,7 +40,8 @@ repository, including a private repository whose advisories endpoint answers 404
 source unread; a malformed item makes its source unread for that repository.
 
 Names in this file are provisional, minted by this lane: `security_findings.py`, `STATE_NAME`,
-`INTERVAL_MINUTES`, `HANDED_HOURS`, `WORKERS`, `SEVERITIES`, `SOURCES`, `UNREAD_SOURCES`, `USAGE`,
+`INTERVAL_MINUTES`, `STALE_HOURS`, `HANDED_HOURS`, `WORKERS`, `SEVERITIES`, `SOURCES`,
+`UNREAD_SOURCES`, `USAGE`,
 `stamp`, `parse_time`, `severity_word`, `secret_severity`, `number_of`, `link_of`, `created_at_of`,
 `text_for`, `finding_of`, `read_pages`, `endpoint`, `read_source`, `covers`, `author_counts`,
 `pr_covers`, `check`, `report_lines`, `state_path`, `valid_state`, `read_state`, `save_state`,
@@ -59,6 +60,8 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -69,6 +72,7 @@ import trust  # noqa: E402
 
 STATE_NAME = 'security.json'
 INTERVAL_MINUTES = 60
+STALE_HOURS = 3
 HANDED_HOURS = 24
 WORKERS = 8
 SEVERITIES = ('critical', 'high', 'medium', 'low')
@@ -294,11 +298,14 @@ def check(settings, trusted=None, run=None, now=None):
         except Exception as err:
             raise Failure(f'{org}: {err}')
     names = sorted(repositories, key=str.lower)
+    stop = threading.Event()
 
     def worker(repository):
         findings = []
         unread = []
         for source in SOURCES:
+            if stop.is_set():
+                return findings, unread
             try:
                 findings.extend(read_source(run, repository, source))
             except Exception:
@@ -309,7 +316,11 @@ def check(settings, trusted=None, run=None, now=None):
             floor = now - datetime.timedelta(days=30)
             since = stamp(max(earliest, floor))
             try:
+                if stop.is_set():
+                    return findings, unread
                 open_items = read_pages(run, endpoint(repository, 'issues', state='open'))
+                if stop.is_set():
+                    return findings, unread
                 closed_items = read_pages(
                     run, endpoint(repository, 'issues', since=since, state='closed'))
                 open_prs, merged_prs, open_issues, closed_done = _split_issues(
@@ -363,10 +374,18 @@ def check(settings, trusted=None, run=None, now=None):
     all_unread = []
     if names:
         with concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS) as pool:
-            results = list(pool.map(worker, names))
-        for findings, unread in results:
-            all_findings.extend(findings)
-            all_unread.extend(unread)
+            futures = []
+            try:
+                futures = [pool.submit(worker, name) for name in names]
+                for future in futures:
+                    findings, unread = future.result()
+                    all_findings.extend(findings)
+                    all_unread.extend(unread)
+            except BaseException:
+                stop.set()
+                for future in futures:
+                    future.cancel()
+                raise
     all_findings.sort(key=lambda item: (item['repository'].lower(), item['key']))
     all_unread.sort(key=lambda item: (item['repository'].lower(), item['source']))
     return {'findings': all_findings, 'unread': all_unread}
@@ -633,6 +652,8 @@ def status_lines(folder, now):
     line = f'security: {n} open, oldest {days}d'
     if data['unread']:
         line += f'; {len(data["unread"])} sources unread'
+    if now - parse_time(data['checked_at']) > datetime.timedelta(hours=STALE_HOURS):
+        line += f'; last checked {data["checked_at"]}'
     return [line]
 
 
@@ -900,6 +921,19 @@ sys.exit(main())
                 lines,
                 [f'report nifeos/one GHSA-aaaa-bbbb-cccc high {aaaa_link}']))
 
+            fixture = base_fixture()
+            fixture['sources']['nifeos/one']['advisories'] = [
+                advisory('nifeos/one', 'GHSA-1111-aaaa-bbbb', state='triage'),
+                advisory('nifeos/one', 'GHSA-2222-cccc-dddd', state='published'),
+                advisory('nifeos/one', 'GHSA-3333-eeee-ffff', state='closed'),
+            ]
+            _result, lines, _calls = run_check(fixture)
+            cases.append((
+                'triage advisories report and published or closed do not',
+                lines,
+                ['report nifeos/one GHSA-1111-aaaa-bbbb high '
+                 'https://github.com/nifeos/one/security/advisories/GHSA-1111-aaaa-bbbb']))
+
             # 2. close and coverage by issues and pull requests
             def advisory_with(ghsa, open_items=(), closed_items=()):
                 fixture = base_fixture()
@@ -1163,6 +1197,13 @@ sys.exit(main())
             status_unread = status_lines(folder8b, now)
             cases.append(('status names unread sources', status_unread,
                           ['security: 2 open, oldest 3d; 1 sources unread']))
+            status_stale = status_lines(folder8b, now + datetime.timedelta(hours=4))
+            cases.append((
+                'status names a stale state and omits it when fresh',
+                (status_unread, status_stale),
+                (['security: 2 open, oldest 3d; 1 sources unread'],
+                 [f'security: 2 open, oldest 3d; 1 sources unread; '
+                  f'last checked {stamp(now)}'])))
 
             folder8c = os.path.join(work, 'state8c')
             record(folder8c, {'findings': [f_report], 'unread': []}, now)
@@ -1274,6 +1315,65 @@ sys.exit(main())
                 (budget_ok, closed_calls, reads_only, old_closed),
                 (True, [expected_since], True,
                  [f'repos/nifeos/one/issues?state=closed&per_page=100&since={old_since}'])))
+
+            # 10. an interrupted check begins no further read
+            calls = []
+            call_lock = threading.Lock()
+            b_started = threading.Event()
+            c_started = threading.Event()
+            interrupt_at = [None]
+
+            class Interrupt(BaseException):
+                pass
+
+            def slow_run(*args):
+                endpoint = args[3] if len(args) > 3 else ''
+                with call_lock:
+                    calls.append((time.monotonic(), endpoint))
+                if endpoint == 'orgs/nifeos/repos?per_page=100&type=all':
+                    return json.dumps([[
+                        {'full_name': 'nifeos/a'},
+                        {'full_name': 'nifeos/b'},
+                        {'full_name': 'nifeos/c'},
+                    ]])
+                if endpoint == 'orgs/partsfoundry/repos?per_page=100&type=all':
+                    return json.dumps([[]])
+                if endpoint.startswith('repos/nifeos/a/'):
+                    b_started.wait(5)
+                    c_started.wait(5)
+                    interrupt_at[0] = time.monotonic()
+                    raise Interrupt('alarm')
+                if endpoint.startswith('repos/nifeos/b/'):
+                    b_started.set()
+                    threading.Event().wait(0.5)
+                    return json.dumps([[]])
+                if endpoint.startswith('repos/nifeos/c/'):
+                    if endpoint == 'repos/nifeos/c/security-advisories?per_page=100':
+                        return json.dumps([[advisory(
+                            'nifeos/c', 'GHSA-0000-0000-0009',
+                            created='2026-12-29T00:00:00Z')]])
+                    if endpoint.startswith('repos/nifeos/c/issues?state=open'):
+                        c_started.set()
+                        threading.Event().wait(0.5)
+                        return json.dumps([[]])
+                    return json.dumps([[]])
+                raise AssertionError(f'unexpected call: {args}')
+
+            raised = False
+            try:
+                check(settings, trusted=trust.Trust(
+                    members=frozenset({'calef'}), bots=frozenset(),
+                    settings=settings['trust']), run=slow_run, now=now)
+            except Interrupt:
+                raised = True
+            later = [entry for entry in calls
+                     if interrupt_at[0] is not None and entry[0] > interrupt_at[0]]
+            closed_calls = [entry[1] for entry in calls
+                            if 'issues?state=closed' in entry[1]]
+            cases.append((
+                'an interrupted check begins no further read',
+                (raised, b_started.is_set(), c_started.is_set(), later, closed_calls),
+                (True, True, True, [], [])))
 
             main_fixture = base_fixture()
             main_fixture['sources']['nifeos/one']['advisories'] = [

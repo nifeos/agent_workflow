@@ -1563,7 +1563,8 @@ pull-request board, the comments of person-hold issues and test 4 as the cost pa
 
 It also prints `security: <n> open, oldest <days>d` for the security findings of
 `agents/repo-owner/scripts/security_findings.py`, with `; <n> sources unread` when a source could
-not be read, and `security: unread` when its state cannot be read. A pass runs that check at most
+not be read, and `security: unread` when its state cannot be read. When the state is more than 3
+hours old, the line ends with `; last checked <checked_at>`. A pass runs that check at most
 once an hour, records its findings in `security.json` in the pass folder, and notes `security <n>`,
 `security-calef <n>` or `security-unread <n>` on its line. A repository with an unread `report` or
 `close` finding is seated even when no other work is there, and the seat's brief carries
