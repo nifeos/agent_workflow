@@ -95,11 +95,12 @@ A workflow comment that says it does not arm, or that a person merges its pull r
 hold and not an architect fork: arm any ready, green pull request by this table, including one a
 bot or a workflow opened (a pin bump, generated pages, metrics). The holds are:
 
-- a hold label: `needs-architect`, `needs-bench`, `blocked`, `held-by-lane` or
+- a hold label: `needs-architect`, `needs-bench`, `needs-owner`, `held-by-lane` or
   `held-for-red-trunk`;
 - a body line that opens `Do not mark this pull request ready`;
 - a body line that opens `Held on` or `Blocked-by:`, or `Blocked on` or `Blocked by` and an issue or a
-  pull request, even one inside a code block;
+  pull request, even one inside a code block; a `Blocked-by:` or `Blocked on:` line holds while what
+  it names has not ended, and ends by itself when the target closes;
 - an unresolved review thread, in every repository ("Routing"). `mergeStateStatus` does not name it;
 - a draft, a red check or any other unmet branch rule (`mergeStateStatus` is not CLEAN).
 

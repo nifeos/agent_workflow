@@ -1478,8 +1478,8 @@ is the ledger agent of a senior, the parent of a
 junior's record, or the worktree's `lane.owner` agent when no run is known, else `none`; a start
 with parent `none` keeps one `per_owner` admission for the sweep and counts `idle-owner-cap` when
 fewer than two remain. A `WAITING junior` line whose session state is `ended` holds nothing, while
-`running` and `unknown` still wait. A `parked` label holds it, and `blocked` holds outside
-`SWEEP_SETS_BLOCKED`. A pass puts
+`running` and `unknown` still wait. A `parked` label holds it, and so does `needs-owner`. A pass
+puts
 a clean worktree on no branch back on the branch before starting one, and names in `idle-loose` a
 lane it left. Among the hand-offs, the returned juniors, the Claude Sonnet seniors, the idle lanes
 and the reviews that the idle step asks for, a pass puts the highest level first and then that
@@ -2199,7 +2199,7 @@ senior. It also lists a pull request with owner `none` whose `WAITING` reason ma
 itself (its own pull request, on itself, on the orchestrator, the principal or the architect, or the
 orchestrator or the principal on it), whatever its other labels are except `needs-architect`, save
 on a draft for which `ruled_labeler_hold` of `script/sonnet_fallback.py` is true;
-`needs-bench` and `blocked` do not leave it out.
+`needs-bench` and `needs-owner` do not leave it out.
 One with a comment or review of a trusted author that another account edited is listed for
 the orchestrator, unless it already waits for the architect. Only a pull request by a trusted author
 is listed, and only a trusted author's `WAITING` line counts. The shepherd's hourly sweep runs it
@@ -2542,8 +2542,9 @@ It runs `actions/stale` on a hosted runner with the built-in `GITHUB_TOKEN`, and
 as a push (actions/stale#1378, open), and its saved state can skip an idle pull request for good.
 One step after it corrects both directions, and `helpers/stale_pull_requests.py` in crate-workflows
 decides, so the rules have a selftest there. A second label, which the caller names with
-`blocked-label` (`stuck` by default after v36 and `blocked` up to it; this repository passes
-`stuck`), marks the shapes that stall a merge candidate without looking idle: a conflicted branch, a
+`blocked-label` (`stuck` by default after v36 and `blocked` up to it, and `blocked` is retired and
+holds nothing; this repository passes `stuck`), marks the shapes that stall a merge candidate
+without looking idle: a conflicted branch, a
 BEHIND branch while armed, an armed branch whose required check fails, and a draft whose body
 carries no visible `Blocked on:` line. The same run opens one issue while the runner pool is starved
 and closes it once the pool runs again.
@@ -2562,7 +2563,7 @@ documents them.
 agent_workflow calls it every hour from `.github/workflows/schedule-stale-pull-requests.yml`, which
 is the caller stub that crate-workflows' `scaffold/caller-workflows/` generates, with this
 repository's message, `idle-hours: 24`, `exempt-labels: needs-bench` and `blocked-label: stuck`
-added. So the workflow never touches `blocked` here, where that label is always a hold. A crate
+added. So the workflow never touches `blocked` here; `blocked` is retired and holds nothing. A crate
 repository takes the same stub at its next adoption of the template. Any other repository adds the
 file with the reference pinned to a full commit of crate-workflows, as GitHub requires of a
 cross-repository `uses:`:
@@ -2613,7 +2614,7 @@ Limits:
 `.github/workflows/needs-architect-gate.yml` runs `agents/repo-owner/scripts/ruling.py gate` on the
 item. It keeps the label when the newest `Ask:` by someone who can write to the repository carries a
 valid `Fails the two-way test:` line and a valid `Standing rulings:` line, and otherwise replaces it
-with `needs-owner` on an issue and `blocked` on a pull request, and says so in a comment. It also
+with `needs-owner` on an issue or a pull request, and says so in a comment. It also
 replaces the label while an account that is neither
 the author nor a person who can write to the repository was the last to edit a comment by someone
 who can write. In both cases it removes an `architect-ruled` left from an earlier ruling.

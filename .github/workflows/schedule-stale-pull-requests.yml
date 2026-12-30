@@ -29,6 +29,5 @@ jobs:
       # needs-architect is exempt in the called workflow; needs-bench is this repository's own.
       exempt-labels: needs-bench
       # A label of the workflow's own, and the default after v36. `blocked`, the default up to v36,
-      # is a hold here that a person, an agent or a script sets, and the workflow must neither add it
-      # nor take it off.
+      # is retired and holds nothing.
       blocked-label: stuck
