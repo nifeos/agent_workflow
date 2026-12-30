@@ -336,8 +336,9 @@ work (`agents/repo-owner.md`, test 6); the label picks the reviewers (`script/se
 takes no `--label` and no `--dry-run`.
 `release --label security` takes the label off again.
 
-`script/orchestrator pass` still reads `for_owner` in this part, runs `inbox` with `comment=False`,
-not `stale`, and starts a full owner run, never a triage-only run.
+`script/orchestrator pass` still reads `for_owner` in this part, not `stale`, and starts a full
+owner run, never a triage-only run. Its triage step runs `inbox` with `comment=False`
+(`script/orchestrator_triage.py`).
 
 Exit 0 on success, 1 when GitHub fails, the count of `migrate --write` differs or `set-priority`
 refuses, 2 on bad usage.
