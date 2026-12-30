@@ -2735,7 +2735,7 @@ def wake_selftest(expect, module, scratch, say, person):
         got = {name: w.typed_text(text) for name, text in screens.items()}
         expect('wake typed_text reads the composer',
                got,
-               {'empty': False, 'ask': False, 'run': False, 'typed': True, 'noborder': None,
+               {'empty': False, 'ask': False, 'run': True, 'typed': True, 'noborder': None,
                 'nofooter': None, 'shell': None, 'sidebar': False})
 
         # -- send_wake and notify_host --
@@ -2899,6 +2899,52 @@ def wake_selftest(expect, module, scratch, say, person):
         expect('wake holds for an ambiguous program',
                (notes, record.get('held') if record else None),
                (['wake-held (program not identified)'], 'program not identified'))
+
+        # the real pane readers
+        shell_screen = f'  \u2503 hello\n  \u2503 Shell\n{border}\n'
+        empty_screen = f'  \u2503\n{footer}\n{border}\n'
+        typed_screen = f'  \u2503 hello\n{footer}\n{border}\n'
+        directory = fresh('shell-screen')
+        sender = Run(screen=shell_screen)
+        notes = call(directory, now, table, turn(ended=at(-20)), typed=None, run=sender)
+        record = w.read_record(directory)
+        expect('wake holds for a shell footer through the real readers',
+               (notes, record.get('held') if record else None,
+                sum('send-keys' in argv for argv in sender.calls)),
+               (['wake-held (input line unread)'], 'input line unread', 0))
+        directory = fresh('empty-screen')
+        sender = Run(screen=empty_screen)
+        notes = call(directory, now, table, turn(ended=at(-20)), typed=None, run=sender)
+        expect('wake sends for an empty composer through the real readers',
+               (notes, sum('send-keys' in argv for argv in sender.calls)),
+               ([f'woke {session} {w.stamp(now)}'], 2))
+        directory = fresh('typed-screen')
+        sender = Run(screen=typed_screen)
+        notes = call(directory, now, table, turn(ended=at(-20)), typed=None, run=sender)
+        record = w.read_record(directory)
+        expect('wake holds for typed text through the real readers',
+               (notes, record.get('held') if record else None,
+                sum('send-keys' in argv for argv in sender.calls)),
+               (['wake-held (text typed)'], 'text typed', 0))
+
+        # held clears when the fleet is not started or the end is recent
+        directory = fresh('held-clear')
+        call(directory, now, table, turn(ended=at(-20)), typed=True, run=Run())
+        held_status = w.status_lines(directory)
+        notes = call(directory, now, table, turn(ended=at(-20)), started=False, run=Run())
+        record = w.read_record(directory)
+        paused_clear = (notes, record.get('held') if record else None,
+                        w.status_lines(directory))
+        call(directory, now, table, turn(ended=at(-20)), typed=True, run=Run())
+        notes = call(directory, now, table, turn(ended=at(-10)), run=Run())
+        record = w.read_record(directory)
+        recent_clear = (notes, record.get('held') if record else None,
+                        w.status_lines(directory))
+        expect('wake clears held when not started or the end is recent',
+               (held_status, paused_clear, recent_clear),
+               ([f'wake {session} held: text typed'],
+                ([], None, []),
+                ([], None, [])))
 
         # a second stop within the hour
         directory = fresh('stop')

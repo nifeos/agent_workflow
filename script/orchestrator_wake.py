@@ -14,8 +14,9 @@ send, so that a full disk or a killed pass cannot send the line again every five
 record holds `session`, `sent`, `woke_for`, `stop`, `program`, `unanswered`, `held` and `socket`.
 The rules are:
 
-- If the program of the session is gone, the step notes `wake-ended <session>` once, writes
-  `program`, notifies the attached tmux clients with `notify_host`, and never starts anything.
+- If the program of the session is gone, the step notes `wake-ended <session>` on every pass,
+  writes `program`, notifies the attached tmux clients once with `notify_host`, and never starts
+  anything.
 - If two processes could be the program, the step holds with `program not identified`.
 - A session that is working clears the stop, unanswered and held fields. An unknown turn status
   holds with `turn unknown`.
@@ -51,7 +52,8 @@ never raises to the pass or status for a store, process, pane, notification or f
 
 BUGS. A newer orchestrator session which a `run` made in the orchestrator's own checkout is read in
 place of the TUI's. On a host with no `/proc`, a program started with no `--session` is reported as
-ended.
+ended. With a dialog such as the command palette open over the idle session, the line goes into the
+dialog and is recorded as sent.
 
 Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#966: this module,
 `WAKE_LINE`, `WAKE_MINUTES`, `REPEAT_MINUTES`, `FILE_NAME`, `store_path`, `session_state`,
@@ -78,7 +80,7 @@ FILE_NAME = 'wake.json'
 TIME_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
 COMPOSER_BORDER = '  \u2579'
 COMPOSER_EDGE = '  \u2503'
-PLACEHOLDERS = ('Ask anything, / for commands, @ for context', 'Run a command')
+PLACEHOLDERS = ('Ask anything, / for commands, @ for context',)
 
 
 def stamp(at):
@@ -659,8 +661,12 @@ def wake(junior, directory, now, started, dry=False, env=None, table=None, turn=
         save()
         return notes
     if not started:
+        drop('held')
+        save()
         return notes
     if now - end < datetime.timedelta(minutes=WAKE_MINUTES):
+        drop('held')
+        save()
         return notes
     if pane is None:
         pane = pane_of(pid)
