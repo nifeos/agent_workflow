@@ -54,7 +54,10 @@ worktree and a branch. Carry out that specification exactly, there, and report.
 - Run the gates the specification names, in order, and read each exit code. Run each gate, and
   each falsification's self-test, as its own shell command, alone on the line, with nothing
   chained before or after it: a line in the commands file carries the exit of the whole call only,
-  and a gate that is not alone cannot be read from it.
+  and a gate that is not alone cannot be read from it. When a falsification's case is in one part
+  of `script/orchestrator --selftest` or `script/opencode_junior --selftest`, prove the
+  falsification with that part (`--selftest <part>`). When all the work is done, run each of those
+  self-tests whole once (`--selftest` with no part), as a gate.
 - Carry out the whole specification in one run: every commit, gate and push it names, and the
   fixes your own gates call for within it. Nobody reviews you between items. Under opencode the
   senior who wrote the specification may have ended (a bracketed lane), and the next senior reads
