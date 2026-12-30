@@ -103,12 +103,15 @@ starting. It is the switch for nifeos/agent_workflow#853 part 6 once the open is
 checkout from before the key refuses the whole file (`unknown key`) as with the other pass keys.
 The name is provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#943.
 
-`[budget]` `session_tokens` is the most tokens that one opencode session and every session below
-it may use before the launcher ends the run and refuses to continue it, over all its runs, with
-the sum of input, output, reasoning, cache read and cache write tokens. It is an integer at least 1
-and is 150000000 when absent, from `BUDGET_DEFAULTS`. On one host's store 8 of 3778 launched
-sessions from 2026-12-13 to 2026-12-26 passed it with the sessions below them counted (0.2 percent,
-and 1 counted alone). A launcher from a checkout older than the one that added `[budget]` refuses a
+`[budget]` `session_tokens` is the most weighted input-equivalent tokens that one opencode session
+and every session below it may use before the launcher ends the run and refuses to continue it,
+over all its runs, with the input, output, reasoning, cache read and cache write tokens weighed at
+the fleet model's Token Pass list-price ratios (input and cache write 1, output and reasoning 4,
+cache read 0.02). The default 150000000 is about $22.50 at the fleet model's Token Pass list
+prices. It is an integer at least 1 and is 150000000 when absent, from `BUDGET_DEFAULTS`. On one
+host's store 8 of 3778 launched sessions from 2026-12-13 to 2026-12-26 passed 150000000 as a raw
+sum of the five counts with the sessions below them counted (0.2 percent, and 1 counted alone). A
+launcher from a checkout older than the one that added `[budget]` refuses a
 whole policy file that holds it (`unknown section`), so a person adds it only once every checkout
 on the host that starts runs has this code, and takes it out before one goes back behind it.
 
