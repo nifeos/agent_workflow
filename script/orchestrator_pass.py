@@ -5911,6 +5911,11 @@ def selftest(junior, module):
             for key in ('labels', 'files', 'closingIssuesReferences'):
                 found = node.get(key, {'nodes': []})['nodes']
                 node[key] = {'totalCount': len(found), 'nodes': found}
+            for key in ('comments', 'reviews'):
+                if isinstance(node.get(key), dict) and isinstance(node[key].get('nodes'), list):
+                    node[key] = dict(node[key], nodes=[
+                        {name: value for name, value in one.items() if name != 'url'}
+                        for one in node[key]['nodes']])
             return json.dumps({'data': {'repository': {'pullRequest': dict(node, state='OPEN')}}})
 
         def __call__(self, *args):
@@ -14167,6 +14172,8 @@ def selftest(junior, module):
                             node['body'] = body_of('claude-code@h/other')
                         elif change == 'closed':
                             node['state'] = 'CLOSED'
+                        elif change == 'item':
+                            node['body'] += '\nBlocked-by: nifeos/r#4\n'
                         return json.dumps(data)
                 return Changed
 
@@ -14178,8 +14185,9 @@ def selftest(junior, module):
 
             expect('idle fresh read before the start',
                    [single_read_case(change)
-                    for change in ('comment', 'owner', 'closed', 'fail')],
+                    for change in ('comment', 'owner', 'closed', 'item', 'fail')],
                    [(0, ['idle-skipped 1 (none-due)']),
+                    (0, ['idle-skipped 1 (none-due)']),
                     (0, ['idle-skipped 1 (none-due)']),
                     (0, ['idle-skipped 1 (none-due)']),
                     (0, ['idle-lane-unread 1 (nifeos/r#3 gh: no page)'])])
@@ -17306,6 +17314,40 @@ def selftest(junior, module):
                 expect('deadline open board fails',
                        (read(deadline_step.FILE_NAME) == before, parts, r.code),
                        (True, ['github-failed gh: no open board'], 0))
+
+            with lanes(seniors=False, claude_seniors=0):
+                os.makedirs(folder(module), mode=0o700, exist_ok=True)
+                older = '{"at": "2026-12-01T11:00:00Z", "pull_requests": []}\n'
+                with open(deadline_path(), 'w', encoding='utf-8') as f:
+                    f.write(older)
+                gh = OpenFails(deadline_lane(opened=opened_25))
+                gh.fail = True
+                round_ = Round(junior, module, None, False, lambda: now, gh, None, None, None,
+                               gh.world.scripts)
+                deadline_step.deadline(round_, round_.passing_names(), sonnets_step, idle_step,
+                                       unstarted_step)
+                expect('deadline direct board fail',
+                       (round_.notes, read(deadline_step.FILE_NAME) == older,
+                        round_.tally.get(('deadline-unread', 'gh: no open board'))),
+                       ([], True, 1))
+
+            with lanes(seniors=False, claude_seniors=0):
+                os.makedirs(folder(module), mode=0o700, exist_ok=True)
+                older = '{"at": "2026-12-01T11:00:00Z", "pull_requests": []}\n'
+                with open(deadline_path(), 'w', encoding='utf-8') as f:
+                    f.write(older)
+                gh = Board(deadline_lane(opened=opened_25))
+                gh.world.members_fail = True
+                round_ = Round(junior, module, None, False, lambda: now, gh, None, None, None,
+                               gh.world.scripts)
+                deadline_step.deadline(round_, round_.passing_names(), sonnets_step, idle_step,
+                                       unstarted_step)
+                expect('deadline direct members fail',
+                       (round_.notes, read(deadline_step.FILE_NAME) == older,
+                        round_.tally.get(('deadline-unread',
+                                          'the trusted reviewers could not be read: '
+                                          'gh: no members'))),
+                       ([], True, 1))
 
             class FailingSearch(Board):
                 def __init__(self, *args, **kwargs):

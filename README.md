@@ -1625,7 +1625,8 @@ it starts a watch run for a ready target it reads that pull request's review thr
 request and one more for each further 100 threads; a failed read or an unresolved thread starts
 none. It also makes one
 GraphQL request for each review that it asks for, with one more for each further 100 files of that
-pull request. A pass that did not already read the board before the six-hour list reads it there,
+pull request. The fresh read before an idle lane's start makes one GraphQL request for each idle
+lane that reaches a start. A pass that did not already read the board before the six-hour list reads it there,
 about 3 GraphQL points for each 50 open pull requests. A pass that reaches the six-hour list with a pull
 request over six hours old also makes the 2 member-list requests, and one REST request for each
 item that such a pull request names and that is not on the board. It also makes one REST request

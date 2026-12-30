@@ -924,7 +924,8 @@ def idle(round_, passing, sonnets, report, free, limit, allowed):
             continue
         again = (idle_lane(current, passing, sonnets, step, age_of, round_.module.snapshot())
                  if current['state'] == 'OPEN' else None)
-        if current['state'] != 'OPEN' or not isinstance(again, tuple) or again.items != items:
+        if current['state'] != 'OPEN' or not isinstance(again, tuple) or again.items != items \
+                or (again.review is None) != (review is None):
             continue
         if loose and not step.settle(worktree, repository, current):
             round_.count('idle-loose', pull_request)
@@ -935,7 +936,7 @@ def idle(round_, passing, sonnets, report, free, limit, allowed):
             round_.started.append(f'would return idle {pull_request}')
         else:
             text = brief(pull_request, again.last, stale.parse_owner(current['body']), items,
-                         again.review, who_of(again.last, junior)
+                         review, who_of(again.last, junior)
                          if again.last is not None else None, last_touch(current))
             name = 'idle--' + pull_request.replace('/', '--').replace('#', '--') + '.md'
             path = round_.write_brief(name, text + passing.RETURN_MAY_ARM + '\n')
