@@ -254,3 +254,13 @@ env opencode finds the read-only gh first
 env claude finds the read-only gh first
 env leaves the process PATH alone
 selftest names a missing installation token configuration
+selftest parts: two run at the same time and their counts add
+selftest parts: a limit of one runs one at a time
+selftest parts: a failed part fails the run with its stderr
+selftest parts: a part with no summary fails
+selftest parts: a part with a summary of no case fails
+selftest parts: a part ended by a signal names its status
+selftest parts: the run with no part starts each part once
+selftest parts: the run with no part passes a failure on
+selftest parts: a child runs the launcher with the part it is given
+selftest parts: a part that runs no case fails

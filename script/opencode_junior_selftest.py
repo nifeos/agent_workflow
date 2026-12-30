@@ -1,7 +1,7 @@
 # The self-test of script/opencode_junior, in parts.
 #
-#     script/opencode_junior --selftest        every part, one after another
-#     script/opencode_junior --selftest PART   one part, such as `hand-off`
+#     script/opencode_junior --selftest        every part at the same time
+#     script/opencode_junior --selftest PART   one part alone, such as `hand-off`
 #
 # The launcher runs this file in its own names (`run_selftest`), so a case can replace a function
 # of the launcher in `globals()`, and `__file__` is the launcher. That is why this file imports
@@ -2218,8 +2218,13 @@ def model_word(words):
     return words[words.index('--model') + 1] if '--model' in words else None
 
 
-def selftest_routes(expect):
-    """Which model a run is given, with and without a host's own routes, against fake_opencode."""
+# Names: `selftest_routes_fixtures`, `selftest_host_routes_fixtures`, `selftest_routes_notes`,
+# `selftest_routes_1` to `selftest_routes_15` and the parts `routes-1` to `routes-15` are
+# provisional, minted 2026-12-30 (UTC) by lane/1002-fast-selftest-parts.
+@contextlib.contextmanager
+def selftest_routes_fixtures():
+    """The fixtures of the routes cases: a worktree, a brief, a policy, and helpers that run the
+    launcher against fake_opencode."""
     script = os.path.abspath(__file__)
     moved = 'gateway/deepseek-v4.1-flash'
     with tempfile.TemporaryDirectory() as tmp:
@@ -2284,283 +2289,406 @@ def selftest_routes(expect):
 
         line = (f'opencode_junior: S ran on {moved}, which has no trailer row here; it goes on '
                 f'with {FLASH}\n')
+        yield types.SimpleNamespace(
+            script=script, moved=moved, tmp=tmp, tree=tree, brief=brief, policy=policy, env=env,
+            ids=ids, sessions=sessions, state_file=state_file, run=run,
+            session_with=session_with, continued=continued, plain=plain, line=line)
+
+
+def selftest_routes_1(expect):
+    """The detached and foreground continues of the old routes cases."""
+    with selftest_routes_fixtures() as f:
         for label, flags in (('detached', ('--detach',)), ('foreground', ())):
             expect(f'routes: a {label} continue after the host\'s routes are gone',
-                   continued(moved, moved, *flags), (0, FLASH, FLASH, plain(FLASH), line))
+                   f.continued(f.moved, f.moved, *flags),
+                   (0, FLASH, FLASH, f.plain(FLASH), f.line))
             expect(f'routes: a {label} continue of a recorded model with a row says nothing',
-                   continued(FLASH, FLASH_EARLIER, *flags),
-                   (0, FLASH_EARLIER, FLASH_EARLIER, plain(FLASH_EARLIER), ''))
+                   f.continued(FLASH, FLASH_EARLIER, *flags),
+                   (0, FLASH_EARLIER, FLASH_EARLIER, f.plain(FLASH_EARLIER), ''))
+
+
+def selftest_routes_2(expect):
+    """The foreground continues of the old routes cases: ledger row, state, --model and Opus."""
+    with selftest_routes_fixtures() as f:
         expect('routes: a foreground continue runs on the ledger row\'s model (#557)',
-               continued(FLASH_EARLIER),
-               (0, FLASH_EARLIER, None, plain(FLASH_EARLIER), ''))
+               f.continued(FLASH_EARLIER),
+               (0, FLASH_EARLIER, None, f.plain(FLASH_EARLIER), ''))
         expect('routes: a foreground continue reads the state before the ledger row',
-               continued(FLASH, FLASH_EARLIER)[:4],
-               (0, FLASH_EARLIER, FLASH_EARLIER, plain(FLASH_EARLIER)))
+               f.continued(FLASH, FLASH_EARLIER)[:4],
+               (0, FLASH_EARLIER, FLASH_EARLIER, f.plain(FLASH_EARLIER)))
         expect('routes: a foreground continue with --model',
-               continued(FLASH, FLASH, '--model', FLASH_EARLIER),
-               (0, FLASH_EARLIER, FLASH_EARLIER, plain(FLASH_EARLIER), ''))
+               f.continued(FLASH, FLASH, '--model', FLASH_EARLIER),
+               (0, FLASH_EARLIER, FLASH_EARLIER, f.plain(FLASH_EARLIER), ''))
         expect('routes: a continue with --model after the host\'s routes are gone says nothing',
-               continued(moved, moved, '--model', FLASH),
-               (0, FLASH, FLASH, plain(FLASH), ''))
-        got = continued(CLAUDE_OPUS, CLAUDE_OPUS)
+               f.continued(f.moved, f.moved, '--model', FLASH),
+               (0, FLASH, FLASH, f.plain(FLASH), ''))
+        got = f.continued(CLAUDE_OPUS, CLAUDE_OPUS)
         expect('routes: a foreground continue of a Claude Opus session is refused',
                (*got[:4], got[4].split('\n')[0]),
                (1, None, CLAUDE_OPUS, '',
                 'opencode_junior: a Claude Code session is not continued; start a new one'))
 
-    with tempfile.TemporaryDirectory() as tmp:
-        selftest_host_routes(expect, tmp)
 
-
-def selftest_host_routes(expect, tmp):
-    """A host's two files, through starts, a queue, `check` and `agent`, and the runbook."""
+@contextlib.contextmanager
+def selftest_host_routes_fixtures():
+    """A host's two files, a worktree and a brief, and helpers that run the launcher against
+    fake_opencode."""
     moved = 'gateway/deepseek-v4.1-flash'
     shipped = resolve_models(env={})[0]
-    tree, folder, copy = (os.path.join(tmp, name) for name in ('tree', 'gateway', 'copy'))
-    os.mkdir(tree)
-    os.mkdir(folder)
-    brief = os.path.join(tmp, 'brief.md')
-    policy = os.path.join(tmp, 'policy.toml')
-    route, settings = (os.path.join(folder, name) for name in ('opencode.json', 'repo-owner.toml'))
+    with tempfile.TemporaryDirectory() as tmp:
+        tree, folder, copy = (os.path.join(tmp, name) for name in ('tree', 'gateway', 'copy'))
+        os.mkdir(tree)
+        os.mkdir(folder)
+        brief = os.path.join(tmp, 'brief.md')
+        policy = os.path.join(tmp, 'policy.toml')
+        route, settings = (os.path.join(folder, name)
+                           for name in ('opencode.json', 'repo-owner.toml'))
 
-    def write(path, text):
-        with open(path, 'w', encoding='utf-8') as f:
-            f.write(text)
+        def write(path, text):
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write(text)
 
-    write(brief, 'plan-review of o/r#9: do the thing')
-    write(policy, '[host]\nslots = 1024\nper_owner = 1024\ndisk_floor_gb = 0\n\n'
-                  '[remediate]\nprune_command = ""\n')
-    model = {'name': 'DeepSeek V4.1 Flash',
-             'capabilities': {'tools': True, 'input': ['text'], 'output': ['text']},
-             'limit': {'context': 1000000, 'output': 65536}}
-    document = {'providers': {'gateway': {
-        'name': 'gateway', 'package': ROUTE_FILE_PACKAGE,
-        'settings': {'baseURL': 'http://127.0.0.1:9/v1', 'apiKey': f'{{file:{folder}/key}}'},
-        'compatibility': {'reasoningField': 'reasoning_content', 'maxTokensField': 'max_tokens'},
-        'models': {'deepseek-v4.1-flash': model}}},
-        'agents': {'junior-engineer': {'model': moved}}}
-    step1 = (f'[models.routes]\njunior-engineer = "{moved}"\n\n'
-             f'[models.trailers."{moved}"]\nname = "DeepSeek V4.1 Flash"\n'
-             'address = "noreply@deepseek.com"\nsnapshot = "1214"\n')
-    write(route + '.step1', json.dumps(document))
-    document['agents']['repo-owner'] = {'model': moved}
-    write(route + '.step2', json.dumps(document))
-    write(settings + '.step1', step1)
-    write(settings + '.step2',
-          step1.replace('[models.routes]\n', f'[models.routes]\nrepo-owner = "{moved}"\n'))
+        write(brief, 'plan-review of o/r#9: do the thing')
+        write(policy, '[host]\nslots = 1024\nper_owner = 1024\ndisk_floor_gb = 0\n\n'
+                      '[remediate]\nprune_command = ""\n')
+        model = {'name': 'DeepSeek V4.1 Flash',
+                 'capabilities': {'tools': True, 'input': ['text'], 'output': ['text']},
+                 'limit': {'context': 1000000, 'output': 65536}}
+        document = {'providers': {'gateway': {
+            'name': 'gateway', 'package': ROUTE_FILE_PACKAGE,
+            'settings': {'baseURL': 'http://127.0.0.1:9/v1', 'apiKey': f'{{file:{folder}/key}}'},
+            'compatibility': {'reasoningField': 'reasoning_content',
+                              'maxTokensField': 'max_tokens'},
+            'models': {'deepseek-v4.1-flash': model}}},
+            'agents': {'junior-engineer': {'model': moved}}}
+        step1 = (f'[models.routes]\njunior-engineer = "{moved}"\n\n'
+                 f'[models.trailers."{moved}"]\nname = "DeepSeek V4.1 Flash"\n'
+                 'address = "noreply@deepseek.com"\nsnapshot = "1214"\n')
+        write(route + '.step1', json.dumps(document))
+        document['agents']['repo-owner'] = {'model': moved}
+        write(route + '.step2', json.dumps(document))
+        write(settings + '.step1', step1)
+        write(settings + '.step2',
+              step1.replace('[models.routes]\n', f'[models.routes]\nrepo-owner = "{moved}"\n'))
+        lines = ''.join(f'{role} = "{moved}"\n' for role in ROLES)
+        write(route + '.step3',
+              json.dumps(dict(document, agents={role: {'model': moved} for role in ROLES})))
+        write(settings + '.step3', step1.replace(f'junior-engineer = "{moved}"\n', lines))
 
-    def use(path, step):
-        """Put the kept copy of `path` in use, by the runbook's own command."""
-        name = os.path.basename(path)
-        subprocess.run(['sh', '-c', f'cp {name}.step{step} {name}.new && mv {name}.new {name}'],
-                       cwd=folder, check=True)
+        def use(path, step):
+            """Put the kept copy of `path` in use, by the runbook's own command."""
+            name = os.path.basename(path)
+            subprocess.run(['sh', '-c', f'cp {name}.step{step} {name}.new && mv {name}.new {name}'],
+                           cwd=folder, check=True)
 
-    use(route, 1)
-    use(settings, 1)
-    given, words = capture(tmp)
-    env = {key: value for key, value in os.environ.items()
-           if not key.startswith('FAKE_OPENCODE_') and not key.startswith('GIT_')
-           and key not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
-                           'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG', 'OPENCODE_CONFIG')}
-    env.update(given, OPENCODE_BIN=STAND_IN, AGENT_WORKFLOW_ORCHESTRATOR=policy,
-               AGENT_WORKFLOW_LEDGER=os.path.join(tmp, 'agents.jsonl'),
-               INSTALLATION_TOKEN_CONFIG=os.path.join(tmp, 'no-installation-tokens.toml'),
-               GIT_CEILING_DIRECTORIES=os.path.dirname(os.path.realpath(tmp)),
-               **{f'XDG_{kind}_HOME': os.path.join(tmp, kind.lower())
-                  for kind in ('CACHE', 'STATE', 'CONFIG', 'DATA')})
-    env['PATH'] = gh_stand_in(tmp) + os.pathsep + env.get('PATH', '')
-    extra_config = os.path.join(tmp, 'extra-config.toml')
-    with open(extra_config, 'w', encoding='utf-8') as f:
-        f.write('[[models.capabilities.pull-request-reviewer]]\n'
-                'route = "pull-request-reviewer"\nnon_public = true\n'
-                '[[models.capabilities.pull-request-reviewer]]\n'
-                f'model = "{FLASH_EARLIER}"\nnon_public = true\n')
-    env['REPO_OWNER_CONFIG'] = extra_config
-    both = {'OPENCODE_CONFIG': route, 'REPO_OWNER_CONFIG': settings}
-    ids = load_agent_id()
-    sessions = os.path.join(env['XDG_CACHE_HOME'], 'agent_workflow', 'opencode', 'sessions')
+        use(route, 1)
+        use(settings, 1)
+        given, words = capture(tmp)
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith('FAKE_OPENCODE_') and not key.startswith('GIT_')
+               and key not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
+                               'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG', 'OPENCODE_CONFIG')}
+        env.update(given, OPENCODE_BIN=STAND_IN, AGENT_WORKFLOW_ORCHESTRATOR=policy,
+                   AGENT_WORKFLOW_LEDGER=os.path.join(tmp, 'agents.jsonl'),
+                   INSTALLATION_TOKEN_CONFIG=os.path.join(tmp, 'no-installation-tokens.toml'),
+                   GIT_CEILING_DIRECTORIES=os.path.dirname(os.path.realpath(tmp)),
+                   **{f'XDG_{kind}_HOME': os.path.join(tmp, kind.lower())
+                      for kind in ('CACHE', 'STATE', 'CONFIG', 'DATA')})
+        env['PATH'] = gh_stand_in(tmp) + os.pathsep + env.get('PATH', '')
+        extra_config = os.path.join(tmp, 'extra-config.toml')
+        with open(extra_config, 'w', encoding='utf-8') as f:
+            f.write('[[models.capabilities.pull-request-reviewer]]\n'
+                    'route = "pull-request-reviewer"\nnon_public = true\n'
+                    '[[models.capabilities.pull-request-reviewer]]\n'
+                    f'model = "{FLASH_EARLIER}"\nnon_public = true\n')
+        env['REPO_OWNER_CONFIG'] = extra_config
+        both = {'OPENCODE_CONFIG': route, 'REPO_OWNER_CONFIG': settings}
+        ids = load_agent_id()
+        sessions = os.path.join(env['XDG_CACHE_HOME'], 'agent_workflow', 'opencode', 'sessions')
 
-    def run(*args, script=os.path.abspath(__file__), **extra):
-        r = subprocess.run([script, *args], env=dict(env, **extra), text=True,
-                           stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
-        r.stderr = drop_no_limit_line(r.stderr)
-        return r
+        def run(*args, script=os.path.abspath(__file__), **extra):
+            r = subprocess.run([script, *args], env=dict(env, **extra), text=True,
+                               stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+            r.stderr = drop_no_limit_line(r.stderr)
+            return r
 
-    def seen(session):
-        """What opencode was given for `session`, and what the ledger and the state say."""
-        at, note, config = words()
-        row = next((row for row in ids.read_rows(env['AGENT_WORKFLOW_LEDGER'])
-                    if row.get('handle') == session), {})
-        state = read_state(os.path.join(sessions, session + '.json'))
-        return (at[at.index('run'):] if 'run' in at else at, note, config,
-                row.get('model'), state and state['model'], row.get('agent'))
+        def seen(session):
+            """What opencode was given for `session`, and what the ledger and the state say."""
+            at, note, config = words()
+            row = next((row for row in ids.read_rows(env['AGENT_WORKFLOW_LEDGER'])
+                        if row.get('handle') == session), {})
+            state = read_state(os.path.join(sessions, session + '.json'))
+            return (at[at.index('run'):] if 'run' in at else at, note, config,
+                    row.get('model'), state and state['model'], row.get('agent'))
 
-    def start(label, role, want, replaces=False, flags=(), files=None):
-        """`start` of `role`, which must run on `want` everywhere."""
-        detached = ('--detach', '--pull-request', 'o/r#1') if '--detach' in flags else ()
-        named = ('--model', want) if '--model' in flags else ()
-        r = run('start', tree, brief, '--parent', 'none', '--agent', role, '--title', 't',
-                *detached, *named, **(files or {}))
-        session = session_of_text(r.stdout) or 'none'
-        if detached:
-            run('wait', session, '--timeout', '30')
-        at, note, config, row, state, agent = seen(session)
-        line = 'DeepSeek V4.1 Flash ' + (want[-4:] if want != moved else '1214')
-        notes = ([read_only_note(role)] if read_only(role) else
-                 [owner_note(local_host(), agent),
-                  trailer_note(f'Co-Authored-By: {line} <noreply@deepseek.com>', replaces),
-                  SCRATCH_NOTE])
-        expect(f'routes: {label}: {role}',
-               (r.returncode, at, note, config.endswith('.route.json') if files else config,
-                row, state),
-               (0, ['run', '--standalone', '--agent', role, '--format', 'json', '--session',
-                    session, '--title', 't', '--model', want],
-                '\n'.join([ids.brief_line(agent or 'none', None), *notes]),
-                True if files else 'unset',
-                want, want if detached else None))
+        def start(expect, label, role, want, replaces=False, flags=(), files=None):
+            """`start` of `role`, which must run on `want` everywhere."""
+            detached = ('--detach', '--pull-request', 'o/r#1') if '--detach' in flags else ()
+            named = ('--model', want) if '--model' in flags else ()
+            r = run('start', tree, brief, '--parent', 'none', '--agent', role, '--title', 't',
+                    *detached, *named, **(files or {}))
+            session = session_of_text(r.stdout) or 'none'
+            if detached:
+                run('wait', session, '--timeout', '30')
+            at, note, config, row, state, agent = seen(session)
+            line = 'DeepSeek V4.1 Flash ' + (want[-4:] if want != moved else '1214')
+            notes = ([read_only_note(role)] if read_only(role) else
+                     [owner_note(local_host(), agent),
+                      trailer_note(f'Co-Authored-By: {line} <noreply@deepseek.com>', replaces),
+                      SCRATCH_NOTE])
+            expect(f'routes: {label}: {role}',
+                   (r.returncode, at, note, config.endswith('.route.json') if files else config,
+                    row, state),
+                   (0, ['run', '--standalone', '--agent', role, '--format', 'json', '--session',
+                        session, '--title', 't', '--model', want],
+                    '\n'.join([ids.brief_line(agent or 'none', None), *notes]),
+                    True if files else 'unset',
+                    want, want if detached else None))
 
-    note = 'Launcher note (script/opencode_junior): '
-    signed = (note + 'sign every commit with exactly this trailer, as its last line: '
-              'Co-Authored-By: DeepSeek V4.1 Flash {} <noreply@deepseek.com>. A brief written '
-              'before nifeos/agent_workflow#621 names DeepSeek V4.1 Flash 1017: this trailer '
-              'replaces that one, in NIFE_CLAIM_MODEL too, and that difference is no reason to '
-              'stop. If your brief names any other, stop and report the difference.')
-    for role in [role for role in ROLES if ROLES[role]['mode'] in ('primary', 'all')]:
-        owner = (note + "your own owner string is opencode@h/a. The lane's owner is the one your "
-                 'brief names; use your own string only where the brief tells you to take a lane.')
-        trailing = signed.format(shipped[role][-4:])
-        only = (note + f'you run as {role}, a read-only role: you hold no edit and no shell, so '
-                'you write no file, commit nothing and push nothing. Your last message is your '
-                'report.')
+        note = 'Launcher note (script/opencode_junior): '
+        signed = (note + 'sign every commit with exactly this trailer, as its last line: '
+                  'Co-Authored-By: DeepSeek V4.1 Flash {} <noreply@deepseek.com>. A brief written '
+                  'before nifeos/agent_workflow#621 names DeepSeek V4.1 Flash 1017: this trailer '
+                  'replaces that one, in NIFE_CLAIM_MODEL too, and that difference is no reason '
+                  'to stop. If your brief names any other, stop and report the difference.')
+        yield types.SimpleNamespace(
+            moved=moved, shipped=shipped, owner_route=shipped['repo-owner'], tmp=tmp, tree=tree,
+            folder=folder, copy=copy, brief=brief, policy=policy, route=route, settings=settings,
+            write=write, use=use, env=env, both=both, ids=ids, sessions=sessions, run=run,
+            seen=seen, start=start, words=words, note=note, signed=signed)
+
+
+def selftest_routes_notes(expect, f, roles):
+    """The notes and starts of each role in `roles`."""
+    for role in roles:
+        owner = (f.note + "your own owner string is opencode@h/a. The lane's owner is the one "
+                 'your brief names; use your own string only where the brief tells you to take '
+                 'a lane.')
+        trailing = f.signed.format(f.shipped[role][-4:])
+        only = (f.note + f'you run as {role}, a read-only role: you hold no edit and no shell, '
+                'so you write no file, commit nothing and push nothing. Your last message is '
+                'your report.')
         expect(f'routes: the notes of {role} are the same text',
                (launcher_notes(role, 'h', 'a', f'Co-Authored-By: DeepSeek V4.1 Flash '
-                               f'{shipped[role][-4:]} <noreply@deepseek.com>', shipped[role]),
-                continue_message(shipped[role], 'm', role)),
+                               f'{f.shipped[role][-4:]} <noreply@deepseek.com>', f.shipped[role]),
+                continue_message(f.shipped[role], 'm', role)),
                ([only] if read_only(role) else [owner, trailing, SCRATCH_NOTE],
                 (only if read_only(role) else trailing) + '\n\nm'))
-        start('no variable', role, shipped[role], flags=('--detach',))
-        start('no variable, --model', role, FLASH_EARLIER, flags=('--detach', '--model'))
-    expect('routes: the replacing note', trailer_note('T', True),
-           note + 'sign every commit with exactly this trailer, as its last line: T. This host '
-           'runs your role on another model than the shipped one, so this trailer replaces the '
-           'one that your brief names: that difference is no reason to stop. The same holds for '
-           'NIFE_CLAIM_MODEL: give it the name and address of this trailer.')
-    for flags in ((), ('--detach',)):
-        start(f'a moved role {flags}', AGENT, moved, replaces=True, flags=flags, files=both)
-    start('a role that did not move', 'technical-writer', FLASH, files=both)
-    start('a moved role, --model', AGENT, FLASH, flags=('--model',), files=both)
+        f.start(expect, 'no variable', role, f.shipped[role], flags=('--detach',))
+        f.start(expect, 'no variable, --model', role, FLASH_EARLIER,
+                flags=('--detach', '--model'))
 
-    lines = ''.join(f'{role} = "{moved}"\n' for role in ROLES)
-    write(route + '.step3',
-          json.dumps(dict(document, agents={role: {'model': moved} for role in ROLES})))
-    write(settings + '.step3', step1.replace(f'junior-engineer = "{moved}"\n', lines))
-    use(route, 3)
-    use(settings, 3)
-    for role in [role for role in ROLES if ROLES[role]['mode'] in ('primary', 'all')]:
-        start('every role moved', role, moved, replaces=True, flags=('--detach',), files=both)
-    use(route, 1)
-    use(settings, 1)
 
-    session = mint_session()
-    ids.mint(env['AGENT_WORKFLOW_LEDGER'], None, 'opencode', handle=session, model=FLASH,
-             agent_type=AGENT)
-    write_state(os.path.join(sessions, session + '.json'),
-                {'session': session, 'worktree': os.path.realpath(tree), 'agent': AGENT,
-                 'model': FLASH, 'runs': 1, 'status': 'ended', 'pull_request': 'o/r#1'})
-    run('continue', tree, session, brief, '--detach', **both)
-    run('wait', session, '--timeout', '30')
-    at, told = seen(session)[:2]
-    expect('routes: a continue of a session that began on the shipped route stays there',
-           (model_word(at), told), (FLASH, trailer_note(trailer(FLASH))))
+def selftest_routes_3(expect):
+    """The notes and starts of junior-engineer and research-gatherer."""
+    with selftest_host_routes_fixtures() as f:
+        selftest_routes_notes(expect, f, ('junior-engineer', 'research-gatherer'))
 
-    for flags in (('--detach',), ()):
-        write_state(os.path.join(sessions, session + '.json'),
-                    {'session': session, 'worktree': os.path.realpath(tree), 'agent': AGENT,
-                     'model': moved, 'runs': 1, 'status': 'ended', 'pull_request': 'o/r#1'})
-        run('continue', tree, session, brief, *flags, **both)
-        if flags:
-            run('wait', session, '--timeout', '30')
-        at, told = seen(session)[:2]
-        expect(f'routes: a continue of a session on the host\'s route {flags}',
-               (model_word(at), told),
-               (moved, trailer_note('Co-Authored-By: DeepSeek V4.1 Flash 1214 '
-                                    '<noreply@deepseek.com>', True)))
 
-    orchestrator = load_orchestrator()
-    state_path = os.path.join(env['XDG_STATE_HOME'], 'agent_workflow', 'orchestrator.json')
-    held = mint_session()
-    orchestrator.admit(dict(orchestrator.load_policy(), slots=1), state_path, {}, held, 'none',
-                       'lane', pid=os.getpid())
-    write(policy + '.one', '[host]\nslots = 1\nper_owner = 1\ndisk_floor_gb = 0\n')
-    queued = run('start', tree, brief, '--parent', 'none', AGENT_WORKFLOW_ORCHESTRATOR=policy
-                 + '.one', **both)
-    orchestrator.release(held, state_path)
-    drained = run('drain')
-    at = words()[0]
-    expect('routes: a queued start takes the route in effect when it is let go',
-           (queued.stdout.startswith('orchestrator: queued '), drained.returncode,
-            model_word(at)), (True, 0, FLASH))
+def selftest_routes_4(expect):
+    """The notes and starts of senior-engineer and technical-writer."""
+    with selftest_host_routes_fixtures() as f:
+        selftest_routes_notes(expect, f, ('senior-engineer', 'technical-writer'))
 
-    shutil.copytree(ROOT, copy, ignore=shutil.ignore_patterns('.git', '__pycache__'))
 
-    def contents():
-        found = {}
-        for where, _folders, names in os.walk(copy):
-            for name in names:
-                with open(os.path.join(where, name), 'rb') as f:
-                    found[os.path.join(where, name)] = f.read()
-        return found
+def selftest_routes_5(expect):
+    """The notes and starts of lane and shepherd."""
+    with selftest_host_routes_fixtures() as f:
+        selftest_routes_notes(expect, f, ('lane', 'shepherd'))
 
-    before = contents()
-    copied = os.path.join(copy, 'script', 'opencode_junior')
-    checked, written = (run(word, script=copied, PYTHONDONTWRITEBYTECODE='1', **both)
-                        for word in ('check', 'agent'))
-    expect('routes: check and agent use the shipped routes',
-           (checked.returncode, checked.stdout, written.returncode, contents() == before),
-           (0, 'opencode_junior: clean\n', 0, True))
-    absent = os.path.join(tmp, 'absent.toml')
-    ran = [run(*args, REPO_OWNER_CONFIG=absent) for args in
-           (('check',), ('start', tree, brief, '--parent', 'none'), ('status',))]
-    expect('routes: an absent repo-owner file is refused, though not by check',
-           ([r.returncode for r in ran], [absent in r.stderr for r in ran], words()[0]),
-           ([0, 1, 1], [False, True, True], []))
-    loader = load_repo_config()
-    one, none = loader.load(env={'REPO_OWNER_CONFIG': settings}), loader.load(env={})
-    expect('routes: the repo-owner file of step 1 changes the models alone',
-           [key for key in one if one[key] != none[key]], ['models'])
 
-    owner_route = shipped['repo-owner']
-    for label, steps, want in (('the route file alone', (2, 1), owner_route),
-                               ('the repo-owner file alone', (1, 2), moved)):
-        use(route, steps[0])
-        use(settings, steps[1])
-        r = run('start', tree, brief, '--parent', 'none', '--agent', 'repo-owner', **both)
-        expect(f'routes: step 2 in {label}', (r.returncode, model_word(words()[0])), (0, want))
-    ran = []
-    for step, order in ((1, (route, settings)), (2, (route, settings)), (1, (settings, route)),
-                        (2, (route, settings)), (1, (settings, route))):
-        for path in order:
-            use(path, step)
-        for role in ('repo-owner', AGENT):
-            r = run('start', tree, brief, '--parent', 'none', '--agent', role, **both)
-            ran.append((r.returncode, model_word(words()[0])))
-    expect('routes: both steps and both undos of the runbook', ran,
-           [(0, word) for owner in (owner_route, moved, owner_route, moved, owner_route)
-            for word in (owner, moved)])
+def selftest_routes_6(expect):
+    """The notes and starts of pull-request-reviewer and repo-owner."""
+    with selftest_host_routes_fixtures() as f:
+        selftest_routes_notes(expect, f, ('pull-request-reviewer', 'repo-owner'))
 
-    info = {'tokens': {'input': 1, 'output': 0, 'reasoning': 0,
-                       'cache': {'read': 0, 'write': 0}}}
-    idle = {'tokens': dict(info['tokens'], input=0)}
-    costs = []
-    none, cache = idle['tokens'], idle['tokens']['cache']
-    alone = [dict(none, **{count: 1}) for count in ('input', 'output', 'reasoning')]
-    alone += [dict(none, cache=dict(cache, **{count: 1})) for count in ('read', 'write')]
-    for found in (dict(info, cost=0), dict(info, cost=0.25), info, dict(idle, cost=0),
-                  *({'tokens': tokens, 'cost': 0} for tokens in alone)):
-        text = summary([{'sessionID': 's'}], 0, '/l.jsonl', found, '/none')[0]
-        costs.append(next(line for line in text.split('\n') if line.startswith('cost ')))
-    expect('routes: the cost of a run with and without a price', costs,
-           ['cost unknown', 'cost 0.25', 'cost unknown', 'cost 0', *['cost unknown'] * 5])
+
+def selftest_routes_7(expect):
+    """Every startable role is named, and the notes and starts of organization-steward."""
+    with selftest_host_routes_fixtures() as f:
+        # A new role also goes into one of `routes-3` to `routes-7` and one of `routes-9` to
+        # `routes-11`.
+        expect('routes: the parts name every role that can be started',
+               sorted(role for role in ROLES if ROLES[role]['mode'] in ('primary', 'all')),
+               ['junior-engineer', 'lane', 'organization-steward', 'pull-request-reviewer',
+                'repo-owner', 'research-gatherer', 'senior-engineer', 'shepherd',
+                'technical-writer'])
+        selftest_routes_notes(expect, f, ('organization-steward',))
+
+
+def selftest_routes_8(expect):
+    """The replacing note, the moved-role starts and the role that did not move."""
+    with selftest_host_routes_fixtures() as f:
+        expect('routes: the replacing note', trailer_note('T', True),
+               f.note + 'sign every commit with exactly this trailer, as its last line: T. This '
+               'host runs your role on another model than the shipped one, so this trailer '
+               'replaces the one that your brief names: that difference is no reason to stop. The '
+               'same holds for NIFE_CLAIM_MODEL: give it the name and address of this trailer.')
+        for flags in ((), ('--detach',)):
+            f.start(expect, f'a moved role {flags}', AGENT, f.moved, replaces=True, flags=flags,
+                    files=f.both)
+        f.start(expect, 'a role that did not move', 'technical-writer', FLASH, files=f.both)
+        f.start(expect, 'a moved role, --model', AGENT, FLASH, flags=('--model',), files=f.both)
+
+
+def selftest_routes_9(expect):
+    """Every role moved: junior-engineer, research-gatherer and senior-engineer."""
+    with selftest_host_routes_fixtures() as f:
+        f.use(f.route, 3)
+        f.use(f.settings, 3)
+        for role in ('junior-engineer', 'research-gatherer', 'senior-engineer'):
+            f.start(expect, 'every role moved', role, f.moved, replaces=True, flags=('--detach',),
+                    files=f.both)
+
+
+def selftest_routes_10(expect):
+    """Every role moved: lane, shepherd and technical-writer."""
+    with selftest_host_routes_fixtures() as f:
+        f.use(f.route, 3)
+        f.use(f.settings, 3)
+        for role in ('lane', 'shepherd', 'technical-writer'):
+            f.start(expect, 'every role moved', role, f.moved, replaces=True, flags=('--detach',),
+                    files=f.both)
+
+
+def selftest_routes_11(expect):
+    """Every role moved: pull-request-reviewer, organization-steward and repo-owner."""
+    with selftest_host_routes_fixtures() as f:
+        f.use(f.route, 3)
+        f.use(f.settings, 3)
+        for role in ('pull-request-reviewer', 'organization-steward', 'repo-owner'):
+            f.start(expect, 'every role moved', role, f.moved, replaces=True, flags=('--detach',),
+                    files=f.both)
+
+
+def selftest_routes_12(expect):
+    """Continues of sessions that began on the shipped or host route, and a queued start."""
+    with selftest_host_routes_fixtures() as f:
+        session = mint_session()
+        f.ids.mint(f.env['AGENT_WORKFLOW_LEDGER'], None, 'opencode', handle=session, model=FLASH,
+                   agent_type=AGENT)
+        write_state(os.path.join(f.sessions, session + '.json'),
+                    {'session': session, 'worktree': os.path.realpath(f.tree), 'agent': AGENT,
+                     'model': FLASH, 'runs': 1, 'status': 'ended', 'pull_request': 'o/r#1'})
+        f.run('continue', f.tree, session, f.brief, '--detach', **f.both)
+        f.run('wait', session, '--timeout', '30')
+        at, told = f.seen(session)[:2]
+        expect('routes: a continue of a session that began on the shipped route stays there',
+               (model_word(at), told), (FLASH, trailer_note(trailer(FLASH))))
+
+        for flags in (('--detach',), ()):
+            write_state(os.path.join(f.sessions, session + '.json'),
+                        {'session': session, 'worktree': os.path.realpath(f.tree),
+                         'agent': AGENT, 'model': f.moved, 'runs': 1, 'status': 'ended',
+                         'pull_request': 'o/r#1'})
+            f.run('continue', f.tree, session, f.brief, *flags, **f.both)
+            if flags:
+                f.run('wait', session, '--timeout', '30')
+            at, told = f.seen(session)[:2]
+            expect(f'routes: a continue of a session on the host\'s route {flags}',
+                   (model_word(at), told),
+                   (f.moved, trailer_note('Co-Authored-By: DeepSeek V4.1 Flash 1214 '
+                                          '<noreply@deepseek.com>', True)))
+
+        orchestrator = load_orchestrator()
+        state_path = os.path.join(f.env['XDG_STATE_HOME'], 'agent_workflow', 'orchestrator.json')
+        held = mint_session()
+        orchestrator.admit(dict(orchestrator.load_policy(), slots=1), state_path, {}, held, 'none',
+                           'lane', pid=os.getpid())
+        f.write(f.policy + '.one', '[host]\nslots = 1\nper_owner = 1\ndisk_floor_gb = 0\n')
+        queued = f.run('start', f.tree, f.brief, '--parent', 'none',
+                       AGENT_WORKFLOW_ORCHESTRATOR=f.policy + '.one', **f.both)
+        orchestrator.release(held, state_path)
+        drained = f.run('drain')
+        at = f.words()[0]
+        expect('routes: a queued start takes the route in effect when it is let go',
+               (queued.stdout.startswith('orchestrator: queued '), drained.returncode,
+                model_word(at)), (True, 0, FLASH))
+
+
+def selftest_routes_13(expect):
+    """`check`, `agent`, the absent repo-owner file and the two step-2 cases."""
+    with selftest_host_routes_fixtures() as f:
+        shutil.copytree(ROOT, f.copy, ignore=shutil.ignore_patterns('.git', '__pycache__'))
+
+        def contents():
+            found = {}
+            for where, _folders, names in os.walk(f.copy):
+                for name in names:
+                    with open(os.path.join(where, name), 'rb') as held:
+                        found[os.path.join(where, name)] = held.read()
+            return found
+
+        before = contents()
+        copied = os.path.join(f.copy, 'script', 'opencode_junior')
+        checked, written = (f.run(word, script=copied, PYTHONDONTWRITEBYTECODE='1', **f.both)
+                            for word in ('check', 'agent'))
+        expect('routes: check and agent use the shipped routes',
+               (checked.returncode, checked.stdout, written.returncode, contents() == before),
+               (0, 'opencode_junior: clean\n', 0, True))
+        absent = os.path.join(f.tmp, 'absent.toml')
+        ran = [f.run(*args, REPO_OWNER_CONFIG=absent) for args in
+               (('check',), ('start', f.tree, f.brief, '--parent', 'none'), ('status',))]
+        expect('routes: an absent repo-owner file is refused, though not by check',
+               ([r.returncode for r in ran], [absent in r.stderr for r in ran], f.words()[0]),
+               ([0, 1, 1], [False, True, True], []))
+        loader = load_repo_config()
+        one, none = loader.load(env={'REPO_OWNER_CONFIG': f.settings}), loader.load(env={})
+        expect('routes: the repo-owner file of step 1 changes the models alone',
+               [key for key in one if one[key] != none[key]], ['models'])
+
+        for label, steps, want in (('the route file alone', (2, 1), f.owner_route),
+                                   ('the repo-owner file alone', (1, 2), f.moved)):
+            f.use(f.route, steps[0])
+            f.use(f.settings, steps[1])
+            r = f.run('start', f.tree, f.brief, '--parent', 'none', '--agent', 'repo-owner',
+                      **f.both)
+            expect(f'routes: step 2 in {label}', (r.returncode, model_word(f.words()[0])),
+                   (0, want))
+
+
+def selftest_routes_14(expect):
+    """Both steps and both undos of the runbook for repo-owner."""
+    with selftest_host_routes_fixtures() as f:
+        for position, step, order in (
+                (1, 1, (f.route, f.settings)), (2, 2, (f.route, f.settings)),
+                (3, 1, (f.settings, f.route)), (4, 2, (f.route, f.settings)),
+                (5, 1, (f.settings, f.route))):
+            for path in order:
+                f.use(path, step)
+            r = f.run('start', f.tree, f.brief, '--parent', 'none', '--agent', 'repo-owner',
+                      **f.both)
+            expect(f'routes: both steps and both undos of the runbook: {position} repo-owner',
+                   (r.returncode, model_word(f.words()[0])),
+                   (0, f.owner_route if position in (1, 3, 5) else f.moved))
+
+
+def selftest_routes_15(expect):
+    """Both steps and both undos of the runbook for junior-engineer, and the cost of a run."""
+    with selftest_host_routes_fixtures() as f:
+        for position, step, order in (
+                (1, 1, (f.route, f.settings)), (2, 2, (f.route, f.settings)),
+                (3, 1, (f.settings, f.route)), (4, 2, (f.route, f.settings)),
+                (5, 1, (f.settings, f.route))):
+            for path in order:
+                f.use(path, step)
+            r = f.run('start', f.tree, f.brief, '--parent', 'none', '--agent', AGENT, **f.both)
+            expect(f'routes: both steps and both undos of the runbook: {position} junior-engineer',
+                   (r.returncode, model_word(f.words()[0])), (0, f.moved))
+
+        info = {'tokens': {'input': 1, 'output': 0, 'reasoning': 0,
+                           'cache': {'read': 0, 'write': 0}}}
+        idle = {'tokens': dict(info['tokens'], input=0)}
+        costs = []
+        none, cache = idle['tokens'], idle['tokens']['cache']
+        alone = [dict(none, **{count: 1}) for count in ('input', 'output', 'reasoning')]
+        alone += [dict(none, cache=dict(cache, **{count: 1})) for count in ('read', 'write')]
+        for found in (dict(info, cost=0), dict(info, cost=0.25), info, dict(idle, cost=0),
+                      *({'tokens': tokens, 'cost': 0} for tokens in alone)):
+            text = summary([{'sessionID': 's'}], 0, '/l.jsonl', found, '/none')[0]
+            costs.append(next(line for line in text.split('\n') if line.startswith('cost ')))
+        expect('routes: the cost of a run with and without a price', costs,
+               ['cost unknown', 'cost 0.25', 'cost unknown', 'cost 0', *['cost unknown'] * 5])
 
 
 def selftest_hand_off(expect):
@@ -3634,10 +3762,16 @@ def selftest_chain(expect):
                 os.environ[name] = value
 
 
-def selftest_seat_requests(expect):
-    """A launched repo-owner seat queues a senior's start that outlives it (`--request`, #166): it
-    is recorded and never run inside the seat, `drain` starts it after the seat has ended, the
-    item is read again then, and each refusal queues nothing. No model, no network."""
+# Names: `selftest_seat_requests_fixtures`, `selftest_seat_requests_1` to
+# `selftest_seat_requests_11` and the parts `seat-requests-1` to `seat-requests-11` are provisional,
+# minted 2026-12-30 (UTC) by lane/1002-fast-selftest-parts.
+@contextlib.contextmanager
+def selftest_seat_requests_fixtures():
+    """The fixtures of the seat-request cases: a seat's policy, a stand-in `gh`, a worktree and a
+    brief, and helpers that run the launcher. A launched repo-owner seat queues a senior's start
+    that outlives it (`--request`, #166): it is recorded and never run inside the seat, `drain`
+    starts it after the seat has ended, the item is read again then, and each refusal queues
+    nothing. No model, no network."""
     script = os.path.abspath(__file__)
     agent_id = os.path.join(os.path.dirname(script), 'agent_id')
     q = shlex.quote
@@ -3803,6 +3937,10 @@ sys.exit(1)
             run('wait', session, '--timeout', '60')
             return session
 
+        def unreadable():
+            with open(mark('issues.json'), 'w') as f:
+                f.write('x')
+
         orchestrator = load_orchestrator()
         state_path = orchestrator.default_state_path()
         queue = lambda: orchestrator.snapshot(state_path)['queue']
@@ -3811,132 +3949,15 @@ sys.exit(1)
         asked = lambda n: read(n + '.out').rpartition('\nrequested ')[2]
         queued = lambda position: ('0', f'orchestrator: queued {position} ({REQUESTED_REASON})')
 
-        def empty():
-            with orchestrator.locked(state_path):
-                orchestrator.save_state(state_path, dict(orchestrator.load_state(state_path),
-                                                         queue=[]))
-
         put_issues(7, 8, 9)
         put_test4()
         put_brief()
-        seat = inside(SEAT_ROLE, 'seat', [
-            call('first', *ask('--issue', 'o/r#7')), call('status', 'status'),
-            call('again', *ask('--issue', 'o/r#7')),
-            call('second', *ask('--pull-request', 'o/r#8')),
-            call('third', *ask('--issue', 'o/r#9')), f'rm {q(brief)}'])
-        owner = f'opencode@{local_host()}/{read("seat-me")}'
-        status = read('status.out').split('\n')
-        expect('seat request 1 a seat queues a start on a free slot, and none runs',
-               (result('first'), bool(re.fullmatch(SESSION_FORM, asked('first'))),
-                'slots 1/4' in status, 'queue 1' in status,
-                any(line.startswith(f'queued 1 owner={owner} lane=o/r#7 ') for line in status)),
-               (queued(1), True, True, True, True))
-        expect('seat request 2 a second start on the issue is refused, one on a pull request queued',
-               (result('again'), result('second')),
-               (('2', 'opencode_junior: senior refused: a senior already runs or waits on o/r#7'),
-                queued(2)))
-        expect('seat request 3 the bound of the seat counts what it queued, and leaves no copy',
-               (result('third'), len(queue()), copies()),
-               (('1', f'opencode_junior: not admitted (per_owner cap 2/2 for {owner}, queued '
-                      'starts included); nothing was queued'), 2, 2))
-        first = asked('first')
-        gate, prompt = mark('gate'), mark('prompt')
-        r = run('drain', FAKE_OPENCODE_SAY='done', FAKE_OPENCODE_RUN_DONE=gate,
-                FAKE_OPENCODE_RUN=f'printf %s "$FAKE_OPENCODE_PROMPT" > {q(prompt)}; '
-                                  f'while [ ! -f {q(gate)} ]; do sleep 0.05; done')
-        for _ in range(1200):
-            if os.path.exists(prompt):
-                break
-            time.sleep(0.05)
-        going = run('wait', first, '--timeout', '0')
-        rows = [(row['session'], row['owner'], row['lane'])
-                for row in orchestrator.snapshot(state_path)['rows']]
-        state = read_state(session_path(first, '.json')) or {}
-        open(gate, 'w').close()
-        ended = run('wait', first, '--timeout', '60')
-        expect('seat request 4 drain starts it once the seat has ended, with the copied brief',
-               (session_of_text(r.stdout), going.stdout.strip(), rows, state.get('issue'),
-                state.get('seat_session'), 'plan-review of o/r#9: requested work' in read('prompt'),
-                read('prompt').split('\n')[0].endswith(f'Parent: {read("seat-me")}'),
-                ended.stdout.split('\n')[0]),
-               (first, f'lane {first} running o/r#7', [(first, owner, 'o/r#7')], 'o/r#7', None,
-                True, True, f'lane {first} succeeded o/r#7'))
-        empty()
-
-        def unreadable():
-            with open(mark('issues.json'), 'w') as f:
-                f.write('x')
-
-        dropped = []
-        for change in (lambda: put_issues(9), lambda: put_issues(7, labels=('triaged', 'needs-bench')),
-                       lambda: put_test4('OPEN'), unreadable):
-            put_issues(7)
-            put_test4()
-            put_brief()
-            inside(SEAT_ROLE, 'later', [call('later', *ask('--issue', 'o/r#7'))])
-            change()
-            r = run('drain')
-            dropped.append((result('later') == queued(1), r.returncode, r.stdout.strip(),
-                            r.stderr.split('\n')[0].removeprefix(
-                                'opencode_junior: dropped the queued start of o/r#7: senior '
-                                'refused: ')))
-        expect('seat request 5 drain drops an issue that no lane may start on any more', dropped,
-               [(True, 0, 'orchestrator: queue empty', said) for said in (
-                   'o/r#7 is not an open issue',
-                   'o/r#7 is not ready: it is not triaged, is held, or is claimed',
-                   'test 4 refuses o/r#7: closedBy', 'o/r: the issue list is not JSON')])
-        put_issues(7)
-        put_test4('MERGED')
-        inside(SEAT_ROLE, 'taken', [call('taken', *ask('--issue', 'o/r#7'))])
-        expect('seat request 6 the same reading refuses the request itself',
-               (result('taken'), queue()),
-               (('2', 'opencode_junior: senior refused: test 4 refuses o/r#7: closedBy'), []))
-        put_test4()
-
-        form = ('1', 'opencode_junior: --request needs --detach, --agent senior-engineer or '
-                     '--agent lane, and --issue or --pull-request, and no --model or --session')
-        issue = ('--issue', 'o/r#7')
-        inside(SEAT_ROLE, 'forms', [
-            call('no-detach', *ask(*issue, detach=False)), call('no-target', *ask()),
-            call('model', *ask(*issue, '--model', FLASH)),
-            call('opus', *ask(*issue, '--model', CLAUDE_OPUS)),
-            call('role', *ask(*issue, role='junior-engineer')),
-            call('other', *ask('--issue', 'o/other#7')),
-            call('other-pr', *ask('--pull-request', 'o/other#7')),
-            call('parent', *ask(*issue, parent='none')), call('drain', 'drain')])
-        me = read('forms-me')
-        expect('seat request 7 the form, the repository and the parent are held',
-               ([result(n) for n in ('no-detach', 'no-target', 'model', 'opus', 'role')],
-                result('other'), result('other-pr'), result('parent'), result('drain'), queue()),
-               ([form] * 5,
-                ('1', "opencode_junior: --issue o/other#7 is not this seat's repository o/r"),
-                ('1', "opencode_junior: --pull-request o/other#7 is not this seat's repository "
-                      'o/r'),
-                ('1', f"opencode_junior: a seat lane needs --parent {me}, the seat's own agent"),
-                ('1', 'opencode_junior: drain is refused inside a lane session: a session the '
-                      'launcher started cannot start another'), []))
-        for role in ('shepherd', 'senior-engineer', AGENT):
-            inside(role, role, [call(role + '-ask', *ask('--pull-request', 'o/r#7'))])
-        outside = run('start', tree, brief, '--agent', 'lane', '--parent', 'none', '--detach',
-                      '--request', *issue)
-        only = ('opencode_junior: --request queues a start for a repo-owner seat that the launcher '
-                'started, and only from inside it')
-        expect('seat request 8 no other role and no caller outside a seat may ask',
-               ([result(role + '-ask') for role in ('shepherd', 'senior-engineer', AGENT)],
-                (outside.returncode, outside.stderr.split('\n')[0]), queue()),
-               ([('1', only)] * 3, (1, only), []))
-
-        scratch = mark('most.json')
-        rows = [orchestrator._row(mint_session(), who, 'l', pid) for who, pid in (
-            ('o', os.getpid()), ('o', 0), ('p', os.getpid()))]
-        orchestrator.save_state(scratch, {'rows': rows, 'queue': [], 'last_prune': None})
-        answers = [orchestrator.enqueue(scratch, {}, 'o', 'l', 'why', most)
-                   for most in (1, 2, 2, None)]
-        expect('seat request 9 the bound counts live rows and queued starts of that owner alone',
-               ([(one['position'], one['reason']) for one in answers],
-                len(orchestrator.snapshot(scratch)['queue'])),
-               ([(None, 'per_owner cap 1/1 for o, queued starts included'), (1, 'why'),
-                 (None, 'per_owner cap 2/2 for o, queued starts included'), (2, 'why')], 2))
+        yield types.SimpleNamespace(
+            script=script, agent_id=agent_id, q=q, tmp=tmp, mark=mark, tree=tree, brief=brief,
+            bindir=bindir, env=env, run=run, read=read, result=result, call=call, ask=ask,
+            inside=inside, put_issues=put_issues, put_test4=put_test4, put_brief=put_brief,
+            unreadable=unreadable, orchestrator=orchestrator, state_path=state_path, queue=queue,
+            folder=folder, copies=copies, asked=asked, queued=queued)
     finally:
         for name, value in previous.items():
             if value is None:
@@ -3944,6 +3965,215 @@ sys.exit(1)
             else:
                 os.environ[name] = value
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def selftest_seat_requests_1(expect):
+    """A seat queues a start on a free slot, and none runs."""
+    with selftest_seat_requests_fixtures() as f:
+        f.inside(SEAT_ROLE, 'seat', [
+            f.call('first', *f.ask('--issue', 'o/r#7')), f.call('status', 'status')])
+        owner = f'opencode@{local_host()}/{f.read("seat-me")}'
+        status = f.read('status.out').split('\n')
+        expect('seat request 1 a seat queues a start on a free slot, and none runs',
+               (f.result('first'), bool(re.fullmatch(SESSION_FORM, f.asked('first'))),
+                'slots 1/4' in status, 'queue 1' in status,
+                any(line.startswith(f'queued 1 owner={owner} lane=o/r#7 ') for line in status)),
+               (f.queued(1), True, True, True, True))
+
+
+def selftest_seat_requests_2(expect):
+    """A second start on the issue is refused, one on a pull request queued."""
+    with selftest_seat_requests_fixtures() as f:
+        f.inside(SEAT_ROLE, 'seat', [
+            f.call('first', *f.ask('--issue', 'o/r#7')),
+            f.call('again', *f.ask('--issue', 'o/r#7')),
+            f.call('second', *f.ask('--pull-request', 'o/r#8'))])
+        expect('seat request 2 a second start on the issue is refused, one on a pull request queued',
+               (f.result('again'), f.result('second')),
+               (('2', 'opencode_junior: senior refused: a senior already runs or waits on o/r#7'),
+                f.queued(2)))
+
+
+def selftest_seat_requests_3(expect):
+    """The bound of the seat counts what it queued, and leaves no copy."""
+    with selftest_seat_requests_fixtures() as f:
+        f.inside(SEAT_ROLE, 'seat', [
+            f.call('first', *f.ask('--issue', 'o/r#7')),
+            f.call('second', *f.ask('--pull-request', 'o/r#8')),
+            f.call('third', *f.ask('--issue', 'o/r#9')), f'rm {f.q(f.brief)}'])
+        owner = f'opencode@{local_host()}/{f.read("seat-me")}'
+        expect('seat request 3 the bound of the seat counts what it queued, and leaves no copy',
+               (f.result('third'), len(f.queue()), f.copies()),
+               (('1', f'opencode_junior: not admitted (per_owner cap 2/2 for {owner}, queued '
+                      'starts included); nothing was queued'), 2, 2))
+
+
+def selftest_seat_requests_4(expect):
+    """Drain starts it once the seat has ended, with the copied brief."""
+    with selftest_seat_requests_fixtures() as f:
+        f.inside(SEAT_ROLE, 'seat', [
+            f.call('first', *f.ask('--issue', 'o/r#7')), f'rm {f.q(f.brief)}'])
+        first = f.asked('first')
+        owner = f'opencode@{local_host()}/{f.read("seat-me")}'
+        gate, prompt = f.mark('gate'), f.mark('prompt')
+        r = f.run('drain', FAKE_OPENCODE_SAY='done', FAKE_OPENCODE_RUN_DONE=gate,
+                  FAKE_OPENCODE_RUN=f'printf %s "$FAKE_OPENCODE_PROMPT" > {f.q(prompt)}; '
+                                    f'while [ ! -f {f.q(gate)} ]; do sleep 0.05; done')
+        for _ in range(1200):
+            if os.path.exists(prompt):
+                break
+            time.sleep(0.05)
+        going = f.run('wait', first, '--timeout', '0')
+        rows = [(row['session'], row['owner'], row['lane'])
+                for row in f.orchestrator.snapshot(f.state_path)['rows']]
+        state = read_state(session_path(first, '.json')) or {}
+        open(gate, 'w').close()
+        ended = f.run('wait', first, '--timeout', '60')
+        expect('seat request 4 drain starts it once the seat has ended, with the copied brief',
+               (session_of_text(r.stdout), going.stdout.strip(), rows, state.get('issue'),
+                state.get('seat_session'),
+                'plan-review of o/r#9: requested work' in f.read('prompt'),
+                f.read('prompt').split('\n')[0].endswith(f'Parent: {f.read("seat-me")}'),
+                ended.stdout.split('\n')[0]),
+               (first, f'lane {first} running o/r#7', [(first, owner, 'o/r#7')], 'o/r#7', None,
+                True, True, f'lane {first} succeeded o/r#7'))
+
+
+def selftest_seat_requests_5(expect):
+    """Drain drops an issue that no lane may start on any more: not-open."""
+    with selftest_seat_requests_fixtures() as f:
+        f.put_issues(7)
+        f.put_test4()
+        f.put_brief()
+        f.inside(SEAT_ROLE, 'later', [f.call('later', *f.ask('--issue', 'o/r#7'))])
+        f.put_issues(9)
+        r = f.run('drain')
+        expect('seat request 5 drain drops an issue that no lane may start on any more: not-open',
+               (f.result('later') == f.queued(1), r.returncode, r.stdout.strip(),
+                r.stderr.split('\n')[0].removeprefix(
+                    'opencode_junior: dropped the queued start of o/r#7: senior refused: ')),
+               (True, 0, 'orchestrator: queue empty', 'o/r#7 is not an open issue'))
+
+
+def selftest_seat_requests_6(expect):
+    """Drain drops an issue that no lane may start on any more: not-ready."""
+    with selftest_seat_requests_fixtures() as f:
+        f.put_issues(7)
+        f.put_test4()
+        f.put_brief()
+        f.inside(SEAT_ROLE, 'later', [f.call('later', *f.ask('--issue', 'o/r#7'))])
+        f.put_issues(7, labels=('triaged', 'needs-bench'))
+        r = f.run('drain')
+        expect('seat request 5 drain drops an issue that no lane may start on any more: not-ready',
+               (f.result('later') == f.queued(1), r.returncode, r.stdout.strip(),
+                r.stderr.split('\n')[0].removeprefix(
+                    'opencode_junior: dropped the queued start of o/r#7: senior refused: ')),
+               (True, 0, 'orchestrator: queue empty',
+                'o/r#7 is not ready: it is not triaged, is held, or is claimed'))
+
+
+def selftest_seat_requests_7(expect):
+    """Drain drops an issue that no lane may start on any more: test-4."""
+    with selftest_seat_requests_fixtures() as f:
+        f.put_issues(7)
+        f.put_test4()
+        f.put_brief()
+        f.inside(SEAT_ROLE, 'later', [f.call('later', *f.ask('--issue', 'o/r#7'))])
+        f.put_test4('OPEN')
+        r = f.run('drain')
+        expect('seat request 5 drain drops an issue that no lane may start on any more: test-4',
+               (f.result('later') == f.queued(1), r.returncode, r.stdout.strip(),
+                r.stderr.split('\n')[0].removeprefix(
+                    'opencode_junior: dropped the queued start of o/r#7: senior refused: ')),
+               (True, 0, 'orchestrator: queue empty', 'test 4 refuses o/r#7: closedBy'))
+
+
+def selftest_seat_requests_8(expect):
+    """Drain drops an issue that no lane may start on any more: not-json."""
+    with selftest_seat_requests_fixtures() as f:
+        f.put_issues(7)
+        f.put_test4()
+        f.put_brief()
+        f.inside(SEAT_ROLE, 'later', [f.call('later', *f.ask('--issue', 'o/r#7'))])
+        f.unreadable()
+        r = f.run('drain')
+        expect('seat request 5 drain drops an issue that no lane may start on any more: not-json',
+               (f.result('later') == f.queued(1), r.returncode, r.stdout.strip(),
+                r.stderr.split('\n')[0].removeprefix(
+                    'opencode_junior: dropped the queued start of o/r#7: senior refused: ')),
+               (True, 0, 'orchestrator: queue empty', 'o/r: the issue list is not JSON'))
+
+
+def selftest_seat_requests_9(expect):
+    """The same reading refuses the request itself, and the bound counts one owner's rows."""
+    with selftest_seat_requests_fixtures() as f:
+        f.put_issues(7)
+        f.put_test4('MERGED')
+        f.inside(SEAT_ROLE, 'taken', [f.call('taken', *f.ask('--issue', 'o/r#7'))])
+        expect('seat request 6 the same reading refuses the request itself',
+               (f.result('taken'), f.queue()),
+               (('2', 'opencode_junior: senior refused: test 4 refuses o/r#7: closedBy'), []))
+        scratch = f.mark('most.json')
+        rows = [f.orchestrator._row(mint_session(), who, 'l', pid) for who, pid in (
+            ('o', os.getpid()), ('o', 0), ('p', os.getpid()))]
+        f.orchestrator.save_state(scratch, {'rows': rows, 'queue': [], 'last_prune': None})
+        answers = [f.orchestrator.enqueue(scratch, {}, 'o', 'l', 'why', most)
+                   for most in (1, 2, 2, None)]
+        expect('seat request 9 the bound counts live rows and queued starts of that owner alone',
+               ([(one['position'], one['reason']) for one in answers],
+                len(f.orchestrator.snapshot(scratch)['queue'])),
+               ([(None, 'per_owner cap 1/1 for o, queued starts included'), (1, 'why'),
+                 (None, 'per_owner cap 2/2 for o, queued starts included'), (2, 'why')], 2))
+
+
+def selftest_seat_requests_10(expect):
+    """The form, the repository and the parent are held."""
+    with selftest_seat_requests_fixtures() as f:
+        f.put_issues(7)
+        f.put_test4()
+        f.put_brief()
+        form = ('1', 'opencode_junior: --request needs --detach, --agent senior-engineer or '
+                     '--agent lane, and --issue or --pull-request, and no --model or --session')
+        issue = ('--issue', 'o/r#7')
+        f.inside(SEAT_ROLE, 'forms', [
+            f.call('no-detach', *f.ask(*issue, detach=False)), f.call('no-target', *f.ask()),
+            f.call('model', *f.ask(*issue, '--model', FLASH)),
+            f.call('opus', *f.ask(*issue, '--model', CLAUDE_OPUS)),
+            f.call('role', *f.ask(*issue, role='junior-engineer')),
+            f.call('other', *f.ask('--issue', 'o/other#7')),
+            f.call('other-pr', *f.ask('--pull-request', 'o/other#7')),
+            f.call('parent', *f.ask(*issue, parent='none')), f.call('drain', 'drain')])
+        me = f.read('forms-me')
+        expect('seat request 7 the form, the repository and the parent are held',
+               ([f.result(n) for n in ('no-detach', 'no-target', 'model', 'opus', 'role')],
+                f.result('other'), f.result('other-pr'), f.result('parent'), f.result('drain'),
+                f.queue()),
+               ([form] * 5,
+                ('1', "opencode_junior: --issue o/other#7 is not this seat's repository o/r"),
+                ('1', "opencode_junior: --pull-request o/other#7 is not this seat's repository "
+                      'o/r'),
+                ('1', f"opencode_junior: a seat lane needs --parent {me}, the seat's own agent"),
+                ('1', 'opencode_junior: drain is refused inside a lane session: a session the '
+                      'launcher started cannot start another'), []))
+
+
+def selftest_seat_requests_11(expect):
+    """No other role and no caller outside a seat may ask."""
+    with selftest_seat_requests_fixtures() as f:
+        f.put_issues(7)
+        f.put_test4()
+        f.put_brief()
+        issue = ('--issue', 'o/r#7')
+        for role in ('shepherd', 'senior-engineer', AGENT):
+            f.inside(role, role, [f.call(role + '-ask', *f.ask('--pull-request', 'o/r#7'))])
+        outside = f.run('start', f.tree, f.brief, '--agent', 'lane', '--parent', 'none',
+                        '--detach', '--request', *issue)
+        only = ('opencode_junior: --request queues a start for a repo-owner seat that the launcher '
+                'started, and only from inside it')
+        expect('seat request 8 no other role and no caller outside a seat may ask',
+               ([f.result(role + '-ask') for role in ('shepherd', 'senior-engineer', AGENT)],
+                (outside.returncode, outside.stderr.split('\n')[0]), f.queue()),
+               ([('1', only)] * 3, (1, only), []))
 
 
 def selftest_shepherd_seniors(expect):
@@ -5529,6 +5759,18 @@ def selftest_token_ceiling(expect):
             state_file = orchestrator.default_state_path()
             hold = load_provider_hold()
             record_file = hold.path(state_file)
+            tokens_module = load_session_tokens()
+            expect('token ceiling weighted_total counts output at four times input',
+                   tokens_module.weighted_total(input=1000, output=1), 1004)
+            expect('token ceiling weighted_total counts a cache read at a fiftieth',
+                   tokens_module.weighted_total(cache_read=1000), 20)
+            expect('token ceiling weighted_total counts the measured session',
+                   tokens_module.weighted_total(input=3063490, output=141432, reasoning=209253,
+                                                cache_read=146631596), 7398862)
+            expect('token ceiling weighted_total of 150000000 input is unchanged',
+                   tokens_module.weighted_total(input=150000000), 150000000)
+            expect('token ceiling weighted_total of nothing is zero',
+                   tokens_module.weighted_total(), 0)
 
             def clear_record():
                 with contextlib.suppress(FileNotFoundError):
@@ -5656,7 +5898,7 @@ def selftest_token_ceiling(expect):
             lines = out.split('\n')
             expect('token ceiling a foreground start is stopped',
                    (code, 'exit stopped: token ceiling' in lines,
-                    'error token-ceiling: 1001 tokens, over [budget] session_tokens = 1000'
+                    'error token-ceiling: 1004 weighted tokens, over [budget] session_tokens = 1000'
                     in lines, free, err, pid is not None and gone(pid), taken < 30),
                    (1, True, True, True, '', True, True))
             scratch_top = os.path.join(tmp, 'cache', 'tmp', 'runs')
@@ -5666,10 +5908,10 @@ def selftest_token_ceiling(expect):
                    (True, []))
 
             code, out, err, free, _taken, session = foreground(
-                lambda s: [(s, None, {}), ('ses_child', s, {'input': 1001})], seconds=60)
+                lambda s: [(s, None, {}), ('ses_child', s, {'reasoning': 251})], seconds=60)
             expect('token ceiling a child session is counted',
                    (code, 'exit stopped: token ceiling' in out.split('\n'),
-                    'error token-ceiling: 1001 tokens, over [budget] session_tokens = 1000'
+                    'error token-ceiling: 1004 weighted tokens, over [budget] session_tokens = 1000'
                     in out.split('\n'), free, err), (1, True, True, True, ''))
 
             original_agent = ROUTES[AGENT]
@@ -5677,17 +5919,17 @@ def selftest_token_ceiling(expect):
             TRAILERS['gateway/ceiling-1214'] = {'name': 'Test', 'address': 'noreply@example.com'}
             try:
                 code, out, err, free, _taken, session = foreground(
-                    lambda s: [(s, None, {'input': 1001})], seconds=60)
+                    lambda s: [(s, None, {'cache_write': 1001})], seconds=60)
             finally:
                 ROUTES[AGENT] = original_agent
                 TRAILERS.pop('gateway/ceiling-1214', None)
             expect('token ceiling a gateway run has the ceiling too',
                    (code, 'exit stopped: token ceiling' in out.split('\n'),
-                    'error token-ceiling: 1001 tokens, over [budget] session_tokens = 1000'
+                    'error token-ceiling: 1001 weighted tokens, over [budget] session_tokens = 1000'
                     in out.split('\n'), free, err), (1, True, True, True, ''))
 
             code, out, err, free, _taken, session = foreground(
-                lambda s: [(s, None, {'cache_read': 1000})], seconds=0.8)
+                lambda s: [(s, None, {'input': 1000})], seconds=0.8)
             expect('token ceiling exactly the ceiling is not stopped',
                    (code, 'exit timeout' in out.split('\n'), free, 'cannot be read' in err),
                    (1, True, True, False))
@@ -5698,6 +5940,26 @@ def selftest_token_ceiling(expect):
             expect('token ceiling an unrelated session is not counted',
                    (code, 'exit timeout' in out.split('\n'), free, 'cannot be read' in err),
                    (1, True, True, False))
+
+            set_policy(tokens=150000000)
+            try:
+                code, out, err, free, _taken, session = foreground(
+                    lambda s: [(s, None, {'input': 3063490, 'output': 141432,
+                                          'reasoning': 209253, 'cache_read': 146631596})],
+                    seconds=0.8)
+                expect('token ceiling a cache-read-heavy session is not stopped',
+                       (code, 'exit timeout' in out.split('\n'), free, 'cannot be read' in err),
+                       (1, True, True, False))
+
+                code, out, err, free, _taken, session = foreground(
+                    lambda s: [(s, None, {'input': 150045771})], seconds=60)
+                expect('token ceiling a session of the same raw length is stopped',
+                       (code, 'exit stopped: token ceiling' in out.split('\n'),
+                        'error token-ceiling: 150045771 weighted tokens, over [budget] '
+                        'session_tokens = 150000000' in out.split('\n'), free, err),
+                       (1, True, True, True, ''))
+            finally:
+                set_policy()
 
             code, out, err, free, _taken, session = foreground(
                 lambda s: [], no_store=True, seconds=0.8)
@@ -5789,7 +6051,7 @@ def selftest_token_ceiling(expect):
             failure, code = failure_of(lambda: run_continue(continue_args(over_session)))
             orchestrator_after = (open(state_file, 'rb').read()
                                   if os.path.exists(state_file) else None)
-            message = (f'session {over_session} has used 1001 tokens, over [budget] '
+            message = (f'session {over_session} has used 1001 weighted tokens, over [budget] '
                        f'session_tokens = 1000; mint a fresh session for what is left')
             expect('token ceiling continue over the ceiling is refused',
                    (failure, code, open(session_path(over_session, '.json'), 'rb').read()
@@ -5904,7 +6166,7 @@ def selftest_token_ceiling(expect):
                             os.unlink(session_path(junior, ending))
 
             failure, code, out, exists, unchanged, same, junior = hand_off_case(1001)
-            message = (f'session {junior} has used 1001 tokens, over [budget] '
+            message = (f'session {junior} has used 1001 weighted tokens, over [budget] '
                        f'session_tokens = 1000; mint a fresh session for what is left')
             expect('token ceiling hand-off over the ceiling is refused',
                    (failure, code, out, exists, unchanged, same),
@@ -6823,8 +7085,10 @@ def selftest_steps(expect):
             (senior, ended('done'), False, ('final-review', 'junior-done')),
             (senior, ended('stopped'), False, ('repair', 'junior-stopped')),
             (senior, ended('failed'), False, ('repair', 'junior-failed')),
-            (senior, idle.brief(item, last, 'none', []), False, ('pick-up', 'idle-lane')),
-            (senior, idle.brief(item, last, 'none', ['o/r#8']), False, ('pick-up', 'idle-lane')),
+            (senior, idle.brief(item, last, 'none', [], None, 'senior', '2026-12-30T00:00:00Z'),
+             False, ('pick-up', 'idle-lane')),
+            (senior, idle.brief(item, last, 'none', ['o/r#8'], None, 'senior',
+                                '2026-12-30T00:00:00Z'), False, ('pick-up', 'idle-lane')),
             (senior, claude_brief('review', f'plan-review {url}'), False,
              ('plan-answer', 'plan-review')),
             (senior, claude_brief('review', f'final-review {url}'), False,
@@ -14972,7 +15236,7 @@ def selftest_claude_run_configuration(expect):
 RUN_SCOPE = run_scope
 
 
-def selftest(part=None):
+def selftest(part):
     """The self-test, with the agent ledger, the orchestrator state and policy, the config and the
     cache in a scratch directory."""
     names = ('AGENT_WORKFLOW_LEDGER', 'OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
@@ -16043,6 +16307,114 @@ def selftest_base(expect):
     config = os.environ.get('INSTALLATION_TOKEN_CONFIG')
     expect('selftest names a missing installation token configuration',
            bool(config) and not os.path.exists(config), True)
+
+    barrier = threading.Barrier(2, timeout=30)
+
+    def together(part):
+        try:
+            barrier.wait()
+        except threading.BrokenBarrierError:
+            return (1, '', '')
+        return (0, f'x selftest: {2 if part == "two" else 3} cases pass\n', '')
+
+    expect('selftest parts: two run at the same time and their counts add',
+           run_selftest_parts('x', ['two', 'three'], together, limit=2),
+           (0, 'x selftest: 5 cases pass\n', ''))
+
+    lock = threading.Lock()
+    state = {'running': 0, 'most': 0}
+
+    def counted(part):
+        with lock:
+            state['running'] += 1
+            state['most'] = max(state['most'], state['running'])
+        time.sleep(0.05)
+        with lock:
+            state['running'] -= 1
+        return (0, 'x selftest: 1 cases pass\n', '')
+
+    run_selftest_parts('x', ['a', 'b', 'c'], counted, limit=1)
+    expect('selftest parts: a limit of one runs one at a time', state['most'], 1)
+
+    def one_failed(part):
+        if part == 'bad':
+            return (1, '', 'boom\n')
+        return (0, 'x selftest: 1 cases pass\n', '')
+
+    code, out, err = run_selftest_parts('x', ['ok', 'bad'], one_failed, limit=2)
+    expect('selftest parts: a failed part fails the run with its stderr',
+           (code, out, 'boom' in err and 'part bad failed (exit status 1)' in err),
+           (1, '', True))
+
+    def no_summary(part):
+        return (0, 'hello\n', '')
+
+    code, out, err = run_selftest_parts('x', ['p'], no_summary, limit=1)
+    expect('selftest parts: a part with no summary fails',
+           (code, 'printed no summary' in err), (1, True))
+
+    def zero_cases(part):
+        return (0, 'x selftest: 0 cases pass\n', '')
+
+    code, out, err = run_selftest_parts('x', ['p'], zero_cases, limit=1)
+    expect('selftest parts: a part with a summary of no case fails',
+           (code, 'ran no case' in err), (1, True))
+
+    def killed(part):
+        return (-9, '', '')
+
+    code, out, err = run_selftest_parts('x', ['p'], killed, limit=1)
+    expect('selftest parts: a part ended by a signal names its status',
+           (code, 'exit status -9' in err), (1, True))
+
+    seen = []
+
+    def recorded(part):
+        seen.append(part)
+        return (0, 'opencode_junior selftest: 1 cases pass\n', '')
+
+    real_start = globals()['start_selftest_part']
+    globals()['start_selftest_part'] = recorded
+    out, err = io.StringIO(), io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = run_whole_selftest()
+    finally:
+        globals()['start_selftest_part'] = real_start
+    names = sorted(name for name, _ in SELFTEST_PARTS)
+    expect('selftest parts: the run with no part starts each part once',
+           (code, sorted(seen), out.getvalue(), err.getvalue()),
+           (0, names, f'opencode_junior selftest: {len(names)} cases pass\n', ''))
+
+    globals()['start_selftest_part'] = lambda part: (1, '', 'boom\n')
+    out, err = io.StringIO(), io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = run_whole_selftest()
+    finally:
+        globals()['start_selftest_part'] = real_start
+    expect('selftest parts: the run with no part passes a failure on',
+           (code, out.getvalue(), err.getvalue().count('boom')), (1, '', len(names)))
+
+    code, out, err = start_selftest_part('nope')
+    expect('selftest parts: a child runs the launcher with the part it is given',
+           (code, out, err.startswith("opencode_junior selftest: no part 'nope'")),
+           (1, '', True))
+
+    real_parts = SELFTEST_PARTS
+    real_missing = globals()['selftest_missing']
+    globals()['SELFTEST_PARTS'] = (('empty', lambda expect: None),)
+    globals()['selftest_missing'] = lambda part, labels: []
+    err = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            code = selftest_cases('empty')
+    finally:
+        globals()['SELFTEST_PARTS'] = real_parts
+        globals()['selftest_missing'] = real_missing
+    expect('selftest parts: a part that runs no case fails',
+           (code, 'empty: ran no case' in err.getvalue()), (1, True))
+
     selftest_parts_listed(expect)
 
 
@@ -16728,11 +17100,13 @@ def selftest_parts_listed(expect):
            sorted(name + '.txt' for name, _ in SELFTEST_PARTS))
 
 
-# The parts, in the order that the whole self-test runs them. `script/lint` runs each part as a check
-# of its own, by the names of the files in `SELFTEST_CASES`. A new function of cases gets a line
-# here and a file there. Names: `SELFTEST_PARTS`, `SELFTEST_CASES`, `selftest_base`,
-# `selftest_parts_listed`, `selftest_missing` and the names of the parts are provisional, minted
-# 2026-12-28 (UTC) by lane/690-split-launcher-selftest.
+# The parts, in the order that the whole self-test starts them and reports their failures.
+# `script/lint` runs each part as a check of its own, by the names of the files in `SELFTEST_CASES`.
+# A new function of cases gets a line here and a file there. Names: `SELFTEST_PARTS`,
+# `SELFTEST_CASES`, `selftest_base`, `selftest_parts_listed`, `selftest_missing` and the names of
+# the parts are provisional, minted 2026-12-28 (UTC) by lane/690-split-launcher-selftest.
+# The parts `routes-1` to `routes-15` and `seat-requests-1` to `seat-requests-11` are provisional,
+# minted 2026-12-30 (UTC) by lane/1002-fast-selftest-parts.
 SELFTEST_CASES = os.path.join(FIXTURES, 'cases')
 SELFTEST_PARTS = (
     ('base', selftest_base),
@@ -16745,10 +17119,34 @@ SELFTEST_PARTS = (
     ('hand-off', selftest_hand_off),
     ('chain', selftest_chain),
     ('shepherd-seniors', selftest_shepherd_seniors),
-    ('seat-requests', selftest_seat_requests),
+    ('seat-requests-1', selftest_seat_requests_1),
+    ('seat-requests-2', selftest_seat_requests_2),
+    ('seat-requests-3', selftest_seat_requests_3),
+    ('seat-requests-4', selftest_seat_requests_4),
+    ('seat-requests-5', selftest_seat_requests_5),
+    ('seat-requests-6', selftest_seat_requests_6),
+    ('seat-requests-7', selftest_seat_requests_7),
+    ('seat-requests-8', selftest_seat_requests_8),
+    ('seat-requests-9', selftest_seat_requests_9),
+    ('seat-requests-10', selftest_seat_requests_10),
+    ('seat-requests-11', selftest_seat_requests_11),
     ('busy', selftest_busy),
     ('capabilities', selftest_capabilities),
-    ('routes', selftest_routes),
+    ('routes-1', selftest_routes_1),
+    ('routes-2', selftest_routes_2),
+    ('routes-3', selftest_routes_3),
+    ('routes-4', selftest_routes_4),
+    ('routes-5', selftest_routes_5),
+    ('routes-6', selftest_routes_6),
+    ('routes-7', selftest_routes_7),
+    ('routes-8', selftest_routes_8),
+    ('routes-9', selftest_routes_9),
+    ('routes-10', selftest_routes_10),
+    ('routes-11', selftest_routes_11),
+    ('routes-12', selftest_routes_12),
+    ('routes-13', selftest_routes_13),
+    ('routes-14', selftest_routes_14),
+    ('routes-15', selftest_routes_15),
     ('routes-command', selftest_routes_command),
     ('flash-host', selftest_flash_host),
     ('route-file', selftest_route_file),
@@ -16791,7 +17189,7 @@ def selftest_missing(part, labels):
     return listed
 
 
-def selftest_cases(part=None):
+def selftest_cases(part):
     failures = []
     cases = 0
     labels = []
@@ -16804,18 +17202,21 @@ def selftest_cases(part=None):
             failures.append(f'{label}: got {got!r}, want {want!r}')
 
     names = [name for name, _ in SELFTEST_PARTS]
-    if part is not None and part not in names:
+    if part not in names:
         print(f'opencode_junior selftest: no part {part!r}; the parts are {", ".join(names)}',
               file=sys.stderr)
         return 1
     for name, run in SELFTEST_PARTS:
-        if part in (None, name):
+        if part == name:
             labels.clear()
             try:
                 run(expect)
             except Exception:
                 # The cases before it are printed too: what they found is often the cause (#674).
                 failures.append(f'{name}: ended early: {traceback.format_exc()}')
+                continue
+            if not labels:
+                failures.append(f'{name}: ran no case')
                 continue
             failures += [f'{name}: a case on its list did not run: {label}'
                          for label in selftest_missing(name, labels)]

@@ -249,6 +249,12 @@ user wrote is checked field by field before use: `model` must be a listed model 
 or Flash model, or null with a non-empty `capability` and `waiting`; `tried` when present is a
 list of strings.
 
+An entry may carry `rank`, the index of the level of its pull request in `triage.LEVELS`, written
+only by a pass before `next`. `add` writes no rank, and `return_review` keeps a stored rank when a
+new entry has none. `script/orchestrator.py` orders waiting reviews by rank, highest first, then
+by the oldest `queued` first, and reads a missing or damaged rank as medium
+(`REVIEW_RANK_DEFAULT`).
+
 The entry's `tried` gains its entry key as soon as the result line shows that a run has ended,
 before the pull request is read; a review that landed and counts removes the key and drops the
 entry as any does. After a low-risk run its `requested` becomes that time too, so that a review
@@ -273,7 +279,8 @@ read; `run` does not look. `add` also refuses a worktree in the scratch folder o
 (`script/run_scratch.py`), with exit 1, and queues nothing.
 
 `next` removes what it must, starts the waiting reviews that fit, those without a `waiting` text
-first and those with one after, each group in its present order, and returns at once: `event <pr>
+first and those with one after, each group in the order that `script/orchestrator.py` gives (rank
+highest first, then oldest queued), and returns at once: `event <pr>
 review-dropped <cause>`, `event <pr> review-started`, then `reviews waiting <n>`, with
 `(<reason>)` when one did not start. It exits 1 when it could not start a process and 2 when the
 fleet is paused. Each process it starts is `carry`, which drops an entry that is bad, whose pull
@@ -3026,6 +3033,7 @@ def selftest_queue(check, home):
                   [(f'{kind} https://github.com/o/r/pull/1\n',
                     launcher.CLAUDE_SONNET if kind == 'plan' else launcher.FLASH, 3000,
                     parents[0], owners[0], worktree, None, True)])
+            check(f'23: add writes no rank: {kind}', 'rank' in entries()[0], False)
             check(f'23: next starts it: {kind}', (call('next')[:2], [e['pid'] for e in entries()]),
                   ((0, [f'event {pr} review-started', 'reviews waiting 0']), [os.getpid()]))
 
