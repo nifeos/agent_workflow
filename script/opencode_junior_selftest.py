@@ -11647,11 +11647,26 @@ sys.exit(1)
         for name in os.listdir(sessions):
             if name.endswith(WAITING_START_MARK):
                 os.unlink(os.path.join(sessions, name))
+        now = datetime.datetime.now(datetime.timezone.utc)
+
+        def stamp(seconds):
+            return (now + datetime.timedelta(seconds=seconds)).strftime('%Y-%m-%dT%H:%M:%SZ')
+
         mark_session = session_id(23)
         write_state(os.path.join(sessions, mark_session + WAITING_START_MARK),
                     {'session': mark_session, 'agent': AGENT, 'target': 'o/r#23',
                      'capability': 'code-review',
-                     'waiting': 'no entry for code-review can answer: x', 'at': utc_now()})
+                     'waiting': 'no entry for code-review can answer: old', 'at': stamp(-10)})
+        newer_session = session_id(230)
+        write_state(os.path.join(sessions, newer_session + WAITING_START_MARK),
+                    {'session': newer_session, 'agent': AGENT, 'target': 'o/r#23',
+                     'capability': 'code-review',
+                     'waiting': 'no entry for code-review can answer: x', 'at': stamp(-5)})
+        other_session = session_id(235)
+        write_state(os.path.join(sessions, other_session + WAITING_START_MARK),
+                    {'session': other_session, 'agent': AGENT, 'target': 'o/r#235',
+                     'capability': 'lane',
+                     'waiting': 'no entry for lane can answer: y', 'at': stamp(-7)})
         invalid_marks = [
             (session_id(231), ['not', 'an', 'object']),
             (session_id(232), {'session': session_id(232), 'agent': AGENT,
@@ -11667,10 +11682,25 @@ sys.exit(1)
         for name, mark in invalid_marks:
             write_state(os.path.join(sessions, name + WAITING_START_MARK), mark)
         r = run('status')
-        lines = [line for line in r.stdout.split('\n') if line.startswith('start wait ')]
+        first_code = r.returncode
+        before = [line for line in r.stdout.split('\n') if line.startswith('start wait ')]
+        cfg = config_for('wait-clear.toml', AGENT, [(FLASH, True)])
+        start_r, _started = start('start', tree, brief_agent, '--parent', 'none', '--agent', AGENT,
+                                  '--detach', '--pull-request', 'o/r#23',
+                                  REPO_OWNER_CONFIG=cfg)
+        r = run('status')
+        after = [line for line in r.stdout.split('\n') if line.startswith('start wait ')]
+        with temp_env(env):
+            waits = recent_start_waits(datetime.datetime.now(datetime.timezone.utc))
         expect('capabilities: status names a waiting start',
-               (r.returncode, lines),
-               (0, ['start wait o/r#23 no entry for code-review can answer: x']))
+               (first_code, before, start_r.returncode, r.returncode, after,
+                [mark.get('target') for mark in waits]),
+               (0, ['start wait o/r#235 no entry for lane can answer: y',
+                    'start wait o/r#23 no entry for code-review can answer: x'],
+                0, 0, ['start wait o/r#235 no entry for lane can answer: y'], ['o/r#235']))
+        for name in os.listdir(sessions):
+            if name.endswith(WAITING_START_MARK):
+                os.unlink(os.path.join(sessions, name))
 
         # 24: the shipped defaults give each role the same model
         mc = load_model_capabilities()

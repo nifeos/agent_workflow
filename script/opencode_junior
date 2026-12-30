@@ -786,8 +786,11 @@ result['request']['owner'], result['request']['lane'], <waiting>)`, prints `orch
 `drain` began; an entry whose `Waiting` has no `provider` reason is dropped with `opencode_junior:
 dropped the queued start of <lane>: <err>`; `queued_start` copies the stored args and ignores any
 stored waiting. `WAITING_START_SECONDS = 3600` and `recent_start_waits(now)` read valid
-`<session>.waiting` marks from the last hour, oldest first, and `run_status` prints after the
-`refused` line `start wait <target> <waiting>`. After admission and `claim_directory`, directly
+`<session>.waiting` marks from the last hour, one mark for each `(target, agent)` pair, the newest
+for each, oldest first by its `at`, and `run_status` prints after the `refused` line `start wait
+<target> <waiting>`. `clear_start_waits(agent, target)` removes the waiting marks of that target
+and agent when the start is admitted, before `claim_directory`. After admission and
+`claim_directory`, directly
 before a foreground run or `detach`, a capability choice (no `--model`, `choice['entry']` not
 None, `args.pull_request` not None and not a reviewer started by `review_wait`) posts
 `model_capabilities.choice_text(choice)` on the pull request with `gh api -X POST
@@ -796,8 +799,9 @@ post prints one stderr line and never stops the start. A start that admission qu
 before posting, and `drain` posts when it admits the queued start. The names
 `MODEL_CAPABILITIES_PATH`, `load_model_capabilities`, `start_capability`, `start_non_public`,
 `brief_pull_requests`, `brief_head`, `origin_ref`, `check_review_listed`, `capability_tried`,
-`keep_waiting`, `start_target`, `choose_start`, `post_model_choice`, `WaitForModel`,
-`WAITING_START_MARK`, `WAITING_START_SECONDS`, `recent_start_waits`, `refuse_fallback_start` and
+`keep_waiting`, `clear_start_waits`, `start_target`, `choose_start`, `post_model_choice`,
+`WaitForModel`, `WAITING_START_MARK`, `WAITING_START_SECONDS`, `recent_start_waits`,
+`refuse_fallback_start` and
 the `fallback` argument of `refuse_claude_start` are provisional, minted 2026-12-30 (UTC) by
 lane/876-capability-launcher.
 
@@ -1221,8 +1225,9 @@ the fleet is paused or the provider is held, and 1 on bad usage or any failure.
 Name: provisional, minted 2026-12-13 (UTC) in nifeos/agent_workflow#37. Names
 `MODEL_CAPABILITIES_PATH`, `load_model_capabilities`, `start_capability`, `start_non_public`,
 `brief_pull_requests`, `brief_head`, `origin_ref`, `check_review_listed`, `capability_tried`,
-`keep_waiting`, `start_target`, `choose_start`, `post_model_choice`, `WaitForModel`,
-`WAITING_START_MARK`, `WAITING_START_SECONDS`, `recent_start_waits`, `refuse_fallback_start` and
+`keep_waiting`, `clear_start_waits`, `start_target`, `choose_start`, `post_model_choice`,
+`WaitForModel`, `WAITING_START_MARK`, `WAITING_START_SECONDS`, `recent_start_waits`,
+`refuse_fallback_start` and
 the `fallback` argument of `refuse_claude_start` are provisional, minted 2026-12-30 (UTC) by
 lane/876-capability-launcher.
 
@@ -5793,6 +5798,7 @@ def start_run(args, admitted, held):
             if requested_by is not None:
                 print(f'requested {session}')
             return 0
+    clear_start_waits(role, start_target(args))
     writes = role in WRITING_ROLES and issue is None
     try:
         claim_directory(state_path, session, args.worktree, writes,
@@ -6802,12 +6808,30 @@ def recent_refusals(now):
     return [mark for _when, mark in found]
 
 
+def clear_start_waits(agent, target):
+    """Remove the waiting marks of `target` and `agent`. Name: provisional, minted 2026-12-30 (UTC)
+    by lane/876-capability-launcher."""
+    directory = os.path.dirname(session_path('x', WAITING_START_MARK))
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return
+    for name in names:
+        if not name.endswith(WAITING_START_MARK):
+            continue
+        path = os.path.join(directory, name)
+        mark = read_state(path)
+        if isinstance(mark, dict) and mark.get('agent') == agent and mark.get('target') == target:
+            with contextlib.suppress(OSError):
+                os.unlink(path)
+
+
 def recent_start_waits(now):
     """The waiting marks whose `at` is 0 to under `WAITING_START_SECONDS` seconds before the aware
-    `now`, the oldest first. A folder it cannot list gives []; a mark that is not an object, whose
-    `at` is not a time of `utc_now`'s form, or whose `session`, `agent`, `target`, `capability` or
-    `waiting` is not a string is skipped. Name: provisional, minted 2026-12-30 (UTC) by
-    lane/876-capability-launcher."""
+    `now`, one mark for each `(target, agent)` pair, the newest for each, oldest first by its `at`.
+    A folder it cannot list gives []; a mark that is not an object, whose `at` is not a time of
+    `utc_now`'s form, or whose `session`, `agent`, `target`, `capability` or `waiting` is not a
+    string is skipped. Name: provisional, minted 2026-12-30 (UTC) by lane/876-capability-launcher."""
     directory = os.path.dirname(session_path('x', WAITING_START_MARK))
     try:
         names = os.listdir(directory)
@@ -6833,8 +6857,12 @@ def recent_start_waits(now):
         age = (now - when).total_seconds()
         if 0 <= age < WAITING_START_SECONDS:
             found.append((when, mark))
-    found.sort(key=lambda pair: pair[0])
-    return [mark for _when, mark in found]
+    newest = {}
+    for when, mark in found:
+        key = (mark['target'], mark['agent'])
+        if key not in newest or when > newest[key][0]:
+            newest[key] = (when, mark)
+    return [mark for _when, mark in sorted(newest.values(), key=lambda pair: pair[0])]
 
 
 def minted_under(ids, records, junior, session):
