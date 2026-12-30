@@ -23,11 +23,14 @@ items, which are taken from the lines of the lane. The list of causes, CAUSES, i
 goes through the `gh` login of the host, with which a pass already writes owner lines and hold
 issues.
 
-The bounds. A pass posts at most ASKS comments, each with one label request. A lane gets at most one
-ask for one cause of one event, and none while an ask there has no ruling, so each further ask needs
-a ruling by a trusted author first. After an ask about a cause in SECURITY a lane gets no other ask
-about its Sonnet senior. The pass never adds `needs-architect`, and it never reads, repeats or
-removes `blocked` or `needs-owner`.
+The bounds. A pass posts at most ASKS comments, each with one label request. The label request
+carries `HOLDS[kind]` and, for an ask that fails the two-way test, `needs-architect`, and the pass
+then removes `architect-ruled`. A failed label write fails the pass: no second comment is posted,
+and a label that was not set stays missing until a person adds it. A lane gets at most one ask for
+one cause of one event, and none while an ask there has no ruling, so each further ask needs a
+ruling by a trusted author first. After an ask about a cause in SECURITY a lane gets no other ask
+about its Sonnet senior. The pass never removes or repeats `needs-architect`, `blocked` or
+`needs-owner`.
 
 GitHub is the memory of an ask. The comment carries its cause and its event on lines of their own,
 and `asked` reads them, so that a pass that dies after the post, a lost `pass.json`, a dropped entry
@@ -50,11 +53,14 @@ wording of `script/opencode_junior`, and no test compares them, so a change ther
 here. The count of refused starts and the cause of an entry do not name the kind of senior, so a
 Sonnet lane that gets the label `security` with no new event keeps them. Where the repository has
 no label `needs-owner`, the post relies on GitHub to create it, which was not tested; GitHub would
-then pick its color, and the owner's label repair corrects that.
+then pick its color, and the owner's label repair corrects that. In nifeos/agent_workflow the
+`needs-architect` gate counts an ask only from an author who can write and, for a bot, is in
+`[trust] bots`, so on a host whose `gh` login is the agents' App the gate replaces `needs-architect`
+with the hold once.
 
 Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#526: this module, `ASKS`,
 `SONNET_ASK`, `REFUSED`, `CAUSES`, `SECURITY`, `RUNS`, `REASONS`, `EVENT`, `cause_of`, `event_of`,
-`sonnet_text`, `asked`, `post` and the words `asked`, `ask-failed`, `ask-label-failed` and
+`sonnet_text`, `asked`, `post` and the words `asked`, `ask-failed` and
 `ask-cap`. Provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495: `OPUS_ASK`,
 `ASKED_BY`, `NAMES`, `FULL`, `CLOSE`, `CLEAR`, `cause_text`, `plain`, `passes_by`, `opus_text`,
 `text_of` and the cause `list`. Provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495:
@@ -63,7 +69,8 @@ Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#526: this mo
 (UTC) in nifeos/agent_workflow#544: the event `wait <items> <time>`. `HOLDS` is provisional,
 minted 2026-12-28 (UTC) in nifeos/agent_workflow#808. The issue ask's `ISSUE_ASK`, `NAMES` for
 `issue`, `ISSUE_CAUSES`, `cause_text` for `issue` and `issue_text` are provisional, minted
-2026-12-29 (UTC) in nifeos/agent_workflow#943.
+2026-12-29 (UTC) in nifeos/agent_workflow#943. `FAILS` and `architect_ask` are provisional, minted
+2026-12-30 (UTC) in nifeos/agent_workflow#948.
 """
 
 import re
@@ -102,6 +109,9 @@ ISSUE_CAUSES = {
               'its host has the reasons',
 }
 SECURITY = ('security-label', 'security-issue', 'security-file', 'security-body')
+FAILS = re.compile(
+    r'^Fails the two-way test:[ \t]*(one-way door|security and trust|money|outward step'
+    r'|public name|standing approval)[;:.,][ \t]+\S', re.M | re.I)
 # how a refusal begins that says the lane moves (RUNS), and one that says the host is full (FULL)
 RUNS = ('a senior already runs or waits on ', 'a Sonnet senior already runs on ',
         'a Claude senior already runs on ')
@@ -163,6 +173,11 @@ def event_of(event):
     """`event` of a step without its ruling, or None when that is not a form that is published."""
     part = event.split(' ruled ')[0]
     return part if EVENT.fullmatch(part) else None
+
+
+def architect_ask(text):
+    """True when the ask `text` carries a valid `Fails the two-way test:` line."""
+    return isinstance(text, str) and FAILS.search(text) is not None
 
 
 def _account(kind, due, key, event):
@@ -277,21 +292,33 @@ def asked(node, kind, key, event, fallback, trusted):
     return False
 
 
-def post(round_, passing, pull_request, text, kind):
-    """Comment `text` on `pull_request`, which may be an issue, and label it with the hold of
-    `kind`; whether the comment was posted."""
+def post(round_, passing, pull_request, text, kind, posted):
+    """Comment `text` on `pull_request`, which may be an issue, label it with the hold of `kind`
+    and, for an ask that fails the two-way test, `needs-architect`, remove an `architect-ruled`
+    left from an earlier ruling, and call `posted` once the comment is posted."""
     repository, _, number = pull_request.partition('#')
     path = f'repos/{repository}/issues/{number}'
     try:
         round_.read(round_.gh_read, 'api', '-X', 'POST', path + '/comments', '-f', 'body=' + text)
     except passing.ReadFailed as err:
         round_.count('ask-failed', f'{pull_request} {err}')
-        return False
+        return
+    posted()
+    labels = [HOLDS[kind]]
+    if architect_ask(text):
+        labels.append('needs-architect')
+    args = ['api', '-X', 'POST', path + '/labels']
+    for label in labels:
+        args += ['-f', 'labels[]=' + label]
     try:
-        round_.read(round_.gh_read, 'api', '-X', 'POST', path + '/labels', '-f',
-                    'labels[]=' + HOLDS[kind])
+        round_.read(round_.gh_read, *args)
     except passing.ReadFailed as err:
-        # not tried again, since the comment holds the lane. On an issue it holds nothing: the
-        # count of runs or of refused starts does
-        round_.count('ask-label-failed', f'{pull_request} {err}')
-    return True
+        raise round_.junior.Failure(f'{pull_request}: ask labels not set: {err}')
+    if architect_ask(text):
+        try:
+            round_.read(round_.gh_read, 'api', '-X', 'DELETE',
+                        path + '/labels/architect-ruled')
+        except passing.ReadFailed as err:
+            if 'HTTP 404' not in str(err):
+                raise round_.junior.Failure(
+                    f'{pull_request}: architect-ruled not removed: {err}')

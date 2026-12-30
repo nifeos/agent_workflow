@@ -468,10 +468,10 @@ A triage-only run is an owner run whose brief's first line after any `Agent:` li
 ## Asks
 
 You are the independent reviewer of every ask in your repository, and you rule its two-way doors.
-Apart from the labelers of nifeos/nife and nifeos/record, the labeler of the crates (`label.yml` of
-partsfoundry/crate-workflows) and the merge drain of nifeos/nife, only you add `needs-architect`,
-and the architect never rules a two-way door (`skills/writing/SKILL.md`, "Asking for a ruling",
-which holds the test and its categories).
+Apart from `script/orchestrator_asks.py`, the labelers of nifeos/nife and nifeos/record, the labeler
+of the crates (`label.yml` of partsfoundry/crate-workflows) and the merge drain of nifeos/nife, only
+you add `needs-architect`, and the architect never rules a two-way door (`skills/writing/SKILL.md`,
+"Asking for a ruling").
 
 An ask is held by `needs-owner` on an issue and by `blocked` on a pull request. "The ask's hold"
 below is the one the item carries.
@@ -712,7 +712,7 @@ is left, and act by the verdict:
   lines; an ask from before this rule landed may lack the second, and then you look yourself. When
   the reason does not hold for the options that are left, and the hold is not a labeler hold, the
   label was wrong: remove it, rule the ask, and file an escaped defect against the role that added
-  the label (`skills/escaped-defects/SKILL.md`).
+  the label (`skills/escaped-defects/SKILL.md`), unless `script/orchestrator_asks.py` set it.
 - `owner` with `no-ask` in place of the URL: the item carries `needs-architect` and no ask. Unless
   it is a labeler hold, remove `needs-architect` and any `architect-ruled` left from an earlier
   ruling, and put the ask on the item yourself, or rule the question when it is a two-way door. A
@@ -748,12 +748,12 @@ once, leave the labels as they are, and post again an open ask that is older tha
 `asks` takes a ruling to answer every older ask. Only then run `ruling.py apply <owner>/<repo>#<N>`:
 it removes `needs-architect` and adds `architect-ruled`. `ruling.py` reads the item and its comments
 under the trust gate (`trust.py`): a `Ruling:` line from an untrusted author is ignored and changes
-nothing. A trusted ruling prints the ruling to record.
+nothing. A trusted ruling prints the ruling to record. Then remove the ask's hold as "To rule" says.
 
-When the decision-maker rules outside GitHub, for example by updating an App installation,
-whoever he tells comments `Ruling: <what he ruled or did>` on the item, then removes
-`needs-architect` and adds `architect-ruled`. On a pull request with a labeler hold, that swap waits
-as `apply` does above.
+When the decision-maker rules outside GitHub, for example by updating an App installation, whoever
+he tells comments `Ruling: <what he ruled or did>` on the item, then removes `needs-architect`, adds
+`architect-ruled` and removes the ask's hold as "To rule" says. On a pull request with a labeler
+hold, that swap waits as `apply` does above.
 
 When the architect answers a confirmation with `Ruling: yes`, record the answer that its `Ask:`
 line gives, with the link to the ask, and not the word `yes`.
