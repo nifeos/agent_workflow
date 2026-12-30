@@ -54,9 +54,10 @@
    scope, unless the work is mechanical (the last paragraph of this step) and is not a security
    lane. Name no `--model`: the model comes from the capability settings (`[models.capabilities]` in the
    repo-owner configuration), whose defaults are the models named here: Claude Sonnet 5.6 for a
-   plan review of a lane that is not security work, DeepSeek V4.1 Flash 1214 for a low-risk final
-   review (`script/review_wait class <owner>/<repo>#<N>` says whether it is one), and Claude Opus
-   5.6 for every other review. The Claude models run under Claude Code. Any other reviewer on
+   plan review of a lane that is not security work or a repeat plan review of a security lane,
+   DeepSeek V4.1 Flash 1214 for a low-risk final review (`script/review_wait class
+   <owner>/<repo>#<N>` says whether it is one), and Claude Opus 5.6 for every other review. The
+   Claude models run under Claude Code. Any other reviewer on
    Flash 1214 is not a plan or final review. You start the reviewer
    yourself through the launcher, the one way an agent starts a session: from a checkout of
    nifeos/agent_workflow, in one foreground shell call whose tool timeout is 3600000 ms, run
@@ -65,8 +66,9 @@
    with a waiter on the reviewer's exit. It prints `review-landed <url>` when a review lands,
    `review-missing` when the reviewer ended and left no review that counts (a failure:
    report it and start no second reviewer for that wait), `review-queued` when no slot is free,
-   when no entry of the capability can answer, or when a first `plan-review` entry or low-risk run
-   left no review with too little time for the next entry (in all cases the review starts without
+   when no entry of the capability can answer, or when a first `plan-review` or
+   `security-plan-review-again` entry or low-risk run left no review with too little time for the
+   next entry (in all cases the review starts without
    you: post the wait, release the owner line and end, as below), and `review-refused` when the launcher
    started none for another reason. A review starts again on the next entry of its capability when
    one leaves no review or cannot answer, including a low-risk review that left the class while it

@@ -341,10 +341,10 @@ for a start that a session, a shell or a shepherd makes:
 
 ## Security lanes
 
-A security lane has the engineer, the junior, the returns and the limits of every other lane. Its
-class picks its reviewers: `script/review_wait` gives its plan review and its final review to Claude
-Opus, and the launcher refuses a reviewer on another model when the brief names the pull request in
-a form that it reads. The class is the test in the docstring of
+A security lane has the engineer, junior, returns and limits of every other lane. Its class picks
+its reviewers: `script/review_wait` gives a repeat plan review to Claude Sonnet 5.6 and each other
+review to Claude Opus, and the launcher refuses another model when the brief names the pull request
+in a form that it reads. The class is the test in the docstring of
 `script/senior_model`; a lane in doubt is a security lane.
 
 When a listed file or the closed issue shows the class, the agent that routes the lane adds the label
