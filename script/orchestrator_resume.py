@@ -184,7 +184,7 @@ def read_look(junior, module, passes, state, now, table, earlier=None):
              if (entry.get('args') or {}).get('agent') != junior.REVIEW_ROLE]
     return {'table': table, 'states': passes.session_states(junior),
             'rows': writing + (earlier['rows'] if earlier else []),
-            'state': dict(state, rows=rows, queue=queue),
+            'state': dict(state, rows=rows, queue=queue, helpers=[]),
             'waiting': [entry.get('args') or {} for entry in queue] + handed,
             'memory': round_.memory, 'ids': ids, 'records': records}
 
@@ -775,6 +775,13 @@ def selftest(expect, junior, module, passes, stopping, say, scratch, person):
         with_row('b', dir=os.path.join(made.home, 'a'), writes=True)(made)
         known('lane')
 
+    def helper_in_tree(made):
+        state = module.snapshot()
+        state.setdefault('helpers', []).append(dict(
+            module._row(name('h'), 'o', 'l', os.getpid()), slot=name('a'),
+            dir=made.record()['worktree']))
+        module.save_state(module.default_state_path(), state)
+
     def parented(made):
         ids, at = junior.load_agent_id(), junior.load_agent_id().default_ledger()
         parent = ids.mint(at, None, 'opencode', handle=name('p'))
@@ -788,6 +795,7 @@ def selftest(expect, junior, module, passes, stopping, say, scratch, person):
             ('all taken', 1, 9, with_row('b'), 'slots full 1/1'),
             ('the cap of its owner', 9, 1, with_row('b', 'opencode@h/a'), 'per_owner cap 1/1'),
             ('a busy worktree', 9, 9, busy, 'still runs in'),
+            ('a helper in its worktree', 9, 9, helper_in_tree, None),
             ('a stopped fleet', 9, 9, lambda made: module.set_stopped(),
              'the fleet is paused since'),
             ('its launcher', 9, 9, lambda made: made.hold(name('a')), 'a launcher runs it')):

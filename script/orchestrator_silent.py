@@ -51,7 +51,7 @@ def live_runs(junior, module, state):
     A run is going when its row's pid is alive, or when a launcher holds its session lock and no
     live row names that session.
     """
-    live = [row for row in state['rows']
+    live = [row for row in module.live_rows(state)
             if module.is_alive(row.get('pid')) and isinstance(row.get('session'), str)]
     found = [(row['session'], row) for row in live]
     named = {session for session, _row in found}

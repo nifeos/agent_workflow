@@ -348,7 +348,7 @@ RULES = {
         "waited on (nifeos/agent_workflow#294)",
         "start it with `script/opencode_junior start`; a plan or final review is a "
         "`pull-request-reviewer` started with `--agent pull-request-reviewer --parent <your "
-        "agent id>` and the reviewer's model, as agents/lane.md says"),
+        "agent id>` and the reviewer's model, as agents/tasks/senior-engineer/specify.md says"),
     "kill-by-name": (
         "never `pkill`, `killall`, `killall5`, `skill` or `fuser -k` (`--kill`), and never "
         "`xargs` into one",
@@ -1438,8 +1438,12 @@ def launch_answer(ids, ledger, event):
     harness = identity(event)[0]
     # opencode's `subagent` tool and Claude Code's Agent tool name the type by different keys
     key = "agent" if harness == "opencode" else "subagent_type"
-    agent = ids.mint(ledger, parent, harness, agent_type=_text(tool_input.get(key)),
+    role = _text(tool_input.get(key))
+    agent = ids.mint(ledger, parent, harness, agent_type=role,
                      tool_use_id=_text(event.get("tool_use_id")))
+    found = ids.launch_step(role, prompt)
+    if found is not None:
+        ids.add_run(ledger, agent, found[0], ids.named_item(prompt) or "none", found[1])
     changed = dict(tool_input, prompt=ids.brief_line(agent, parent) + "\n\n" + prompt)
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": changed}}
 
@@ -2573,6 +2577,21 @@ def agent_id_cases(ids, tmp, check):
     check("13f an opencode subagent call binds the child session from the result",
           second is not None and records()[second["agent"]]["handle"] == "ses_second"
           and second["agent_type"] == "technical-writer" and rows() == before + 2)
+    known = len(ids.read_rows(ledger, ("run",)))
+    for use, text, role in (("s1", "plan https://github.com/o/r/pull/7", "pull-request-reviewer"),
+                            ("s2", "Carry it out.", "junior-engineer"),
+                            ("s3", "Go on with o/r#7.", "senior-engineer"),
+                            ("s4", "plan o/r#7", "Explore")):
+        answer({"hook_event_name": "PreToolUse", "tool_name": "Agent", "harness": "opencode",
+                "session_id": "ses_parent", "tool_use_id": use,
+                "tool_input": {"prompt": text, "agent": role}})
+    made = [ids.by_tool_use(records(), use) for use in ("s1", "s2", "s3", "s4")]
+    check("13f2 an Agent call whose prompt names its step gets a run row, and any other gets none",
+          None not in made
+          and [(row["agent"], row["step"], row["subject"], row["reason"])
+               for row in ids.read_rows(ledger, ("run",))[known:]]
+          == [(made[0]["agent"], "plan-review", "o/r#7", "plan"),
+              (made[1]["agent"], "build", "none", "hand-off")])
     before = rows()
     resumed = dict(op_launch, tool_use_id="o3",
                    tool_input=dict(op_launch["tool_input"], sessionID="ses_review"))

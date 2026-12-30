@@ -4,12 +4,12 @@
     script/opencode_junior mint --parent <uuid|none>
     script/opencode_junior start <worktree> <brief-file> (--parent <uuid|none> | --session ID)
                                  [--agent ROLE] [--model PROVIDER/MODEL] [--title TITLE]
-                                 [--timeout SECONDS] [--line]
+                                 [--timeout SECONDS] [--line] [--slot SESSION]
                                  [--pull-request OWNER/REPO#N | --issue OWNER/REPO#N]
                                                 (foreground, --agent senior-engineer|lane only)
                                  [--detach (--pull-request OWNER/REPO#N | --repository OWNER/REPO |
                                            --issue OWNER/REPO#N)]
-                                 [--rank N]
+                                 [--rank N] [--step STEP --reason WORD]
     script/opencode_junior start <worktree> <brief-file> --parent <uuid|none> --agent shepherd
                                  --detach [--model PROVIDER/MODEL] [--title TITLE]
                                  [--timeout SECONDS]
@@ -224,6 +224,20 @@ junior, with the parent and the model of its row: the id must be `ses_` and 26 l
 digits, with no state file yet and an opencode row in the ledger whose handle it is, and `--model`
 is refused with it. So a senior can write the junior's owner string on the lane before the junior
 starts. `continue` mints nothing; the junior keeps its ID.
+
+THE STEP. Each `start` and each `continue` appends a run row to the agent ledger that says what the
+run is for: its step between an issue and its merge, the pull request or issue, and the reason
+(`script/agent_id`, "THE STEP"; nifeos/agent_workflow#630). A detached run's state file holds the
+same as `step`, `subject` and `reason`. The launcher reads the step and the reason from the role and
+the first line of the brief. `--step` and `--reason`, always together, name them for a brief that
+begins another way; no caller needs them for a brief that a pass writes. `start` refuses, before it
+mints, queues or writes anything, a brief that gives no step, and a senior or a reviewer whose start
+and brief name no pull request or issue. A queued start keeps the two options, and one that was
+queued without a step before this rule goes on as `pick-up` for the reason `unstated`. A `continue`
+is never refused for this: a message that names no event counts as `repair` for a junior, a writer
+or a senior, as `code-review` for a reviewer, and as the one step of any other role. `start_fields`,
+`write_run`, `--step`, `--reason`, the three keys, `selftest_steps` and the self-test part `steps`
+are provisional, minted 2026-12-29 (UTC) by lane/630-step-costs.
 
 `--detach` runs the launcher in a new session (a double fork and `setsid`), away from the caller,
 and returns once it is running; it prints `session <id>` and `state <path>`. The state file,
@@ -548,6 +562,21 @@ pull request on this host (`refuse_second_senior`). Its `wait` brief opens `<rol
 and its `hand-off` is refused. Another role, `--session` and a Claude model stay refused, and so
 does this start in any other launched session but a shepherd's, which is queued (above).
 
+THE CLAIMS (nifeos/agent_workflow#920). Before a detached issue start, the launcher claims the
+issue on GitHub for this host's fleet (`script/fleet_claim.py`): a comment on the issue itself,
+whose last line is the marker `<!-- fleet-claim: kind=issue target=<owner>/<repo>#<N>
+fleet=<fleet> -->` under the visible line `Fleet `<fleet>` claims the issue `<target>` for 60
+minutes.`. It reads the live claims first: when the earliest is this fleet's it posts nothing and
+goes on; when it is another fleet's it posts nothing and refuses; otherwise it posts a claim, reads
+the comments back, and deletes its own comment when another fleet's is older. A claim counts for 60
+minutes from its comment's time; it is not renewed or released, and `handover` (#918) does not
+release the old fleet's claims. Every detached issue start by a lane role claims the issue, whatever
+the model, a pass's included; the refusal is `SeniorRefused`, exit 2 with `opencode_junior: claim
+refused: ...`, before admission, a slot, a state file or a ledger row. A non-detached start and a
+start with `--pull-request` make no claim. The seat claim in the pass and the launcher is Part 2
+(#983). The names `FLEET_CLAIM_PATH`, `FLEET_OWNER_PATH` and `claim_start` are provisional, minted
+2026-12-29 (UTC) in nifeos/agent_workflow#920.
+
 `start <dir> <brief> --agent pull-request-reviewer --parent <uuid> [--model M]` is another start
 allowed inside a launcher session (nifeos/agent_workflow#294): a lane's senior starts its plan or
 final reviewer in the foreground and waits for it. The launcher allows it only when its nearest
@@ -599,6 +628,33 @@ This launcher still starts no session
 through `script/sandbox` and mints no role token for any role; a reviewer gets what every launched
 session gets. Every session it starts finds `script/session_path/gh` before the real `gh`: it sends
 the reads that `script/gh_reads.py` names with a read-only App token, and the rest with the login.
+
+A reviewer's start may name `--slot <session>` (nifeos/agent_workflow#890): only for `start`, role
+`pull-request-reviewer`, in the foreground, with no `--session`, the value matching `SESSION_FORM`,
+and with the caller outside every session, else `--slot needs a foreground start of a
+pull-request-reviewer` or `--slot is for the helper server of a slot, outside every session`. With
+one, `agent_of_session(slot)` must be `--parent`, else `--slot needs --parent <agent>, the agent of
+that slot`; admission is `admit_helper` into the slot's helpers, never queued, and a refusal prints
+`helper not admitted (<reason>); a helper is never queued`. `status` prints each helper after the
+rows as `helper <session> slot=<slot> owner=<owner> started=<time> pid=<pid> agent=<role>
+alive=<yes|no> dir=<path>`, with `dir=` last, and a helper is not listed under `continues`.
+`claim_directory` and `run_stop` read `live_rows`, as do `script/stable_worktree`,
+`script/orchestrator_silent.py`, `script/orchestrator_pass.py`,
+`script/orchestrator_resume.py` and `script/orchestrator_stop.py`.
+
+HELPERS IN A SLOT. With `helpers_per_slot` over 0 in the host's policy (`script/orchestrator.py`),
+`serves_helpers` is true for a detached role of `LANE_ROLES` with no seat: the opencode senior or
+lane, or the Claude Sonnet senior of a `STOP sonnet-fallback` lane; no senior runs on Claude Opus.
+`launch` starts the helper server beside it (`start_helper_server`: `[sys.executable, '-I',
+<script/helper>, 'serve', <session>]` with standard input and output from `/dev/null`, for at most
+30 seconds), after it has written `ok` to its caller and before `work()`, when `register_pid` found
+a row; a `continue` has no row and gets no server. It swallows every failure and prints it on
+stderr, which is `<session>.launcher`, and a senior never fails to start because of it.
+`launcher_notes(..., helper=False)` gives those sessions `HELPER_NOTE` (the `script/helper review`
+call, its exits and the path of `script/helper`) right before `SCRATCH_NOTE`. `helper_limit` reads
+`helpers_per_slot` as `token_ceiling` reads `session_tokens`. The names `--slot`, `helper_limit`,
+`serves_helpers`, `start_helper_server`, `HELPER_NOTE`, `HELPER_PATH`, the `helper` line and
+`script/helper` are provisional, minted 2026-12-29 (UTC) by lane/772-slot-is-an-issue.
 
 THE CLAUDE LIMIT. No start reads how much of the Claude subscription is left: the start of a
 standard Opus senior that did goes with nifeos/agent_workflow#867; for every other one, a start is
@@ -686,7 +742,8 @@ one whose mark is a day old, and what an earlier removal left, and takes no furt
 seconds. `start` and `hand-off` refuse a worktree inside `<cache>/tmp/runs` with exit 1:
 `<directory> is in the scratch folder of a run, which is removed when that run ends; use a clone or
 a worktree outside <top>`. Every role that holds a shell gets `SCRATCH_NOTE` as its last launcher
-note at `start`, and `continue` repeats no such note. `script/review_wait add` starts nothing and
+note at `start`, and `continue` repeats no such note. A detached senior with a helper server
+(`serves_helpers`) gets `HELPER_NOTE` right before it. `script/review_wait add` starts nothing and
 makes the same refusal before it queues.
 
 `wait <session>` waits, reading the state file and testing the lock, until the detached junior ends
@@ -1067,7 +1124,9 @@ whose first event is late, the hand-off that starts it once more, each refusal o
 second end of a lane, `last_event` in `status` and the `held` line.
 
 It also runs `status` over a store that the case writes: the reasoning lines, a window with no
-step, a store that cannot be read, and `status --line`, which does not read it.
+step, a store that cannot be read, and `status --line`, which does not read it. It also checks THE
+STEP: the brief of every kind that a pass or the canary writes, the refused starts, the two options,
+and what a start, a queued start and a `continue` record.
 
 Exit 0 on success, 2 when `wait` times out, `continue` cannot find the session under the worktree,
 the fleet is paused or the provider is held, and 1 on bad usage or any failure.
@@ -1088,7 +1147,9 @@ runs on the model of its first start, but with the default title. When opencode 
 first run, `continue` of it is refused, so what is left goes to a fresh junior.
 opencode records 0 reasoning tokens for each step of a run on `vercel/`, so `per_step` reads 0.0
 there, and the `reasoning` lines compare only for one provider and model. Claude Code runs have no
-`reasoning` line, since their steps are not in opencode's store.
+`reasoning` line, since their steps are not in opencode's store. A `continue` that is refused after
+its run row is written, because the session is locked, leaves a row with no run. A junior that runs
+in the foreground and whose brief names no pull request has the subject `none`.
 The store that the launcher reads for a run that waits is opencode's own, and so is its
 schema. A run that a person makes with opencode itself is not held. Outside a launched session,
 `stop` takes the caller's `--parent` as given. A run whose parent has ended can be stopped by no
@@ -1255,7 +1316,23 @@ still refuses. The test for another senior reads session states, so it does not 
 without `--detach`, which writes none, nor a detached one between its admission and its state file;
 the owner line is the guard there. An issue start checks again just before admission, but two
 starts within the moment between that second check and the state file can both pass, and a
-foreground `--issue` start is not seen by the guard. Two `drain` runs at one moment can each start one of two queued
+foreground `--issue` start is not seen by the guard. The issue claim stops another fleet: a fleet
+whose earliest live claim is another fleet's refuses with `claim refused: issue <issue> is claimed
+by <holder>`. Two sessions of one fleet both pass the claim, and two starts within the moment
+between the local guard and the state file still need that local guard. The claim's own BUGS are
+the launcher's too: claim comments accumulate on the issue and reading them is paginated over every
+comment; a failed read-back leaves the posted claim until its 60 minutes end; `handover` (#918)
+does not release the old fleet's claims; the age of a claim is measured from GitHub's `created_at`
+against this host's clock, so a host whose clock is ahead or behind reads a claim stale early or
+late; and a claim comment edited by another trusted account is not detected. A claim is made before
+admission, so a start that is then refused, queued or fails leaves its claim until its 60 minutes
+end. Another fleet does not start the work in that time; the same fleet can. A queued start claims
+again when `drain` starts it, and is dropped when another fleet holds the claim by then or when
+GitHub cannot be read. A start without `--detach` neither makes nor reads a claim. An owner session
+whose harness runs background commands starts its lanes that way (`agents/repo-owner.md`, "The
+top-up"), so such a start and another fleet's start can both go on. A start that goes on with a live
+claim of its own fleet does not renew it. When that claim ends before the lane has a pull request
+that closes the issue, another fleet can claim the issue and start it too. Two `drain` runs at one moment can each start one of two queued
 seniors of one pull request, and the owner line is the guard there; the copied brief of a queued
 senior is not removed; a requested start is not tested against a senior on the same issue that was
 started without `--detach`, which writes no state; its directory can be gone when `drain` starts
@@ -1351,6 +1428,7 @@ RUN_SCRATCH_PATH = os.path.join(ROOT, 'script', 'run_scratch.py')
 SHORT_WAIT_PATH = os.path.join(ROOT, 'script', 'short_wait.py')
 SONNET_FALLBACK_PATH = os.path.join(ROOT, 'script', 'sonnet_fallback.py')
 REVIEW_WAIT_PATH = os.path.join(ROOT, 'script', 'review_wait')
+HELPER_PATH = os.path.join(ROOT, 'script', 'helper')
 STALE_LANES_PATH = os.path.join(ROOT, 'script', 'stale_lanes')
 HEAVY_PATH = os.path.join(ROOT, 'script', 'heavy')
 SENIOR_MODEL_PATH = os.path.join(ROOT, 'script', 'senior_model')
@@ -1358,6 +1436,9 @@ SENIOR_MODEL_PATH = os.path.join(ROOT, 'script', 'senior_model')
 SECURITY_SENIOR_PATH = os.path.join(ROOT, 'script', 'security_senior.py')
 # Name: provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#556.
 STANDARD_SENIOR_PATH = os.path.join(ROOT, 'script', 'standard_senior.py')
+# Names: provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#920.
+FLEET_CLAIM_PATH = os.path.join(ROOT, 'script', 'fleet_claim.py')
+FLEET_OWNER_PATH = os.path.join(ROOT, 'script', 'fleet_owner.py')
 # The commands that start or continue a run, so that they follow the promoted commit.
 FOLLOWS = ('start', 'continue', 'drain', 'junior-start', 'probe')
 # The commands that refuse a bad route file, the file that `OPENCODE_CONFIG` names, before they
@@ -1436,6 +1517,17 @@ SCRATCH_NOTE = ("Launcher note (script/opencode_junior): TMPDIR is this run's ow
                 'It is removed when the run ends, and that of a junior-engineer up to a day later. '
                 'Put a clone or a worktree that must outlive the run, such as the one a lane works '
                 'in, outside it: no run starts and no junior is handed off in a scratch folder.')
+# Name: provisional, minted 2026-12-29 (UTC) by lane/772-slot-is-an-issue.
+HELPER_NOTE = ("Launcher note (script/opencode_junior): this session can get a review without "
+               'ending. This replaces what a note above or your definition says about starting a '
+               'reviewer and about posting WAITING plan-review or WAITING final-review. Take the '
+               'lane first, so that the pull request names your owner string. Then run `{helper} '
+               'review plan <owner>/<repo>#<N> <worktree>`, or `final` in place of `plan`, as the '
+               'last command of its shell call, with no pipe after it. Exit 76 means that the '
+               'review still runs: run exactly the same command again at once, with no other call '
+               'and no text before it. Exit 0 names the review: answer it in this session. Exit 2 '
+               'means that the reviewer ended and left no review: report it. At any other exit, do '
+               'what your definition says.')
 # The model of a lane whose plan was sent back twice (nifeos/agent_workflow#418), where a lane role
 # runs on it only from the proof of `refuse_sonnet_start`, and a declined senior has no fallback.
 # A reviewer runs on it too, only for a plan review of a lane that is not security work
@@ -2458,6 +2550,22 @@ def call_seconds(orchestrator):
         return orchestrator.load_policy(announce=False)['call_seconds']
     except orchestrator.Error as err:
         raise Failure(str(err))
+
+
+def helper_limit(orchestrator):
+    """The `helpers_per_slot` of the host's policy, which `orchestrator` reads.
+    Name: provisional, minted 2026-12-29 (UTC) by lane/772-slot-is-an-issue."""
+    try:
+        return orchestrator.load_policy(announce=False)['helpers_per_slot']
+    except orchestrator.Error as err:
+        raise Failure(str(err))
+
+
+def serves_helpers(orchestrator, role, detach, seat_session):
+    """Whether this detached role gets a helper server beside its session.
+    Name: provisional, minted 2026-12-29 (UTC) by lane/772-slot-is-an-issue."""
+    return (bool(detach) and role in LANE_ROLES and seat_session is None
+            and helper_limit(orchestrator) > 0)
 
 
 def run_scope(memory, session):
@@ -3942,14 +4050,18 @@ def follow_on(state):
                               'chain', state['session']])
 
 
-def detach(path, state, work, again=None):
+def detach(path, state, work, again=None, helper=False):
     sys.stdout.flush()
     sys.stderr.flush()
     reader, writer = os.pipe()
     pid = os.fork()
     if pid != 0:
         os.close(writer)
-        deadline = time.monotonic() + 30
+        # A loaded host can take a long time to fork the launcher and load its modules. The limit
+        # ends the wait for a child that hangs; one that fails closes the pipe at once. It stays
+        # below the `START_SECONDS` of script/canary (120) and script/orchestrator_pass.py (300),
+        # so that they get this error and do not have to stop the launcher.
+        deadline = time.monotonic() + 90
         data = b''
         while True:
             remaining = deadline - time.monotonic()
@@ -3976,7 +4088,7 @@ def detach(path, state, work, again=None):
         if os.fork() != 0:
             code = 0
         else:
-            code = launch(path, state, work, writer, again)
+            code = launch(path, state, work, writer, again, helper=helper)
             follow_on(state)
     except BaseException:
         pass
@@ -4054,7 +4166,23 @@ def hand_on(state, again):
         'requested': utc_now(), 'by': session, 'role': AGENT}, again['text'])
 
 
-def launch(path, state, work, writer, again=None):
+def start_helper_server(state):
+    """Start the helper server beside this detached senior; swallow every failure and print it on
+    stderr. Name: provisional, minted 2026-12-29 (UTC) by lane/772-slot-is-an-issue."""
+    try:
+        result = subprocess.run(
+            [sys.executable, '-I', HELPER_PATH, 'serve', state['session']],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+            timeout=30)
+        if result.returncode != 0:
+            detail = (result.stderr or b'').decode('utf-8', 'replace').strip()
+            print(f'opencode_junior: helper server did not start (exit {result.returncode})'
+                  + (f': {detail}' if detail else ''), file=sys.stderr)
+    except Exception as err:
+        print(f'opencode_junior: helper server did not start: {err}', file=sys.stderr)
+
+
+def launch(path, state, work, writer, again=None, helper=False):
     orchestrator = load_orchestrator()
     started = False
     # The state file names this process, so a signal can come before `run_child` has its handlers
@@ -4070,7 +4198,7 @@ def launch(path, state, work, writer, again=None):
         os.dup2(out, 2)
         take_lock(path[:-len('.json')] + '.lock')
         try:
-            orchestrator.register_pid(state['session'], os.getpid())
+            found_row = orchestrator.register_pid(state['session'], os.getpid())
         except orchestrator.Error as err:
             raise Failure(str(err))
         state['launcher_pid'] = os.getpid()
@@ -4078,6 +4206,8 @@ def launch(path, state, work, writer, again=None):
         os.write(writer, b'ok\n')
         os.close(writer)
         started = True
+        if found_row and helper:
+            start_helper_server(state)
         text, exit_code, code = work()
         state.update(status='ended', ended=utc_now(), exit=code, summary=text)
         if code == NO_EVENT:
@@ -4205,23 +4335,25 @@ def read_only_note(role):
             f'Your last message is your report.')
 
 
-def launcher_notes(role, host, agent, line, model=None):
+def launcher_notes(role, host, agent, line, model=None, helper=False):
     """The notes above a brief: the owner and trailer notes for a role that writes, and one saying
     it is read-only for a role that does not, since that role commits nothing. A Claude Code
     reviewer gets the trailer note, since it takes no lane and so has no owner to be told of, and
     on Claude Sonnet SONNET_REVIEW_NOTE too. A Claude senior gets its owner note, the trailer note
-    and SENIOR_NOTE. Every role with a shell gets SCRATCH_NOTE last at `start`."""
+    and SENIOR_NOTE. Every role with a shell gets SCRATCH_NOTE last at `start`; with `helper`, the
+    opencode senior and lane and the Claude Sonnet senior get HELPER_NOTE right before it."""
+    extra = [HELPER_NOTE.format(helper=HELPER_PATH)] if helper else []
     if read_only(role):
         return [read_only_note(role)]
     if claude_senior(model, role):
         return [owner_note(host, agent, 'claude-code'), trailer_note(line),
-                SENIOR_NOTE.format(name=CLAUDE_SENIORS[model]), SCRATCH_NOTE]
+                SENIOR_NOTE.format(name=CLAUDE_SENIORS[model]), *extra, SCRATCH_NOTE]
     if model == CLAUDE_SONNET and role == REVIEW_ROLE:
-        return [trailer_note(line), SONNET_REVIEW_NOTE, SCRATCH_NOTE]
+        return [trailer_note(line), SONNET_REVIEW_NOTE, *extra, SCRATCH_NOTE]
     if model in CLAUDE_CODE_MODELS:
-        return [trailer_note(line), SCRATCH_NOTE]
+        return [trailer_note(line), *extra, SCRATCH_NOTE]
     return [owner_note(host, agent), trailer_note(line, replaces=host_route(role, model)),
-            SCRATCH_NOTE]
+            *extra, SCRATCH_NOTE]
 
 
 def continue_message(model, message, role=AGENT):
@@ -4730,8 +4862,9 @@ def refuse_taken_issue(issue):
 
 def refuse_issue_start(issue):
     """Raise SeniorRefused when no ordinary lane starts on `issue`: the proof of
-    `script/security_senior.py` refuses it or it cannot be read. Name: provisional, minted
-    2026-12-29 (UTC) in nifeos/agent_workflow#943."""
+    `script/security_senior.py` refuses it or it cannot be read. Reads `[pass] start_backlog` and
+    passes it to the proof, so an issue in `Backlog` is refused when the setting is false. Name:
+    provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#943."""
     try:
         repository, _, digits = issue.rpartition('#')
         number = int(digits)
@@ -4741,12 +4874,32 @@ def refuse_issue_start(issue):
         settings = triage.config.load()
         lists = trust.load_trust(settings, run=gh_read)
         security = load_beside('security_senior', SECURITY_SENIOR_PATH)
+        start_backlog = load_orchestrator().load_policy(announce=False).get('start_backlog', True)
         reason, _time, _found = security.issue_start_refusal(
-            repository, number, triage, deps, trust, settings, lists, gh_read)
+            repository, number, triage, deps, trust, settings, lists, gh_read,
+            start_backlog=start_backlog)
     except Exception as err:
         reason = ' '.join(str(err).split())[:200]
     if reason is not None:
         raise SeniorRefused(f'senior refused: {reason}')
+
+
+def claim_start(issue):
+    """Claim `issue` on GitHub for this fleet before the start; SeniorRefused otherwise. Name:
+    provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#920."""
+    try:
+        fleet_owner = load_beside('fleet_owner', FLEET_OWNER_PATH)
+        fleet_claim = load_beside('fleet_claim', FLEET_CLAIM_PATH)
+        settings = load_repo_script('config').load()
+        trust = load_repo_script('trust')
+        lists = trust.load_trust(settings, run=gh_read)
+        fleet = fleet_owner.local_fleet()
+        allowed, holder = fleet_claim.claim_issue(gh_read, issue, fleet, lists, utc_clock())
+    except Exception as err:
+        reason = ' '.join(str(err).split())[:200]
+        raise SeniorRefused(f'claim refused: issue {issue}: {reason}')
+    if not allowed:
+        raise SeniorRefused(f'claim refused: issue {issue} is claimed by {holder}')
 
 
 def proof_modules():
@@ -5087,6 +5240,32 @@ def refuse_private_lane(lane, issue=False):
         raise SeniorRefused(f'senior refused: {reason}')
 
 
+def start_fields(ids, args, role, brief, admitted):
+    """`(step, subject, reason)` of a start."""
+    issue = getattr(args, 'issue', None)
+    step, reason = getattr(args, 'step', None), getattr(args, 'reason', None)
+    if step is None:
+        step, reason = (ids.launch_step(role, brief, issue=issue is not None)
+                        or (('pick-up', 'unstated') if admitted is not None else (None, None)))
+    if step is None:
+        raise Failure(f'the brief does not say which step this {role} is for: begin it with an '
+                      f'event line that script/agent_id lists ("THE STEP"), or give --step '
+                      f'<{"|".join(ids.STEPS)}> and --reason <word>')
+    subject = (args.pull_request or issue or getattr(args, 'repository', None)
+               or ids.named_item(brief) or 'none')
+    if subject == 'none' and role in (*LANE_ROLES, REVIEW_ROLE):
+        raise Failure(f'the start of a {role} names no pull request or issue')
+    return step, subject, reason
+
+
+def write_run(ids, agent, fields):
+    """Append the run row of `agent` to the agent ledger."""
+    try:
+        ids.add_run(ids.default_ledger(), agent, *fields)
+    except (ids.LedgerError, OSError) as err:
+        raise Failure(str(err))
+
+
 def run_start(args, admitted=None):
     held = []
     try:
@@ -5113,6 +5292,11 @@ def start_run(args, admitted, held):
     rank = getattr(args, 'rank', None)
     brief = read_text(args.brief, 'brief')
     ids = load_agent_id()
+    slot = getattr(args, 'slot', None)
+    if slot is not None:
+        slot_agent = agent_of_session(slot)
+        if getattr(args, 'parent', None) != slot_agent:
+            raise Failure(f"--slot needs --parent {slot_agent or 'unknown'}, the agent of that slot")
     silent = None
     if args.session:
         if not re.fullmatch(SESSION_FORM, args.session):
@@ -5172,6 +5356,7 @@ def start_run(args, admitted, held):
         parent = parent_arg(args.parent)
         owner = owner_of(ids, parent)
         session = admitted['session'] if admitted is not None else mint_session()
+    fields = start_fields(ids, args, role, brief, admitted)
     proof_issue = (args.detach and issue is not None and seat_session is None
                    and requested_by is None and swept_by is None and role in LANE_ROLES)
     if (swept_by is not None or requested_by is not None or seat_session is not None
@@ -5194,6 +5379,8 @@ def start_run(args, admitted, held):
         refuse_new_lane(orchestrator, issue)
     if proof_issue or (seat_session is not None and issue is not None):
         refuse_second_senior(issue, session)
+    if args.detach and issue is not None and role in LANE_ROLES:
+        claim_start(issue)
     if admitted is None:
         try:
             policy = orchestrator.load_policy()
@@ -5209,7 +5396,9 @@ def start_run(args, admitted, held):
                        'pull_request': args.pull_request, 'parent': args.parent,
                        'agent': args.agent, 'repository': repository, 'rank': rank,
                        'line': bool(getattr(args, 'line', False)),
-                       'issue': issue, 'swept_by': swept_by, 'requested_by': requested_by}
+                       'issue': issue, 'swept_by': swept_by, 'requested_by': requested_by,
+                       'step': getattr(args, 'step', None),
+                       'reason': getattr(args, 'reason', None)}
             if issue is not None:
                 lane = issue
             elif repository:
@@ -5240,20 +5429,26 @@ def start_run(args, admitted, held):
                     raise Failure(f"not admitted ({decision['reason']}); nothing was queued")
             else:
                 # A reviewer is never queued, so a queued request does not hold it back.
-                admitting = (dict(policy, order=orchestrator.ORDER)
-                             if role == REVIEW_ROLE else policy)
-                decision = orchestrator.admit(
-                    admitting, state_path, request, session,
-                    SEAT_OWNER.format(repository=repository) if repository else owner,
-                    lane, pid=os.getpid(),
-                    queue=(seat_session is None and reviewer_of is None and not handed_off
-                           and role != REVIEW_ROLE))
+                if slot is not None:
+                    decision = orchestrator.admit_helper(
+                        policy, state_path, session, slot, owner, lane, pid=os.getpid())
+                else:
+                    admitting = (dict(policy, order=orchestrator.ORDER)
+                                 if role == REVIEW_ROLE else policy)
+                    decision = orchestrator.admit(
+                        admitting, state_path, request, session,
+                        SEAT_OWNER.format(repository=repository) if repository else owner,
+                        lane, pid=os.getpid(),
+                        queue=(seat_session is None and reviewer_of is None and not handed_off
+                               and role != REVIEW_ROLE))
         except orchestrator.GateClosed as err:
             raise Refusal(str(err))
         except orchestrator.Error as err:
             raise Failure(str(err))
         if not decision['admitted'] and seat_session is not None:
             raise Failure(f"not admitted ({decision['reason']}); a seat lane is never queued")
+        if not decision['admitted'] and slot is not None:
+            raise Failure(f"helper not admitted ({decision['reason']}); a helper is never queued")
         if not decision['admitted'] and role == REVIEW_ROLE:
             raise Failure(f"not admitted ({decision['reason']}); script/review_wait run queues a "
                           f"plan or final reviewer, and any other is started again when a slot "
@@ -5277,10 +5472,12 @@ def start_run(args, admitted, held):
         raise
     if not args.session:
         agent = mint_junior(ids, session, parent, model, role)
+    write_run(ids, agent, fields)
     host = local_host()
     title = args.title or f'junior {os.path.basename(os.path.abspath(named))}'
+    helper = serves_helpers(orchestrator, role, args.detach, seat_session)
     message = '\n'.join([ids.brief_line(agent, parent),
-                         *launcher_notes(role, host, agent, line, model)])
+                         *launcher_notes(role, host, agent, line, model, helper=helper)])
     run_args = ['--session', session, '--title', title, *model_args(model),
                 '--', message + '\n\n' + brief]
     prompt = message + '\n\n' + brief
@@ -5330,7 +5527,7 @@ def start_run(args, admitted, held):
              'pull_request': args.pull_request,
              'repository': repository,
              'issue': issue, 'seat_session': seat_session,
-             'agent': role,
+             'agent': role, 'step': fields[0], 'subject': fields[1], 'reason': fields[2],
              'model': model, 'host': flash,
              'base': git_out(args.worktree, 'rev-parse', 'HEAD'),
              'runs': 1, 'status': 'running', 'launcher_pid': None,
@@ -5348,7 +5545,8 @@ def start_run(args, admitted, held):
 
     try:
         return detach(session_path(session, '.json'), state, work,
-                      again={'kind': 'start', 'timeout': args.timeout, 'text': brief})
+                      again={'kind': 'start', 'timeout': args.timeout, 'text': brief},
+                      helper=helper)
     except BaseException:
         try:
             orchestrator.release(session, state_path)
@@ -5372,11 +5570,14 @@ def queued_start(entry):
     args.agent = stored.get('agent')
     args.repository = stored.get('repository')
     args.issue = stored.get('issue')
+    args.slot = stored.get('slot')
     args.seat_session = None
     args.reviewer_of = None
     args.swept_by = stored.get('swept_by')
     args.requested_by = stored.get('requested_by')
     args.rank = stored.get('rank')
+    args.step = stored.get('step')
+    args.reason = stored.get('reason')
     args.line = bool(stored.get('line'))
     args.session = stored.get('session') if args.parent is None else None
     return args
@@ -5742,6 +5943,7 @@ def run_status(args, count=None, now=None, refresh=True):
     try:
         reviews = orchestrator.reviews(state)
         waiting = orchestrator.waiting_reviews(state)
+        helper_rows = orchestrator.helpers(state)
         remaining, measured = orchestrator.credit_state()
     except orchestrator.Error as err:
         raise Failure(str(err))
@@ -5801,14 +6003,22 @@ def run_status(args, count=None, now=None, refresh=True):
               f"last_event={row_last_event(row['pid'], row['started'])} pid={row['pid']} "
               f"agent={row_agent(row)} target={row_target(row)} alive={row_alive(row)} "
               f"dir={status_row_directory(row)}")
+    for row in helper_rows:
+        print(f"helper {row['session']} slot={row['slot']} owner={row['owner']} "
+              f"started={row['started']} pid={row['pid']} agent={row_agent(row)} "
+              f"alive={row_alive(row)} dir={status_row_directory(row)}")
     held = running_sessions()
     try:
         later = orchestrator.snapshot(orchestrator.default_state_path())
     except orchestrator.Error as err:
         raise Failure(str(err))
     # A start admitted since the first snapshot is a row, not a `continue`.
-    named = {row['session'] for snapshot in (state, later) for row in snapshot['rows']
-             if orchestrator.is_alive(row['pid'])}
+    try:
+        named = {row['session'] for snapshot in (state, later)
+                 for row in orchestrator.live_rows(snapshot)
+                 if orchestrator.is_alive(row['pid'])}
+    except orchestrator.Error as err:
+        raise Failure(str(err))
     continues = [session for session in held if session not in named]
     print(f'continues {len(continues)}')
     for session in continues:
@@ -5934,7 +6144,7 @@ def claim_directory(state_path, session, directory, writes, checked, handed_off=
         """The sessions of the writing runs that hold their lock in the directory, save those
         that a live row with a `writes` key names: the row answers for such a run."""
         try:
-            rows = orchestrator.snapshot(state_path)['rows']
+            rows = orchestrator.live_rows(orchestrator.snapshot(state_path))
         except orchestrator.Error as err:
             raise Failure(str(err))
         named = {row.get('session') for row in rows
@@ -5958,7 +6168,7 @@ def claim_directory(state_path, session, directory, writes, checked, handed_off=
             with orchestrator.locked(state_path):
                 state = orchestrator.load_state(state_path)
                 if checked:
-                    live = [row for row in state['rows']
+                    live = [row for row in orchestrator.live_rows(state)
                             if row.get('session') != session
                             and orchestrator.is_alive(row.get('pid'))]
                     known = {row.get('session') for row in live if 'writes' in row}
@@ -5968,7 +6178,7 @@ def claim_directory(state_path, session, directory, writes, checked, handed_off=
                     busy = busy or next((other for other in held if other not in known), None)
                 if busy is None:
                     changed = False
-                    for row in state['rows']:
+                    for row in orchestrator.live_rows(state):
                         if row.get('session') == session:
                             row.update(dir=real, writes=writes)
                             changed = True
@@ -6070,6 +6280,13 @@ def run_continue(args):
         print(f'opencode_junior: {args.session} ran on {recorded}, which has no trailer row here; '
               f'it goes on with {model}', file=sys.stderr)
     run_args = ['--session', args.session, *model_args(model), '--', message]
+    stored = state or {}
+    step, reason = ids.launch_step(role, given, continued=True)
+    subject = (stored.get('pull_request') or stored.get('issue') or stored.get('repository')
+               or ids.named_item(given) or 'none')
+    agent = agent_of_session(args.session)
+    if agent is not None:
+        write_run(ids, agent, (step, subject, reason))
     if not args.detach:
         fd = take_lock(session_path(args.session, '.lock'))
         try:
@@ -6093,7 +6310,8 @@ def run_continue(args):
             sys.stdout.write(text)
         return exit_code
     state.update(runs=state['runs'] + 1, status='running', agent=role, model=model, host=host,
-                 started=utc_now(), ended=None, exit=None, summary=None, launcher_pid=None)
+                 started=utc_now(), ended=None, exit=None, summary=None, launcher_pid=None,
+                 step=step, subject=subject, reason=reason)
     return detach(session_path(args.session, '.json'), state,
                   lambda: run_junior(binary, args.worktree, run_args, args.timeout, role,
                                      override=override, host=host, ceiling=ceiling,
@@ -6527,14 +6745,18 @@ def run_stop(args, table=None, pid=None, state_path=None, stopping=None, grace=N
         snapshot = orchestrator.snapshot(state_path or orchestrator.default_state_path())
     except orchestrator.Error as err:
         raise Failure(str(err))
-    row = next((r for r in snapshot['rows'] if r.get('session') == session), None)
+    try:
+        rows = orchestrator.live_rows(snapshot)
+    except orchestrator.Error as err:
+        raise Failure(str(err))
+    row = next((r for r in rows if r.get('session') == session), None)
     if stopping is None:
         stopping = load_beside('orchestrator_stop', ORCHESTRATOR_STOP_PATH)
     processes = process_arguments() if table is None else table
     launcher = stopping.launcher_pid(sys.modules[__name__], session, row, processes)
     if launcher is None:
         raise Failure(f'cannot tell which process runs session {session}; nothing signalled')
-    if any(r.get('pid') == launcher and r.get('session') != session for r in snapshot['rows']):
+    if any(r.get('pid') == launcher and r.get('session') != session for r in rows):
         raise Failure(f'pid {launcher} runs another session; nothing signalled')
     mark_path = session_path(session, STOP_MARK)
     mark = read_state(mark_path) or {}
@@ -7257,11 +7479,14 @@ def parse(argv):
         repository = None
         rank = None
         issue = None
+        slot = None
         seat_session = None
         reviewer_of = None
         swept_by = None
         request = False
         requested_by = None
+        step = None
+        reason = None
         line = False
 
     if not argv:
@@ -7276,7 +7501,7 @@ def parse(argv):
         raise Failure(f'unknown subcommand {command!r}')
     flags = {'start': ('--model', '--title', '--timeout', '--session', '--detach',
                        '--pull-request', '--parent', '--agent', '--repository', '--rank',
-                       '--issue', '--line', '--request'),
+                       '--issue', '--slot', '--line', '--request', '--step', '--reason'),
              'continue': ('--model', '--timeout', '--detach', '--line'),
              'wait': ('--timeout', '--line'),
              'mint': ('--parent',), 'agent': (), 'check': (), 'drain': (), 'probe': (),
@@ -7298,6 +7523,8 @@ def parse(argv):
         elif arg == '--request' and arg in flags:
             ns.request = True
             i += 1
+        elif arg == '--slot' and arg not in flags:
+            raise Failure('--slot needs a foreground start of a pull-request-reviewer')
         elif arg.startswith('--'):
             if arg not in flags or i + 1 >= len(rest):
                 raise Failure(f'bad option {arg}')
@@ -7335,6 +7562,14 @@ def parse(argv):
     if ns.pull_request is not None:
         if not re.fullmatch(PULL_REQUEST_FORM, ns.pull_request):
             raise Failure(f'bad --pull-request {ns.pull_request!r}')
+    if (ns.step is None) != (ns.reason is None):
+        raise Failure('--step and --reason go together')
+    if ns.step is not None:
+        ids = load_agent_id()
+        if ns.step not in ids.STEPS:
+            raise Failure(f'bad --step {ns.step!r}: one of {", ".join(ids.STEPS)}')
+        if not ids.REASON_FORM.fullmatch(ns.reason):
+            raise Failure(f'bad --reason {ns.reason!r}: one lower-case word, with hyphens')
     if ns.repository is not None and not re.fullmatch(REPOSITORY_FORM, ns.repository):
         raise Failure(f'bad --repository {ns.repository!r}')
     if ns.rank is not None and ns.repository is None:
@@ -7364,6 +7599,12 @@ def parse(argv):
             raise Failure('--issue needs --agent senior-engineer or --agent lane')
         if ns.detach and ns.model != CLAUDE_OPUS and inside_lane_session():
             ns.seat_session = seat_of_caller(ns.issue, ns.parent)
+    if ns.slot is not None and (
+            command != 'start' or ns.agent != REVIEW_ROLE or ns.detach or ns.session is not None
+            or not re.fullmatch(SESSION_FORM, ns.slot)):
+        raise Failure('--slot needs a foreground start of a pull-request-reviewer')
+    if ns.slot is not None and inside_lane_session():
+        raise Failure('--slot is for the helper server of a slot, outside every session')
     if (command == 'start' and ns.detach and ns.pull_request is not None
             and ns.agent in LANE_ROLES and ns.session is None
             and ns.model not in CLAUDE_CODE_MODELS and inside_lane_session() and inside_seat()):

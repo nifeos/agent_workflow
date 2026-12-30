@@ -9,9 +9,10 @@ variable is unset, the policy is `$XDG_CONFIG_HOME/agent_workflow/orchestrator.t
 `DEFAULTS` and says so once on stderr. A found file overlays `DEFAULTS` key by key; an unknown
 section or key, or a value of the wrong type or range, is refused. The keys are `slots`,
 `per_owner`, `disk_floor_gb`, `reserve_usd`, `unfinished_limit`, `unfinished_exempt`,
-`claude_seniors`, `claude_standard_until`, `flash_host`, `run_memory`, `prune_command`, `order`,
-`minutes_per_rank`, `starts_per_day`, `seat_first`, `seat_skip`, `seats_max`, `new_work_status` and
-`session_tokens`; `load_policy` adds `source`, the path it read or `built-in-defaults`.
+`claude_seniors`, `claude_standard_until`, `flash_host`, `run_memory`, `helpers_per_slot`,
+`prune_command`, `order`, `minutes_per_rank`, `starts_per_day`, `seat_first`, `seat_skip`,
+`seats_max`, `new_work_status`, `start_backlog` and `session_tokens`; `load_policy` adds `source`,
+the path it read or `built-in-defaults`.
 
 `[host]` `unfinished_limit` and `unfinished_exempt` are read by the launcher's cap on unfinished
 pull requests (`script/unfinished_cap.py`). `unfinished_limit` is an integer at least 0 and is 24
@@ -52,6 +53,13 @@ adds it only once every checkout on the host that starts runs has this code, and
 one goes back behind it. The name `run_memory` is provisional, minted 2026-12-28 (UTC) by
 lane/629-run-memory-limit.
 
+`[host]` `helpers_per_slot` is an integer at least 0 and is 0 when absent, from `CAP_DEFAULTS`.
+Over 0 a detached senior gets a helper server beside its session and may run reviews in its slot
+(`script/helper`, README "Helpers in a slot"). A checkout older than the key refuses a whole policy
+file that holds it (`unknown key`), so a person adds it only once every checkout on the host that
+starts runs has this code, and takes it out before one goes back behind it. The name
+`helpers_per_slot` is provisional, minted 2026-12-29 (UTC) by lane/772-slot-is-an-issue.
+
 `[pass]` `starts_per_day` is read by `script/orchestrator pass` and `chain`, is an integer at least 0
 (0 means that neither starts anything) and is 200 when absent, from `PASS_DEFAULTS`. It counts the
 starts that passes and chains made in the last 24 hours. It does not count what a started run starts
@@ -70,7 +78,8 @@ repository owners it seats, from `PASS_DEFAULTS`. `seat_first` and `seat_skip` a
 repositories of `seat_first` before the others, in that order, save a repository with a due
 `main-red` issue, which comes before them, and one with an issue that open pull requests wait for,
 which comes after it, and seats none of `seat_skip`, which wins over
-`seat_first`. `seat_skip` also keeps a pass from starting a lane from an issue there.
+`seat_first`. `seat_skip` keeps passes from seating there, but does not apply to the issue-start
+step (it covers every repository of both organizations; nifeos/agent_workflow#943).
 The launcher does not read it, so a start by hand is not refused for it.
 `script/opencode_junior status --line` leaves the repositories of `seat_skip` out of its launchable
 count.
@@ -87,6 +96,12 @@ new work while the gateway says that only a dearer route is open ("NEW WORK" in
 script/orchestrator_pass.py). A launcher and a pass from a checkout older than the key refuse a
 policy file that holds it (`unknown key`), so a person adds it only once every checkout that the
 host runs from has this code, and takes it out before one goes back behind it.
+
+`[pass]` `start_backlog` is read by `script/orchestrator pass` and the launcher's issue proof. It
+is true when absent, from `PASS_DEFAULTS`, and false keeps issues whose status is `Backlog` from
+starting. It is the switch for nifeos/agent_workflow#853 part 6 once the open issues are sorted. A
+checkout from before the key refuses the whole file (`unknown key`) as with the other pass keys.
+The name is provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#943.
 
 `[budget]` `session_tokens` is the most tokens that one opencode session and every session below
 it may use before the launcher ends the run and refuses to continue it, over all its runs, with
@@ -105,7 +120,8 @@ way back if seniors end their turn instead of calling again.
 
 Name: provisional, `starts_per_day`, minted 2026-12-22 (UTC) by lane/388-orchestrator-pass;
 `seat_first`, `seat_skip` and `seats_max`, minted 2026-12-23 (UTC) by lane/388-pass-seat-policy;
-`new_work_status`, minted 2026-12-26 (UTC) by lane/696-hold-new-work; `[budget]` and
+`new_work_status`, minted 2026-12-26 (UTC) by lane/696-hold-new-work; `start_backlog`, minted
+2026-12-29 (UTC) in nifeos/agent_workflow#943; `[budget]` and
 `session_tokens`, minted 2026-12-26 (UTC) by lane/375-spend-limits; `call_seconds`, minted
 2026-12-29 (UTC) by lane/763-short-calls; `SHUTDOWN_REASON`,
 `set_shutdown`, `stopped_reason` and the gate key `reason` with its value `shutdown`, minted
@@ -121,7 +137,10 @@ until it is first written, and a list after that, as THE REVIEWS says; an entry 
 `failed_at` once a run of it has failed. `kept` is `{"slots": <integer over 0>, "at": <time>}`,
 the slots kept for the work that waits, and is absent when nothing is kept. A row is
 `{"session", "owner", "lane", "started", "heartbeat", "pid"}`; a queue entry is `{"requested",
-"owner", "lane", "args"}`, where `args` holds what a `start` needs to run again.
+"owner", "lane", "args"}`, where `args` holds what a `start` needs to run again. `helpers` is
+absent until it is first written, and a list of rows with one more key, `slot`, the session whose
+slot the helper runs in. It is not part of `rows`, so every count of slots and of `per_owner` stays
+as it is.
 
 THE GATE. `gate(state)` reads the state's `gate`: no key is `(STARTED, None)`, the fleet started.
 The value must be an object whose `state` is `STARTED` or `PAUSED` and whose `since` is a
@@ -296,10 +315,11 @@ DEFAULTS = {
 # The keys only `script/orchestrator pass` reads, apart from DEFAULTS, which the launcher's
 # self-test compares.
 PASS_DEFAULTS = {'starts_per_day': 200, 'seat_first': [], 'seat_skip': [], 'seats_max': None,
-                 'new_work_status': None}
+                 'new_work_status': None, 'start_backlog': True}
 # The launcher's bounds, apart from DEFAULTS for the same reason.
 CAP_DEFAULTS = {'unfinished_limit': 24, 'unfinished_exempt': [], 'claude_seniors': 0,
-                'claude_standard_until': None, 'flash_host': 'token-pass', 'run_memory': '16G'}
+                'claude_standard_until': None, 'flash_host': 'token-pass', 'run_memory': '16G',
+                'helpers_per_slot': 0}
 # The launcher's token ceiling and short-call limit, apart from DEFAULTS for the same reason.
 # Names: provisional, minted 2026-12-26 (UTC) by lane/375-spend-limits, and `call_seconds`
 # minted 2026-12-29 (UTC) by lane/763-short-calls.
@@ -308,10 +328,11 @@ UNFINISHED_ENTRY = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(#[1-9][0-9]*)?')
 SECTIONS = {
     'host': ('slots', 'per_owner', 'disk_floor_gb', 'reserve_usd', 'unfinished_limit',
              'unfinished_exempt', 'claude_seniors', 'claude_standard_until', 'flash_host',
-             'run_memory'),
+             'run_memory', 'helpers_per_slot'),
     'remediate': ('prune_command',),
     'queue': ('order', 'minutes_per_rank'),
-    'pass': ('starts_per_day', 'seat_first', 'seat_skip', 'seats_max', 'new_work_status'),
+    'pass': ('starts_per_day', 'seat_first', 'seat_skip', 'seats_max', 'new_work_status',
+             'start_backlog'),
     'budget': ('session_tokens', 'call_seconds'),
 }
 ORDER = 'oldest-waiting-first'
@@ -435,9 +456,15 @@ def _check_value(path, key, value):
         if not _is_address(value):
             raise Error(f'{path}: new_work_status must be an http:// or https:// address with a '
                         'host')
+    elif key == 'start_backlog':
+        if not isinstance(value, bool):
+            raise Error(f'{path}: start_backlog must be true or false')
     elif key == 'claude_seniors':
         if not _is_int(value) or value < 0:
             raise Error(f'{path}: claude_seniors must be an integer at least 0')
+    elif key == 'helpers_per_slot':
+        if not _is_int(value) or value < 0:
+            raise Error(f'{path}: helpers_per_slot must be an integer at least 0')
     elif key == 'claude_standard_until':
         valid = isinstance(value, str) and bool(re.fullmatch(
             r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z', value))
@@ -558,6 +585,19 @@ def load_state(path):
     state.setdefault('queue', [])
     state.setdefault('last_prune', None)
     return state
+
+
+def helpers(state):
+    """The state's list of helpers, [] when it has none."""
+    value = state.get('helpers', [])
+    if not isinstance(value, list) or not all(isinstance(row, dict) for row in value):
+        raise Error("the state's helpers are not a list of objects")
+    return value
+
+
+def live_rows(state):
+    """The state's rows and its helpers."""
+    return state['rows'] + helpers(state)
 
 
 def save_state(path, state):
@@ -711,19 +751,24 @@ def is_alive(pid):
 
 
 def reclaim_stale(state, alive=is_alive, out=sys.stderr):
-    """Drop rows whose pid is gone and heartbeat the rest; return how many were dropped."""
-    kept = []
+    """Drop rows whose pid is gone, and helpers too, and heartbeat the rest; return how many were
+    dropped."""
     dropped = 0
-    for row in state['rows']:
-        pid = row.get('pid')
-        if not alive(pid):
-            print(f"orchestrator: reclaimed stale row {row.get('session')} (pid {pid} gone)",
-                  file=out)
-            dropped += 1
+    for key in ('rows', 'helpers'):
+        if key == 'helpers' and 'helpers' not in state:
             continue
-        row['heartbeat'] = utc_now()
-        kept.append(row)
-    state['rows'] = kept
+        rows = state['rows'] if key == 'rows' else helpers(state)
+        kept = []
+        for row in rows:
+            pid = row.get('pid')
+            if not alive(pid):
+                print(f"orchestrator: reclaimed stale row {row.get('session')} "
+                      f"(pid {pid} gone)", file=out)
+                dropped += 1
+                continue
+            row['heartbeat'] = utc_now()
+            kept.append(row)
+        state[key] = kept
     return dropped
 
 
@@ -996,6 +1041,46 @@ def _admit(policy, path, request, session, owner, lane, pid, out, queue, check_d
         return {'admitted': True}
 
 
+def admit_helper(policy, path, session, slot, owner, lane, pid, measure=disk_free_gb,
+                 run_shell=run_shell, out=sys.stderr):
+    """Admit a helper into `slot`, or refuse it; it never queues."""
+    return _with_disk(policy, path,
+                      lambda check_disk: _admit_helper(policy, path, session, slot, owner, lane,
+                                                       pid, out, check_disk),
+                      measure, run_shell, out)
+
+
+def _admit_helper(policy, path, session, slot, owner, lane, pid, out, check_disk):
+    """One attempt of `admit_helper` under the state's lock; `check_disk(state)` raises on a low
+    disk."""
+    with locked(path):
+        state = load_state(path)
+        refuse_closed(state)
+        reclaim_stale(state, out=out)
+        if not any(row.get('session') == slot for row in state['rows']):
+            return _refuse(state, path, False, owner, lane, {}, f'{slot} holds no slot')
+        current = [row for row in helpers(state) if row.get('slot') == slot]
+        limit = policy['helpers_per_slot']
+        if len(current) >= limit:
+            return _refuse(state, path, False, owner, lane, {},
+                           f'helpers full {len(current)}/{limit} for {slot}')
+        try:
+            check_disk(state)
+        except _DiskLow:
+            # a full disk must not keep the prune from running
+            with contextlib.suppress(OSError):
+                save_state(path, state)
+            raise
+        except Error:
+            save_state(path, state)
+            raise
+        row = _row(session, owner, lane, pid)
+        row['slot'] = slot
+        state.setdefault('helpers', []).append(row)
+        save_state(path, state)
+        return {'admitted': True}
+
+
 def enqueue(path, request, owner, lane, reason, most=None):
     """Queue `request` without trying to admit it, under `reason`. With `most`, a request of an
     `owner` whose live rows and queued requests are `most` or more is refused and not recorded:
@@ -1013,29 +1098,39 @@ def enqueue(path, request, owner, lane, reason, most=None):
 
 
 def register_pid(session, pid, path=None):
-    """Set the matching row's pid and heartbeat; no row, no write."""
+    """Set the matching row's pid and heartbeat, a helper's too; no row, no write."""
     path = default_state_path() if path is None else path
     with locked(path):
         state = load_state(path)
         changed = False
-        for row in state['rows']:
-            if row.get('session') == session:
-                row['pid'] = pid
-                row['heartbeat'] = utc_now()
-                changed = True
+        for key in ('rows', 'helpers'):
+            if key == 'helpers' and 'helpers' not in state:
+                continue
+            rows = state['rows'] if key == 'rows' else helpers(state)
+            for row in rows:
+                if row.get('session') == session:
+                    row['pid'] = pid
+                    row['heartbeat'] = utc_now()
+                    changed = True
         if changed:
             save_state(path, state)
         return changed
 
 
 def release(session, path=None):
-    """Remove the matching row; no row, no write."""
+    """Remove the matching row, a helper's too; no row, no write."""
     path = default_state_path() if path is None else path
     with locked(path):
         state = load_state(path)
-        kept = [row for row in state['rows'] if row.get('session') != session]
-        changed = len(kept) != len(state['rows'])
-        state['rows'] = kept
+        changed = False
+        for key in ('rows', 'helpers'):
+            if key == 'helpers' and 'helpers' not in state:
+                continue
+            rows = state['rows'] if key == 'rows' else helpers(state)
+            kept = [row for row in rows if row.get('session') != session]
+            if len(kept) != len(rows):
+                state[key] = kept
+                changed = True
         if changed:
             save_state(path, state)
         return changed
