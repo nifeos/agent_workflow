@@ -30,5 +30,7 @@ jobs:
       exempt-labels: needs-bench
       # A label of the workflow's own, and the default after v36. `blocked`, the default up to v36,
       # is a hold here that a person, an agent or a script sets, and the workflow must neither add it
-      # nor take it off.
-      blocked-label: stuck
+      # nor take it off. The empty value turns the second sweep off, because the sweep puts `stuck`
+      # on every draft without a visible `Blocked on:` line; partsfoundry/crate-workflows#645 turns
+      # it on again.
+      blocked-label: ''
