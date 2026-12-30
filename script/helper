@@ -697,7 +697,8 @@ def reap_juniors(junior, session):
         except Exception as err:
             reason = (f'the result of junior {junior_session} failed: '
                       f'{type(err).__name__}: {err}')
-            print(f'helper: {reason}', file=sys.stderr)
+            with contextlib.suppress(Exception):
+                print(f'helper: {reason}', file=sys.stderr)
             with contextlib.suppress(Exception):
                 write_text(out_path, f'helper: {reason}\n', 0o600, errors='replace')
             state_exit = state.get('exit') if isinstance(state, dict) else None
@@ -2666,6 +2667,68 @@ def selftest():
                       (0, True, 76, True, 1, 'failed', True, 1, True))
             finally:
                 world.close()
+
+            # A full disk makes both the result write and standard error raise.
+            disk_world = World(box, scripts)
+            try:
+                junior_session = 'ses_' + 'c' * 26
+                save_record(os.path.join(disk_world.sessions, junior_session + '.json'), {
+                    'session': junior_session, 'owner': disk_world.owner,
+                    'agent': 'junior-engineer', 'status': 'ended', 'exit': 0,
+                    'summary': 'exit 0\n\nOutcome: done\n\nok',
+                    'ended': '2026-12-30T00:00:00Z', 'started': '2026-12-30T00:00:00Z',
+                    'worktree': disk_world.worktree, 'branch': 'main', 'base': '',
+                    'runs': 1, 'model': 'vercel/x', 'launcher_pid': 1,
+                    'pull_request': 'o/r#1',
+                })
+                os.makedirs(disk_world.helpers, exist_ok=True)
+                save_record(os.path.join(disk_world.helpers, '1.json'), {
+                    'id': '1', 'kind': 'junior', 'pull_request': 'o/r#1',
+                    'worktree': disk_world.worktree, 'base': '', 'text': 'x',
+                    'delivered': False, 'started': '2026-12-30T00:00:00Z',
+                    'junior': junior_session,
+                })
+                saved_env = {name: os.environ.get(name)
+                             for name in ('XDG_CACHE_HOME', 'XDG_STATE_HOME',
+                                          'AGENT_WORKFLOW_LEDGER')}
+                os.environ.update({
+                    'XDG_CACHE_HOME': disk_world.env['XDG_CACHE_HOME'],
+                    'XDG_STATE_HOME': disk_world.env['XDG_STATE_HOME'],
+                    'AGENT_WORKFLOW_LEDGER': disk_world.env['AGENT_WORKFLOW_LEDGER'],
+                })
+                saved_cwd = os.getcwd()
+                os.chdir(disk_world.sessions)
+                real_write_text = globals()['write_text']
+                full = open('/dev/full', 'w', buffering=1)
+                old_stderr = sys.stderr
+                raised = None
+                try:
+                    def broken_write_text(*_args, **_kwargs):
+                        raise OSError(28, 'No space left on device')
+                    globals()['write_text'] = broken_write_text
+                    sys.stderr = full
+                    try:
+                        reap_juniors(load_launcher(), disk_world.session)
+                    except Exception as err:
+                        raised = f'{type(err).__name__}: {err}'
+                finally:
+                    sys.stderr = old_stderr
+                    with contextlib.suppress(Exception):
+                        full.close()
+                    globals()['write_text'] = real_write_text
+                    os.chdir(saved_cwd)
+                    for name, value in saved_env.items():
+                        if value is None:
+                            os.environ.pop(name, None)
+                        else:
+                            os.environ[name] = value
+                record = load_record(os.path.join(disk_world.helpers, '1.json')) or {}
+                check(failures, 'helper 18 a failing standard error does not leave '
+                      'reap_juniors',
+                      (raised, record.get('exit'), record.get('word')),
+                      (None, 1, 'failed'))
+            finally:
+                disk_world.close()
         finally:
             pass
     if failures:
