@@ -198,11 +198,11 @@ Rules of this run. Put them, whole, in every brief you write.
 - Change no setting of {repository} and delete nothing in it but a branch you made.
 """
 WAITED_BRIEF = """\
-Take the lane of {pull_request} as its returning senior. The senior before you ended waiting for a
-{kind} review, and in this run no sweep starts one. Read the pull request. When a review newer than
-that wait is there, answer it. Otherwise start the review yourself with `script/review_wait run`, as
-step 5 of "Work" in agents/tasks/senior-engineer/specify.md says, and answer it. Then go on with
-the lane.
+The event is the end of a wait on {pull_request}: take the lane as its returning senior. The senior
+before you ended waiting for a {kind} review, and in this run no sweep starts one. Read the pull
+request. When a review newer than that wait is there, answer it. Otherwise start the review
+yourself with `script/review_wait run`, as step 5 of "Work" in
+agents/tasks/senior-engineer/specify.md says, and answer it. Then go on with the lane.
 """
 # A subagent has no session lock and no ledger row, so its tokens are found through its parent.
 TOKENS_QUERY = (
@@ -1344,7 +1344,7 @@ with sqlite3.connect({self.store!r}, timeout={WAIT_SECONDS}) as store:
                   (os.environ['FAKE_OPENCODE_SESSION'],))
 ''')
         insert = f'"{sys.executable}" -I "{row}"'
-        brief = self.write('lane.md', 'take the issue')
+        brief = self.write('lane.md', 'plan-review of o/r#1: take the issue')
         agent = f'$("{os.path.join(ROOT, "script", "agent_id")}" show "$FAKE_OPENCODE_SESSION" | ' \
             "awk '$1 == \"agent\" { print $2; exit }')"
         script = [insert, f'AGENT={agent}']
@@ -1454,7 +1454,7 @@ sed "s|\\$OWNER|$OWNER|" "{self.path('body.in')}" > "{self.path('body')}"
         before = set(canary.sessions())
         brief = self.path('review.md')
         with open(brief, 'w', encoding='utf-8') as f:
-            f.write('review o/r#1')
+            f.write('final o/r#1')
         process = self.launch(
             canary, ['start', self.tmp, brief, '--agent', 'pull-request-reviewer', '--model', OPUS,
                      '--parent', 'none'],
@@ -1609,7 +1609,7 @@ def check_sessions(rig, expect):
     junior, _module = modules()
     brief = rig.path('lane.md')
     with open(brief, 'w', encoding='utf-8') as f:
-        f.write('take the issue')
+        f.write('plan-review of o/r#1: take the issue')
     lane_pid = rig.path('lane.pid')
     seat_script = rig.path('seat.sh')
     agent_id = os.path.join(ROOT, 'script', 'agent_id')
@@ -1765,7 +1765,7 @@ def check_time(rig, expect):
     found = {}
     brief = rig.path('second.md')
     with open(brief, 'w', encoding='utf-8') as f:
-        f.write('another lane')
+        f.write('plan-review of o/r#2: another lane')
 
     def then(seat):
         rig.row(seat)

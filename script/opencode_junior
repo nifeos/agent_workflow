@@ -9,7 +9,7 @@
                                                 (foreground, --agent senior-engineer|lane only)
                                  [--detach (--pull-request OWNER/REPO#N | --repository OWNER/REPO |
                                            --issue OWNER/REPO#N)]
-                                 [--rank N]
+                                 [--rank N] [--step STEP --reason WORD]
     script/opencode_junior start <worktree> <brief-file> --parent <uuid|none> --agent shepherd
                                  --detach [--model PROVIDER/MODEL] [--title TITLE]
                                  [--timeout SECONDS]
@@ -224,6 +224,20 @@ junior, with the parent and the model of its row: the id must be `ses_` and 26 l
 digits, with no state file yet and an opencode row in the ledger whose handle it is, and `--model`
 is refused with it. So a senior can write the junior's owner string on the lane before the junior
 starts. `continue` mints nothing; the junior keeps its ID.
+
+THE STEP. Each `start` and each `continue` appends a run row to the agent ledger that says what the
+run is for: its step between an issue and its merge, the pull request or issue, and the reason
+(`script/agent_id`, "THE STEP"; nifeos/agent_workflow#630). A detached run's state file holds the
+same as `step`, `subject` and `reason`. The launcher reads the step and the reason from the role and
+the first line of the brief. `--step` and `--reason`, always together, name them for a brief that
+begins another way; no caller needs them for a brief that a pass writes. `start` refuses, before it
+mints, queues or writes anything, a brief that gives no step, and a senior or a reviewer whose start
+and brief name no pull request or issue. A queued start keeps the two options, and one that was
+queued without a step before this rule goes on as `pick-up` for the reason `unstated`. A `continue`
+is never refused for this: a message that names no event counts as `repair` for a junior, a writer
+or a senior, as `code-review` for a reviewer, and as the one step of any other role. `start_fields`,
+`write_run`, `--step`, `--reason`, the three keys, `selftest_steps` and the self-test part `steps`
+are provisional, minted 2026-12-29 (UTC) by lane/630-step-costs.
 
 `--detach` runs the launcher in a new session (a double fork and `setsid`), away from the caller,
 and returns once it is running; it prints `session <id>` and `state <path>`. The state file,
@@ -916,17 +930,20 @@ the scratch root and its size on disk and its running, kept and dead folders. `s
 not change.
 
 The launcher also ends an opencode run whose session has used more than `[budget] session_tokens`
-tokens, 150000000 when the policy does not set it: the sum of input, output, reasoning, cache read
-and cache write tokens of the session and of every session below it, over all its runs. The run
-ends with exit 1 and the lines `exit stopped: token ceiling` and `error token-ceiling: <total>
-tokens, over [budget] session_tokens = <ceiling>`, and a detached run records `stopped: token
-ceiling` with outcome `failed`. `continue` and `hand-off` of a session over the ceiling are refused
-with one line that says what it has used and to mint a fresh session for what is left. `probe` has
-no ceiling, and neither do Claude Code runs, since opencode's store does not hold their tokens.
-`status` ends its `policy` line with `session_tokens=<n>`, and `script/session_tokens.py` reads the
-store (`tree_total`). Names `TOKEN_CEILING`, `token_ceiling`, `refuse_over_ceiling`,
-`SESSION_TOKENS_PATH`, `load_session_tokens` and `selftest_token_ceiling` are provisional, minted
-2026-12-26 (UTC) by lane/375-spend-limits.
+weighted input-equivalent tokens, 150000000 when the policy does not set it: the input, output,
+reasoning, cache read and cache write tokens of the session and of every session below it, over
+all its runs, weighed at the Token Pass list-price ratios (input and cache write 1, output and
+reasoning 4, cache read 0.02). The default 150000000 is about $22.50 at the Token Pass list price.
+The run ends with exit 1 and the lines `exit stopped: token ceiling` and `error token-ceiling:
+<total> weighted tokens, over [budget] session_tokens = <ceiling>`, and a detached run records
+`stopped: token ceiling` with outcome `failed`. `continue` and `hand-off` of a session over the
+ceiling are refused with one line that says what it has used and to mint a fresh session for what
+is left; the stop and refusal lines say `weighted tokens`. `probe` has no ceiling, and neither do
+Claude Code runs, since opencode's store does not hold their tokens. `status` ends its `policy`
+line with `session_tokens=<n>`, and `script/session_tokens.py` reads the store (`tree_total`).
+Names `TOKEN_CEILING`, `token_ceiling`, `refuse_over_ceiling`, `SESSION_TOKENS_PATH`,
+`load_session_tokens` and `selftest_token_ceiling` are provisional, minted 2026-12-26 (UTC) by
+lane/375-spend-limits.
 
 The launcher also ends a run, of opencode or of Claude Code, that has printed no event
 `FIRST_EVENT_SECONDS` after its start: its log holds no line that is a JSON object. It looks every
@@ -1052,6 +1069,7 @@ fallback), the depth refusal of a marked foreground `start`, a marked `continue`
 process tables (a launcher above opencode, a shell whose command names the launcher, the process
 itself, a loop, a table without the process, a parent the table contradicts, the stand-in
 exception), and prints `opencode_junior selftest: <n> cases pass`. No network and no real opencode.
+With no part named, `--selftest` runs every part at the same time, and a named part runs alone.
 
 It also runs the Claude Sonnet senior over a stand-in `claude` and a stand-in `gh` that answers only
 the fields the query asks for: the start, each refusal of the proof, the lock, the start limit, a
@@ -1110,7 +1128,9 @@ whose first event is late, the hand-off that starts it once more, each refusal o
 second end of a lane, `last_event` in `status` and the `held` line.
 
 It also runs `status` over a store that the case writes: the reasoning lines, a window with no
-step, a store that cannot be read, and `status --line`, which does not read it.
+step, a store that cannot be read, and `status --line`, which does not read it. It also checks THE
+STEP: the brief of every kind that a pass or the canary writes, the refused starts, the two options,
+and what a start, a queued start and a `continue` record.
 
 Exit 0 on success, 2 when `wait` times out, `continue` cannot find the session under the worktree,
 the fleet is paused or the provider is held, and 1 on bad usage or any failure.
@@ -1118,11 +1138,14 @@ the fleet is paused or the provider is held, and 1 on bad usage or any failure.
 Name: provisional, minted 2026-12-13 (UTC) in nifeos/agent_workflow#37.
 
 BUGS. A clone that a run makes in its scratch folder goes with the run, with any commit that was not
-pushed. While a queued start with its own `--model vercel/…` waits, a hold on the host of `flash_host`
+pushed. A signal sent only to a `--selftest` with no part named does not end the parts that it
+started. While a queued start
+with its own `--model vercel/…` waits, a hold on the host of `flash_host`
 stops the whole drain, even when every role has moved off `vercel/`.
 The token ceiling is read every `WATCH_SECONDS`, so a run can pass it by what it uses in that
 time; a store that cannot be read stops nothing and prints one line on stderr, and Claude Code runs
-have no ceiling since their tokens are not in opencode's store.
+have no ceiling since their tokens are not in opencode's store. The ceiling weighs every model and
+host by the Token Pass ratios, so its dollar cost holds for the Token Pass only.
 A run that prints no event is ended up to `WATCH_SECONDS` after its limit. While the provider answers
 nobody, each run ends so, and a pass reads nothing of the provider from it. For up to
 `EVIDENCE_HOURS` after the last answered run the credit word stays `answers`, so an outage can take
@@ -1131,7 +1154,9 @@ runs on the model of its first start, but with the default title. When opencode 
 first run, `continue` of it is refused, so what is left goes to a fresh junior.
 opencode records 0 reasoning tokens for each step of a run on `vercel/`, so `per_step` reads 0.0
 there, and the `reasoning` lines compare only for one provider and model. Claude Code runs have no
-`reasoning` line, since their steps are not in opencode's store.
+`reasoning` line, since their steps are not in opencode's store. A `continue` that is refused after
+its run row is written, because the session is locked, leaves a row with no run. A junior that runs
+in the foreground and whose brief names no pull request has the subject `none`.
 The store that the launcher reads for a run that waits is opencode's own, and so is its
 schema. A run that a person makes with opencode itself is not held. Outside a launched session,
 `stop` takes the caller's `--parent` as given. A run whose parent has ended can be stopped by no
@@ -2687,7 +2712,7 @@ def refuse_over_ceiling(session, ceiling):
         return
     total = load_session_tokens().tree_total(load_provider_hold().store_path(os.environ), session)
     if total is not None and total > ceiling:
-        raise Failure(f'session {session} has used {total} tokens, over [budget] '
+        raise Failure(f'session {session} has used {total} weighted tokens, over [budget] '
                       f'session_tokens = {ceiling}; mint a fresh session for what is left')
 
 
@@ -3675,7 +3700,7 @@ def run_junior(binary, worktree, args, timeout, agent=AGENT, override=None, host
         code = TOKEN_CEILING
         events.append({'type': 'error', 'sessionID': named,
                        'error': {'type': 'token-ceiling',
-                                 'message': f'{over[0]} tokens, over [budget] '
+                                 'message': f'{over[0]} weighted tokens, over [budget] '
                                             f'session_tokens = {ceiling}'}})
     if silent and interrupted is None:
         code = NO_EVENT
@@ -4844,8 +4869,9 @@ def refuse_taken_issue(issue):
 
 def refuse_issue_start(issue):
     """Raise SeniorRefused when no ordinary lane starts on `issue`: the proof of
-    `script/security_senior.py` refuses it or it cannot be read. Name: provisional, minted
-    2026-12-29 (UTC) in nifeos/agent_workflow#943."""
+    `script/security_senior.py` refuses it or it cannot be read. Reads `[pass] start_backlog` and
+    passes it to the proof, so an issue in `Backlog` is refused when the setting is false. Name:
+    provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#943."""
     try:
         repository, _, digits = issue.rpartition('#')
         number = int(digits)
@@ -4855,8 +4881,10 @@ def refuse_issue_start(issue):
         settings = triage.config.load()
         lists = trust.load_trust(settings, run=gh_read)
         security = load_beside('security_senior', SECURITY_SENIOR_PATH)
+        start_backlog = load_orchestrator().load_policy(announce=False).get('start_backlog', True)
         reason, _time, _found = security.issue_start_refusal(
-            repository, number, triage, deps, trust, settings, lists, gh_read)
+            repository, number, triage, deps, trust, settings, lists, gh_read,
+            start_backlog=start_backlog)
     except Exception as err:
         reason = ' '.join(str(err).split())[:200]
     if reason is not None:
@@ -5219,6 +5247,32 @@ def refuse_private_lane(lane, issue=False):
         raise SeniorRefused(f'senior refused: {reason}')
 
 
+def start_fields(ids, args, role, brief, admitted):
+    """`(step, subject, reason)` of a start."""
+    issue = getattr(args, 'issue', None)
+    step, reason = getattr(args, 'step', None), getattr(args, 'reason', None)
+    if step is None:
+        step, reason = (ids.launch_step(role, brief, issue=issue is not None)
+                        or (('pick-up', 'unstated') if admitted is not None else (None, None)))
+    if step is None:
+        raise Failure(f'the brief does not say which step this {role} is for: begin it with an '
+                      f'event line that script/agent_id lists ("THE STEP"), or give --step '
+                      f'<{"|".join(ids.STEPS)}> and --reason <word>')
+    subject = (args.pull_request or issue or getattr(args, 'repository', None)
+               or ids.named_item(brief) or 'none')
+    if subject == 'none' and role in (*LANE_ROLES, REVIEW_ROLE):
+        raise Failure(f'the start of a {role} names no pull request or issue')
+    return step, subject, reason
+
+
+def write_run(ids, agent, fields):
+    """Append the run row of `agent` to the agent ledger."""
+    try:
+        ids.add_run(ids.default_ledger(), agent, *fields)
+    except (ids.LedgerError, OSError) as err:
+        raise Failure(str(err))
+
+
 def run_start(args, admitted=None):
     held = []
     try:
@@ -5309,6 +5363,7 @@ def start_run(args, admitted, held):
         parent = parent_arg(args.parent)
         owner = owner_of(ids, parent)
         session = admitted['session'] if admitted is not None else mint_session()
+    fields = start_fields(ids, args, role, brief, admitted)
     proof_issue = (args.detach and issue is not None and seat_session is None
                    and requested_by is None and swept_by is None and role in LANE_ROLES)
     if (swept_by is not None or requested_by is not None or seat_session is not None
@@ -5348,7 +5403,9 @@ def start_run(args, admitted, held):
                        'pull_request': args.pull_request, 'parent': args.parent,
                        'agent': args.agent, 'repository': repository, 'rank': rank,
                        'line': bool(getattr(args, 'line', False)),
-                       'issue': issue, 'swept_by': swept_by, 'requested_by': requested_by}
+                       'issue': issue, 'swept_by': swept_by, 'requested_by': requested_by,
+                       'step': getattr(args, 'step', None),
+                       'reason': getattr(args, 'reason', None)}
             if issue is not None:
                 lane = issue
             elif repository:
@@ -5422,6 +5479,7 @@ def start_run(args, admitted, held):
         raise
     if not args.session:
         agent = mint_junior(ids, session, parent, model, role)
+    write_run(ids, agent, fields)
     host = local_host()
     title = args.title or f'junior {os.path.basename(os.path.abspath(named))}'
     helper = serves_helpers(orchestrator, role, args.detach, seat_session)
@@ -5476,7 +5534,7 @@ def start_run(args, admitted, held):
              'pull_request': args.pull_request,
              'repository': repository,
              'issue': issue, 'seat_session': seat_session,
-             'agent': role,
+             'agent': role, 'step': fields[0], 'subject': fields[1], 'reason': fields[2],
              'model': model, 'host': flash,
              'base': git_out(args.worktree, 'rev-parse', 'HEAD'),
              'runs': 1, 'status': 'running', 'launcher_pid': None,
@@ -5525,6 +5583,8 @@ def queued_start(entry):
     args.swept_by = stored.get('swept_by')
     args.requested_by = stored.get('requested_by')
     args.rank = stored.get('rank')
+    args.step = stored.get('step')
+    args.reason = stored.get('reason')
     args.line = bool(stored.get('line'))
     args.session = stored.get('session') if args.parent is None else None
     return args
@@ -6227,6 +6287,13 @@ def run_continue(args):
         print(f'opencode_junior: {args.session} ran on {recorded}, which has no trailer row here; '
               f'it goes on with {model}', file=sys.stderr)
     run_args = ['--session', args.session, *model_args(model), '--', message]
+    stored = state or {}
+    step, reason = ids.launch_step(role, given, continued=True)
+    subject = (stored.get('pull_request') or stored.get('issue') or stored.get('repository')
+               or ids.named_item(given) or 'none')
+    agent = agent_of_session(args.session)
+    if agent is not None:
+        write_run(ids, agent, (step, subject, reason))
     if not args.detach:
         fd = take_lock(session_path(args.session, '.lock'))
         try:
@@ -6250,7 +6317,8 @@ def run_continue(args):
             sys.stdout.write(text)
         return exit_code
     state.update(runs=state['runs'] + 1, status='running', agent=role, model=model, host=host,
-                 started=utc_now(), ended=None, exit=None, summary=None, launcher_pid=None)
+                 started=utc_now(), ended=None, exit=None, summary=None, launcher_pid=None,
+                 step=step, subject=subject, reason=reason)
     return detach(session_path(args.session, '.json'), state,
                   lambda: run_junior(binary, args.worktree, run_args, args.timeout, role,
                                      override=override, host=host, ceiling=ceiling,
@@ -7424,6 +7492,8 @@ def parse(argv):
         swept_by = None
         request = False
         requested_by = None
+        step = None
+        reason = None
         line = False
 
     if not argv:
@@ -7438,7 +7508,7 @@ def parse(argv):
         raise Failure(f'unknown subcommand {command!r}')
     flags = {'start': ('--model', '--title', '--timeout', '--session', '--detach',
                        '--pull-request', '--parent', '--agent', '--repository', '--rank',
-                       '--issue', '--slot', '--line', '--request'),
+                       '--issue', '--slot', '--line', '--request', '--step', '--reason'),
              'continue': ('--model', '--timeout', '--detach', '--line'),
              'wait': ('--timeout', '--line'),
              'mint': ('--parent',), 'agent': (), 'check': (), 'drain': (), 'probe': (),
@@ -7499,6 +7569,14 @@ def parse(argv):
     if ns.pull_request is not None:
         if not re.fullmatch(PULL_REQUEST_FORM, ns.pull_request):
             raise Failure(f'bad --pull-request {ns.pull_request!r}')
+    if (ns.step is None) != (ns.reason is None):
+        raise Failure('--step and --reason go together')
+    if ns.step is not None:
+        ids = load_agent_id()
+        if ns.step not in ids.STEPS:
+            raise Failure(f'bad --step {ns.step!r}: one of {", ".join(ids.STEPS)}')
+        if not ids.REASON_FORM.fullmatch(ns.reason):
+            raise Failure(f'bad --reason {ns.reason!r}: one lower-case word, with hyphens')
     if ns.repository is not None and not re.fullmatch(REPOSITORY_FORM, ns.repository):
         raise Failure(f'bad --repository {ns.repository!r}')
     if ns.rank is not None and ns.repository is None:
@@ -7669,6 +7747,65 @@ def session_of_text(text):
     return None
 
 
+# Names: `run_selftest_parts`, `start_selftest_part` and `run_whole_selftest` are provisional,
+# minted 2026-12-30 (UTC) by lane/991-selftest-parts.
+def run_selftest_parts(name, parts, run_one, limit=None):
+    """Run `run_one` for each part at once, up to `limit` at a time, and sum their cases."""
+    if limit is None:
+        if hasattr(os, 'sched_getaffinity'):
+            limit = len(os.sched_getaffinity(0))
+        else:
+            limit = os.cpu_count() or 1
+    with concurrent.futures.ThreadPoolExecutor(max_workers=limit) as pool:
+        futures = [pool.submit(run_one, part) for part in parts]
+        results = [future.result() for future in futures]
+    pattern = re.compile(rf'{re.escape(name)} selftest: ([0-9]+) cases pass')
+    total = 0
+    failed = []
+    for part, (code, stdout, stderr) in zip(parts, results):
+        if code != 0:
+            line = f'{name} selftest: part {part} failed (exit status {code})'
+        else:
+            count = None
+            for text in stdout.splitlines():
+                match = pattern.fullmatch(text)
+                if match:
+                    count = int(match.group(1))
+                    break
+            if count is None:
+                line = f'{name} selftest: part {part} printed no summary'
+            elif count == 0:
+                line = f'{name} selftest: part {part} ran no case'
+            else:
+                total += count
+                continue
+        if stderr and not stderr.endswith('\n'):
+            stderr += '\n'
+        failed.append(stderr + line + '\n')
+    if failed:
+        return 1, '', ''.join(failed)
+    return 0, f'{name} selftest: {total} cases pass\n', ''
+
+
+def start_selftest_part(part):
+    """Run one self-test part in a child launcher process."""
+    result = subprocess.run(
+        [sys.executable, '-I', os.path.abspath(__file__), '--selftest', part],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, errors='replace')
+    return result.returncode, result.stdout, result.stderr
+
+
+def run_whole_selftest():
+    """Run every part at once, print its output and return its exit code."""
+    code, out, err = run_selftest_parts('opencode_junior',
+                                        [name for name, _ in SELFTEST_PARTS],
+                                        start_selftest_part)
+    sys.stdout.write(out)
+    sys.stderr.write(err)
+    return code
+
+
 def run_selftest(part=None):
     """Run the self-test, or one part of it. Its file runs in the names of this script, because the
     cases replace functions here, and no other command reads it: a start of the launcher then
@@ -7678,7 +7815,7 @@ def run_selftest(part=None):
     with open(SELFTEST_PATH, encoding='utf-8') as f:
         code = compile(f.read(), SELFTEST_PATH, 'exec')
     exec(code, globals())
-    return selftest(part)
+    return run_whole_selftest() if part is None else selftest(part)
 
 
 if __name__ == '__main__':

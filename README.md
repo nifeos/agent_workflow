@@ -76,7 +76,8 @@ and `--selftest` of every executable under `agents/<role>/scripts/`.
 The self-test of `script/opencode_junior` runs as one check for each of its parts, at the same time as
 the others: `script/opencode_junior --selftest <part>`. The parts are in
 `script/opencode_junior_selftest.py`, and `script/fixtures/opencode_junior/cases/<part>.txt` lists the
-cases that a part must run. With no part named, `--selftest` runs them all, one after another.
+cases that a part must run. With no part named, `--selftest` runs them all at the same time, and a
+named part runs alone.
 While editing, `script/lint --only <script>...` runs the text checks and the self-tests of the named
 scripts alone: name each script with a self-test that you changed, or that loads or runs a file that
 you changed. A file with no self-test of its own, such as `script/orchestrator_pass.py`, is refused:
@@ -1280,7 +1281,9 @@ orchestrator and no timer, and within every limit of a pass. A step that it cann
 is, and a pass starts it as before: when no slot is free, when the provider or a person holds the
 fleet, or when the launcher died. `chain.log`, beside `pass.log`, has one line for each, which says
 what started or `left to a pass: <why>`. The end of a junior or of a review still waits for a pass,
-a shepherd or the session that launched it. `script/orchestrator_pass.py`, "THE CHAIN", states the
+a shepherd or the session that launched it. A chain that starts a review also sets the waiting
+reviews' ranks and reads the waiting graph and the open board once, as a pass does, when two or
+more reviews wait. `script/orchestrator_pass.py`, "THE CHAIN", states the
 rules.
 
 ### Helpers in a slot
@@ -1452,23 +1455,38 @@ starts that the launcher queued (`script/opencode_junior drain`, once for each),
 junior that ended and that nobody took in ten minutes, or whose taker started no senior within
 five, the Claude Sonnet senior of each lane that is
 due, a
-senior for each lane whose senior ended with nothing to wait for, or with a wait whose named items
-have all ended, whether or not that end was over 24 hours ago (`script/orchestrator_idle.py`;
+senior for each idle lane that is due: its senior ended with nothing to wait for or with a wait
+whose named items have all ended, its last run is an ended junior, no run of it is known on this
+host, or an answered review has no senior after it, save that a lane whose `**Fleet:**` field
+names another fleet is held when no run is known, and an ended junior whose ledger record names a
+parent that the ledger lacks is held (`script/orchestrator_idle.py`, "THE RULE";
 `script/sonnet_fallback.py`, "WHAT ENDS A WAIT"), the hourly sweep when it is due, the watch runs
 that an ended sweep, shepherd or senior asks for, or that a ready pull request quiet for an hour
 needs, the
 trial review that is due ("The trial reviews"),
+the starts of the ordinary engineers of the next launchable issues ("The issue starts"),
 and then a repository owner in each repository that passes the seating tests of
 `skills/queue/SKILL.md`, while two slots are free for each. An idle lane's senior starts ten
-minutes after a senior that ended within 24 hours, and after 60 quiet minutes when it ended over 24
-hours ago. A `parked` label holds it, and `blocked` holds outside `SWEEP_SETS_BLOCKED`. A pass puts
+minutes after a senior that ended within 24 hours or a junior that ended without a result, and
+after 60 quiet minutes when an answered review leaves no senior after it, its last run is an ended
+junior that left a result, no run of it is known, or its senior ended over 24 hours ago. Its parent
+is the ledger agent of a senior, the parent of a
+junior's record, or the worktree's `lane.owner` agent when no run is known, else `none`; a start
+with parent `none` keeps one `per_owner` admission for the sweep and counts `idle-owner-cap` when
+fewer than two remain. A `WAITING junior` line whose session state is `ended` holds nothing, while
+`running` and `unknown` still wait. A `parked` label holds it, and `blocked` holds outside
+`SWEEP_SETS_BLOCKED`. A pass puts
 a clean worktree on no branch back on the branch before starting one, and names in `idle-loose` a
 lane it left. Among the hand-offs, the returned juniors, the Claude Sonnet seniors, the idle lanes
 and the reviews that the idle step asks for, a pass puts the highest level first and then that
-step's own order; the waiting reviews keep the order of their queue. The level of a pull request is
+step's own order; the waiting reviews go by stored rank, highest rank first and then oldest queued,
+with a missing or damaged rank read as medium. A pass sets the rank of each waiting review from its
+pull request's level before `script/review_wait next` when two or more wait, and reads the waiting
+graph and the open board once for their ranks when no other step has; with fewer than two waiting
+reviews it reads nothing for them. The level of a pull request is
 that of the most urgent open issue it closes, is part of or lets go on, or medium when it names none
 or cannot be read. A pass that orders two or more pull requests reads the waiting graph once, and
-the hand-off and return steps also read the open board once. A sweep is due when the previous one
+the hand-off, return and waiting-review steps also read the open board once. A sweep is due when the previous one
 began an hour ago or longer and none runs or is queued, and it needs one slot. The two free slots
 are for the owner and its first lane. A running owner that has no lane keeps the second one, in
 later passes too, and only new owners are held back by it. Reviews run on the Claude subscription,
@@ -1553,10 +1571,16 @@ does to a pass, and every pass adds one line to `pass.log`, beside the orchestra
 
 An idle pass costs 1 REST request and, for each full 50 repositories with a ledger, 4 GraphQL points
 and about 1 for a small remainder, and once an hour 1 search request; at a pass every 5 minutes that
-is 288 REST requests a day and 288 times those GraphQL points. With a slot free, a start left and
+is 288 REST requests a day and 288 times those GraphQL points. A pass with a free slot also reads
+the trust lists, the whole waiting graph and the proofs of the issues it starts. With a slot free, a start left and
 the credit, the Sonnet seniors, the idle lanes, the reviews, the standing lanes and the ready watch
 targets share one read of the open pull requests, about 3 GraphQL points for each 50, and, while
-a lane has a STOP or waits for a review of itself, 2 REST requests for the member lists. Before
+a lane has a STOP or waits for a review of itself, 2 REST requests for the member lists. When two
+or more reviews wait and do not rest, a pass reads the waiting graph for their ranks, one request
+for each 100 open issues plus 2 organization member reads, and the open board when no other step
+has; the waiting graph and the open board are each read once in a pass, whichever step needs them
+first. A pass with fewer than two waiting reviews reads nothing for their ranks, and a chain that
+starts a review sets the ranks and makes the same reads when two or more reviews wait. Before
 it starts a watch run for a ready target it reads that pull request's review threads, one GraphQL
 request and one more for each further 100 threads; a failed read or an unresolved thread starts
 none. It also makes one
@@ -1627,6 +1651,30 @@ At the cap on unfinished pull requests a pass seats an owner for a ready or an u
 when the launcher would start its lane, which costs one search and the two member lists in each pass
 that has such an issue, or a seat that the cap stopped, to decide.
 
+The issue starts (`script/orchestrator_opus_issues.py`, "THE ISSUE STARTS") start the ordinary
+engineer of the next launchable triaged open issue or issues, before new owners. Every repository
+of both organizations is included, there is no repository list and `seat_skip` is ignored, private
+repositories are included for ordinary work, and private security work is skipped as the launcher
+skips it. The search is the waiting graph, and a pass starts nothing unless every page was read.
+The order is urgent first; then started high, medium and low; then not-started high, medium and
+low; an issue that blocks higher work is raised through the chain of those it blocks; an issue with
+no level counts as medium; and within one place the oldest creation comes first. Each start runs
+`start --agent senior-engineer` with no Claude model, writes its brief under `pass-briefs/`, and is
+proved, rested and held at the issue as the launcher proves and holds it; two runs that ended
+without moving the issue or three refused starts ask on the issue. It starts as many as free slots,
+the cap on unfinished pull requests, the seats' share of the day's starts and credit allow after the
+lanes under way, the reviews and the slots kept for waiting work, and five proofs that end in a
+refusal or a failed read bound one pass (`proof-limit`). `per_owner` also bounds the engineers that
+passes start, and one admission stays free for the next sweep; a host that wants more sets it
+higher. The pass line names `issue-started <n>`, `issue-free <n> (<reason>)` and, when another
+fleet holds the issue, `issue-claimed <issue> <holder>`; `[pass] start_backlog` false keeps issues
+whose status is `Backlog` from starting. Before a real start the pass claims the issue on GitHub
+for its fleet (`script/fleet_claim.py`); a refused claim starts nothing, and a claim read failure
+counts `issue-failed`, rests the issue and goes on. A fleet claims the issue on GitHub before the
+start; a claim lasts 60 minutes and is not renewed or released, `handover` does not release the old
+fleet's claims, the launcher claims again before admission, and its `claim refused: ` message is
+not a refused start.
+
 The policy may hold `[pass]` with `starts_per_day`, 200 when absent; 0 means that a pass starts
 nothing, and no chain either ("The chain"). It counts only the starts that passes and chains make,
 not what a started run starts in turn itself and not a start a person makes, so it stops a loop
@@ -1646,8 +1694,8 @@ runs from has it. The names `pass` and `starts_per_day` are provisional.
 absent, and `seats_max`, which is no limit when absent: passes seat the first list before the other
 repositories, save a repository with a due `main-red` issue, which comes first, and one with an
 issue that open pull requests wait for, which comes after it, and the second
-never, and start no owner while `seats_max` of them run or are queued on the host, whoever started
-them (0 seats nobody). A checkout from before these keys refuses the whole file ("unknown key"), so
+never (the issue-start step does not apply `seat_skip`), and start no owner while `seats_max` of
+them run or are queued on the host, whoever started them (0 seats nobody). A checkout from before these keys refuses the whole file ("unknown key"), so
 add them only once every checkout on the host that starts runs has them, and take them out before
 one goes back behind them. `script/orchestrator pass --dry-run` shows what they do. The launchable
 count of `script/opencode_junior status --line` leaves the repositories of `seat_skip` out. The three
@@ -1655,13 +1703,20 @@ names are provisional.
 
 `[pass]` may also hold `new_work_status`, the `http://` or `https://` address of the gateway's
 status; absent is no address. A pass in which a new lane could still start asks it once. While it
-answers `start_new_work` false, the pass seats owners only for a red `main`, and its line ends with
+answers `start_new_work` false, the pass starts no issue and seats owners only for a red `main`,
+and a dry run prints `would hold back issue <ref>` for an issue it holds back; its line ends with
 `cheap-routes-busy` unless the seats ended it
 with another word; work that is under way still starts, and a start that already waits in the queue
 goes on. After two hours of false in a row the pass starts new work again, and a status that cannot
 be read holds nothing. The key belongs in the file only once every checkout that this host runs from
 has this change, because an older one refuses an unknown key and then starts nothing. The name is
 provisional.
+
+`[pass]` may also hold `start_backlog`, true when absent. False keeps issues whose status is
+`Backlog` from starting. It is read by `script/orchestrator pass` and the launcher's issue proof,
+and it is provisional until the sorting of nifeos/agent_workflow#853 is done. A checkout from
+before the key refuses the whole file ("unknown key"), so add it only once every checkout on the
+host that starts runs has it.
 
 A pass also reads one line of `directions.md` beside the policy file, `Issues first:
 <owner>/<repo>#<N> ...`, and seats those repositories, after `seat_first`, with those issues first. A
@@ -1683,20 +1738,25 @@ merged goes back to `Todo`.
 ### The token ceiling
 
 Every opencode run that `start`, `continue`, `drain` or `junior-start` makes is ended when its
-session has used more than `[budget] session_tokens` tokens, with 150000000 when absent: the sum
-of the session's input, output, reasoning, cache read and cache write tokens and of every session
-below it, over all its runs. Subagents count because the run pays for them. The launcher reads
-opencode's store every 30 seconds, so a run can pass the ceiling by what it uses in that time, and
-ends it with exit 1, the lines `exit stopped: token ceiling` and `error token-ceiling: <total>
-tokens, over [budget] session_tokens = <n>`. A detached run records `stopped: token ceiling` and
-its outcome is `failed`. A store that cannot be read stops nothing and says so once on stderr;
-`probe` has no ceiling, and neither do Claude Code runs, since opencode's store does not hold their
-tokens. Set `session_tokens` under `[budget]` in the host's policy file to change it; it is an
-integer at least 1. `script/opencode_junior status` ends its `policy` line with
-`session_tokens=<n>`. The launcher refuses `continue` and `hand-off` of a session over the ceiling,
-with one line that says how many tokens it has used and to mint a fresh session for what is left.
-After a junior's stop a senior hands what is left to a fresh junior; after a senior's stop a pass
-starts the next senior, as after any senior that ended on a draft with no `WAITING` or `STOP` line
+session has used more than `[budget] session_tokens` weighted input-equivalent tokens, with
+150000000 when absent: the session's input, output, reasoning, cache read and cache write tokens
+and those of every session below it, over all its runs, weighed at the fleet model's Token Pass
+list-price ratios (input 1.0, output 4.0, reasoning 4.0, cache write 1.0, cache read 0.02 of the
+input price). At the Token Pass list prices ($0.15 per million input tokens, $0.60 per million
+output and reasoning tokens, $0.15 per million cache-write tokens and $0.003 per million cache-read
+tokens) the default `150000000` is about $22.50. Subagents count because the run pays for them.
+The launcher reads opencode's store every 30 seconds, so a run can pass the ceiling by what it
+uses in that time, and ends it with exit 1, the lines `exit stopped: token ceiling` and `error
+token-ceiling: <total> weighted tokens, over [budget] session_tokens = <n>`. A detached run
+records `stopped: token ceiling` and its outcome is `failed`. A store that cannot be read stops
+nothing and says so once on stderr; `probe` has no ceiling, and neither do Claude Code runs, since
+opencode's store does not hold their tokens. Set `session_tokens` under `[budget]` in the host's
+policy file to change it; it is an integer at least 1. `script/opencode_junior status` ends its
+`policy` line with `session_tokens=<n>`. The launcher refuses `continue` and `hand-off` of a
+session over the ceiling, with one line that says how many weighted tokens it has used and to mint
+a fresh session for what is left; the stop and refusal lines say `weighted tokens`. After a
+junior's stop a senior hands what is left to a fresh junior; after a senior's stop a pass starts
+the next senior, as after any senior that ended on a draft with no `WAITING` or `STOP` line
 (`script/orchestrator_idle.py`). A `continue` hand-off that already waits for a session over the
 ceiling is refused at each `junior-start`: remove it with `script/opencode_junior withdraw
 <session>` and hand off what is left to a fresh junior.
@@ -2360,10 +2420,13 @@ be traced back to the session that started it. The launcher puts it in the first
 agent's brief, `Agent: <uuid> · Parent: <parent uuid>`, with `none` as the parent of a top-level
 session.
 
-`script/agent_id` keeps a ledger of these IDs: one row per launch (the UUID, its parent, the
+`script/agent_id` keeps a ledger of these IDs: one row for each launch (the UUID, its parent, the
 harness, the model, the role, the host and the start time) and one row when the harness names the
-agent (its handle, the ID the harness itself uses to message it). The ledger is machine-local, in
-the user's state directory (`$XDG_STATE_HOME/agent_workflow/agents.jsonl`, which is
+agent (its handle, the ID the harness itself uses to message it). It also holds one row for each run
+that `script/opencode_junior` starts or continues: the step between an issue and its merge that the
+run is for, the pull request or issue, and the reason (`script/agent_id`, "THE STEP"). A start whose
+brief does not say its step is refused, with the ways to say it. The ledger is machine-local, in the
+user's state directory (`$XDG_STATE_HOME/agent_workflow/agents.jsonl`, which is
 `~/.local/state/agent_workflow/agents.jsonl` by default), and never in a repository. It holds no
 prompt, brief or path.
 

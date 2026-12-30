@@ -862,6 +862,26 @@ def api(state, words):
             name = f'{parts[0]}/{parts[1]}'
             _repo, found = item(state, name, int(parts[3]))
             return emit(rest_item(name, found), jq)
+        if (len(parts) == 5 and parts[2] == 'issues' and parts[3].isdigit()
+                and parts[4] == 'timeline' and query is not None):
+            name = f'{parts[0]}/{parts[1]}'
+            pairs = [pair.partition('=') for pair in query.split('&')]
+            params = {key: value for key, _, value in pairs}
+            if (sorted(key for key, _, _ in pairs) != ['page', 'per_page']
+                    or params['per_page'] != '100' or not params['page'].isdigit()
+                    or int(params['page']) < 1):
+                raise Unmatched('timeline query')
+            _repo, found = item(state, name, int(parts[3]))
+            if params['page'] == '1':
+                events = [{
+                    'event': 'labeled', 'created_at': found['created_at'],
+                    'label': {'name': label},
+                    'actor': {'login': 'calef', 'type': 'User'},
+                    'performed_via_github_app': None,
+                } for label in found['labels']]
+            else:
+                events = []
+            return emit(events, jq)
         if len(parts) == 4 and parts[2] == 'labels' and query is None and jq is None:
             name = f'{parts[0]}/{parts[1]}'
             return emit(read_label(state, name, urllib.parse.unquote(parts[3])))
