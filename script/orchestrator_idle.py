@@ -2,7 +2,9 @@
 standing lanes and the ready watch targets, asks for the review that a lane waits for and nobody
 queued, and starts the next senior of each idle lane that is due: its last senior ended with
 nothing to wait for, its last run is an ended junior, no run of it is known on this host, or an
-answered review has no senior after it ("THE RULE").
+answered review has no senior after it, save that a lane whose `**Fleet:**` field names another
+fleet is held when no run is known, an ended junior whose ledger lacks its parent is held, and an
+ended junior without a result keeps ten minutes ("THE RULE").
 
 `script/orchestrator_pass.py` imports this module in `Round.idle` and calls `idle`; it is not a
 command. It runs after the Claude seniors and before the sweep.
@@ -21,13 +23,16 @@ THE RULE. A pull request is due when every line below holds.
    which finds a senior that was started with `--issue`. The newest by `started` of the states of a
    lane role or a junior that name it is the last run. It is due as its last senior when it is an
    ended lane role, with an `ended` time and an entry in the agent ledger, not on a Claude model
-   save Claude Opus, which counts as an ordinary one, and not stopped by `stop`; or as its last run
-   an ended junior, with an `ended` time and an entry in the ledger whose parent's record is not a
-   Claude senior (model not Claude Opus, and harness not opencode or model starting
-   `claude-code/`); or with no run known when no state names it. When the owner line is not
-   `none`, no run known and an ended junior are not due. A senior that a `subagent`
-   call began has no session state: it counts as ended when the session that began it has ended,
-   and at that time, unless `stop` ended that session (`ended_subagents`).
+   save Claude Opus, which counts as an ordinary one, and not stopped by `stop`. It is due as its
+   last run an ended junior, with an `ended` time and an entry in the ledger, when its ledger
+   record names no parent, or names a parent whose record is not a Claude senior (model not Claude
+   Opus, and harness not opencode or model starting `claude-code/`); a record that names a parent
+   the ledger lacks holds it. It is due with no run known when no state names it, unless the owner
+   line is not `none`, which holds it as `no run of it is known on this host`, or the body's
+   `**Fleet:**` field names a fleet other than this host's, which holds it as `it belongs to
+   another fleet`. When the owner line is not `none`, an ended junior is also not due. A senior
+   that a `subagent` call began has no session state: it counts as ended when the session that
+   began it has ended, and at that time, unless `stop` ended that session (`ended_subagents`).
 4. There is a worktree, by `Step.lane_worktree`: the worktree of the branch; a clean worktree on no
    branch, which `Step.settle` puts back on the branch just before the start; or the last run's
    `worktree` when it is not None, its state holds the `pull_request` and it is a directory on a
@@ -50,10 +55,12 @@ THE RULE. A pull request is due when every line below holds.
 9. The quiet hour. For a last senior that ended within `RETURN_HOURS`, unless an answered review
    sets `review`, the senior ended `RETURN_MINUTES` ago or longer (`end_ages`), and the body's last
    edit and the newest comment or review are `RETURN_MINUTES` old, so that somebody who is taking
-   the lane is not raced. In each other case (an answered review, an ended junior, no run known, or
-   a senior that ended over `RETURN_HOURS` ago), `moved_at` of the body's last edit, the comments
-   and reviews, and the head commit is `STAND_MINUTES` old, and the end, when there is one, is
-   `STAND_MINUTES` old too. There is no 24-hour bound.
+   the lane is not raced. In each other case (an answered review, an ended junior that left a
+   result (`done` or `stopped`), no run known, or a senior that ended over `RETURN_HOURS` ago),
+   `moved_at` of the body's last edit, the comments and reviews, and the head commit is
+   `STAND_MINUTES` old, and the end, when there is one, is `STAND_MINUTES` old too. An ended junior
+   without a result (`failed` or `refused`) keeps the ten minutes, as any other lane that is not
+   under the quiet hour does. There is no 24-hour bound.
 10. Fewer than `IDLE_RETURNS` starts of this step, and fewer than `RETURN_LIMIT` senior starts of
     any kind, in 24 hours. Over either, a pass notes `idle-held <pull request> (over the limit)`.
     Before that, a last run that printed no event, and that was not the first run of the lane to
@@ -203,8 +210,8 @@ lane/772-chain-steps. `ready_watch_targets` and `Step.unstarted`: provisional, m
 (UTC) on lane/842-standing-lanes (nifeos/agent_workflow#842); the word `no-ended-senior` is removed
 2026-12-29 (UTC) on lane/842-standing-lanes. `Due`, `STAND_MINUTES`, `SWEEP_SETS_BLOCKED`,
 `moved_at` and the word `idle-loose`: provisional, minted 2026-12-29 (UTC) by lane/847-idle-draft.
-`Due` (with `review`), `who_of`, `owner_agent` and the word `idle-owner-cap`: provisional, minted
-2026-12-29 (UTC) by lane/950-idle-draft.
+`Due` (with `review`), `who_of`, `owner_agent`, `step.fleet_owner` and the word `idle-owner-cap`:
+provisional, minted 2026-12-29 (UTC) by lane/950-idle-draft.
 """
 
 import collections
@@ -384,6 +391,9 @@ def idle_lane(node, passing, sonnets, step, age_of, state):
         if newest is None:
             if owner != 'none':
                 return 'no run of it is known on this host'
+            fleet = step.fleet_owner.field_fleet(node['body'])
+            if fleet is not None and fleet != step.fleet_owner.local_fleet():
+                return 'it belongs to another fleet'
             last = None
         elif (newest.get('status') == 'ended' and newest.get('agent') == junior.AGENT
               and passing.parse_time(newest.get('ended')) is not None):
@@ -411,7 +421,10 @@ def idle_lane(node, passing, sonnets, step, age_of, state):
         if mine is None:
             return unknown
         if who == 'junior':
-            parent_record = step.records.get(mine.get('parent'))
+            parent = mine.get('parent')
+            parent_record = step.records.get(parent)
+            if parent is not None and parent_record is None:
+                return 'the ledger has no entry for the parent of its last junior'
             if (parent_record is not None
                     and parent_record.get('model') != junior.CLAUDE_OPUS
                     and (parent_record.get('harness') != 'opencode'
@@ -426,7 +439,8 @@ def idle_lane(node, passing, sonnets, step, age_of, state):
                 return None
     ended = None if last is None else passing.parse_time(last['ended'])
     old = ended is not None and age_of(ended) > datetime.timedelta(hours=passing.RETURN_HOURS)
-    quiet = last is None or who == 'junior' or old
+    quiet = last is None or old or (
+        who == 'junior' and junior.outcome(last) in ('done', 'stopped'))
     if quiet:
         if (ended is not None and age_of(ended) < stand) or \
                 now - passing.parse_time(moved_at(node, passing, now)) < stand:
@@ -614,6 +628,7 @@ def brief(pull_request, last, owner, items, review, who, at):
         if owner != 'none':
             text += said_owner
         if items:
+            text += f"It waited for {', '.join(items)}, and each has merged or closed.\n\n"
             text += taken
         return text
     if last is None:
@@ -624,7 +639,7 @@ def brief(pull_request, last, owner, items, review, who, at):
                 'on this host.\n\n')
     else:
         left = (f". It waited for {', '.join(items)}, and each has merged or closed." if items
-                else ' and left no WAITING line, no STOP line and no open Ask:.')
+                else ' and left no open WAITING line, no STOP line and no open Ask:.')
         text = (f"The event is idle-lane on {pull_request}: its last {who}, {last['session']}, "
                 f"ended at {last['ended']}{left} No other session works on it on this host.\n\n")
     if items:
@@ -709,6 +724,7 @@ def make_step(round_, passing, sonnets, states, ids, records):
     step.states, step.ids, step.records = states, ids, records
     step.unstarted = junior.load_beside('orchestrator_unstarted', os.path.join(
         os.path.dirname(os.path.abspath(__file__)), 'orchestrator_unstarted.py'))
+    step.fleet_owner = junior.load_beside('fleet_owner', junior.FLEET_OWNER_PATH)
     return step
 
 
