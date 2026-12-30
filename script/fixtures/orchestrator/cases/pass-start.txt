@@ -1,0 +1,105 @@
+blocker chain ends: a chain of three
+blocker chain ends: a circle
+blocker chain ends: a taken issue, a non-accepted issue and a missing issue
+blocker chain ends: letter case, two items, two blockers and no blocker
+blocker chain ends: missing parts
+judge both errors
+judge local database error
+judge local error with exit 0
+judge local transport error
+judge new provider kind
+judge no credit
+judge no session
+judge provider not reached
+judge rate limit
+judge refused key
+judge time limit after an answer
+judge time limit after commands
+judge time limit of a continued run
+judge time limit with no answer
+judge time limit with no session
+pass a hold on the provider rests nothing
+pass a hold on the provider rests nothing
+pass a number that is no pull request is set aside
+pass bad record goes on
+pass bad route file rests nothing
+pass behind queue stops
+pass checkout unread ends
+pass closed is withdrawn
+pass counts before it starts
+pass credit answers
+pass credit ignores a dead running state
+pass credit ignores claude runs
+pass credit ignores the last message
+pass credit low
+pass credit low
+pass credit no session says nothing
+pass credit passes over a signal
+pass credit passes over local errors
+pass credit reads nothing
+pass credit refused
+pass credit refused
+pass credit silent
+pass credit silent
+pass credit timeout is refused
+pass credit unproven
+pass credit unproven
+pass credit unproven
+pass credit unproven
+pass credit unproven starts one
+pass credit unread
+pass credit unread
+pass daily limit counts across passes
+pass daily limit forgets after a day
+pass daily limit reads the board before it ends
+pass daily limit saves the free-waiting reason
+pass damaged state refuses
+pass disk floor rests nothing
+pass disk floor rests nothing
+pass disk floor rests nothing
+pass disk floor rests nothing
+pass dry run on a branch goes on
+pass dry run on a branch goes on
+pass dry run writes nothing
+pass failed rests an hour
+pass github failed
+pass github failed midway rests nothing
+pass github failed midway rests nothing
+pass github failed midway rests nothing
+pass github failed midway rests nothing
+pass github failed midway rests nothing
+pass github low
+pass line names an old refusal
+pass line names no answer
+pass line names the refusal
+pass merged is withdrawn
+pass not admitted stops
+pass nothing waits reads nothing
+pass oldest first
+pass on a branch ends
+pass on a main that move detaches goes on
+pass on a main that move keeps ends
+pass one free slot starts one
+pass one free slot that a seat holds
+pass one free slot that nothing holds reads GitHub
+pass other owner is withdrawn
+pass overlap
+pass owner cap goes on
+pass paused midway rests nothing
+pass paused reads nothing
+pass queue does not hold it
+pass quoted refusal is not withdrawn
+pass reads the launcher's own refusal
+pass refused start is not counted
+pass scripts read fails notes issue-states-unread once and writes no state
+pass senior runs goes on
+pass senior runs goes on
+pass slots full reads nothing
+pass start time limit
+pass starts a hand-off
+pass starts a run that printed no event once more
+pass taken goes on
+pass taken goes on
+pass twice starts nothing twice
+pass withdraw failed goes on
+pass withdraw failed goes on

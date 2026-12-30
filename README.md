@@ -78,6 +78,10 @@ the others: `script/opencode_junior --selftest <part>`. The parts are in
 `script/opencode_junior_selftest.py`, and `script/fixtures/opencode_junior/cases/<part>.txt` lists the
 cases that a part must run. With no part named, `--selftest` runs them all at the same time, and a
 named part runs alone.
+The self-test of `script/orchestrator` runs the same way: `script/orchestrator --selftest <part>`,
+with its parts in `script/orchestrator` and `script/orchestrator_pass.py`, and
+`script/fixtures/orchestrator/cases/<part>.txt` lists the cases that a part must run. With no part
+named, `--selftest` runs up to four at a time, and a named part runs alone.
 While editing, `script/lint --only <script>...` runs the text checks and the self-tests of the named
 scripts alone: name each script with a self-test that you changed, or that loads or runs a file that
 you changed. A file with no self-test of its own, such as `script/orchestrator_pass.py`, is refused:
@@ -804,6 +808,8 @@ Measured by https://github.com/calef/agent-workflow-permission-canary/actions/ru
 | `other-comment-edit` | allowed | allowed | allowed | allowed | allowed | allowed | refused (permission) | allowed | allowed | allowed | refused (permission) | refused (permission) |
 | `auto-merge` | refused (permission) | allowed | allowed | allowed | allowed | allowed | refused (permission) | allowed | refused (permission) | allowed | allowed | refused (permission) |
 
+The `bench-operator` column was measured before its row lost `pull_requests` write (#1064); `pull-request-comment` and `pull-request-review` have not been measured again for it.
+
 ### Known gaps
 
 - `label-create`: every row holding `issues` write or `pull_requests` write creates a label.
@@ -863,6 +869,8 @@ Measured on 2026-12-19 (UTC) from nifeos/agent_workflow@`48901b87b56d` with run 
 | `user-read` | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) |
 | `hooks-read` | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) |
 | `variables-read` | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) |
+
+The `bench-operator` column was measured before its row lost `pull_requests` write (#1064); `pull-request-comment` and `pull-request-review` have not been measured again for it.
 
 Every grant GitHub reported held `metadata: read`.
 
@@ -1560,6 +1568,18 @@ records its findings in `findings.json` in the pass folder, and notes `findings 
 when it found any. A pass that passes the GitHub floor reads the open issues, the open
 pull-request board, the comments of person-hold issues and test 4 as the cost paragraph below says;
 `script/orchestrator status` makes no GitHub read for these lines.
+
+It also prints `security: <n> open, oldest <days>d` for the security findings of
+`agents/repo-owner/scripts/security_findings.py`, with `; <n> sources unread` when a source could
+not be read, and `security: unread` when its state cannot be read. When the state is more than 3
+hours old, the line ends with `; last checked <checked_at>`. A pass runs that check at most
+once an hour, records its findings in `security.json` in the pass folder, and notes `security <n>`,
+`security-calef <n>` or `security-unread <n>` on its line. A repository with an unread `report` or
+`close` finding is seated even when no other work is there, and the seat's brief carries
+`SECURITY_FINDINGS_BRIEF` with the findings; one rule holds for every finding, our own as well as
+one that somebody else reports: it is private until its fix has merged, and no public branch,
+issue, pull request or ledger line speaks of it before that. Each new `calef` line is written once
+to `executive-message.md` beside the policy file.
 
 A pass also computes a state for every accepted issue and every open issue an accepted issue or an
 open pull request waits for, from the waiting graph and the open pull-request board it already
