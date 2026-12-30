@@ -1543,6 +1543,16 @@ the seniors for ended juniors, and `new_work_status` does not hold it. The line 
 `kept <n>` then. With passes every 5 minutes the slots stay kept while the work waits, and where no
 pass runs they are free again after 10 minutes (`script/orchestrator_pass.py`, "THE KEPT SLOTS").
 
+A pass raises or names a red `main` after the GitHub allowance check and before any limit that ends
+it for slots, the daily limit or the credit word, so with the 5-minute timer it files an issue
+within 15 minutes of a failed run. A repository's `main` is red when, for some workflow, the newest
+completed `push` run on `main` that ran failed. The check reads the newest completed push run of
+each workflow on `main` of every repository of both organizations that is not archived, disabled or
+without issues (`script/orchestrator_pass.py`, "THE RED MAIN"). When a repository is red it names
+the newest open `main-red` issue by a trusted author on its line and files nothing; with no such
+issue it creates the label where missing, files the issue with the Work form's fields and the label
+`main-red`, and sets its Priority `urgent` in the same step.
+
 A pass ends without a start when the fleet is paused, when the checkout that holds the launcher is
 on a branch that `script/stable_worktree move` does not detach, when it moved the checkout, when its
 checkout has changes or could not be moved, when no slot is free, when the daily limit is used up,
@@ -1553,9 +1563,15 @@ and the line of the pass then names the run and the error.
 `script/orchestrator_pass.py` states each limit and what each refusal of `junior-start` and `drain`
 does to a pass, and every pass adds one line to `pass.log`, beside the orchestrator's state file.
 
-An idle pass costs 1 REST request and, for each full 50 repositories with a ledger, 4 GraphQL points
-and about 1 for a small remainder, and once an hour 1 search request; at a pass every 5 minutes that
-is 288 REST requests a day and 288 times those GraphQL points. A pass with a free slot also reads
+An idle pass costs the allowance read (1 REST request), the two organization lists of both
+organizations when the hour-old cache is gone (2 REST requests), and one run-list read for each
+repository checked, stopping after 3 failed reads in a row; for each full 50 repositories with a
+ledger it also costs 4 GraphQL points and about 1 for a small remainder, and once an hour 1 search
+request; at a pass every 5 minutes the allowance read and the run-list reads are 288 a day, plus
+288 times those GraphQL points. A red repository costs one more REST request for its open `main-red`
+issues, and filing one costs 5 requests: 1 label create (passed over when the label exists), 1 issue
+create, 1 GraphQL read of the native Priority field, 1 GraphQL mutation to set it and 1 issue
+comment. A pass with a free slot also reads
 the trust lists, the whole waiting graph and the proofs of the issues it starts. With a slot free, a start left and
 the credit, the Sonnet seniors, the idle lanes, the reviews, the standing lanes and the ready watch
 targets share one read of the open pull requests, about 3 GraphQL points for each 50, and, while

@@ -104,7 +104,9 @@ hexadecimal digits and is a directory. Anything else gives none: the pass notes 
 itself, its hand-offs, its queued starts (a queued seat or sweep included) and the seniors it
 returns use the code of this checkout. After a move that goes on, the state is read again, and a
 fleet paused meanwhile ends the pass (`paused`). Then report a hold on the provider and, when it is
-due, ask the provider again ("THE CREDIT"). End when no slot is free (`slots-full`). When no
+due, ask the provider again ("THE CREDIT"). End when GitHub's hourly GraphQL or REST allowance is
+under `GITHUB_FLOOR` (`github-low`) or cannot be read (`github-failed`). Then raise or name the red
+main ("THE RED MAIN"), before any limit below. End when no slot is free (`slots-full`). When no
 review, hand-off or queued start waits and every free slot is spoken for, end without a read of
 GitHub (`seat-slots`), unless a sweep is due or an ended junior waits to be returned to. A ledger
 that cannot be read fails the pass before anything starts. End on the daily limit (`daily-limit`,
@@ -115,8 +117,7 @@ on its line when starts come back, after `credit <word>` and `kept <n>`: `starts
 since starts made in the meantime move it back. End on `credit-<word>` when the word allows nothing
 and no review waits: reviews run on the Claude subscription, save the final review of a low-risk
 pull request (`script/review_wait`, "THE CLASS"), so the word of the fleet's provider does not stop
-the others. End when GitHub's hourly GraphQL or REST allowance is under `GITHUB_FLOOR`
-(`github-low`) or cannot be read (`github-failed`).
+the others.
 
 THE REVIEWS. When a review waits and does not rest after a failure, run `script/review_wait next`
 of the checkout that `run_root` gives, once, so that the shepherd that follows a review uses it too.
@@ -498,8 +499,9 @@ such seat still recorded, it rests as for any other.
 
 The host's policy bounds what this step starts in four ways (`script/orchestrator.py`). `seat_skip`:
 a listed repository is left out before the lease issue, the probe and the holds, so the pass seats
-it for no issue and no ask, reads nothing of it and writes no hold issue there; when no repository
-is left, the step ends. A seat that is already queued is still started. `seat_first`: the listed
+it for no issue and no ask and writes no hold issue there; only THE RED MAIN reads it and writes
+there; when no repository is left, the step ends. A seat that is already queued is still started.
+`seat_first`: the listed
 repositories that pass the tests above come first, in the list's order, save a repository with a due
 `main-red` issue, which comes before them, and one with a blocker of open work, which comes after a
 red `main` and before them, and the others follow as before; a listed one that is left out stays
@@ -516,6 +518,28 @@ The words for a repository that these leave out are `seat-skip`, `seats-max` and
 prints `skip <repository> <word>`, and the line of the pass has, after the tally, one part for each
 word with its repositories, such as `cap 2 (o/a o/b)`. At the cap the line has also `unfinished
 <count>/<limit>`, or `unfinished unread/<limit> (<message>)`.
+
+THE RED MAIN. After the GitHub allowance check and before the limits that end a pass for slots,
+the daily limit or the credit word, a pass raises or names a red `main` of every repository of both
+organizations. A repository's `main` is red when, for some workflow, the newest completed `push` run
+on `main` that ran failed. `Round.red_repositories` reads the repositories of both organizations
+through `orgs/<org>/repos?type=all&per_page=100`, leaves out archived, disabled and issue-less ones,
+and keeps the list in `pass.json` as `red_repositories` for `REPOSITORIES_MINUTES`. For each,
+`Round.red_run` reads one page (`MAIN_RED_PAGE`, 30) of completed `push` runs on `main`; the newest
+run of each workflow whose conclusion is not in `MAIN_RED_NOT_RUN` decides that workflow, and the
+newest of those whose conclusion is in `MAIN_RED_FAILED` is the failed run. `MAIN_RED_WORDS` gives
+the word for that conclusion in `main_red_title` and `main_red_body`, which gives the Work form's
+fields. When a repository is red, `Round.red_issue` reads its open `main-red` issues and the pass
+names the newest by a trusted author as `main-red <owner>/<repo>#<N>` through `Round.name_red`, and
+files nothing. With no such issue, `Round.raise_red` creates the label `main-red` where it is
+missing with `MAIN_RED_DESCRIPTION`, files the issue with that label and sets its Priority `urgent`
+with `MAIN_RED_PRIORITY_REASON`; the pass names it and seats the repository as for a due `main-red`
+issue. `red_runs` in `pass.json` keeps per repository the id of the run that an issue was filed or
+found for and the time of a failed write, so a closed issue is not filed again for the same run. A
+failed read counts `main-red-unread`, and `MAIN_RED_UNREAD_STOP` failed run-list reads in a row end
+the step for the pass; a failed issue write counts `main-red-failed` and rests the repository
+`REST_MINUTES`; a failed Priority write counts `main-red-unprioritized`. A dry run prints
+`would raise <repository> (<title>)` and writes nothing.
 
 NEW WORK. With a `new_work_status` in `[pass]`, a pass asks the gateway once, after the watch runs
 and before the seats, whether new work waits, and only when a new lane
@@ -763,6 +787,23 @@ author is not counted: `triage.issue_accepted` answers no, so its lapsed claim l
 if the read were complete, and a seat can start during a rest. The issue starts do not follow the line of the
 directions file. The two rounds of seats stand, so a
 repository with ready work comes before a listed one that has only untriaged issues.
+A failed `schedule` or `workflow_dispatch` run is not red. A workflow with no run among the newest
+`MAIN_RED_PAGE` (30) push runs of a repository is not seen, and a removed or renamed workflow whose
+last run failed stays red until that run leaves those 30. The repository list is cached for an hour,
+so a repository created or moved then is not checked until it is read again. A repository without a
+ledger issue is not seated by the pass for its `main-red` issue. A closed `main-red` issue is not
+filed again for the same failed run while that run stands. `pass.lock` covers one host, so two hosts
+whose timers both run can each file an issue for the same run. The step added about 75 s to a pass
+over 60 repositories (measured 2026-12-30), and the stop after `MAIN_RED_UNREAD_STOP` failed reads in
+a row does not bound reads that are slow and succeed. The check reads one REST request for each
+repository every pass, about 720 an hour at 60 repositories and a pass every 5 minutes.
+
+Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1012: `MAIN_RED_FAILED`,
+`MAIN_RED_WORDS`, `MAIN_RED_NOT_RUN`, `MAIN_RED_PAGE`, `MAIN_RED_UNREAD_STOP`,
+`MAIN_RED_DESCRIPTION`, `MAIN_RED_PRIORITY_REASON`, `main_red_title`, `main_red_body`,
+`Round.red_mains`, `Round.red_repositories`, `Round.red_run`, `Round.red_issue`, `Round.raise_red`,
+`Round.name_red`, `red_runs`, `red_repositories`, `main-red-failed`, `main-red-unprioritized` and
+`main-red-unread`.
 
 Name: provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#817: `silent_twice` and
 the reason `no event twice`.
@@ -1043,6 +1084,22 @@ MAIN_RED_ISSUES = 5
 MAIN_RED_BRIEF = (
     'The one exception is {reference}, which says that main is red: triage it and start its\n'
     'lane before any other.\n')
+# the conclusions of a completed run that say the run failed
+MAIN_RED_FAILED = ('failure', 'timed_out', 'startup_failure')
+# the word that the title and the body give each of those conclusions
+MAIN_RED_WORDS = {'failure': 'failed', 'timed_out': 'timed out',
+                  'startup_failure': 'failed to start'}
+# the conclusions of a completed run that did not run a check; the newest run of a workflow
+# that is not one of these decides it
+MAIN_RED_NOT_RUN = ('skipped', 'cancelled', 'stale')
+# how many push runs one read of a repository lists
+MAIN_RED_PAGE = 30
+# how many failed run-list reads in a row end the step for this pass
+MAIN_RED_UNREAD_STOP = 3
+# the description of the `main-red` label where the check creates it
+MAIN_RED_DESCRIPTION = "Main is red here: the next pass seats this repository's owner first"
+# the reason recorded on the Priority field of a main-red issue
+MAIN_RED_PRIORITY_REASON = 'a red main is always urgent'
 BLOCKER_SEATS = 2
 BLOCKER_HOURS = 24
 BLOCKER_ISSUES = 5
@@ -1549,7 +1606,7 @@ class ReadFailed(Exception):
 def seat_scripts(junior):
     """The repo-owner scripts that the seating tests call, and their settings."""
     loaded = {name: junior.load_repo_script(name)
-              for name in ('lease', 'triage', 'deps', 'trust', 'ruling', 'findings')}
+              for name in ('lease', 'triage', 'deps', 'trust', 'ruling', 'findings', 'palette')}
     return types.SimpleNamespace(settings=loaded['triage'].config.load(), **loaded)
 
 
@@ -1737,8 +1794,23 @@ def session_states(junior):
 def well_formed(memory):
     """Whether the seats' three keys of `pass.json`, the capped seats', the sweep's, the watch
     runs', the returns', the Sonnet seniors', the holds', `untriaged`, `opus_issues`, `idle`,
-    `review_asks`, `sweep_counted`, `new_work_held_since`, `new_work_held_at`, `remainders` and
-    `blockers` have their shapes."""
+    `review_asks`, `sweep_counted`, `new_work_held_since`, `new_work_held_at`, `remainders`,
+    `blockers`, `red_runs` and `red_repositories` have their shapes."""
+    red_runs = memory.get('red_runs', {})
+    if not (isinstance(red_runs, dict) and all(
+            isinstance(entry, dict)
+            and (entry.get('run') is None or type(entry.get('run')) is int)
+            and (entry.get('tried') is None or parse_time(entry.get('tried')))
+            for entry in red_runs.values())):
+        return False
+    red_repositories = memory.get('red_repositories', {})
+    if not isinstance(red_repositories, dict):
+        return False
+    if red_repositories and not (
+            isinstance(red_repositories, dict) and parse_time(red_repositories.get('at'))
+            and isinstance(red_repositories.get('names'), list)
+            and all(isinstance(name, str) for name in red_repositories['names'])):
+        return False
     if 'sweep_counted' in memory and not isinstance(memory['sweep_counted'], str):
         return False
     blockers = memory.get('blockers', {})
@@ -1943,6 +2015,47 @@ def hold_text(failed, comment):
             '\n'
             'Close this issue once the cause is gone; passes then seat this repository again. If '
             'two more seats fail after that, a pass opens a new one.')
+
+
+def main_red_title(run):
+    """The title of the `main-red` issue for the failed `run`."""
+    word = MAIN_RED_WORDS.get(run.get('conclusion'), 'failed')
+    short = (run.get('head_sha') or 'an unknown commit')[:9]
+    return f"Main is red: {run.get('name') or 'a run'} {word} on {short}"
+
+
+def main_red_body(repository, run):
+    """The body of the `main-red` issue of `repository` for the failed `run`: the Work form's
+    fields, with the failed check's name, time, commit and run URL."""
+    name = run.get('name') or 'a run'
+    conclusion = run.get('conclusion') or 'failure'
+    word = MAIN_RED_WORDS.get(conclusion, conclusion)
+    created = run.get('created_at') or 'an unknown time'
+    updated = run.get('updated_at') or created
+    sha = run.get('head_sha') or 'an unknown commit'
+    commit = run.get('head_commit') or {}
+    subject = (commit.get('message') or '').split('\n', 1)[0].strip()[:120]
+    committed = commit.get('timestamp') or ''
+    url = run.get('html_url') or ''
+    details = f'{word} at {updated} (started {created}) on commit `{sha}`'
+    if subject and committed:
+        details += f' ({subject}, committed {committed})'
+    elif committed:
+        details += f' (committed {committed})'
+    if url:
+        details += f', {url}'
+    return (
+        '### Customer\n\n'
+        f'Every lane of `{repository}`, since nothing merges there while `main` is red.\n\n'
+        '### Driver\n\n'
+        f'`main` is red: the newest completed push run of `{name}` on `main` that ran: '
+        f'{details}.\n\n'
+        '### Scope\n\n'
+        f'1. Find why `{name}` {word} on `main` at `{sha[:9]}` and make `main` pass again.\n\n'
+        '### Acceptance\n\n'
+        f'- The newest completed push run of `{name}` on `main` passes.\n\n'
+        '### Dependencies\n\n'
+        'None.\n')
 
 
 # ---- the sweep ---------------------------------------------------------------------------------
@@ -2478,6 +2591,8 @@ class Round:
         self.holding = set()
         # the due `main-red` issue of a repository, as `<owner>/<repo>#<N>`
         self.red = {}
+        # the main-red references that the red-main step already named on the line of the pass
+        self.red_named = set()
         # per repository, its due blockers of open work as `(<issue>, <pull request>)`
         self.wanted = {}
         # per repository that `work` gave a remainder, `(<owner>/<repo>#<N>, pull requests)` of each
@@ -2546,7 +2661,7 @@ class Round:
             raise self.junior.Failure(f'{path}: cannot parse: {err}')
         if isinstance(memory, dict):
             for key in ('repositories', 'seats', 'checked', 'sweep', 'watches', 'returns',
-                        'capped_seats', 'sonnets', 'untriaged', 'remainders'):
+                        'capped_seats', 'sonnets', 'untriaged', 'remainders', 'red_runs'):
                 memory.setdefault(key, {})
         if not (isinstance(memory, dict) and isinstance(memory.get('hand_offs'), dict)
                 and isinstance(memory.get('starts'), list)
@@ -2762,6 +2877,12 @@ class Round:
             <= datetime.timedelta(hours=RETURN_HOURS)}
         reviews = self.module.startable_reviews(state)
         free = self.slots - self.live(state)
+        # the allowance before any other read or start, and the red main before the limits that
+        # end the pass (THE RED MAIN)
+        word = self.github_word()
+        if word is not None:
+            return self.end(records, word, free)
+        self.red_mains()
         if free <= 0:
             return self.end(records, 'slots-full', free)
         # read before anything starts, so that an unreadable ledger fails the pass here
@@ -2776,9 +2897,6 @@ class Round:
         allowed = self.credit(policy)
         if allowed == 0 and not reviews:
             return self.end(records, f'credit-{self.word}', free)
-        word = self.github_word()
-        if word is not None:
-            return self.end(records, word, free)
         free, word = self.reviews(reviews, free, limit)
         if word is not None:
             return self.end(records, word, free)
@@ -4321,7 +4439,7 @@ class Round:
                     for issue, pull_request in self.wanted[repository]:
                         self.notes.append(f'unblocks {issue} for {pull_request}')
                 if repository in self.red:
-                    self.notes.append(f'main-red {reference}')
+                    self.name_red(reference)
                 if not self.seat(repository, reference):
                     return None
                 if startable:
@@ -4687,6 +4805,176 @@ class Round:
                 return None
             return reference
         return None
+
+    def name_red(self, reference):
+        """Name `reference` on the line of the pass, once."""
+        if reference not in self.red_named:
+            self.red_named.add(reference)
+            self.notes.append(f'main-red {reference}')
+
+    def red_repositories(self):
+        """The repositories of both organizations that are not archived or disabled and have
+        issues enabled, from `pass.json` while it is fresh. A fresh parse of the `--jq` lines of
+        `orgs/<org>/repos?type=all&per_page=100`; raises ReadFailed or ValueError as the caller's
+        `self.read` turns them into a `main-red-unread` count."""
+        kept = self.memory.get('red_repositories')
+        if (kept and self.clock() - parse_time(kept['at'])
+                < datetime.timedelta(minutes=REPOSITORIES_MINUTES)):
+            return kept['names']
+        names = []
+        for organization in self.junior.LEDGER_OWNERS:
+            out = self.gh_read(
+                'api', '--paginate', f'orgs/{organization}/repos?type=all&per_page=100',
+                '--jq', '.[] | [.full_name, .archived, .has_issues, .disabled] | @tsv')
+            for line in out.splitlines():
+                if not line.strip():
+                    continue
+                parts = line.split('\t')
+                if len(parts) != 4:
+                    raise ValueError(f'not a repository line: {line!r}'[:LINE_LIMIT])
+                name, archived, has_issues, disabled = parts
+                if not REPOSITORY_NAME.fullmatch(name):
+                    raise ValueError(f'not a repository name: {name!r}'[:LINE_LIMIT])
+                if archived == 'true' or has_issues != 'true' or disabled == 'true':
+                    continue
+                names.append(name)
+        names = sorted(set(names))
+        if not names:
+            return names
+        self.memory['red_repositories'] = {'at': stamp(self.clock()), 'names': names}
+        return names
+
+    def red_run(self, repository):
+        """The newest completed push run on `main` of a workflow of `repository` that failed, or
+        None. One read of the repository's newest `MAIN_RED_PAGE` completed push runs; the newest
+        run of each `workflow_id` whose conclusion is not in `MAIN_RED_NOT_RUN` decides that
+        workflow, and the newest of those whose conclusion is in `MAIN_RED_FAILED` is returned."""
+        out = self.gh_read(
+            'api',
+            f'repos/{repository}/actions/runs?branch=main&status=completed&event=push'
+            f'&per_page={MAIN_RED_PAGE}&page=1',
+            '--jq', '.workflow_runs')
+        found = json.loads(out) if out.strip() else []
+        if not isinstance(found, list):
+            raise ValueError('the run list is not a list')
+        newest = {}
+        for run in found:
+            if not isinstance(run, dict) or type(run.get('id')) is not int:
+                raise ValueError('a run is malformed')
+            if run.get('conclusion') in MAIN_RED_NOT_RUN:
+                continue
+            key = run.get('workflow_id')
+            if key is None:
+                key = run['id']
+            order = (run.get('created_at') or '', run['id'])
+            if key not in newest or order > newest[key][0]:
+                newest[key] = (order, run)
+        failed = [pair for pair in newest.values()
+                  if pair[1].get('conclusion') in MAIN_RED_FAILED]
+        return max(failed, key=lambda pair: pair[0])[1] if failed else None
+
+    def red_issue(self, scripts, repository):
+        """The number of the newest open `main-red` issue of `repository` by a trusted author, or
+        None. The REST issue list gives the author as `login` and `type`; `triage.author_login`
+        and `trust.author_trusted` decide trust."""
+        out = self.gh_read(
+            'api', f'repos/{repository}/issues?state=open&labels={MAIN_RED_LABEL}&per_page=10',
+            '--jq', '[.[] | select(.pull_request == null) | {number, created_at, '
+                    'login: .user.login, type: .user.type}]')
+        found = json.loads(out) if out.strip() else []
+        if not isinstance(found, list):
+            raise ValueError('the issue list is not a list')
+        trusted = self.trust(scripts)
+        numbers = []
+        for issue in found:
+            if not isinstance(issue, dict) or type(issue.get('number')) is not int:
+                raise ValueError('an issue is malformed')
+            login = scripts.triage.author_login(
+                {'login': issue.get('login'), 'is_bot': issue.get('type') == 'Bot'})
+            if scripts.trust.author_trusted(login, trusted):
+                numbers.append((issue.get('created_at') or '', issue['number']))
+        return max(numbers)[1] if numbers else None
+
+    def raise_red(self, scripts, repository, run, entry):
+        """Create the `main-red` label where it is missing, file the `main-red` issue for the
+        failed `run` in `repository` and set its Priority urgent in the same step. Keeps the
+        run's id in `entry` and returns the issue's reference, or None when the issue write
+        failed (and rests the repository for `REST_MINUTES` through `entry['tried']`)."""
+        def label_gh(*args):
+            try:
+                return self.gh_read(*args)
+            except self.junior.Failure as err:
+                raise scripts.palette.Failure(str(err))
+        try:
+            self.read(scripts.palette.ensure, label_gh, repository, MAIN_RED_LABEL,
+                      scripts.palette.color(MAIN_RED_LABEL), MAIN_RED_DESCRIPTION)
+            number = int(self.read(
+                lambda: self.gh_read(
+                    'api', '-X', 'POST', f'repos/{repository}/issues',
+                    '-f', 'title=' + main_red_title(run),
+                    '-f', 'body=' + main_red_body(repository, run),
+                    '-f', 'labels[]=' + MAIN_RED_LABEL, '--jq', '.number')))
+        except (ReadFailed, ValueError) as err:
+            entry['tried'] = stamp(self.clock())
+            self.count('main-red-failed', f'{repository} {err}')
+            return None
+        entry['run'], entry['tried'] = run['id'], None
+        try:
+            self.read(lambda: scripts.triage.set_filed_priority(
+                repository, number, 'urgent', MAIN_RED_PRIORITY_REASON, run=self.gh_read))
+        except ReadFailed:
+            self.count('main-red-unprioritized', f'{repository}#{number}')
+        return f'{repository}#{number}'
+
+    def red_mains(self):
+        """Raise or name the `main-red` issue of every repository whose newest completed push run
+        of a workflow on `main` that ran failed. The docstring above says the rule."""
+        try:
+            names = self.read(self.red_repositories)
+        except ReadFailed as err:
+            self.count('main-red-unread', str(err))
+            return
+        runs = self.memory['red_runs']
+        for repository in list(runs):
+            if repository not in names:
+                del runs[repository]
+        unread = 0
+        for repository in names:
+            entry = runs.setdefault(repository, {'run': None, 'tried': None})
+            try:
+                run = self.read(self.red_run, repository)
+            except ReadFailed as err:
+                unread += 1
+                if unread >= MAIN_RED_UNREAD_STOP:
+                    self.count('main-red-unread', 'stopped')
+                    break
+                self.count('main-red-unread', f'{repository} {err}')
+                continue
+            unread = 0
+            if run is None:
+                continue
+            try:
+                scripts = self.scripts()
+                existing = self.read(self.red_issue, scripts, repository)
+            except ReadFailed as err:
+                self.count('main-red-unread', f'{repository} {err}')
+                continue
+            if existing is not None:
+                entry['run'], entry['tried'] = run['id'], None
+                self.name_red(f'{repository}#{existing}')
+                continue
+            if entry.get('run') == run['id']:
+                continue
+            tried = parse_time(entry.get('tried'))
+            if tried is not None and self.clock() - tried < datetime.timedelta(
+                    minutes=REST_MINUTES):
+                continue
+            if self.dry:
+                print(f'would raise {repository} ({main_red_title(run)})')
+                continue
+            reference = self.raise_red(scripts, repository, run, entry)
+            if reference is not None:
+                self.name_red(reference)
 
     def waited_for(self, scripts, state):
         """Per repository in lower case, the ends of the blocker chains of the issues that the
@@ -5433,6 +5721,10 @@ def selftest(junior, module):
     now = datetime.datetime(2026, 12, 1, 12, 0, 0, tzinfo=datetime.timezone.utc)
     failures = []
     cases = 0
+    ORG_CALLS = [
+        ('api', '--paginate', f'orgs/{organization}/repos?type=all&per_page=100',
+         '--jq', '.[] | [.full_name, .archived, .has_issues, .disabled] | @tsv')
+        for organization in ('nifeos', 'partsfoundry')]
 
     def expect(label, got, want):
         nonlocal cases
@@ -5683,6 +5975,11 @@ def selftest(junior, module):
             self.claim_at = '2026-12-01T12:00:00Z'
             self.claim_fail = None
             self.claim_calls = []
+            # the issue number of the next `main-red` issue a pass files, and its failures
+            self.number = 7
+            self.post_fails = None
+            self.label_fails = None
+            self.runs_fails = None
 
         def claim_call(self, args):
             """The answer to a fleet-claim call, or None for any other; its calls stay in
@@ -5736,7 +6033,8 @@ def selftest(junior, module):
                     'pageInfo': {'hasNextPage': False, 'endCursor': None},
                     'nodes': [{'isResolved': value}
                               for value in self.review_threads.get(name, [])]}}}}})
-            if args[:2] == ('api', '--paginate'):
+            if (args[:2] == ('api', '--paginate') and len(args) > 2
+                    and '/members' in args[2]):
                 self.reads.append(args)
                 if self.world.members_fail:
                     raise junior.Failure('gh: no members')
@@ -5782,8 +6080,95 @@ def selftest(junior, module):
             if args[:2] == ('api', 'rate_limit'):
                 return json.dumps({'resources': {'graphql': {'remaining': self.remaining},
                                                  'core': {'remaining': self.core}}})
+            if args[:2] == ('api', '--paginate'):
+                if (len(args) == 5 and args[3] == '--jq'
+                        and args[2] in (f'orgs/{org}/repos?type=all&per_page=100'
+                                        for org in ('nifeos', 'partsfoundry'))
+                        and args[4] == ('.[] | [.full_name, .archived, .has_issues, '
+                                        '.disabled] | @tsv')):
+                    return ''.join(
+                        f"{name}\t{str(bool(repo.get('archived'))).lower()}\t"
+                        f"{str(repo.get('has_issues', True)).lower()}\t"
+                        f"{str(repo.get('disabled', False)).lower()}\n"
+                        for name, repo in self.world.repos.items())
+                raise junior.Failure('gh: refused')
+            runs_call = re.fullmatch(
+                r'repos/([^/]+/[^/]+)/actions/runs\?branch=main&status=completed&event=push'
+                r'&per_page=30&page=1', args[1] if len(args) > 1 and args[0] == 'api' else '')
+            if runs_call:
+                if len(args) != 4 or args[2] != '--jq' or args[3] != '.workflow_runs':
+                    raise junior.Failure('gh: refused')
+                name = runs_call[1]
+                if name not in self.world.repos:
+                    raise junior.Failure('gh: refused')
+                if (self.runs_fails is True
+                        or (isinstance(self.runs_fails, (set, list, tuple))
+                            and name in self.runs_fails)):
+                    raise junior.Failure('gh: refused')
+                return json.dumps([run for run in self.world.repos[name].get('runs', [])
+                                   if run.get('event', 'push') == 'push'])
+            issues_call = re.fullmatch(
+                r'repos/([^/]+/[^/]+)/issues\?state=open&labels=main-red&per_page=10',
+                args[1] if len(args) > 1 and args[0] == 'api' else '')
+            if issues_call:
+                if (len(args) != 4 or args[2] != '--jq'
+                        or args[3] != ('[.[] | select(.pull_request == null) | {number, '
+                                       'created_at, login: .user.login, type: .user.type}]')):
+                    raise junior.Failure('gh: refused')
+                name = issues_call[1]
+                if name not in self.world.repos:
+                    raise junior.Failure('gh: refused')
+                found = []
+                for number, issue in self.world.repos[name].get('red', {}).items():
+                    if 'main-red' not in issue.get('labels', ['main-red']):
+                        continue
+                    author = issue.get('author', {'__typename': 'User', 'login': 'm'})
+                    found.append({
+                        'number': number,
+                        'created_at': issue.get('at', ago(minutes=40)),
+                        'login': None if author is None else author.get('login'),
+                        'type': 'Bot' if author and author.get('__typename') == 'Bot'
+                                else 'User'})
+                return json.dumps(found)
+            if args[:2] == ('label', 'create'):
+                if self.label_fails:
+                    raise junior.Failure(self.label_fails)
+                return ''
+            post_issue = (len(args) >= 4 and args[:3] == ('api', '-X', 'POST')
+                          and re.fullmatch(r'repos/[^/]+/[^/]+/issues', args[3]))
+            if post_issue:
+                if self.post_fails:
+                    raise junior.Failure(self.post_fails)
+                name = args[3][len('repos/'):-len('/issues')]
+                if name not in self.world.repos:
+                    raise junior.Failure('gh: refused')
+                number, self.number = self.number, self.number + 1
+                self.world.repos[name]['red'][number] = {'at': ago(minutes=0),
+                                                         'labels': ['main-red']}
+                return f'{number}\n'
+            if args[:2] == ('api', 'graphql') and (
+                    'query=' + shipped.triage.NATIVE_QUERY in args
+                    or 'query=' + shipped.triage.SET_PRIORITY_MUTATION in args):
+                if 'query=' + shipped.triage.SET_PRIORITY_MUTATION in args:
+                    return '{}'
+                given = dict(word.split('=', 1) for word in args if '=' in word)
+                owner, name = given['owner'], given['name']
+                number = int(given['number'])
+                field = {'id': 'F_priority', 'name': 'Priority',
+                         'options': [{'id': f'F_priority_{option}', 'name': option}
+                                     for option in ('Urgent', 'High', 'Medium', 'Low')]}
+                return json.dumps({'data': {'repository': {
+                    'owner': {'issueTypes': {'nodes': []},
+                              'issueFields': {'nodes': [field]}},
+                    'issue': {'id': f'I_{owner}/{name}#{number}',
+                              'viewerCanSetFields': True,
+                              'issueType': None,
+                              'issueFieldValues': {'nodes': []}}}}})
+            if args[:2] == ('issue', 'comment'):
+                return ''
             if args[:2] == ('search', 'issues'):
-                return ''.join(name + '\n' for name in self.world.names())
+                return ''.join(name + '\n' for name in self.world.names()
+                               if self.world.repos[name].get('ledger', True))
             query = args[-1][len('query='):]
             if query == cap.SEARCH_QUERY:
                 if self.world.search_fails:
@@ -5957,7 +6342,9 @@ def selftest(junior, module):
             repo = {'ready': [1], 'edges': [], 'closers': {}, 'untrusted': (), 'held': 0,
                     'open': 0, 'asks': [], 'updated': '2026-11-30T00:00:00Z', 'fields': {},
                     'untriaged': {}, 'red': {}, 'parts': {}, 'native': {},
-                    'assigned': {}, 'claim_pulls': {}, 'linked': {}}
+                    'assigned': {}, 'claim_pulls': {}, 'linked': {},
+                    'runs': [], 'ledger': True, 'archived': False, 'has_issues': True,
+                    'disabled': False}
             repo.update(fields)
             self.repos[name] = repo
             return self
@@ -6169,7 +6556,8 @@ def selftest(junior, module):
                 findings=types.SimpleNamespace(
                     due=self.findings_due_now, check=self.findings_check,
                     record=self.findings_record, pending=self.findings_pending,
-                    mark_handed=self.findings_mark_handed))
+                    mark_handed=self.findings_mark_handed),
+                palette=shipped.palette)
 
     class Result:
         def __init__(self, code, out, err, commands, gh):
@@ -6322,7 +6710,7 @@ def selftest(junior, module):
                         [os.stat(os.path.join(folder(module), name)).st_mode & 0o777
                          for name in ('pass.lock', 'pass.json', 'pass.log')]),
                        (0, [argv('junior-start', a)],
-                        [('api', 'rate_limit'),
+                        [('api', 'rate_limit')] + ORG_CALLS + [
                          ('search', 'issues', '--owner', 'nifeos', '--owner', 'partsfoundry',
                           '--label', 'repo-ledger', '--state', 'open', '--limit', '200',
                           '--json', 'repository', '--jq', '.[].repository.nameWithOwner')],
@@ -6363,7 +6751,8 @@ def selftest(junior, module):
                     expect(label,
                            (r.code, r.commands.calls, r.gh.calls, r.parts[-1],
                             f'credit {credit}' in r.parts),
-                           (0, [], [], word, True))
+                           (0, [], [] if word == 'paused' else [('api', 'rate_limit')]
+                            + ORG_CALLS, word, True))
 
             ends('pass nothing waits reads nothing', 'slots-full', waits=False,
                  arrange=lambda: state_with(rows=4))
@@ -6974,7 +7363,10 @@ def selftest(junior, module):
                 gh = Allowance(world=World(*one))
                 r = once(gh=gh)
                 expect('pass waiting reviews take slots', (gh.calls, r.parts[-1]),
-                       ([('api', 'rate_limit')], 'seat-slots'))
+                       ([('api', 'rate_limit')] + ORG_CALLS + [
+                           ('api', 'repos/o/r/actions/runs?branch=main&status=completed'
+                            '&event=push&per_page=30&page=1', '--jq', '.workflow_runs')],
+                        'seat-slots'))
 
             with scratch():
                 hand_off(a)
@@ -7380,8 +7772,9 @@ def selftest(junior, module):
                 expect('pass part 1 memory still reads',
                        (r.code, seats_of(r), sorted(memory()), len(memory()['starts'])),
                        (0, one, ['capped_seats', 'checked', 'hand_offs', 'holds', 'opus_issues',
-                                 'remainders', 'repositories', 'returns', 'seats', 'sonnets',
-                                 'starts', 'sweep', 'untriaged', 'watches'], 2))
+                                 'red_repositories', 'red_runs', 'remainders', 'repositories',
+                                 'returns', 'seats', 'sonnets', 'starts', 'sweep', 'untriaged',
+                                 'watches'], 2))
 
             got = []
             damaged = ({'repositories': []}, {'repositories': {'at': 'x', 'names': []}},
@@ -7391,7 +7784,14 @@ def selftest(junior, module):
                        {'checked': {'o/r': {'at': 'x', 'activity': ''}}},
                        {'capped_seats': []}, {'capped_seats': {'ses_x': 'x'}},
                        {'seats': {'o/r': {'at': ago(minutes=1), 'triage': 1}}},
-                       {'seats': {'o/r': {'at': ago(minutes=1), 'triage': True}}})
+                       {'seats': {'o/r': {'at': ago(minutes=1), 'triage': True}}},
+                       {'red_runs': []}, {'red_runs': {'o/r': []}},
+                       {'red_runs': {'o/r': {'run': 'x', 'tried': None}}},
+                       {'red_runs': {'o/r': {'run': 1, 'tried': 'x'}}},
+                       {'red_repositories': []},
+                       {'red_repositories': {'at': 'x', 'names': []}},
+                       {'red_repositories': {'at': ago(minutes=1), 'names': {}}},
+                       {'red_repositories': {'at': ago(minutes=1), 'names': [1]}})
             for keys in damaged:
                 with scratch():
                     remember(**keys)
@@ -7996,6 +8396,344 @@ def selftest(junior, module):
                    [block.replace('<owner>/<repo>#<N>', '{reference}') for block in fenced],
                    [MAIN_RED_BRIEF])
 
+            # -- the red main from the newest run on main --
+
+            def run_of(number=71, name='check', conclusion='failure', event='push',
+                       workflow=1,
+                       created='2026-12-30T04:40:00Z', updated='2026-12-30T04:45:00Z',
+                       sha='a' * 40, message='Fix the thing', committed='2026-12-30T04:39:00Z',
+                       url=None):
+                return {'id': number, 'workflow_id': workflow, 'name': name,
+                        'conclusion': conclusion, 'event': event,
+                        'created_at': created, 'updated_at': updated, 'head_sha': sha,
+                        'html_url': url or f'https://github.com/o/r/actions/runs/{number}',
+                        'head_commit': {'message': message, 'timestamp': committed}}
+
+            expect('main-red title and body',
+                   (main_red_title(run_of()),
+                    main_red_title(run_of(name='lint', conclusion='timed_out')),
+                    main_red_title(run_of(conclusion='startup_failure')),
+                    shipped.triage.missing_fields(main_red_body('o/r', run_of())),
+                    main_red_body('o/r', run_of())),
+                   ('Main is red: check failed on aaaaaaaaa',
+                    'Main is red: lint timed out on aaaaaaaaa',
+                    'Main is red: check failed to start on aaaaaaaaa',
+                    [],
+                    '### Customer\n\n'
+                    'Every lane of `o/r`, since nothing merges there while `main` is red.\n\n'
+                    '### Driver\n\n'
+                    '`main` is red: the newest completed push run of `check` on `main` that '
+                    'ran: failed at 2026-12-30T04:45:00Z (started 2026-12-30T04:40:00Z) on '
+                    'commit `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa` (Fix the thing, '
+                    'committed 2026-12-30T04:39:00Z), '
+                    'https://github.com/o/r/actions/runs/71.\n\n'
+                    '### Scope\n\n'
+                    '1. Find why `check` failed on `main` at `aaaaaaaaa` and make `main` pass '
+                    'again.\n\n'
+                    '### Acceptance\n\n'
+                    '- The newest completed push run of `check` on `main` passes.\n\n'
+                    '### Dependencies\n\n'
+                    'None.\n'))
+
+            with scratch():
+                world = World().add('o/r', ready=[], runs=[run_of()])
+                gh = Allowance(world=world)
+                r = once(gh=gh)
+                label_calls = [call for call in gh.calls if call[:2] == ('label', 'create')]
+                post_calls = [call for call in gh.calls
+                              if call[:3] == ('api', '-X', 'POST')
+                              and call[3] == 'repos/o/r/issues']
+                priority_calls = [
+                    call for call in gh.calls
+                    if (call[:2] == ('api', 'graphql')
+                        and 'query=' + shipped.triage.SET_PRIORITY_MUTATION in call)
+                    or call[:2] == ('issue', 'comment')]
+                expect('main-red: a failed run is raised',
+                       (label_calls, post_calls, priority_calls,
+                        'main-red o/r#7' in r.parts, seated_in(r),
+                        contents(brief_file('o/r')), memory()['red_runs']['o/r']),
+                       ([('label', 'create', 'main-red', '-R', 'o/r', '--color',
+                          shipped.palette.color(MAIN_RED_LABEL),
+                          '--description', MAIN_RED_DESCRIPTION)],
+                        [('api', '-X', 'POST', 'repos/o/r/issues',
+                          '-f', 'title=Main is red: check failed on aaaaaaaaa',
+                          '-f', 'body=' + main_red_body('o/r', run_of()),
+                          '-f', 'labels[]=main-red', '--jq', '.number')],
+                        [('api', 'graphql', '-f', 'issue=I_o/r#7', '-f', 'field=F_priority',
+                          '-f', 'option=F_priority_Urgent', '-f',
+                          'query=' + shipped.triage.SET_PRIORITY_MUTATION),
+                         ('issue', 'comment', '7', '-R', 'o/r', '--body',
+                          'Priority set to urgent: a red main is always urgent')],
+                        True, ['o/r'],
+                        brief_of('o/r') + MAIN_RED_BRIEF.format(reference='o/r#7'),
+                        {'run': 71, 'tried': None}))
+
+            for conclusion in ('success', 'neutral', 'action_required'):
+                with scratch():
+                    world = World().add('o/r', ready=[], runs=[run_of(conclusion=conclusion)])
+                    gh = Allowance(world=world)
+                    r = once(gh=gh)
+                    expect(f'main-red: {conclusion} is not red',
+                           (seated_in(r),
+                            [part for part in r.parts if part.startswith('main-red')],
+                            [call for call in gh.calls if call[:3] == ('api', '-X', 'POST')],
+                            world.repos['o/r']['red']),
+                           ([], [], [], {}))
+            for conclusion in ('timed_out', 'startup_failure'):
+                with scratch():
+                    world = World().add('o/r', ready=[], runs=[run_of(conclusion=conclusion)])
+                    r = seat_pass(world)
+                    expect(f'main-red: {conclusion} is red',
+                           (seated_in(r), 'main-red o/r#7' in r.parts),
+                           (['o/r'], True))
+
+            with scratch():
+                world = World().add('o/r', ready=[], red={5: {}}, runs=[run_of()])
+                gh = Allowance(world=world)
+                r = once(gh=gh)
+                expect('main-red: an existing issue is named',
+                       ([call for call in gh.calls if call[:3] == ('api', '-X', 'POST')],
+                        r.parts.count('main-red o/r#5'),
+                        [part for part in r.parts if part.startswith('main-red')],
+                        contents(brief_file('o/r')),
+                        memory()['red_runs']['o/r']['run'], seated_in(r)),
+                       ([], 1, ['main-red o/r#5'],
+                        brief_of('o/r') + MAIN_RED_BRIEF.format(reference='o/r#5'),
+                        71, ['o/r']))
+            with scratch():
+                world = World().add(
+                    'o/r', ready=[],
+                    red={5: {'author': {'__typename': 'User', 'login': 'outsider'}}},
+                    runs=[run_of()])
+                r = seat_pass(world)
+                expect('main-red: an untrusted issue is not counted',
+                       (r.parts.count('main-red o/r#7') > 0,
+                        [part for part in r.parts if part.startswith('main-red')],
+                        contents(brief_file('o/r')),
+                        sorted(world.repos['o/r']['red'])),
+                       (True, ['main-red o/r#7'],
+                        brief_of('o/r') + MAIN_RED_BRIEF.format(reference='o/r#7'),
+                        [5, 7]))
+
+            with scratch():
+                world = World().add('o/r', ready=[], runs=[
+                    run_of(number=72, name='stable', conclusion='success', workflow=2,
+                           created='2026-12-30T05:00:00Z'),
+                    run_of(number=71)])
+                r = seat_pass(world)
+                expect('main-red: another workflow passing does not clear it',
+                       (seated_in(r), 'main-red o/r#7' in r.parts,
+                        memory()['red_runs']['o/r']),
+                       (['o/r'], True, {'run': 71, 'tried': None}))
+            with scratch():
+                world = World().add('o/r', ready=[], runs=[
+                    run_of(number=72, name='nightly', event='schedule')])
+                r = seat_pass(world)
+                expect('main-red: a failed schedule run is not red',
+                       (seated_in(r),
+                        [part for part in r.parts if part.startswith('main-red')],
+                        world.repos['o/r']['red']),
+                       ([], [], {}))
+            for newer in ('skipped', 'cancelled', 'stale'):
+                with scratch():
+                    world = World().add('o/r', ready=[], runs=[
+                        run_of(number=72, conclusion=newer), run_of(number=71)])
+                    r = seat_pass(world)
+                    expect(f'main-red: a {newer} newer run is looked past',
+                           (seated_in(r), 'main-red o/r#7' in r.parts,
+                            memory()['red_runs']['o/r']),
+                           (['o/r'], True, {'run': 71, 'tried': None}))
+            for runs in ([run_of(conclusion='skipped')],
+                         [run_of(conclusion='cancelled')],
+                         [run_of(number=100 + index, conclusion='skipped')
+                          for index in range(30)]):
+                with scratch():
+                    world = World().add('o/r', ready=[], runs=runs)
+                    r = seat_pass(world)
+                    expect('main-red: a run that did not run is not red',
+                           (seated_in(r),
+                            [part for part in r.parts if part.startswith('main-red')],
+                            world.repos['o/r']['red']),
+                           ([], [], {}))
+            with scratch():
+                world = World().add('o/r', ready=[], runs=[
+                    run_of(number=72, conclusion='success', created='2026-12-30T05:00:00Z'),
+                    run_of(number=71)])
+                r = seat_pass(world)
+                expect('main-red: a later success clears it',
+                       (seated_in(r),
+                        [part for part in r.parts if part.startswith('main-red')]),
+                       ([], []))
+
+            with scratch():
+                world = World()
+                world.add('o/a', ready=[], archived=True, runs=[run_of()])
+                world.add('o/b', ready=[], has_issues=False, runs=[run_of()])
+                world.add('o/c', ready=[], disabled=True, runs=[run_of()])
+                world.add('o/d', ready=[], ledger=False, runs=[run_of()])
+                gh = Allowance(world=world)
+                r = once(gh=gh)
+                run_reads = [call[1] for call in gh.calls
+                             if len(call) > 1 and isinstance(call[1], str)
+                             and call[1].startswith('repos/') and '/actions/runs' in call[1]]
+                expect('main-red: archived, disabled and issue-less repositories are left out',
+                       (run_reads,
+                        [call for call in gh.calls
+                         if call[:3] == ('api', '-X', 'POST')],
+                        'main-red o/d#7' in r.parts, seated_in(r),
+                        memory()['red_runs'].get('o/d')),
+                       (['repos/o/d/actions/runs?branch=main&status=completed&event=push'
+                         '&per_page=30&page=1'],
+                        [('api', '-X', 'POST', 'repos/o/d/issues',
+                          '-f', 'title=Main is red: check failed on aaaaaaaaa',
+                          '-f', 'body=' + main_red_body('o/d', run_of()),
+                          '-f', 'labels[]=main-red', '--jq', '.number')],
+                        True, [], {'run': 71, 'tried': None}))
+
+            with scratch():
+                world = World().add('o/r', ready=[], runs=[run_of(number=71)])
+                remember(red_runs={'o/r': {'run': 71, 'tried': None}})
+                gh = Allowance(world=world)
+                r = once(gh=gh)
+                expect('main-red: one issue per failed run',
+                       ([part for part in r.parts if part.startswith('main-red')],
+                        [call for call in gh.calls if call[:3] == ('api', '-X', 'POST')],
+                        seated_in(r)),
+                       ([], [], []))
+            with scratch():
+                world = World().add('o/r', ready=[], runs=[run_of(number=73)])
+                remember(red_runs={'o/r': {'run': 71, 'tried': None}})
+                r = seat_pass(world)
+                expect('main-red: a new failed run raises a new issue',
+                       (seated_in(r), 'main-red o/r#7' in r.parts,
+                        memory()['red_runs']['o/r']),
+                       (['o/r'], True, {'run': 73, 'tried': None}))
+
+            with scratch():
+                world = World().add('o/r', ready=[], runs=[run_of()])
+                gh = Allowance(world=world)
+                gh.post_fails = 'gh: refused'
+                r = once(gh=gh)
+                expect('main-red: a failed write rests the repository',
+                       ('main-red-failed 1 (o/r gh: refused)' in r.parts,
+                        memory()['red_runs']['o/r']['tried'],
+                        world.repos['o/r']['red'],
+                        len([call for call in gh.calls
+                             if call[:3] == ('api', '-X', 'POST')])),
+                       (True, ago(minutes=0), {}, 1))
+                gh.post_fails = None
+                once(gh=gh, at=later(5))
+                expect('main-red: a failed write rests the repository',
+                       (len([call for call in gh.calls
+                             if call[:3] == ('api', '-X', 'POST')]),
+                        world.repos['o/r']['red']),
+                       (1, {}))
+                r = once(gh=gh, at=later(REST_MINUTES))
+                expect('main-red: a failed write rests the repository',
+                       (len([call for call in gh.calls
+                             if call[:3] == ('api', '-X', 'POST')]),
+                        sorted(world.repos['o/r']['red']),
+                        'main-red o/r#7' in r.parts,
+                        memory()['red_runs']['o/r']),
+                       (2, [7], True, {'run': 71, 'tried': None}))
+            with scratch():
+                world = World().add('o/r', ready=[], runs=[run_of()])
+                gh = Allowance(world=world)
+                gh.label_fails = 'gh: exists'
+                r = once(gh=gh)
+                expect('main-red: a refused label create is passed over',
+                       (sorted(world.repos['o/r']['red']), 'main-red o/r#7' in r.parts,
+                        len([call for call in gh.calls if call[:2] == ('label', 'create')])),
+                       ([7], True, 1))
+            with scratch():
+                world = World().add('o/r', ready=[], runs=[run_of()])
+                gh = Allowance(world=world)
+                scripts = world.scripts()
+
+                def refuse_priority(*_args, **_kwargs):
+                    raise shipped.triage.Failure('gh: refused')
+
+                scripts.triage = types.SimpleNamespace(
+                    **{**vars(scripts.triage), 'set_filed_priority': refuse_priority})
+                r = once(gh=gh, scripts=lambda: scripts)
+                expect('main-red: a refused Priority write keeps the issue',
+                       ('main-red-unprioritized 1 (o/r#7)' in r.parts,
+                        sorted(world.repos['o/r']['red']),
+                        memory()['red_runs']['o/r']),
+                       (True, [7], {'run': 71, 'tried': None}))
+
+            with scratch():
+                world = World('o/a', 'o/b')
+                gh = Allowance(world=world)
+                gh.runs_fails = {'o/a'}
+                r = once(gh=gh)
+                expect('main-red: a failed read counts main-red-unread',
+                       ('main-red-unread 1 (o/a gh: refused)' in r.parts,
+                        seated_in(r)),
+                       (True, ['o/a', 'o/b']))
+            with scratch():
+                set_policy(slots=16)
+                world = World('o/a', 'o/b', 'o/c', 'o/d', 'o/e')
+                gh = Allowance(world=world)
+                gh.runs_fails = True
+                r = once(gh=gh)
+                run_reads = [call[1] for call in gh.calls
+                             if len(call) > 1 and isinstance(call[1], str)
+                             and '/actions/runs' in call[1]]
+                issue_reads = [call for call in gh.calls
+                               if len(call) > 1 and isinstance(call[1], str)
+                               and '/issues?state=open&labels=main-red' in call[1]]
+                expect('main-red: failed reads in a row stop the step',
+                       (len(run_reads),
+                        any('o/d' in each for each in run_reads),
+                        any('o/e' in each for each in run_reads),
+                        'main-red-unread 1 (o/a gh: refused)' in r.parts,
+                        'main-red-unread 1 (o/b gh: refused)' in r.parts,
+                        'main-red-unread 1 (stopped)' in r.parts,
+                        issue_reads),
+                       (3, False, False, True, True, True, []))
+            with scratch():
+                set_policy(slots=16)
+                world = World('o/a', 'o/b', 'o/c', 'o/d', 'o/e')
+                gh = Allowance(world=world)
+                gh.runs_fails = {'o/a', 'o/b', 'o/d', 'o/e'}
+                r = once(gh=gh)
+                run_reads = [call[1] for call in gh.calls
+                             if len(call) > 1 and isinstance(call[1], str)
+                             and '/actions/runs' in call[1]]
+                expect('main-red: a success resets the failed reads in a row',
+                       (len(run_reads), 'main-red-unread 1 (stopped)' in r.parts),
+                       (5, False))
+
+            class FailingOrgs(Allowance):
+                def __call__(self, *args):
+                    if (args[:2] == ('api', '--paginate') and len(args) > 2
+                            and '/repos?type=all' in args[2]):
+                        self.calls.append(args)
+                        raise junior.Failure('gh: refused')
+                    return super().__call__(*args)
+
+            with scratch():
+                world = World('o/r')
+                r = once(gh=FailingOrgs(world=world))
+                expect('main-red: a failed organization list counts main-red-unread',
+                       ('main-red-unread 1 (gh: refused)' in r.parts, seated_in(r)),
+                       (True, ['o/r']))
+
+            with scratch():
+                world = World().add('o/r', ready=[], runs=[run_of()])
+                gh = Allowance(world=world)
+                before = read('pass.json')
+                r = once(gh=gh, dry=True)
+                expect('main-red: a dry run',
+                       ('would raise o/r (Main is red: check failed on aaaaaaaaa)' in r.lines,
+                        [call for call in gh.calls
+                         if call[:2] == ('label', 'create')
+                         or call[:3] == ('api', '-X', 'POST')],
+                        world.repos['o/r']['red'],
+                        read('pass.json') == before),
+                       (True, [], {}, True))
+
             # -- issues that only merged parts hold --
 
             def part(number=9, issue='o/r#1', state='MERGED', repo='nifeos/r', merged=None):
@@ -8304,13 +9042,19 @@ def selftest(junior, module):
                         [call for call in r.gh.calls
                          if any('o/a' in word or 'name:"a"' in word for word in call)],
                         sorted(memory()['seats'])),
-                       (['o/b'], ['seat-skip 1 (o/a)'], ['o/b'], [], ['o/a', 'o/b']))
+                       (['o/b'], ['seat-skip 1 (o/a)'], ['o/b'],
+                        [('api', 'repos/o/a/actions/runs?branch=main&status=completed&event=push'
+                          '&per_page=30&page=1', '--jq', '.workflow_runs')],
+                        ['o/a', 'o/b']))
             with scratch():
                 world = World('o/a')
                 r = seat_pass(world, seat_skip=['o/a'])
                 expect('seat skip',
                        (said(r, *seating), [call[:2] for call in r.gh.calls], world.lease_reads),
-                       (['seat-skip 1 (o/a)'], [('api', 'rate_limit'), ('search', 'issues')], 0))
+                       (['seat-skip 1 (o/a)'],
+                        [('api', 'rate_limit'), ('api', '--paginate'), ('api', '--paginate'),
+                         ('api', 'repos/o/a/actions/runs?branch=main&status=completed&event=push'
+                          '&per_page=30&page=1'), ('search', 'issues')], 0))
 
             def live_seats(rows=(), arrange=lambda world: None, names=three, **policy):
                 """A pass beside the live `rows`: the seats, the parts and the full checks."""
@@ -10681,7 +11425,8 @@ def selftest(junior, module):
                 def of_holds(self):
                     return [call for call in self.calls
                             if call[:2] == ('api', '-X')
-                            or (call[0] == 'api' and call[1].startswith('repos/'))
+                            or (call[0] == 'api' and call[1].startswith('repos/')
+                                and '?' not in call[1])
                             or 'viewerDidAuthor' in call[-1]]
 
                 def writes(self):
@@ -10702,7 +11447,9 @@ def selftest(junior, module):
                                  for issue in self.issues.get(f'{owner}/{name}', ())
                                  if issue['state'] == 'open']
                         return json.dumps({'data': {'repository': {'issues': {'nodes': nodes}}}})
-                    if args[:3] == ('api', '-X', 'POST'):
+                    if (args[:3] == ('api', '-X', 'POST')
+                            and (args[3].endswith('/comments')
+                                 or ('title=' + HOLD_TITLE) in args)):
                         self.calls.append(args)
                         if self.on_post:
                             self.on_post()
@@ -10713,7 +11460,8 @@ def selftest(junior, module):
                         number, self.number = self.number, self.number + 1
                         self.add(number, args[3].split('/', 1)[1].rsplit('/', 1)[0])
                         return f'{number}\n'
-                    if args[0] == 'api' and args[1].startswith('repos/'):
+                    if (args[0] == 'api' and args[1].startswith('repos/')
+                            and re.fullmatch(r'repos/[^/]+/[^/]+/issues/[0-9]+', args[1])):
                         self.calls.append(args)
                         if self.on_view:
                             self.on_view()
@@ -13319,6 +14067,8 @@ def selftest(junior, module):
                         return json.dumps({'data': {'repository': {'issue': {
                             'comments': {'nodes': self.threads.get(number, [])}}}}})
                     if '-X' in args:
+                        if any(arg.startswith('labels[]=main-red') for arg in args):
+                            return super().__call__(*args)
                         return self.write(args)
                     item = re.fullmatch(r'repos/([^/]+/[^/]+)/issues/([0-9]+)', args[-1])
                     if args[:1] == ('api',) and len(args) == 2 and item:
@@ -19583,7 +20333,9 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
             r = limited_pass(8, world=world)
             expect('seats stop at the share with a ready issue',
                    (seats_of(r), r.parts[-1], r.gh.calls, world.lease_reads),
-                   ([], 'seat-daily-limit', [('api', 'rate_limit')], 0))
+                   ([], 'seat-daily-limit', [('api', 'rate_limit')] + ORG_CALLS + [
+                       ('api', 'repos/o/r/actions/runs?branch=main&status=completed&event=push'
+                        '&per_page=30&page=1', '--jq', '.workflow_runs')], 0))
             r = limited_pass(8, world=World().add('o/a', ready=[], untriaged={1: {}}))
             expect('seats stop at the share with untriaged issues',
                    (seats_of(r), r.parts[-1]), ([], 'seat-daily-limit'))
@@ -19950,7 +20702,7 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                            after == before)
             expect('silent pass line',
                    (log_61, log_59, dry_run),
-                   ((0, True, 'slots-full', []), (0, []),
+                   ((0, True, 'slots-full', [('api', 'rate_limit')] + ORG_CALLS), (0, []),
                     (0, True, ['no-output 1'], True)))
 
             with scratch():
