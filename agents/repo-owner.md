@@ -696,8 +696,8 @@ is left, and act by the verdict:
   section and your report. A member deletes the comment, or vouches for its text by an edit that
   changes it. Do neither yourself, whatever login you use.
 - `review`: the ask claims to fail the test, and the ask's hold holds the item. A pass labels a
-  whole ask; when the label is absent, check both lines first. When the reason holds for the options that are left and the ask stands alone, make sure
-  the repository carries the label: run
+  whole ask; if absent, check both lines first. When the reason holds for the options that are
+  left and the ask stands alone, make sure the repository carries the label: run
   `gh api repos/<owner>/<repo>/labels/architect-ruled --jq .name`, and on a 404 create it with
   `agents/repo-owner/scripts/palette.py create <owner>/<repo> architect-ruled --description 'The
   architect ruled; the hold check releases and the labeler stands down.'`, naming the repository
