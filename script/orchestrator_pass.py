@@ -14174,6 +14174,8 @@ def selftest(junior, module):
                             node['state'] = 'CLOSED'
                         elif change == 'item':
                             node['body'] += '\nBlocked-by: nifeos/r#4\n'
+                        elif change == 'unasked':
+                            node['comments']['nodes'] = []
                         return json.dumps(data)
                 return Changed
 
@@ -14542,6 +14544,15 @@ def selftest(junior, module):
                             'It waited for nifeos/r#2, and each has merged or closed.\n\n'
                             'Take each `Blocked on:` or `Blocked-by:` line that names only these '
                             f'out of the body.\n\n{may_arm}\n')
+
+            with lanes(seniors=False):
+                idle_senior('p', minutes=70, began=240)
+                r = passing(single_read_board('unasked')(idle_lane_of(
+                    comments=[said('WAITING final-review x', 8, 30)],
+                    reviews=[reviewed(hour=9)], **hour_fields('edit 60'))))
+                expect('idle fresh read without the review wait',
+                       (len(idle_starts_in(r)), idle_parts(r)),
+                       (0, ['idle-skipped 1 (none-due)']))
 
             got = {
                 'edit 59': stands(edited=ago(minutes=59)),
