@@ -108,7 +108,10 @@ gate checks that a reason is stated, not that it is true, for both lines, and it
 that a ruling is named: the owner's audit does that. A ruling by
 the architect whose `Ruling:` line carries a provisional mark (`(provisional)` or `<letter>,
 provisional (<date>)`) is read as the owner's, so the item keeps `needs-architect` until a
-`Ruling:` line without the mark is posted.
+`Ruling:` line without the mark is posted. `pending`, `apply` and rule 10 of
+`script/sonnet_fallback.py` do not read the `Ruling (<who>, <when>):` form, so such an item keeps
+`needs-architect`, and the launcher still refuses it, until a `Ruling:` line is posted; while the
+item keeps `needs-architect`, `asks` goes on listing it.
 
 `release` reads what its proof says, not who wrote it. Every agent shares one GitHub login with the
 architect, so it cannot tell his ruling from one that an agent wrote, nor a reviewer's review from
@@ -126,7 +129,9 @@ lane/242-edited-comments (#242): `own_comments` and `LACKS_OWN_WORDS`. Provision
 `RECORD`, `CORRECTION`, `COMMENT_URL`, `COVERED`, `UNCOVERED`, `LOOSE`, `MERGES`, `pull_request`,
 `labeler_hold`, `clean_review`, `named_ruling`, `release_cases`, and the line forms
 `Covered by a ruling:` and `Not covered by a ruling:`. `OWNER_HOLD` and `ask_hold` are
-provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#808.
+provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#808. `ask_label_verdict` is
+provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#948. `UNDATED_RULED` is provisional,
+minted 2026-12-30 (UTC) in nifeos/agent_workflow#990.
 """
 
 import contextlib
@@ -147,7 +152,9 @@ HOLD = 'blocked'  # holds an ask on a pull request
 OWNER_HOLD = 'needs-owner'  # holds an ask on an issue until its owner has reviewed it
 RULED = 'architect-ruled'
 RULING = re.compile(r'^Ruling:[ \t]*(.+?)[ \t]*$', re.M)
-ASK_RULED = re.compile(r'^(?:Ruling:[ \t]*\S|#+[ \t]+Ruling\b)', re.M)
+ASK_RULED = re.compile(
+    r'^(?:Ruling:[ \t]*\S|Ruling[ \t]*\([^\n)]*\)[ \t]*:[ \t]*\S|#+[ \t]+Ruling\b)', re.M)
+UNDATED_RULED = re.compile(r'^(?:Ruling:[ \t]*\S|#+[ \t]+Ruling\b)', re.M)
 PROVISIONAL = re.compile(
     r'\(provisional[ \t]*[),;:]|,[ \t]+provisional[ \t]*(?:[(.,;:]|$)', re.I)
 FAILS = re.compile(
@@ -253,7 +260,7 @@ def find_ruling(comments, trusted, since):
     return found
 
 
-def ask_ruled(comments, trusted, since):
+def ask_ruled(comments, trusted, since, pattern=ASK_RULED):
     """True when a trusted member's comment newer than the ask carries a ruling.
 
     A ruling is a `Ruling:` line with text after the colon, or a heading that starts `Ruling`.
@@ -270,7 +277,7 @@ def ask_ruled(comments, trusted, since):
         body = comment.get('body')
         if not isinstance(body, str) or body.startswith('Ask:'):
             continue
-        if ASK_RULED.search(body):
+        if pattern.search(body):
             return True
     return False
 
@@ -433,6 +440,31 @@ def trusted_ask(user, trusted):
     return isinstance(login, str) and trust.author_trusted(login, trusted)
 
 
+def ask_label_verdict(comments, trusted, wait_trusted, gated=False):
+    """The pass's verdict for one item's comments: `('architect', url)`,
+    `('incomplete', url)`, `('ungated', url)` or `('owner', url)`, or None. The newest trusted
+    `Ask:` that is not withdrawn decides; a later trusted member ruling gives None; an ask in a
+    gated repository (`gated`) by a bot the trust lists do not name (`user['type']` is not `User`
+    and the lowercased login is not in `trusted.bots`) is `ungated`; an ask without a valid
+    `Fails the two-way test:` line is `owner`; one that lacks a valid `Standing rulings:` line is
+    `incomplete`."""
+    counts = lambda user: trusted_ask(user, wait_trusted)
+    ask = newest_ask(comments, counts)
+    if ask is None or ask_ruled(comments, trusted, ask['created_at']):
+        return None
+    url = ask.get('html_url')
+    user = ask.get('user') if isinstance(ask.get('user'), dict) else {}
+    login = user.get('login')
+    if (gated and user.get('type') != 'User'
+            and not (isinstance(login, str) and login.lower() in trusted.bots)):
+        return ('ungated', url)
+    if fails_category(ask['body']) is None:
+        return ('owner', url)
+    if lacks(ask['body'], earlier_ruling(comments, counts, ask['created_at'])):
+        return ('incomplete', url)
+    return ('architect', url)
+
+
 def item_url(found, reference):
     """The item's URL, or a Failure when the read did not carry one."""
     url = found.get('html_url') if isinstance(found, dict) else None
@@ -487,7 +519,8 @@ def asks(repo, settings):
             else:
                 print(f'{reference} owner no-ask')
             continue
-        if ask_ruled(comments, trusted, ask.get('created_at')):
+        if ask_ruled(comments, trusted, ask.get('created_at'),
+                     UNDATED_RULED if LABEL in labels else ASK_RULED):
             continue
         category = fails_category(ask.get('body'))
         url = item_url(ask, reference)
@@ -1509,6 +1542,22 @@ def selftest():
     listing('o/pulls', HOLD, [62])
     pulls('o/pulls', [61, 62])
 
+    u101 = 'https://github.com/o/datedruled/issues/101#issuecomment-1010'
+    u102 = 'https://github.com/o/datedruled/issues/102#issuecomment-1020'
+    u103 = 'https://github.com/o/datedruled/issues/103#issuecomment-1030'
+    dated_line = 'Ask: which option?\n\nFails the two-way test: money; it costs.'
+    add('o/datedruled', 101, [LABEL], comments=[[
+        comment(1010, '2027-02-03T00:00:00Z', dated_line, url=u101),
+        comment(1011, '2027-02-03T00:01:00Z', 'Ruling (calef, 2027-02-03 UTC): B.')]])
+    add('o/datedruled', 102, [LABEL], comments=[[
+        comment(1020, '2027-02-03T00:00:00Z', dated_line, url=u102),
+        comment(1021, '2027-02-03T00:01:00Z', 'Ruling: B.')]])
+    add('o/datedruled', 103, [HOLD], comments=[[
+        comment(1030, '2027-02-03T00:00:00Z', dated_line, url=u103),
+        comment(1031, '2027-02-03T00:01:00Z', 'Ruling (calef, 2027-02-03 UTC): B.')]])
+    listing('o/datedruled', LABEL, [101, 102])
+    listing('o/datedruled', HOLD, [103])
+
     failing_line = 'Ask: which option?\n\nFails the two-way test: money; it costs.' + second
     plain_line = 'Ask: which option?\n\nNo line.'
 
@@ -1940,6 +1989,12 @@ def selftest():
             (0, f'o/rulingheading#52 owner {u52}\n'
                 f'o/rulingheading#53 owner {u53}\n', ())))
 
+        rc, out, err, made_calls, made_writes = run_main(['asks', 'o/datedruled'])
+        cases.append((
+            'asks keeps an item that only a dated ruling rules',
+            (rc, out, made_writes),
+            (0, f'o/datedruled#101 architect {u101}\n', ())))
+
         rc, out, err, made_calls, made_writes = run_main(['asks', 'o/pulls'])
         cases.append((
             'asks reads an open pull request with neither label',
@@ -2057,6 +2112,62 @@ def selftest():
                         f'https://github.com/o/verdicts/issues/{number}\n'
                         for number, verdict in ((330, 'owner'), (331, 'review'),
                                                 (332, 'architect'), (333, 'review'))), ())))
+
+        waiter = {'login': 'nifeos-agents[bot]', 'type': 'Bot'}
+        wait_trusted = trust.wait_trust(trusted)
+
+        def ask_at(comment_id, at, body, user=member):
+            return comment(
+                comment_id, at, body, user,
+                url=f'https://github.com/o/label/issues/{comment_id}'
+                    f'#issuecomment-{comment_id}')
+
+        start = '2027-02-01T05:00:00Z'
+        later = '2027-02-01T06:00:00Z'
+        architect_ask = ask_at(1, start, whole)
+        owner_ask = ask_at(1, start, 'Ask: which option?\n\nStanding rulings: #1; it is silent.')
+        incomplete_ask = ask_at(
+            1, start, 'Ask: which option?\n\nFails the two-way test: money; it costs.')
+        older = ask_at(2, start, whole)
+        newer = ask_at(3, '2027-02-01T05:30:00Z', whole)
+        fenced = '```\n' + whole + '\n```'
+        indented = '\n'.join('    ' + line for line in whole.splitlines())
+        bot_ask = ask_at(1, start, whole, waiter)
+        for name, comments, gated, want in (
+                ('an architect ask', [architect_ask], False,
+                 ('architect', architect_ask['html_url'])),
+                ('an ask without the two-way line', [owner_ask], False,
+                 ('owner', owner_ask['html_url'])),
+                ('an ask without the standing line', [incomplete_ask], False,
+                 ('incomplete', incomplete_ask['html_url'])),
+                ('an ask ruled later', [architect_ask, comment(2, later, 'Ruling: B.')], False,
+                 None),
+                ('an ask ruled later in the dated form',
+                 [architect_ask, comment(2, later, 'Ruling (calef, 2027-01-02 UTC): B.')], False,
+                 None),
+                ('a withdrawn ask',
+                 [architect_ask,
+                  comment(2, later, f'Ask withdrawn: {architect_ask["html_url"]}')], False, None),
+                ('an ask by a stranger', [ask_at(1, start, whole, stranger)], False, None),
+                ('an ask in a fenced code block', [ask_at(1, start, fenced)], False, None),
+                ('an ask indented four spaces', [ask_at(1, start, indented)], False, None),
+                ('an older ask behind a withdrawn newer one',
+                 [older, newer, comment(4, '2027-02-01T07:00:00Z',
+                                        f'Ask withdrawn: {newer["html_url"]}')], False,
+                 ('architect', older['html_url'])),
+                ('a stranger withdrawal',
+                 [architect_ask,
+                  comment(2, later, f'Ask withdrawn: {architect_ask["html_url"]}', stranger)],
+                 False, ('architect', architect_ask['html_url'])),
+                ('a stranger ruling',
+                 [architect_ask, comment(2, later, 'Ruling: B.', stranger)], False,
+                 ('architect', architect_ask['html_url'])),
+                ('a bot ask in a gated repository', [bot_ask], True,
+                 ('ungated', bot_ask['html_url'])),
+                ('a bot ask outside a gated repository', [bot_ask], False,
+                 ('architect', bot_ask['html_url']))):
+            cases.append((f'ask label verdict: {name}',
+                          ask_label_verdict(comments, trusted, wait_trusted, gated), want))
 
         skill = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..',
                              'skills', 'writing', 'SKILL.md')
