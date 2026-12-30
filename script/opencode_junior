@@ -9,7 +9,7 @@
                                                 (foreground, --agent senior-engineer|lane only)
                                  [--detach (--pull-request OWNER/REPO#N | --repository OWNER/REPO |
                                            --issue OWNER/REPO#N)]
-                                 [--rank N]
+                                 [--rank N] [--step STEP --reason WORD]
     script/opencode_junior start <worktree> <brief-file> --parent <uuid|none> --agent shepherd
                                  --detach [--model PROVIDER/MODEL] [--title TITLE]
                                  [--timeout SECONDS]
@@ -224,6 +224,20 @@ junior, with the parent and the model of its row: the id must be `ses_` and 26 l
 digits, with no state file yet and an opencode row in the ledger whose handle it is, and `--model`
 is refused with it. So a senior can write the junior's owner string on the lane before the junior
 starts. `continue` mints nothing; the junior keeps its ID.
+
+THE STEP. Each `start` and each `continue` appends a run row to the agent ledger that says what the
+run is for: its step between an issue and its merge, the pull request or issue, and the reason
+(`script/agent_id`, "THE STEP"; nifeos/agent_workflow#630). A detached run's state file holds the
+same as `step`, `subject` and `reason`. The launcher reads the step and the reason from the role and
+the first line of the brief. `--step` and `--reason`, always together, name them for a brief that
+begins another way; no caller needs them for a brief that a pass writes. `start` refuses, before it
+mints, queues or writes anything, a brief that gives no step, and a senior or a reviewer whose start
+and brief name no pull request or issue. A queued start keeps the two options, and one that was
+queued without a step before this rule goes on as `pick-up` for the reason `unstated`. A `continue`
+is never refused for this: a message that names no event counts as `repair` for a junior, a writer
+or a senior, as `code-review` for a reviewer, and as the one step of any other role. `start_fields`,
+`write_run`, `--step`, `--reason`, the three keys, `selftest_steps` and the self-test part `steps`
+are provisional, minted 2026-12-29 (UTC) by lane/630-step-costs.
 
 `--detach` runs the launcher in a new session (a double fork and `setsid`), away from the caller,
 and returns once it is running; it prints `session <id>` and `state <path>`. The state file,
@@ -547,6 +561,21 @@ pull request on this host (`refuse_second_senior`). Its `wait` brief opens `<rol
 `hand-off` is accepted; one that a seat starts with opencode's `subagent` tool counts as the seat,
 and its `hand-off` is refused. Another role, `--session` and a Claude model stay refused, and so
 does this start in any other launched session but a shepherd's, which is queued (above).
+
+THE CLAIMS (nifeos/agent_workflow#920). Before a detached issue start, the launcher claims the
+issue on GitHub for this host's fleet (`script/fleet_claim.py`): a comment on the issue itself,
+whose last line is the marker `<!-- fleet-claim: kind=issue target=<owner>/<repo>#<N>
+fleet=<fleet> -->` under the visible line `Fleet `<fleet>` claims the issue `<target>` for 60
+minutes.`. It reads the live claims first: when the earliest is this fleet's it posts nothing and
+goes on; when it is another fleet's it posts nothing and refuses; otherwise it posts a claim, reads
+the comments back, and deletes its own comment when another fleet's is older. A claim counts for 60
+minutes from its comment's time; it is not renewed or released, and `handover` (#918) does not
+release the old fleet's claims. Every detached issue start by a lane role claims the issue, whatever
+the model, a pass's included; the refusal is `SeniorRefused`, exit 2 with `opencode_junior: claim
+refused: ...`, before admission, a slot, a state file or a ledger row. A non-detached start and a
+start with `--pull-request` make no claim. The seat claim in the pass and the launcher is Part 2
+(#983). The names `FLEET_CLAIM_PATH`, `FLEET_OWNER_PATH` and `claim_start` are provisional, minted
+2026-12-29 (UTC) in nifeos/agent_workflow#920.
 
 `start <dir> <brief> --agent pull-request-reviewer --parent <uuid> [--model M]` is another start
 allowed inside a launcher session (nifeos/agent_workflow#294): a lane's senior starts its plan or
@@ -1037,6 +1066,7 @@ fallback), the depth refusal of a marked foreground `start`, a marked `continue`
 process tables (a launcher above opencode, a shell whose command names the launcher, the process
 itself, a loop, a table without the process, a parent the table contradicts, the stand-in
 exception), and prints `opencode_junior selftest: <n> cases pass`. No network and no real opencode.
+With no part named, `--selftest` runs every part at the same time, and a named part runs alone.
 
 It also runs the Claude Sonnet senior over a stand-in `claude` and a stand-in `gh` that answers only
 the fields the query asks for: the start, each refusal of the proof, the lock, the start limit, a
@@ -1095,7 +1125,9 @@ whose first event is late, the hand-off that starts it once more, each refusal o
 second end of a lane, `last_event` in `status` and the `held` line.
 
 It also runs `status` over a store that the case writes: the reasoning lines, a window with no
-step, a store that cannot be read, and `status --line`, which does not read it.
+step, a store that cannot be read, and `status --line`, which does not read it. It also checks THE
+STEP: the brief of every kind that a pass or the canary writes, the refused starts, the two options,
+and what a start, a queued start and a `continue` record.
 
 Exit 0 on success, 2 when `wait` times out, `continue` cannot find the session under the worktree,
 the fleet is paused or the provider is held, and 1 on bad usage or any failure.
@@ -1103,7 +1135,9 @@ the fleet is paused or the provider is held, and 1 on bad usage or any failure.
 Name: provisional, minted 2026-12-13 (UTC) in nifeos/agent_workflow#37.
 
 BUGS. A clone that a run makes in its scratch folder goes with the run, with any commit that was not
-pushed. While a queued start with its own `--model vercel/…` waits, a hold on the host of `flash_host`
+pushed. A signal sent only to a `--selftest` with no part named does not end the parts that it
+started. While a queued start
+with its own `--model vercel/…` waits, a hold on the host of `flash_host`
 stops the whole drain, even when every role has moved off `vercel/`.
 The token ceiling is read every `WATCH_SECONDS`, so a run can pass it by what it uses in that
 time; a store that cannot be read stops nothing and prints one line on stderr, and Claude Code runs
@@ -1116,7 +1150,9 @@ runs on the model of its first start, but with the default title. When opencode 
 first run, `continue` of it is refused, so what is left goes to a fresh junior.
 opencode records 0 reasoning tokens for each step of a run on `vercel/`, so `per_step` reads 0.0
 there, and the `reasoning` lines compare only for one provider and model. Claude Code runs have no
-`reasoning` line, since their steps are not in opencode's store.
+`reasoning` line, since their steps are not in opencode's store. A `continue` that is refused after
+its run row is written, because the session is locked, leaves a row with no run. A junior that runs
+in the foreground and whose brief names no pull request has the subject `none`.
 The store that the launcher reads for a run that waits is opencode's own, and so is its
 schema. A run that a person makes with opencode itself is not held. Outside a launched session,
 `stop` takes the caller's `--parent` as given. A run whose parent has ended can be stopped by no
@@ -1283,7 +1319,23 @@ still refuses. The test for another senior reads session states, so it does not 
 without `--detach`, which writes none, nor a detached one between its admission and its state file;
 the owner line is the guard there. An issue start checks again just before admission, but two
 starts within the moment between that second check and the state file can both pass, and a
-foreground `--issue` start is not seen by the guard. Two `drain` runs at one moment can each start one of two queued
+foreground `--issue` start is not seen by the guard. The issue claim stops another fleet: a fleet
+whose earliest live claim is another fleet's refuses with `claim refused: issue <issue> is claimed
+by <holder>`. Two sessions of one fleet both pass the claim, and two starts within the moment
+between the local guard and the state file still need that local guard. The claim's own BUGS are
+the launcher's too: claim comments accumulate on the issue and reading them is paginated over every
+comment; a failed read-back leaves the posted claim until its 60 minutes end; `handover` (#918)
+does not release the old fleet's claims; the age of a claim is measured from GitHub's `created_at`
+against this host's clock, so a host whose clock is ahead or behind reads a claim stale early or
+late; and a claim comment edited by another trusted account is not detected. A claim is made before
+admission, so a start that is then refused, queued or fails leaves its claim until its 60 minutes
+end. Another fleet does not start the work in that time; the same fleet can. A queued start claims
+again when `drain` starts it, and is dropped when another fleet holds the claim by then or when
+GitHub cannot be read. A start without `--detach` neither makes nor reads a claim. An owner session
+whose harness runs background commands starts its lanes that way (`agents/repo-owner.md`, "The
+top-up"), so such a start and another fleet's start can both go on. A start that goes on with a live
+claim of its own fleet does not renew it. When that claim ends before the lane has a pull request
+that closes the issue, another fleet can claim the issue and start it too. Two `drain` runs at one moment can each start one of two queued
 seniors of one pull request, and the owner line is the guard there; the copied brief of a queued
 senior is not removed; a requested start is not tested against a senior on the same issue that was
 started without `--detach`, which writes no state; its directory can be gone when `drain` starts
@@ -1387,6 +1439,9 @@ SENIOR_MODEL_PATH = os.path.join(ROOT, 'script', 'senior_model')
 SECURITY_SENIOR_PATH = os.path.join(ROOT, 'script', 'security_senior.py')
 # Name: provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#556.
 STANDARD_SENIOR_PATH = os.path.join(ROOT, 'script', 'standard_senior.py')
+# Names: provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#920.
+FLEET_CLAIM_PATH = os.path.join(ROOT, 'script', 'fleet_claim.py')
+FLEET_OWNER_PATH = os.path.join(ROOT, 'script', 'fleet_owner.py')
 # The commands that start or continue a run, so that they follow the promoted commit.
 FOLLOWS = ('start', 'continue', 'drain', 'junior-start', 'probe')
 # The commands that refuse a bad route file, the file that `OPENCODE_CONFIG` names, before they
@@ -4810,8 +4865,9 @@ def refuse_taken_issue(issue):
 
 def refuse_issue_start(issue):
     """Raise SeniorRefused when no ordinary lane starts on `issue`: the proof of
-    `script/security_senior.py` refuses it or it cannot be read. Name: provisional, minted
-    2026-12-29 (UTC) in nifeos/agent_workflow#943."""
+    `script/security_senior.py` refuses it or it cannot be read. Reads `[pass] start_backlog` and
+    passes it to the proof, so an issue in `Backlog` is refused when the setting is false. Name:
+    provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#943."""
     try:
         repository, _, digits = issue.rpartition('#')
         number = int(digits)
@@ -4821,12 +4877,32 @@ def refuse_issue_start(issue):
         settings = triage.config.load()
         lists = trust.load_trust(settings, run=gh_read)
         security = load_beside('security_senior', SECURITY_SENIOR_PATH)
+        start_backlog = load_orchestrator().load_policy(announce=False).get('start_backlog', True)
         reason, _time, _found = security.issue_start_refusal(
-            repository, number, triage, deps, trust, settings, lists, gh_read)
+            repository, number, triage, deps, trust, settings, lists, gh_read,
+            start_backlog=start_backlog)
     except Exception as err:
         reason = ' '.join(str(err).split())[:200]
     if reason is not None:
         raise SeniorRefused(f'senior refused: {reason}')
+
+
+def claim_start(issue):
+    """Claim `issue` on GitHub for this fleet before the start; SeniorRefused otherwise. Name:
+    provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#920."""
+    try:
+        fleet_owner = load_beside('fleet_owner', FLEET_OWNER_PATH)
+        fleet_claim = load_beside('fleet_claim', FLEET_CLAIM_PATH)
+        settings = load_repo_script('config').load()
+        trust = load_repo_script('trust')
+        lists = trust.load_trust(settings, run=gh_read)
+        fleet = fleet_owner.local_fleet()
+        allowed, holder = fleet_claim.claim_issue(gh_read, issue, fleet, lists, utc_clock())
+    except Exception as err:
+        reason = ' '.join(str(err).split())[:200]
+        raise SeniorRefused(f'claim refused: issue {issue}: {reason}')
+    if not allowed:
+        raise SeniorRefused(f'claim refused: issue {issue} is claimed by {holder}')
 
 
 def proof_modules():
@@ -5167,6 +5243,32 @@ def refuse_private_lane(lane, issue=False):
         raise SeniorRefused(f'senior refused: {reason}')
 
 
+def start_fields(ids, args, role, brief, admitted):
+    """`(step, subject, reason)` of a start."""
+    issue = getattr(args, 'issue', None)
+    step, reason = getattr(args, 'step', None), getattr(args, 'reason', None)
+    if step is None:
+        step, reason = (ids.launch_step(role, brief, issue=issue is not None)
+                        or (('pick-up', 'unstated') if admitted is not None else (None, None)))
+    if step is None:
+        raise Failure(f'the brief does not say which step this {role} is for: begin it with an '
+                      f'event line that script/agent_id lists ("THE STEP"), or give --step '
+                      f'<{"|".join(ids.STEPS)}> and --reason <word>')
+    subject = (args.pull_request or issue or getattr(args, 'repository', None)
+               or ids.named_item(brief) or 'none')
+    if subject == 'none' and role in (*LANE_ROLES, REVIEW_ROLE):
+        raise Failure(f'the start of a {role} names no pull request or issue')
+    return step, subject, reason
+
+
+def write_run(ids, agent, fields):
+    """Append the run row of `agent` to the agent ledger."""
+    try:
+        ids.add_run(ids.default_ledger(), agent, *fields)
+    except (ids.LedgerError, OSError) as err:
+        raise Failure(str(err))
+
+
 def run_start(args, admitted=None):
     held = []
     try:
@@ -5257,6 +5359,7 @@ def start_run(args, admitted, held):
         parent = parent_arg(args.parent)
         owner = owner_of(ids, parent)
         session = admitted['session'] if admitted is not None else mint_session()
+    fields = start_fields(ids, args, role, brief, admitted)
     proof_issue = (args.detach and issue is not None and seat_session is None
                    and requested_by is None and swept_by is None and role in LANE_ROLES)
     if (swept_by is not None or requested_by is not None or seat_session is not None
@@ -5279,6 +5382,8 @@ def start_run(args, admitted, held):
         refuse_new_lane(orchestrator, issue)
     if proof_issue or (seat_session is not None and issue is not None):
         refuse_second_senior(issue, session)
+    if args.detach and issue is not None and role in LANE_ROLES:
+        claim_start(issue)
     if admitted is None:
         try:
             policy = orchestrator.load_policy()
@@ -5294,7 +5399,9 @@ def start_run(args, admitted, held):
                        'pull_request': args.pull_request, 'parent': args.parent,
                        'agent': args.agent, 'repository': repository, 'rank': rank,
                        'line': bool(getattr(args, 'line', False)),
-                       'issue': issue, 'swept_by': swept_by, 'requested_by': requested_by}
+                       'issue': issue, 'swept_by': swept_by, 'requested_by': requested_by,
+                       'step': getattr(args, 'step', None),
+                       'reason': getattr(args, 'reason', None)}
             if issue is not None:
                 lane = issue
             elif repository:
@@ -5368,6 +5475,7 @@ def start_run(args, admitted, held):
         raise
     if not args.session:
         agent = mint_junior(ids, session, parent, model, role)
+    write_run(ids, agent, fields)
     host = local_host()
     title = args.title or f'junior {os.path.basename(os.path.abspath(named))}'
     helper = serves_helpers(orchestrator, role, args.detach, seat_session)
@@ -5422,7 +5530,7 @@ def start_run(args, admitted, held):
              'pull_request': args.pull_request,
              'repository': repository,
              'issue': issue, 'seat_session': seat_session,
-             'agent': role,
+             'agent': role, 'step': fields[0], 'subject': fields[1], 'reason': fields[2],
              'model': model, 'host': flash,
              'base': git_out(args.worktree, 'rev-parse', 'HEAD'),
              'runs': 1, 'status': 'running', 'launcher_pid': None,
@@ -5471,6 +5579,8 @@ def queued_start(entry):
     args.swept_by = stored.get('swept_by')
     args.requested_by = stored.get('requested_by')
     args.rank = stored.get('rank')
+    args.step = stored.get('step')
+    args.reason = stored.get('reason')
     args.line = bool(stored.get('line'))
     args.session = stored.get('session') if args.parent is None else None
     return args
@@ -6173,6 +6283,13 @@ def run_continue(args):
         print(f'opencode_junior: {args.session} ran on {recorded}, which has no trailer row here; '
               f'it goes on with {model}', file=sys.stderr)
     run_args = ['--session', args.session, *model_args(model), '--', message]
+    stored = state or {}
+    step, reason = ids.launch_step(role, given, continued=True)
+    subject = (stored.get('pull_request') or stored.get('issue') or stored.get('repository')
+               or ids.named_item(given) or 'none')
+    agent = agent_of_session(args.session)
+    if agent is not None:
+        write_run(ids, agent, (step, subject, reason))
     if not args.detach:
         fd = take_lock(session_path(args.session, '.lock'))
         try:
@@ -6196,7 +6313,8 @@ def run_continue(args):
             sys.stdout.write(text)
         return exit_code
     state.update(runs=state['runs'] + 1, status='running', agent=role, model=model, host=host,
-                 started=utc_now(), ended=None, exit=None, summary=None, launcher_pid=None)
+                 started=utc_now(), ended=None, exit=None, summary=None, launcher_pid=None,
+                 step=step, subject=subject, reason=reason)
     return detach(session_path(args.session, '.json'), state,
                   lambda: run_junior(binary, args.worktree, run_args, args.timeout, role,
                                      override=override, host=host, ceiling=ceiling,
@@ -7370,6 +7488,8 @@ def parse(argv):
         swept_by = None
         request = False
         requested_by = None
+        step = None
+        reason = None
         line = False
 
     if not argv:
@@ -7384,7 +7504,7 @@ def parse(argv):
         raise Failure(f'unknown subcommand {command!r}')
     flags = {'start': ('--model', '--title', '--timeout', '--session', '--detach',
                        '--pull-request', '--parent', '--agent', '--repository', '--rank',
-                       '--issue', '--slot', '--line', '--request'),
+                       '--issue', '--slot', '--line', '--request', '--step', '--reason'),
              'continue': ('--model', '--timeout', '--detach', '--line'),
              'wait': ('--timeout', '--line'),
              'mint': ('--parent',), 'agent': (), 'check': (), 'drain': (), 'probe': (),
@@ -7445,6 +7565,14 @@ def parse(argv):
     if ns.pull_request is not None:
         if not re.fullmatch(PULL_REQUEST_FORM, ns.pull_request):
             raise Failure(f'bad --pull-request {ns.pull_request!r}')
+    if (ns.step is None) != (ns.reason is None):
+        raise Failure('--step and --reason go together')
+    if ns.step is not None:
+        ids = load_agent_id()
+        if ns.step not in ids.STEPS:
+            raise Failure(f'bad --step {ns.step!r}: one of {", ".join(ids.STEPS)}')
+        if not ids.REASON_FORM.fullmatch(ns.reason):
+            raise Failure(f'bad --reason {ns.reason!r}: one lower-case word, with hyphens')
     if ns.repository is not None and not re.fullmatch(REPOSITORY_FORM, ns.repository):
         raise Failure(f'bad --repository {ns.repository!r}')
     if ns.rank is not None and ns.repository is None:
@@ -7615,6 +7743,65 @@ def session_of_text(text):
     return None
 
 
+# Names: `run_selftest_parts`, `start_selftest_part` and `run_whole_selftest` are provisional,
+# minted 2026-12-30 (UTC) by lane/991-selftest-parts.
+def run_selftest_parts(name, parts, run_one, limit=None):
+    """Run `run_one` for each part at once, up to `limit` at a time, and sum their cases."""
+    if limit is None:
+        if hasattr(os, 'sched_getaffinity'):
+            limit = len(os.sched_getaffinity(0))
+        else:
+            limit = os.cpu_count() or 1
+    with concurrent.futures.ThreadPoolExecutor(max_workers=limit) as pool:
+        futures = [pool.submit(run_one, part) for part in parts]
+        results = [future.result() for future in futures]
+    pattern = re.compile(rf'{re.escape(name)} selftest: ([0-9]+) cases pass')
+    total = 0
+    failed = []
+    for part, (code, stdout, stderr) in zip(parts, results):
+        if code != 0:
+            line = f'{name} selftest: part {part} failed (exit status {code})'
+        else:
+            count = None
+            for text in stdout.splitlines():
+                match = pattern.fullmatch(text)
+                if match:
+                    count = int(match.group(1))
+                    break
+            if count is None:
+                line = f'{name} selftest: part {part} printed no summary'
+            elif count == 0:
+                line = f'{name} selftest: part {part} ran no case'
+            else:
+                total += count
+                continue
+        if stderr and not stderr.endswith('\n'):
+            stderr += '\n'
+        failed.append(stderr + line + '\n')
+    if failed:
+        return 1, '', ''.join(failed)
+    return 0, f'{name} selftest: {total} cases pass\n', ''
+
+
+def start_selftest_part(part):
+    """Run one self-test part in a child launcher process."""
+    result = subprocess.run(
+        [sys.executable, '-I', os.path.abspath(__file__), '--selftest', part],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, errors='replace')
+    return result.returncode, result.stdout, result.stderr
+
+
+def run_whole_selftest():
+    """Run every part at once, print its output and return its exit code."""
+    code, out, err = run_selftest_parts('opencode_junior',
+                                        [name for name, _ in SELFTEST_PARTS],
+                                        start_selftest_part)
+    sys.stdout.write(out)
+    sys.stderr.write(err)
+    return code
+
+
 def run_selftest(part=None):
     """Run the self-test, or one part of it. Its file runs in the names of this script, because the
     cases replace functions here, and no other command reads it: a start of the launcher then
@@ -7624,7 +7811,7 @@ def run_selftest(part=None):
     with open(SELFTEST_PATH, encoding='utf-8') as f:
         code = compile(f.read(), SELFTEST_PATH, 'exec')
     exec(code, globals())
-    return selftest(part)
+    return run_whole_selftest() if part is None else selftest(part)
 
 
 if __name__ == '__main__':
