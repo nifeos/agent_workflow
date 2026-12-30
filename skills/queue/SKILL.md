@@ -300,7 +300,7 @@ trusted as the launcher's queue is.
 ## The Sonnet senior
 
 A lane whose pull request carries `STOP sonnet-fallback` moves to a Claude Sonnet senior. Its
-model is the first entry of `senior-fallback` in `[models.capabilities]` that can answer.
+model is the first `senior-fallback` entry in `[models.capabilities]` that answers.
 `script/orchestrator pass` starts it, or the session that runs the orchestrator, or a shell on the
 host, from a checkout of nifeos/agent_workflow:
 
