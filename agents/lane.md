@@ -227,6 +227,6 @@ repository the issue is filed, whatever form that repository holds; the body is 
 filed with the escaped-defect form as `skills/escaped-defects/SKILL.md` says; a lane that fixes
 one completes it first.
 
-Name: provisional. The senior engineer's definition under its older launch name, kept so that a
-brief launching `lane` still works. Considered `developer` (the role, which a lane also loads as a
-skill) and `developer-lane` (the skill's own name, which would collide with it in a reader's head).
+Name: provisional. The senior engineer's definition under its older launch name, kept so a brief
+launching `lane` still works. Considered `developer` (a lane skill) and `developer-lane` (the
+skill's name, colliding in a reader's head).
