@@ -5,7 +5,8 @@ sweep when it is due, then seat repository owners.
 `script/orchestrator` imports this module for `pass`, `take` and `status`; it is not a command. A
 pass calls no model, except in the small run that asks a held provider, and it waits for no other
 run. It starts, in this order, the plan and final reviews that
-wait, the junior hand-offs that wait (highest level first, then oldest), the starts that the
+wait (highest rank first, then oldest queued), the junior hand-offs that wait (highest level first,
+then oldest), the starts that the
 launcher queued, the
 seniors for the juniors that ended and that nobody took, the Claude Sonnet seniors that are
 due, the seniors for each idle lane that is due, the sweep that is due,
@@ -77,10 +78,15 @@ and leaves it otherwise.
 
 THE STEPS, in order. The hand-offs, the returns, the Claude Sonnet seniors and the idle lanes (with
 the review asks) order the open pull requests they start or ask for by level, highest first, then
-by the order of that step. A pull request's level is that of the most urgent open issue it closes,
+by the order of that step. The reviews that wait are ordered by the stored rank of their pull
+requests, highest rank first and then oldest queued, with a missing or damaged rank read as medium
+(`REVIEW_RANK_DEFAULT`); when two or more wait and do not rest, a pass sets their ranks from their
+pull requests' levels before `script/review_wait next`, and with fewer than two it reads nothing
+for them. A pull request's level is that of the most urgent open issue it closes,
 is part of, or lets go on; one that names no open issue, or whose level cannot be read, counts as
 medium (`PULL_LEVEL_DEFAULT`). A pass that orders two or more pull requests reads the waiting graph
-once, and the hand-off and return steps also read the open board once. A step that ends the pass
+once, and the hand-off, return and waiting-review steps also read the open board once. Each read is
+shared by every step of the pass. A step that ends the pass
 writes its line and exits 0. Take the lock, or print
 that a pass is running. End when the fleet is paused (`paused`). End when the checkout that holds
 the launcher is on a branch other than `main` (`on-branch`) or cannot be read (`checkout-unread`),
@@ -120,6 +126,11 @@ the others. End when GitHub's hourly GraphQL or REST allowance is under `GITHUB_
 
 THE REVIEWS. When a review waits and does not rest after a failure, run `script/review_wait next`
 of the checkout that `run_root` gives, once, so that the shepherd that follows a review uses it too.
+Before `script/review_wait next`, when two or more reviews wait, the pass sets their `rank` from the
+level of their pull requests (`Round.review_ranks` and `set_review_ranks`), highest rank first and
+then oldest queued; with fewer than two waiting reviews it reads and writes nothing for them. The
+waiting reviews read the shared open board and waiting graph once for their ranks when no other
+step has, and the other steps reuse those reads.
 With no such checkout the pass starts no review, counts no start, and goes on. It takes no count of
 its own, so when fewer starts are left in the day than it could make, the pass ends (`daily-limit`)
 without it. Each start is counted before the command runs, and those that did not happen are taken
@@ -636,7 +647,9 @@ for a pass. It starts one step, the one that the senior's last message waits for
 `WAITING plan-review` or `WAITING final-review`, only when the same line stands on the pull request
 by "THE REVIEWS" of `script/orchestrator_idle.py`, whose ten minutes it does not wait, posted since
 the senior started. It queues that review with `review_wait add` and then runs `review_wait next`,
-which also starts the other waiting reviews that fit.
+which also starts the other waiting reviews that fit. `Round.chain` also calls `Round.reviews`, so
+a chain sets the ranks and makes the same waiting-graph and open-board reads as a pass when two or
+more reviews wait.
 
 One lock decides between a chain and a pass, and it is `pass.lock`: a chain waits for it up to
 `CHAIN_SECONDS`, and then finds the record or the wait gone when the pass has started the step. A
@@ -893,6 +906,9 @@ lane/925-trial-reviews (#925). `BLOCKER_SEATS`, `BLOCKER_HOURS`, `BLOCKER_ISSUES
 `BLOCKER_BRIEF`, `Round.waited_for`, `Round.unblocking`, `Round.wanted`, the key `blockers` of
 `pass.json`, the word `unblock-unread` and the note `unblocks` are provisional, minted 2026-12-28
 (UTC) in [#843](https://github.com/nifeos/agent_workflow/issues/843).
+`REVIEW_RANK_DEFAULT`, `REVIEW_RANK_MAX`, `review_rank` and `set_review_ranks` of
+`script/orchestrator.py`, and `Round.review_ranks`, are provisional, minted 2026-12-29 (UTC) by
+lane/952-review-queue-rank in nifeos/agent_workflow#952.
 """
 
 import contextlib
@@ -3200,7 +3216,10 @@ class Round:
 
     def reviews(self, waiting, free, limit):
         """Start the waiting reviews with `review_wait next`: `(free, word)`, the slots left, and
-        `daily-limit` when too few starts are left, else None."""
+        `daily-limit` when too few starts are left, else None. Before `next`, when two or more
+        reviews wait, a pass sets their ranks from their pull requests' levels (a dry run sorts
+        them in memory and writes nothing); with fewer than two it reads and writes nothing and
+        keeps their order."""
         if not waiting or free <= 0:
             return free, None
         most = min(free, len(waiting))
@@ -3210,6 +3229,20 @@ class Round:
             root = self.run_root()
             if root is None:
                 return free, None
+        ranks = self.review_ranks(waiting)
+        if len(waiting) >= 2:
+            if self.dry:
+                waiting = sorted(
+                    waiting,
+                    key=lambda entry: (
+                        bool(entry.get('waiting')),
+                        -(ranks.get(entry['pull_request'].lower(),
+                                    self.module.review_rank(entry))
+                          if isinstance(entry.get('pull_request'), str)
+                          else self.module.review_rank(entry)),
+                        str(entry.get('queued'))))
+            else:
+                self.module.set_review_ranks(ranks)
         times = [self.count_start() for _ in range(most)]
         if self.dry:
             for entry in waiting[:most]:
@@ -4133,6 +4166,29 @@ class Round:
             return self.default_rank()
         except Exception:
             return self.default_rank()
+
+    def review_ranks(self, waiting):
+        """The rank of each waiting review from its pull request's level, keyed by the pull
+        request in lower case; `{}` and no read for fewer than two, and a pull request that
+        `board_nodes()` does not hold is left out. A failed read keeps the stored ranks."""
+        if len(waiting) < 2:
+            return {}
+        try:
+            nodes = self.board_nodes()
+            scripts = self.scripts()
+            self.waiting_graph(scripts)
+        except Exception:
+            return {}
+        if any(note.startswith('waiting-unread') for note in self.notes):
+            return {}
+        held = {node.get('pull_request').lower() for node in nodes
+                if isinstance(node, dict) and isinstance(node.get('pull_request'), str)}
+        ranks = {}
+        for entry in waiting:
+            pull_request = entry.get('pull_request')
+            if isinstance(pull_request, str) and pull_request.lower() in held:
+                ranks[pull_request.lower()] = self.pull_rank_for(pull_request)
+        return ranks
 
     def ordered_by_level(self, items, rank_of):
         """`items` unchanged when it holds fewer than two, else a stable sort of `items` by
@@ -5303,7 +5359,7 @@ def wait_for_lock(module, seconds, sleep):
 
 
 def chain(junior, module, checkout, session, clock=utc_clock, gh_read=None, command=None,
-          credit_state=None, seconds=CHAIN_SECONDS, sleep=time.sleep):
+          credit_state=None, seconds=CHAIN_SECONDS, sleep=time.sleep, scripts=None):
     """Start the step that the ended senior `session` waits for, and write one line to `chain.log`
     ("THE CHAIN"). The exit code is 0, or 1 when a file could not be read or written."""
     state = (junior.read_state(junior.session_path(session, '.json'))
@@ -5315,7 +5371,8 @@ def chain(junior, module, checkout, session, clock=utc_clock, gh_read=None, comm
     if step is None:
         raise junior.Failure(f'{session}: its last message waits for no step of a launcher')
     round_ = Round(junior, module, checkout, False, clock, gh_read or junior.gh_read,
-                   command or run_command, None, credit_state or module.credit_state, None)
+                   command or run_command, None, credit_state or module.credit_state,
+                   scripts or (lambda: seat_scripts(junior)))
     lock, code = None, 0
     try:
         before = checkout_commit(checkout)
@@ -15198,6 +15255,140 @@ def selftest(junior, module):
                    [alone('hand-off'), alone('return')],
                    [(0, 1, 1), (0, 1, 1)])
 
+            def review_lines(result, prefix='review '):
+                return [line for line in result.lines if line.startswith(prefix)]
+
+            with scratch():
+                set_policy(slots=8, per_owner=4)
+                world = level_world({3: {'priority': 'High'}, 4: {'priority': 'Medium'}})
+                gh = Board(lane(3, comments=[], closes=[3]),
+                           lane(4, comments=[], closes=[4]), world=world)
+                state_with(reviews=[
+                    waiting_review(3, pull_request='nifeos/r#3', queued=ago(minutes=5)),
+                    waiting_review(4, pull_request='nifeos/r#4', queued=ago(minutes=10)),
+                ])
+                r = once(gh=gh)
+                by_pr = {entry['pull_request']: entry
+                         for entry in module.reviews(module.snapshot())}
+                expect('pass waiting reviews go by rank',
+                       (r.code, review_lines(r),
+                        by_pr['nifeos/r#3'].get('rank'),
+                        by_pr['nifeos/r#4'].get('rank')),
+                       (0, ['review nifeos/r#3', 'review nifeos/r#4'], 2, 1))
+
+            with scratch():
+                set_policy(slots=8, per_owner=4)
+                world = level_world({3: {'priority': 'Medium'}, 4: {'priority': 'Medium'}})
+                gh = Board(lane(3, comments=[], closes=[3]),
+                           lane(4, comments=[], closes=[4]), world=world)
+                state_with(reviews=[
+                    waiting_review(3, pull_request='nifeos/r#3', queued=ago(minutes=5)),
+                    waiting_review(4, pull_request='nifeos/r#4', queued=ago(minutes=10)),
+                ])
+                r = once(gh=gh)
+                expect('pass waiting reviews of one rank start the older first',
+                       review_lines(r), ['review nifeos/r#4', 'review nifeos/r#3'])
+
+            with scratch():
+                set_policy(slots=8, per_owner=4)
+                world = level_world({3: {'priority': 'High'}})
+                gh = Board(lane(3, comments=[], closes=[3]), world=world)
+                state_with(reviews=[
+                    waiting_review(3, pull_request='nifeos/r#3', queued=ago(minutes=5))])
+                r = once(gh=gh)
+                waiting_entries = module.reviews(module.snapshot())
+                open_reads = sum(1 for args in gh.reads
+                                 if 'q=' + open_board_text in args)
+                expect('pass one waiting review sets no rank',
+                       (r.code, world.waiting_reads, 'rank' in waiting_entries[0],
+                        open_reads),
+                       (0, 1, False, 1))
+
+            with scratch():
+                set_policy(slots=8, per_owner=4)
+                world = level_world({3: {'priority': 'High'}, 4: {'priority': 'Medium'}})
+                gh = Board(lane(3, comments=[], closes=[3]),
+                           lane(4, comments=[], closes=[4]), world=world)
+                state_with(reviews=[
+                    waiting_review(3, pull_request='nifeos/r#3', queued=ago(minutes=5)),
+                    waiting_review(4, pull_request='nifeos/r#4', queued=ago(minutes=10)),
+                ])
+                r = once(gh=gh, dry=True)
+                waiting_entries = module.reviews(module.snapshot())
+                expect('pass dry run waiting reviews go by rank and write no rank',
+                       (review_lines(r, 'would start review '),
+                        ['rank' in entry for entry in waiting_entries]),
+                       (['would start review nifeos/r#3',
+                         'would start review nifeos/r#4'], [False, False]))
+
+            with scratch():
+                set_policy(slots=8, per_owner=4)
+                world = level_world({3: {'priority': 'High'}, 4: {'priority': 'Medium'}})
+                gh = Board(lane(3, comments=[], closes=[3]),
+                           lane(4, comments=[], closes=[4]), world=world)
+                state_with(reviews=[
+                    waiting_review(3, pull_request='nifeos/r#3', queued=ago(minutes=5),
+                                   waiting='no entry for code-review can answer: x'),
+                    waiting_review(4, pull_request='nifeos/r#4', queued=ago(minutes=10)),
+                ])
+                r = once(gh=gh, dry=True)
+                expect('pass dry run starts a review without a waiting text first',
+                       review_lines(r, 'would start review '),
+                       ['would start review nifeos/r#4',
+                        'would start review nifeos/r#3'])
+
+            with scratch():
+                set_policy(slots=8, per_owner=4)
+                world = level_world({3: {'priority': 'High'}, 4: {'priority': 'Medium'}})
+
+                def failing_page():
+                    raise junior.Failure('gh: no page')
+
+                gh = answered_board(failing_page)(
+                    lane(3, comments=[], closes=[3]), lane(4, comments=[], closes=[4]),
+                    world=world)
+                state_with(reviews=[
+                    waiting_review(3, pull_request='nifeos/r#3', queued=ago(minutes=5),
+                                   rank=2),
+                    waiting_review(4, pull_request='nifeos/r#4', queued=ago(minutes=10)),
+                ])
+                r = once(gh=gh)
+                by_pr = {entry['pull_request']: entry
+                         for entry in module.reviews(module.snapshot())}
+                expect('pass failed board read keeps a stored rank',
+                       (r.code, by_pr['nifeos/r#3'].get('rank'),
+                        'rank' in by_pr['nifeos/r#4']),
+                       (0, 2, False))
+
+            with scratch():
+                set_policy(slots=8, per_owner=4)
+                world = level_world({3: {'priority': 'High'}, 4: {'priority': 'Medium'}})
+                world.waiting_fails = 'boom'
+                gh = Board(lane(3, comments=[], closes=[3]),
+                           lane(4, comments=[], closes=[4]), world=world)
+                state_with(reviews=[
+                    waiting_review(3, pull_request='nifeos/r#3', queued=ago(minutes=5),
+                                   rank=2),
+                    waiting_review(4, pull_request='nifeos/r#4', queued=ago(minutes=10)),
+                ])
+                r = once(gh=gh)
+                by_pr = {entry['pull_request']: entry
+                         for entry in module.reviews(module.snapshot())}
+                expect('pass failed graph read keeps a stored rank',
+                       (r.code, by_pr['nifeos/r#3'].get('rank'),
+                        'rank' in by_pr['nifeos/r#4']),
+                       (0, 2, False))
+
+            with scratch():
+                world = level_world({3: {'priority': 'High'}})
+                gh = Board(world=world)
+                round_ = Round(junior, module, None, False, now, gh, None, None, None,
+                               gh.world.scripts)
+                ranks = round_.review_ranks([
+                    waiting_review(3, pull_request='nifeos/r#3', queued=ago(minutes=5))])
+                expect('review_ranks reads nothing for one entry',
+                       (ranks, len(gh.reads), world.waiting_reads), ({}, 0, 0))
+
             # -- the chain --
 
             def chain_cases():
@@ -15233,7 +15424,8 @@ def selftest(junior, module):
                     with contextlib.redirect_stdout(io.StringIO()) as out:
                         code = chain(junior, module, checkout, sid(name), clock=lambda: now,
                                      gh_read=gh, command=commands,
-                                     credit_state=lambda: (None, None), **options)
+                                     credit_state=lambda: (None, None),
+                                     scripts=gh.world.scripts, **options)
                     line = out.getvalue().splitlines()[-1]
                     assert read('chain.log').splitlines()[-1] == line
                     return code, commands.calls, line.split(' \u00b7 ')[1:]
@@ -15309,6 +15501,29 @@ def selftest(junior, module):
                 expect('chain other review', got, [
                     [f'review {other}', asked, 'left to a pass: not-started'],
                     [f'review {other}', f'review {sonnet_pr}', asked]])
+
+                with lanes(seniors=False):
+                    ended_senior(just_now)
+                    world = level_world({4: {'priority': 'High'}})
+
+                    def queue_with_other(_argv):
+                        queue_review(_argv)
+                        state = module.snapshot()
+                        state['reviews'].insert(
+                            0, dict(state['reviews'][0], pull_request=other, rank=2))
+                        module.save_state(module.default_state_path(), state)
+                        return 4, '', '', False
+
+                    gh = Chained(waiting_lane(waited(just_now, 12, 0)),
+                                 lane(77, comments=[], closes=[4]), world=world)
+                    code, _calls, _said = chaining(
+                        gh, Commands({('add', sonnet_pr): queue_with_other}))
+                    by_pr = {entry['pull_request']: entry
+                             for entry in module.reviews(module.snapshot())}
+                    expect('chain sets the waiting review ranks',
+                           (code, by_pr[other].get('rank'),
+                            by_pr[sonnet_pr].get('rank'), world.waiting_reads),
+                           (0, 2, 1, 1))
 
                 def left(line=just_now, node=None, arrange=lambda: None, **options):
                     """`(calls that start, why)` of a chain that leaves its step."""

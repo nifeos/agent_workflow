@@ -1281,7 +1281,9 @@ orchestrator and no timer, and within every limit of a pass. A step that it cann
 is, and a pass starts it as before: when no slot is free, when the provider or a person holds the
 fleet, or when the launcher died. `chain.log`, beside `pass.log`, has one line for each, which says
 what started or `left to a pass: <why>`. The end of a junior or of a review still waits for a pass,
-a shepherd or the session that launched it. `script/orchestrator_pass.py`, "THE CHAIN", states the
+a shepherd or the session that launched it. A chain that starts a review also sets the waiting
+reviews' ranks and reads the waiting graph and the open board once, as a pass does, when two or
+more reviews wait. `script/orchestrator_pass.py`, "THE CHAIN", states the
 rules.
 
 ### Helpers in a slot
@@ -1477,10 +1479,14 @@ fewer than two remain. A `WAITING junior` line whose session state is `ended` ho
 a clean worktree on no branch back on the branch before starting one, and names in `idle-loose` a
 lane it left. Among the hand-offs, the returned juniors, the Claude Sonnet seniors, the idle lanes
 and the reviews that the idle step asks for, a pass puts the highest level first and then that
-step's own order; the waiting reviews keep the order of their queue. The level of a pull request is
+step's own order; the waiting reviews go by stored rank, highest rank first and then oldest queued,
+with a missing or damaged rank read as medium. A pass sets the rank of each waiting review from its
+pull request's level before `script/review_wait next` when two or more wait, and reads the waiting
+graph and the open board once for their ranks when no other step has; with fewer than two waiting
+reviews it reads nothing for them. The level of a pull request is
 that of the most urgent open issue it closes, is part of or lets go on, or medium when it names none
 or cannot be read. A pass that orders two or more pull requests reads the waiting graph once, and
-the hand-off and return steps also read the open board once. A sweep is due when the previous one
+the hand-off, return and waiting-review steps also read the open board once. A sweep is due when the previous one
 began an hour ago or longer and none runs or is queued, and it needs one slot. The two free slots
 are for the owner and its first lane. A running owner that has no lane keeps the second one, in
 later passes too, and only new owners are held back by it. Reviews run on the Claude subscription,
@@ -1569,7 +1575,12 @@ is 288 REST requests a day and 288 times those GraphQL points. A pass with a fre
 the trust lists, the whole waiting graph and the proofs of the issues it starts. With a slot free, a start left and
 the credit, the Sonnet seniors, the idle lanes, the reviews, the standing lanes and the ready watch
 targets share one read of the open pull requests, about 3 GraphQL points for each 50, and, while
-a lane has a STOP or waits for a review of itself, 2 REST requests for the member lists. Before
+a lane has a STOP or waits for a review of itself, 2 REST requests for the member lists. When two
+or more reviews wait and do not rest, a pass reads the waiting graph for their ranks, one request
+for each 100 open issues plus 2 organization member reads, and the open board when no other step
+has; the waiting graph and the open board are each read once in a pass, whichever step needs them
+first. A pass with fewer than two waiting reviews reads nothing for their ranks, and a chain that
+starts a review sets the ranks and makes the same reads when two or more reviews wait. Before
 it starts a watch run for a ready target it reads that pull request's review threads, one GraphQL
 request and one more for each further 100 threads; a failed read or an unresolved thread starts
 none. It also makes one
