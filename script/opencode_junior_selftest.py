@@ -15181,6 +15181,20 @@ def selftest_base(expect):
            (code, out, err.startswith("opencode_junior selftest: no part 'nope'")),
            (1, '', True))
 
+    real_parts = SELFTEST_PARTS
+    real_missing = globals()['selftest_missing']
+    globals()['SELFTEST_PARTS'] = (('empty', lambda expect: None),)
+    globals()['selftest_missing'] = lambda part, labels: []
+    err = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            code = selftest_cases('empty')
+    finally:
+        globals()['SELFTEST_PARTS'] = real_parts
+        globals()['selftest_missing'] = real_missing
+    expect('selftest parts: a part that runs no case fails',
+           (code, 'empty: ran no case' in err.getvalue()), (1, True))
+
     selftest_parts_listed(expect)
 
 
@@ -15952,6 +15966,9 @@ def selftest_cases(part):
             except Exception:
                 # The cases before it are printed too: what they found is often the cause (#674).
                 failures.append(f'{name}: ended early: {traceback.format_exc()}')
+                continue
+            if not labels:
+                failures.append(f'{name}: ran no case')
                 continue
             failures += [f'{name}: a case on its list did not run: {label}'
                          for label in selftest_missing(name, labels)]
