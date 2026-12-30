@@ -1569,10 +1569,10 @@ stopping after 3 failed reads in a row; for each full 50 repositories with a led
 GraphQL points and about 1 for a small remainder, and once an hour 1 search request; at a pass every
 5 minutes the allowance read is 288 a day, the repository lists 2 an hour, and the run-list reads are
 60 a pass and 720 an hour at 60 repositories, plus 288 times those GraphQL points. A red repository
-costs one more REST request for its open `main-red`
-issues, and filing one costs 5 requests: 1 label create (passed over when the label exists), 1 issue
-create, 1 GraphQL read of the native Priority field, 1 GraphQL mutation to set it and 1 issue
-comment. A pass with a free slot also reads
+costs one more REST request for its open `main-red` issues, plus 2 requests for the trusted author
+lists in the pass, and filing one costs 5 requests: 1 label create (passed over when the label
+exists), 1 issue create, 1 GraphQL read of the native Priority field, 1 GraphQL mutation to set it
+and 1 issue comment. A pass with a free slot also reads
 the trust lists, the whole waiting graph and the proofs of the issues it starts. With a slot free, a start left and
 the credit, the Sonnet seniors, the idle lanes, the reviews, the standing lanes and the ready watch
 targets share one read of the open pull requests, about 3 GraphQL points for each 50, and, while
