@@ -1,0 +1,6 @@
+routes: the notes of junior-engineer are the same text
+routes: no variable: junior-engineer
+routes: no variable, --model: junior-engineer
+routes: the notes of research-gatherer are the same text
+routes: no variable: research-gatherer
+routes: no variable, --model: research-gatherer

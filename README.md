@@ -71,7 +71,7 @@ could not be read. CI runs it on every pull request, and a pull request merges o
 `script/scratch_sweep --selftest`, `script/run_scratch.py --selftest`,
 `script/low_risk_review.py --selftest`, `script/trial_review.py --selftest`,
 `script/executive_checks --selftest`, `script/executive_guard --selftest`,
-`script/issue_status --selftest`,
+`script/issue_status --selftest`, `script/orchestrator_issue_states.py --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
 The self-test of `script/opencode_junior` runs as one check for each of its parts, at the same time as
 the others: `script/opencode_junior --selftest <part>`. The parts are in
@@ -1281,7 +1281,9 @@ orchestrator and no timer, and within every limit of a pass. A step that it cann
 is, and a pass starts it as before: when no slot is free, when the provider or a person holds the
 fleet, or when the launcher died. `chain.log`, beside `pass.log`, has one line for each, which says
 what started or `left to a pass: <why>`. The end of a junior or of a review still waits for a pass,
-a shepherd or the session that launched it. `script/orchestrator_pass.py`, "THE CHAIN", states the
+a shepherd or the session that launched it. A chain that starts a review also sets the waiting
+reviews' ranks and reads the waiting graph and the open board once, as a pass does, when two or
+more reviews wait. `script/orchestrator_pass.py`, "THE CHAIN", states the
 rules.
 
 ### Helpers in a slot
@@ -1478,10 +1480,14 @@ fewer than two remain. A `WAITING junior` line whose session state is `ended` ho
 a clean worktree on no branch back on the branch before starting one, and names in `idle-loose` a
 lane it left. Among the hand-offs, the returned juniors, the Claude Sonnet seniors, the idle lanes
 and the reviews that the idle step asks for, a pass puts the highest level first and then that
-step's own order; the waiting reviews keep the order of their queue. The level of a pull request is
+step's own order; the waiting reviews go by stored rank, highest rank first and then oldest queued,
+with a missing or damaged rank read as medium. A pass sets the rank of each waiting review from its
+pull request's level before `script/review_wait next` when two or more wait, and reads the waiting
+graph and the open board once for their ranks when no other step has; with fewer than two waiting
+reviews it reads nothing for them. The level of a pull request is
 that of the most urgent open issue it closes, is part of or lets go on, or medium when it names none
 or cannot be read. A pass that orders two or more pull requests reads the waiting graph once, and
-the hand-off and return steps also read the open board once. A sweep is due when the previous one
+the hand-off, return and waiting-review steps also read the open board once. A sweep is due when the previous one
 began an hour ago or longer and none runs or is queued, and it needs one slot. The two free slots
 are for the owner and its first lane. A running owner that has no lane keeps the second one, in
 later passes too, and only new owners are held back by it. Reviews run on the Claude subscription,
@@ -1546,9 +1552,23 @@ for each non-empty line of `executive-message.md` beside the policy file, in ord
 unread` when that file cannot be read. It also prints a `finding <days>d <text>` line for each
 finding of the daily wait check (`agents/repo-owner/scripts/findings.py`) that is still present two
 days after it was first seen, and `findings: unread` when its state cannot be read, and
-`findings: last checked <YYYY-MM-DD>` when its state is two days old or more. A pass runs that
-check at most once a UTC day, records its findings in `findings.json` in the pass folder, and notes
-`findings <n>` on its line when it found any.
+`findings: last checked <YYYY-MM-DD>` when its state is two days old or more. Beside those lines it
+prints the issue states from `issue-states.json`: `issue states working <n> free <n> waits-issue
+<n> waits-person <n> waits-date <n>, read <at>` and one `alarm <key> <kind> <reason>` line per
+alarm, or `issue states: no pass has read them` or `issue states: unread`
+(`script/orchestrator_issue_states.py`). A pass runs the daily wait check at most once a UTC day,
+records its findings in `findings.json` in the pass folder, and notes `findings <n>` on its line
+when it found any. A pass that passes the GitHub floor reads the open issues, the open
+pull-request board, the comments of person-hold issues and test 4 as the cost paragraph below says;
+`script/orchestrator status` makes no GitHub read for these lines.
+
+A pass also computes a state for every accepted issue and every open issue an accepted issue or an
+open pull request waits for, from the waiting graph and the open pull-request board it already
+reads: `working`, `waits-issue`, `waits-person`, `waits-date` and `free`, and gives an alarm for
+each issue with none (a state-6 issue), for each circle of wait edges, and for each free issue that
+has been free for a day while a slot was free (`script/orchestrator_issue_states.py`, "THE RULE").
+`script/orchestrator status` prints the counts and each alarm as `issue states ...` and `alarm ...`
+lines.
 
 A pass that leaves work waiting with no slot free keeps the slots that this work needs: for 10
 minutes the launcher refuses new work those slots, so that a new lane does not take one before the
@@ -1574,10 +1594,26 @@ does to a pass, and every pass adds one line to `pass.log`, beside the orchestra
 An idle pass costs 1 REST request and, for each full 50 repositories with a ledger, 4 GraphQL points
 and about 1 for a small remainder, and once an hour 1 search request; at a pass every 5 minutes that
 is 288 REST requests a day and 288 times those GraphQL points. A pass with a free slot also reads
-the trust lists, the whole waiting graph and the proofs of the issues it starts. With a slot free, a start left and
-the credit, the Sonnet seniors, the idle lanes, the reviews, the standing lanes and the ready watch
-targets share one read of the open pull requests, about 3 GraphQL points for each 50, and, while
-a lane has a STOP or waits for a review of itself, 2 REST requests for the member lists. Before
+the trust lists, the whole waiting graph and the proofs of the issues it starts. In every pass that
+passes the GitHub floor, including a pass at the daily limit, the Sonnet seniors, the idle lanes, the
+reviews, the standing lanes, the ready watch targets and the issue-state step share one read of the
+open pull requests, about 3 GraphQL points for each 50. The member lists cost 2 REST requests at the
+measured two organizations: the reviews read them while a lane has a STOP or waits for a review of
+itself, and the issue-state step reads them through `Round.review_trust` for
+`stale.wait_author_trusted`, shared with the reviews when they read it. The issue-state step also
+reads the comments of person-hold issues (one GraphQL request for each 20 in a repository, at least
+one for each repository that holds one) and test 4 for the issues that states 1 to 4 and
+`not-triaged` do not settle (one request for each 20 in a repository, at least one for each
+repository that holds one, halved on failure). At the measured snapshot that is 27 calls of `gh`
+for comments and test 4 in every pass that reaches the step (5 comments and 22 test 4), and up to 4
+more for the board (1), the open issues (1 paginated call) and the member lists (2) when nothing
+else read them. When two or more reviews wait and do not rest, a pass reads the waiting graph for
+their ranks, one request for each 100 open issues plus 2 organization member reads, and the open
+board when no other step has; the issue-state step has normally read the graph and the board
+already when the reviews need them, and the waiting graph and the open board are each read once in
+a pass, whichever step needs them first. A pass with fewer than two waiting reviews reads nothing
+for their ranks, and a chain that starts a review sets the ranks and makes the same reads when two
+or more reviews wait. Before
 it starts a watch run for a ready target it reads that pull request's review threads, one GraphQL
 request and one more for each further 100 threads; a failed read or an unresolved thread starts
 none. It also makes one

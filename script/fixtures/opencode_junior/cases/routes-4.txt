@@ -1,0 +1,6 @@
+routes: the notes of senior-engineer are the same text
+routes: no variable: senior-engineer
+routes: no variable, --model: senior-engineer
+routes: the notes of technical-writer are the same text
+routes: no variable: technical-writer
+routes: no variable, --model: technical-writer
