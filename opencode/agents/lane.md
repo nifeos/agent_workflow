@@ -76,8 +76,9 @@ itself, and the final review is Claude's, in a session of its own.
 
 The lane's class picks its reviewers: `script/senior_model <class>` states it, and its docstring
 states the four-condition security test. Every senior lane, whatever its kind, runs on DeepSeek
-V4.1 Flash 1214 under opencode; a security lane has the engineer of every other lane, and its plan
-and final reviews run on Claude Opus. A standard senior
+V4.1 Flash 1214 under opencode; a security lane has the engineer of every other lane, and its
+first plan review and the final reviews run on Claude Opus, and a repeat plan review on Claude
+Sonnet 5.6. A standard senior
 starts with `script/opencode_junior start <worktree> <brief> --agent senior-engineer --parent
 <uuid> --detach --pull-request <owner>/<repo>#<N>` (or `--agent lane`), and the launcher runs
 `script/opencode_junior wait <session>` and routes its exit.
@@ -233,6 +234,6 @@ repository the issue is filed, whatever form that repository holds; the body is 
 filed with the escaped-defect form as `skills/escaped-defects/SKILL.md` says; a lane that fixes
 one completes it first.
 
-Name: provisional. The senior engineer's definition under its older launch name, kept so that a
-brief launching `lane` still works. Considered `developer` (the role, which a lane also loads as a
-skill) and `developer-lane` (the skill's own name, which would collide with it in a reader's head).
+Name: provisional. The senior engineer's definition under its older launch name, kept so a brief
+launching `lane` still works. Considered `developer` (a lane skill) and `developer-lane` (the
+skill's name, colliding in a reader's head).

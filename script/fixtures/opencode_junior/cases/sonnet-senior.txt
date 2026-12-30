@@ -4,6 +4,7 @@ sonnet 12 the notes above the brief
 sonnet 13 one identity for the session
 sonnet review 1: a plan review runs, with its note
 sonnet review 1: a repeat plan review runs
+sonnet review 1: a repeat plan review of a security lane runs
 sonnet review 2: a security lane is refused
 sonnet review 2: an earlier final review is refused
 sonnet review 2: a final brief is refused

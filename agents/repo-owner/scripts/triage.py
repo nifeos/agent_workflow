@@ -2179,7 +2179,7 @@ def main(argv):
             return 0
         if args.command == 'security':
             ensure_label(args.repo, 'security', palette.color('security'),
-                         'Security work: Claude Opus reviews it (script/senior_model).')
+                         'Security work: its class picks its reviewers (script/senior_model).')
             gh('issue', 'edit', str(args.number), '-R', args.repo, '--add-label', 'security')
             print(f'#{args.number}: security')
             return 0
@@ -2441,7 +2441,7 @@ def selftest():
          (0, '#4: security\n',
           [('label', 'create', 'security', '-R', 'o/r', '--color', palette.color('security'),
             '--description',
-            'Security work: Claude Opus reviews it (script/senior_model).'),
+            'Security work: its class picks its reviewers (script/senior_model).'),
            ('issue', 'edit', '4', '-R', 'o/r', '--add-label', 'security')])))
     cases.append(
         ('security refuses no number, --label and --dry-run',
