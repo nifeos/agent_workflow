@@ -48,7 +48,9 @@
    `Lane measures:` line and whatever another session wrote stay (`skills/queue/senior.md`, "The
    owner line"). Keep drafts in your own scratch space, outside every repository.
 5. **Plan and code review.** Two independent reviews cover the work, each gated by its own scope.
-   A fresh `pull-request-reviewer` does each, never a fork, and each has one rule: answer every
+   A `pull-request-reviewer` does each, never a fork; `script/review_wait` may continue the session
+   of an earlier review of the same kind (nifeos/agent_workflow#767), and otherwise starts a new
+   one, and each has one rule: answer every
    finding, or say on the pull request why not, then record the review.
    For a Flash lane, or a Sonnet senior that took one over, both reviews are due, whatever the
    scope, unless the work is mechanical (the last paragraph of this step) and is not a security

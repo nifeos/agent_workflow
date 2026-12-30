@@ -4,7 +4,10 @@ With `plan` in the brief, review the `## Specification` that heads the pull requ
 junior engineer carries it out (`agents/tasks/senior-engineer/specify.md`, "Plan and code review"). The question
 is what a Sonnet junior engineer would have to guess. Pin the review to the base SHA and the time
 you read the body. On a re-review, open with `# Plan re-review of <owner>/<repo>#<N>` instead of
-`# Plan review of`. Do steps 1, 2 and 10 of "Method"; in place of steps 3 to 9, read the code the
+`# Plan review of`. A plan review that continues the earlier reviewer's session reads the changes
+to the specification since that review and checks each finding of the earlier review: answered, or
+not; it may still raise a new finding. A plan reviewer never becomes a final reviewer.
+Do steps 1, 2 and 10 of "Method"; in place of steps 3 to 9, read the code the
 specification names at the base, and the code around it, and check each item:
 
 1. **Files and functions.** Each file and function that changes is named, exists at the base or
