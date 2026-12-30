@@ -1,0 +1,4 @@
+security 5 a private issue is refused
+security 6 a private lane that is not security work starts
+security 6 a private issue with no class line starts
+security 7 an unreadable repository is refused

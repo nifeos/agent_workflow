@@ -1,0 +1,43 @@
+sonnet GitHub fails
+sonnet a queued start ends the pass
+sonnet a refused lane does not hold the next
+sonnet a ruling with no ask
+sonnet again after the rest
+sonnet again in the next pass
+sonnet again while its senior runs
+sonnet answered review
+sonnet dry run
+sonnet dry run of a release
+sonnet dry run: no state of the lane
+sonnet elsewhere
+sonnet entry is dropped with its lane
+sonnet first STOP
+sonnet held label keeps the entry
+sonnet junior end
+sonnet limits
+sonnet newer directories of another repository
+sonnet no event twice
+sonnet no waiter output
+sonnet no waiter output rests
+sonnet no worktree
+sonnet not due
+sonnet not releasable
+sonnet pass.json malformed
+sonnet pass.json with no key
+sonnet per_owner met, then free
+sonnet refused start
+sonnet refused start rests
+sonnet release
+sonnet release after an untaken take
+sonnet release refused by the proof
+sonnet release refused rests
+sonnet release then start
+sonnet run_root met, then free
+sonnet senior started with an issue
+sonnet ssh origin
+sonnet two asks, each ruled
+sonnet two runs
+sonnet two runs, a new event
+sonnet unproven leaves the allowance
+sonnet untrusted review does not answer
+sonnet usage limit does not count

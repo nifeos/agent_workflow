@@ -1,0 +1,10 @@
+hand-off 4: gh exiting 1 refuses and records nothing
+hand-off 4: a null pullRequest refuses with gh gave no history
+hand-off 6: a null userContentEdits refuses with gh gave no history
+hand-off 6: a createdAt that is not a time is refused
+hand-off 5 first_owner: oldest in either order, null diff, and CRLF
+hand-off 39 an owner line without backticks names its owner, but is no proof of who opened the pull request
+hand-off 6: first_owner gives None when userContentEdits is null
+hand-off 6: first_owner gives None when totalCount is null
+hand-off 6: first_owner gives None when a diff is a number
+hand-off 6: is_opened_by is False for a session the ledger does not know

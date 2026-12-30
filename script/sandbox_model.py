@@ -652,9 +652,11 @@ def _raised(function, kind=ModelError):
 
 def _until(condition, detail):
     deadline = time.monotonic() + WAIT
-    while not condition():
+    while True:
         _expect(time.monotonic() < deadline, detail)
         time.sleep(0.01)
+        if condition():
+            return
 
 
 def _check_secret(error, *secrets):
@@ -1142,6 +1144,20 @@ def _case_one_request(directory):
             f"the second request reached the stand-in: {raw!r}")
     _expect(answer.count(b"HTTP/1.1") == 1 and len(rig.lines()) == 1,
             f"the answer or log: {answer!r} {rig.lines()}")
+    # The stand-in's request reader handles pieces and ends that arrive separately.
+    class _Chunks:
+        def __init__(self, pieces):
+            self.pieces = list(pieces)
+        def recv(self, _size):
+            return self.pieces.pop(0)
+    head = b"POST /v1/messages HTTP/1.1\r\nContent-Length: 4"
+    request = head + b"\r\n\r\n"
+    _expect(_read_request(_Chunks([request, b"ab", b"cd"])) == request + b"abcd",
+            "a body in two pieces")
+    _expect(_read_request(_Chunks([request, b"ab", b""])) == request + b"ab",
+            "a short body")
+    _expect(_read_request(_Chunks([head, b""])) == head, "a request without a head end")
+    _expect(_read_request(_Chunks([b""])) == b"", "an empty request")
 
 
 def _dechunk(body):
@@ -1379,6 +1395,46 @@ def _case_start_stop(directory):
             empty_home not in str(error) and directory not in str(error),
             f"a missing credential: {error}")
     proxy.stop()
+
+    # The accept loop's failure paths, with a listener that fails in a fixed order.
+    class _FakeListener:
+        def __init__(self, results, filenos):
+            self.results = list(results)
+            self.filenos = list(filenos)
+        def accept(self):
+            result = self.results.pop(0)
+            if isinstance(result, BaseException):
+                raise result
+            return result, None
+        def fileno(self):
+            return self.filenos.pop(0) if self.filenos else 5
+    stopped = ModelProxy(os.path.join(mine, "stopped.sock"), log, route)
+    stopped._stopped = True
+    stopped._accept(_FakeListener([TimeoutError()], []))
+    retried = ModelProxy(os.path.join(mine, "retried.sock"), log, route)
+    failing = _FakeListener([TimeoutError(), OSError(), OSError()], [5, 5, -1])
+    retried._accept(failing)
+    _expect(failing.results == [], "the accept loop ended at a failure it should pass over")
+    closed = []
+    class _Client:
+        def close(self):
+            closed.append(True)
+    stopping = ModelProxy(os.path.join(mine, "stopping.sock"), log, route)
+    stopping._stopped = True
+    stopping._accept(_FakeListener([_Client(), TimeoutError()], []))
+    _expect(closed == [True], "a stopped proxy closed an accepted client")
+    idle = _Provider.__new__(_Provider)
+    idle.running = True
+    idle.listener = _FakeListener([TimeoutError(), OSError()], [])
+    idle._accept()
+    # A provider that stops ends a connection that is still active.
+    ending = _Provider()
+    held, peer = socket.socketpair()
+    OPENED.append(peer.close)
+    peer.settimeout(WAIT)
+    ending.active.append(held)
+    ending.stop()
+    _expect(held.fileno() < 0 and peer.recv(1) == b"", "a stopped provider kept a connection")
 
 
 _SERVE_FIXTURE = """
