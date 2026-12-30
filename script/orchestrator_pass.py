@@ -17329,7 +17329,7 @@ def selftest(junior, module):
                 parts = [part for part in r.parts if part.startswith(('deadline', 'github-'))]
                 expect('deadline after github-failed',
                        (gh.open_reads, read(deadline_step.FILE_NAME) == before, parts, r.code),
-                       (1, True, ['github-failed gh: no page'], 0))
+                       (2, True, ['github-failed gh: no page'], 0))
 
             with lanes(seniors=False, claude_seniors=0):
                 os.makedirs(folder(module), mode=0o700, exist_ok=True)
