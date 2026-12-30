@@ -81,7 +81,7 @@ named part runs alone.
 The self-test of `script/orchestrator` runs the same way: `script/orchestrator --selftest <part>`,
 with its parts in `script/orchestrator` and `script/orchestrator_pass.py`, and
 `script/fixtures/orchestrator/cases/<part>.txt` lists the cases that a part must run. With no part
-named, `--selftest` runs them all at the same time, and a named part runs alone.
+named, `--selftest` runs up to four at a time, and a named part runs alone.
 While editing, `script/lint --only <script>...` runs the text checks and the self-tests of the named
 scripts alone: name each script with a self-test that you changed, or that loads or runs a file that
 you changed. A file with no self-test of its own, such as `script/orchestrator_pass.py`, is refused:

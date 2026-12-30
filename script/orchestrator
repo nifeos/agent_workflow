@@ -233,7 +233,7 @@ scratch `XDG_STATE_HOME`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME` and `AGENT_WORKFLO
 with no network, and prints `orchestrator selftest: <n> cases pass`, the cases of
 `script/orchestrator_pass.py`, `script/orchestrator_timer.py`, `script/orchestrator_stop.py`,
 `script/orchestrator_start.py`, `script/orchestrator_handover.py` and
-`script/orchestrator_shutdown.py` among them. With no part named it runs all parts at the same time
+`script/orchestrator_shutdown.py` among them. With no part named it runs up to four parts at a time
 through `run_selftest_parts` of `script/opencode_junior`; a named part runs alone, and an unknown
 part is refused with exit 1. The case lists are in
 `script/fixtures/orchestrator/cases/<part>.txt`.
@@ -840,14 +840,16 @@ def main(argv):
 
 # ---- the self-test -----------------------------------------------------------------------------
 
-# Names: `SELFTEST_PARTS`, `SELFTEST_CASES`, `start_selftest_part`, `run_whole_selftest`,
-# `selftest_missing` and the names of the parts are provisional, minted 2026-12-30 (UTC) by
-# lane/1003-orchestrator-selftest-parts.
+# Names: `SELFTEST_PARTS`, `SELFTEST_CASES`, `SELFTEST_JOBS`, `start_selftest_part`,
+# `run_whole_selftest`, `selftest_missing` and the names of the parts are provisional, minted
+# 2026-12-30 (UTC) by lane/1003-orchestrator-selftest-parts.
 SELFTEST_CASES = os.path.join(ROOT, 'script', 'fixtures', 'orchestrator', 'cases')
 SELFTEST_PARTS = ('core', 'pass-start', 'pass-seats', 'pass-second-round', 'pass-sweep',
                   'pass-returns', 'pass-provider', 'pass-sonnet', 'pass-idle', 'pass-reviews',
                   'pass-standing', 'pass-blockers', 'pass-asks', 'pass-security-steps',
                   'pass-new-work')
+# All parts at once took the lint to 1.97 GB of its 2 GB.
+SELFTEST_JOBS = 4
 
 
 @contextlib.contextmanager
@@ -876,8 +878,8 @@ def compiled_once():
 def selftest(part=None):
     """Every case, with the real `systemctl`, `loginctl` and `kill` out of reach for all of them:
     the one case that ends launchers of its own passes `os.kill`. With no part named, every part
-    runs at the same time through `run_selftest_parts` of `script/opencode_junior`; a named part
-    runs alone."""
+    runs up to four at a time through `run_selftest_parts` of `script/opencode_junior`; a named
+    part runs alone."""
     if part is None:
         return run_whole_selftest()
     if part not in SELFTEST_PARTS:
@@ -919,9 +921,13 @@ def start_selftest_part(part):
 
 
 def run_whole_selftest():
-    """Run every part at once, print its output and return its exit code."""
+    """Run every part, up to four at a time, print its output and return its exit code."""
+    if hasattr(os, 'sched_getaffinity'):
+        limit = min(SELFTEST_JOBS, len(os.sched_getaffinity(0)))
+    else:
+        limit = min(SELFTEST_JOBS, os.cpu_count() or 1)
     code, out, err = load_junior().run_selftest_parts('orchestrator', SELFTEST_PARTS,
-                                                      start_selftest_part)
+                                                      start_selftest_part, limit=limit)
     sys.stdout.write(out)
     sys.stderr.write(err)
     return code
