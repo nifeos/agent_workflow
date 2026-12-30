@@ -2360,10 +2360,13 @@ be traced back to the session that started it. The launcher puts it in the first
 agent's brief, `Agent: <uuid> · Parent: <parent uuid>`, with `none` as the parent of a top-level
 session.
 
-`script/agent_id` keeps a ledger of these IDs: one row per launch (the UUID, its parent, the
+`script/agent_id` keeps a ledger of these IDs: one row for each launch (the UUID, its parent, the
 harness, the model, the role, the host and the start time) and one row when the harness names the
-agent (its handle, the ID the harness itself uses to message it). The ledger is machine-local, in
-the user's state directory (`$XDG_STATE_HOME/agent_workflow/agents.jsonl`, which is
+agent (its handle, the ID the harness itself uses to message it). It also holds one row for each run
+that `script/opencode_junior` starts or continues: the step between an issue and its merge that the
+run is for, the pull request or issue, and the reason (`script/agent_id`, "THE STEP"). A start whose
+brief does not say its step is refused, with the ways to say it. The ledger is machine-local, in the
+user's state directory (`$XDG_STATE_HOME/agent_workflow/agents.jsonl`, which is
 `~/.local/state/agent_workflow/agents.jsonl` by default), and never in a repository. It holds no
 prompt, brief or path.
 

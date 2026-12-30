@@ -198,7 +198,7 @@ def selftest_tree(expect):
     with tempfile.TemporaryDirectory() as tmp:
         brief = os.path.join(tmp, 'brief.md')
         with open(brief, 'w') as f:
-            f.write('do the thing')
+            f.write('plan-review of o/r#9: do the thing')
         previous = os.environ.get('FAKE_OPENCODE_EXPORT')
         os.environ['FAKE_OPENCODE_EXPORT'] = '1'
         try:
@@ -394,7 +394,7 @@ def selftest_scratch(expect):
             top = os.path.join(cache, 'tmp', 'runs')
             brief = os.path.join(tmp, 'brief.md')
             with open(brief, 'w', encoding='utf-8') as f:
-                f.write('do the thing')
+                f.write('plan-review of o/r#9: do the thing')
             message = os.path.join(tmp, 'message.md')
             with open(message, 'w', encoding='utf-8') as f:
                 f.write('go on')
@@ -587,7 +587,7 @@ def selftest_scratch(expect):
             os.mkdir(work_c)
             brief_c = os.path.join(tmp, 'review.md')
             with open(brief_c, 'w', encoding='utf-8') as f:
-                f.write('review o/r#1')
+                f.write('final o/r#1')
             fake_claude = os.path.join(tmp, 'fake_claude')
             with open(fake_claude, 'w', encoding='utf-8') as f:
                 f.write('#!/bin/sh\n'
@@ -729,7 +729,7 @@ def selftest_detach(expect):
             os.environ['XDG_CACHE_HOME'] = tmp
             brief = os.path.join(tmp, 'brief.md')
             with open(brief, 'w') as f:
-                f.write('do the thing')
+                f.write('plan-review of o/r#9: do the thing')
             message = os.path.join(tmp, 'message.md')
             with open(message, 'w') as f:
                 f.write('go on')
@@ -1201,7 +1201,7 @@ def selftest_seat_lanes(expect):
             os.environ['XDG_CACHE_HOME'] = tmp
             brief = os.path.join(tmp, 'brief.md')
             with open(brief, 'w') as f:
-                f.write('do the thing')
+                f.write('plan-review of o/r#9: do the thing')
             policy = os.path.join(tmp, 'seat-policy.toml')
             with open(policy, 'w', encoding='utf-8') as f:
                 f.write('[host]\nslots = 4\nper_owner = 2\ndisk_floor_gb = 0\n'
@@ -1871,7 +1871,7 @@ def selftest_nested_reviewers(expect):
             os.environ['XDG_CACHE_HOME'] = tmp
             brief = os.path.join(tmp, 'brief.md')
             with open(brief, 'w') as f:
-                f.write('review the thing')
+                f.write('plan-review of o/r#9: review the thing')
             policy = os.path.join(tmp, 'review-policy.toml')
             with open(policy, 'w', encoding='utf-8') as f:
                 f.write('[host]\nslots = 4\nper_owner = 1\ndisk_floor_gb = 0\n'
@@ -1884,13 +1884,7 @@ def selftest_nested_reviewers(expect):
                    and key not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID')}
             env['OPENCODE_BIN'] = STAND_IN
             env['GIT_CEILING_DIRECTORIES'] = os.path.dirname(os.path.realpath(tmp))
-            bindir = os.path.join(tmp, 'bin')
-            os.mkdir(bindir)
-            with open(os.path.join(bindir, 'gh'), 'w') as f:
-                f.write('#!/bin/sh\nif [ "$1" = api ] && [ "$2" = "repos/o/r" ]; then\n'
-                        '  printf \'%s\\n\' \'{"private": false}\'\n  exit 0\nfi\nexit 1\n')
-            os.chmod(os.path.join(bindir, 'gh'), 0o755)
-            env['PATH'] = bindir + os.pathsep + env.get('PATH', '')
+            env['PATH'] = gh_stand_in(tmp) + os.pathsep + env.get('PATH', '')
             ids = load_agent_id()
             ledger = ids.default_ledger()
             other = ids.mint(ledger, None, 'opencode', handle='ses_nestedreviewerparent000000', model=FLASH,
@@ -2205,7 +2199,7 @@ def selftest_routes(expect):
         os.mkdir(tree)
         brief = os.path.join(tmp, 'brief.md')
         with open(brief, 'w', encoding='utf-8') as f:
-            f.write('do the thing')
+            f.write('plan-review of o/r#9: do the thing')
         policy = os.path.join(tmp, 'policy.toml')
         with open(policy, 'w', encoding='utf-8') as f:
             f.write('[host]\nslots = 1024\nper_owner = 1024\ndisk_floor_gb = 0\n\n'
@@ -2305,7 +2299,7 @@ def selftest_host_routes(expect, tmp):
         with open(path, 'w', encoding='utf-8') as f:
             f.write(text)
 
-    write(brief, 'do the thing')
+    write(brief, 'plan-review of o/r#9: do the thing')
     write(policy, '[host]\nslots = 1024\nper_owner = 1024\ndisk_floor_gb = 0\n\n'
                   '[remediate]\nprune_command = ""\n')
     model = {'name': 'DeepSeek V4.1 Flash',
@@ -2602,7 +2596,7 @@ def selftest_hand_off(expect):
                 subprocess.run(['git', *words], env=env, check=True, capture_output=True)
             brief = os.path.join(tmp, 'brief.md')
             with open(brief, 'w') as f:
-                f.write('carry it out')
+                f.write('plan-review of o/r#9: carry it out')
             ids = load_agent_id()
             stranger = mint_session()
             ids.mint(ids.default_ledger(), None, 'opencode', handle=stranger, model=FLASH,
@@ -3560,7 +3554,7 @@ def selftest_chain(expect):
             os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy
             brief = os.path.join(tmp, 'brief.md')
             with open(brief, 'w', encoding='utf-8') as f:
-                f.write('specify it')
+                f.write('plan-review of o/r#9: specify it')
             env = {key: value for key, value in os.environ.items()
                    if not key.startswith('FAKE_OPENCODE_')}
             env.update(OPENCODE_BIN=STAND_IN, FAKE_OPENCODE_EXPORT='1',
@@ -3733,7 +3727,7 @@ sys.exit(1)
 
         def put_brief():
             with open(brief, 'w') as f:
-                f.write('requested work')
+                f.write('plan-review of o/r#9: requested work')
 
         def run(*args, **extra):
             return subprocess.run([script, *args], env=dict(env, **extra), text=True,
@@ -3827,7 +3821,7 @@ sys.exit(1)
         ended = run('wait', first, '--timeout', '60')
         expect('seat request 4 drain starts it once the seat has ended, with the copied brief',
                (session_of_text(r.stdout), going.stdout.strip(), rows, state.get('issue'),
-                state.get('seat_session'), 'requested work' in read('prompt'),
+                state.get('seat_session'), 'plan-review of o/r#9: requested work' in read('prompt'),
                 read('prompt').split('\n')[0].endswith(f'Parent: {read("seat-me")}'),
                 ended.stdout.split('\n')[0]),
                (first, f'lane {first} running o/r#7', [(first, owner, 'o/r#7')], 'o/r#7', None,
@@ -3965,8 +3959,8 @@ def selftest_shepherd_seniors(expect):
         tree_at(tree)
         brief, other = mark('brief.md'), mark('other-brief.md')
         senior_brief = mark('senior-brief.md')
-        senior_text = 'senior work'
-        for path, text in ((brief, 'carry it out'), (other, 'other work'),
+        senior_text = 'plan-review of o/r#9: senior work'
+        for path, text in ((brief, 'plan-review of o/r#9: carry it out'), (other, 'plan-review of o/r#9: other work'),
                            (senior_brief, senior_text)):
             with open(path, 'w') as f:
                 f.write(text)
@@ -4256,7 +4250,7 @@ def selftest_busy(expect):
             os.symlink(work, link)
             brief = os.path.join(tmp, 'brief.md')
             with open(brief, 'w', encoding='utf-8') as f:
-                f.write('carry it out')
+                f.write('plan-review of o/r#9: carry it out')
             orchestrator = load_orchestrator()
             path = orchestrator.default_state_path()
             ids = load_agent_id()
@@ -4547,7 +4541,7 @@ def selftest_flash_host(expect):
     with tempfile.TemporaryDirectory() as tmp:
         brief = os.path.join(tmp, 'brief.md')
         with open(brief, 'w', encoding='utf-8') as f:
-            f.write('do the thing')
+            f.write('plan-review of o/r#9: do the thing')
         policy = os.path.join(tmp, 'policy.toml')
         seen = os.path.join(tmp, 'seen')
         env = {key: value for key, value in os.environ.items()
@@ -4938,7 +4932,7 @@ def selftest_provider(expect):
                     os.chmod(path, mode)
                 return path
 
-            brief = write('brief.md', 'do the thing')
+            brief = write('brief.md', 'plan-review of o/r#9: do the thing')
             seen = os.path.join(tmp, 'seen')
             policy = os.path.join(tmp, 'policy.toml')
             bindir = os.path.join(tmp, 'bin')
@@ -5054,7 +5048,7 @@ def selftest_provider(expect):
                 'session': junior, 'owner': owner, 'kind': 'start', 'worktree': tree,
                 'pull_request': 'o/r#1', 'timeout': 30,
                 'text': session_path(junior, HAND_OFF_TEXT), 'requested': utc_now(), 'by': senior,
-                'role': 'senior-engineer'}, 'carry it out')
+                'role': 'senior-engineer'}, 'plan-review of o/r#9: carry it out')
 
             def contents():
                 sessions = os.path.dirname(session_path(junior, '.json'))
@@ -5455,7 +5449,7 @@ def selftest_token_ceiling(expect):
                     os.chmod(path, mode)
                 return path
 
-            brief = write('brief.md', 'do the thing')
+            brief = write('brief.md', 'plan-review of o/r#9: do the thing')
             policy = os.path.join(tmp, 'policy.toml')
             bindir = os.path.join(tmp, 'bin')
             os.mkdir(bindir)
@@ -6085,7 +6079,7 @@ def selftest_memory_limit(expect):
                     'run_memory = "96M"\n\n[remediate]\nprune_command = ""\n'),
                 GIT_CEILING_DIRECTORIES=os.path.dirname(tmp),
                 FAKE_OPENCODE_PID_FILE=os.path.join(tmp, 'pid'))
-            brief = write('brief.md', 'do the thing')
+            brief = write('brief.md', 'plan-review of o/r#9: do the thing')
             done = os.path.join(tmp, 'done')
             eat = write('eat.py', 'held = bytearray(400 * 1024 * 1024)\n')
             eating = f'{shlex.quote(sys.executable)} {shlex.quote(eat)}'
@@ -6183,7 +6177,7 @@ def selftest_short_calls(expect):
                     os.chmod(path, mode)
                 return path
 
-            brief = write('brief.md', 'do the thing')
+            brief = write('brief.md', 'plan-review of o/r#9: do the thing')
             policy = os.path.join(tmp, 'policy.toml')
             envfile = os.path.join(tmp, 'opencode.env')
             env = {name: value for name, value in saved.items()
@@ -6520,7 +6514,7 @@ def selftest_no_event(expect):
                 os.chmod(path, mode)
                 return path
 
-            brief = write('brief.md', 'do the thing')
+            brief = write('brief.md', 'plan-review of o/r#9: do the thing')
             env = {name: value for name, value in saved.items()
                    if not name.startswith(('FAKE_OPENCODE_', 'GIT_'))
                    and name not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
@@ -6622,7 +6616,7 @@ def selftest_no_event(expect):
                    (NO_EVENT, 'failed', None, [state.get('ended')], 1,
                     {'session': session, 'owner': owner, 'kind': 'start', 'worktree': tmp,
                      'pull_request': pull_request, 'timeout': 60, 'by': session, 'role': AGENT},
-                    'do the thing'))
+                    'plan-review of o/r#9: do the thing'))
             answer = {'state': 'OPEN',
                       'body': f'**Lane:** `x` \u00b7 **Owner:** `{owner}` since t\n'}
             globals()['view_pull_request'] = lambda *_words: json.dumps(answer)
@@ -6746,6 +6740,175 @@ def selftest_no_event(expect):
         os.environ.clear()
         os.environ.update(saved)
 
+
+
+def selftest_steps(expect):
+    """The step, the subject and the reason of each run (#630): every brief that a pass or the
+    canary writes gives them, a start without them is refused and leaves nothing, and the run
+    record and the ledger hold them for a start, a queued start and a `continue`."""
+    script = os.path.abspath(__file__)
+    ids = load_agent_id()
+
+    def of_folder(name):
+        return load_beside(name, os.path.join(ROOT, 'script', f'{name}.py'))
+
+    passing, idle = of_folder('orchestrator_pass'), of_folder('orchestrator_idle')
+    sonnets, issues = of_folder('orchestrator_sonnets'), of_folder('orchestrator_opus_issues')
+    session, item = 'ses_' + '1' * 26, 'o/r#7'
+    url = 'https://github.com/o/r/pull/7#pullrequestreview-1'
+    senior = LANE_ROLES[0]
+    node = {'repository': {'nameWithOwner': 'o/r'}, 'number': 7, 'comments': {'nodes': []},
+            'labels': {'nodes': []}}
+    step = type('Step', (), {'passing': passing, 'states': []})()
+
+    def claude_brief(kind, detail):
+        return sonnets.Step.brief(step, node, (kind, detail))
+
+    def ended(word):
+        last, code = {'done': ('Outcome: done', 0), 'stopped': ('Outcome: stopped', 0),
+                      'failed': ('', 1)}[word]
+        return return_brief({'session': session, 'pull_request': item, 'agent': AGENT,
+                             'status': 'ended', 'exit': code, 'summary': f'exit {code}\n\n{last}',
+                             'worktree': '/w', 'branch': 'b', 'base': 'a', 'owner': 'none',
+                             'model': FLASH, 'runs': 1}, 'def')
+
+    last = {'session': session, 'ended': '2026-12-28T00:00:00Z'}
+    for role, text, issue, want in (
+            (SEAT_ROLE, passing.SEAT_BRIEF.format(repository='o/r'), False, ('seat', 'turn')),
+            (SWEEP_ROLE, 'sweep the board\n', False, ('sweep', 'due')),
+            (SWEEP_ROLE, f'watch {item}\n', False, ('sweep', 'watch')),
+            (senior, ended('done'), False, ('final-review', 'junior-done')),
+            (senior, ended('stopped'), False, ('repair', 'junior-stopped')),
+            (senior, ended('failed'), False, ('repair', 'junior-failed')),
+            (senior, idle.brief(item, last, 'none', []), False, ('pick-up', 'idle-lane')),
+            (senior, idle.brief(item, last, 'none', ['o/r#8']), False, ('pick-up', 'idle-lane')),
+            (senior, claude_brief('review', f'plan-review {url}'), False,
+             ('plan-answer', 'plan-review')),
+            (senior, claude_brief('review', f'final-review {url}'), False,
+             ('final-review', 'final-review')),
+            (senior, claude_brief('wait', ['o/r#8']), False, ('pick-up', 'wait-ended')),
+            (senior, claude_brief('stop', None), False, ('plan-answer', 'sonnet-fallback')),
+            (senior, issues.brief_text(item, passing.RETURN_MAY_ARM), True, ('specify', 'issue')),
+            (senior, load_beside('canary', os.path.join(ROOT, 'script', 'canary'))
+             .WAITED_BRIEF.format(pull_request=item, kind='final'), False,
+             ('pick-up', 'wait-ended'))):
+        expect(f'steps a written brief names {" ".join(want)}: {text.split(chr(10))[0][:40]}',
+               (ids.launch_step(role, text, issue=issue), role == SEAT_ROLE
+                or text.startswith('sweep') or ids.named_item(text)), (want, True
+                if role == SEAT_ROLE or text.startswith('sweep') else item))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        policy = os.path.join(tmp, 'policy.toml')
+        ledger = os.path.join(tmp, 'agents.jsonl')
+        with open(policy, 'w', encoding='utf-8') as f:
+            f.write('[host]\nslots = 9\nper_owner = 9\ndisk_floor_gb = 0\n\n'
+                    '[remediate]\nprune_command = ""\n')
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith('FAKE_OPENCODE_') and not key.startswith('GIT_')
+               and key not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
+                               'REPO_OWNER_CONFIG', 'OPENCODE_CONFIG')}
+        env.update(OPENCODE_BIN=STAND_IN, HOME=os.path.realpath(tmp),
+                   XDG_CACHE_HOME=os.path.join(tmp, 'cache'),
+                   XDG_STATE_HOME=os.path.join(tmp, 'state'),
+                   XDG_CONFIG_HOME=os.path.join(tmp, 'config'),
+                   AGENT_WORKFLOW_ORCHESTRATOR=policy, AGENT_WORKFLOW_LEDGER=ledger,
+                   INSTALLATION_TOKEN_CONFIG=os.path.join(tmp, 'no-installation-tokens.toml'),
+                   GIT_CEILING_DIRECTORIES=os.path.dirname(os.path.realpath(tmp)),
+                   FAKE_OPENCODE_EXPORT='1', FAKE_OPENCODE_SAY='done')
+        env['PATH'] = gh_stand_in(tmp) + os.pathsep + env.get('PATH', '')
+        states = os.path.join(env['XDG_CACHE_HOME'], 'agent_workflow', 'opencode', 'sessions')
+
+        def run(*args):
+            r = subprocess.run([script, *args], env=env, stdin=subprocess.DEVNULL,
+                               capture_output=True, text=True, timeout=60)
+            return r.returncode, r.stdout, r.stderr
+
+        def written(name, text):
+            path = os.path.join(tmp, name)
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write(text)
+            return path
+
+        def rows():
+            """What the ledger holds of runs since the last call."""
+            found = [(row['step'], row['subject'], row['reason'])
+                     for row in ids.read_rows(ledger, ('run',))]
+            new, rows.seen = found[rows.seen:], len(found)
+            return new
+        rows.seen = 0
+
+        def start(brief, *more, role=senior):
+            return run('start', tmp, brief, '--agent', role, '--parent', 'none', *more)
+
+        prose = written('prose.md', 'Go on with the lane.\n')
+        event = written('event.md', f'plan-review {url} {item}\n')
+        refused = [start(prose, '--pull-request', item), start(prose, role=REVIEW_ROLE)]
+        expect('steps a start whose brief names no step is refused, and leaves nothing',
+               ([(code, out, 'does not say which step' in err) for code, out, err in refused],
+                rows(), ids.read_rows(ledger), os.path.exists(states)),
+               ([(1, '', True)] * 2, [], [], False))
+        code, _out, err = start(written('bare.md', 'plan-review the lane\n'))
+        expect('steps a senior whose start names no item is refused',
+               (code, 'names no pull request or issue' in err, rows()), (1, True, []))
+        bad = [start(prose, '--pull-request', item, *more)[::2] for more in (
+            ('--step', 'repair'), ('--reason', 'ruling'), ('--step', 'work', '--reason', 'ruling'),
+            ('--step', 'repair', '--reason', 'Two words'))]
+        expect('steps the two options go together and take known words',
+               ([(code, err.split('\n')[0].split(':')[1].split("'")[0].strip())
+                 for code, err in bad], rows()),
+               ([(1, '--step and --reason go together')] * 2
+                + [(1, 'bad --step'), (1, 'bad --reason')], []))
+        code, _out, _err = start(prose, '--pull-request', item, '--step', 'repair', '--reason',
+                                 'ruling')
+        expect('steps the two options name the step', (code, rows()),
+               (0, [('repair', item, 'ruling')]))
+        code, _out, _err = start(written('final.md', 'final https://github.com/o/r/pull/7\n'),
+                                 role=REVIEW_ROLE)
+        expect('steps a reviewer gets its pull request from the brief', (code, rows()),
+               (0, [('code-review', item, 'final')]))
+
+        def record(session):
+            run('wait', session, '--timeout', '30')
+            with open(os.path.join(states, session + '.json'), encoding='utf-8') as f:
+                state = json.load(f)
+            return [state.get(key) for key in ('step', 'subject', 'reason', 'runs')]
+
+        code, out, _err = start(event, '--detach', '--pull-request', item)
+        found = re.search(SESSION_FORM, out)
+        begun = found.group(0) if found else 'none'
+        expect('steps a detached start has them in its record and the ledger',
+               (code, record(begun), rows()),
+               (0, ['plan-answer', item, 'plan-review', 1],
+                [('plan-answer', item, 'plan-review')]))
+        code, _out, _err = run('continue', tmp, begun, prose, '--detach')
+        expect('steps a continue has its own', (code, record(begun), rows()),
+               (0, ['repair', item, 'continued', 2], [('repair', item, 'continued')]))
+
+        stored = {'worktree': tmp, 'brief': prose, 'parent': 'none', 'agent': senior,
+                  'pull_request': item, 'timeout': 30}
+        fields = [start_fields(ids, queued_start({'args': dict(stored, **more)}), senior,
+                               'Go on with the lane.', {'session': session})
+                  for more in ({}, {'step': 'repair', 'reason': 'ruling'})]
+        expect('steps a queued start keeps its own, and one queued without them is not lost',
+               fields, [('pick-up', item, 'unstated'), ('repair', item, 'ruling')])
+
+        with open(policy, 'w', encoding='utf-8') as f:
+            f.write('[host]\nslots = 1\nper_owner = 1\ndisk_floor_gb = 0\n\n'
+                    '[remediate]\nprune_command = ""\n')
+        state_path = os.path.join(env['XDG_STATE_HOME'], 'agent_workflow', 'orchestrator.json')
+        os.makedirs(os.path.dirname(state_path), exist_ok=True)
+        with open(state_path, 'w', encoding='utf-8') as f:
+            json.dump({'rows': [{'session': session, 'owner': 'none', 'lane': 'other',
+                                 'started': '2026-01-01T00:00:00Z',
+                                 'heartbeat': '2026-01-01T00:00:00Z', 'pid': os.getpid()}],
+                       'queue': [], 'last_prune': None}, f)
+        code, out, _err = start(prose, '--pull-request', item, '--step', 'repair', '--reason',
+                                'ruling')
+        with open(state_path, encoding='utf-8') as f:
+            queued = json.load(f)['queue'][0]['args']
+        expect('steps a queued start keeps its two options',
+               (code, out, queued.get('step'), queued.get('reason'), rows()),
+               (0, 'orchestrator: queued 1 (slots full 1/1)\n', 'repair', 'ruling', []))
 
 
 def selftest_reasoning(expect):
@@ -7448,7 +7611,7 @@ def selftest_route_file(expect):
             env.update(OPENCODE_BIN=STAND_IN, FAKE_OPENCODE_EXPORT='1', FAKE_OPENCODE_SAY='done',
                        FAKE_OPENCODE_RUN_DONE=brief, PATH=bindir + os.pathsep + env['PATH'],
                        GIT_CEILING_DIRECTORIES=os.path.dirname(tmp))
-            write(brief, 'carry it out')
+            write(brief, 'plan-review of o/r#9: carry it out')
             for command in (['init', '-q', '-b', 'lane/x', tree],
                           ['-C', tree, 'remote', 'add', 'origin', 'https://github.com/o/r.git'],
                             ['-C', tree, '-c', 'user.name=t', '-c', 'user.email=t@example.com',
@@ -7715,7 +7878,7 @@ def selftest_stop(expect):
                 env['PATH'] = bindir + os.pathsep + env['PATH']
                 brief = os.path.join(tmp, 'brief.md')
                 with open(brief, 'w') as f:
-                    f.write('carry it out')
+                    f.write('plan-review of o/r#9: carry it out')
                 ids = load_agent_id()
                 orchestrator = load_orchestrator()
 
@@ -8126,6 +8289,17 @@ def selftest_orchestrator(expect):
             value['dir'] = directory
         return value
 
+    review_node = json.dumps({'data': {'repository': {'pullRequest': {
+        'state': 'OPEN', 'isDraft': True, 'isCrossRepository': False,
+        'body': 'Security: no\n', 'lastEditedAt': None,
+        'createdAt': '2026-01-01T00:00:00Z',
+        'author': {'__typename': 'User', 'login': 'member'},
+        'labels': {'totalCount': 0, 'nodes': []},
+        'files': {'totalCount': 0, 'nodes': []},
+        'closingIssuesReferences': {'totalCount': 0, 'nodes': []},
+        'comments': {'nodes': []}, 'reviews': {'nodes': []},
+        'headRefOid': '0' * 40, 'changedFiles': 0}}}})
+
     def called(thunk):
         recorded = []
 
@@ -8142,12 +8316,27 @@ def selftest_orchestrator(expect):
         real_find = globals()['find_binary']
         real_export = globals()['export_session']
         real_kill = globals()['kill_tree']
+        real_gh = globals()['gh_read']
+        real_run = subprocess.run
+
+        def gh(*words):
+            if words[:2] == ('api', 'graphql') and 'number=9' in words:
+                return review_node
+            return real_gh(*words)
+
+        def run(command, *rest, **kwargs):
+            if command[:3] == ['gh', 'api', '--paginate']:
+                return subprocess.CompletedProcess(command, 0, 'member\n', '')
+            return real_run(command, *rest, **kwargs)
+
         out, err = io.StringIO(), io.StringIO()
         result = {'code': None, 'refusal': None}
         subprocess.Popen = Recorder
+        subprocess.run = run
         globals()['find_binary'] = lambda: 'opencode'
         globals()['export_session'] = lambda *a: None
         globals()['kill_tree'] = lambda *a, **k: None
+        globals()['gh_read'] = gh
         try:
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 try:
@@ -8156,9 +8345,11 @@ def selftest_orchestrator(expect):
                     result['refusal'] = str(exc)
         finally:
             subprocess.Popen = real_popen
+            subprocess.run = real_run
             globals()['find_binary'] = real_find
             globals()['export_session'] = real_export
             globals()['kill_tree'] = real_kill
+            globals()['gh_read'] = real_gh
         return result['code'], result['refusal'], recorded, out.getvalue(), err.getvalue()
 
     try:
@@ -8351,7 +8542,7 @@ def selftest_orchestrator(expect):
             orchestrator.save_state(path, {'rows': [row(os.getpid(), 'ses_seed')],
                                            'queue': [], 'last_prune': None})
             before = len(ids.read_rows(ledger))
-            code, refusal, recorded, out, err = recorded_start('do the thing')
+            code, refusal, recorded, out, err = recorded_start('plan-review of o/r#9: do the thing')
             after = len(ids.read_rows(ledger))
             state = orchestrator.load_state(path)
             expect('orchestrator queues a start with a full slot table',
@@ -8393,7 +8584,7 @@ def selftest_orchestrator(expect):
             orchestrator.save_state(path, {'rows': [row(os.getpid(), 'ses_seed', 'none')],
                                            'queue': [], 'last_prune': None})
             before = len(ids.read_rows(ledger))
-            code, refusal, recorded, out, err = recorded_start('do the thing')
+            code, refusal, recorded, out, err = recorded_start('plan-review of o/r#9: do the thing')
             expect('orchestrator queues a start over the owner cap',
                    (code, refusal, recorded, out, len(ids.read_rows(ledger)) - before),
                    (0, None, [],
@@ -8559,7 +8750,7 @@ def selftest_orchestrator(expect):
             try:
                 orchestrator.credit_state = lambda *a, **k: (0.5, 0.0)
                 before = len(ids.read_rows(ledger))
-                code, refusal, recorded, out, err = recorded_start('do the thing')
+                code, refusal, recorded, out, err = recorded_start('plan-review of o/r#9: do the thing')
             finally:
                 orchestrator.credit_state = real_credit
             state = orchestrator.load_state(path)
@@ -8576,7 +8767,7 @@ def selftest_orchestrator(expect):
                     env={'OPENROUTER_API_KEY': key, 'XDG_CACHE_HOME': cache},
                     opener=opener_for({}, failing=(orchestrator.CREDITS_URL,
                                                     orchestrator.KEY_URL)), out=buffer)
-                code, refusal, recorded, out, err = recorded_start('do the thing')
+                code, refusal, recorded, out, err = recorded_start('plan-review of o/r#9: do the thing')
             finally:
                 orchestrator.credit_state = real_credit
                 os.environ.pop('OPENROUTER_API_KEY', None)
@@ -9102,7 +9293,7 @@ def selftest_orchestrator(expect):
             os.makedirs(tree, exist_ok=True)
             brief = os.path.join(work, 'brief.md')
             with open(brief, 'w', encoding='utf-8') as f:
-                f.write('do the thing')
+                f.write('plan-review of o/r#9: do the thing')
             queued = 'ses_' + '7' * 26
             orchestrator.save_state(path, {
                 'rows': [],
@@ -9381,7 +9572,7 @@ def selftest_orchestrator(expect):
             orchestrator.save_state(path, {'rows': [row(os.getpid(), 'ses_seed', 'repo-owner:o/r')],
                                            'queue': [], 'last_prune': None})
             code, refusal, recorded, out, err = recorded_start(
-                'do the thing', agent='repo-owner', repository='o/r', rank=2)
+                'plan-review of o/r#9: do the thing', agent='repo-owner', repository='o/r', rank=2)
             state = orchestrator.load_state(path)
             entry = state['queue'][0] if state['queue'] else {}
             stored = entry.get('args') or {}
@@ -9396,7 +9587,7 @@ def selftest_orchestrator(expect):
             orchestrator.save_state(path, {'rows': [row(os.getpid(), 'ses_seed', 'none')],
                                            'queue': [], 'last_prune': None})
             code, refusal, recorded, out, err = recorded_start(
-                'do the thing', agent='repo-owner', repository='o/r', rank=2)
+                'plan-review of o/r#9: do the thing', agent='repo-owner', repository='o/r', rank=2)
             expect("orchestrator repo-owner start ignores the launcher's cap",
                    (refusal, len(recorded) > 0, 'queued' in out), (None, True, False))
 
@@ -9407,7 +9598,7 @@ def selftest_orchestrator(expect):
             orchestrator.save_state(path, {'rows': [row(os.getpid(), 'ses_seed', 'other')],
                                            'queue': [], 'last_prune': None})
             code, refusal, recorded, out, err = recorded_start(
-                'review it', agent=REVIEW_ROLE, model=FLASH)
+                'final o/r#9', agent=REVIEW_ROLE, model=FLASH)
             state = orchestrator.load_state(path)
             expect('a top-level reviewer at full slots is refused, not queued',
                    (code, refusal, recorded, out, state['queue'], len(state['rows'])),
@@ -9421,7 +9612,7 @@ def selftest_orchestrator(expect):
             orchestrator.save_state(path, {'rows': [], 'queue': [passed_request],
                                            'last_prune': None})
             code, refusal, recorded, out, err = recorded_start(
-                'review it', agent=REVIEW_ROLE, model=FLASH)
+                'final o/r#9', agent=REVIEW_ROLE, model=FLASH)
             expect('a passed deadline does not hold a reviewer back',
                    (refusal, len(recorded) > 0, orchestrator.load_state(path)['queue']),
                    (None, True, [passed_request]))
@@ -9710,7 +9901,7 @@ def selftest_orchestrator(expect):
             # alone.
             paused_brief = os.path.join(work, 'paused-brief.md')
             with open(paused_brief, 'w', encoding='utf-8') as f:
-                f.write('do the thing')
+                f.write('plan-review of o/r#9: do the thing')
 
             def gate_args(**fields):
                 class Start:
@@ -10399,7 +10590,7 @@ def selftest_reap(expect):
     with tempfile.TemporaryDirectory() as tmp:
         brief = os.path.join(tmp, 'brief.md')
         with open(brief, 'w') as f:
-            f.write('do the thing')
+            f.write('plan-review of o/r#9: do the thing')
         pid_file = os.path.join(tmp, 'zombie.pid')
         env = dict(os.environ, OPENCODE_BIN=fake, XDG_CACHE_HOME=tmp, FAKE_OPENCODE_ZOMBIE='5',
                    FAKE_OPENCODE_PID_FILE=pid_file)
@@ -10928,7 +11119,7 @@ def selftest_claude(expect):
             os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy
             brief = os.path.join(tmp, 'brief.md')
             with open(brief, 'w') as f:
-                f.write('review o/r#1')
+                f.write('final o/r#1')
             message = os.path.join(tmp, 'message.md')
             with open(message, 'w') as f:
                 f.write('answer the stop')
@@ -11020,9 +11211,9 @@ def selftest_claude(expect):
                    (r.returncode, exact, session_is_uuid,
                     stdin_text.endswith('\n' + trailer_note(
                         'Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>')
-                        + '\n' + SCRATCH_NOTE + '\n\nreview o/r#1'),
+                        + '\n' + SCRATCH_NOTE + '\n\nfinal o/r#1'),
                     'your own owner string' in stdin_text,
-                    any('review o/r#1' in word for word in got),
+                    any('final o/r#1' in word for word in got),
                     any('dangerously' in word or 'bypass' in word for word in got)),
                    (0, marked, True, True, False, False, False))
 
@@ -11036,7 +11227,7 @@ def selftest_claude(expect):
                     got[got.index('--model') + 1] if '--model' in got else None,
                     stdin_text.endswith('\n' + trailer_note(
                         'Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>')
-                        + '\n' + SCRATCH_NOTE + '\n\nreview o/r#1'),
+                        + '\n' + SCRATCH_NOTE + '\n\nfinal o/r#1'),
                     'model claude-opus-5-5' in r.stdout.splitlines()),
                    (0, 'claude-opus-5-5', True, True))
 
@@ -11780,7 +11971,7 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                 subprocess.run(['git', *words], env=git_env, check=True, capture_output=True)
             brief = os.path.join(tmp, 'brief.md')
             with open(brief, 'w') as f:
-                f.write('carry on')
+                f.write('plan-review of o/r#9: carry on')
             ids = load_agent_id()
             orchestrator = load_orchestrator()
             parent = ids.mint(ids.default_ledger(), None, 'claude-code')
@@ -13255,7 +13446,8 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
             answers.append(said_by(forged(review_brief(
                 'deepseek-first.md', 'plan o/r#362\n'))))
             answers.append(said_by(forged(review_brief(
-                'deepseek-option.md', 'carry on\n', '--detach', '--pull-request', 'o/r#363'))))
+                'deepseek-option.md', 'final o/r#363\n', '--detach',
+                '--pull-request', 'o/r#363'))))
             answers.append(said_by(forged(review_brief(
                 'deepseek-noclass.md', 'plan https://github.com/o/r/pull/364\n'))))
             open(os.path.join(tmp, 'gh-fails'), 'w').close()
@@ -13277,7 +13469,7 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
             r = forged(review_brief('deepseek-private.md',
                                     'plan https://github.com/o/r/pull/371\n'))
             starts.append((r.returncode, r.stderr.splitlines()))
-            r = forged(review_brief('deepseek-none.md', 'carry on\n'))
+            r = forged(review_brief('deepseek-item.md', 'final o/r#371\n'))
             starts.append((r.returncode, r.stderr.splitlines()))
             forget('pr-calls')
             r = forged(review_brief('deepseek-dependency.md',
@@ -13419,7 +13611,7 @@ def selftest_stable(expect):
             globals()['inside_lane_session'] = lambda *args, **kwargs: False
             brief = os.path.join(work, 'brief.md')
             with open(brief, 'w', encoding='utf-8') as f:
-                f.write('do the thing')
+                f.write('plan-review of o/r#9: do the thing')
             stable.enter, stable.keep, stable.line = enter, keep, line
             globals()['load_stable_worktree'] = lambda: stable
             os.execv = execv
@@ -13822,7 +14014,7 @@ def selftest_run_configuration(expect):
                       + ('' if host is None else f'flash_host = "{host}"\n')
                       + '\n[remediate]\nprune_command = ""\n')
 
-            write(brief, 'do the thing')
+            write(brief, 'plan-review of o/r#9: do the thing')
             set_policy()
             for words in (['init', '-q', '-b', 'lane/x', tree],
                           ['-C', tree, '-c', 'user.name=t', '-c', 'user.email=t@example.com',
@@ -13947,7 +14139,7 @@ def selftest_claude_run_configuration(expect):
             write(os.path.join(bindir, 'gh'), '#!/bin/sh\nexit 1\n', 0o755)
             write(policy, '[host]\nslots = 1024\nper_owner = 1024\ndisk_floor_gb = 0\n'
                   '\n[remediate]\nprune_command = ""\n')
-            write(brief, 'do the thing')
+            write(brief, 'plan-review of o/r#9: do the thing')
             env = {name: value for name, value in saved.items()
                    if not name.startswith(('FAKE_OPENCODE_', 'GIT_'))
                    and name not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
@@ -13986,7 +14178,7 @@ def selftest_claude_run_configuration(expect):
                         with contextlib.suppress(FileNotFoundError):
                             os.remove(path)
                     text, exit_code, _code = run_claude(claude, folder, mint_session(), model,
-                                                        role, 'do the thing', 60)
+                                                        role, 'plan-review of o/r#9: do the thing', 60)
                     words = read(args_path).split('\0')[:-1]
                     at = words.index('--setting-sources') if '--setting-sources' in words else 0
                     log = next((line[4:] for line in text.split('\n')
@@ -14899,7 +15091,7 @@ def selftest_base(expect):
                     os.environ['XDG_CACHE_HOME'] = real_cache
         return recorded, refusal
 
-    recorded, refusal = start_with('do the thing')
+    recorded, refusal = start_with('plan-review of o/r#9: do the thing')
     command = recorded[0] if recorded else []
     at = command.index('--session') if '--session' in command else -1
     minted = command[at + 1] if at >= 0 else ''
@@ -14914,7 +15106,7 @@ def selftest_base(expect):
            ids.brief_line(agent, None) if agent else 'no row')
     expect('start message gives the owner', message.split('\n\n')[0].split('\n')[1:],
            [owner_note(local_host(), agent), trailer_note(DEFAULT_LINE), SCRATCH_NOTE])
-    expect('start message keeps the brief', message.split('\n\n', 1)[1:], ['do the thing'])
+    expect('start message keeps the brief', message.split('\n\n', 1)[1:], ['plan-review of o/r#9: do the thing'])
 
     recorded, refusal = start_with('what is X', agent='research-gatherer')
     command = recorded[0] if recorded else []
@@ -14941,7 +15133,7 @@ def selftest_base(expect):
            (recorded, (refusal or '').startswith("no agent 'no-such-role'"),
             len(ids.read_rows(ledger)) - before), ([], True, 0))
 
-    recorded, refusal = start_with('do the thing', model='openrouter/openrouter/free')
+    recorded, refusal = start_with('plan-review of o/r#9: do the thing', model='openrouter/openrouter/free')
     command = recorded[0] if recorded else []
     at = command.index('--session') if '--session' in command else -1
     router = command[at + 1] if at >= 0 else ''
@@ -14951,18 +15143,18 @@ def selftest_base(expect):
     expect('start records the router model', junior(router)[4], 'openrouter/openrouter/free')
 
     before = len(ids.read_rows(ledger))
-    recorded, refusal = start_with('do the thing', model='openrouter/x/unknown')
+    recorded, refusal = start_with('plan-review of o/r#9: do the thing', model='openrouter/x/unknown')
     expect('start refuses an unknown model',
            (recorded, (refusal or '').startswith('no trailer for model'),
             len(ids.read_rows(ledger)) - before), ([], True, 0))
 
-    recorded, refusal = start_with('do the thing', parent=ids.uuid7())
+    recorded, refusal = start_with('plan-review of o/r#9: do the thing', parent=ids.uuid7())
     expect('start refuses an unknown parent',
            (recorded, (refusal or '').startswith('no agent ')), ([], True))
     recorded, refusal = start_with(ids.brief_line(root, None) + '\ndo the thing')
     expect('start refuses a brief with an Agent line', (recorded, refusal),
            ([], 'the brief begins with an Agent line; the launcher writes it'))
-    recorded, refusal = start_with('do the thing', parent=None, session=minted_session)
+    recorded, refusal = start_with('plan-review of o/r#9: do the thing', parent=None, session=minted_session)
     command = recorded[0] if recorded else []
     expect('start --session runs the minted junior',
            (command[command.index('--session') + 1] if '--session' in command else None,
@@ -14970,7 +15162,7 @@ def selftest_base(expect):
            (minted_session, ids.brief_line(minted_agent, root) if minted_agent else 'no row'))
     expect('start --session mints no second row',
            sum(1 for row in ids.read_rows(ledger) if row.get('handle') == minted_session), 1)
-    recorded, refusal = start_with('do the thing', parent=None, session='ses_' + 'f' * 26)
+    recorded, refusal = start_with('plan-review of o/r#9: do the thing', parent=None, session='ses_' + 'f' * 26)
     expect('start --session refuses a session mint did not write',
            (recorded, (refusal or '').startswith('no opencode agent for session ses_' + 'f' * 26)),
            ([], True))
@@ -15130,10 +15322,10 @@ def selftest_helpers(expect):
             os.environ['GIT_CEILING_DIRECTORIES'] = os.path.dirname(tmp)
             brief = os.path.join(tmp, 'brief.md')
             with open(brief, 'w', encoding='utf-8') as f:
-                f.write('specify it')
+                f.write('plan-review of o/r#9: specify it')
             review_brief = os.path.join(tmp, 'review.md')
             with open(review_brief, 'w', encoding='utf-8') as f:
-                f.write('review it\n')
+                f.write('final o/r#1\n')
 
             policies = {}
             for key, slots, helpers in (('one', 1, 1), ('two', 4, 2), ('zero', 4, 0),
@@ -15811,6 +16003,7 @@ SELFTEST_PARTS = (
     ('short-calls', selftest_short_calls),
     ('no-event', selftest_no_event),
     ('reasoning', selftest_reasoning),
+    ('steps', selftest_steps),
     ('stop', selftest_stop),
     ('claude', selftest_claude),
     ('sonnet-senior', selftest_sonnet_senior),
