@@ -11263,14 +11263,11 @@ def selftest_claude(expect):
                 else ''
             if len(got) == len(wanted):
                 exact[wanted.index('<uuid>')] = '<uuid>'
-            try:
-                uuid.UUID(session_value)
-                session_is_uuid = True
-            except ValueError:
-                session_is_uuid = False
+            launcher_session = session_of_text(r.stdout)
+            expected_session = claude_session_id(launcher_session) if launcher_session else None
             stdin_text = text('stdin')
             expect('claude reviewer is started',
-                   (r.returncode, exact, session_is_uuid,
+                   (r.returncode, exact, session_value == expected_session,
                     stdin_text.endswith('\n' + trailer_note(
                         'Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>')
                         + '\n' + SCRATCH_NOTE + '\n\nfinal o/r#1'),
@@ -11561,6 +11558,80 @@ def selftest_claude(expect):
                 state = module.snapshot(module.default_state_path())
                 return (len(state['rows']), len(state['queue']))
 
+            def transcript(uuid_value, tree=tmp):
+                for project in claude_project_name(tree):
+                    folder = os.path.join(env['HOME'], '.claude', 'projects', project)
+                    os.makedirs(folder, exist_ok=True)
+                    with open(os.path.join(folder, uuid_value + '.jsonl'), 'w') as f:
+                        f.write('{}\n')
+
+            opus_resume = claude_session_id(claude_session)
+            transcript(opus_resume)
+            missing_session = 'ses_' + '1' * 26
+            ids.mint(ledger, None, 'opencode', handle=missing_session, model=CLAUDE_OPUS,
+                     agent_type=REVIEW_ROLE)
+            senior_session = 'ses_' + '2' * 26
+            ids.mint(ledger, None, 'opencode', handle=senior_session, model=CLAUDE_OPUS,
+                     agent_type='senior-engineer')
+            transcript(claude_session_id(senior_session))
+            sonnet_session = 'ses_' + 'f' * 26
+            ids.mint(ledger, None, 'opencode', handle=sonnet_session, model=CLAUDE_SONNET,
+                     agent_type=REVIEW_ROLE)
+            sonnet_resume = claude_session_id(sonnet_session)
+            transcript(sonnet_resume)
+
+            r = launcher(*start, '--resume', opus_resume, FAKE_CLAUDE_OUT=result())
+            got = text('args').splitlines()
+            expect('claude reviewer resumes its session',
+                   (r.returncode, '--resume' in got, '--session-id' in got,
+                    got[got.index('--resume') + 1] if '--resume' in got else None),
+                   (0, True, False, opus_resume))
+
+            many = {'totalCount': 0, 'nodes': []}
+            node = {'state': 'OPEN', 'isDraft': True, 'isCrossRepository': False,
+                    'body': 'Security: no', 'lastEditedAt': None, 'createdAt': '',
+                    'author': {'__typename': 'User', 'login': 'calef'},
+                    'labels': many, 'files': many, 'closingIssuesReferences': many,
+                    'comments': {'nodes': []}, 'reviews': {'nodes': []}}
+            fake_gh = os.path.join(tmp, 'fake-gh')
+            with open(fake_gh, 'w') as f:
+                f.write(f'#!{sys.executable}\n'
+                        'import json, sys\n'
+                        'args = sys.argv[1:]\n'
+                        'if "graphql" in args:\n'
+                        f'    print(json.dumps({{"data": {{"repository": {{"pullRequest": '
+                        f'{node!r}}}}}}}))\n'
+                        'elif "--slurp" in args:\n'
+                        '    print("[[]]")\n'
+                        'else:\n'
+                        '    print("calef")\n')
+            os.chmod(fake_gh, 0o755)
+            ghdir = os.path.join(tmp, 'ghbin')
+            os.makedirs(ghdir, exist_ok=True)
+            os.symlink(fake_gh, os.path.join(ghdir, 'gh'))
+            gh_path = ghdir + os.pathsep + env['PATH']
+            sonnet_brief = os.path.join(tmp, 'sonnet-brief.md')
+            with open(sonnet_brief, 'w', encoding='utf-8') as f:
+                f.write('plan https://github.com/o/r/pull/9\n\n'
+                        + load_review_wait().CONTINUED_PLAN_NOTE.format(
+                            url='https://github.com/o/r/pull/9#pullrequestreview-1'))
+            sonnet_args = ['start', tmp, sonnet_brief, '--agent', 'pull-request-reviewer',
+                           '--model', CLAUDE_SONNET, '--parent', 'none']
+            r = launcher(*sonnet_args, '--resume', sonnet_resume, FAKE_CLAUDE_OUT=result(),
+                         PATH=gh_path)
+            got = text('args').splitlines()
+            expect('a Sonnet plan brief with the continued note runs with --resume',
+                   (r.returncode, '--resume' in got, '--session-id' in got,
+                    got[got.index('--resume') + 1] if '--resume' in got else None),
+                   (0, True, False, sonnet_resume))
+            before_args = text('args')
+            r = launcher(*sonnet_args, FAKE_CLAUDE_OUT=result(), PATH=gh_path)
+            expect('a Sonnet plan brief with the continued note is refused without --resume',
+                   (r.returncode, 'a review on Claude Sonnet is refused: the brief is not one plan '
+                    'line; start it with --model claude-code/claude-opus-5.6' in r.stderr,
+                    text('args') == before_args),
+                   (1, True, True))
+
             refusals = [
                 ('opus through OpenRouter',
                  launcher('start', tmp, brief, '--model',
@@ -11599,6 +11670,27 @@ def selftest_claude(expect):
                 ('continue a Claude Code session',
                  launcher('continue', tmp, claude_session, message),
                  'a Claude Code session is not continued; start a new one'),
+                ('resume with a missing transcript',
+                 launcher(*start, '--resume', claude_session_id(missing_session),
+                          FAKE_CLAUDE_OUT=result()),
+                 f'cannot resume Claude Code session {claude_session_id(missing_session)}'),
+                ('resume a ledger row that is not a reviewer',
+                 launcher(*start, '--resume', claude_session_id(senior_session),
+                          FAKE_CLAUDE_OUT=result()),
+                 f'cannot resume Claude Code session {claude_session_id(senior_session)}'),
+                ('resume on a different model',
+                 launcher('start', tmp, brief, '--agent', 'pull-request-reviewer', '--model',
+                          CLAUDE_OPUS_FALLBACK, '--parent', 'none', '--resume', opus_resume,
+                          FAKE_CLAUDE_OUT=result()),
+                 f'cannot resume Claude Code session {opus_resume}'),
+                ('resume a detached start',
+                 launcher(*start, '--resume', opus_resume, '--detach', '--pull-request',
+                          'o/r#1', FAKE_CLAUDE_OUT=result()),
+                 '--resume needs a foreground pull-request-reviewer start on a Claude Code '
+                 'model'),
+                ('resume with a bad UUID',
+                 launcher(*start, '--resume', 'not-a-uuid', FAKE_CLAUDE_OUT=result()),
+                 "bad --resume 'not-a-uuid'"),
             ]
             def clean(run):
                 return [row for row in run.stderr.splitlines() if row]
