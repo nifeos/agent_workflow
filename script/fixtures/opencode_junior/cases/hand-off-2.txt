@@ -1,0 +1,8 @@
+hand-off 10 a start that fails leaves the hand-off waiting
+hand-off 20 a start that finds no slot is refused and not queued
+hand-off 11 a pull request with another owner, or closed, starts nothing
+hand-off 12 junior-start starts the junior the record names
+hand-off 13 a hand-off starts once
+hand-off 14 a start that was cut short is told apart and listed
+hand-off 15 a fix continues the same junior
+routes: a junior sent back after the host's routes are gone
