@@ -71,7 +71,7 @@ could not be read. CI runs it on every pull request, and a pull request merges o
 `script/scratch_sweep --selftest`, `script/run_scratch.py --selftest`,
 `script/low_risk_review.py --selftest`, `script/trial_review.py --selftest`,
 `script/executive_checks --selftest`, `script/executive_guard --selftest`,
-`script/issue_status --selftest`,
+`script/issue_status --selftest`, `script/orchestrator_issue_states.py --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
 The self-test of `script/opencode_junior` runs as one check for each of its parts, at the same time as
 the others: `script/opencode_junior --selftest <part>`. The parts are in
@@ -1528,9 +1528,27 @@ for each non-empty line of `executive-message.md` beside the policy file, in ord
 unread` when that file cannot be read. It also prints a `finding <days>d <text>` line for each
 finding of the daily wait check (`agents/repo-owner/scripts/findings.py`) that is still present two
 days after it was first seen, and `findings: unread` when its state cannot be read, and
-`findings: last checked <YYYY-MM-DD>` when its state is two days old or more. A pass runs that
-check at most once a UTC day, records its findings in `findings.json` in the pass folder, and notes
-`findings <n>` on its line when it found any.
+`findings: last checked <YYYY-MM-DD>` when its state is two days old or more. Beside those lines it
+prints the issue states from `issue-states.json`: `issue states working <n> free <n> waits-issue
+<n> waits-person <n> waits-date <n>, read <at>` and one `alarm <key> <kind> <reason>` line per
+alarm, or `issue states: no pass has read them` or `issue states: unread`
+(`script/orchestrator_issue_states.py`). A pass runs that check at most once a UTC day, records
+its findings in `findings.json` in the pass folder, and notes `findings <n>` on its line when it
+found any. A pass that passes the GitHub floor reads the open issues and the open pull-request
+board, once each for the pass (5 GraphQL requests for the 460 open issues measured on 2026-12-30
+and 1 for the 31 open pull requests), reads comments for the issues with a person-hold label (one
+request for each 20 person-hold issues in a repository, at least one for each repository that holds
+one), and reads test 4 for the issues that states 1 to 4 and `not-triaged` do not settle (one
+request for each 20 of them in a repository, at least one for each repository that holds one);
+`script/orchestrator status` makes no GitHub read.
+
+A pass also computes a state for every accepted issue and every open issue an accepted issue or an
+open pull request waits for, from the waiting graph and the open pull-request board it already
+reads: `working`, `waits-issue`, `waits-person`, `waits-date` and `free`, and gives an alarm for
+each issue with none (a state-6 issue), for each circle of wait edges, and for each free issue that
+has been free for a day while a slot was free (`script/orchestrator_issue_states.py`, "THE RULE").
+`script/orchestrator status` prints the counts and each alarm as `issue states ...` and `alarm ...`
+lines.
 
 A pass that leaves work waiting with no slot free keeps the slots that this work needs: for 10
 minutes the launcher refuses new work those slots, so that a new lane does not take one before the

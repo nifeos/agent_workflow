@@ -107,16 +107,17 @@ fleet paused meanwhile ends the pass (`paused`). Then report a hold on the provi
 due, ask the provider again ("THE CREDIT"). End when no slot is free (`slots-full`). When no
 review, hand-off or queued start waits and every free slot is spoken for, end without a read of
 GitHub (`seat-slots`), unless a sweep is due or an ended junior waits to be returned to. A ledger
-that cannot be read fails the pass before anything starts. End on the daily limit (`daily-limit`,
-`[pass] starts_per_day`). Every pass that read its memory and policy, one that ends early too, says
-on its line when starts come back, after `credit <word>` and `kept <n>`: `starts <n>/<limit>, back
-<time>` at the limit, `starts <n>/<limit>, seats back <time>` from the share at which seats stop
-("THE SEATS"), and `starts <n>/0`, with no time, under a limit of 0. The time is the earliest one,
-since starts made in the meantime move it back. End on `credit-<word>` when the word allows nothing
-and no review waits: reviews run on the Claude subscription, save the final review of a low-risk
-pull request (`script/review_wait`, "THE CLASS"), so the word of the fleet's provider does not stop
-the others. End when GitHub's hourly GraphQL or REST allowance is under `GITHUB_FLOOR`
-(`github-low`) or cannot be read (`github-failed`).
+that cannot be read fails the pass before anything starts. End on `credit-<word>` when the word
+allows nothing and no review waits: reviews run on the Claude subscription, save the final review
+of a low-risk pull request (`script/review_wait`, "THE CLASS"), so the word of the fleet's provider
+does not stop the others. End when GitHub's hourly GraphQL or REST allowance is under
+`GITHUB_FLOOR` (`github-low`) or cannot be read (`github-failed`). Between those ends and the daily
+limit, the pass computes the issue states ("THE ISSUE STATES"). End on the daily limit
+(`daily-limit`, `[pass] starts_per_day`) after the issue-state step. Every pass that read its
+memory and policy, one that ends early too, says on its line when starts come back, after `credit
+<word>` and `kept <n>`: `starts <n>/<limit>, back <time>` at the limit, `starts <n>/<limit>, seats
+back <time>` from the share at which seats stop ("THE SEATS"), and `starts <n>/0`, with no time,
+under a limit of 0. The time is the earliest one, since starts made in the meantime move it back.
 
 THE REVIEWS. When a review waits and does not rest after a failure, run `script/review_wait next`
 of the checkout that `run_root` gives, once, so that the shepherd that follows a review uses it too.
@@ -439,6 +440,24 @@ and records its findings in `findings.json` in its folder; the line of the pass 
 repository with an unread finding of the check is seated even when no other work is there, and the
 seat's brief carries `FINDINGS_BRIEF` with the findings; the pass marks them handed when that seat
 starts.
+
+THE ISSUE STATES. After the GitHub floor and before the daily limit and the reviews, every pass
+calls `Round.issue_states`, which runs `script/orchestrator_issue_states.py` (`issue_states`) over
+the pass's cached waiting graph (`Round.waiting_graph`), the open pull-request board read through
+`orchestrator_sonnets.read_board` with `OPEN_BOARD`, the comments of classified issues with a
+person-hold label, and test 4 of the launchable test for the classified issues that states 1 to 4
+and `not-triaged` do not settle. The module's docstring states the rule: every accepted issue of
+the target set gets the first state that holds among `working`, `waits-issue`, `waits-person`,
+`waits-date` and `free`; an issue with none gives one alarm of kind `merged-part`, `refused`,
+`bad-date`, `hold-unwritten`, `claimed`, `closed-label`, `not-triaged` or `no-state`, a circle of
+wait edges gives a `circle` alarm, and a free issue a day old while a slot was free gives a
+`free-waiting` alarm. It writes `issue-states.json` in the pass folder (0600, a 0700 folder),
+merging alarms and the unbroken `free_since` runs with the previous file. The line of the pass
+notes `issue-states <n> alarms` when `n > 0`, and a failed read notes `issue-states-unread
+(<message>)` once, writes no file and returns `(free, allowed, False)`. `script/orchestrator status`
+prints the counts and each alarm from that file and makes no GitHub read. On a dry run the module
+makes the same reads and writes no file. In this part no engineer is started for an alarm and
+`stop` is always False; the alarm engineer start is Part 2 (nifeos/agent_workflow#1007).
 
 A red main lifts a rest. An open issue with the label `main-red`, by an author that
 `trust.author_trusted` accepts, says that main is red in its repository. It is due when it has none
@@ -878,7 +897,10 @@ minted 2026-12-28 (UTC) in nifeos/agent_workflow#819;
 `Round.github_word`, `chain.log` and its words are provisional, minted 2026-12-28 (UTC) by
 lane/772-chain-steps. `FINDINGS_BRIEF`, `findings_for`, `daily_findings`, `findings.json`,
 `findings-unread` and the note `findings` are provisional, minted 2026-12-28 (UTC) by
-lane/852-daily-waits-check; `Round.trial`, `TRIAL_STARTED_LINE` and the words `trial review`,
+lane/852-daily-waits-check; `Round.issue_states`, `script/orchestrator_issue_states.py` with its
+names, `issue-states.json`, the words `issue-states` and `issue-states-unread`, the note
+`issue-states` and the states and alarm kinds of that module are provisional, minted 2026-12-30
+(UTC) in nifeos/agent_workflow#998; `Round.trial`, `TRIAL_STARTED_LINE` and the words `trial review`,
 `trial-waits`, `trial-failed` and `trial-timeout` are provisional, minted 2026-12-29 (UTC) by
 lane/925-trial-reviews (#925). `BLOCKER_SEATS`, `BLOCKER_HOURS`, `BLOCKER_ISSUES`,
 `BLOCKER_BRIEF`, `Round.waited_for`, `Round.unblocking`, `Round.wanted`, the key `blockers` of
@@ -2771,14 +2793,18 @@ class Round:
                 and free - self.held(state) < 1 and not due):
             return self.end(records, 'seat-slots', free)
         limit = policy['starts_per_day']
-        if len(self.memory['starts']) >= limit:
-            return self.end(records, 'daily-limit', free)
+        at_limit = len(self.memory['starts']) >= limit
         allowed = self.credit(policy)
         if allowed == 0 and not reviews:
-            return self.end(records, f'credit-{self.word}', free)
+            return self.end(records, 'daily-limit' if at_limit else f'credit-{self.word}', free)
         word = self.github_word()
         if word is not None:
             return self.end(records, word, free)
+        free, allowed, stop = self.issue_states(free, limit, allowed)
+        if stop:
+            return self.finish()
+        if at_limit:
+            return self.end(records, 'daily-limit', free)
         free, word = self.reviews(reviews, free, limit)
         if word is not None:
             return self.end(records, word, free)
@@ -4151,6 +4177,19 @@ class Round:
         scripts.findings.record(path, found, self.clock())
         if found:
             self.notes.append(f'findings {len(found)}')
+
+    def issue_states(self, free, limit, allowed):
+        """Give every accepted issue a state and note any alarm (`script/orchestrator_issue_states.py`):
+        `(free, allowed, stop)`."""
+        step = self.load_step('orchestrator_issue_states')
+        try:
+            scripts = self.scripts()
+        except ReadFailed as err:
+            if not any(note.startswith('issue-states-unread') for note in self.notes):
+                message = (str(err).splitlines() or [type(err).__name__])[0]
+                self.notes.append(f'issue-states-unread ({message})')
+            return free, allowed, False
+        return step.issue_states(self, self.passing_names(), scripts, free, limit, allowed)
 
     def cap(self):
         """script/unfinished_cap.py, loaded once in a pass."""
@@ -5792,6 +5831,22 @@ def selftest(junior, module):
                 return json.dumps({'data': {'search': {
                     'issueCount': len(nodes), 'nodes': nodes,
                     'pageInfo': {'hasNextPage': False, 'endCursor': None}}}})
+            if 'comments(last:100)' in query:
+                words = dict(word.split('=', 1) for word in args if '=' in word[:8])
+                name = f"{words.get('owner', '')}/{words.get('name', '')}"
+                repo = self.world.repos.get(name, {})
+                data = {}
+                for alias, number in re.findall(
+                        r'(i[0-9]+):issue\(number:([0-9]+)\)', query):
+                    fields = repo.get('fields', {}).get(int(number), {})
+                    nodes = fields.get('comments', [])
+                    data[alias] = {'comments': {'nodes': [
+                        node if isinstance(node, dict) else {
+                            'body': str(node), 'createdAt': '2026-11-30T00:00:00Z',
+                            'author': {'__typename': 'User', 'login': 'm'},
+                            'lastEditedAt': None, 'editor': None}
+                        for node in nodes]}}
+                return json.dumps({'data': {'repository': data}})
             if query == junior.load_repo_script('deps').REFUSALS_QUERY:
                 words = dict(word.split('=', 1) for word in args if '=' in word[:8])
                 name = f"{words['owner']}/{words['name']}"
@@ -6155,11 +6210,15 @@ def selftest(junior, module):
                     read_refusals_of=self.read_refusals_of, Failure=shipped.deps.Failure,
                     read_refusals=shipped.deps.read_refusals,
                     merged_parts=shipped.deps.merged_parts,
+                    waiting_order=shipped.deps.waiting_order,
+                    PRIVATE_REF=shipped.deps.PRIVATE_REF,
+                    refused_by=shipped.deps.refused_by,
                     waiting_graph=self.waiting_graph, circle_text=shipped.deps.circle_text),
                 trust=types.SimpleNamespace(
                     load_trust=self.load_trust, item=self.item,
                     wait_trust=shipped.trust.wait_trust,
                     author_trusted=shipped.trust.author_trusted,
+                    edited_by_another=shipped.trust.edited_by_another,
                     acceptance=self.acceptance, timeline=self.timeline,
                     ReadBudget=shipped.trust.ReadBudget, TRUSTED=shipped.trust.TRUSTED,
                     ACCEPTED=shipped.trust.ACCEPTED),
@@ -6169,7 +6228,8 @@ def selftest(junior, module):
                 findings=types.SimpleNamespace(
                     due=self.findings_due_now, check=self.findings_check,
                     record=self.findings_record, pending=self.findings_pending,
-                    mark_handed=self.findings_mark_handed))
+                    mark_handed=self.findings_mark_handed,
+                    WAIT_LINE=shipped.findings.WAIT_LINE))
 
     class Result:
         def __init__(self, code, out, err, commands, gh):
@@ -6392,7 +6452,17 @@ def selftest(junior, module):
                 with open(os.path.join(folder(module), 'pass.json'), 'w', encoding='utf-8') as f:
                     json.dump({'hand_offs': {}, 'starts': [ago(hours=1), ago(hours=23)]}, f)
 
-            ends('pass daily limit reads nothing', 'daily-limit', arrange=used_up)
+            # A pass at the daily limit whose credit allows a start now reads the GitHub floor, the
+            # waiting graph and the board and computes the state before it ends daily-limit; its
+            # gh.calls are no longer empty and its report line carries the credit word, not `-`.
+            with scratch():
+                used_up()
+                hand_off(a)
+                r = once()
+                expect('pass daily limit reads the board before it ends',
+                       (r.code, r.commands.calls, bool(r.gh.calls), r.parts[-1],
+                        'credit answers' in r.parts),
+                       (0, [], True, 'daily-limit', True))
             ends('pass credit reads nothing', 'credit-refused', credit='refused',
                  arrange=lambda: ran('8', minutes=5, code=1,
                                      summary=f'session {sid("8")}\nexit 1\n'
@@ -9184,6 +9254,8 @@ def selftest(junior, module):
             with scratch():
                 world = World().add('o/a', ready=[], untriaged={1: {}})
                 r = seat_pass(world)
+                # The issue-state step reads the waiting graph once in every pass that passes the
+                # GitHub floor.
                 expect('pass with nothing startable reads the waiting graph once',
                        (seated_in(r), world.waiting_reads), (['o/a'], 1))
 
@@ -13680,12 +13752,14 @@ def selftest(junior, module):
                 with open(os.path.join(folder(module), 'pass.json'), 'w', encoding='utf-8') as f:
                     json.dump({'hand_offs': {}, 'starts': [ago(hours=1)]}, f)
 
+            # The issue-state step reads the board in the entries that pass the GitHub floor, and
+            # the daily-limit end moved after that step, so those entries now read GitHub.
             expect('sonnet limits', [
                 limit(rows=4), limit(rows=3, arrange=lambda: hand_off(a)),
                 limit(arrange=day_used),
                 limit(answered=False, arrange=lambda: hand_off(a)),
                 limit(per_owner=1), limit(rows=3),
-            ], [(0, False, []), (0, False, []), (0, False, []), (0, False, []),
+            ], [(0, False, []), (0, True, []), (0, True, []), (0, True, []),
                 (0, True, [f'sonnet-owner-cap 1']), (1, True, [f'sonnet {seat_session} '
                                                                 f'{sonnet_pr}'])])
 
@@ -14314,11 +14388,14 @@ def selftest(junior, module):
                     return len(asked) if fails else sum(
                         1 for args in gh.reads if 'query=' + stale_query in args)
 
+            # Each entry that reaches the GitHub floor now has one shared OPEN_BOARD read; the
+            # failed board read is not kept, so the first failed read and the issue-state step's
+            # read make 2.
             expect('idle reads nothing',
                    [board_reads({}), board_reads(),
                     board_reads({'minutes': 25 * 60, 'began': 27 * 60}),
                     board_reads({}, rows=3), board_reads({}, fails=True)],
-                   [1, 1, 1, 0, 1])
+                   [1, 1, 1, 1, 2])
 
             with lanes(seniors=False, answered=False, swept=None):
                 # an exit of 1 says nothing of the provider, so the credit word stays `unproven`
@@ -14982,6 +15059,8 @@ def selftest(junior, module):
                                 if 'q=' + open_board_text in args)
                     return (r.code, reads, world.waiting_reads)
 
+            # The issue-state step reads the waiting graph once and reuses the one shared board
+            # read for both the hand-off and the return.
             expect('one open pull request reads one shared board and the waiting graph once',
                    [alone('hand-off'), alone('return')],
                    [(0, 1, 1), (0, 1, 1)])
@@ -17177,6 +17256,8 @@ def selftest(junior, module):
 
             with lanes():
                 blocker_world = World('nifeos/s', 'o/a')
+                # The issue-state step's graph read consumes the first failed trust read, so the
+                # blocker step still sees its own failed trust read.
                 blocker_world.trust_fails = 2
                 remember(checked={'nifeos/s': blocker_checked})
                 blocker_gh = Board(blocker_draft(), world=blocker_world)
@@ -17218,10 +17299,14 @@ def selftest(junior, module):
                 remember(checked={'nifeos/s': blocker_checked})
                 blocker_gh = Board(blocker_draft(), world=blocker_world)
                 blocker_r = blocker_pass(blocker_world, gh=blocker_gh)
+                # The issue-state step reads the graph first, so the parts carry waiting-unread and
+                # issue-states-unread; the merged blocker step also counts unblock-unread when the
+                # cached graph was not read.
                 expect('blocker unread: graph',
-                       (any(part.startswith('unblock-unread') for part in blocker_r.parts),
+                       (any(part.startswith('waiting-unread') for part in blocker_r.parts),
+                        any(part.startswith('issue-states-unread') for part in blocker_r.parts),
                         'o/a' in seated_in(blocker_r), blocker_r.code),
-                       (True, True, 0))
+                       (True, True, True, 0))
 
             with lanes():
                 blocker_world = World('nifeos/s', 'o/a')
@@ -18199,9 +18284,11 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                 second = (issue_refs(r2), 'issue-rests 1' in r2.parts, len(world.test_4))
                 dry = issue_pass(issue_board(world=world), minutes=1, dry=True)
                 skipped = [line for line in dry.lines if line.startswith('skip issue ')]
+                # The issue-state step reads test 4 once for issue #1 before the issue step reads
+                # it, so each count is one more than before.
                 expect('issue skip: an open pull request is left and rests',
                        (first[0], first[1] == {'at': stamp(now)}, first[2], second, skipped),
-                       ([], True, 1, ([], True, 1),
+                       ([], True, 2, ([], True, 3),
                         ['skip issue nifeos/s#1 it rests']))
 
             real_private = junior.private_reason
@@ -18513,10 +18600,12 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                                              for n in range(1, 7)})
                 issue_policy(world, slots=1)
                 r = issue_pass(issue_board(world=world))
+                # The issue-state step reads test 4 for the six candidates before the issue step
+                # reads it once for issue #1, so the count is one more than before.
                 expect('issue start: the proof limit',
                        (issue_refs(r), 'issue-free 1 (proof-limit)' in r.parts,
                         sorted(memory().get('opus_issues') or {}), len(world.test_4)),
-                       ([], True, [f'nifeos/s#{n}' for n in range(1, 6)], 1))
+                       ([], True, [f'nifeos/s#{n}' for n in range(1, 6)], 2))
 
             with lanes(seniors=False):
                 world = issue_world([1])
