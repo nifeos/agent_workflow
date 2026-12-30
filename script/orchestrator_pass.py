@@ -115,17 +115,16 @@ under `GITHUB_FLOOR` (`github-low`) or cannot be read (`github-failed`). Then ra
 main ("THE RED MAIN"), before any limit below. End when no slot is free (`slots-full`). When no
 review, hand-off or queued start waits and every free slot is spoken for, end without another read
 of GitHub (`seat-slots`), unless a sweep is due or an ended junior waits to be returned to. A ledger
-that cannot be read fails the pass before anything starts. End on the daily limit (`daily-limit`,
-`[pass] starts_per_day`). Every pass that read its memory and policy, one that ends early too, says
-on its line when starts come back, after `credit <word>` and `kept <n>`: `starts <n>/<limit>, back
-<time>` at the limit, `starts <n>/<limit>, seats back <time>` from the share at which seats stop
-("THE SEATS"), and `starts <n>/0`, with no time, under a limit of 0. The time is the earliest one,
-since starts made in the meantime move it back. End on `credit-<word>` when the word allows nothing
-and no review waits: reviews run on the Claude subscription, save the final review of a low-risk
-pull request (`script/review_wait`, "THE CLASS"), so the word of the fleet's provider does not stop
-the others. Between those ends and the daily limit, the pass computes the issue states ("THE ISSUE
-STATES"). End on the daily limit (`daily-limit`, `[pass] starts_per_day`) after the issue-state
-step.
+that cannot be read fails the pass before anything starts. Every pass that read its memory and
+policy, one that ends early too, says on its line when starts come back, after `credit <word>` and
+`kept <n>`: `starts <n>/<limit>, back <time>` at the limit, `starts <n>/<limit>, seats back <time>`
+from the share at which seats stop ("THE SEATS"), and `starts <n>/0`, with no time, under a limit
+of 0. The time is the earliest one, since starts made in the meantime move it back. End on
+`credit-<word>` when the word allows nothing and no review waits: reviews run on the Claude
+subscription, save the final review of a low-risk pull request (`script/review_wait`, "THE CLASS"),
+so the word of the fleet's provider does not stop the others. Between those ends and the daily
+limit, the pass computes the issue states ("THE ISSUE STATES"). End on the daily limit
+(`daily-limit`, `[pass] starts_per_day`) after the issue-state step.
 
 THE REVIEWS. When a review waits and does not rest after a failure, run `script/review_wait next`
 of the checkout that `run_root` gives, once, so that the shepherd that follows a review uses it too.
@@ -835,11 +834,13 @@ A failed `schedule` or `workflow_dispatch` run is not red. A workflow with no ru
 last run failed stays red until that run leaves those 30. The repository list is cached for an hour,
 so a repository created or moved then is not checked until it is read again. A repository without a
 ledger issue is not seated by the pass for its `main-red` issue. A closed `main-red` issue is not
-filed again for the same failed run while that run stands. `pass.lock` covers one host, so two hosts
-whose timers both run can each file an issue for the same run. The step added about 75 s to a pass
-over 60 repositories (measured 2026-12-30), and the stop after `MAIN_RED_UNREAD_STOP` failed reads in
-a row does not bound reads that are slow and succeed. The check reads one REST request for each
-repository every pass, about 720 an hour at 60 repositories and a pass every 5 minutes.
+filed again for the same failed run while that run stands. One closed before every push run of its
+fix has completed can be followed by a second issue for the same break, when the newest failed run
+is then one that `red_runs` does not hold. `pass.lock` covers one host, so two hosts whose timers
+both run can each file an issue for the same run. The step added about 75 s to a pass over 60
+repositories (measured 2026-12-30), and the stop after `MAIN_RED_UNREAD_STOP` failed reads in a row
+does not bound reads that are slow and succeed. The check reads one REST request for each repository
+every pass, about 720 an hour at 60 repositories and a pass every 5 minutes.
 
 Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1012: `MAIN_RED_FAILED`,
 `MAIN_RED_WORDS`, `MAIN_RED_NOT_RUN`, `MAIN_RED_PAGE`, `MAIN_RED_UNREAD_STOP`,
