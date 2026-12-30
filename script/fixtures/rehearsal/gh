@@ -638,15 +638,31 @@ def pull_request_item(state, name, number):
     return found
 
 
+def next_comment_id(state):
+    """The highest id of any issue comment the stand-in holds, plus 1."""
+    highest = 0
+    for repo in state['repositories'].values():
+        for one in repo['items']:
+            for comment in one.get('comments', []) or []:
+                if isinstance(comment, dict) and type(comment.get('id')) is int:
+                    highest = max(highest, comment['id'])
+    return highest + 1
+
+
 def add_entry(github, found, kind, name, anchor, stamp, body, **fields):
-    """Add to the `comments` or `reviews` of the pull request `found`, and give the entry."""
+    """Add to the `comments` or `reviews` of the item `found`, and give the entry."""
     entries = found.setdefault(kind, [])
-    entry = {stamp: datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
-             'id': len(entries) + 1,
-             'body': body, 'node_id': f'{name}#{found["number"]} {kind} {len(entries) + 1}',
-             'html_url': f'https://github.com/{name}/pull/{found["number"]}'
-                         f'#{anchor}-{len(entries) + 1}',
+    moment = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    entry_id = next_comment_id(github) if kind == 'comments' else len(entries) + 1
+    place = 'issues' if found['kind'] == 'issue' else 'pull'
+    entry = {stamp: moment,
+             'id': entry_id,
+             'body': body, 'node_id': f'{name}#{found["number"]} {kind} {entry_id}',
+             'html_url': f'https://github.com/{name}/{place}/{found["number"]}'
+                         f'#{anchor}-{entry_id}',
              'user': {'login': 'calef', 'type': 'User'}, **fields}
+    if kind == 'comments':
+        entry['updated_at'] = moment
     entries.append(entry)
     save_state(github)
     return entry
@@ -698,22 +714,79 @@ def post_comment(state, words):
             or not words[4].startswith('body=')):
         raise Unmatched('issue comment call')
     name = match.group(1)
-    found = pull_request_item(state, name, int(match.group(2)))
+    _repo, found = item(state, name, int(match.group(2)))
     return add_entry(state, found, 'comments', name, 'issuecomment', 'created_at',
                      words[4][len('body='):])
 
 
+def delete_issue_comment(state, words):
+    """`api -X DELETE repos/<o>/<r>/issues/comments/<id>`."""
+    match = re.fullmatch(r'repos/([^/]+/[^/]+)/issues/comments/([0-9]+)', words[2]) \
+        if len(words) == 3 else None
+    if not match or words[:2] != ['-X', 'DELETE']:
+        raise Unmatched('issue comment delete call')
+    repo = repository(state, match.group(1))
+    cid = int(match.group(2))
+    removed = False
+    for one in repo['items']:
+        comments = one.get('comments', [])
+        kept = [comment for comment in comments if comment.get('id') != cid]
+        if len(kept) != len(comments):
+            one['comments'] = kept
+            removed = True
+    if not removed:
+        raise Unmatched(f'unknown issue comment {cid}')
+    save_state(state)
+    return {}
+
+
+def rest_comment(comment):
+    """`comment` in GitHub's REST shape."""
+    out = dict(comment)
+    user = comment.get('user')
+    if not isinstance(user, dict):
+        author = comment.get('author')
+        if isinstance(author, dict):
+            user = {'login': author.get('login'),
+                    'type': 'Bot' if author.get('__typename') == 'Bot' else 'User'}
+        else:
+            user = None
+    out['user'] = user
+    created = comment.get('created_at') or comment.get('createdAt')
+    out['created_at'] = created
+    out['updated_at'] = comment.get('updated_at') or created
+    return out
+
+
 def rest_list(state, words, jq):
-    """The two REST lists that `script/review_wait` reads, each as a list of one page."""
+    """The REST lists that `script/review_wait` and `script/fleet_claim` read, each one page."""
     if len(words) != 1 or jq is not None:
         raise Unmatched('api --paginate --slurp call')
+    path = words[0]
+    query = None
+    if '?' in path:
+        path, query = path.split('?', 1)
     match = re.fullmatch(r'repos/([^/?]+/[^/?]+)/(issues|pulls)/([0-9]+)/(comments|reviews)',
-                         words[0])
+                         path)
     if not match or (match.group(2), match.group(4)) not in (('issues', 'comments'),
                                                             ('pulls', 'reviews')):
         raise Unmatched('api ' + words[0])
-    found = pull_request_item(state, match.group(1), int(match.group(3)))
-    return [found.get(match.group(4), [])]
+    if query is not None and not (match.group(2) == 'issues' and query == 'per_page=100'):
+        raise Unmatched('api ' + words[0])
+    name, number = match.group(1), int(match.group(3))
+    if match.group(2) == 'issues':
+        _repo, found = item(state, name, number)
+        comments = found.get('comments', [])
+        changed = False
+        for comment in comments:
+            if isinstance(comment, dict) and type(comment.get('id')) is not int:
+                comment['id'] = next_comment_id(state)
+                changed = True
+        if changed:
+            save_state(state)
+        return [[rest_comment(comment) for comment in comments]]
+    found = pull_request_item(state, name, number)
+    return [found.get('reviews', [])]
 
 
 def api(state, words):
@@ -750,6 +823,8 @@ def api(state, words):
         return emit(post_review(state, words))
     if len(words) == 5 and words[:2] == ['-X', 'POST'] and jq is None:
         return emit(post_comment(state, words))
+    if len(words) == 3 and words[:2] == ['-X', 'DELETE'] and jq is None:
+        return emit(delete_issue_comment(state, words))
     match = re.fullmatch(r'repos/([^/?]+/[^/?]+)/labels', words[0] if words else '')
     if match:
         if (len(words) != 7 or words[1] != '-f' or not words[2].startswith('name=')
@@ -919,7 +994,9 @@ def issue(state, words):
             with open(words[5], encoding='utf-8') as f:
                 body = f.read()
         comments = found.setdefault('comments', [])
+        cid = next_comment_id(state)
         comments.append({
+            'id': cid,
             'author': {'__typename': 'User', 'login': 'calef'},
             'body': body,
             'createdAt': now_utc(),
@@ -929,7 +1006,7 @@ def issue(state, words):
         touch(found)
         save_state(state)
         print(f'https://github.com/{name}/issues/{found["number"]}'
-              f'#issuecomment-{len(comments)}')
+              f'#issuecomment-{cid}')
         return 0
     if words[:1] == ['close']:
         if (len(words) != 6 or words[2] != '-R' or words[4] != '--reason'
