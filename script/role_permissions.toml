@@ -37,9 +37,10 @@ workflows_on_request = true
 [roles.technical-writer]
 permissions = { contents = "write", pull_requests = "write", issues = "write", actions = "read", checks = "read" }
 
-# checks, statuses and actions read: it reads check results and run logs.
+# contents write: it pushes the raw results to the private repository. issues write: it comments on
+# the session's issue. It opens no pull request and reads no checks or runs.
 [roles.bench-operator]
-permissions = { contents = "write", pull_requests = "write", issues = "write", actions = "read", checks = "read", statuses = "read" }
+permissions = { contents = "write", issues = "write" }
 
 # checks, statuses and actions read: the reviewer reads check results and run logs; issues read: it
 # reads the issue a pull request closes.
