@@ -1755,6 +1755,30 @@ class World:
             time.sleep(0.05)
         return False
 
+    def wait_delivered(self, timeout=10):
+        """Wait until every record is delivered and a junior's state carries `helper_delivered`
+        equal to its `ended`."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            records = self.records()
+            ready = bool(records)
+            for record in records:
+                if record.get('delivered') is not True:
+                    ready = False
+                    break
+                junior_session = record.get('junior')
+                if isinstance(junior_session, str):
+                    state = load_record(
+                        os.path.join(self.sessions, junior_session + '.json'))
+                    if (not isinstance(state, dict) or state.get('ended') is None
+                            or state.get('helper_delivered') != state.get('ended')):
+                        ready = False
+                        break
+            if ready:
+                return True
+            time.sleep(0.02)
+        return False
+
     def records(self):
         found = []
         try:
@@ -1851,6 +1875,7 @@ def selftest():
                 world.set_reviews([{'out': 'review out\n', 'err': 'review err\n', 'code': 7}])
                 world.start_server()
                 code, out, err = world.call(kind='plan', pull_request='o/r#1')
+                world.wait_delivered()
                 reviews = world.reviews()
                 got = reviews[0] if reviews else {}
                 args = got.get('args') or []
@@ -1928,6 +1953,7 @@ def selftest():
                 world.wait_record_exit(1, 5)
                 second = world.call(call_seconds='1.0')
                 third = world.call(call_seconds='2.0')
+                world.wait_delivered()
                 check(failures, 'helper 3 a result is given again until delivered, then a new run',
                       (first[0], second, third, len(world.reviews()),
                        [r.get('delivered') for r in world.records()]),
@@ -1946,6 +1972,7 @@ def selftest():
                 world.wait_record_exit(1, 5)
                 world.set_gh(headRefOid='b' * 40)
                 second = world.call(call_seconds='2.0')
+                world.wait_delivered()
                 check(failures, 'helper 3 an ended record does not answer a changed head',
                       (first[0], second, len(world.reviews()),
                        sorted(r.get('head') for r in world.records()),
@@ -2151,6 +2178,7 @@ def selftest():
                 world.start_server()
                 code, out, err = world.call(action='junior', kind='junior',
                                             pull_request='o/r#1', text='do the job')
+                world.wait_delivered()
                 juniors = world.juniors()
                 call = juniors[0] if juniors else {}
                 args = call.get('args') or []
