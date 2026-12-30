@@ -85,6 +85,7 @@ script/opencode_junior --selftest short-calls
 script/opencode_junior --selftest signals
 script/opencode_junior --selftest sonnet-senior
 script/opencode_junior --selftest stable
+script/opencode_junior --selftest steps
 script/opencode_junior --selftest stop
 script/opencode_junior --selftest token-ceiling
 script/opencode_junior --selftest tree
