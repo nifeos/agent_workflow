@@ -25,8 +25,9 @@ THE REASON AND THE WORD. The first of these that holds, in this order, so that a
 item read is made only for a pull request that the cheap tests left:
 
 - `isCrossRepository` is not False: `it is from a fork`, held.
-- a label of `needs-architect`, `needs-bench`, `parked`, in this order: it has the label `<label>`,
-  held.
+- a label of `needs-architect`, `needs-bench`, `parked`, in this order, save `needs-architect` on a
+  draft when `fallback.ruled_labeler_hold(node, stale.wait_author_trusted)` is true: it has the
+  label `<label>`, held. `needs-bench` and `parked` still hold.
 - a review of it is in `listed`: `its review is on the list`, held.
 - `stale.wait_author_trusted` refuses its author: `its author is not trusted`, held.
 - `stale.OWNER_HOST` matches its owner, and the host in lower case is not `junior.local_host()`:
@@ -158,8 +159,10 @@ comment restarts the hour, and one that no bot wrote
 restarts the three hours too; a lane started by this pass is dropped by `Round.finish`; review
 threads are not read, so `it is armed and has not merged` can mean an open one; a pull request of
 an author that is not trusted, Dependabot's
-among them, is listed only after three hours; a label `needs-architect` that was put on again after
-its ruling keeps a lane off the list for three hours (#820); a step line stands until a later
+among them, is listed only after three hours; a `needs-architect` that a labeler puts on again
+after a trusted ruling of the newest `Ask:` holds a draft only when
+`fallback.ruled_labeler_hold` is false, and only the last 100 labeled events are read, so an older
+labeler event leaves the hold standing (#820); a step line stands until a later
 `WAITING` line; a ready, clean, unarmed pull request whose `WAITING` line names a step still gets a
 ready watch run, and is off the list while the pass moves it (`script/orchestrator_idle.py` does
 not change). A line naming several steps gives only the one that comes first in `STEPS`, whatever
@@ -469,7 +472,11 @@ def lanes(passing, sonnets, idle, step, nodes, age_of, listed):
         owner = stale.parse_owner(node['body'])
         labels = [label['name'] for label in node['labels']['nodes']]
         label = next((name for name in ('needs-architect', 'needs-bench', 'parked')
-                      if name in labels), None)
+                      if name in labels
+                      and not (name == 'needs-architect'
+                               and node['isDraft'] is True
+                               and fallback.ruled_labeler_hold(node, stale.wait_author_trusted))),
+                     None)
         matched = stale.OWNER_HOST.fullmatch(owner) if owner is not None else None
         result = None
         if node['isCrossRepository'] is not False:
