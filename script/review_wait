@@ -48,8 +48,6 @@ Name: provisional, `FINAL_BRIEF`, `LEFT_LINE`, `LEFT_NOTE`, `LOW_RISK_LINE`, `LO
 `BARE_OPTIONS`, `flash_models` and `next_second`, minted 2026-12-28 (UTC) by lane/815-choose-by-class
 (#815).
 
-Name: provisional, `note_trial`, minted 2026-12-29 (UTC) by lane/879-trial-reviews (#879).
-
 Name: provisional, `PLAN_HEADERS` and `earlier_plan_review`, minted 2026-12-29 (UTC) by
 lane/982-security-plan-review-again (nifeos/agent_workflow#982).
 
@@ -162,11 +160,6 @@ Name: provisional, `review_capability`, `review_choice`, `waiting_copy`, `post_c
    shepherd reads the line and takes the route in its own turn instead, and passes no `--wake`: the
    launcher refuses a detached start from inside a launched session. A review that `next` started
    always starts one, from the checkout `next` ran in, with the parent that asked.
-
-When the review that landed ran on a Claude model, `note_trial` offers the pull request to the trial
-of nifeos/agent_workflow#762, which takes it only after its first final review on Claude and only
-when it is a simple code change at the commit that this review read (`script/trial_review.py`, "THE
-PAIRS"). What it did is one line on stderr. It changes no exit, line or brief, whatever fails in it.
 
 A review is found by its opening text, as `script/stale_lanes` finds one, so a reviewer that
 posts it as a pull request comment and one that posts it as a review both count. A review older
@@ -323,9 +316,8 @@ stronger review (the ruling of nifeos/agent_workflow#750). The class chooses the
 review (THE MODEL) and changes the kind of a later one (below).
 
 `simple <owner>/<repo>#<N>` prints `simple`, or `not simple: <why>`, and exits 0: whether the pull
-request is a simple code change, the class of the trial of nifeos/agent_workflow#762. The tests are
-the same, with `simple_refusal` in place of `refusal` in 5. No review changes its model by it. The
-trial (item 5 of the contract) asks it at the commit that a review read, in place of the head.
+request is a simple code change, the class of nifeos/agent_workflow#762. The tests are the same,
+with `simple_refusal` in place of `refusal` in 5. No review changes its model by it.
 
 # THE KIND OF A FINAL REVIEW
 
@@ -850,12 +842,11 @@ def flash_models():
     return (routed, launcher.FLASH) if same else (launcher.FLASH,)
 
 
-def class_refusal(pr, run=None, security_checked=False, test='refusal', commit=None):
+def class_refusal(pr, run=None, security_checked=False, test='refusal'):
     """Why `pr` is not low-risk at its head now, in one line, or None. A read that fails is a
     reason, and nothing is raised. `run` stands in for `trust.gh`; `security_checked` skips the
     `security_shown` read. `test` names the function of `script/low_risk_review.py` that judges the
-    files: `simple_refusal` asks for a simple code change instead. `commit` is judged in place of
-    the head."""
+    files: `simple_refusal` asks for a simple code change instead."""
     try:
         run = run or load_stale_lanes().trusted_authors()[0].trust.gh
         if not security_checked:
@@ -872,7 +863,7 @@ def class_refusal(pr, run=None, security_checked=False, test='refusal', commit=N
         if SENIOR_MADE.search(pull['body'] or ''):
             return 'its body says that the senior made the change'
         judge = getattr(load_script('low_risk_review.py'), test)
-        why = judge(repository, base['ref'], commit or pull['head']['sha'], run)
+        why = judge(repository, base['ref'], pull['head']['sha'], run)
         return None if why is None else one_line(why)
     except Exception as error:
         return 'the class cannot be read: ' + one_line(str(error) or type(error).__name__)
@@ -1408,20 +1399,6 @@ def review_entry(pr, worktree, parent, model, timeout, brief, capability=None, w
 _last_run_started = None
 
 
-def note_trial(pr, data, url):
-    """Offer `pr`, whose review at `url` on a Claude model has landed, to the trial of
-    `script/trial_review.py`. Nothing that fails here changes the review: it is one line on
-    stderr."""
-    try:
-        said = load_script('trial_review.py').note(
-            pr, final_reviews(data), url, LOW_RISK_LINE, class_refusal,
-            load_stale_lanes().trusted_authors()[0].trust.gh)
-    except Exception as error:
-        said = f'{pr} is not noted for the trial: {error!r}'
-    if said is not None:
-        print(f'review_wait: {one_line(said)}', file=sys.stderr)
-
-
 def _brief_text(args):
     """The text of the brief at `args[2]`, or '' when it cannot be read. A `with_kind` copy is
     read as the brief it was made from, so that its capability is the brief's."""
@@ -1606,8 +1583,6 @@ def run_reviewer(pr, launcher_args, entry=None, choice=None):
     if url is None:
         return 2, f'event {pr} review-missing {one_line(lines[0] if lines else "no output")}', \
             lines, f'review-ended {pr} missing', later
-    if model in load_launcher().CLAUDE_CODE_MODELS:
-        note_trial(pr, data, url)
     brief = f'review-ended {pr} landed {url}'
     for said_line in landed_said:
         if said_line is not None and not says_declined(data, since, said_line):
@@ -4872,10 +4847,6 @@ def selftest_class(check):
         check(f'class_refusal: simple, {label}', class_refusal(pr, run, test='simple_refusal'),
               want)
     state.update(body='Security: no', path='src/lib.rs')
-    check('class_refusal: a commit in place of the head',
-          [class_refusal(pr, run, test='simple_refusal', commit=commit)
-           for commit in (head, 'e' * 40)],
-          [None, 'the class cannot be read: no answer at all'])
     check('class_refusal: source is not low-risk', class_refusal(pr, run),
           'it changes src/lib.rs, which is no document, form or pin')
 
@@ -5416,51 +5387,6 @@ def selftest_cases(home):
         check('shepherd start', (start[0], start[3:], ran[-1][2]),
               ('start', ['--agent', 'shepherd', '--parent', 'u', '--detach', '--pull-request', pr],
                f'review-ended {pr} landed {url}\n'))
-
-        # The trial is asked after a review on a Claude model, and what it does or how it fails
-        # changes neither the exit nor the line.
-        global load_script
-        real_load, noted = load_script, []
-
-        def fake_note(said):
-            def note(*args):
-                noted.append(args[:4])
-                if isinstance(said, Exception):
-                    raise said
-                return said
-            return lambda name: types.SimpleNamespace(note=note) if name == 'trial_review.py' \
-                else real_load(name)
-
-        # `note` matches the low-risk line template for every model name.
-        real_trial = real_load('trial_review.py')
-        for name in ('DeepSeek V4.1 Flash 1214', 'DeepSeek V4.1 Flash 1017'):
-            body = f'# Review of nifeos/nife#9\n\n{LOW_RISK_LINE.format(name=name)}'
-            check(f'trial: a low-risk line by {name} is not Claude\'s',
-                  real_trial.note(pr, [{'url': url, 'commit': None, 'body': body}], url,
-                                  LOW_RISK_LINE, None, None),
-                  None)
-        final = review_of(future, '# Review of nifeos/nife#9\n\nx', url)
-        posted['data'] = {'reviews': [final], 'comments': []}
-        try:
-            for label, model, said, want in (
-                    ('Claude', load_launcher().CLAUDE_OPUS, 'a\npair', 'review_wait: a pair\n'),
-                    ('nothing to say', load_launcher().CLAUDE_OPUS, None, ''),
-                    ('a failure', load_launcher().CLAUDE_OPUS, ValueError('x'),
-                     f"review_wait: {pr} is not noted for the trial: ValueError('x')\n"),
-                    ('no Claude model', 'vercel/x', 'a pair', '')):
-                noted.clear()
-                load_script = fake_note(said)
-                capture = io.StringIO()
-                with contextlib.redirect_stderr(capture):
-                    got = review(pr, [*arguments, '--model', model])
-                check(f'trial: {label}', (got, capture.getvalue()),
-                      ((0, f'event {pr} review-landed {url}'), want))
-                check(f'trial: {label}, what it is given', noted,
-                      [] if model == 'vercel/x' else
-                      [(pr, [{'at': future, 'url': url, 'commit': None, 'own': True,
-                              'body': final['body']}], url, LOW_RISK_LINE)])
-        finally:
-            load_script = real_load
 
         # A review posted as a comment counts too.
         posted['data'] = {'comments': [comment_of(future, review_body, 'https://example/c/2')],

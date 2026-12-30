@@ -9,8 +9,7 @@ description: >-
 
 # Writing
 
-The rules are not here. They are in the nifeos design record, and this skill says how to apply
-them.
+The rules are in the nifeos design record; this skill applies them.
 
 ## Load the standard
 
@@ -25,7 +24,7 @@ At the start of any writing work, read:
 ## Apply it
 
 - One home per fact. Before writing a rule or a fact, find where it already lives and link there.
-  Restating it makes two homes, and they drift.
+  Restating it makes two homes that drift.
 - State what is in force now. How it got that way goes in the commit message and the pull request
   body.
 - Gloss every citation the first time a file makes it, in the target's own words: `§298 (a document
@@ -70,10 +69,11 @@ and a fix that makes code do what a standing rule already says.
 
 ## Filing an issue
 
-First decide whether the finding needs an issue. A mechanical change in the same repository that the
+Each issue is one piece of work (`skills/writing/one-piece.md`). First decide whether the finding
+needs an issue. A mechanical change in the same repository that the
 open pull request itself needs goes into that pull request, unless it would make the lane a security
 lane (`agents/tasks/senior-engineer/specify.md`, step 5, "A small blocker in the same repository"). Each
-issue costs a triage, a lane, a review and a merge, so take the first of these that fits:
+issue costs a triage, a lane, a review and a merge; take the first that fits:
 
 1. **Its own issue**, when the finding gives a wrong result, is a security matter, blocks other
    work, or was asked for by a person. In some repositories a finding must also show the harm ("The
@@ -85,7 +85,7 @@ issue costs a triage, a lane, a review and a merge, so take the first of these t
 3. **The cleanup issue**, for any other small finding ("The cleanup issue" below).
 
 A finding is small when no result, permission or merge is wrong because of it: a stale comment, a
-wording, an untested branch, a message that could be clearer. When you cannot tell, it is not small.
+wording or an untested branch. When you cannot tell, it is not small.
 New work, such as a feature or a design, is not a finding: it gets its own issue.
 
 A check that a release of partsfoundry/crate-workflows adds or tightens, and that needs a change
@@ -95,8 +95,8 @@ in each repository: it runs the caller census there with `--file-issue`
 (`helpers/check_census.py`), which opens or updates the checklist issue. Its title begins
 `Checklist:`, and a lane finds the open ones with
 `gh issue list -R partsfoundry/crate-workflows --state open --search 'Checklist in:title'`. The
-checklist issue has one checklist line for each affected repository, saying which file and change
-it needs, and no issue is filed in those repositories. The checklist issue carries the label
+checklist issue has one line for each affected repository, saying which file and change it needs;
+no issue is filed in those repositories. The checklist issue carries the label
 `needs-owner` while a line is unticked, so no lane takes it, and the owner of
 partsfoundry/crate-workflows closes it when every line is ticked. The lane that moves a
 repository's `crate-workflows` pin does its line's change in the same pull request; the lane

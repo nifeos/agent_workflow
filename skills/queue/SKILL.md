@@ -301,8 +301,8 @@ trusted as the launcher's queue is.
 
 A lane whose pull request carries `STOP sonnet-fallback` moves to a Claude Sonnet senior. Its
 model is the first `senior-fallback` entry in `[models.capabilities]` that answers.
-`script/orchestrator pass` starts it, or the session that runs the orchestrator, or a shell on the
-host, from a checkout of nifeos/agent_workflow:
+`script/orchestrator pass` starts it, or the orchestrator session, or a shell on the host, from a
+checkout of nifeos/agent_workflow:
 
 ```
 script/opencode_junior start <worktree> <brief> --agent senior-engineer --parent <uuid> \
@@ -949,11 +949,11 @@ Each sweep runs these steps:
      is 1, re-run it (`gh run rerun <databaseId>`) so that the arm workflow judges the head again,
      and when there is no run or it was already re-run, report it to the orchestrator.
 7. Run `script/merge_records sweep` from a checkout of nifeos/agent_workflow. Each line is an open
-   issue whose body names a pull request that merged after the issue was last updated: close it
-   when its named work landed, or comment why it stays open (a hardware run, a later release, a
-   condition the pull request did not meet). Closing the issue, commenting or any edit moves its
-   update time past the merge, so the row leaves the next sweep. A comment never ends a hold. Leave
-   a hold label to the repository's owner.
+   issue naming a pull request merged after the issue was last updated: close it when its work
+   landed; if a part merged and work is left, follow `skills/writing/one-piece.md`, "What a part
+   leaves behind"; otherwise comment why it stays open. Closing the issue, commenting or any edit
+   moves its update time past the merge, so the row leaves the next sweep. A comment never ends a
+   hold. Leave a hold label to the repository's owner.
 8. Open `weekly-failure` issues in both organizations each need a lane. Which crate repositories are
    behind the newest crate-workflows tag is read from the open `pin-drift` issue in
    nifeos/agent_workflow, not remembered: the weekly pin drift workflow maintains it. List the open
