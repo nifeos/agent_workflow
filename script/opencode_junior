@@ -4005,7 +4005,11 @@ def detach(path, state, work, again=None, helper=False):
     pid = os.fork()
     if pid != 0:
         os.close(writer)
-        deadline = time.monotonic() + 30
+        # A loaded host can take a long time to fork the launcher and load its modules. The limit
+        # ends the wait for a child that hangs; one that fails closes the pipe at once. It stays
+        # below the `START_SECONDS` of script/canary (120) and script/orchestrator_pass.py (300),
+        # so that they get this error and do not have to stop the launcher.
+        deadline = time.monotonic() + 90
         data = b''
         while True:
             remaining = deadline - time.monotonic()

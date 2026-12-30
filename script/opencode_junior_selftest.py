@@ -4279,7 +4279,9 @@ def selftest_busy(expect):
 
 def selftest_flash_host(expect):
     """`flash_host` against fake_opencode: what `OPENCODE_CONFIG_CONTENT` each run is given, and
-    what a bad value refuses."""
+    what a bad value refuses. `wait` has 300 seconds and each `subprocess` 360, above the 90
+    seconds that the launcher gives a detached start, so a loaded host fails a correct run only
+    when it takes longer than one of these limits (#674)."""
     script = os.path.abspath(__file__)
     both = [model.partition('/')[2] for model in (FLASH, FLASH_EARLIER)]
     sessions = ['ses_' + digit * 26 for digit in '1234']
@@ -4345,7 +4347,7 @@ def selftest_flash_host(expect):
             if os.path.exists(seen):
                 os.remove(seen)
             r = subprocess.run([script, *args], env=env, stdin=subprocess.DEVNULL,
-                               capture_output=True, text=True, timeout=60)
+                               capture_output=True, text=True, timeout=360)
             given = None
             if os.path.exists(seen):
                 with open(seen, encoding='utf-8') as f:
@@ -4357,9 +4359,9 @@ def selftest_flash_host(expect):
             start or end raises with what the launcher said."""
             r = run(*args)[0]
             if r.returncode == 0:
-                r = subprocess.run([script, 'wait', session, '--timeout', '30'], env=env,
+                r = subprocess.run([script, 'wait', session, '--timeout', '300'], env=env,
                                    stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                                   timeout=60)
+                                   timeout=360)
             if r.returncode != 0:
                 said = (r.stderr or r.stdout).split('\n')[0] + '\n'
                 with contextlib.suppress(OSError), open(
@@ -4584,7 +4586,7 @@ def selftest_flash_host(expect):
                 os.remove(record)
             r = subprocess.run(['sh', '-c', ''.join(command)], cwd=ROOT, stdin=subprocess.DEVNULL,
                                env=dict(env, PATH=folder + os.pathsep + env['PATH']),
-                               capture_output=True, text=True, timeout=60)
+                               capture_output=True, text=True, timeout=360)
             lines = None
             if os.path.exists(record):
                 with open(record, encoding='utf-8') as f:
@@ -4635,7 +4637,7 @@ def selftest_flash_host(expect):
                 os.remove(record)
             r = subprocess.run(['bash', '-c', ''.join(hosted).replace('<folder>', where)],
                                cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                               env=dict(env, PATH=folder + os.pathsep + env['PATH']), timeout=60)
+                               env=dict(env, PATH=folder + os.pathsep + env['PATH']), timeout=360)
             lines = None
             if os.path.exists(record):
                 with open(record, encoding='utf-8') as f:
