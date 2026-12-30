@@ -35,7 +35,7 @@ two. An entry is dropped when the waiting graph no longer lists its issue.
 
 ITS WORDS. `issue` for a start; `issue-rests`, `issue-held`, `issue-failed`, `issue-claimed`,
 `issue-owner-cap`, `issue-ledger-unread`, `issue-queued`, `issue-timeout`, `github-failed`,
-`asked`, `ask-failed`, `ask-label-failed`, `ask-cap`, `issue-started`, `issue-free` and
+`asked`, `ask-failed`, `ask-cap`, `issue-started`, `issue-free` and
 `proof-limit`. A dry run prints `would start issue <issue>`, `skip issue <issue> <reason>`, `would
 ask <issue> <cause>` or `would hold back issue <issue>`.
 
@@ -309,11 +309,15 @@ def opus_issues(round_, passing, sonnets_step, asks, scripts_of, free, limit, al
             round_.count('ask-failed', f'{issue} {err}')
             return
         round_.asks_posted += 1
-        if asks.post(round_, passing, issue, asks.text_of('issue', cause, event, True), 'issue'):
+
+        def posted():
             entry['asked'] = cause
             round_.save()
             print(f'asked {issue} {cause}')
             round_.count('asked', f'{issue} {cause}')
+
+        asks.post(round_, passing, issue, asks.text_of('issue', cause, event, True), 'issue',
+                  posted)
 
     start_backlog = bool(round_.policy.get('start_backlog', True))
     started = 0

@@ -69,9 +69,9 @@ could not be read. CI runs it on every pull request, and a pull request merges o
 `script/heavy --selftest`, `script/short_wait.py --selftest`, `script/reproduction --selftest`,
 `script/rework_report --selftest`,
 `script/scratch_sweep --selftest`, `script/run_scratch.py --selftest`,
-`script/low_risk_review.py --selftest`, `script/trial_review.py --selftest`,
+`script/low_risk_review.py --selftest`,
 `script/executive_checks --selftest`, `script/executive_guard --selftest`,
-`script/issue_status --selftest`,
+`script/issue_status --selftest`, `script/orchestrator_issue_states.py --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
 The self-test of `script/opencode_junior` runs as one check for each of its parts, at the same time as
 the others: `script/opencode_junior --selftest <part>`. The parts are in
@@ -1186,8 +1186,8 @@ approved the senior that returns makes the change itself, edits, commits, gates,
 included, and starts no junior (`agents/tasks/senior-engineer/hand-off.md`, "Making the change
 itself"). If the
 work grows past 100 changed lines of source or needs a new decision, the lane goes on as a bracketed
-one. Its final review stays with Claude in a session of its own, the pull request is not counted in
-the trial of #762, and its body says that the senior made the change.
+one. Its final review stays with Claude in a session of its own, and its body says that the senior
+made the change.
 
 The three phases run on the model in "Model routing" above, and `agents/senior-engineer.md` ("The
 bracket") states the same table. `script/opencode_junior check` reads that table and fails when it
@@ -1281,7 +1281,9 @@ orchestrator and no timer, and within every limit of a pass. A step that it cann
 is, and a pass starts it as before: when no slot is free, when the provider or a person holds the
 fleet, or when the launcher died. `chain.log`, beside `pass.log`, has one line for each, which says
 what started or `left to a pass: <why>`. The end of a junior or of a review still waits for a pass,
-a shepherd or the session that launched it. `script/orchestrator_pass.py`, "THE CHAIN", states the
+a shepherd or the session that launched it. A chain that starts a review also sets the waiting
+reviews' ranks and reads the waiting graph and the open board once, as a pass does, when two or
+more reviews wait. `script/orchestrator_pass.py`, "THE CHAIN", states the
 rules.
 
 ### Helpers in a slot
@@ -1453,24 +1455,37 @@ starts that the launcher queued (`script/opencode_junior drain`, once for each),
 junior that ended and that nobody took in ten minutes, or whose taker started no senior within
 five, the Claude Sonnet senior of each lane that is
 due, a
-senior for each lane whose senior ended with nothing to wait for, or with a wait whose named items
-have all ended, whether or not that end was over 24 hours ago (`script/orchestrator_idle.py`;
+senior for each idle lane that is due: its senior ended with nothing to wait for or with a wait
+whose named items have all ended, its last run is an ended junior, no run of it is known on this
+host, or an answered review has no senior after it, save that a lane whose `**Fleet:**` field
+names another fleet is held when no run is known, and an ended junior whose ledger record names a
+parent that the ledger lacks is held (`script/orchestrator_idle.py`, "THE RULE";
 `script/sonnet_fallback.py`, "WHAT ENDS A WAIT"), the hourly sweep when it is due, the watch runs
 that an ended sweep, shepherd or senior asks for, or that a ready pull request quiet for an hour
-needs, the
-trial review that is due ("The trial reviews"),
+needs,
 the starts of the ordinary engineers of the next launchable issues ("The issue starts"),
 and then a repository owner in each repository that passes the seating tests of
 `skills/queue/SKILL.md`, while two slots are free for each. An idle lane's senior starts ten
-minutes after a senior that ended within 24 hours, and after 60 quiet minutes when it ended over 24
-hours ago. A `parked` label holds it, and `blocked` holds outside `SWEEP_SETS_BLOCKED`. A pass puts
+minutes after a senior that ended within 24 hours or a junior that ended without a result, and
+after 60 quiet minutes when an answered review leaves no senior after it, its last run is an ended
+junior that left a result, no run of it is known, or its senior ended over 24 hours ago. Its parent
+is the ledger agent of a senior, the parent of a
+junior's record, or the worktree's `lane.owner` agent when no run is known, else `none`; a start
+with parent `none` keeps one `per_owner` admission for the sweep and counts `idle-owner-cap` when
+fewer than two remain. A `WAITING junior` line whose session state is `ended` holds nothing, while
+`running` and `unknown` still wait. A `parked` label holds it, and `blocked` holds outside
+`SWEEP_SETS_BLOCKED`. A pass puts
 a clean worktree on no branch back on the branch before starting one, and names in `idle-loose` a
 lane it left. Among the hand-offs, the returned juniors, the Claude Sonnet seniors, the idle lanes
 and the reviews that the idle step asks for, a pass puts the highest level first and then that
-step's own order; the waiting reviews keep the order of their queue. The level of a pull request is
+step's own order; the waiting reviews go by stored rank, highest rank first and then oldest queued,
+with a missing or damaged rank read as medium. A pass sets the rank of each waiting review from its
+pull request's level before `script/review_wait next` when two or more wait, and reads the waiting
+graph and the open board once for their ranks when no other step has; with fewer than two waiting
+reviews it reads nothing for them. The level of a pull request is
 that of the most urgent open issue it closes, is part of or lets go on, or medium when it names none
 or cannot be read. A pass that orders two or more pull requests reads the waiting graph once, and
-the hand-off and return steps also read the open board once. A sweep is due when the previous one
+the hand-off, return and waiting-review steps also read the open board once. A sweep is due when the previous one
 began an hour ago or longer and none runs or is queued, and it needs one slot. The two free slots
 are for the owner and its first lane. A running owner that has no lane keeps the second one, in
 later passes too, and only new owners are held back by it. Reviews run on the Claude subscription,
@@ -1528,9 +1543,23 @@ for each non-empty line of `executive-message.md` beside the policy file, in ord
 unread` when that file cannot be read. It also prints a `finding <days>d <text>` line for each
 finding of the daily wait check (`agents/repo-owner/scripts/findings.py`) that is still present two
 days after it was first seen, and `findings: unread` when its state cannot be read, and
-`findings: last checked <YYYY-MM-DD>` when its state is two days old or more. A pass runs that
-check at most once a UTC day, records its findings in `findings.json` in the pass folder, and notes
-`findings <n>` on its line when it found any.
+`findings: last checked <YYYY-MM-DD>` when its state is two days old or more. Beside those lines it
+prints the issue states from `issue-states.json`: `issue states working <n> free <n> waits-issue
+<n> waits-person <n> waits-date <n>, read <at>` and one `alarm <key> <kind> <reason>` line per
+alarm, or `issue states: no pass has read them` or `issue states: unread`
+(`script/orchestrator_issue_states.py`). A pass runs the daily wait check at most once a UTC day,
+records its findings in `findings.json` in the pass folder, and notes `findings <n>` on its line
+when it found any. A pass that passes the GitHub floor reads the open issues, the open
+pull-request board, the comments of person-hold issues and test 4 as the cost paragraph below says;
+`script/orchestrator status` makes no GitHub read for these lines.
+
+A pass also computes a state for every accepted issue and every open issue an accepted issue or an
+open pull request waits for, from the waiting graph and the open pull-request board it already
+reads: `working`, `waits-issue`, `waits-person`, `waits-date` and `free`, and gives an alarm for
+each issue with none (a state-6 issue), for each circle of wait edges, and for each free issue that
+has been free for a day while a slot was free (`script/orchestrator_issue_states.py`, "THE RULE").
+`script/orchestrator status` prints the counts and each alarm as `issue states ...` and `alarm ...`
+lines.
 
 A pass that leaves work waiting with no slot free keeps the slots that this work needs: for 10
 minutes the launcher refuses new work those slots, so that a new lane does not take one before the
@@ -1556,10 +1585,26 @@ does to a pass, and every pass adds one line to `pass.log`, beside the orchestra
 An idle pass costs 1 REST request and, for each full 50 repositories with a ledger, 4 GraphQL points
 and about 1 for a small remainder, and once an hour 1 search request; at a pass every 5 minutes that
 is 288 REST requests a day and 288 times those GraphQL points. A pass with a free slot also reads
-the trust lists, the whole waiting graph and the proofs of the issues it starts. With a slot free, a start left and
-the credit, the Sonnet seniors, the idle lanes, the reviews, the standing lanes and the ready watch
-targets share one read of the open pull requests, about 3 GraphQL points for each 50, and, while
-a lane has a STOP or waits for a review of itself, 2 REST requests for the member lists. Before
+the trust lists, the whole waiting graph and the proofs of the issues it starts. In every pass that
+passes the GitHub floor, including a pass at the daily limit, the Sonnet seniors, the idle lanes, the
+reviews, the standing lanes, the ready watch targets and the issue-state step share one read of the
+open pull requests, about 3 GraphQL points for each 50. The member lists cost 2 REST requests at the
+measured two organizations: the reviews read them while a lane has a STOP or waits for a review of
+itself, and the issue-state step reads them through `Round.review_trust` for
+`stale.wait_author_trusted`, shared with the reviews when they read it. The issue-state step also
+reads the comments of person-hold issues (one GraphQL request for each 20 in a repository, at least
+one for each repository that holds one) and test 4 for the issues that states 1 to 4 and
+`not-triaged` do not settle (one request for each 20 in a repository, at least one for each
+repository that holds one, halved on failure). At the measured snapshot that is 27 calls of `gh`
+for comments and test 4 in every pass that reaches the step (5 comments and 22 test 4), and up to 4
+more for the board (1), the open issues (1 paginated call) and the member lists (2) when nothing
+else read them. When two or more reviews wait and do not rest, a pass reads the waiting graph for
+their ranks, one request for each 100 open issues plus 2 organization member reads, and the open
+board when no other step has; the issue-state step has normally read the graph and the board
+already when the reviews need them, and the waiting graph and the open board are each read once in
+a pass, whichever step needs them first. A pass with fewer than two waiting reviews reads nothing
+for their ranks, and a chain that starts a review sets the ranks and makes the same reads when two
+or more reviews wait. Before
 it starts a watch run for a ready target it reads that pull request's review threads, one GraphQL
 request and one more for each further 100 threads; a failed read or an unresolved thread starts
 none. It also makes one
@@ -1717,20 +1762,25 @@ merged goes back to `Todo`.
 ### The token ceiling
 
 Every opencode run that `start`, `continue`, `drain` or `junior-start` makes is ended when its
-session has used more than `[budget] session_tokens` tokens, with 150000000 when absent: the sum
-of the session's input, output, reasoning, cache read and cache write tokens and of every session
-below it, over all its runs. Subagents count because the run pays for them. The launcher reads
-opencode's store every 30 seconds, so a run can pass the ceiling by what it uses in that time, and
-ends it with exit 1, the lines `exit stopped: token ceiling` and `error token-ceiling: <total>
-tokens, over [budget] session_tokens = <n>`. A detached run records `stopped: token ceiling` and
-its outcome is `failed`. A store that cannot be read stops nothing and says so once on stderr;
-`probe` has no ceiling, and neither do Claude Code runs, since opencode's store does not hold their
-tokens. Set `session_tokens` under `[budget]` in the host's policy file to change it; it is an
-integer at least 1. `script/opencode_junior status` ends its `policy` line with
-`session_tokens=<n>`. The launcher refuses `continue` and `hand-off` of a session over the ceiling,
-with one line that says how many tokens it has used and to mint a fresh session for what is left.
-After a junior's stop a senior hands what is left to a fresh junior; after a senior's stop a pass
-starts the next senior, as after any senior that ended on a draft with no `WAITING` or `STOP` line
+session has used more than `[budget] session_tokens` weighted input-equivalent tokens, with
+150000000 when absent: the session's input, output, reasoning, cache read and cache write tokens
+and those of every session below it, over all its runs, weighed at the fleet model's Token Pass
+list-price ratios (input 1.0, output 4.0, reasoning 4.0, cache write 1.0, cache read 0.02 of the
+input price). At the Token Pass list prices ($0.15 per million input tokens, $0.60 per million
+output and reasoning tokens, $0.15 per million cache-write tokens and $0.003 per million cache-read
+tokens) the default `150000000` is about $22.50. Subagents count because the run pays for them.
+The launcher reads opencode's store every 30 seconds, so a run can pass the ceiling by what it
+uses in that time, and ends it with exit 1, the lines `exit stopped: token ceiling` and `error
+token-ceiling: <total> weighted tokens, over [budget] session_tokens = <n>`. A detached run
+records `stopped: token ceiling` and its outcome is `failed`. A store that cannot be read stops
+nothing and says so once on stderr; `probe` has no ceiling, and neither do Claude Code runs, since
+opencode's store does not hold their tokens. Set `session_tokens` under `[budget]` in the host's
+policy file to change it; it is an integer at least 1. `script/opencode_junior status` ends its
+`policy` line with `session_tokens=<n>`. The launcher refuses `continue` and `hand-off` of a
+session over the ceiling, with one line that says how many weighted tokens it has used and to mint
+a fresh session for what is left; the stop and refusal lines say `weighted tokens`. After a
+junior's stop a senior hands what is left to a fresh junior; after a senior's stop a pass starts
+the next senior, as after any senior that ended on a draft with no `WAITING` or `STOP` line
 (`script/orchestrator_idle.py`). A `continue` hand-off that already waits for a session over the
 ceiling is refused at each `junior-start`: remove it with `script/opencode_junior withdraw
 <session>` and hand off what is left to a fresh junior.
@@ -1850,7 +1900,7 @@ A pass starts, within the limits above: the plan and final reviews that wait for
 whose hand-offs wait; the senior that follows a junior; the starts that the launcher queued; the
 hourly sweep; the Claude Sonnet senior of a lane after a second send-back, which
 `script/opencode_junior` starts when the pull request proves it due; the watch runs that an ended
-sweep, shepherd or senior asks for; the trial review that is due; and a repository owner in each
+sweep, shepherd or senior asks for; and a repository owner in each
 repository that has work. It does not start: the senior that answers a review, other than the
 Sonnet senior above and a senior whose lane was left with no line, which a repository owner's turn
 or the next sweep starts; a run that a reboot or a signal cut short (nifeos/agent_workflow#387); and
@@ -2104,37 +2154,6 @@ the row's `notes` (`senior_tokens=<n>`, `provider=<openrouter|vercel>` for a Fla
 `review_model=<MODEL>`, `review_tokens=<TOKENS>`) so the analysis can recompute the share and the
 input-equivalent figures when a weight changes.
 The rule and its assumptions are at the top of `script/trial_cost`.
-
-## The trial reviews
-
-`script/trial_review.py` runs the trial of nifeos/agent_workflow#762: DeepSeek V4.1 Flash 1214 at
-reasoning effort `max` reviews simple code changes at the commit that Claude's first final review
-read, and neither sees the other's review. Claude's verdict stands. `script/review_wait` notes each
-pair, a pass runs one trial review at a time, and each is posted on #762 beside the link to
-Claude's. The top of the script says what is taken, when a run is thrown away and what ends the
-trial.
-
-The host needs the model in its two files ("A gateway of the host"): `deepseek-v4.1-flash-max` under
-`models` of `opencode.json`, and in `repo-owner.toml`:
-
-```toml
-[models.trailers."gateway/deepseek-v4.1-flash-max"]
-name = "DeepSeek V4.1 Flash"
-address = "noreply@deepseek.com"
-snapshot = "1214"
-```
-
-Name it under no role: only the trial uses it. Until both are there, the line of a pass has
-`trial-waits` with what is missing. `script/trial_review.py status` lists the pairs and says how the
-trial stands. The executive reads both reviews of a posted pair and gives its numbers, outside every
-launched session:
-
-```sh
-script/trial_review.py score <owner>/<repo>#<N> --claude 1 --deepseek 0 --missed 1 --wrong-claude 0 --wrong-deepseek 2
-```
-
-`status` then prints `trial pass` or `trial fail` once the pairs are enough. A pair that is `held`
-had three runs thrown away; `script/trial_review.py again <owner>/<repo>#<N>` gives it three more.
 
 ## Stalled lanes
 
