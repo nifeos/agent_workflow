@@ -218,7 +218,8 @@ do.
 Flash 1214 (`vercel/deepseek/deepseek-v4.1-flash-1214`) (#621). A lane's class picks its reviewers
 as `script/senior_model`'s docstring says, including the four-condition security test: every senior
 lane, whatever its kind, runs on DeepSeek V4.1 Flash 1214 under opencode (`standard`); a security
-lane gets the engineer of every other lane, and its plan and final reviews run on Claude Opus.
+lane gets the engineer of every other lane, its first plan review and final reviews run on Claude
+Opus, and a repeat plan review on Claude Sonnet 5.6.
 A senior lane is still bracketed (#42): the senior writes the specification, the junior carries it
 out, and a fresh senior judges the result, except a small lane that the trial of #768 picks, where
 the senior makes the change itself (`agents/tasks/senior-engineer/hand-off.md`, "Making the change
@@ -239,7 +240,8 @@ Which model serves a review comes from `[models.capabilities]` in the repo-owner
 of `ROLES` (`repo-owner`, `senior-engineer`, `lane`, `pull-request-reviewer`, `junior-engineer`,
 `research-gatherer`, `shepherd`, `technical-writer`, `organization-steward`), `security-engineer`,
 `senior-fallback`, and the review capabilities `plan-review`, `plan-review-again`, `code-review`,
-`security-review` and `low-risk-review`. Each capability is an ordered list of entries, each with
+`security-review`, `security-plan-review-again` and `low-risk-review`. Each capability is an
+ordered list of entries, each with
 `model` or `route` (a role of `[models.routes]`), `non_public` (default false: public work only)
 and `runs` (default 1). `script/model_capabilities` reads the ordered list and chooses the first
 entry that can answer: it may see the work, its runs are not used up, its provider takes calls
@@ -1230,16 +1232,20 @@ Some work stays on Claude:
 - The Claude plan and final reviews of a Flash lane, and the plan and final reviews of a security
   lane. They run under Claude Code on the subscription, never through a gateway. The model comes
   from `[models.capabilities]` in the repo-owner configuration, whose defaults are the models named
-  here: a plan review runs on Claude Sonnet 5.6 unless the lane is security work, and every other
-  review on Claude Opus 5.6, save the final review of a low-risk pull request (documents, issue
-  forms and pins of our own repositories), which runs on DeepSeek V4.1 Flash 1214 (#750).
+  here: a plan review of a lane that is not security work, and a repeat plan review of a security
+  lane (a posted plan review on the same pull request, asking for `security-plan-review-again`),
+  run on Claude Sonnet 5.6; the first plan review of a security lane, a plan review whose history
+  cannot be read and every final review run on Claude Opus 5.6, save the final review of a low-risk
+  pull request (documents, issue forms and pins of our own repositories), which runs on DeepSeek
+  V4.1 Flash 1214 (#750).
   `script/review_wait` picks the model from the capability settings, and reads the class from the
   pull request at its head.
   The launcher runs a reviewer on Claude Opus and refuses every other role on it. The senior of a
   private report is started by the principal on Claude Opus, in a Claude Code session of its own,
   not through the launcher (`skills/queue/SKILL.md`, "Security lanes"). The launcher also accepts
   Claude Sonnet 5.6
-  for a plan review of a lane that is not security work, and refuses it for every other review. A
+  for a plan review of a lane that is not security work or a repeat plan review of a security lane,
+  and refuses it for every other review. A
   review that Opus 5.6 declines runs once more on Opus 5.5 (`script/review_wait`). The brief of a
   final review gets a last line, `Review kind: <line>`, that says whether the review is short or
   full and, for a short one, the commit that the last review read; the reviewer still runs
@@ -1359,6 +1365,14 @@ again. `start` does not resume an interrupted run yet (nifeos/agent_workflow#387
 pass returns a senior for a junior that `stop` ended, within the limits of
 `script/orchestrator_pass.py`, and the next sweep queues an interrupted review again. No pass
 returns a run listed as `lost`: a person continues it or starts it again.
+
+`script/orchestrator start` refuses while another fleet has been active in the last 60 minutes,
+naming each such fleet and its newest activity time, and writes no gate; `script/orchestrator
+start --confirm-second` prints the same line and starts anyway. A fleet is active when an open
+pull request of it whose first line starts with `**Lane:**` and whose author is trusted has a head
+commit, or an owner line whose owner host is that fleet, under 60 minutes old; comments, reviews
+and body edits do not count (`script/orchestrator_start.py`). A failed read refuses without the
+flag and prints the reason; with the flag it prints it and starts.
 
 To stop the fleet in a hurry, run `script/orchestrator stop --now`: it refuses new starts, signals
 each run at once, and writes the interrupted list before the first signal. For a shutdown of the
