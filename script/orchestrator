@@ -2396,6 +2396,8 @@ def wake_selftest(expect, module, scratch, say, person):
     now = datetime.datetime(2026, 12, 1, 12, 0, 0, tzinfo=datetime.timezone.utc)
     session = 'ses_' + 'w' * 26
     other = 'ses_' + 'o' * 26
+    fixed_line = ('Read ~/.config/agent_workflow/directions.md again and go on with the '
+                  'round loop. A round never ends your turn.')
 
     def at(minutes=0, seconds=0):
         return now + datetime.timedelta(minutes=minutes, seconds=seconds)
@@ -2713,13 +2715,13 @@ def wake_selftest(expect, module, scratch, say, person):
         expect('wake send_wake sends the fixed line and Enter',
                (result, sender.calls),
                ((True, ''), [
-                   ['tmux', '-S', '/sock', 'send-keys', '-t', '%5', '-l', w.WAKE_LINE],
+                   ['tmux', '-S', '/sock', 'send-keys', '-t', '%5', '-l', fixed_line],
                    ['tmux', '-S', '/sock', 'send-keys', '-t', '%5', 'Enter']]))
         failed = Run(literal=(1, '', 'boom\nmore'))
         expect('wake send_wake stops on a failed literal send',
                (w.send_wake('/sock', '%5', failed), failed.calls),
                ((False, 'boom'), [['tmux', '-S', '/sock', 'send-keys', '-t', '%5', '-l',
-                                   w.WAKE_LINE]]))
+                                   fixed_line]]))
         noenter = Run(enter=(1, '', 'bad\nmore'))
         expect('wake send_wake reports a failed Enter',
                (w.send_wake('/sock', '%5', noenter), len(noenter.calls)),
@@ -2767,7 +2769,7 @@ def wake_selftest(expect, module, scratch, say, person):
         expect('wake sends once for an idle session fifteen minutes old',
                (notes, sender.calls),
                ([f'woke {session} {w.stamp(now)}'], [
-                   ['tmux', '-S', '/sock', 'send-keys', '-t', '%1', '-l', w.WAKE_LINE],
+                   ['tmux', '-S', '/sock', 'send-keys', '-t', '%1', '-l', fixed_line],
                    ['tmux', '-S', '/sock', 'send-keys', '-t', '%1', 'Enter']]))
         second = Run()
         notes = call(directory, now, table, turn(ended=at(-15)), run=second)
