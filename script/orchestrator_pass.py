@@ -20103,16 +20103,16 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
             try:
                 review_wait.fetch_pull_request = lambda _pr: {'comments': [], 'reviews': []}
                 review_wait.load_stale_lanes = lambda: Trusted
-                plan = review_wait.review_model(
-                    'plan https://github.com/nifeos/r/pull/3\n', run=read_review)
-                final = review_wait.review_model(
+                plan = review_wait.review_choice(
+                    'plan https://github.com/nifeos/r/pull/3\n', run=read_review, tried=[])
+                final = review_wait.review_choice(
                     'final https://github.com/nifeos/r/pull/3\n', run=read_review,
-                    pr='nifeos/r#3')
+                    pr='nifeos/r#3', tried=[])
             finally:
                 review_wait.fetch_pull_request = real_fetch
                 review_wait.load_stale_lanes = real_stale
             expect('security: its reviews go to Opus',
-                   (review_list, plan, final),
+                   (review_list, (plan['model'], plan['why']), (final['model'], final['why'])),
                    (([review_ask], [f'review-asked 1 ({sonnet_pr} plan)']),
                     (junior.CLAUDE_OPUS, 'it carries the security label'),
                     (junior.CLAUDE_OPUS, 'it carries the security label')))
