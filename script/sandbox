@@ -3567,6 +3567,7 @@ def _case_verdicts(temporary):
     with open(os.path.join(accepted, "file"), "w") as handle:
         handle.write("")
     real_lstat = os.lstat
+    writable = [None]
 
     class RootStat:
         def __init__(self, status):
@@ -3574,12 +3575,25 @@ def _case_verdicts(temporary):
             self.st_uid = 0
 
     def root_lstat(path, *arguments, **keywords):
-        return RootStat(real_lstat(path, *arguments, **keywords))
+        status = RootStat(real_lstat(path, *arguments, **keywords))
+        if path == writable[0]:
+            status.st_mode |= stat.S_IWOTH
+        return status
 
     os.lstat = root_lstat
     try:
         if not _check_system_directory(accepted):
             return "_check_system_directory refused a root-owned directory with a regular file"
+        if _check_system_directory(empty_dir):
+            return "_check_system_directory accepted an empty root-owned directory"
+        link = os.path.join(accepted, "link")
+        os.symlink("file", link)
+        if _check_system_directory(accepted):
+            return "_check_system_directory accepted a symbolic link entry"
+        os.unlink(link)
+        writable[0] = os.path.join(accepted, "file")
+        if _check_system_directory(accepted):
+            return "_check_system_directory accepted a file writable by others"
     finally:
         os.lstat = real_lstat
     return None
