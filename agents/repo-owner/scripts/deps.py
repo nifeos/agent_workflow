@@ -104,8 +104,9 @@ nifeos/agent_workflow#448; `read_refusals` and `merged_parts` are provisional, m
 (UTC) in nifeos/agent_workflow#724. `lane_refusals` is provisional, minted 2026-12-27 (UTC) in
 nifeos/agent_workflow#757. `pull_request_trusted` is provisional, minted 2026-12-30 (UTC) by
 lane/1026-trusted-author in nifeos/agent_workflow#1026. `trusted_close` and `closed_by_another`
-are provisional, minted 2026-12-26 (UTC) by lane/blocker-closed-by. The arguments `listed` and `open_refs` of `items` are
-provisional, minted 2026-12-29 (UTC) by lane/812-pass-reads in nifeos/agent_workflow#812.
+are provisional, minted 2026-12-26 (UTC) by lane/blocker-closed-by. The arguments `listed` and
+`open_refs` of `items` are provisional, minted 2026-12-29 (UTC) by lane/812-pass-reads in
+nifeos/agent_workflow#812.
 
 The waiting graph is every open issue of the trusted organizations, read with one search query,
 `WAITING_QUERY`. `waiting_graph` reads it once with `gh api graphql --paginate --slurp` and returns

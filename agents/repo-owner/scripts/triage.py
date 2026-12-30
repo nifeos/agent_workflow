@@ -3883,6 +3883,9 @@ def selftest():
                                 'timelineItems': {'nodes': []}}}}})
                         query = query_arg[len('query='):]
                         if query.startswith('query Claims'):
+                            if 'mergedAt isCrossRepository author{__typename login} ' not in query:
+                                raise AssertionError(
+                                    'the claims query lacks the pull request fields')
                             if fail_batch:
                                 raise Failure('claim read refused')
                             data = {}
