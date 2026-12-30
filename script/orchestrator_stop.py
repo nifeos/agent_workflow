@@ -33,13 +33,12 @@ true it is the host's shutdown that asks, and every printed line is flushed. In 
 9. It says what still runs, from the runs going and the process table: exit 0 and that the host can
    be powered off, else exit 1. On the exit-0 branch of a person's stop it prints `HANDOVER_OFFER`
    before `POWER_OFF`, so `POWER_OFF` stays the last line. It reads the gate again before that
-   answer, and for another mark it
-   says that the fleet was started again, exit 1. With `shutdown` it reads the table once, with no
-   `LAST_READS` retry sleeps: exit 0 and `the process table cannot be read...` when the table is
-   unreadable; exit 1 and the started-again line when the gate changed; exit 0 and `nothing that
-   the launcher started is running; the shutdown goes on` when nothing is left; else the
-   `still running` lines and `the shutdown goes on: <n> still running`, exit 0. Runs that did not
-   end stay in the state's `interrupted` list.
+   answer, and for another mark it says that the fleet was started again, exit 1. With `shutdown`
+   it reads the table once, with no `LAST_READS` retry sleeps: exit 0 and `the process table cannot
+   be read...` when the table is unreadable; exit 1 and the started-again line when the gate
+   changed; exit 0 and `nothing that the launcher started is running; the shutdown goes on` when
+   nothing is left; else the `still running` lines and `the shutdown goes on: <n> still running`,
+   exit 0. Runs that did not end stay in the state's `interrupted` list.
 
 `gate_line(module, state)` is the gate as `status` prints it: `stopped since <time>`, with
 ` (<reason>)` when the closed gate has a reason, else `started` or `<word> since <time>`.

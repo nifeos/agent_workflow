@@ -104,8 +104,8 @@ def run_gh(args):
 def read_open(gh, trusted, pages=PAGES):
     """The trusted-author open pull request nodes of both organizations, at most `pages` pages.
 
-    Raises `ValueError` when an answer is malformed, when `pages` pages are not enough, or when a
-    node is not an object or its author is not accepted by `trusted` (those nodes are left out).
+    Leaves out a node that is not an object and one whose author `trusted` does not accept. Raises
+    `ValueError` when an answer is malformed or when `pages` pages are not enough.
     """
     query = load_stale().SEARCH_QUERY
     kept = []
@@ -507,3 +507,19 @@ def selftest(expect):
             (edit_code, edit_log, edit_err)),
            ((3, [], 'handover: fleet other is active; o/r#1 is not taken\n'),
             (3, [], 'handover: fleet third is active; o/r#2 is not taken\n')))
+
+    board = [node('o/r#1', fleet='other', commit=old),
+             node('o/r#2', fleet='anvil', commit=ago(10)),
+             node('o/r#3', fleet='third', commit=ago(10))]
+    code, log, out, err = call('anvil', ('o/r#1',), fixed_gh(board), [])
+    expect('handover takes an idle fleet while other fleets are active',
+           (code, log, err), (0, [('o/r#1', 'other', 'anvil')], ''))
+
+    codes = iter([3, 1])
+    code = call('elsewhere', ('o/r#1', 'o/r#2'), no_gh, [], reply=lambda *a: next(codes))[0]
+    expect('handover returns 1 when an edit is refused and another fails', code, 1)
+
+    board = [node('o/r#1', fleet='other', commit=old)]
+    code, log, out, err = call('Anvil', ('O/R#1',), fixed_gh(board), [])
+    expect('handover reads the fleet and the reference without case',
+           (code, log, err), (0, [('o/r#1', 'other', 'anvil')], ''))
