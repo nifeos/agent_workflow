@@ -76,7 +76,8 @@ and `--selftest` of every executable under `agents/<role>/scripts/`.
 The self-test of `script/opencode_junior` runs as one check for each of its parts, at the same time as
 the others: `script/opencode_junior --selftest <part>`. The parts are in
 `script/opencode_junior_selftest.py`, and `script/fixtures/opencode_junior/cases/<part>.txt` lists the
-cases that a part must run. With no part named, `--selftest` runs them all, one after another.
+cases that a part must run. With no part named, `--selftest` runs them all at the same time, and a
+named part runs alone.
 While editing, `script/lint --only <script>...` runs the text checks and the self-tests of the named
 scripts alone: name each script with a self-test that you changed, or that loads or runs a file that
 you changed. A file with no self-test of its own, such as `script/orchestrator_pass.py`, is refused:
@@ -1716,20 +1717,25 @@ merged goes back to `Todo`.
 ### The token ceiling
 
 Every opencode run that `start`, `continue`, `drain` or `junior-start` makes is ended when its
-session has used more than `[budget] session_tokens` tokens, with 150000000 when absent: the sum
-of the session's input, output, reasoning, cache read and cache write tokens and of every session
-below it, over all its runs. Subagents count because the run pays for them. The launcher reads
-opencode's store every 30 seconds, so a run can pass the ceiling by what it uses in that time, and
-ends it with exit 1, the lines `exit stopped: token ceiling` and `error token-ceiling: <total>
-tokens, over [budget] session_tokens = <n>`. A detached run records `stopped: token ceiling` and
-its outcome is `failed`. A store that cannot be read stops nothing and says so once on stderr;
-`probe` has no ceiling, and neither do Claude Code runs, since opencode's store does not hold their
-tokens. Set `session_tokens` under `[budget]` in the host's policy file to change it; it is an
-integer at least 1. `script/opencode_junior status` ends its `policy` line with
-`session_tokens=<n>`. The launcher refuses `continue` and `hand-off` of a session over the ceiling,
-with one line that says how many tokens it has used and to mint a fresh session for what is left.
-After a junior's stop a senior hands what is left to a fresh junior; after a senior's stop a pass
-starts the next senior, as after any senior that ended on a draft with no `WAITING` or `STOP` line
+session has used more than `[budget] session_tokens` weighted input-equivalent tokens, with
+150000000 when absent: the session's input, output, reasoning, cache read and cache write tokens
+and those of every session below it, over all its runs, weighed at the fleet model's Token Pass
+list-price ratios (input 1.0, output 4.0, reasoning 4.0, cache write 1.0, cache read 0.02 of the
+input price). At the Token Pass list prices ($0.15 per million input tokens, $0.60 per million
+output and reasoning tokens, $0.15 per million cache-write tokens and $0.003 per million cache-read
+tokens) the default `150000000` is about $22.50. Subagents count because the run pays for them.
+The launcher reads opencode's store every 30 seconds, so a run can pass the ceiling by what it
+uses in that time, and ends it with exit 1, the lines `exit stopped: token ceiling` and `error
+token-ceiling: <total> weighted tokens, over [budget] session_tokens = <n>`. A detached run
+records `stopped: token ceiling` and its outcome is `failed`. A store that cannot be read stops
+nothing and says so once on stderr; `probe` has no ceiling, and neither do Claude Code runs, since
+opencode's store does not hold their tokens. Set `session_tokens` under `[budget]` in the host's
+policy file to change it; it is an integer at least 1. `script/opencode_junior status` ends its
+`policy` line with `session_tokens=<n>`. The launcher refuses `continue` and `hand-off` of a
+session over the ceiling, with one line that says how many weighted tokens it has used and to mint
+a fresh session for what is left; the stop and refusal lines say `weighted tokens`. After a
+junior's stop a senior hands what is left to a fresh junior; after a senior's stop a pass starts
+the next senior, as after any senior that ended on a draft with no `WAITING` or `STOP` line
 (`script/orchestrator_idle.py`). A `continue` hand-off that already waits for a session over the
 ceiling is refused at each `junior-start`: remove it with `script/opencode_junior withdraw
 <session>` and hand off what is left to a fresh junior.
