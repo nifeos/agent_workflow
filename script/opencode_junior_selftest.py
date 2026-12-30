@@ -2218,11 +2218,11 @@ def model_word(words):
     return words[words.index('--model') + 1] if '--model' in words else None
 
 
-# Names: `routes_fixtures`, `host_routes_fixtures`, `selftest_routes_1` to `selftest_routes_15`
-# and the parts `routes-1` to `routes-15` are provisional, minted 2026-12-30 (UTC) by
-# lane/1002-fast-selftest-parts.
+# Names: `selftest_routes_fixtures`, `selftest_host_routes_fixtures`, `selftest_routes_notes`,
+# `selftest_routes_1` to `selftest_routes_15` and the parts `routes-1` to `routes-15` are
+# provisional, minted 2026-12-30 (UTC) by lane/1002-fast-selftest-parts.
 @contextlib.contextmanager
-def routes_fixtures():
+def selftest_routes_fixtures():
     """The fixtures of the routes cases: a worktree, a brief, a policy, and helpers that run the
     launcher against fake_opencode."""
     script = os.path.abspath(__file__)
@@ -2297,7 +2297,7 @@ def routes_fixtures():
 
 def selftest_routes_1(expect):
     """The detached and foreground continues of the old routes cases."""
-    with routes_fixtures() as f:
+    with selftest_routes_fixtures() as f:
         for label, flags in (('detached', ('--detach',)), ('foreground', ())):
             expect(f'routes: a {label} continue after the host\'s routes are gone',
                    f.continued(f.moved, f.moved, *flags),
@@ -2309,7 +2309,7 @@ def selftest_routes_1(expect):
 
 def selftest_routes_2(expect):
     """The foreground continues of the old routes cases: ledger row, state, --model and Opus."""
-    with routes_fixtures() as f:
+    with selftest_routes_fixtures() as f:
         expect('routes: a foreground continue runs on the ledger row\'s model (#557)',
                f.continued(FLASH_EARLIER),
                (0, FLASH_EARLIER, None, f.plain(FLASH_EARLIER), ''))
@@ -2330,7 +2330,7 @@ def selftest_routes_2(expect):
 
 
 @contextlib.contextmanager
-def host_routes_fixtures():
+def selftest_host_routes_fixtures():
     """A host's two files, a worktree and a brief, and helpers that run the launcher against
     fake_opencode."""
     moved = 'gateway/deepseek-v4.1-flash'
@@ -2451,119 +2451,67 @@ def host_routes_fixtures():
             seen=seen, start=start, words=words, note=note, signed=signed)
 
 
+def selftest_routes_notes(expect, f, roles):
+    """The notes and starts of each role in `roles`."""
+    for role in roles:
+        owner = (f.note + "your own owner string is opencode@h/a. The lane's owner is the one "
+                 'your brief names; use your own string only where the brief tells you to take '
+                 'a lane.')
+        trailing = f.signed.format(f.shipped[role][-4:])
+        only = (f.note + f'you run as {role}, a read-only role: you hold no edit and no shell, '
+                'so you write no file, commit nothing and push nothing. Your last message is '
+                'your report.')
+        expect(f'routes: the notes of {role} are the same text',
+               (launcher_notes(role, 'h', 'a', f'Co-Authored-By: DeepSeek V4.1 Flash '
+                               f'{f.shipped[role][-4:]} <noreply@deepseek.com>', f.shipped[role]),
+                continue_message(f.shipped[role], 'm', role)),
+               ([only] if read_only(role) else [owner, trailing, SCRATCH_NOTE],
+                (only if read_only(role) else trailing) + '\n\nm'))
+        f.start(expect, 'no variable', role, f.shipped[role], flags=('--detach',))
+        f.start(expect, 'no variable, --model', role, FLASH_EARLIER,
+                flags=('--detach', '--model'))
+
+
 def selftest_routes_3(expect):
     """The notes and starts of junior-engineer and research-gatherer."""
-    with host_routes_fixtures() as f:
-        for role in ('junior-engineer', 'research-gatherer'):
-            owner = (f.note + "your own owner string is opencode@h/a. The lane's owner is the one "
-                     'your brief names; use your own string only where the brief tells you to take '
-                     'a lane.')
-            trailing = f.signed.format(f.shipped[role][-4:])
-            only = (f.note + f'you run as {role}, a read-only role: you hold no edit and no shell, '
-                    'so you write no file, commit nothing and push nothing. Your last message is '
-                    'your report.')
-            expect(f'routes: the notes of {role} are the same text',
-                   (launcher_notes(role, 'h', 'a', f'Co-Authored-By: DeepSeek V4.1 Flash '
-                                   f'{f.shipped[role][-4:]} <noreply@deepseek.com>', f.shipped[role]),
-                    continue_message(f.shipped[role], 'm', role)),
-                   ([only] if read_only(role) else [owner, trailing, SCRATCH_NOTE],
-                    (only if read_only(role) else trailing) + '\n\nm'))
-            f.start(expect, 'no variable', role, f.shipped[role], flags=('--detach',))
-            f.start(expect, 'no variable, --model', role, FLASH_EARLIER,
-                    flags=('--detach', '--model'))
+    with selftest_host_routes_fixtures() as f:
+        selftest_routes_notes(expect, f, ('junior-engineer', 'research-gatherer'))
 
 
 def selftest_routes_4(expect):
     """The notes and starts of senior-engineer and technical-writer."""
-    with host_routes_fixtures() as f:
-        for role in ('senior-engineer', 'technical-writer'):
-            owner = (f.note + "your own owner string is opencode@h/a. The lane's owner is the one "
-                     'your brief names; use your own string only where the brief tells you to take '
-                     'a lane.')
-            trailing = f.signed.format(f.shipped[role][-4:])
-            only = (f.note + f'you run as {role}, a read-only role: you hold no edit and no shell, '
-                    'so you write no file, commit nothing and push nothing. Your last message is '
-                    'your report.')
-            expect(f'routes: the notes of {role} are the same text',
-                   (launcher_notes(role, 'h', 'a', f'Co-Authored-By: DeepSeek V4.1 Flash '
-                                   f'{f.shipped[role][-4:]} <noreply@deepseek.com>', f.shipped[role]),
-                    continue_message(f.shipped[role], 'm', role)),
-                   ([only] if read_only(role) else [owner, trailing, SCRATCH_NOTE],
-                    (only if read_only(role) else trailing) + '\n\nm'))
-            f.start(expect, 'no variable', role, f.shipped[role], flags=('--detach',))
-            f.start(expect, 'no variable, --model', role, FLASH_EARLIER,
-                    flags=('--detach', '--model'))
+    with selftest_host_routes_fixtures() as f:
+        selftest_routes_notes(expect, f, ('senior-engineer', 'technical-writer'))
 
 
 def selftest_routes_5(expect):
     """The notes and starts of lane and shepherd."""
-    with host_routes_fixtures() as f:
-        for role in ('lane', 'shepherd'):
-            owner = (f.note + "your own owner string is opencode@h/a. The lane's owner is the one "
-                     'your brief names; use your own string only where the brief tells you to take '
-                     'a lane.')
-            trailing = f.signed.format(f.shipped[role][-4:])
-            only = (f.note + f'you run as {role}, a read-only role: you hold no edit and no shell, '
-                    'so you write no file, commit nothing and push nothing. Your last message is '
-                    'your report.')
-            expect(f'routes: the notes of {role} are the same text',
-                   (launcher_notes(role, 'h', 'a', f'Co-Authored-By: DeepSeek V4.1 Flash '
-                                   f'{f.shipped[role][-4:]} <noreply@deepseek.com>', f.shipped[role]),
-                    continue_message(f.shipped[role], 'm', role)),
-                   ([only] if read_only(role) else [owner, trailing, SCRATCH_NOTE],
-                    (only if read_only(role) else trailing) + '\n\nm'))
-            f.start(expect, 'no variable', role, f.shipped[role], flags=('--detach',))
-            f.start(expect, 'no variable, --model', role, FLASH_EARLIER,
-                    flags=('--detach', '--model'))
+    with selftest_host_routes_fixtures() as f:
+        selftest_routes_notes(expect, f, ('lane', 'shepherd'))
 
 
 def selftest_routes_6(expect):
     """The notes and starts of pull-request-reviewer and repo-owner."""
-    with host_routes_fixtures() as f:
-        for role in ('pull-request-reviewer', 'repo-owner'):
-            owner = (f.note + "your own owner string is opencode@h/a. The lane's owner is the one "
-                     'your brief names; use your own string only where the brief tells you to take '
-                     'a lane.')
-            trailing = f.signed.format(f.shipped[role][-4:])
-            only = (f.note + f'you run as {role}, a read-only role: you hold no edit and no shell, '
-                    'so you write no file, commit nothing and push nothing. Your last message is '
-                    'your report.')
-            expect(f'routes: the notes of {role} are the same text',
-                   (launcher_notes(role, 'h', 'a', f'Co-Authored-By: DeepSeek V4.1 Flash '
-                                   f'{f.shipped[role][-4:]} <noreply@deepseek.com>', f.shipped[role]),
-                    continue_message(f.shipped[role], 'm', role)),
-                   ([only] if read_only(role) else [owner, trailing, SCRATCH_NOTE],
-                    (only if read_only(role) else trailing) + '\n\nm'))
-            f.start(expect, 'no variable', role, f.shipped[role], flags=('--detach',))
-            f.start(expect, 'no variable, --model', role, FLASH_EARLIER,
-                    flags=('--detach', '--model'))
+    with selftest_host_routes_fixtures() as f:
+        selftest_routes_notes(expect, f, ('pull-request-reviewer', 'repo-owner'))
 
 
 def selftest_routes_7(expect):
-    """The notes and starts of organization-steward."""
-    with host_routes_fixtures() as f:
-        for role in ('organization-steward',):
-            owner = (f.note + "your own owner string is opencode@h/a. The lane's owner is the one "
-                     'your brief names; use your own string only where the brief tells you to take '
-                     'a lane.')
-            trailing = f.signed.format(f.shipped[role][-4:])
-            only = (f.note + f'you run as {role}, a read-only role: you hold no edit and no shell, '
-                    'so you write no file, commit nothing and push nothing. Your last message is '
-                    'your report.')
-            expect(f'routes: the notes of {role} are the same text',
-                   (launcher_notes(role, 'h', 'a', f'Co-Authored-By: DeepSeek V4.1 Flash '
-                                   f'{f.shipped[role][-4:]} <noreply@deepseek.com>', f.shipped[role]),
-                    continue_message(f.shipped[role], 'm', role)),
-                   ([only] if read_only(role) else [owner, trailing, SCRATCH_NOTE],
-                    (only if read_only(role) else trailing) + '\n\nm'))
-            f.start(expect, 'no variable', role, f.shipped[role], flags=('--detach',))
-            f.start(expect, 'no variable, --model', role, FLASH_EARLIER,
-                    flags=('--detach', '--model'))
+    """Every startable role is named, and the notes and starts of organization-steward."""
+    with selftest_host_routes_fixtures() as f:
+        # A new role also goes into one of `routes-3` to `routes-7` and one of `routes-9` to
+        # `routes-11`.
+        expect('routes: the parts name every role that can be started',
+               sorted(role for role in ROLES if ROLES[role]['mode'] in ('primary', 'all')),
+               ['junior-engineer', 'lane', 'organization-steward', 'pull-request-reviewer',
+                'repo-owner', 'research-gatherer', 'senior-engineer', 'shepherd',
+                'technical-writer'])
+        selftest_routes_notes(expect, f, ('organization-steward',))
 
 
 def selftest_routes_8(expect):
     """The replacing note, the moved-role starts and the role that did not move."""
-    with host_routes_fixtures() as f:
+    with selftest_host_routes_fixtures() as f:
         expect('routes: the replacing note', trailer_note('T', True),
                f.note + 'sign every commit with exactly this trailer, as its last line: T. This '
                'host runs your role on another model than the shipped one, so this trailer '
@@ -2578,7 +2526,7 @@ def selftest_routes_8(expect):
 
 def selftest_routes_9(expect):
     """Every role moved: junior-engineer, research-gatherer and senior-engineer."""
-    with host_routes_fixtures() as f:
+    with selftest_host_routes_fixtures() as f:
         f.use(f.route, 3)
         f.use(f.settings, 3)
         for role in ('junior-engineer', 'research-gatherer', 'senior-engineer'):
@@ -2588,7 +2536,7 @@ def selftest_routes_9(expect):
 
 def selftest_routes_10(expect):
     """Every role moved: lane, shepherd and technical-writer."""
-    with host_routes_fixtures() as f:
+    with selftest_host_routes_fixtures() as f:
         f.use(f.route, 3)
         f.use(f.settings, 3)
         for role in ('lane', 'shepherd', 'technical-writer'):
@@ -2598,7 +2546,7 @@ def selftest_routes_10(expect):
 
 def selftest_routes_11(expect):
     """Every role moved: pull-request-reviewer, organization-steward and repo-owner."""
-    with host_routes_fixtures() as f:
+    with selftest_host_routes_fixtures() as f:
         f.use(f.route, 3)
         f.use(f.settings, 3)
         for role in ('pull-request-reviewer', 'organization-steward', 'repo-owner'):
@@ -2608,7 +2556,7 @@ def selftest_routes_11(expect):
 
 def selftest_routes_12(expect):
     """Continues of sessions that began on the shipped or host route, and a queued start."""
-    with host_routes_fixtures() as f:
+    with selftest_host_routes_fixtures() as f:
         session = mint_session()
         f.ids.mint(f.env['AGENT_WORKFLOW_LEDGER'], None, 'opencode', handle=session, model=FLASH,
                    agent_type=AGENT)
@@ -2653,7 +2601,7 @@ def selftest_routes_12(expect):
 
 def selftest_routes_13(expect):
     """`check`, `agent`, the absent repo-owner file and the two step-2 cases."""
-    with host_routes_fixtures() as f:
+    with selftest_host_routes_fixtures() as f:
         shutil.copytree(ROOT, f.copy, ignore=shutil.ignore_patterns('.git', '__pycache__'))
 
         def contents():
@@ -2694,7 +2642,7 @@ def selftest_routes_13(expect):
 
 def selftest_routes_14(expect):
     """Both steps and both undos of the runbook for repo-owner."""
-    with host_routes_fixtures() as f:
+    with selftest_host_routes_fixtures() as f:
         for position, step, order in (
                 (1, 1, (f.route, f.settings)), (2, 2, (f.route, f.settings)),
                 (3, 1, (f.settings, f.route)), (4, 2, (f.route, f.settings)),
@@ -2710,7 +2658,7 @@ def selftest_routes_14(expect):
 
 def selftest_routes_15(expect):
     """Both steps and both undos of the runbook for junior-engineer, and the cost of a run."""
-    with host_routes_fixtures() as f:
+    with selftest_host_routes_fixtures() as f:
         for position, step, order in (
                 (1, 1, (f.route, f.settings)), (2, 2, (f.route, f.settings)),
                 (3, 1, (f.settings, f.route)), (4, 2, (f.route, f.settings)),
@@ -3807,11 +3755,11 @@ def selftest_chain(expect):
                 os.environ[name] = value
 
 
-# Names: `seat_requests_fixtures`, `selftest_seat_requests_1` to `selftest_seat_requests_11`
-# and the parts `seat-requests-1` to `seat-requests-11` are provisional, minted 2026-12-30 (UTC)
-# by lane/1002-fast-selftest-parts.
+# Names: `selftest_seat_requests_fixtures`, `selftest_seat_requests_1` to
+# `selftest_seat_requests_11` and the parts `seat-requests-1` to `seat-requests-11` are provisional,
+# minted 2026-12-30 (UTC) by lane/1002-fast-selftest-parts.
 @contextlib.contextmanager
-def seat_requests_fixtures():
+def selftest_seat_requests_fixtures():
     """The fixtures of the seat-request cases: a seat's policy, a stand-in `gh`, a worktree and a
     brief, and helpers that run the launcher. A launched repo-owner seat queues a senior's start
     that outlives it (`--request`, #166): it is recorded and never run inside the seat, `drain`
@@ -3994,11 +3942,6 @@ sys.exit(1)
         asked = lambda n: read(n + '.out').rpartition('\nrequested ')[2]
         queued = lambda position: ('0', f'orchestrator: queued {position} ({REQUESTED_REASON})')
 
-        def empty():
-            with orchestrator.locked(state_path):
-                orchestrator.save_state(state_path, dict(orchestrator.load_state(state_path),
-                                                         queue=[]))
-
         put_issues(7, 8, 9)
         put_test4()
         put_brief()
@@ -4007,7 +3950,7 @@ sys.exit(1)
             bindir=bindir, env=env, run=run, read=read, result=result, call=call, ask=ask,
             inside=inside, put_issues=put_issues, put_test4=put_test4, put_brief=put_brief,
             unreadable=unreadable, orchestrator=orchestrator, state_path=state_path, queue=queue,
-            folder=folder, copies=copies, asked=asked, queued=queued, empty=empty)
+            folder=folder, copies=copies, asked=asked, queued=queued)
     finally:
         for name, value in previous.items():
             if value is None:
@@ -4019,7 +3962,7 @@ sys.exit(1)
 
 def selftest_seat_requests_1(expect):
     """A seat queues a start on a free slot, and none runs."""
-    with seat_requests_fixtures() as f:
+    with selftest_seat_requests_fixtures() as f:
         f.inside(SEAT_ROLE, 'seat', [
             f.call('first', *f.ask('--issue', 'o/r#7')), f.call('status', 'status')])
         owner = f'opencode@{local_host()}/{f.read("seat-me")}'
@@ -4033,7 +3976,7 @@ def selftest_seat_requests_1(expect):
 
 def selftest_seat_requests_2(expect):
     """A second start on the issue is refused, one on a pull request queued."""
-    with seat_requests_fixtures() as f:
+    with selftest_seat_requests_fixtures() as f:
         f.inside(SEAT_ROLE, 'seat', [
             f.call('first', *f.ask('--issue', 'o/r#7')),
             f.call('again', *f.ask('--issue', 'o/r#7')),
@@ -4046,7 +3989,7 @@ def selftest_seat_requests_2(expect):
 
 def selftest_seat_requests_3(expect):
     """The bound of the seat counts what it queued, and leaves no copy."""
-    with seat_requests_fixtures() as f:
+    with selftest_seat_requests_fixtures() as f:
         f.inside(SEAT_ROLE, 'seat', [
             f.call('first', *f.ask('--issue', 'o/r#7')),
             f.call('second', *f.ask('--pull-request', 'o/r#8')),
@@ -4060,7 +4003,7 @@ def selftest_seat_requests_3(expect):
 
 def selftest_seat_requests_4(expect):
     """Drain starts it once the seat has ended, with the copied brief."""
-    with seat_requests_fixtures() as f:
+    with selftest_seat_requests_fixtures() as f:
         f.inside(SEAT_ROLE, 'seat', [
             f.call('first', *f.ask('--issue', 'o/r#7')), f'rm {f.q(f.brief)}'])
         first = f.asked('first')
@@ -4091,7 +4034,7 @@ def selftest_seat_requests_4(expect):
 
 def selftest_seat_requests_5(expect):
     """Drain drops an issue that no lane may start on any more: not-open."""
-    with seat_requests_fixtures() as f:
+    with selftest_seat_requests_fixtures() as f:
         f.put_issues(7)
         f.put_test4()
         f.put_brief()
@@ -4107,7 +4050,7 @@ def selftest_seat_requests_5(expect):
 
 def selftest_seat_requests_6(expect):
     """Drain drops an issue that no lane may start on any more: not-ready."""
-    with seat_requests_fixtures() as f:
+    with selftest_seat_requests_fixtures() as f:
         f.put_issues(7)
         f.put_test4()
         f.put_brief()
@@ -4124,7 +4067,7 @@ def selftest_seat_requests_6(expect):
 
 def selftest_seat_requests_7(expect):
     """Drain drops an issue that no lane may start on any more: test-4."""
-    with seat_requests_fixtures() as f:
+    with selftest_seat_requests_fixtures() as f:
         f.put_issues(7)
         f.put_test4()
         f.put_brief()
@@ -4140,7 +4083,7 @@ def selftest_seat_requests_7(expect):
 
 def selftest_seat_requests_8(expect):
     """Drain drops an issue that no lane may start on any more: not-json."""
-    with seat_requests_fixtures() as f:
+    with selftest_seat_requests_fixtures() as f:
         f.put_issues(7)
         f.put_test4()
         f.put_brief()
@@ -4156,7 +4099,7 @@ def selftest_seat_requests_8(expect):
 
 def selftest_seat_requests_9(expect):
     """The same reading refuses the request itself, and the bound counts one owner's rows."""
-    with seat_requests_fixtures() as f:
+    with selftest_seat_requests_fixtures() as f:
         f.put_issues(7)
         f.put_test4('MERGED')
         f.inside(SEAT_ROLE, 'taken', [f.call('taken', *f.ask('--issue', 'o/r#7'))])
@@ -4178,7 +4121,7 @@ def selftest_seat_requests_9(expect):
 
 def selftest_seat_requests_10(expect):
     """The form, the repository and the parent are held."""
-    with seat_requests_fixtures() as f:
+    with selftest_seat_requests_fixtures() as f:
         f.put_issues(7)
         f.put_test4()
         f.put_brief()
@@ -4209,7 +4152,7 @@ def selftest_seat_requests_10(expect):
 
 def selftest_seat_requests_11(expect):
     """No other role and no caller outside a seat may ask."""
-    with seat_requests_fixtures() as f:
+    with selftest_seat_requests_fixtures() as f:
         f.put_issues(7)
         f.put_test4()
         f.put_brief()
