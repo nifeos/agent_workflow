@@ -149,9 +149,10 @@ that `script/stranger_run` leaves in its logs directory (`journal.md`), the repo
 the repository's `docs/stranger-test.md`, and in a workspace the page of each package the stranger
 used and the root page. It records the assessment as a `| Point | Outcome | Why |` table in the pull
 request that records the run, or after the `Result of that run:` paragraph of
-`docs/stranger-test.md`, files each finding of the report, and each `missed` or `went wrong` point
-that the report does not hold, in that repository as `skills/writing/SKILL.md`, "Filing an issue",
-says, and never changes the stranger's report, which is committed as written. The calling lane
+`docs/stranger-test.md`, and files each finding of the report, and each `missed` or `went wrong`
+point that the report does not hold, in that repository as `skills/writing/SKILL.md`, "Filing an
+issue", says: a small finding that the pull request does not fix is a line on the repository's one
+open cleanup issue. It never changes the stranger's report, which is committed as written. The calling lane
 commits that report beside the repository's `docs/stranger-test.md`, sets `Last run:` there only
 after the second step is written, and summarizes the result. `script/stranger_run --probe` checks
 the isolation alone.
