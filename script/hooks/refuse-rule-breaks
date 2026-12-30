@@ -348,7 +348,7 @@ RULES = {
         "waited on (nifeos/agent_workflow#294)",
         "start it with `script/opencode_junior start`; a plan or final review is a "
         "`pull-request-reviewer` started with `--agent pull-request-reviewer --parent <your "
-        "agent id>` and the reviewer's model, as agents/lane.md says"),
+        "agent id>` and the reviewer's model, as agents/tasks/senior-engineer/specify.md says"),
     "kill-by-name": (
         "never `pkill`, `killall`, `killall5`, `skill` or `fuser -k` (`--kill`), and never "
         "`xargs` into one",

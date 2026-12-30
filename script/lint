@@ -75,7 +75,7 @@ and `main` only with arguments that it refuses or with stand-ins for `scan` and
 `.opencode/agents/` and `skills/`, since an agent reads such a file whole and pays for it at every
 call. The unit is characters, not bytes. A file may have `MAXIMUM_CHARACTERS`. `OVER_LIMIT` lists
 the files that had more when the rule came, each with its size then, rounded up to a whole
-`STEP_CHARACTERS` (the two names of the senior's definition have one number):
+`STEP_CHARACTERS`:
 
 - a listed file may not grow past its number;
 - a number that is two steps or more above its file is itself a problem, and so is an entry whose
@@ -87,6 +87,12 @@ leaves room for two lanes that change one file at the same time. The copies unde
 are not read, since each follows its source. `size_problems`, `check_size`, `sized_files`,
 `MAXIMUM_CHARACTERS`, `STEP_CHARACTERS` and `OVER_LIMIT` are provisional names, minted 2026-12-28
 (UTC) in nifeos/agent_workflow#829.
+
+A definition may be split into a core and one file per task under `agents/tasks/<role>/`, paired with
+`agents/<role>.md` and with its alias in `SAME_AGENT`. A core with any one of its task files may have
+`CORE_TASK_CHARACTERS` characters; a missing core is a problem. `TASK_DIRECTORY`,
+`CORE_TASK_CHARACTERS`, `task_pairs` and `task_size_problems` are provisional names, minted 2026-12-29
+(UTC) in nifeos/agent_workflow#831.
 
 When `script/hooks/refuse-rule-breaks` exists, it must be executable and pass its own `--selftest`;
 `script/lint --selftest` tests the checker only and does not run it. Likewise, when
@@ -167,7 +173,7 @@ TEXT_COLOR = re.compile(r"""colou?r["'\]\=:,\s]+#?([0-9a-fA-F]{6})(?![0-9a-fA-F]
 ROLE_FORMS = (
     (re.compile(r"\bWAITING (?:(?:\S+ )?on )?(?:the )?maintainer\b"),
      "name the orchestrator, the principal or the architect, and only where a step answers the "
-     "wait (agents/senior-engineer.md, step 9)"),
+     "wait (agents/tasks/senior-engineer/ready-and-arm.md, step 9)"),
     (re.compile(r"\bneeds-maintainer\b"), "the label is needs-orchestrator (nifeos/nife#5188)"),
     (re.compile(r"\bMAINTAINER (?=<|https?://)"), "the report prefix is ORCHESTRATOR"),
     (re.compile(r"([`'\"])maintainer\1"), "the route is orchestrator"),
@@ -182,13 +188,13 @@ COLOR_EXCEPTIONS = (
 )
 # The most characters of one definition, task file or skill (nifeos/agent_workflow#771).
 MAXIMUM_CHARACTERS = 16000
+CORE_TASK_CHARACTERS = 28000
+TASK_DIRECTORY = os.path.join("agents", "tasks")
 STEP_CHARACTERS = 1000
 # The files over MAXIMUM_CHARACTERS when the rule came. A number only falls, and no entry is added.
 OVER_LIMIT = {
-    "agents/lane.md": 58000,
     "agents/pull-request-reviewer.md": 45000,
     "agents/repo-owner.md": 108000,
-    "agents/senior-engineer.md": 58000,
     "agents/shepherd.md": 31000,
     "skills/queue/SKILL.md": 117000,
     "skills/writing/SKILL.md": 26000,
@@ -383,6 +389,48 @@ def size_problems(root, over_limit=None):
         problems += check_size(relative, size, listed.get(relative))
     return problems + [f"{path}: listed in OVER_LIMIT and gone; remove its entry from script/lint"
                        for path in sorted(set(listed) - seen)]
+
+
+def task_pairs(root):
+    """Yield `(core, task)` relative paths for each task file and its core."""
+    aliases = {}
+    for alias, definition in SAME_AGENT:
+        aliases.setdefault(definition, []).append(alias)
+    directory = os.path.join(root, TASK_DIRECTORY)
+    if not os.path.isdir(directory):
+        return
+    for role in sorted(os.listdir(directory)):
+        folder = os.path.join(directory, role)
+        if not os.path.isdir(folder):
+            continue
+        core = os.path.join("agents", role + ".md")
+        for filename in sorted(os.listdir(folder)):
+            if not filename.endswith(".md"):
+                continue
+            task = os.path.join(TASK_DIRECTORY, role, filename)
+            yield core, task
+            for alias in sorted(aliases.get(core, [])):
+                yield alias, task
+
+
+def task_size_problems(root):
+    """The size problems of each core and its task files under `root`."""
+    problems = []
+    for core, task in task_pairs(root):
+        core_path = os.path.join(root, core)
+        if not os.path.isfile(core_path):
+            problems.append(f"{core}: the definition of {task} is missing")
+            continue
+        with open(core_path, encoding="utf-8") as handle:
+            core_size = len(handle.read())
+        with open(os.path.join(root, task), encoding="utf-8") as handle:
+            task_size = len(handle.read())
+        size = core_size + task_size
+        if size > CORE_TASK_CHARACTERS:
+            problems.append(
+                f"{task}: {size} characters with its core {core}, over the limit of "
+                f"{CORE_TASK_CHARACTERS}; move text to the file where it is needed, or cut it")
+    return problems
 
 
 def palette_copy_problems(root, run=subprocess.run):
@@ -657,6 +705,7 @@ def scan(root, jobs=None, only=None):
     problems += label_problems(root)
     problems += role_name_problems(root)
     problems += size_problems(root)
+    problems += task_size_problems(root)
     for alias, definition in SAME_AGENT:
         a, d = os.path.join(root, alias), os.path.join(root, definition)
         if os.path.isfile(a) and os.path.isfile(d):
@@ -997,6 +1046,55 @@ def size_details():
     ]
 
 
+def task_details():
+    """Task-size cases 1 to 6: the limit, the per-file limit, the missing core and the alias."""
+    def scratch(files):
+        tmp = tempfile.TemporaryDirectory()
+        for relative, size in files.items():
+            path = os.path.join(tmp.name, relative)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("a" * size)
+        return tmp
+
+    results = []
+    with scratch({"agents/other.md": 16000,
+                  "agents/tasks/other/task.md": 12000}) as tmp:
+        results.append((
+            "task 1: a core of 16000 with a task of 12000 passes",
+            task_size_problems(tmp), []))
+    with scratch({"agents/other.md": 16000,
+                  "agents/tasks/other/task.md": 12001}) as tmp:
+        results.append((
+            "task 2: a task of 12001 fails with its core",
+            task_size_problems(tmp),
+            ["agents/tasks/other/task.md: 28001 characters with its core agents/other.md, over "
+             "the limit of 28000; move text to the file where it is needed, or cut it"]))
+        results.append((
+            "task 6: scan reports a task over the limit with its core",
+            len([line for line in scan(tmp, 1)
+                 if line.startswith("agents/tasks/other/task.md: 28001 ")]), 1))
+    with scratch({"agents/other.md": 16000,
+                  "agents/tasks/other/task.md": 16001}) as tmp:
+        results.append((
+            "task 3: a task of 16001 also fails the per-file limit",
+            [line.split("; ")[0] for line in size_problems(tmp)
+             if line.startswith("agents/tasks/other/task.md: 16001 ")],
+            ["agents/tasks/other/task.md: 16001 characters, over the limit of 16000"]))
+    with scratch({"agents/tasks/orphan/task.md": 10}) as tmp:
+        results.append((
+            "task 4: a task with no core reports the missing definition",
+            task_size_problems(tmp),
+            ["agents/orphan.md: the definition of agents/tasks/orphan/task.md is missing"]))
+    with scratch({"agents/tasks/senior-engineer/task.md": 10}) as tmp:
+        results.append((
+            "task 5: the alias is paired with its role's task",
+            list(task_pairs(tmp)),
+            [("agents/senior-engineer.md", "agents/tasks/senior-engineer/task.md"),
+             ("agents/lane.md", "agents/tasks/senior-engineer/task.md")]))
+    return results
+
+
 def selftest():
     good = "---\nname: shepherd\ndescription: >-\n  Carries pull requests.\nmodel: sonnet\nskills:\n  - queue\n---\n\nThe lane's branch.\n"
     cases = [
@@ -1233,7 +1331,7 @@ def selftest():
             bad += 1
 
     for group in (list_details, problem_details, bound_details, alone_details,
-                  argument_details, only_details, exception_details, size_details):
+                  argument_details, only_details, exception_details, size_details, task_details):
         for label, got, want in group():
             if got != want:
                 print(f"lint selftest: {label}: {got!r}, want {want!r}", file=sys.stderr)
