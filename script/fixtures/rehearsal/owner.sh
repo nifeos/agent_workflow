@@ -188,7 +188,7 @@ while read -r N; do
     if ! awk 'NR == 1 { split($2, slots, "/"); exit !(slots[1] + 0 < slots[2] + 0) }' \
             "$OUT/status-before-$N"; then
         # rehearsal: the numbers left are written down; a model names them in its ledger, and
-        # also requests one start first, which selftest_seat_requests covers
+        # also requests one start first, which selftest_seat_requests_1 covers
         { echo "$N"; cat; } > "$OUT/not-done"
         break
     fi

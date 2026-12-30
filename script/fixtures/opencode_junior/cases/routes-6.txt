@@ -1,0 +1,6 @@
+routes: the notes of pull-request-reviewer are the same text
+routes: no variable: pull-request-reviewer
+routes: no variable, --model: pull-request-reviewer
+routes: the notes of repo-owner are the same text
+routes: no variable: repo-owner
+routes: no variable, --model: repo-owner
