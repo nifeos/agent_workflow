@@ -12,7 +12,7 @@
     triage.py inbox <owner>/<repo> [--dry-run] triage the inbox within the configured budget
     triage.py missing <owner>/<repo>           incomplete trusted issues for the owner to fill
     triage.py claimed <owner>/<repo>           assigned issues whose standing claim has lapsed
-    triage.py escaped <owner>/<repo>         open escaped defects lacking a required field
+    triage.py escaped <owner>/<repo>           open escaped defects lacking a required field
     triage.py migrate <owner>/<repo> --dry-run | --write <count>
                                                fill in the Priority and type of triaged issues
     triage.py set-priority <owner>/<repo> <N> --priority <word> --reason <why>
@@ -5589,6 +5589,41 @@ def selftest():
             rc_label, _, _ = run_main(['escaped', 'o/r', '--label', 'escaped-defect'], fake)
             cases.append(('escaped refuses an issue number and --label',
                           (rc_number, rc_label), (2, 2)))
+
+            fixture_cutoff = [
+                issue(211, '2026-12-30T23:59:59Z', escaped_no_caught,
+                      label_names=('escaped-defect',)),
+                issue(212, '2026-12-31T00:00:00Z', escaped_no_caught,
+                      label_names=('escaped-defect',)),
+            ]
+            fake, recorded = fake_inbox(fixture_cutoff)
+            rc, out, _ = run_main(['missing', 'o/r'], fake)
+            cases.append(('missing does not require Should have caught before the cutoff',
+                          (rc, out.splitlines()),
+                          (0, ['#212 missing: Should have caught'])))
+            fake, recorded = fake_inbox(fixture_cutoff)
+            rc, out, _ = run_main(['inbox', 'o/r'], fake)
+            cases.append(
+                ('inbox comments Should have caught only from the cutoff',
+                 (rc,
+                  called(recorded, 'issue', 'comment', '212', '-R', 'o/r', '--body',
+                         'Triage: missing Should have caught.'),
+                  [call for call in recorded
+                   if call[:3] == ('issue', 'comment', '211')]),
+                 (0, True, [])))
+            cases.append((
+                'for_owner keeps a held old escaped defect without Should have caught',
+                [item['number'] for item in for_owner(
+                    'o/r', [issue(213, '2026-12-30T23:59:59Z', escaped_no_caught,
+                                  label_names=('escaped-defect', 'needs-bench'))],
+                    labels, fleet_trust, settings)], [213]))
+            cases.append((
+                'for_owner keeps a commented old escaped defect without Should have caught',
+                [item['number'] for item in for_owner(
+                    'o/r', [issue(214, '2026-12-30T23:59:59Z', escaped_no_caught,
+                                  label_names=('escaped-defect',),
+                                  comments=[comment('Triage: missing Should have caught.')])],
+                    labels, fleet_trust, settings)], [214]))
 
             fixture_n = [
                 issue(65, '2026-12-19T00:00:00Z', form_body(elements, form_values),

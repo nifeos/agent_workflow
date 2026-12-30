@@ -53,8 +53,9 @@ An issue filed through the API skips the form. The repository owner runs `triage
 <owner>/<repo>` in the triage step of every turn; it reports each open issue with the label
 `escaped-defect` created on or after 2026-12-31 that lacks Severity, Origin or Should have caught.
 For an `outside author, comment, do not edit` line, the owner does not edit the body; it comments
-the exact text, as "Who files, and who completes" says of a lane. It posts no second comment: when
-a trusted comment on the issue already gives the text, it leaves the line.
+the exact text, as "Who files, and who completes" says of a lane. It posts no second comment on
+either line: when a trusted comment already gives the text, or already says that the owner cannot
+fill the field, it leaves the line.
 
 The form asks no Priority. In the same step, set the issue's native `Priority` field with
 `triage.py set-priority <owner>/<repo> <N> --priority <word> --reason "filed as an escaped defect"`:
@@ -128,6 +129,10 @@ When the bug lies in how two pull requests meet, name the later one: its review 
 could have seen both. When the bug came in with no pull request, put
 `<owner>/<repo>@<sha7> (no pull request); senior: none` in the Origin field. When blame cannot
 settle the pull request, put `unknown (<why, in one clause>)` in the Origin field.
+
+Should have caught is the earliest step that had in front of it what it needed to see the
+defect; `STEPS` in `script/agent_id` names the steps and says what each does. When Origin is
+`unknown`, judge it from the defect alone.
 
 ## Who files, and who completes
 
