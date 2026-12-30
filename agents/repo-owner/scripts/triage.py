@@ -12,6 +12,7 @@
     triage.py inbox <owner>/<repo> [--dry-run] triage the inbox within the configured budget
     triage.py missing <owner>/<repo>           incomplete trusted issues for the owner to fill
     triage.py claimed <owner>/<repo>           assigned issues whose standing claim has lapsed
+    triage.py escaped <owner>/<repo>           open escaped defects lacking a required field
     triage.py migrate <owner>/<repo> --dry-run | --write <count>
                                                fill in the Priority and type of triaged issues
     triage.py set-priority <owner>/<repo> <N> --priority <word> --reason <why>
@@ -151,9 +152,10 @@ labelled fields gets the configured primary ready label even when it carries a h
 incomplete issue already carrying a `Triage: missing` comment that counts is skipped; once its
 fields are added, by its author or its owner, a later run labels it, comment or not. A fleet-agent
 issue with a trusted `Triage: missing` comment is left for the owner, as a human-filed one is. An
-issue labelled `escaped-defect` is also missing Severity when the body lacks a Severity field and
-Origin when it lacks an Origin field, read in the same two shapes; `Triage: missing` names them
-first, in the order Severity, Origin, Customer, Driver, Scope, Acceptance, Dependencies.
+issue labelled `escaped-defect` is also missing Severity, Origin or Should have caught when the
+body lacks that field, read in the same two shapes; Should have caught is not required of an issue
+created before `ESCAPED_CHECK_SINCE`. `Triage: missing` names them first, in the order Severity,
+Origin, Should have caught, Customer, Driver, Scope, Acceptance, Dependencies.
 
 An escaped defect with no field takes its first level from its Severity (`high`, `medium` or `low`):
 `urgent` for `high`, else the Severity. No level comes from the body, and a set field is never
@@ -223,6 +225,15 @@ before the budget check and does not count against it. An accepted issue whose a
 count against the budget, because the owner fills only issues authored by a trusted author and must
 not edit its body. The owner fills those issues' fields from what they already say before `inbox`
 runs (`agents/repo-owner.md`, "Triage").
+
+`escaped` prints `#<number> missing: <names>` for each open issue with the label `escaped-defect`
+created on or after `ESCAPED_CHECK_SINCE` (`2026-12-31T00:00:00Z`) whose body lacks Severity, Origin
+or Should have caught, oldest first, and changes nothing. An issue that is not accepted prints
+`#<number> untrusted intake` and its body is not read. When the author is not trusted and the issue
+is accepted, it prints `#<number> outside author, comment, do not edit: <names>` instead, because
+the owner comments the exact text and does not edit the body. Issues created before that time are
+not reported: they are not filled in afterwards. The repository owner runs it in the triage step of
+every turn (`skills/escaped-defects/SKILL.md`).
 
 `claimed` reports assigned issues whose standing claim has lapsed, and changes nothing. It prints
 `#<number> <title> claim lapsed: <detail>` for an assigned issue whose lane pull request is merged
@@ -470,7 +481,9 @@ ESCAPED_FORM = os.path.normpath(os.path.join(
 ESCAPED_FIELDS = (
     ('Severity', ('severity',)),
     ('Origin', ('origin',)),
+    ('Should have caught', ('should have caught',)),
 )
+ESCAPED_CHECK_SINCE = '2026-12-31T00:00:00Z'
 # The value of `viewerCanSetFields` is not used. The word `viewer` keeps this read on the login's
 # token (`WHO_ASKS` in `script/gh_reads.py`): a token that cannot see the Priority field gets an
 # answer without it and no error, which reads as unset.
@@ -964,18 +977,22 @@ def by_priority(issue, waiting=None, repo=None):
                                (waiting or {}).get('order') or {})
 
 
-def missing_fields(body, labels=()):
+def escaped_missing(body):
+    """The canonical escaped-defect field names the body lacks, in form order."""
+    return [name for name, names_ in ESCAPED_FIELDS if not field_text(body, names_)]
+
+
+def missing_fields(body, labels=(), created=None):
     """The canonical field names, in form order, that the body does not carry.
 
-    An escaped defect's Severity and Origin are missing when the body lacks them. Priority is
-    never reported missing."""
-    escaped = ESCAPED_DEFECT_LABEL in labels
-    absent = []
-    if escaped:
-        for name, names_ in ESCAPED_FIELDS:
-            if field_text(body, names_):
-                continue
-            absent.append(name)
+    An escaped defect's Severity, Origin and Should have caught are missing when the body
+    lacks them; Should have caught is not required of an issue created before
+    ESCAPED_CHECK_SINCE. Priority is never reported missing."""
+    absent = escaped_missing(body) if ESCAPED_DEFECT_LABEL in labels else []
+    if 'Should have caught' in absent:
+        when = comment_time(created)
+        if when is not None and when < comment_time(ESCAPED_CHECK_SINCE):
+            absent.remove('Should have caught')
     for name, names_ in FIELDS:
         if field_text(body, names_):
             continue
@@ -1464,9 +1481,10 @@ def for_owner(repo, items, labels, trusted, settings, current=None):
     for issue in untriaged(items, labels):
         if not issue_accepted(repo, issue, trusted):
             continue
-        if is_held(issue, labels) and missing_fields(issue.get('body'), names(issue)):
+        if is_held(issue, labels) and missing_fields(issue.get('body'), names(issue),
+                                                     created=issue.get('createdAt')):
             continue
-        if (missing_fields(issue.get('body'), names(issue))
+        if (missing_fields(issue.get('body'), names(issue), created=issue.get('createdAt'))
                 and has_triage_comment(issue, trusted)
                 and not is_fleet_agent(issue, trusted, settings, repo=repo, current=current)):
             continue
@@ -1680,7 +1698,8 @@ def inbox(repo, settings, dry_run=False):
         if not issue_accepted(repo, issue, trusted):
             print(f'#{number} untrusted intake')
             continue
-        absent = missing_fields(issue.get('body'), names(issue))
+        absent = missing_fields(issue.get('body'), names(issue),
+                                created=issue.get('createdAt'))
         if not absent:
             if dry_run:
                 primary = labels['primary_ready']
@@ -1880,7 +1899,8 @@ def missing(repo, settings):
             break
         if is_held(issue, labels):
             continue
-        absent = missing_fields(issue.get('body'), names(issue))
+        absent = missing_fields(issue.get('body'), names(issue),
+                                created=issue.get('createdAt'))
         if not absent:
             continue
         if (has_triage_comment(issue, trusted)
@@ -1888,6 +1908,28 @@ def missing(repo, settings):
             continue
         print(f"#{issue['number']} missing: {', '.join(absent)}")
         shown += 1
+    return 0
+
+
+def escaped(repo, settings):
+    """Print open escaped-defect issues created since the change that lack a required field."""
+    trusted = trust.load_trust(settings, run=gh)
+    since = comment_time(ESCAPED_CHECK_SINCE)
+    for issue in issues(repo):
+        if ESCAPED_DEFECT_LABEL not in names(issue):
+            continue
+        if created_at(issue) < since:
+            continue
+        if not issue_accepted(repo, issue, trusted):
+            print(f"#{issue['number']} untrusted intake")
+            continue
+        absent = escaped_missing(issue.get('body'))
+        if not absent:
+            continue
+        if not issue_author_trusted(issue, trusted):
+            print(f"#{issue['number']} outside author, comment, do not edit: {', '.join(absent)}")
+            continue
+        print(f"#{issue['number']} missing: {', '.join(absent)}")
     return 0
 
 
@@ -2028,8 +2070,8 @@ def main(argv):
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument('command',
                         choices=('list', 'ready', 'blockers', 'revisit', 'label', 'security',
-                                 'hold', 'release', 'inbox', 'missing', 'claimed', 'migrate',
-                                 'set-priority'))
+                                 'hold', 'release', 'inbox', 'missing', 'claimed', 'escaped',
+                                 'migrate', 'set-priority'))
     parser.add_argument('repo')
     parser.add_argument('number', nargs='?', type=int)
     parser.add_argument('--label')
@@ -2042,7 +2084,7 @@ def main(argv):
     except SystemExit:
         print(usage, file=sys.stderr)
         return 2
-    if args.command in ('inbox', 'missing', 'blockers', 'claimed', 'revisit') and (
+    if args.command in ('inbox', 'missing', 'blockers', 'claimed', 'revisit', 'escaped') and (
             args.number is not None or args.label is not None):
         print(usage, file=sys.stderr)
         return 2
@@ -2087,6 +2129,8 @@ def main(argv):
         if args.command == 'set-priority':
             return set_priority_level(args.repo, args.number, args.priority, args.reason,
                                       settings)
+        if args.command == 'escaped':
+            return escaped(args.repo, settings)
         if args.command == 'list':
             trusted = trust.load_trust(settings, run=gh)
             for issue in untriaged(issues(args.repo), labels):
@@ -2311,23 +2355,48 @@ def selftest():
     escaped_values = {
         'Severity': escaped_elements[0]['options'][0],
         'Origin': 'nifeos/agent_workflow#1 (merge abc1234); senior: Claude Opus 5.5',
+        'Should have caught': 'code-review',
         'Customer': 'a user', 'Driver': 'the scheduler', 'Scope': 'triage',
         'Acceptance': 'the label', 'Dependencies': 'none'}
     escaped_body = form_body(escaped_elements, escaped_values)
+    agent_id_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                 '..', '..', '..', 'script', 'agent_id')
+    saved_bytecode = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        agent_id_loader = importlib.machinery.SourceFileLoader('agent_id', agent_id_path)
+        agent_id_spec = importlib.util.spec_from_loader('agent_id', agent_id_loader)
+        agent_id = importlib.util.module_from_spec(agent_id_spec)
+        agent_id_loader.exec_module(agent_id)
+    finally:
+        sys.dont_write_bytecode = saved_bytecode
+    caught_element = next(e for e in escaped_elements if e['label'] == 'Should have caught')
+    old_escaped_body = ('Severity: high\n'
+                        'Origin: nifeos/agent_workflow#1 (merge abc1234); '
+                        'senior: Claude Opus 5.5\n'
+                        '**Customer:** a user\n**Driver:** the scheduler\n**Scope:** triage\n'
+                        '**Acceptance:** the label\n**Dependencies:** none\n')
     cases += [
         ('escaped form labels', [e['label'] for e in escaped_elements],
-         ['Severity', 'Origin', 'Customer', 'Driver', 'Scope', 'Acceptance', 'Dependencies',
-          'Details']),
+         ['Severity', 'Origin', 'Should have caught', 'Customer', 'Driver', 'Scope',
+          'Acceptance', 'Dependencies', 'Details']),
         ('escaped form required', [e['required'] for e in escaped_elements],
-         [True] * 7 + [False]),
+         [True] * 8 + [False]),
         ('escaped form has no Priority element',
          [e['label'] for e in escaped_elements if e['label'] == 'Priority'], []),
         ('escaped form severity options',
          [priority_word(option) for option in escaped_elements[0]['options']],
          ['high', 'medium', 'low']),
+        ('escaped form caught options', caught_element['options'],
+         ['specify', 'plan-review', 'ask-review', 'build', 'plan-answer', 'code-review',
+          'dependency-review', 'final-review', 'repair', 'pick-up']),
+        ('escaped form caught options are steps',
+         all(option in agent_id.STEPS for option in caught_element['options']), True),
         ('escaped form label', form_labels(ESCAPED_FORM), ['escaped-defect']),
         ('escaped form body reads severity', severity_word(escaped_body), 'high'),
         ('escaped form body reads origin', origin_text(escaped_body), escaped_values['Origin']),
+        ('escaped form body reads caught',
+         field_text(escaped_body, ('should have caught',)), 'code-review'),
         ('escaped form body triages',
          missing_fields(escaped_body, (ESCAPED_DEFECT_LABEL,)), []),
         ('escaped form body with Severity high and no field derives urgent',
@@ -2341,9 +2410,22 @@ def selftest():
         ('escaped form body without severity names it',
          missing_fields(form_body(escaped_elements, dict(escaped_values, Severity=None)),
                         (ESCAPED_DEFECT_LABEL,)), ['Severity']),
-        ('escaped defect names Severity and Origin first',
+        ('escaped form body without caught names it',
+         missing_fields(form_body(escaped_elements, dict(escaped_values,
+                                                         **{'Should have caught': None})),
+                        (ESCAPED_DEFECT_LABEL,)), ['Should have caught']),
+        ('escaped defect names Severity, Origin and Should have caught first',
          missing_fields('### Customer\n\na user\n', (ESCAPED_DEFECT_LABEL,)),
-         ['Severity', 'Origin', 'Driver', 'Scope', 'Acceptance', 'Dependencies']),
+         ['Severity', 'Origin', 'Should have caught', 'Driver', 'Scope', 'Acceptance',
+          'Dependencies']),
+        ('an old-form escaped defect created before the cutoff is not missing '
+         'Should have caught',
+         (missing_fields(old_escaped_body, (ESCAPED_DEFECT_LABEL,),
+                         created='2026-12-30T23:59:59Z'),
+          missing_fields(old_escaped_body, (ESCAPED_DEFECT_LABEL,),
+                         created='2026-12-31T00:00:00Z'),
+          missing_fields(old_escaped_body, (ESCAPED_DEFECT_LABEL,))),
+         ([], ['Should have caught'], ['Should have caught'])),
     ]
     calls = []
 
@@ -4340,6 +4422,7 @@ def selftest():
             escaped_prefix = ('Severity: {severity}\n'
                               'Origin: nifeos/agent_workflow#1 (merge abc1234); '
                               'senior: Claude Opus 5.5\n'
+                              'Should have caught: code-review\n'
                               '**Customer:** a user\n**Driver:** the scheduler\n**Scope:** triage\n'
                               '**Acceptance:** the label\n**Dependencies:** none\n')
             for severity in ('high', 'medium', 'low'):
@@ -5454,6 +5537,93 @@ def selftest():
             fake, recorded = fake_inbox(fixture_m)
             rc, out, err = run_main(['missing', 'o/r', '4'], fake)
             cases.append(('missing refuses an issue number', rc, 2))
+
+            escaped_full = escaped_prefix.format(severity='high')
+            escaped_no_severity = escaped_full.replace('Severity: high\n', '')
+            escaped_no_origin = escaped_full.replace(
+                'Origin: nifeos/agent_workflow#1 (merge abc1234); '
+                'senior: Claude Opus 5.5\n', '')
+            escaped_no_caught = escaped_full.replace('Should have caught: code-review\n', '')
+            fixture_escaped = [
+                issue(201, '2026-12-31T01:00:00Z', escaped_no_severity,
+                      label_names=('escaped-defect',)),
+                issue(202, '2026-12-31T02:00:00Z', escaped_no_origin,
+                      label_names=('escaped-defect',)),
+                issue(203, '2026-12-31T03:00:00Z', escaped_no_caught,
+                      label_names=('escaped-defect',)),
+                issue(204, '2026-12-31T04:00:00Z', escaped_full,
+                      label_names=('escaped-defect',)),
+                issue(205, '2026-12-30T23:59:59Z', escaped_no_severity,
+                      label_names=('escaped-defect',)),
+                issue(206, '2026-12-31T05:00:00Z', escaped_no_severity,
+                      label_names=('triaged',)),
+                issue(207, '2026-12-31T06:00:00Z', escaped_no_severity,
+                      label_names=('escaped-defect', 'triaged')),
+                issue(208, '2026-12-31T07:00:00Z', escaped_no_severity,
+                      label_names=('escaped-defect',), author={'login': 'outsider'}),
+                issue(209, '2026-12-31T00:00:00Z', escaped_no_origin,
+                      label_names=('escaped-defect',)),
+                issue(210, '2026-12-31T08:00:00Z', escaped_no_origin,
+                      label_names=('escaped-defect', 'intake-accepted'),
+                      author={'login': 'outsider'}),
+            ]
+            accepted_numbers.add(210)
+            fake, recorded = fake_inbox(fixture_escaped)
+            rc, out, _ = run_main(['escaped', 'o/r'], fake)
+            cases.append(
+                ('escaped reports open escaped defects lacking a required field',
+                 (rc, out.splitlines()),
+                 (0, ['#201 missing: Severity', '#202 missing: Origin',
+                      '#203 missing: Should have caught', '#207 missing: Severity',
+                      '#208 untrusted intake', '#209 missing: Origin',
+                      '#210 outside author, comment, do not edit: Origin'])))
+            cases.append(
+                ('escaped changes nothing',
+                 [call for call in recorded
+                  if call[:2] in (('issue', 'edit'), ('issue', 'comment'),
+                                  ('label', 'create'))], []))
+            accepted_numbers.clear()
+            fake, recorded = fake_inbox(fixture_escaped)
+            rc_number, _, _ = run_main(['escaped', 'o/r', '201'], fake)
+            fake, recorded = fake_inbox(fixture_escaped)
+            rc_label, _, _ = run_main(['escaped', 'o/r', '--label', 'escaped-defect'], fake)
+            cases.append(('escaped refuses an issue number and --label',
+                          (rc_number, rc_label), (2, 2)))
+
+            fixture_cutoff = [
+                issue(211, '2026-12-30T23:59:59Z', escaped_no_caught,
+                      label_names=('escaped-defect',)),
+                issue(212, '2026-12-31T00:00:00Z', escaped_no_caught,
+                      label_names=('escaped-defect',)),
+            ]
+            fake, recorded = fake_inbox(fixture_cutoff)
+            rc, out, _ = run_main(['missing', 'o/r'], fake)
+            cases.append(('missing does not require Should have caught before the cutoff',
+                          (rc, out.splitlines()),
+                          (0, ['#212 missing: Should have caught'])))
+            fake, recorded = fake_inbox(fixture_cutoff)
+            rc, out, _ = run_main(['inbox', 'o/r'], fake)
+            cases.append(
+                ('inbox comments Should have caught only from the cutoff',
+                 (rc,
+                  called(recorded, 'issue', 'comment', '212', '-R', 'o/r', '--body',
+                         'Triage: missing Should have caught.'),
+                  [call for call in recorded
+                   if call[:3] == ('issue', 'comment', '211')]),
+                 (0, True, [])))
+            cases.append((
+                'for_owner keeps a held old escaped defect without Should have caught',
+                [item['number'] for item in for_owner(
+                    'o/r', [issue(213, '2026-12-30T23:59:59Z', escaped_no_caught,
+                                  label_names=('escaped-defect', 'needs-bench'))],
+                    labels, fleet_trust, settings)], [213]))
+            cases.append((
+                'for_owner keeps a commented old escaped defect without Should have caught',
+                [item['number'] for item in for_owner(
+                    'o/r', [issue(214, '2026-12-30T23:59:59Z', escaped_no_caught,
+                                  label_names=('escaped-defect',),
+                                  comments=[comment('Triage: missing Should have caught.')])],
+                    labels, fleet_trust, settings)], [214]))
 
             fixture_n = [
                 issue(65, '2026-12-19T00:00:00Z', form_body(elements, form_values),
