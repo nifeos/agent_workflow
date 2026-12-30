@@ -27,14 +27,15 @@ the lane, and `task` false otherwise. Its reason and taker are, in this order:
 
 NATIVE HOLDS. A native hold moves the limit only when it is recorded on GitHub: a trusted
 `Not before: <YYYY-MM-DD>; <reason>` date in the body or a trusted comment, the label
-`needs-architect`, a trusted open `Ask:` whose newest unanswered ask carries `Fails the two-way
-test:`, or the label `needs-bench`. `date_hold` takes the latest valid future date from each
-trusted text separately; a malformed date line is ignored, and a date in an untrusted body or
-comment does not count. `ask_holds` is true when `open_ask` is true and the newest trusted `Ask:`
-comment has a line starting `Fails the two-way test:`. `native_hold` tries the date,
-`needs-architect`, the ask, then `needs-bench`, giving the reason and taker. Nothing else moves the
-limit: in particular `blocked`, `parked`, `stuck`, `stalled`, `held-by-lane`, `held-for-red-trunk`,
-a fork, an untrusted author and another owner host do not.
+`needs-architect` (save on a draft where `fallback.ruled_labeler_hold(node, wait_trusted)` is
+true, as `node_reason` reads it), a trusted open `Ask:` whose newest unanswered ask carries
+`Fails the two-way test:`, or the label `needs-bench`. `date_hold` takes the latest valid future
+date from each trusted text separately; a malformed date line is ignored, and a date in an
+untrusted body or comment does not count. `ask_holds` is true when `open_ask` is true and the
+newest trusted `Ask:` comment has a line starting `Fails the two-way test:`. `native_hold` tries
+the date, `needs-architect`, the ask, then `needs-bench`, giving the reason and taker. Nothing
+else moves the limit: in particular `blocked`, `parked`, `stuck`, `stalled`, `held-by-lane`,
+`held-for-red-trunk`, a fork, an untrusted author and another owner host do not.
 
 BOT PULL REQUESTS. A bot pull request, Dependabot's among them, is listed on the same path: its
 untrusted author is not a trusted `Not before:` source, so a date line in its body does not hold
@@ -134,13 +135,15 @@ def ask_holds(node, wait_trusted, fallback):
 
 def native_hold(node, fallback, wait_trusted, not_before, now):
     """`(reason, taker)` of the native hold that holds `node`, in the order of the date,
-    `needs-architect`, a trusted open ask carrying `Fails the two-way test:`, and `needs-bench`,
-    or None."""
+    `needs-architect` (save on a draft where `fallback.ruled_labeler_hold(node, wait_trusted)` is
+    true, as `node_reason` reads it), a trusted open ask carrying `Fails the two-way test:`, and
+    `needs-bench`, or None."""
     day = date_hold(node, wait_trusted, not_before, now)
     if day is not None:
         return f'Not before {day.isoformat()}', 'the date'
     labels = {label['name'] for label in node['labels']['nodes']}
-    if 'needs-architect' in labels:
+    if 'needs-architect' in labels and not (
+            node['isDraft'] is True and fallback.ruled_labeler_hold(node, wait_trusted)):
         return 'it has the label `needs-architect`', 'the architect'
     if ask_holds(node, wait_trusted, fallback):
         return 'an `Ask:` has no ruling', 'the architect'

@@ -18,6 +18,7 @@ deadline not native
 deadline oldest first rows
 deadline open board fails
 deadline ready unarmed
+deadline ruled labeler hold
 deadline six-hour limit
 deadline status_lines invalid shapes
 deadline subagent senior

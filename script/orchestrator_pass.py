@@ -18376,6 +18376,17 @@ def selftest(junior, module, chosen_part):
                     'needs-bench': ('it has the label `needs-bench`', False, 'the bench', True),
                     'ask with fails': ('an `Ask:` has no ruling', False, 'the architect', True),
                 })
+                ruled = dict(labels=['needs-architect'],
+                             comments=[said('Ask: which?\nFails the two-way test: because', 8, 10),
+                                       said('Ruling: go on.', 8, 20)],
+                             timelineItems=[ruled_event_0830])
+                expect('deadline ruled labeler hold',
+                       (listed_of(False, edited=two_hours, **ruled),
+                        deadline_row(deadline_lane(opened=opened_25, draft=True, **ruled)),
+                        deadline_row(deadline_lane(opened=opened_25, **ruled))),
+                       ([row_of('this host has no clean worktree of its branch', at='10:00')],
+                        ('this host has no clean worktree of its branch', True, 'its senior', False),
+                        ('it has the label `needs-architect`', False, 'the architect', True)))
                 with lanes(seniors=False, claude_seniors=0):
                     passing(Board(deadline_lane(opened=opened_25,
                                                 comments=[said(date_text, 10, 0)])))
