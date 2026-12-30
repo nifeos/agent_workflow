@@ -27,6 +27,10 @@
    a line of its own, `Security: yes (<why>)` or `Security: no`, by the test in
    `script/senior_model`.
 
+   When the work needs several pull requests, split it before the first one opens as
+   `skills/writing/one-piece.md`, "Several pull requests are split before the first one opens",
+   says.
+
    **Measurement of a narrowing change.** A permission or allow-list change, one that narrows what
    a role's session may run, read, write or reach (a command list, a token scope, a mount, a
    seccomp rule or a proxy rule), is measured against recorded sessions before the specification
@@ -47,6 +51,9 @@
    edit, `read` the body again rather than editing an older draft, so that the owner line, the
    `Lane measures:` line and whatever another session wrote stay (`skills/queue/senior.md`, "The
    owner line"). Keep drafts in your own scratch space, outside every repository.
+
+   The body's `Closes` line, or its `Part of` line and the issues for the rest, are as
+   `skills/writing/one-piece.md`, "Its pull request closes it", says.
 5. **Plan and code review.** Two independent reviews cover the work, each gated by its own scope.
    A fresh `pull-request-reviewer` does each, never a fork, and each has one rule: answer every
    finding, or say on the pull request why not, then record the review.
@@ -86,11 +93,11 @@
      acceptance boundary, such as `trust.py`, `role_permissions`, `installation_token`,
      `script/senior_model`'s security test or a hook that refuses rule breaks. Launch the
      reviewer with `plan` and the pull request's URL, and answer by editing the specification in
-     place. Work the plan review flags as over about 400 changed lines is split into pull requests
-     that each land on main on their own, in order: this one carries the first part, and each later
-     part is an issue whose lane branches from main, never from another lane's branch, once the
-     parts it needs have merged. Otherwise record in the specification why it cannot be split. A
-     kernel change stays in one pull request with its tests and proofs.
+     place. Work the plan review flags as over about 400 changed lines is split as step 3 says,
+     one sub-issue for each part. This pull request carries the first sub-issue and says `Closes`
+     for it and `Part of` the parent. Each later lane branches from main, never from another
+     lane's branch, once the parts it needs have merged. Otherwise record in the specification why
+     it cannot be split. A kernel change stays in one pull request with its tests and proofs.
    - The code review reads the head before the pull request is marked ready (later commits: "Ready
      and arm") (step 8), when the work touches the kernel, a wire format, a published crate's
      interface or a trust, permission or acceptance boundary, or is not mechanical and spans more than about five files.
