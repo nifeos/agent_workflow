@@ -6279,6 +6279,7 @@ def run_continue(args):
     if not re.fullmatch(ANY_SESSION_FORM, args.session):
         raise Failure(f'bad session {args.session!r}')
     ids = load_agent_id()
+    slot = getattr(args, 'slot', None)
     role = session_role(ids, args.session)
     row_model = session_model(ids, args.session)
     state = read_state(session_path(args.session, '.json'))
@@ -6288,13 +6289,13 @@ def run_continue(args):
         if launcher_running(args.session):
             raise Failure(f'session {args.session} is still running')
     slot_record = None
-    if args.slot is not None:
+    if slot is not None:
         try:
             slot_record = ledger_record(ids, args.session)
         except OSError as err:
             raise Failure(f'cannot read the agent ledger {ids.default_ledger()}: '
                           f'{err.strerror}')
-        slot_agent = agent_of_session(args.slot)
+        slot_agent = agent_of_session(slot)
         if (slot_record is None or slot_record.get('agent_type') != AGENT
                 or slot_record.get('parent') != slot_agent):
             raise Failure(f"--slot needs a junior of {slot_agent or 'unknown'}, the agent of "
@@ -6316,7 +6317,7 @@ def run_continue(args):
         trailer(args.model)
     orchestrator = load_orchestrator()
     policy = None
-    if args.slot is not None:
+    if slot is not None:
         try:
             policy = orchestrator.load_policy()
         except orchestrator.GateClosed as err:
@@ -6327,7 +6328,7 @@ def run_continue(args):
     ceiling = token_ceiling(orchestrator)
     memory = run_memory(orchestrator)
     seconds = call_seconds(orchestrator)
-    if args.slot is not None:
+    if slot is not None:
         try:
             remaining, _measured = orchestrator.credit_state()
         except orchestrator.Error as err:
@@ -6370,10 +6371,10 @@ def run_continue(args):
     subject = (stored.get('pull_request') or stored.get('issue') or stored.get('repository')
                or ids.named_item(given) or 'none')
     state_path = orchestrator.default_state_path()
-    if args.slot is not None:
+    if slot is not None:
         try:
             decision = orchestrator.admit_helper(
-                policy, state_path, args.session, args.slot,
+                policy, state_path, args.session, slot,
                 owner_of(ids, slot_record['parent']), args.pull_request, pid=os.getpid())
         except orchestrator.GateClosed as err:
             raise Refusal(str(err))
@@ -6382,14 +6383,14 @@ def run_continue(args):
         if not decision['admitted']:
             raise Failure(f"helper not admitted ({decision['reason']}); a helper is never queued")
         try:
-            claim_directory(state_path, args.session, args.worktree, True, True, slot=args.slot)
+            claim_directory(state_path, args.session, args.worktree, True, True, slot=slot)
             agent = agent_of_session(args.session)
             if agent is not None:
                 write_run(ids, agent, (step, subject, reason))
             state.update(runs=state['runs'] + 1, status='running', agent=role, model=model,
                          host=host, started=utc_now(), ended=None, exit=None, summary=None,
                          launcher_pid=None, step=step, subject=subject, reason=reason,
-                         helper_of=args.slot)
+                         helper_of=slot)
             return detach(session_path(args.session, '.json'), state,
                           lambda: run_junior(binary, args.worktree, run_args, args.timeout, role,
                                              override=override, host=host, ceiling=ceiling,
