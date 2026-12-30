@@ -1,0 +1,7 @@
+claim issue
+claim issue: own live claim posts nothing
+claim issue: another fleet refuses
+claim issue: stale claim is ignored
+claim read failure refuses
+seat lane 9 --issue under a launcher that is not a seat is refused
+seat lane 15 a forged orchestrator state does not make a junior a seat

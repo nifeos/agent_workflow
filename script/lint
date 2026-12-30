@@ -667,7 +667,7 @@ SLOWEST = (("script/orchestrator", "--selftest"),
            ("script/opencode_junior", "--selftest sonnet-senior"),
            ("script/opencode_junior", "--selftest hand-off"),
            ("script/canary", "--selftest"),
-           ("script/opencode_junior", "--selftest seat-requests-11"))
+           ("script/opencode_junior", "--selftest claude-2"))
 # The folder with one list of cases for each part of the self-test of `script/opencode_junior`.
 # Names: `JUNIOR_CASES`, `junior_selftests` and `only_checks` are provisional, minted 2026-12-28
 # (UTC) by lane/690-split-launcher-selftest.
