@@ -36,16 +36,25 @@ In nifeos/agent_workflow and partsfoundry/crate-workflows, a `high` or `medium` 
 issue only when it also shows the harm, and the issue says how (`skills/writing/SKILL.md`, "The
 stopping rules"). One that does not is handled as a `low` one is, here and below, and keeps its
 true severity in its Severity field. The owner may leave it unfixed under stopping rule 3. The
-label and the two fields stay on an issue closed that way, so it is still counted.
+label and the fields stay on an issue closed that way, so it is still counted.
 
 The issue for an escaped defect, in the repository that owns the code, is filed with the
 escaped-defect issue form of nifeos/agent_workflow at its default branch
 (`.github/ISSUE_TEMPLATE/escaped-defect.yml`), in whatever repository the issue is filed, whatever
 form that repository holds; the body is that form's `### <label>` sections, in order. The form
-carries the `escaped-defect` label, the Severity dropdown, the Origin field and the Work form's
-fields. The label applies only on GitHub's new-issue page: from a command line, file with `gh
-issue create --label escaped-defect --body-file <file>`. When the repository has no such label,
-create it first with `agents/repo-owner/scripts/palette.py create <owner>/<repo> escaped-defect`.
+carries the `escaped-defect` label, the Severity dropdown, the Origin field (which names the pull
+request that brought the defect in, or says `unknown` with the reason), the Should have caught
+dropdown and the Work form's fields. The label applies only on GitHub's new-issue page: from a
+command line, file with `gh issue create --label escaped-defect --body-file <file>`. When the
+repository has no such label, create it first with
+`agents/repo-owner/scripts/palette.py create <owner>/<repo> escaped-defect`.
+
+An issue filed through the API skips the form. The repository owner runs `triage.py escaped
+<owner>/<repo>` in the triage step of every turn; it reports each open issue with the label
+`escaped-defect` created on or after 2026-12-31 that lacks Severity, Origin or Should have caught.
+For an `outside author, comment, do not edit` line, the owner does not edit the body; it comments
+the exact text, as "Who files, and who completes" says of a lane. It posts no second comment: when
+a trusted comment on the issue already gives the text, it leaves the line.
 
 The form asks no Priority. In the same step, set the issue's native `Priority` field with
 `triage.py set-priority <owner>/<repo> <N> --priority <word> --reason "filed as an escaped defect"`:
@@ -118,7 +127,7 @@ A serious defect, in the senior-model trial (nifeos/agent_workflow#168), is a `h
 When the bug lies in how two pull requests meet, name the later one: its review was the one that
 could have seen both. When the bug came in with no pull request, put
 `<owner>/<repo>@<sha7> (no pull request); senior: none` in the Origin field. When blame cannot
-settle it, put `unknown (<why, in one clause>)` in the Origin field.
+settle the pull request, put `unknown (<why, in one clause>)` in the Origin field.
 
 ## Who files, and who completes
 
@@ -127,13 +136,16 @@ settle it, put `unknown (<why, in one clause>)` in the Origin field.
 - A junior engineer files nothing: it names the bug in its report, with the file, the line and the
   evidence, and its senior engineer files it.
 - A pull request reviewer files nothing: its finding marks the defect pre-existing and proposes the
-  Severity and Origin for the form, and the senior engineer who launched it files it.
+  Severity, Origin and Should have caught for the form, and the senior engineer who launched it
+  files it.
 - A lane that fixes an escaped defect that has its own issue reads the issue first. When the label,
-  the Severity field or the Origin field is missing, or its value is not in the shape the form's
-  Origin placeholder and "Finding the origin" give, it adds it or rewrites it before its first
-  commit: the label with `gh issue edit <N> --add-label escaped-defect`, the fields by editing the
-  body from `gh issue view <N> --json body --jq .body`. A fix of a `high` or `medium` defect with
-  no issue opens one first. The fix's pull request body says `Fixes <owner>/<repo>#<N>`.
+  the Severity field, the Origin field or the Should have caught field is missing, or the Origin
+  value is not in the shape the form's Origin placeholder and "Finding the origin" give, it adds it
+  or rewrites it before its first commit: the label with
+  `gh issue edit <N> --add-label escaped-defect`, the fields by editing the body from
+  `gh issue view <N> --json body --jq .body`. A fix of a `high` or `medium` defect with no issue
+  opens one first. The fix's pull request body says `Fixes <owner>/<repo>#<N>`. Should have caught
+  is required only of an issue created on or after 2026-12-31.
 - A lane that fixes a `low` one with no issue of its own, from the cleanup issue or in its open
   pull request, writes its Severity and Origin lines in its pull request body, and completes them
   there when the cleanup line lacks one. It opens no issue for it and does not label the cleanup
@@ -143,9 +155,9 @@ settle it, put `unknown (<why, in one clause>)` in the Origin field.
   `agents/repo-owner/scripts/trust.py check <owner>/<repo>#<N>` prints `accepted` and not
   `trusted author`. The lane never edits its body, because any body edit voids the acceptance. It
   still adds a missing `escaped-defect` label, which is not a body edit. It comments on the issue
-  with the exact text for the form's Severity and Origin fields, asks a member to add them or
-  rewrite the wrong one and then reapply the accepted label, and goes on with the fix without
-  waiting.
+  with the exact text for the form's Severity, Origin and Should have caught fields, asks a member
+  to add them or rewrite the wrong one and then reapply the accepted label, and goes on with the
+  fix without waiting.
 - A lane that fixes a failure of the fleet itself, in nifeos/agent_workflow, adds the scenario that
   would have caught it to `script/rehearsal`, and shows that the scenario fails without the fix.
   When the rehearsal cannot show it, the pull request body says why and proposes the check that the
