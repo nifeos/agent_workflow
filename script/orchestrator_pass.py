@@ -64,8 +64,10 @@ a key added again starts the hours afresh. It
 is written through a temporary file and `os.replace`.
 `pass.log` has one line for each pass, and `chain.log` one for each chain ("THE CHAIN"). The
 folder also holds `findings.json` (0600), written by `agents/repo-owner/scripts/findings.py`, the
-state of the daily wait check, and `untriaged.json` (0600), written by
-`script/orchestrator_triage.py`, the record of the last successful untriaged search. A
+state of the daily wait check; `untriaged.json` (0600), written by
+`script/orchestrator_triage.py`, the record of the last successful untriaged search; and
+`wake.json` (0600), the wake record of `script/orchestrator_wake.py`: `session`, `sent`,
+`woke_for`, `stop`, `program`, `unanswered`, `held` and `socket`. A
 `pass.json` that cannot be parsed refuses the pass, because
 the count of starts is unknown. A pass that holds the lock and fails writes `<time> pass: failed
 <error>` there and exits 1. The folder `pass-briefs/` (0700) holds one brief for each repository a
@@ -92,7 +94,9 @@ medium (`PULL_LEVEL_DEFAULT`). A pass that orders two or more pull requests read
 once, and the hand-off, return and waiting-review steps also read the open board once. Each read is
 shared by every step of the pass. A step that ends the pass
 writes its line and exits 0. Take the lock, or print
-that a pass is running. End when the fleet is paused (`paused`). End when the checkout that holds
+that a pass is running. Before the paused return, a started pass wakes an ended orchestrator
+session with `script/orchestrator_wake.py`, and a dry run writes and sends nothing. End when the
+fleet is paused (`paused`). End when the checkout that holds
 the launcher is on a branch other than `main` (`on-branch`) or cannot be read (`checkout-unread`),
 since a run would start with that branch's launcher, roles and hook; a dry run reports any branch,
 `main` too, or `checkout-unread`, and goes on. Run `script/stable_worktree move`, which detaches a
@@ -346,13 +350,6 @@ launcher of the checkout that `run_root` gives, in it, and prints `watch <sessio
 A start that is queued ends the pass's starts, as one that fails or times out does. A ledger that
 cannot be read counts `watch-ledger-unread` and ends them too. The pass reads no comment of the pull
 request and writes no row of the ownership table.
-
-THE TRIAL REVIEWS. After the watch runs, or the sweep of a pass that starts no watch run, a pass
-runs `script/trial_review.py next` of the checkout that `run_root` gives when a pair of the trial of
-nifeos/agent_workflow#762 is due (`script/trial_review.py`, "THE RUNS"), within the limits of a
-watch run. It reads the pairs from a file of the host and asks GitHub nothing. It prints `trial
-review <pull request>` for a start, and tallies `trial-waits (<why>)`, `trial-failed (<message>)`
-and `trial-timeout`, which keeps the count of the start. None of these ends the pass.
 
 THE ISSUE STARTS. After the watch runs and before the seats, a pass starts the ordinary engineer
 of the next launchable triaged open issue(s): `start --agent senior-engineer --parent none --detach
@@ -932,7 +929,11 @@ provisional, minted 2026-12-27 (UTC) in nifeos/agent_workflow#757; `holds` and `
 an entry of `untriaged`, are provisional, minted 2026-12-27 (UTC) in nifeos/agent_workflow#790;
 `Round.review_trust`, `Round.item_state` and `standing.json` are provisional, minted 2026-12-28
 (UTC) in nifeos/agent_workflow#689; `Round.note_silent` and the word `no-output` are provisional,
-minted 2026-12-28 (UTC) in nifeos/agent_workflow#819;
+minted 2026-12-28 (UTC) in nifeos/agent_workflow#819; `Round.note_wake`, `wake_step`, `wake.json`,
+the keys `sent`, `woke_for`, `stop`, `program`, `unanswered`, `held` and `socket`, and the words
+`woke`, `wake-stopped`, `wake-ended`, `wake-held`, `wake-failed`, `wake-notify-failed`,
+`wake-unanswered` and `would-wake*` are provisional, minted 2026-12-30 (UTC) in
+nifeos/agent_workflow#966;
 `chain`, `CHAIN_SECONDS`, `wait_for_lock`, `checkout_commit`, `Round.chain`, `Round.credit`,
 `Round.github_word`, `chain.log` and its words are provisional, minted 2026-12-28 (UTC) by
 lane/772-chain-steps. `FINDINGS_BRIEF`, `findings_for`, `daily_findings`, `findings.json`,
@@ -940,9 +941,7 @@ lane/772-chain-steps. `FINDINGS_BRIEF`, `findings_for`, `daily_findings`, `findi
 lane/852-daily-waits-check; `Round.issue_states`, `script/orchestrator_issue_states.py` with its
 names, `issue-states.json`, the words `issue-states` and `issue-states-unread`, the note
 `issue-states` and the states and alarm kinds of that module are provisional, minted 2026-12-30
-(UTC) in nifeos/agent_workflow#998; `Round.trial`, `TRIAL_STARTED_LINE` and the words `trial review`,
-`trial-waits`, `trial-failed` and `trial-timeout` are provisional, minted 2026-12-29 (UTC) by
-lane/925-trial-reviews (#925). `BLOCKER_SEATS`, `BLOCKER_HOURS`, `BLOCKER_ISSUES`,
+(UTC) in nifeos/agent_workflow#998; `BLOCKER_SEATS`, `BLOCKER_HOURS`, `BLOCKER_ISSUES`,
 `BLOCKER_BRIEF`, `Round.waited_for`, `Round.unblocking`, `Round.wanted`, the key `blockers` of
 `pass.json`, the word `unblock-unread` and the note `unblocks` are provisional, minted 2026-12-28
 (UTC) in [#843](https://github.com/nifeos/agent_workflow/issues/843).
@@ -1153,7 +1152,6 @@ REPOSITORY_NAME = re.compile(r'[A-Za-z0-9-]+/[A-Za-z0-9._-]+')
 SESSION_LINE = re.compile(r'session (ses_[A-Za-z0-9]+)')
 QUEUED_PREFIX = 'orchestrator: queued '
 REVIEW_STARTED_LINE = re.compile(r'event (\S+#[0-9]+) review-started')
-TRIAL_STARTED_LINE = re.compile(r'event (\S+#[0-9]+) trial-started')
 REVIEW_DROPPED_LINE = re.compile(r'event (\S+) review-dropped (.+)')
 
 TIME_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
@@ -2516,12 +2514,13 @@ class Round:
     """One pass: its memory in `pass.json`, and the tally that its log line states."""
 
     def __init__(self, junior, module, checkout, dry, clock, gh_read, command, spawn_command,
-                 credit_state, load_scripts, opener=None):
+                 credit_state, load_scripts, opener=None, wake=None):
         self.junior, self.module, self.checkout, self.dry = junior, module, checkout, dry
         self.clock, self.gh_read, self.command = clock, gh_read, command
         self.credit_state, self.load_scripts = credit_state, load_scripts
         self.spawn_command = spawn_command
         self.opener = opener
+        self.wake_step = wake
         # whether the gateway's status holds back new work in this pass
         self.new_work_waits = False
         self.policy = None
@@ -2798,6 +2797,7 @@ class Round:
         # before every end of a pass, since a seat is seen only for a few passes
         self.record_capped(state)
         self.note_silent(state)
+        self.note_wake(state)
         if self.module.gate(state)[0] == self.module.PAUSED:
             return self.finish('paused')
         word = checkout_word(self.checkout, moves=not self.dry)
@@ -2889,7 +2889,6 @@ class Round:
             free, allowed, stopped = self.watches(free, limit, allowed)
             if stopped:
                 return self.finish()
-        free, allowed = self.trial(free, limit, allowed)
         # only when a new lane could still start, so that no other pass asks
         self.new_work_waits = self.room(free, limit, allowed) and self.new_work_held()
         if self.dry or not self.new_work_waits:
@@ -3037,6 +3036,15 @@ class Round:
             self.junior, self.module, state, self.clock())
         if runs:
             self.notes.append(f'no-output {len(runs)}')
+
+    def note_wake(self, state):
+        """Wake an ended orchestrator session (`script/orchestrator_wake.py`) and note what the
+        step found."""
+        step = self.wake_step if self.wake_step is not None else self.load_step(
+            'orchestrator_wake')
+        self.notes.extend(step.wake(
+            self.junior, folder(self.module), self.clock(),
+            self.module.gate(state)[0] == self.module.STARTED, dry=self.dry))
 
     def record_capped(self, state):
         """Keep in `capped_seats` each seat that runs, or ended a moment ago, when the kept count
@@ -3791,41 +3799,6 @@ class Round:
             RETURN_LIMIT=RETURN_LIMIT, senior_starts=senior_starts, end_ages=end_ages,
             STANDING_WATCH_MINUTES=STANDING_WATCH_MINUTES, silent_twice=silent_twice,
             folder=folder, seat_limit=seat_limit)
-
-    # -- the trial reviews --
-
-    def trial(self, free, limit, allowed):
-        """Start the trial review that is due with `trial_review.py next`: `(free, allowed)`."""
-        if (self.limited(free, limit, allowed) is not None
-                or not self.load_step('trial_review').waits(self.module)):
-            return free, allowed
-        unowned = sum(1 for row in self.module.snapshot()['rows']
-                      if row.get('owner') == 'none' and self.module.is_alive(row.get('pid')))
-        if self.policy['per_owner'] - unowned < 2:
-            self.count('trial-waits', 'owner cap')
-            return free, allowed
-        root = None if self.dry else self.run_root()
-        if root is None and not self.dry:
-            return free, allowed
-        at = self.count_start()
-        if self.dry:
-            self.say('trial review')
-        else:
-            self.allow_interrupt()
-            script = os.path.join(root, 'script', 'trial_review.py')
-            code, out, err, timed_out = self.command([sys.executable, script, 'next'],
-                                                     START_SECONDS, STOP_SECONDS)
-            found = TRIAL_STARTED_LINE.fullmatch(out.removesuffix('\n'))
-            if found is None and not timed_out:
-                self.uncount(at)
-                lines = (err if code else out).strip().splitlines() or [f'exit {code}']
-                self.count('trial-failed' if code else 'trial-waits', lines[-1][:LINE_LIMIT])
-                return free, allowed
-            if timed_out:
-                self.count('trial-timeout')
-            else:
-                self.say(f'trial review {found[1]}')
-        return free - 1, allowed if allowed is None else allowed - 1
 
     # -- the issue starts --
 
@@ -5374,12 +5347,13 @@ class Round:
 
 
 def run_pass(junior, module, checkout, dry=False, clock=utc_clock, gh_read=None, command=None,
-             credit_state=None, scripts=None, spawn_command=spawn_command, opener=None):
+             credit_state=None, scripts=None, spawn_command=spawn_command, opener=None, wake=None):
     """Carry out one pass over the checkout `checkout`; its exit code."""
     round_ = Round(junior, module, checkout, dry, clock, gh_read or junior.gh_read,
                    command or run_command, spawn_command,
                    credit_state or module.credit_state,
-                   scripts or (lambda: seat_scripts(junior)), opener or status_opener())
+                   scripts or (lambda: seat_scripts(junior)), opener or status_opener(),
+                   wake=wake)
     errors = (junior.Failure, module.Error, OSError)
     lock = None
     try:
@@ -6531,7 +6505,7 @@ def selftest(junior, module):
         script = os.path.join(detached, 'script', 'opencode_junior')
 
         def once(commands=None, gh=None, dry=False, at=now, checkout=detached, credit=None,
-                 scripts=None, opener=None):
+                 scripts=None, opener=None, wake=None):
             commands = Commands() if commands is None else commands
             gh = Allowance() if gh is None else gh
             gh.claim_at = stamp(at)
@@ -6544,7 +6518,8 @@ def selftest(junior, module):
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 code = run_pass(junior, module, checkout, dry=dry, clock=lambda: at, gh_read=gh,
                                 command=commands, spawn_command=commands.spawn,
-                                credit_state=credit or no_credit, scripts=scripts, opener=opener)
+                                credit_state=credit or no_credit, scripts=scripts, opener=opener,
+                                wake=wake)
             return Result(code, out.getvalue(), err.getvalue(), commands, gh)
 
         def argv(verb, session):
@@ -10518,45 +10493,6 @@ def selftest(junior, module):
 
             def refused_part(result):
                 return [part for part in result.parts if part.startswith('watch-refused')]
-
-            def trial_pass(said='event o/r#7 trial-started\n', code=0, err='', timed_out=False,
-                           dry=False, slots=16, limit=None, unowned=0, per_owner=16, **pair):
-                """What a pass with one pair of the trial does: its calls of `trial_review.py`, the
-                parts of its line that name the trial and the starts that it counted."""
-                with scratch():
-                    watch_policy(slots=slots, limit=limit, per_owner=per_owner)
-                    if unowned:
-                        module.save_state(module.default_state_path(), {
-                            'rows': [row('none') for _ in range(unowned)], 'queue': [],
-                            'last_prune': None})
-                    path = os.path.join(folder(module), 'trial', 'pairs.json')
-                    module.save_state(path, {'pairs': [{
-                        'pull_request': 'o/r#7', 'pid': None, 'held': None, 'timeout': 60,
-                        'failed_at': None, 'tries': 0, 'comment': None, 'score': None, **pair}]})
-                    r = watching(dry=dry, answers={('next',): lambda _argv: (
-                        code, said, err, timed_out)})
-                    return ([call for call in r.commands.calls if 'trial_review.py' in call[1]],
-                            [part for part in r.parts if 'trial' in part],
-                            len(memory()['starts']))
-
-            trial = [[sys.executable, os.path.join(detached, 'script', 'trial_review.py'), 'next']]
-            expect('trial review started', trial_pass(), (trial, ['trial review o/r#7'], 1))
-            expect('trial review waits', trial_pass('trial waits: no row\n'),
-                   (trial, ['trial-waits 1 (trial waits: no row)'], 0))
-            expect('trial review failed', trial_pass('', 1, 'trial_review: bad\n'),
-                   (trial, ['trial-failed 1 (trial_review: bad)'], 0))
-            expect('trial review timeout', trial_pass('', timed_out=True),
-                   (trial, ['trial-timeout 1'], 1))
-            expect('trial review dry', trial_pass(dry=True),
-                   ([], ['trial review'], 0))
-            expect('trial review not due',
-                   [trial_pass(comment='u'), trial_pass(slots=1), trial_pass(limit=0)],
-                   [([], [], 0)] * 3)
-            expect('trial review owner cap',
-                   [trial_pass(unowned=15, slots=32, per_owner=16),
-                    trial_pass(unowned=14, slots=32, per_owner=16)],
-                   [([], ['trial-waits 1 (owner cap)'], 0),
-                    (trial, ['trial review o/r#7'], 1)])
 
             with scratch(swept=55):
                 watch_policy()
@@ -20896,6 +20832,126 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
             expect('silent pass line opencode',
                    (child_active, child_over, tool_within, tool_over, bad_store, old_log),
                    ((0, []), (0, True), (0, []), (0, True), (0, True), (0, [])))
+
+            # -- the wake step --
+            class WakeStub:
+                def __init__(self, notes):
+                    self.notes = notes
+                    self.calls = []
+
+                def wake(self, junior_, directory, now_, started, dry=False, **options):
+                    self.calls.append((junior_, directory, now_, started, dry, options))
+                    return list(self.notes)
+
+            woke_note = f'woke {sid("w")} 2026-12-01T12:00:00Z'
+            with scratch():
+                set_policy(slots=1)
+                live_row_state()
+                stub = WakeStub([woke_note])
+                r = passing(Board(), wake=stub)
+                call = stub.calls[0] if stub.calls else (None, None, None, None, None, {})
+                expect('wake step note on the pass line',
+                       (r.code, woke_note in r.parts, len(stub.calls), call[1], call[3],
+                        call[4]),
+                       (0, True, 1, folder(module), True, False))
+
+            with scratch():
+                set_policy(slots=1)
+                state_with(gate={'state': 'paused', 'since': ago(hours=1)})
+                stopped_note = f'wake-stopped {sid("w")} 2026-12-01T12:05:00Z'
+                stub = WakeStub([stopped_note])
+                r = passing(Board(), wake=stub)
+                call = stub.calls[0] if stub.calls else (None, None, None, None, None, {})
+                expect('wake step runs before the paused return',
+                       (r.code, len(stub.calls), call[3], stopped_note in r.parts,
+                        r.parts[-1] if r.parts else None),
+                       (0, 1, False, True, 'paused'))
+
+            with scratch():
+                set_policy(slots=1)
+                live_row_state()
+                module.snapshot()
+
+                def folder_files():
+                    path = folder(module)
+                    if not os.path.isdir(path):
+                        return {}
+                    found = {}
+                    for name in sorted(os.listdir(path)):
+                        with open(os.path.join(path, name), 'rb') as handle:
+                            found[name] = handle.read()
+                    return found
+
+                before = folder_files()
+                stub = WakeStub([f'would-wake {sid("w")} 2026-12-01T12:00:00Z'])
+                r = passing(Board(), dry=True, wake=stub)
+                after = folder_files()
+                call = stub.calls[0] if stub.calls else (None, None, None, None, None, {})
+                expect('wake step on a dry pass writes nothing',
+                       (r.code, len(stub.calls), call[4], before == after),
+                       (0, 1, True, True))
+
+            if os.path.isdir('/proc'):
+                with scratch() as home:
+                    set_policy(slots=1)
+                    live_row_state()
+                    wake_session = sid('w')
+                    store_path = os.environ['OPENCODE_DB']
+                    os.makedirs(os.path.dirname(store_path), exist_ok=True)
+                    with contextlib.closing(sqlite3.connect(store_path)) as db:
+                        db.execute('create table session_v2 (id text, parent_id text, '
+                                   'directory text, time_updated integer, '
+                                   'time_created integer, agent text)')
+                        db.execute('create table session_message (id text, session_id text, '
+                                   'type text, seq integer, time_created integer, data text)')
+                        db.execute('insert into session_v2 values (?, ?, ?, ?, ?, ?)',
+                                   (wake_session, None, os.getcwd(), ms(now), ms(now),
+                                    'orchestrator'))
+                        db.execute('insert into session_message values (?, ?, ?, ?, ?, ?)',
+                                   ('m1', wake_session, 'idle', 1,
+                                    ms(now - datetime.timedelta(minutes=15)), None))
+                        db.commit()
+                    bin_dir = os.path.join(home, 'bin')
+                    os.makedirs(bin_dir, exist_ok=True)
+                    tmux_log = os.path.join(home, 'tmux.log')
+                    screen_lines = ['  \u2503', '  \u2503 Orchestrator',
+                                    '  \u2579' + '\u2580' * 80]
+                    tmux_script = (
+                        f'#!{sys.executable}\n'
+                        'import json, sys\n'
+                        f'with open({tmux_log!r}, "a") as handle:\n'
+                        '    handle.write(json.dumps(sys.argv[1:]) + "\\n")\n'
+                        'args = sys.argv[1:]\n'
+                        'if "list-clients" in args:\n'
+                        '    print("client")\n'
+                        'elif "display-message" in args and "-p" in args:\n'
+                        '    print("0")\n'
+                        'elif "capture-pane" in args:\n'
+                        + ''.join(f'    print({line!r})\n' for line in screen_lines))
+                    tmux_path = os.path.join(bin_dir, 'tmux')
+                    with open(tmux_path, 'w', encoding='utf-8') as handle:
+                        handle.write(tmux_script)
+                    os.chmod(tmux_path, 0o755)
+                    old_path = os.environ.get('PATH')
+                    os.environ['PATH'] = bin_dir + os.pathsep + (old_path or '')
+                    child = subprocess.Popen(
+                        ['opencode', '-c', 'import time; time.sleep(120)', '--standalone',
+                         '--session', wake_session],
+                        executable=sys.executable,
+                        env={**os.environ, 'TMUX': '/sock,1,0', 'TMUX_PANE': '%5'},
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    try:
+                        r = passing(Board())
+                        pass_log = read('pass.log') or ''
+                        got = (r.code, f'woke {wake_session} {stamp(now)}' in pass_log)
+                    finally:
+                        child.kill()
+                        child.wait()
+                        if old_path is None:
+                            os.environ.pop('PATH', None)
+                        else:
+                            os.environ['PATH'] = old_path
+                    expect('wake real module wakes a live orchestrator session', got, (0, True))
 
             # -- the security tests of the passes --
 

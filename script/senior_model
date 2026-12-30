@@ -36,7 +36,7 @@ THE SECURITY TEST. A lane is `security` when any of these holds:
       `script/role_permissions.toml`, `script/permission_probe`,
       `agents/repo-owner/scripts/trust.py`, `script/sonnet_fallback.py`,
       `script/security_senior.py`, `script/standard_senior.py`, `script/low_risk_review.py`,
-      `script/trial_review.py`, `script/post_review`, `script/helper`, `script/sandbox`,
+      `script/post_review`, `script/helper`, `script/sandbox`,
       `script/sandbox_egress.py`, `script/sandbox_model.py` and `script/sandbox_token.py`,
       unconditionally, and the `[trust]` table of `agents/repo-owner/config.toml`, since it names
       who is trusted;
@@ -128,7 +128,6 @@ SECURITY_PATHS = {
         'script/security_senior.py',
         'script/standard_senior.py',
         'script/low_risk_review.py',
-        'script/trial_review.py',
         'script/post_review',
         'script/helper',
         'script/sandbox',
@@ -430,7 +429,7 @@ def selftest():
           [reason(body=''), reason(), reason(body='Security: not decided')], [None, None, None])
     shown = [{'labels': ['security']}, {'issues': [('nifeos/agent_workflow', 156)]},
              {'paths': ['script/security_senior.py']}, {'paths': ['script/standard_senior.py']},
-             {'paths': ['script/low_risk_review.py']}, {'paths': ['script/trial_review.py']},
+             {'paths': ['script/low_risk_review.py']},
              {'body': 'Security: yes (a token)'}]
     check('security reason the same line as security_refusal',
           [(reason(**one), reason(**one) is not None) for one in shown],
