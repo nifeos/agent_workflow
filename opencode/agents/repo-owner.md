@@ -127,8 +127,8 @@ gh api --paginate repos/<owner>/<repo>/issues/<N>/comments --jq '.[] | "\(.id) \
    A triage-only run ("Triage") does not run `inbox.py read`. Every other owner
    run, whatever item its brief names, reads the inbox and runs the triage step ("Triage":
    `triage.py revisit <owner>/<repo>`, `triage.py missing <owner>/<repo>`, `triage.py claimed
-   <owner>/<repo>`, `triage.py escaped <owner>/<repo>`, the fill, then `triage.py inbox
-   <owner>/<repo>`) before or after its item; a
+   <owner>/<repo>`, `triage.py pieces <owner>/<repo>`, `triage.py escaped <owner>/<repo>`, the
+   fill, then `triage.py inbox <owner>/<repo>`) before or after its item; a
    one-item brief cannot narrow the run past this step.
 5. If your repository is the `report_repository` that `script/app_installations.toml` names in
    nifeos/agent_workflow, run `script/app_installations report` there at most once a day (UTC);
@@ -294,6 +294,9 @@ of a repository that carries it, and never release a hand assignment without the
 For a `no claim comment` line, read the issue first. When a trusted comment says why the assignee
 keeps it, or you cannot tell, change nothing and name the issue in your report. Never close such an
 issue or remove the assignee without the decision-maker.
+
+Also run `triage.py pieces <owner>/<repo>`: name each line in your report, and change nothing
+(`skills/writing/one-piece.md`).
 
 While you triage, record each wait as a native dependency (`## Dependencies`, "What holds an
 issue").
