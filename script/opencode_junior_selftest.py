@@ -11906,6 +11906,16 @@ def selection(i):
     tree, i = {}, i + 1
     while tokens[i] != '}':
         name, i = tokens[i], i + 1
+        if name == '...':
+            if tokens[i] == 'on':
+                i += 1
+                if tokens[i] not in ('{', '}'):
+                    i += 1
+            sub = {}
+            if tokens[i] == '{':
+                sub, i = selection(i)
+            tree.update(sub)
+            continue
         if tokens[i] == '(':
             i = past(i)
         sub = {}
@@ -11965,7 +11975,8 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                 'labels': listed('name', []), 'files': listed('path', []),
                 'closingIssuesReferences': {'totalCount': 0, 'nodes': []},
                 'comments': {'nodes': [said(1, stop)] if comments is None else list(comments)},
-                'reviews': {'nodes': list(reviews)}}
+                'reviews': {'nodes': list(reviews)},
+                'timelineItems': {'nodes': []}}
         node.update(changes)
         return node
 
@@ -12301,6 +12312,44 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                                reviews=[reviewed(3, '## Rulings read')]))],
                    ['its owner line names claude-code@h/x', draft, draft, ours, ours,
                     'it waits on needs-architect', asked, asked, None, asked])
+
+            def label_event(hour, actor):
+                return {'createdAt': when(hour), 'actor': actor,
+                        'label': {'name': 'needs-architect'}}
+
+            labelers = ({'__typename': 'Bot', 'login': 'github-actions'},
+                        {'__typename': 'Bot', 'login': 'nife-smelter'})
+            ruled_comments = [said(1, stop), said(2, 'Ask: which way?'),
+                              said(3, 'Ruling: go on.')]
+
+            def labeler_pull(comments, hour, actor, labels=('needs-architect',)):
+                return pull(labels=listed('name', list(labels)), comments=comments,
+                            timelineItems={'nodes': [label_event(hour, actor)]})
+
+            expect('sonnet 5 a labeler relabel after a ruled Ask',
+                   [proof(labeler_pull(ruled_comments, 4, labeler)) for labeler in labelers]
+                   + [
+                       proof(labeler_pull([said(1, stop), said(2, 'Ask: which way?')], 3,
+                                          labelers[0])),
+                       proof(labeler_pull(ruled_comments, 2, labelers[0])),
+                       proof(labeler_pull(ruled_comments, 4, member)),
+                       proof(labeler_pull(ruled_comments, 4,
+                                          {'__typename': 'User', 'login': 'github-actions'})),
+                       proof(labeler_pull(
+                           [said(1, stop),
+                            dict(said(2, 'Ask: which way?'), lastEditedAt=when(4),
+                                 editor=outsider),
+                            said(3, 'Ruling: go on.')], 4, labelers[0])),
+                       proof(labeler_pull(ruled_comments, 4, labelers[0],
+                                          labels=('needs-architect', 'needs-bench'))),
+                   ],
+                   [None, None,
+                    'it waits on needs-architect', 'it waits on needs-architect',
+                    'it waits on needs-architect', 'it waits on needs-architect',
+                    'it waits on needs-architect', 'it waits on needs-bench'])
+            expect('sonnet labeler logins match ruling.LABELERS',
+                   set(load_sonnet_fallback().LABELER_LOGINS),
+                   set(load_repo_script('ruling').LABELERS))
 
             # 6: what followed the STOP
             gone_junior, busy_junior, no_junior = ('ses_' + c * 26 for c in 'abc')

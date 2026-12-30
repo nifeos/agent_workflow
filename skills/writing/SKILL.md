@@ -367,31 +367,32 @@ as the next section says.
 
 ### Release a hold under a ruling
 
-A labeler puts `needs-architect` on a pull request without knowing what the architect has ruled.
-When his ruling names every change there that needs him, the lane releases the hold and he is not
+A labeler puts `needs-architect` on a pull request without knowing the architect's ruling.
+When his ruling names every change that needs him, the lane releases the hold and he is not
 asked again:
 
-1. The body of the pull request links the comment of each ruling.
-2. The final review at the current head lists each such change with its ruling, and says that no
-   other is left (`agents/tasks/pull-request-reviewer/code-review.md`, "Changes that a ruling covers"). The author of
-   the change is never the only judge.
+1. The body links the comment of each ruling.
+2. The final review at the current head lists each such change with its ruling, and says no
+   other is left (`agents/tasks/pull-request-reviewer/code-review.md`, "Changes that a ruling covers"). The author is
+   never the only judge.
 3. When each finding is answered with no new commit, the lane's senior runs
    `agents/repo-owner/scripts/ruling.py release <owner>/<repo>#<N>` from a checkout of
-   nifeos/agent_workflow at current `main`. The script checks the review, the rulings and who put
-   the label on, posts a comment that names them, and removes `needs-architect` alone. A new commit
-   ends the release: the labeler judges it again, and it needs a new final review.
+   nifeos/agent_workflow at current `main`. The script checks the review, the rulings and who set
+   the label, posts a comment naming them, and removes `needs-architect` alone. A new commit
+   ends the release: the labeler judges it again and needs a new final review.
+
+A `needs-architect` that a labeler puts on again after the ruling stops arming only, not the next senior or review.
 
 When the script refuses, the hold stays. When the final review is missing, older than the label or
-than a ruling on the pull request, at another head, lacks a line or adds words to its verdict, get a
-new one. When a link is missing or is not the comment's own address, correct it. When GitHub did not
-answer, run the command again. Post the ask when the review lists a change as not covered, when a
-ruling that it names does not count, or when the script does not take the hold at all. Never take
-the label off in another way.
+a ruling on it, at another head, lacks a line or adds words to its verdict, get a new one. When a
+link is missing or is not the comment's address, correct it. When GitHub does not answer, run it
+again. Post the ask when the review lists a change as not covered, when a ruling it names does not
+count, or when the script does not take the hold. Never take the label off in another way.
 
 **No agent writes a ruling to clear a hold.** A `Ruling:` line in the architect's name is written by
-him, or by the agent that he himself told, in his meaning and on the item that he ruled. Every agent
-shares one GitHub login with him, so the script cannot tell who wrote a ruling or a review, and this
-rule is what stands there.
+him, or by the agent he himself told, in his meaning and on the item he ruled. Every agent shares
+one GitHub login with him, so the script cannot tell who wrote a ruling or a review; this rule
+stands.
 
 ## Gates before a push
 

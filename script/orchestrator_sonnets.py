@@ -12,8 +12,9 @@ board of the idle step (`script/orchestrator_idle.py`). A failed, malformed or t
 a failed read of the trust, is noted as `github-failed <message>`; nothing starts, the memory stays
 and the pass goes on. It keeps a draft that is not from a fork, whose author is trusted and whose
 comments carry a trusted `STOP sonnet-fallback`, and drops the entry in `sonnets`
-of `pass.json` of every other pull request. A kept one labelled `needs-architect` or `needs-bench`
-is skipped, and its entry stays.
+of `pass.json` of every other pull request. A kept one labelled `needs-bench` is always skipped,
+and one labelled `needs-architect` is skipped unless a labeler put that on after the trusted ruling
+of the newest trusted `Ask:`; a skipped one's entry stays.
 
 A lane whose newest run of a lane role or a junior printed no event, and was not the first of its
 lane to end so (`silent_twice` of `script/orchestrator_pass.py`), is not taken: it is counted
@@ -156,7 +157,6 @@ SCRATCH = 'pr-review'
 
 BOARD = 'is:pr is:open is:public draft:true archived:false org:nifeos org:partsfoundry'
 OPEN_BOARD = 'is:pr is:open is:public archived:false org:nifeos org:partsfoundry'
-WAITS_ON_A_PERSON = ('needs-architect', 'needs-bench')
 
 
 def pull_request_of(node):
@@ -520,7 +520,10 @@ class Step:
                       if self.stale.wait_author_trusted(comment['author'])
                       for line in self.fallback.lines(comment['body'] or '')
                       if re.fullmatch(form, line)]
-        return '\n'.join(lines) + '\n\n' + self.passing.RETURN_MAY_ARM + '\n'
+        labels = [label['name'] for label in node['labels']['nodes']]
+        last = (self.passing.RETURN_MAY_NOT_ARM.format('needs-architect')
+                if 'needs-architect' in labels else self.passing.RETURN_MAY_ARM)
+        return '\n'.join(lines) + '\n\n' + last + '\n'
 
     def ask(self, kind, node, entry, key, event):
         """Ask on the pull request of the lane `node` about the cause `key` on `event`,
@@ -541,9 +544,11 @@ class Step:
         def still_due():
             # the board can be minutes old, and the comment is public
             now = self.fallback.read(pull_request, round_.gh_read)
-            if not (now['state'] == 'OPEN' and now['isDraft'] is True
-                    and not any(label['name'] in WAITS_ON_A_PERSON
-                                for label in now['labels']['nodes'])):
+            labels = [label['name'] for label in now['labels']['nodes']]
+            held = ('needs-bench' in labels or
+                    ('needs-architect' in labels
+                     and not self.fallback.ruled_labeler_hold(now, stale.wait_author_trusted)))
+            if not (now['state'] == 'OPEN' and now['isDraft'] is True and not held):
                 return False
             if kind == 'opus':
                 due = (opus_lane(now, self.fallback, self.classes)
@@ -666,7 +671,9 @@ def sonnets(round_, passing, free, limit, allowed):
             break
         pull_request = pull_request_of(node)
         labels = [label['name'] for label in node['labels']['nodes']]
-        if any(label in labels for label in WAITS_ON_A_PERSON):
+        if ('needs-bench' in labels or
+                ('needs-architect' in labels
+                 and not fallback.ruled_labeler_hold(node, stale.wait_author_trusted))):
             continue
         if kind == 'opus':
             reason = opus_refusal(node, fallback, stale, junior.junior_state)

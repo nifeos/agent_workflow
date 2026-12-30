@@ -14,7 +14,9 @@ The first rule that holds decides:
    `its branch or its author is not ours`;
 4. a list of it is longer than the nodes read: `it has more <field> than one read shows`;
 5. (the launcher refuses private security work first);
-6. it carries `needs-architect` or `needs-bench`: `it waits on <label>`;
+6. it carries `needs-bench`, which always refuses, or it carries `needs-architect` unless a labeler
+   put that on after the trusted ruling of the newest trusted `Ask:` and no other account edited a
+   comment: `it waits on <label>`;
 7. the first line of the body names no owner, or one other than `none`:
    `its owner line names <owner or nobody>`;
 8. no comment by a trusted author has a line outside fenced code that is, with its surrounding
@@ -37,12 +39,20 @@ the closing issues are read once, and a longer list of them is refused by rule 4
 `script/stale_lanes` calls `stop_refusal`, rules 8 to 11, so that the sweep and the launcher read
 one rule.
 
+THE LABELER HOLD. `ruled_labeler_hold` is true when `needs-architect` is on the pull request, the
+newest trusted `Ask:` has a trusted ruling after it (`ask_ruled`), and the newest
+`needs-architect` event among the last 100 `LABELED_EVENT` items of the query is by one of
+`LABELER_LOGINS` and newer than that ruling. A provisional ruling counts, as any trusted `Ruling:`
+line does in `open_ask`, and a first label by a labeler after the ruling counts too, since the
+query reads only `LABELED_EVENT` items and cannot tell a first label from a relabel. An edited
+comment still refuses it.
+
 SHARED WITH THE OPUS SENIOR. `script/security_senior.py` proves a Claude Opus senior on a security
 lane with the same functions: `open_refusal` (rules 1 to 4), `class_arguments` (what rule 5 reads),
-`owner_refusal` (rules 6 and 7), `event_refusal` (rules 9 to 11), `open_ask` (rule 10), `lines`
-and `_fields`; no senior runs on Claude Opus now, and that proof and its Opus caller go with
-nifeos/agent_workflow#867. `script/orchestrator_idle.py` reads `read`, `newest_stop`, `open_ask`
-and what "WHAT ENDS A WAIT" names too.
+`owner_refusal` (rules 6 and 7, and it takes `wait_trusted`), `event_refusal` (rules 9 to 11),
+`open_ask` (rule 10), `lines` and `_fields`; no senior runs on Claude Opus now, and that proof and
+its Opus caller go with nifeos/agent_workflow#867. `script/orchestrator_idle.py` reads `read`,
+`newest_stop`, `open_ask` and what "WHAT ENDS A WAIT" names too.
 
 WHO MAY WRITE THE STOP LINE. These repositories are public, so anyone can comment. A line counts
 only when `wait_author_trusted` of `script/stale_lanes` accepts its author: a member of a trusted
@@ -91,7 +101,7 @@ BUGS. An issue that a workflow closed, as `github-actions[bot]`, ends no wait; a
 changes the line or closes the issue again. A new base branch that changes the list of files between
 two pages, but neither the head commit nor the count, is not seen. A renamed file is read under its
 new path alone, so a listed file that a pull request renames to a path that is not listed is not
-seen.
+seen. A labeler event older than the last 100 labeled events is not seen, so the hold stays.
 
 Name: provisional, minted 2026-12-22 (UTC) in nifeos/agent_workflow#418, with its functions `read`,
 `lines` and `refusal`. `newest_stop` and `stop_refusal`: provisional, minted 2026-12-23 (UTC) by
@@ -103,7 +113,9 @@ nifeos/agent_workflow#544, in `script/orchestrator_idle.py`. `item_end`, `ended_
 `item_end` and `pull_request` of a node: provisional, minted 2026-12-26 (UTC) in
 nifeos/agent_workflow#544. `item_state`: provisional, minted 2026-12-28 (UTC) in
 nifeos/agent_workflow#689. `MAXIMUM_FILES`, `FILES_MOVED`, `FILES_QUERY`, `pull_request_node` and
-`add_files`: provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#789.
+`add_files`: provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#789. `LABELER_LOGINS`,
+`labeler_login`, `ask_ruled` and `ruled_labeler_hold`: provisional, minted 2026-12-29 (UTC) in
+nifeos/agent_workflow#964.
 """
 
 import datetime
@@ -127,7 +139,9 @@ QUERY = (
     'comments(last:100){nodes{createdAt body author{__typename login} '
     'lastEditedAt editor{__typename login}}} '
     'reviews(last:100){nodes{submittedAt body author{__typename login} '
-    'lastEditedAt editor{__typename login}}}}}}')
+    'lastEditedAt editor{__typename login}}} '
+    'timelineItems(last:100,itemTypes:[LABELED_EVENT]){nodes{... on LabeledEvent{createdAt '
+    'actor{__typename login} label{name}}}}}}}')
 # one further page of the files
 FILES_QUERY = (
     'query($owner:String!,$name:String!,$number:Int!,$after:String!)'
@@ -138,6 +152,7 @@ MAXIMUM_FILES = 3000
 FILES_MOVED = 'its head commit or its count of files changed while its files were read'
 UNREADABLE = 'the pull request cannot be read'
 WAITS_ON_A_PERSON = ('needs-architect', 'needs-bench')
+LABELER_LOGINS = frozenset(('github-actions[bot]', 'nife-smelter[bot]'))
 JUNIOR_WAIT = re.compile(r'junior(?:-start)? (ses_[0-9a-f]{26})(?: on \S+)?')
 RULING_HEADING = re.compile(r'#{1,6}\s+Ruling\b')
 # a body line that names a blocker, and what it names
@@ -379,12 +394,76 @@ def class_arguments(node, pull_request):
             [one['path'] for one in files[1]])
 
 
-def owner_refusal(node, stale):
+def labeler_login(author):
+    """True when `author` is a bot whose login, with one `[bot]` suffix added when it has none, is
+    one of `LABELER_LOGINS`. A fixture event uses the GraphQL form without the suffix."""
+    if not isinstance(author, dict) or author.get('__typename') != 'Bot':
+        return False
+    login = author.get('login')
+    if not isinstance(login, str):
+        return False
+    if not login.endswith('[bot]'):
+        login += '[bot]'
+    return login in LABELER_LOGINS
+
+
+def ask_ruled(node, wait_trusted):
+    """The time string of the newest trusted ruling newer than the newest trusted `Ask:` of `node`,
+    or None when there is no trusted `Ask:` or no trusted ruling newer than it. Comments and
+    reviews are read as `open_ask` reads them."""
+    asks = []
+    for comment in (node.get('comments') or {}).get('nodes') or []:
+        first = next((line for line in lines(comment['body'] or '') if line), '')
+        if first.startswith('Ask:') and wait_trusted(comment['author']):
+            asks.append(comment['createdAt'] or '')
+    if not asks:
+        return None
+    rulings = [one.get(time) or ''
+               for field, time in (('comments', 'createdAt'), ('reviews', 'submittedAt'))
+               for one in (node.get(field) or {}).get('nodes') or []
+               if (field == 'comments' or one.get(time) is not None)
+               and wait_trusted(one.get('author'))
+               and any(line.startswith('Ruling:') or RULING_HEADING.match(line)
+                       for line in lines(one.get('body') or ''))]
+    if not rulings:
+        return None
+    newest = max(rulings)
+    return newest if newest > max(asks) else None
+
+
+def ruled_labeler_hold(node, wait_trusted):
+    """True when a labeler put `needs-architect` on `node` after the trusted ruling of its newest
+    trusted `Ask:`. A provisional ruling counts, as any trusted `Ruling:` line does in `open_ask`,
+    and a first label by a labeler after the ruling counts too, because the timeline reads only
+    `LABELED_EVENT` items and cannot tell a first label from a relabel. A missing or malformed
+    `timelineItems` gives False, so the hold stays."""
+    if not any(label.get('name') == 'needs-architect'
+               for label in node['labels']['nodes']):
+        return False
+    ruled = ask_ruled(node, wait_trusted)
+    if ruled is None:
+        return False
+    timeline = node.get('timelineItems')
+    if not isinstance(timeline, dict) or not isinstance(timeline.get('nodes'), list):
+        return False
+    events = [event for event in timeline['nodes']
+              if isinstance(event, dict) and isinstance(event.get('label'), dict)
+              and event['label'].get('name') == 'needs-architect']
+    if not events:
+        return False
+    newest = max(events, key=lambda event: event.get('createdAt') or '')
+    return (labeler_login(newest.get('actor'))
+            and (newest.get('createdAt') or '') > ruled)
+
+
+def owner_refusal(node, stale, wait_trusted):
     """The line of rule 6 or 7 of "THE PROOF" for `node`, or None."""
     names = [label['name'] for label in node['labels']['nodes']]
-    for label in WAITS_ON_A_PERSON:
-        if label in names:
-            return f'it waits on {label}'
+    if 'needs-bench' in names:
+        return 'it waits on needs-bench'
+    if 'needs-architect' in names and not (
+            ruled_labeler_hold(node, wait_trusted) and not stale.edited_comment(node)):
+        return 'it waits on needs-architect'
     owner = stale.parse_owner(node['body'])
     if owner != 'none':
         return f'its owner line names {owner or "nobody"}'
@@ -398,7 +477,8 @@ def refusal(node, pull_request, stale, wait_trusted, running):
     found = open_refusal(node, wait_trusted)
     if found is not None:
         return found
-    return owner_refusal(node, stale) or stop_refusal(node, stale, wait_trusted, running)
+    return owner_refusal(node, stale, wait_trusted) \
+        or stop_refusal(node, stale, wait_trusted, running)
 
 
 def newest_stop(node, wait_trusted):
