@@ -4,6 +4,10 @@ One role per file. A definition is thin: role, model, tools, hard limits, report
 it loads. Procedures shared between roles live in `../skills/`; rules live in
 `nifeos/record:design/tenets/documentation-standard.md`.
 
+A definition may be split into a core, `agents/<role>.md`, and one file for each task under
+`agents/tasks/<role>/`. The core lists its task files. A core may have 16,000 characters, and a
+core with any one of its task files may have 28,000.
+
 | agent | model | tools | role | loads |
 |---|---|---|---|---|
 | `senior-engineer` | flash under opencode, or sonnet after two plan send-backs | Bash, Read, Edit, Write, Agent, SendMessage, ToolSearch, WebFetch, WebSearch | runs a lane: claims, specifies, gets its plan and final reviews, splits large work, hands off, reviews, records the lane | nife's lane skills |
@@ -12,7 +16,7 @@ it loads. Procedures shared between roles live in `../skills/`; rules live in
 | `research-gatherer` | DeepSeek V4.1 Flash 1214 under opencode, or sonnet | Read, Glob, Grep, ToolSearch, WebFetch, WebSearch | gathers research and reports every finding with a citation; read-only, so no edit, commit or push | nothing; launched with `--agent` |
 | `shepherd` | sonnet | Bash, Read, Write, Agent, SendMessage, ToolSearch | carries every open pull request to merge | `queue` |
 | `technical-writer` | opus | Bash, Read, Edit, Write, Agent, SendMessage, ToolSearch, WebFetch, WebSearch | record and repository prose, drafts of upstream text | `writing` |
-| `pull-request-reviewer` | opus | Bash, Read, Write, ToolSearch, WebFetch, WebSearch | reviews one pull request, read-only, and posts one comment review; with `plan`, a lane's specification and its size before handoff; a Flash lane's plan review and final review as `agents/senior-engineer.md` step 5 says; also a risky lane's final head before arming | `writing` |
+| `pull-request-reviewer` | opus | Bash, Read, Write, ToolSearch, WebFetch, WebSearch | reviews one pull request, read-only, and posts one comment review; with `plan`, a lane's specification and its size before handoff; a Flash lane's plan review and final review as `agents/tasks/senior-engineer/specify.md` step 5 says; also a risky lane's final head before arming | `writing` |
 | `organization-steward` | DeepSeek V4.1 Flash 1214 under opencode, or sonnet | Bash, Read, Edit, Write, Glob, Grep, ToolSearch, WebFetch | runs the partsfoundry organization steward through the read-only app; reads the private policy, inventories the organization, and reports drift and proposals | nothing; its brief names the `partsfoundry/org-policy` checkout |
 | `executive` | the route file's max model under opencode, or inherit | permissions from `opencode/agents/executive.md`; `script/executive_guard` and its plugin enforce its limits | the architect's partner session: measures the fleet and its host, files fixes as issues, sets the fleet's dials within limits; hands off, so it never commits, reviews, arms, merges or starts fleet sessions | `writing`, `escaped-defects` |
 | `repo-owner` | opus | Bash, Read, Write, Agent, SendMessage, ToolSearch, WebFetch | the single-threaded owner of one repository: its roadmap, dependencies, configuration and own record; delegates to lanes and never writes code | `queue`, `writing` |
@@ -50,7 +54,7 @@ definition of its role (#42). Every role runs on DeepSeek V4.1 Flash 1214
 `script/senior_model`'s docstring says, including the four-condition security test: every senior
 lane, whatever its kind, runs on Flash 1214 under opencode, and a security lane's first plan review
 and final reviews run on Claude Opus, and a repeat plan review on Claude Sonnet 5.6. A Flash lane's
-plan and final reviews are as `agents/senior-engineer.md`
+plan and final reviews are as `agents/tasks/senior-engineer/specify.md`
 step 5 says. `script/lane_tokens` measures the cost; opencode is billed
 per token through Vercel AI Gateway, and the Claude scales cost too much. #42 first routed the
 senior roles to Claude Opus 5.5 and the junior roles to Flash 1017; the Claude Code definitions keep
@@ -70,7 +74,8 @@ their own models.
 
 A senior lane is bracketed: a senior writes the specification, a junior carries it out, and a fresh
 senior judges the result, except for a small lane that the trial of #768 picks, where the senior
-makes the change itself (`agents/senior-engineer.md`, "Making the change itself"); a Flash senior
+makes the change itself (`agents/tasks/senior-engineer/hand-off.md`, "Making the change itself"); a
+Flash senior
 whose plan is sent back twice moves to a Claude Sonnet senior, which `script/opencode_junior` starts,
 as `agents/senior-engineer.md` ("The bracket") says.
 `agents/senior-engineer.md` ("The bracket") states the model of each of those three phases, and
@@ -84,7 +89,8 @@ Which model serves a review comes from `[models.capabilities]` in the repo-owner
 ordered list of entries with
 `model` or `route`, `non_public` and `runs`. `script/model_capabilities` reads the settings and
 `script/review_wait` chooses the first entry that can answer; its defaults keep every role's model
-and the review models named in `agents/senior-engineer.md` step 5. The launcher, effort and panels
+and the review models named in `agents/tasks/senior-engineer/specify.md` step 5. The launcher,
+effort and panels
 are #876.
 
 ## Quota mode

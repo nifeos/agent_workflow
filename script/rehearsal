@@ -2123,7 +2123,7 @@ def hand_off_number(scenario, tmp, out, env):
 
     def offer(name, number):
         at = q(os.path.join(out, name))
-        # from agents/senior-engineer.md: script/opencode_junior hand-off <worktree> <brief-file>
+        # from agents/tasks/senior-engineer/hand-off.md: script/opencode_junior hand-off <worktree> <brief-file>
         # --session <session> --pull-request
         return (f'code=0; {q(launcher)} hand-off {q(worktree)} {q(brief)} --session "$SESSION" '
                 f'--pull-request {repo}#{number} > {at} 2>&1 || code=$?; echo "exit $code" >> {at}')
@@ -2142,7 +2142,7 @@ def hand_off_number(scenario, tmp, out, env):
             f'{q(sys.executable)} -I -c {q(seat_lane)} {q(sessions)}/"$FAKE_OPENCODE_SESSION".json',
             f'gh pr create -R {repo} --draft --head lane/2-example --title Example '
             f'--body-file {q(brief)} > {q(out)}/pr-create 2>&1',
-            # from agents/senior-engineer.md: script/opencode_junior mint --parent <uuid>
+            # from agents/tasks/senior-engineer/hand-off.md: script/opencode_junior mint --parent <uuid>
             f'{q(launcher)} mint --parent "$AGENT" > {q(out)}/mint 2>&1',
             f'SESSION=$(awk \'$1 == "session" {{ print $2 }}\' {q(out)}/mint)',
             offer('offer-issue', 2), offer('offer-pull-request', 4), f'touch {q(done)}')) + '\n')

@@ -74,7 +74,8 @@ Rules:
   session because it is over the token ceiling ("Routing"), and the orchestrator one whose owner it
   knows has ended; the next agent takes it. Nobody writes another agent's id onto the line, except
   that a bracketed lane's specifying senior writes the owner string that `script/opencode_junior
-  mint` printed for the junior it is about to start (`agents/senior-engineer.md`, step 6). In a
+  mint` printed for the junior it is about to start (`agents/tasks/senior-engineer/hand-off.md`,
+  step 6). In a
   bracketed lane, whoever runs the junior waiter releases the junior's owner when the junior ends
   and `script/orchestrator take` lets it go on ("The junior waiter"), or a pass, for an end that
   nobody took in ten minutes, or whose taker started no senior within five. A pull request parked
@@ -117,8 +118,8 @@ request ready keeps its owner line until it has armed it or routed the failure. 
 event, routes any other event by "Routing", and only then sets the owner to `none`. On `timeout` it
 sets the owner to `none` and leaves the arming to the sweep's `arm` route ("Armed by the sweep"). This binds a
 Claude Code lane and an owner. An opencode senior cannot wait, so it releases the owner line after
-`gh pr ready <N>` and ends with a `WAITING watch` line (`agents/senior-engineer.md`, "Ready and
-arm"). A sweep starts no watcher and follows "The finished draft" instead.
+`gh pr ready <N>` and ends with a `WAITING watch` line
+(`agents/tasks/senior-engineer/ready-and-arm.md`, "Ready and arm"). A sweep starts no watcher and follows "The finished draft" instead.
 
 ## Armed
 
@@ -141,7 +142,8 @@ Once its pull request is ready, a senior takes the first row below that matches 
 event of `script/pr_wait`. On a draft it takes the flake row too; it names any other failure whose
 cause is not in the change in its report, keeps the owner line and goes on with the lane. A failure
 or a conflict whose cause is in the change is the senior's own work. `unarmed`, `threads-open` and
-`merged` go as `agents/senior-engineer.md` says ("Ready and arm", "Review threads"), and
+`merged` go as `agents/tasks/senior-engineer/ready-and-arm.md` says ("Ready and arm",
+"Review threads"), and
 `auto-merge-off` goes as `unarmed` does. On any other event of a ready pull request, or when the
 arming command refuses, the senior starts nothing, sets the owner to `none` and names the event in
 its report, and the hourly sweep routes it.

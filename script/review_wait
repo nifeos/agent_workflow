@@ -367,7 +367,7 @@ and may make a short review full (`agents/pull-request-reviewer.md`, "Method", s
   that made the change, each later final review is full, also when Claude did the earlier ones.
 - The class is read before and after a low-risk run, not while it is armed: a later push that
   leaves the class is caught by the senior, who runs `class` before the arming
-  (`agents/senior-engineer.md`, "Ready and arm").
+  (`agents/tasks/senior-engineer/ready-and-arm.md`, "Ready and arm").
 - Until #876 a `claude-code/claude-sonnet-5.6` entry works only as the first entry of
   `plan-review` or of `security-plan-review-again`; `script/model_capabilities` skips it everywhere
   else.
