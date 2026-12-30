@@ -19789,13 +19789,15 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                 gh.ask_nodes = [
                     ask_node(number=5),
                     ask_node(number=6, body=ask_two_way),
-                    ask_node(number=7, author=ask_bot, repository='nifeos/agent_workflow')]
+                    ask_node(number=7, author=ask_bot, repository='nifeos/agent_workflow'),
+                    ask_node(number=8, body=ask_incomplete)]
                 r = once(gh=gh, dry=True)
                 expect('dry run labels nothing',
                        (r.code, gh.posts, 'would label nifeos/s#5' in r.lines,
                         'would name nifeos/s#6 two-way door' in r.lines,
-                        'would name nifeos/agent_workflow#7 ungated' in r.lines),
-                       (0, [], True, True, True))
+                        'would name nifeos/agent_workflow#7 ungated' in r.lines,
+                        'would name nifeos/s#8 incomplete' in r.lines),
+                       (0, [], True, True, True, True))
 
             with scratch():
                 gh = Board(world=ask_world())
@@ -19820,6 +19822,62 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                 expect('malformed ask search answer',
                        (r.code, 'github-failed the ask search answer is malformed' in r.parts),
                        (0, True))
+
+            class SearchAnswer(Board):
+                answer = None
+
+                def sonnet_read(self, args):
+                    if 'query=' + ASK_QUERY in args:
+                        return json.dumps(self.answer)
+                    return super().sonnet_read(args)
+
+            bad_answers = [
+                {'errors': [{'message': 'boom'}]},
+                {},
+                {'data': {'search': {
+                    'issueCount': 'x', 'nodes': [],
+                    'pageInfo': {'hasNextPage': False, 'endCursor': None}}}},
+                {'data': {'search': {
+                    'issueCount': 1, 'nodes': [1],
+                    'pageInfo': {'hasNextPage': False, 'endCursor': None}}}},
+                {'data': {'search': {
+                    'issueCount': 1, 'nodes': [{
+                        'number': 5, 'repository': {'nameWithOwner': 'nifeos/s'},
+                        'labels': {'nodes': [{'name': 5}]}, 'comments': {'nodes': []}}],
+                    'pageInfo': {'hasNextPage': False, 'endCursor': None}}}},
+                {'data': {'search': {
+                    'issueCount': 1, 'nodes': [{
+                        'number': 5, 'repository': {'nameWithOwner': 'nifeos/s'},
+                        'labels': {'nodes': []}, 'comments': {'nodes': [1]}}],
+                    'pageInfo': {'hasNextPage': False, 'endCursor': None}}}},
+            ]
+            got = []
+            for answer in bad_answers:
+                with scratch():
+                    gh = SearchAnswer(world=ask_world())
+                    gh.answer = answer
+                    r = passed(None, gh)
+                    got.append((r.code, gh.posts,
+                                'github-failed the ask search answer is malformed' in r.parts))
+            expect('malformed ask search answer shapes', got,
+                   [(0, [], True)] * len(bad_answers))
+
+            with scratch():
+                world = ask_world()
+                world.trust_fails = True
+                gh = Board(world=world)
+                gh.ask_nodes = [ask_node()]
+                r = passed(None, gh)
+                expect('ask search trust read fails',
+                       (r.code, gh.posts, 'github-failed trust refused' in r.parts),
+                       (0, [], True))
+
+            with scratch():
+                gh = Board(world=ask_world())
+                gh.ask_nodes = [ask_node(author=None)]
+                r = once(gh=gh)
+                expect('ask with no author is left alone',
+                       (r.code, gh.posts), (0, []))
 
             class Endless(Board):
                 def sonnet_read(self, args):
