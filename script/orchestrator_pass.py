@@ -5473,11 +5473,19 @@ def take(junior, module, session, clock=utc_clock, caller=None, seconds=TAKE_SEC
 
 # ---- the self-test -----------------------------------------------------------------------------
 
-def selftest(junior, module):
-    """Every case over a scratch state, cache and policy, with stand-ins for the reads of GitHub
-    and for the commands that run `review_wait next`, `junior-start`, `withdraw`, `drain` and
-    `start`, and a fixed clock; no network and no opencode. The stand-ins for `next` and `drain`
-    change the scratch state as those commands do. Returns `(cases, failures)`."""
+# Names: `SELFTEST_PARTS`, `chosen_part` and the names of the parts are provisional, minted
+# 2026-12-30 (UTC) by lane/1003-orchestrator-selftest-parts.
+SELFTEST_PARTS = ('start', 'seats', 'second-round', 'sweep', 'returns', 'provider', 'sonnet',
+                  'idle', 'reviews', 'standing', 'blockers', 'asks', 'security-steps', 'new-work')
+
+
+def selftest(junior, module, chosen_part):
+    """Every case of one part over a scratch state, cache and policy, with stand-ins for the reads
+    of GitHub and for the commands that run `review_wait next`, `junior-start`, `withdraw`, `drain`
+    and `start`, and a fixed clock; no network and no opencode. The stand-ins for `next` and `drain`
+    change the scratch state as those commands do. `chosen_part` names the part to run. Returns
+    `(cases, failures, labels)`, where `labels` are the labels of the `expect` calls that ran, in
+    the order they ran."""
     import copy
     import importlib.machinery
     import importlib.util
@@ -5496,12 +5504,17 @@ def selftest(junior, module):
     now = datetime.datetime(2026, 12, 1, 12, 0, 0, tzinfo=datetime.timezone.utc)
     failures = []
     cases = 0
+    labels = []
 
     def expect(label, got, want):
         nonlocal cases
         cases += 1
+        labels.append(label)
         if got != want:
             failures.append(f'{label}: got {got!r}, want {want!r}')
+
+    if chosen_part not in SELFTEST_PARTS:
+        return (0, [f"no part {chosen_part!r}; the parts are {', '.join(SELFTEST_PARTS)}"], [])
 
     def ago(**span):
         return stamp(now - datetime.timedelta(**span))
@@ -20804,4 +20817,4 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                     os.environ.pop(name, None)
                 else:
                     os.environ[name] = value
-    return cases, failures
+    return cases, failures, labels

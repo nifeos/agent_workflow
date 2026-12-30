@@ -2407,7 +2407,7 @@ def selftest_cases():
             else:
                 os.environ[name] = value
 
-    pass_cases, pass_failures = load_pass().selftest(_junior, module)
+    pass_cases, pass_failures, _pass_labels = load_pass().selftest(_junior, module, 'start')
     cases += pass_cases
     failures += pass_failures
     load_timer().selftest(expect)
