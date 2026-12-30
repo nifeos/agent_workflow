@@ -4456,12 +4456,21 @@ def selftest():
 
             search_refusals = [
                 ('not JSON', 'not json', 'not JSON'),
+                ('not a list', '{}', 'malformed'),
+                ('page without data', json.dumps([{}]), 'malformed'),
                 ('missing search', json.dumps([{'data': {}}]), 'malformed'),
                 ('non-integer issueCount',
                  json.dumps([{'data': {'search': {
                      'issueCount': '1', 'nodes': []}}}]), 'malformed'),
                 ('over 1000',
                  search_pages([[]], count=1001), 'more open issues'),
+                ('nodes not a list',
+                 json.dumps([{'data': {'search': {
+                     'issueCount': 0, 'nodes': 'x'}}}]), 'malformed'),
+                ('node not an object', search_pages([[1]]), 'malformed'),
+                ('node missing repository', search_pages([[
+                    {'number': 1, 'createdAt': '2026-12-01T00:00:00Z',
+                     'updatedAt': '2026-12-02T00:00:00Z'}]]), 'malformed'),
                 ('incomplete', search_pages([[search_node(1)]], count=2), 'incomplete'),
             ]
             search_errors = []
