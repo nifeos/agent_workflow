@@ -664,8 +664,8 @@ MODULES = ("order_of_work.py", "orchestrator_issue_states.py")
 # The self-tests that take the longest, longest first, each a (name, argument). They start before
 # the others, so that the longest of all does not start last and add its whole time to the run.
 SLOWEST = (("script/orchestrator", "--selftest"),
-           ("script/opencode_junior", "--selftest sonnet-senior"),
-           ("script/opencode_junior", "--selftest hand-off"),
+           ("script/opencode_junior", "--selftest sonnet-senior-6"),
+           ("script/opencode_junior", "--selftest hand-off-10"),
            ("script/canary", "--selftest"),
            ("script/opencode_junior", "--selftest claude-2"))
 # The folder with one list of cases for each part of the self-test of `script/opencode_junior`.
