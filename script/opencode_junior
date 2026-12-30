@@ -609,7 +609,9 @@ that slot`; admission is `admit_helper` into the slot's helpers, never queued, a
 `helper not admitted (<reason>); a helper is never queued`. `status` prints each helper after the
 rows as `helper <session> slot=<slot> owner=<owner> started=<time> pid=<pid> agent=<role>
 alive=<yes|no> dir=<path>`, with `dir=` last, and a helper is not listed under `continues`.
-`claim_directory` and `run_stop` read `live_rows`, as do the readers of section 4.
+`claim_directory` and `run_stop` read `live_rows`, as do `script/stable_worktree`,
+`script/orchestrator_silent.py`, `script/orchestrator_pass.py`,
+`script/orchestrator_resume.py` and `script/orchestrator_stop.py`.
 
 HELPERS IN A SLOT. With `helpers_per_slot` over 0 in the host's policy (`script/orchestrator.py`),
 `serves_helpers` is true for a detached role of `LANE_ROLES` with no seat: the opencode senior or
@@ -3996,7 +3998,7 @@ def follow_on(state):
                               'chain', state['session']])
 
 
-def detach(path, state, work, again=None):
+def detach(path, state, work, again=None, helper=False):
     sys.stdout.flush()
     sys.stderr.flush()
     reader, writer = os.pipe()
@@ -4030,7 +4032,7 @@ def detach(path, state, work, again=None):
         if os.fork() != 0:
             code = 0
         else:
-            code = launch(path, state, work, writer, again)
+            code = launch(path, state, work, writer, again, helper=helper)
             follow_on(state)
     except BaseException:
         pass
@@ -4124,7 +4126,7 @@ def start_helper_server(state):
         print(f'opencode_junior: helper server did not start: {err}', file=sys.stderr)
 
 
-def launch(path, state, work, writer, again=None):
+def launch(path, state, work, writer, again=None, helper=False):
     orchestrator = load_orchestrator()
     started = False
     # The state file names this process, so a signal can come before `run_child` has its handlers
@@ -4148,8 +4150,7 @@ def launch(path, state, work, writer, again=None):
         os.write(writer, b'ok\n')
         os.close(writer)
         started = True
-        if found_row and serves_helpers(orchestrator, state.get('agent'), True,
-                                        state.get('seat_session')):
+        if found_row and helper:
             start_helper_server(state)
         text, exit_code, code = work()
         state.update(status='ended', ended=utc_now(), exit=code, summary=text)
@@ -5365,11 +5366,9 @@ def start_run(args, admitted, held):
         agent = mint_junior(ids, session, parent, model, role)
     host = local_host()
     title = args.title or f'junior {os.path.basename(os.path.abspath(named))}'
+    helper = serves_helpers(orchestrator, role, args.detach, seat_session)
     message = '\n'.join([ids.brief_line(agent, parent),
-                         *launcher_notes(
-                             role, host, agent, line, model,
-                             helper=serves_helpers(orchestrator, role, args.detach,
-                                                   seat_session))])
+                         *launcher_notes(role, host, agent, line, model, helper=helper)])
     run_args = ['--session', session, '--title', title, *model_args(model),
                 '--', message + '\n\n' + brief]
     prompt = message + '\n\n' + brief
@@ -5437,7 +5436,8 @@ def start_run(args, admitted, held):
 
     try:
         return detach(session_path(session, '.json'), state, work,
-                      again={'kind': 'start', 'timeout': args.timeout, 'text': brief})
+                      again={'kind': 'start', 'timeout': args.timeout, 'text': brief},
+                      helper=helper)
     except BaseException:
         try:
             orchestrator.release(session, state_path)

@@ -553,7 +553,6 @@ def handle_call(conn, session, junior, children):
               'worktree': worktree, 'head': head, 'body': body_hash,
               'delivered': False, 'started': junior.utc_now()}
     record_path = os.path.join(helpers, f'{record_id}.json')
-    save_record(record_path, record)
     parent = session_agent(junior, session, state)
     if parent is None:
         answer_client(conn, {'refused': 'the session has no agent for the reviewer parent'})
@@ -563,9 +562,19 @@ def handle_call(conn, session, junior, children):
     command = [sys.executable, REVIEW_WAIT, 'run', pull_request, '--', 'start', worktree,
                brief_path, '--agent', 'pull-request-reviewer', '--parent', parent,
                '--slot', session, '--line', '--timeout', str(REVIEW_TIMEOUT)]
-    out_fd = os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    err_fd = os.open(err_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
+        out_fd = os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    except OSError as err:
+        answer_client(conn, {'refused': f'the review could not start: {err}'})
+        return
+    try:
+        err_fd = os.open(err_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    except OSError as err:
+        os.close(out_fd)
+        answer_client(conn, {'refused': f'the review could not start: {err}'})
+        return
+    try:
+        save_record(record_path, record)
         child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out_fd,
                                  stderr=err_fd, start_new_session=True)
     except OSError as err:
@@ -643,6 +652,7 @@ def serve(session):
     code = 1
     try:
         os.setsid()
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, junior.SIGNALS)
         folder = sessions_folder(junior)
         os.makedirs(folder, mode=0o700, exist_ok=True)
         os.chdir(folder)
@@ -713,7 +723,7 @@ def serve(session):
 # ---- the self-test -----------------------------------------------------------------------------
 
 HARNESS = r'''#!/usr/bin/env python3
-import importlib.machinery, importlib.util, json, os, socket, sys
+import importlib.machinery, importlib.util, json, os, signal, socket, sys
 
 def finish(code):
     path = os.environ.get('HELPER_TEST_CODE')
@@ -739,6 +749,8 @@ def load():
 
 action = os.environ['HELPER_TEST_ACTION']
 module = load()
+if os.environ.get('HELPER_TEST_BLOCK_SIGNALS'):
+    signal.pthread_sigmask(signal.SIG_BLOCK, module.load_launcher().SIGNALS)
 if os.environ.get('HELPER_TEST_CALL_SECONDS'):
     module.CALL_SECONDS = float(os.environ['HELPER_TEST_CALL_SECONDS'])
 if os.environ.get('HELPER_TEST_GH_SECONDS'):
@@ -972,15 +984,16 @@ class World:
         state = {'session': self.session, 'owner': self.owner, 'agent': self.role,
                  'seat_session': None, 'launcher_pid': launcher_pid, 'status': 'running'}
         state.update(fields)
-        with open(self.state_path, 'w', encoding='utf-8') as f:
-            json.dump(state, f)
+        save_record(self.state_path, state)
 
-    def start_server(self, gh_seconds=None):
+    def start_server(self, gh_seconds=None, blocked=False):
         env = dict(self.env)
         env['HELPER_TEST_ACTION'] = 'serve'
         env['OPENCODE_BIN'] = load_launcher().STAND_IN
         if gh_seconds is not None:
             env['HELPER_TEST_GH_SECONDS'] = str(gh_seconds)
+        if blocked:
+            env['HELPER_TEST_BLOCK_SIGNALS'] = '1'
         proc = subprocess.Popen([sys.executable, self.scripts['harness'], self.session],
                                 env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE)
@@ -1135,14 +1148,15 @@ class World:
             self.wait_socket_gone(5)
         self._kill_server()
 
-    def _kill_server(self):
-        """End the server process this World started, if it is still there."""
+    def server_pids(self):
+        """The process IDs of this World's helper server, if any."""
         harness = self.scripts['harness']
         try:
             result = subprocess.run(['/bin/ps', '-A', '-ww', '-o', 'pid=', '-o', 'args='],
                                     capture_output=True, text=True, timeout=10)
         except (OSError, subprocess.SubprocessError):
-            return
+            return []
+        found = []
         for line in result.stdout.splitlines():
             parts = line.split(None, 1)
             if len(parts) != 2 or not parts[0].isdigit():
@@ -1152,8 +1166,14 @@ class World:
                 continue
             words = parts[1].split()
             if harness in words and self.session in words:
-                with contextlib.suppress(ProcessLookupError, PermissionError):
-                    os.kill(pid, signal.SIGKILL)
+                found.append(pid)
+        return found
+
+    def _kill_server(self):
+        """End the server process this World started, if it is still there."""
+        for pid in self.server_pids():
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.kill(pid, signal.SIGKILL)
 
 
 def itertools_count():
@@ -1169,7 +1189,7 @@ def check(failures, label, got, want):
 
 
 def selftest():
-    """The cases of section 5; no network and no model."""
+    """The cases of this self-test; no network and no model."""
     failures = []
     linux = sys.platform.startswith('linux')
     with tempfile.TemporaryDirectory() as box:
@@ -1433,13 +1453,52 @@ def selftest():
                       (code, still, gone), (76, True, True))
             finally:
                 world.close()
+
+            # 7: a review that fails to start leaves no record that answers the next call.
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.set_reviews([{'out': 'started out\n', 'code': 0}])
+                world.start_server()
+                os.makedirs(os.path.join(world.helpers, '1.out'))
+                first = world.call()
+                records = world.records()
+                os.rmdir(os.path.join(world.helpers, '1.out'))
+                second = world.call()
+                check(failures, 'helper 7 a review that fails to start leaves no record',
+                      (first[0], 'helper: ' in first[2], first[1], records,
+                       second, len(world.reviews())),
+                      (3, True, '', [], (0, 'started out\n', ''), 1))
+            finally:
+                world.close()
+
+            # 8: a server started with junior.SIGNALS blocked still ends on SIGTERM.
+            world = World(box, scripts, session='ses_' + '8' * 26)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.start_server(blocked=True)
+                pids = world.server_pids()
+                for pid in pids:
+                    with contextlib.suppress(ProcessLookupError, PermissionError):
+                        os.kill(pid, signal.SIGTERM)
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline and world.server_pids():
+                    time.sleep(0.02)
+                check(failures, 'helper 8 a server started with signals blocked ends on SIGTERM',
+                      (bool(pids), world.server_pids()), (True, []))
+            finally:
+                with contextlib.suppress(OSError):
+                    os.unlink(world.socket)
+                world.close()
         finally:
             pass
     if failures:
         for failure in failures:
             print(f'helper selftest: {failure}', file=sys.stderr)
         return 1
-    print('helper selftest: 6 cases pass')
+    print('helper selftest: 8 cases pass')
     return 0
 
 
