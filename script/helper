@@ -82,7 +82,10 @@ stderr is empty, else `exit <code>` or `timed out after <n> s`. On success the `
 names the junior; without one the refusal is `the junior started but named no session`.
 
 Reaping sets `exit` to the numeric status, `state_exit`, `state_ended`, `word`, `ended` and
-`stopped_by` when there is one, and writes the result to `<id>.out`: the first line `junior
+`stopped_by` when there is one, and writes the result to `<id>.out` with `errors='replace'`. Each
+record is reaped under its own guard: an exception while its result is built or written is logged
+on standard error, and the record ends with `exit` 1, `word` `failed` and the reason in its
+`<id>.out` when that can be written, so the server goes on. The first line is `junior
 <session> <word> <pull request>`, an optional `Fresh junior: the junior <replaced> <failed twice
 | reached the token ceiling | gave no event>, so a fresh junior ran.`, the pull request URL, the
 worktree, branch, the lane line (with `, stopped by <agent>` when it has one), the commits
@@ -239,13 +242,13 @@ def load_record(path):
         return None
 
 
-def write_text(path, text, mode=0o600):
+def write_text(path, text, mode=0o600, errors='strict'):
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
     try:
         os.chmod(path, mode)
     except OSError:
         pass
-    with os.fdopen(fd, 'w', encoding='utf-8') as f:
+    with os.fdopen(fd, 'w', encoding='utf-8', errors=errors) as f:
         f.write(text)
 
 
@@ -659,36 +662,53 @@ def reap_juniors(junior, session):
             continue
         if junior.launcher_running(junior_session):
             continue
-        state = junior.read_state(junior.session_path(junior_session, '.json'))
-        ended = isinstance(state, dict) and state.get('status') == 'ended'
-        word = junior.outcome(state) if ended else 'failed'
-        worktree = record.get('worktree') or ''
-        head = junior.git_out(worktree, 'rev-parse', 'HEAD') if worktree else ''
-        result = junior_result(junior, state, record, head)
         out_path = os.path.join(helpers, f"{record.get('id', entry.group(1))}.out")
-        write_text(out_path, result, 0o600)
-        state_exit = state.get('exit') if isinstance(state, dict) else None
-        state_ended = state.get('ended') if isinstance(state, dict) else None
-        if ended:
-            stopped = junior.with_stop_mark(state)
-            if stopped.get('stopped_by'):
-                record['stopped_by'] = stopped['stopped_by']
-            if (isinstance(state_exit, int) and not isinstance(state_exit, bool)
-                    and state_exit >= 0):
-                numeric = state_exit
-            elif (isinstance(state_exit, int) and not isinstance(state_exit, bool)
-                  and state_exit < 0):
-                numeric = 128 - state_exit
+        state = None
+        try:
+            state = junior.read_state(junior.session_path(junior_session, '.json'))
+            ended = isinstance(state, dict) and state.get('status') == 'ended'
+            word = junior.outcome(state) if ended else 'failed'
+            worktree = record.get('worktree') or ''
+            head = junior.git_out(worktree, 'rev-parse', 'HEAD') if worktree else ''
+            result = junior_result(junior, state, record, head)
+            write_text(out_path, result, 0o600, errors='replace')
+            state_exit = state.get('exit') if isinstance(state, dict) else None
+            state_ended = state.get('ended') if isinstance(state, dict) else None
+            if ended:
+                stopped = junior.with_stop_mark(state)
+                if stopped.get('stopped_by'):
+                    record['stopped_by'] = stopped['stopped_by']
+                if (isinstance(state_exit, int) and not isinstance(state_exit, bool)
+                        and state_exit >= 0):
+                    numeric = state_exit
+                elif (isinstance(state_exit, int) and not isinstance(state_exit, bool)
+                      and state_exit < 0):
+                    numeric = 128 - state_exit
+                else:
+                    numeric = 1
             else:
                 numeric = 1
-        else:
-            numeric = 1
-        record['exit'] = numeric
-        record['state_exit'] = state_exit
-        record['state_ended'] = state_ended
-        record['word'] = word
-        record['ended'] = junior.utc_now()
-        save_record(path, record)
+            record['exit'] = numeric
+            record['state_exit'] = state_exit
+            record['state_ended'] = state_ended
+            record['word'] = word
+            record['ended'] = junior.utc_now()
+            save_record(path, record)
+        except Exception as err:
+            reason = (f'the result of junior {junior_session} failed: '
+                      f'{type(err).__name__}: {err}')
+            print(f'helper: {reason}', file=sys.stderr)
+            with contextlib.suppress(Exception):
+                write_text(out_path, f'helper: {reason}\n', 0o600, errors='replace')
+            state_exit = state.get('exit') if isinstance(state, dict) else None
+            state_ended = state.get('ended') if isinstance(state, dict) else None
+            record['exit'] = 1
+            record['state_exit'] = state_exit
+            record['state_ended'] = state_ended
+            record['word'] = 'failed'
+            record['ended'] = junior.utc_now()
+            with contextlib.suppress(Exception):
+                save_record(path, record)
 
 
 def launcher_reason(stdout, stderr, code=None, timed_out=False):
@@ -2590,13 +2610,69 @@ def selftest():
                        'to split the work as an ask', 2))
             finally:
                 world.close()
+
+            # 18: a result that cannot be written ends its record and not the server.
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.set_juniors([
+                    {'exit': 0, 'report': 'Outcome: done\n\na\ud800b'},
+                    {'sleep': 2.0, 'linger': 3.0, 'exit': 0,
+                     'report': 'Outcome: done\n\nsecond'},
+                ])
+                world.start_server()
+                one = world.call(action='junior', kind='junior', pull_request='o/r#1',
+                                 text='brief one')
+                two = world.call(action='junior', kind='junior', pull_request='o/r#1',
+                                 text='brief two', call_seconds='3.0')
+                records = world.records()
+                second_record = records[1] if len(records) > 1 else {}
+                second_id = second_record.get('id')
+                second_session = second_record.get('junior')
+                state_path = os.path.join(world.sessions, f'{second_session}.json') \
+                    if second_session else ''
+                deadline = time.monotonic() + 10
+                state_ended = False
+                while time.monotonic() < deadline:
+                    state = load_record(state_path) if state_path else None
+                    if isinstance(state, dict) and state.get('status') == 'ended':
+                        state_ended = True
+                        break
+                    time.sleep(0.05)
+                if state_ended:
+                    malformed = load_record(state_path)
+                    malformed.pop('exit', None)
+                    save_record(state_path, malformed)
+                world.wait_record_exit(2, 10)
+                after = next((record for record in world.records()
+                              if record.get('id') == second_id), {})
+                out_path = os.path.join(world.helpers, f'{second_id}.out') if second_id else ''
+                reason = (f'helper: the result of junior {second_session} failed: '
+                          f"KeyError: 'exit'")
+                out_text = ''
+                if out_path:
+                    with contextlib.suppress(OSError):
+                        with open(out_path, encoding='utf-8', errors='replace') as f:
+                            out_text = f.read()
+                again = world.call(action='junior', kind='junior', pull_request='o/r#1',
+                                   text='brief two')
+                check(failures,
+                      'helper 18 a result that cannot be written ends its record and not the '
+                      'server',
+                      (one[0], 'a?b' in one[1], two[0], state_ended,
+                       after.get('exit'), after.get('word'),
+                       out_text.startswith(reason), again[0], reason in again[1]),
+                      (0, True, 76, True, 1, 'failed', True, 1, True))
+            finally:
+                world.close()
         finally:
             pass
     if failures:
         for failure in failures:
             print(f'helper selftest: {failure}', file=sys.stderr)
         return 1
-    print('helper selftest: 17 cases pass')
+    print('helper selftest: 18 cases pass')
     return 0
 
 

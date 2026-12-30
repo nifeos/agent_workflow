@@ -176,10 +176,13 @@ entry or hand-off names the pull request, the launcher of the junior's parent do
 other run works in the junior's worktree (a live row or a running launcher whose directory it is).
 These names are compared in lower case. It looks once more, just before it releases the lane.
 A helper junior (a state with `helper_of`) is left alone while its senior's launcher runs, which
-`lane_runs` answers true for; `ended_juniors` leaves out a helper junior whose result its senior
-received before it ended with exit 0 (`helper_judged`), and `take` prints `left <junior> <pull
-request> (delivered to its senior)` for that end, after the `lane_runs` test. Any other end of a
-helper junior is taken once its senior has ended.
+`lane_runs` answers true for; among the ended helper juniors with the same `helper_of` and pull
+request, `ended_juniors` takes only the one that started last (by `started`, then `session`),
+compared with every `junior-engineer` state that has that `helper_of` and pull request, not only
+those that are due; `ended_juniors` leaves out a helper junior whose result its senior received
+before it ended with exit 0 (`helper_judged`), and `take` prints `left <junior> <pull request>
+(delivered to its senior)` for that end, after the `lane_runs` test. Any other end of a helper
+junior is taken once its senior has ended.
 
 An agent that routes an ended junior itself, such as a sweep's shepherd, runs
 `script/orchestrator take <session>` first. Under `pass.lock` it looks for a record or a run that
@@ -890,9 +893,9 @@ provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#920; `Round.main_r
 `Round.upkeep`, provisional, minted 2026-12-25 (UTC) by lane/574-pass-landed; lane/810-holds-gone
 removed `Round.landed_holds`, the word `landed-unread` and the landed-holds part of the digest with
 the label `blocked` on issues; `PROBE_MINUTES`, `PROVIDER_ROUTES`, `run_host`, `end_ages`,
-`Round.age` and `Round.provider`, provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#579; `helper_judged`, the
-`helper_of` rule in `lane_runs` and the word `delivered to its senior`, provisional, minted
-2026-12-30 (UTC) by lane/891-junior-helper;
+`Round.age` and `Round.provider`, provisional, minted 2026-12-24 (UTC) in
+nifeos/agent_workflow#579; `helper_judged`, the `helper_of` rule in `lane_runs` and the word
+`delivered to its senior`, provisional, minted 2026-12-30 (UTC) by lane/891-junior-helper;
 `launcher_part`, `error_lines`, `turn_answered`, `verdict`, `reason_text`, `REASON_CHARACTERS`,
 `Round.why` and the part `refused by`, provisional, minted 2026-12-25 (UTC) in
 nifeos/agent_workflow#634; `FIRST_ISSUES_BRIEF`, `Round.first_issues`, `Round.read_directions`,
@@ -2387,6 +2390,15 @@ def ended_juniors(junior, module, state, memory, now):
             elif (entry['step'] != 'started' and not given_up(entry, age)
                     and now - parse_time(entry['at'])
                     < datetime.timedelta(minutes=HAND_OFF_MINUTES)):
+                continue
+        if each.get('helper_of') is not None:
+            family = [other for other in states
+                      if other.get('agent') == junior.AGENT
+                      and other.get('helper_of') == each.get('helper_of')
+                      and str(other.get('pull_request')).lower() == pull_request.lower()]
+            newest = max(family, key=lambda other: (str(other.get('started') or ''),
+                                                    str(other.get('session') or '')))
+            if newest.get('session') != session:
                 continue
         if helper_judged(each, states):
             continue
@@ -13095,6 +13107,91 @@ def selftest(junior, module):
             expect('a result that the senior received is not taken again once the senior ended '
                    'well: undelivered ends are taken',
                    got, [(taken_line, 1), (taken_line, 1)])
+
+            with scratch():
+                state, _senior_id, senior_owner = helper_junior(senior_session, delivered=True)
+                state['started'] = ago(minutes=40)
+                junior.write_state(junior.session_path(sid('j'), '.json'), state)
+                ran('p', minutes=30, code=1, agent='senior-engineer', pull_request=None,
+                    worktree=other_tree, owner=senior_owner)
+                gh = Pulls(state)
+                first = passed(returning(), gh)
+                own_owner = (f'opencode@{junior.local_host()}/'
+                             f'{junior.agent_of_session(sid("j"))}')
+                message = os.path.join(os.environ['XDG_STATE_HOME'], 'continue-message.md')
+                os.makedirs(os.path.dirname(message), exist_ok=True)
+                with open(message, 'w', encoding='utf-8') as f:
+                    f.write('carry on')
+                continued = subprocess.run(
+                    [sys.executable, junior.__file__, 'continue', state['worktree'], sid('j'),
+                     message, '--detach'],
+                    env=dict(os.environ, FAKE_OPENCODE_EXPORT='1',
+                             FAKE_OPENCODE_EXPORT_DIRECTORY=state['worktree'],
+                             FAKE_OPENCODE_SAY='Outcome: done'),
+                    stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+                deadline = time.monotonic() + 20
+                after = {}
+                while time.monotonic() < deadline:
+                    after = junior.read_state(junior.session_path(sid('j'), '.json')) or {}
+                    if after.get('status') == 'ended' and not junior.launcher_running(sid('j')):
+                        break
+                    time.sleep(0.05)
+                after['ended'] = ago(minutes=29)
+                junior.write_state(junior.session_path(sid('j'), '.json'), after)
+                gh.pulls[pr]['body'] = body_of(own_owner)
+                second = passed(returning(), gh)
+                expect('a helper junior\'s second end after a continue without --slot is '
+                       'returned',
+                       (len(seniors(first)), len(seniors(second)),
+                        gh.edits[0][1].startswith(lane_line('none', now_minutes))
+                        if gh.edits else False,
+                        gh.edits[1][1].startswith(lane_line('none', now_minutes))
+                        if len(gh.edits) > 1 else False,
+                        continued.returncode, after.get('owner') == own_owner,
+                        'helper_of' not in after, recorded()),
+                       (1, 1, True, True, 0, True, True, ('started', 0)))
+
+            def helper_pair(newer_minutes):
+                """An older delivered helper junior `j` and a newer undelivered one `k` of one
+                helper senior and pull request, with their shared senior's agent."""
+                old, senior_id, owner = helper_junior(senior_session, delivered=True)
+                old['started'] = ago(minutes=40)
+                junior.write_state(junior.session_path(sid('j'), '.json'), old)
+                agent_row(ids.uuid7(), senior_id, sid('k'), 'junior-engineer')
+                ran('k', minutes=newer_minutes,
+                    summary=f'session {sid("k")}\nexit 0\nlog /l\n\nOutcome: done\nsecond\n',
+                    agent='junior-engineer', owner=owner, pull_request=pr,
+                    worktree=worktree_of(), branch='b', base='abc', runs=1,
+                    helper_of=senior_session, started=ago(minutes=35))
+                newer = junior.read_state(junior.session_path(sid('k'), '.json'))
+                return old, newer, senior_id
+
+            with scratch():
+                old, new, senior_id = helper_pair(20)
+                ran('p', minutes=30, code=1, agent='senior-engineer', pull_request=None,
+                    worktree=other_tree, owner=old['owner'])
+                gh = Pulls(new)
+                r = passed(returning(), gh)
+                waited = next((call[3] for call in r.commands.calls
+                               if call[2] == 'wait' and call[3].startswith('ses_')), None)
+                expect('a pass returns only the newest ended helper junior',
+                       (len(seniors(r)), waited,
+                        seniors(r)[0][4] if seniors(r) else None,
+                        sorted((memory().get('returns') or {})),
+                        gh.edits),
+                       (1, sid('k'), returns_brief('k'), [sid('k')],
+                        [(pr, lane_line('none', now_minutes)
+                          + body_of('x')[len(lane_line('x')):])]))
+
+            with scratch():
+                old, new, senior_id = helper_pair(5)
+                ran('p', minutes=30, code=1, agent='senior-engineer', pull_request=None,
+                    worktree=other_tree, owner=old['owner'])
+                gh = Pulls(old)
+                r = passed(returning(), gh)
+                expect('a pass starts nothing while the newest helper junior is too young',
+                       (len(seniors(r)), gh.edits, memory().get('returns') or {}),
+                       (0, [], {}))
 
             # -- the worktree, the second look, the watch runs --
 

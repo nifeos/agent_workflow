@@ -6,7 +6,8 @@ already say that the fleet will not resume the run by itself: it is not a detach
 on a pull request, a Claude Code session ran it, it ended by itself, a session of its lane still
 runs, a pass, an agent or a later run has its lane, or its worktree is gone. `later_run` leaves
 out a helper junior of the run: a state whose `helper_of` is the record's session is not a later
-run of it. It asks GitHub
+run of it. `local_reason` gives a state with `helper_of` the reason `a helper junior is not
+resumed: its senior or a pass takes its end`, right after the `lane_run` test. It asks GitHub
 nothing, so a line with no reason does not promise that the pull request is still open or that the
 lane still names the run.
 
@@ -132,6 +133,8 @@ def local_reason(record, junior, module, passes, stopping, look):
     None."""
     if not lane_run(junior, record):
         return 'not a detached run of a lane on a pull request'
+    if record.get('helper_of') is not None:
+        return 'a helper junior is not resumed: its senior or a pass takes its end'
     if record.get('model') in junior.CLAUDE_CODE_MODELS:
         return 'a Claude Code session is not continued'
     if record.get('status') != 'running' and record.get('exit') not in stopping.SIGNALLED_EXITS:
@@ -556,6 +559,8 @@ def selftest(expect, junior, module, passes, stopping, say, scratch, person):
             ('a later run', {}, another('2099-01-01T00:00:00Z'), 'a later run has its lane'),
             ('a later helper junior', {}, another('2099-01-01T00:00:00Z', helper_of=name('a')),
              None),
+            ('an interrupted helper junior', {'helper_of': name('p')}, None,
+             'a helper junior is not resumed: its senior or a pass takes its end'),
             ('an earlier run', {}, another(old), None),
             ('a later reviewer', {}, another('2099-01-01T00:00:00Z', junior.REVIEW_ROLE), None),
             ('released by a pass', {}, of_pass('releasing', written='2026-12-01T00:00Z'), taken),

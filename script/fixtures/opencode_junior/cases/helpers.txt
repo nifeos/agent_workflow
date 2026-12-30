@@ -21,3 +21,4 @@ helper 17 a helper junior writes in its senior's worktree, a second junior there
 helper 18 a helper junior that ends with no event leaves no hand-off
 helper 19 a Claude senior's helper junior is told the senior's owner string
 helper 20 a continue --slot for a junior refuses what it cannot admit
+helper 21 a helper junior continued without --slot takes its own owner

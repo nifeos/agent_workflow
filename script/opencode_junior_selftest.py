@@ -16801,6 +16801,61 @@ def selftest_helpers(expect):
             rows20()
             expect('helper 20 a continue --slot for a junior refuses what it cannot admit',
                    (tuple(got20),), (tuple(want20),))
+
+            # 21: a helper junior continued without --slot takes its own owner.
+            group('g', policies['two'], gh_plain_dir)
+            ids21 = load_agent_id()
+            ledger21 = ids21.default_ledger()
+            senior21 = 'ses_b0b1c2d3e4f5a6b7c8d9e0f1a2'
+            senior21_agent = ids21.mint(ledger21, None, 'opencode', handle=senior21,
+                                        model=FLASH, agent_type='senior-engineer')
+            senior21_owner = owner_of(ids21, senior21_agent)
+            junior21 = 'ses_b0b1c2d3e4f5a6b7c8d9e0f1a3'
+            junior21_agent = ids21.mint(ledger21, senior21_agent, 'opencode', handle=junior21,
+                                        model=FLASH, agent_type=AGENT)
+            own21 = f'opencode@{local_host()}/{junior21_agent}'
+            message21 = os.path.join(tmp, 'message-21')
+            with open(message21, 'w', encoding='utf-8') as f:
+                f.write('carry on')
+            state21 = {
+                'session': junior21, 'status': 'ended', 'exit': 0, 'summary': '',
+                'model': FLASH, 'ended': utc_now(), 'agent': AGENT,
+                'owner': senior21_owner, 'worktree': worktree, 'pull_request': 'o/r#1',
+                'branch': 'lane/x', 'base': '', 'runs': 1, 'helper_of': senior21,
+            }
+            write_state(session_path(junior21, '.json'), state21)
+            brief21 = return_brief(read_state(session_path(junior21, '.json')), '2222222')
+            brief_line21 = next((line for line in brief21.splitlines()
+                                 if line.startswith('Junior: ')), '')
+            cont21 = run('continue', worktree, junior21, message21, '--detach',
+                         FAKE_OPENCODE_EXPORT='1',
+                         FAKE_OPENCODE_EXPORT_DIRECTORY=worktree,
+                         FAKE_OPENCODE_SAY='Outcome: done')
+            if cont21.returncode == 0:
+                run('wait', junior21, '--timeout', '30')
+            state21_after = read_state(session_path(junior21, '.json')) or {}
+            orchestrator.save_state(state_path(), {
+                'rows': [{'session': senior21, 'owner': senior21_owner, 'lane': 'l',
+                          'pid': os.getpid(), 'started': utc_now(), 'heartbeat': utc_now(),
+                          'dir': worktree, 'writes': True}],
+                'queue': [], 'last_prune': None})
+            write_state(session_path(junior21, '.json'), dict(state21, owner=own21))
+            cont21_slot = run('continue', worktree, junior21, message21, '--detach', '--slot',
+                              senior21, '--pull-request', 'o/r#1',
+                              FAKE_OPENCODE_EXPORT='1',
+                              FAKE_OPENCODE_EXPORT_DIRECTORY=worktree,
+                              FAKE_OPENCODE_SAY='Outcome: done')
+            if cont21_slot.returncode == 0:
+                run('wait', junior21, '--timeout', '30')
+            state21_slot = read_state(session_path(junior21, '.json')) or {}
+            expect('helper 21 a helper junior continued without --slot takes its own owner',
+                   (brief_line21.split('owner ', 1)[-1].split(', model', 1)[0]
+                    if 'owner ' in brief_line21 else '',
+                    cont21.returncode, state21_after.get('owner'),
+                    state21_after.get('helper_of'),
+                    cont21_slot.returncode, state21_slot.get('owner'),
+                    state21_slot.get('helper_of')),
+                   (own21, 0, own21, None, 0, senior21_owner, senior21))
     finally:
         for proc in procs:
             if proc.poll() is None:

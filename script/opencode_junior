@@ -649,8 +649,11 @@ helper junior's state has the provisional fields `helper_of`, the senior's sessi
 `owner` is the senior's owner string; its launcher note is `HELPER_OWNER_NOTE`, and its
 `claim_directory` skips the slot's own row so it writes in its senior's worktree. A continue with
 `--slot` checks the session is a `junior-engineer` of the slot and worked on the same pull
-request, checks the credit reserve, is admitted as a helper, and claims the worktree with the
-slot's exemption. `status` prints each helper after the rows as `helper <session> slot=<slot>
+request, checks the credit reserve, is admitted as a helper, claims the worktree with the slot's
+exemption, and sets `owner` to the senior's string. A detached continue without `--slot` of a
+state with `helper_of` removes `helper_of` and sets `owner` to the junior's own string
+`<harness>@<host>/<agent>`; `return_brief` prints that own string on the `Junior:` line while
+`helper_of` is present. `status` prints each helper after the rows as `helper <session> slot=<slot>
 owner=<owner> started=<time> pid=<pid> agent=<role> alive=<yes|no> dir=<path>`, with `dir=` last,
 and a helper is not listed under `continues`. `claim_directory` and `run_stop` read `live_rows`,
 as do `script/stable_worktree`, `script/orchestrator_silent.py`, `script/orchestrator_pass.py`,
@@ -6376,10 +6379,11 @@ def run_continue(args):
                or ids.named_item(given) or 'none')
     state_path = orchestrator.default_state_path()
     if slot is not None:
+        senior_owner = owner_of(ids, slot_record['parent'])
         try:
             decision = orchestrator.admit_helper(
-                policy, state_path, args.session, slot,
-                owner_of(ids, slot_record['parent']), args.pull_request, pid=os.getpid())
+                policy, state_path, args.session, slot, senior_owner, args.pull_request,
+                pid=os.getpid())
         except orchestrator.GateClosed as err:
             raise Refusal(str(err))
         except orchestrator.Error as err:
@@ -6394,7 +6398,7 @@ def run_continue(args):
             state.update(runs=state['runs'] + 1, status='running', agent=role, model=model,
                          host=host, started=utc_now(), ended=None, exit=None, summary=None,
                          launcher_pid=None, step=step, subject=subject, reason=reason,
-                         helper_of=slot)
+                         helper_of=slot, owner=senior_owner)
             return detach(session_path(args.session, '.json'), state,
                           lambda: run_junior(binary, args.worktree, run_args, args.timeout, role,
                                              override=override, host=host, ceiling=ceiling,
@@ -6431,9 +6435,13 @@ def run_continue(args):
         else:
             sys.stdout.write(text)
         return exit_code
+    owner_changes = {}
+    if state.get('helper_of') is not None:
+        harness = 'claude-code' if model in CLAUDE_CODE_MODELS else 'opencode'
+        owner_changes['owner'] = f'{harness}@{local_host()}/{agent}'
     state.update(runs=state['runs'] + 1, status='running', agent=role, model=model, host=host,
                  started=utc_now(), ended=None, exit=None, summary=None, launcher_pid=None,
-                 step=step, subject=subject, reason=reason)
+                 step=step, subject=subject, reason=reason, **owner_changes)
     state.pop('helper_of', None)
     return detach(session_path(args.session, '.json'), state,
                   lambda: run_junior(binary, args.worktree, run_args, args.timeout, role,
@@ -7235,12 +7243,16 @@ def return_brief(state, head):
                 started=show(state.get('started')))
         else:
             instruction = ROLE_INSTRUCTION.format(role=role, started=show(state.get('started')))
+    owner = state['owner']
+    if state.get('helper_of') is not None:
+        harness = 'claude-code' if state.get('model') in CLAUDE_CODE_MODELS else 'opencode'
+        owner = f'{harness}@{local_host()}/{agent_of_session(state["session"])}'
     lines = [first, '', *([target] if target else []),
              f"Worktree: {state['worktree']}",
              f"Branch: {show(state['branch'])}",
              f"{'Seat' if repository else 'Lane' if state.get('issue') else 'Sweep' if sweep else name}: "
              f"session {state['session']}, owner "
-             f"{state['owner']}, model {state['model']}, "
+             f"{owner}, model {state['model']}, "
              f"run {state['runs']}, exit {'none' if state['exit'] is None else state['exit']}"
              + (f", stopped by {state['stopped_by']}" if state.get('stopped_by') else ''),
              f"Commits: {show(state['base'])}..{show(head)}"]
