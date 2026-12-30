@@ -13,8 +13,9 @@ usage.
 trusted author, the ones that a first `read` only counts included. It neither reads nor changes
 what `read` remembers. When the item's trust cannot be decided it prints nothing and exits 1.
 
-Trust. `trust.py` decides on each item before its text is fetched and again after it (its `BUGS`
-4). An item that is not accepted prints `#<number> untrusted intake` and nothing else. An accepted
+Trust. `trust.py` decides on each item before its text is fetched and again after it, on the
+projection of the document already read (its `BUGS` 4). An item that is not accepted prints
+`#<number> untrusted intake` and nothing else. An accepted
 item prints through `visible_text.item`, and each of its comments by a trusted author through
 `visible_text.body`; text with no rendering prints `not rendered`, never its source. An untrusted
 comment's text is never asked for. A comment read whose `updated_at` is before the one its item's
@@ -450,15 +451,21 @@ def item(repository, number, settings, run):
     """The text to print for one item: it and all its trusted comments, or only its marker."""
     loaded = trust.load_trust(settings, run=run)
 
-    def verdict():
-        return trust.acceptance(repository, trust.item(repository, number, run=run), loaded,
-                                run=run)
+    def projected(document):
+        return {
+            'number': document['number'],
+            'author': (document.get('user') or {}).get('login'),
+            'author_type': (document.get('user') or {}).get('type'),
+            'labels': [label['name'] for label in document.get('labels', [])],
+            'pull_request': document.get('pull_request') is not None,
+        }
 
     marker = f'#{number} untrusted intake\n'
-    if not verdict().accepted:
+    if not trust.acceptance(repository, trust.item(repository, number, run=run), loaded,
+                            run=run).accepted:
         return marker
     document = _document(repository, number, run)
-    decided = verdict()
+    decided = trust.acceptance(repository, projected(document), loaded, run=run)
     if not decided.accepted:
         return marker
     blocks = [_block(f'#{number} {decided.reason}', visible_text.item, document)]
@@ -1181,14 +1188,20 @@ def case_item(home):
     asked = [path.rsplit('/', 1)[1] for path in fake.fetched()]
     out = (_printed('#7 trusted author', 'T7', 'B7') + _said(7, 100, 'old')
            + _said(7, 102, 'new'))
-    return ((result, asked, home.raw() == before, os.listdir(os.path.dirname(home.path))),
-            ((0, out[:-1], ''), ['7', '100', '102'], True, ['inbox.json']))
+    projections = len([call for call in fake.calls if call[:1] == ('api',)
+                       and call[2:] == ('--jq', trust.ITEM_PROJECTION)])
+    return ((result, asked, home.raw() == before, os.listdir(os.path.dirname(home.path)),
+             projections),
+            ((0, out[:-1], ''), ['7', '100', '102'], True, ['inbox.json'], 1))
 
 
 def case_item_untrusted(home):
     fake = _Fake([_issue(8, 'stranger', title='SECRET', body='SECRET')], {8: [_comment(81)]})
-    return ((home.run(fake, ('item', 'o/r#8')), fake.fetched()),
-            ((0, '#8 untrusted intake\n', ''), []))
+    result = home.run(fake, ('item', 'o/r#8'))
+    projections = len([call for call in fake.calls if call[:1] == ('api',)
+                       and call[2:] == ('--jq', trust.ITEM_PROJECTION)])
+    return ((result, fake.fetched(), projections),
+            ((0, '#8 untrusted intake\n', ''), [], 1))
 
 
 def _outside_item(home, *edits):
