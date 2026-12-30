@@ -6,17 +6,17 @@ is not a command. The launcher's proof (`issue_start_refusal` of `script/securit
 again at the start) stays the only judge of a start: every test here only withholds one.
 
 WHAT IT DOES. It reads the waiting graph (every page, or starts nothing) and sorts its open issues
-by `issue_place`/`places`, the order that nifeos/agent_workflow#853 replaces: urgent first; then
-started high, medium and low; then not-started high, medium and low; an issue that blocks higher
-work is raised through the chain of those it blocks; an issue with no level counts as medium; and
-within one place the oldest creation, then the repository in lower case and the number decide.
-Every repository of both organizations is included, `seat_skip` does not apply, security issues and
-private repositories are included, and private security work is skipped by `private_reason`. No
-Claude model is read. One issue rests `HAND_OFF_MINUTES` after it was tried or refused by the proof,
-is left while a senior runs or waits on it, and is left while the cap on unfinished pull requests
-would refuse its lane. An issue with `ISSUE_RUNS` runs since its ready label was set, none of them
-`launcher error`, or with `START_TRIES` refused starts, is held, and the pass asks on the issue and
-adds `needs-owner` (`script/orchestrator_asks.py`). Setting the ready label anew frees it.
+by `script/order_of_work.py`: urgent first; then started work high to low; then not-started work
+high to low; an issue that blocks higher work takes its place through the chain of those it blocks;
+an issue with no level counts as medium; and within one place the oldest creation, then the
+lowercased ref decide. Every repository of both organizations is included, `seat_skip` does not
+apply, security issues and private repositories are included, and private security work is skipped
+by `private_reason`. No Claude model is read. One issue rests `HAND_OFF_MINUTES` after it was tried
+or refused by the proof, is left while a senior runs or waits on it, and is left while the cap on
+unfinished pull requests would refuse its lane. An issue with `ISSUE_RUNS` runs since its ready
+label was set, none of them `launcher error`, or with `START_TRIES` refused starts, is held, and
+the pass asks on the issue and adds `needs-owner` (`script/orchestrator_asks.py`). Setting the
+ready label anew frees it.
 
 It starts the ordinary engineer (`start <worktree> <brief> --agent senior-engineer --parent none
 --detach --issue <issue>`, with no `--model`) from the checkout that `run_root` gives, in it, and
@@ -50,15 +50,17 @@ Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495: this mo
 `opus_issues`, `ISSUE_RUNS`, `PROOFS`, `START_TRIES`, `COMMENTS_QUERY`, `brief_text`,
 `pass-briefs/opus-issue--<owner>--<repo>--<N>.md` and the key `opus_issues` of `pass.json`. Those
 names and the Opus spelling are provisional and keep it after nifeos/agent_workflow#943;
-nifeos/agent_workflow#867 must keep or rename them. `issue_place`, `places` and `blocking_nodes` are
-provisional names minted by this change (nifeos/agent_workflow#943). `Reads`: provisional, minted
-2026-12-28 (UTC) by lane/774-app-reads.
+nifeos/agent_workflow#867 must keep or rename them. `blocking_nodes` is a provisional name minted
+by this change (nifeos/agent_workflow#943). `Reads`: provisional, minted 2026-12-28 (UTC) by
+lane/774-app-reads.
 """
 
 import contextlib
 import datetime
 import functools
 import json
+
+import order_of_work
 
 # the runs that started since the label was set, with no pull request, after which a pass asks
 ISSUE_RUNS = 2
@@ -69,68 +71,6 @@ START_TRIES = 3
 COMMENTS_QUERY = ('query($owner:String!,$name:String!,$number:Int!){'
                   'repository(owner:$owner,name:$name){issue(number:$number){'
                   'comments(last:100){nodes{body author{__typename login}}}}}}')
-EXCLUDED_LABELS = frozenset(('needs-bench', 'needs-architect'))
-CLEANUP_TITLE = 'Cleanup: small findings'
-
-
-def issue_place(issue):
-    """The own place `(group, rank)` of a waiting issue: group 0 for urgent, else 1 when started
-    (`In progress` or `In review`) and 2 when not; rank 0 for high, 1 for medium and for no level
-    or an unknown one, and 2 for low."""
-    priority = issue.get('priority')
-    if priority not in ('high', 'medium', 'low', 'urgent'):
-        priority = 'medium'
-    if priority == 'urgent':
-        group = 0
-    elif issue.get('status') in ('In progress', 'In review'):
-        group = 1
-    else:
-        group = 2
-    rank = {'urgent': 0, 'high': 0, 'medium': 1, 'low': 2}[priority]
-    return (group, rank)
-
-
-def _labels_of(issue):
-    return {label.get('name') if isinstance(label, dict) else label
-            for label in (issue.get('labels') or ())}
-
-
-def _excluded(issue):
-    return bool(_labels_of(issue) & EXCLUDED_LABELS) or issue.get('title') == CLEANUP_TITLE
-
-
-def places(issues, edges):
-    """Per lowercased ref, the lowest place of an accepted issue and of every accepted open issue
-    behind it through `edges`, `(blocker, blocked)` pairs. An issue carrying `needs-bench`,
-    `needs-architect` or the cleanup title does not count and is not walked through. For an
-    unaccepted issue, the caller uses its own `issue_place`."""
-    by_key = {issue['ref'].lower(): issue for issue in issues if issue.get('accepted', True)}
-    adjacency = {key: set() for key in by_key}
-    for blocker, blocked in edges:
-        bkey, ckey = blocker.lower(), blocked.lower()
-        if bkey in by_key and ckey in by_key:
-            adjacency[bkey].add(ckey)
-    found = {}
-    for root_key, root in by_key.items():
-        if _excluded(root):
-            continue
-        winner = issue_place(root)
-        visited = {root_key}
-        stack = list(adjacency[root_key])
-        while stack:
-            key = stack.pop()
-            if key in visited:
-                continue
-            visited.add(key)
-            other = by_key[key]
-            if _excluded(other):
-                continue
-            place = issue_place(other)
-            if place < winner:
-                winner = place
-            stack.extend(adjacency[key])
-        found[root_key] = winner
-    return found
 
 
 def blocking_nodes(reference, edges):
@@ -296,10 +236,8 @@ def opus_issues(round_, passing, sonnets_step, asks, scripts_of, free, limit, al
     triples = waiting.get('edges') or ()
     edges = [(blocker, blocked) for blocker, blocked, _native in triples]
     issues = list(waiting['issues'].values())
-    found_places = places([issue for issue in issues if issue.get('accepted', True)], edges)
-    issues.sort(key=lambda issue: (
-        *found_places.get(issue['ref'].lower(), issue_place(issue)), issue['createdAt'],
-        issue['repository'].lower(), issue['number']))
+    issues.sort(key=lambda issue: order_of_work.place(
+        order_of_work.issue_item(issue), waiting.get('order') or {}))
     names = {issue['ref'].lower() for issue in issues}
     memory = round_.memory['opus_issues'] = {
         key: entry for key, entry in round_.memory.get('opus_issues', {}).items() if key in names}
@@ -383,7 +321,7 @@ def opus_issues(round_, passing, sonnets_step, asks, scripts_of, free, limit, al
         number = issue['number']
         key = issue_ref.lower()
         entry = memory.get(key)
-        if not round_.room(free, limit, allowed):
+        if not round_.room(free, passing.seat_limit(limit), allowed):
             return finish(round_, free, allowed, False, started, why_free())
         if resting((repository, number)):
             round_.count('issue-rests')
@@ -409,7 +347,7 @@ def opus_issues(round_, passing, sonnets_step, asks, scripts_of, free, limit, al
             continue
         for_cap = {**issue, 'blocking': {'nodes': blocking_nodes(issue_ref, triples)}}
         if not round_.lane_starts(scripts, issue_ref, for_cap, extra=own_starts):
-            round_.count('issue-unfinished', issue_ref)
+            round_.count('issue-unfinished')
             skip(issue_ref, 'the cap on unfinished pull requests')
             free_reason = 'unfinished-cap'
             continue
@@ -469,7 +407,7 @@ def opus_issues(round_, passing, sonnets_step, asks, scripts_of, free, limit, al
         if not round_.dry:
             state = round_.module.snapshot()
             free = min(free, round_.slots - round_.live(state) - round_.held(state))
-            if not round_.room(free, limit, allowed):
+            if not round_.room(free, passing.seat_limit(limit), allowed):
                 return finish(round_, free, allowed, False, started, why_free())
             root = round_.run_root()
             if root is None:

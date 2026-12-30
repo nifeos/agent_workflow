@@ -332,15 +332,15 @@ and `trial-timeout`, which keeps the count of the start. None of these ends the 
 THE ISSUE STARTS. After the watch runs and before the seats, a pass starts the ordinary engineer
 of the next launchable triaged open issue(s): `start --agent senior-engineer --parent none --detach
 --issue <issue>` with no `--model`, from the checkout that `run_root` gives. The search is the
-waiting graph, and it starts nothing unless every page was read (`issue-search-incomplete`). The
-order is `issue_place`/`places` until nifeos/agent_workflow#853 replaces it. Every repository of
-both organizations is included, `seat_skip` does not apply, security issues and private
-repositories are included, private security work is skipped by `private_reason`, and no Claude model
-is read. It starts as many as free slots, the unfinished cap, the seats' share of the day's starts
-and credit allow after the lanes under way, the reviews and the slots kept for waiting work. Five
-proofs that end in a refusal or a failed read bound one pass (`proof-limit`), and it writes
+waiting graph, and it starts nothing unless every page was read (`issue-search-incomplete`). Its
+order is `script/order_of_work.py`. Every repository of both organizations is included, `seat_skip`
+does not apply, security issues and private repositories are included, private security work is
+skipped by `private_reason`, and no Claude model is read. It starts as many as free slots, the
+unfinished cap, the seats' share of the day's starts and credit allow after the lanes under way,
+the reviews and the slots kept for waiting work. Five proofs that end in a refusal or a failed read
+bound one pass (`proof-limit`), and it writes
 `pass-briefs/opus-issue--<owner>--<repo>--<N>.md` (`script/orchestrator_opus_issues.py`,
-"WHAT IT DOES"). Per-issue rest, runs, starts and ask stay. It restarts at nifeos/agent_workflow#853.
+"WHAT IT DOES"). Per-issue rest, runs, starts and ask stay.
 
 THE SEATS. The slots spoken for come off the slots that seats may use: one for each queued start,
 for each review that waits and does not rest, and for each running seat that has no lane, because
@@ -401,8 +401,8 @@ each seat of a repository with a startable issue, the line of the pass has
 issue that passes tests 1 to 4 of the launchable test, for an ask that waits on the owner or, when
 it has neither, for an untriaged issue that an owner can act on (`triage.for_owner`). A repository
 also qualifies for a lapsed claim: an accepted assigned issue whose standing claim has lapsed
-(`triage.lapsed_claims`), read from the issues that the second round or the step of the security
-issues already read, in one GraphQL read when one of them has an assignee and no read when none has;
+(`triage.lapsed_claims`), read from the issues that the second round or the issue-start step
+already read, in one GraphQL read when one of them has an assignee and no read when none has;
 on a refused read the pass counts `lapsed-unread` with the repository or per unread number and loses
 no other seating of that repository; a lapsed claim joins the `untriaged` digest and the
 `UNTRIAGED_SEATS` rest, and the seat's brief names no lapsed claim.
@@ -2479,7 +2479,7 @@ class Round:
         self.lists = None
         self.capped = None
         self.cap_module = None
-        # per repository, the issues that `work`, `untriaged` or the step of the security issues
+        # per repository, the issues that `work`, `untriaged` or the issue-start step
         # (`Reads` in script/orchestrator_opus_issues.py) read in this pass
         self.issues = {}
         # per repository that `candidates` gave, its place before a seat of this pass, or None
@@ -4911,7 +4911,7 @@ class Round:
         settings = scripts.settings
         capped = False
         if ready > 0:
-            # the step of the security issues may have read them in this pass
+            # the issue-start step may have read them in this pass
             issues = self.issues.get(repository)
             if issues is None:
                 issues = self.issues[repository] = self.read(scripts.triage.issues, repository)
@@ -18010,6 +18010,25 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                        [f'nifeos/s#{n}' for n in (12, 11, 13, 14, 15, 16, 17)])
 
             with lanes(seniors=False):
+                world = issue_world({
+                    1: {'status': 'Todo', 'priority': 'low'},
+                    2: {'status': 'In progress', 'priority': 'low'},
+                    3: {'status': 'Todo', 'priority': 'high'},
+                    4: {'status': 'In progress', 'priority': 'medium'}},
+                    edges=[('nifeos/s#1', 'nifeos/s#2'), ('nifeos/s#1', 'nifeos/s#3')])
+                issue_policy(world)
+                r = issue_pass(issue_board(world=world), dry=True)
+                would = [line.removeprefix('would start issue ')
+                         for line in r.lines if line.startswith('would start issue ')]
+                skipped = [line for line in r.lines if line.startswith('skip issue ')]
+                expect('issue order: a low blocker of a started low issue and a not-started '
+                       'high issue goes with started high',
+                       (would, skipped),
+                       (['nifeos/s#1', 'nifeos/s#4'],
+                        ['skip issue nifeos/s#2 another issue blocks it',
+                         'skip issue nifeos/s#3 another issue blocks it']))
+
+            with lanes(seniors=False):
                 world = issue_world([1], edges=[('nifeos/s#9', 'nifeos/s#1')])
                 issue_policy(world)
                 r = issue_pass(issue_board(world=world))
@@ -18192,7 +18211,7 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                 issue_policy(world, slots=1, unfinished_limit=1)
                 r = issue_pass(issue_board(world=world))
                 got.append((issue_refs(r),
-                            'issue-unfinished 1 (nifeos/s#1)' in r.parts,
+                            'issue-unfinished 1' in r.parts,
                             'issue-free 1 (unfinished-cap)' in r.parts))
             expect('issue start: as many as slots allow', got,
                    [(['nifeos/s#1', 'nifeos/s#2'], ['nifeos/s#3'], True),
@@ -18206,8 +18225,8 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                 r = issue_pass(issue_board(world=world))
                 expect("issue start: the unfinished cap counts this pass's own starts",
                        (issue_refs(r), 'issue-free 2 (unfinished-cap)' in r.parts,
-                        sum(1 for part in r.parts if part.startswith('issue-unfinished'))),
-                       (['nifeos/s#1'], True, 2))
+                        'issue-unfinished 2' in r.parts),
+                       (['nifeos/s#1'], True, True))
 
             with lanes(seniors=False):
                 world = issue_world({1: {'priority': 'urgent',
@@ -18221,7 +18240,7 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                 entries = memory().get('opus_issues') or {}
                 expect('issue start: an exempt issue behind a capped one starts',
                        (issue_refs(r), 'nifeos/s#1' not in entries, 'nifeos/s#2' in entries,
-                        'issue-unfinished 1 (nifeos/s#1)' in r.parts),
+                        'issue-unfinished 1' in r.parts),
                        (['nifeos/s#2'], True, True, True))
 
             with lanes(seniors=False):
@@ -18247,19 +18266,57 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                 r = issue_pass(issue_board(world=world))
                 got.append((issue_refs(r), 'issue-free 4 (owner-cap)' in r.parts,
                             'issue-owner-cap 1' in r.parts))
+            with lanes(seniors=False):
+                only_row({'session': sid('7'), 'owner': 'none', 'lane': 'l',
+                          'pid': os.getpid()})
+                world = issue_world([1, 2, 3])
+                issue_policy(world, slots=4, per_owner=3)
+                r = issue_pass(issue_board(world=world))
+                got.append((issue_refs(r), 'issue-free 2 (owner-cap)' in r.parts,
+                            'issue-owner-cap 1' in r.parts))
             expect('issue start: per_owner bounds each start', got,
                    [(['nifeos/s#1', 'nifeos/s#2'], True, True),
-                    ([], True, True)])
+                    ([], True, True), (['nifeos/s#1'], True, True)])
 
+            with lanes(seniors=False):
+                world = issue_world([1])
+                issue_policy(world, slots=1)
+                state_with()
+                original = world.timeline
+                added = []
+
+                def timeline(name, number, run=None):
+                    if not added:
+                        added.append(True)
+                        only_row({'session': sid('7'), 'owner': 'o', 'lane': 'l',
+                                  'pid': os.getpid()})
+                    return original(name, number, run=run)
+
+                world.timeline = timeline
+                r = issue_pass(issue_board(world=world))
+                expect('issue start: a slot taken during the proof gives no start',
+                       (issue_refs(r), added, 'issue-started 1' in r.parts,
+                        any(part.startswith('issue-free') for part in r.parts),
+                        os.path.exists(os.path.join(folder(module), 'pass-briefs'))),
+                       ([], [True], False, False, False))
+
+            got = []
             with lanes(seniors=False):
                 world = issue_world([1])
                 issue_policy(world, slots=1, limit=10)
                 remember(starts=[ago(hours=1)] * 8)
                 r = issue_pass(issue_board(world=world))
-                expect("issue start: the seats' share of the day's starts is kept",
-                       (issue_refs(r), 'issue-free 1 (seat-daily-limit)' in r.parts,
-                        'issue-started 1' in r.parts),
-                       ([], True, False))
+                got.append((issue_refs(r), 'issue-free 1 (seat-daily-limit)' in r.parts,
+                            'issue-started 1' in r.parts))
+            with lanes(seniors=False):
+                world = issue_world([1, 2, 3, 4])
+                issue_policy(world, slots=4, limit=10)
+                remember(starts=[ago(hours=1)] * 7)
+                r = issue_pass(issue_board(world=world))
+                got.append((issue_refs(r), 'issue-free 3 (seat-daily-limit)' in r.parts,
+                            'issue-started 1' in r.parts))
+            expect("issue start: the seats' share of the day's starts is kept", got,
+                   [([], True, False), (['nifeos/s#1'], True, True)])
 
             with lanes(seniors=False):
                 world = issue_world([1, 2, 3, 4, 5, 6],
