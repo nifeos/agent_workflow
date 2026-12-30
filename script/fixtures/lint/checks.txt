@@ -61,6 +61,7 @@ agents/repo-owner/scripts/trust.py --selftest
 script/owners check
 script/opencode_junior --selftest base
 script/opencode_junior --selftest busy
+script/opencode_junior --selftest capabilities
 script/opencode_junior --selftest claude-run-configuration
 script/opencode_junior --selftest claude
 script/opencode_junior --selftest detach

@@ -101,7 +101,8 @@ with ` (shutdown)` when the host's shutdown closed it;
 then what `script/opencode_junior status --line` prints, its
 stderr with it, through `run_status`, but with the kept launchable count and its age, however old,
 and `launchable unread` when none is kept: only `status --refresh` reads the count when it is due
-(nifeos/agent_workflow#774); then, while a hold on the provider stands for the host that
+(nifeos/agent_workflow#774); then `start wait <target> <waiting>` for each start that waits for a
+model; then, while a hold on the provider stands for the host that
 `flash_host` names, the `provider` line of `script/opencode_junior status`; then when the next sweep
 of a pass is due, as `next sweep due <time>` or `next sweep due now`, or why that cannot be said, as
 `next sweep: <word>` with the word `sweep-runs`, `sweep-queued` or `sweep-unread`, or `next sweep:
@@ -619,9 +620,10 @@ def use_session_gh(junior):
 
 
 def command_status(junior, module, count=None, timer=None, refresh=False, shutdown=None):
-    """Print the gate, the last pass, the timer, the shutdown service, the launcher's status line,
-    a line for each review waiting for a model (`review wait <pull request> <waiting>`), when the
-    next sweep is due, each run going and each run that was cut short."""
+    """Print the gate, the last pass, the timer, the shutdown service, the launcher's status line
+    and its `start wait <target> <waiting>` lines, a line for each review waiting for a model
+    (`review wait <pull request> <waiting>`), when the next sweep is due, each run going and each
+    run that was cut short."""
     state = module.snapshot()
     print(state_line(module, state))
     print(f'last pass {load_pass().last_pass(junior, module) or "none"}')
@@ -1028,6 +1030,21 @@ def selftest_cases():
             expect('status names a waiting review', (told[0], waits),
                    (0, ['review wait o/r#1 no entry for code-review can answer: x: its limit of '
                         '1 run(s) is reached']))
+
+        with scratch():
+            sessions = os.path.join(os.environ['XDG_CACHE_HOME'], 'agent_workflow', 'opencode',
+                                    'sessions')
+            os.makedirs(sessions, exist_ok=True)
+            session = 'ses_' + '1' * 26
+            at = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+            with open(os.path.join(sessions, session + '.waiting'), 'w', encoding='utf-8') as f:
+                json.dump({'session': session, 'agent': 'senior-engineer', 'target': 'o/r#1',
+                           'capability': 'code-review',
+                           'waiting': 'no entry for code-review can answer: x', 'at': at}, f)
+            told = say('status', count=lambda: 0, **person)
+            waits = [line for line in told[1].split('\n') if line.startswith('start wait ')]
+            expect('status names a waiting start', (told[0], waits),
+                   (0, ['start wait o/r#1 no entry for code-review can answer: x']))
 
         with scratch():
             path = module.default_state_path()

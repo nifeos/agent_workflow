@@ -2369,6 +2369,13 @@ def selftest_host_routes(expect, tmp):
                **{f'XDG_{kind}_HOME': os.path.join(tmp, kind.lower())
                   for kind in ('CACHE', 'STATE', 'CONFIG', 'DATA')})
     env['PATH'] = gh_stand_in(tmp) + os.pathsep + env.get('PATH', '')
+    extra_config = os.path.join(tmp, 'extra-config.toml')
+    with open(extra_config, 'w', encoding='utf-8') as f:
+        f.write('[[models.capabilities.pull-request-reviewer]]\n'
+                'route = "pull-request-reviewer"\nnon_public = true\n'
+                '[[models.capabilities.pull-request-reviewer]]\n'
+                f'model = "{FLASH_EARLIER}"\nnon_public = true\n')
+    env['REPO_OWNER_CONFIG'] = extra_config
     both = {'OPENCODE_CONFIG': route, 'REPO_OWNER_CONFIG': settings}
     ids = load_agent_id()
     sessions = os.path.join(env['XDG_CACHE_HOME'], 'agent_workflow', 'opencode', 'sessions')
@@ -8353,8 +8360,22 @@ def selftest_orchestrator(expect):
             return real_gh(*words)
 
         def run(command, *rest, **kwargs):
-            if command[:3] == ['gh', 'api', '--paginate']:
-                return subprocess.CompletedProcess(command, 0, 'member\n', '')
+            if command[:1] == ['gh']:
+                if command[:3] == ['gh', 'api', '--paginate']:
+                    return subprocess.CompletedProcess(command, 0, 'member\n', '')
+                if (len(command) == 3 and command[1] == 'api'
+                        and re.fullmatch(r'repos/[^/]+/[^/]+', command[2])):
+                    return subprocess.CompletedProcess(command, 0, '{"private": false}\n', '')
+                if command[1:4] == ['api', '-X', 'POST']:
+                    return subprocess.CompletedProcess(command, 0, '{}\n', '')
+                if command[:2] == ['gh', 'api']:
+                    return subprocess.CompletedProcess(command, 0, review_node + '\n', '')
+            if command[:1] == ['git']:
+                subprocess.Popen = real_popen
+                try:
+                    return real_run(command, *rest, **kwargs)
+                finally:
+                    subprocess.Popen = Recorder
             return real_run(command, *rest, **kwargs)
 
         out, err = io.StringIO(), io.StringIO()
@@ -10146,6 +10167,11 @@ def selftest_orchestrator(expect):
                     if (len(words) == 2 and words[0] == 'api' and words[1].startswith('repos/')
                             and len(words[1].split('/')) == 3):
                         return json.dumps({'private': False})
+                    if (len(words) == 6 and words[:2] == ('api', '-X') and words[2] == 'POST'
+                            and re.fullmatch(
+                                r'repos/[^/]+/[^/]+/issues/[0-9]+/comments', words[3])
+                            and words[4] == '-f' and words[5].startswith('body=')):
+                        return '{}'
                     if fail is not None and fail in ' '.join(words):
                         raise Failure(reason)
                     if (len(words) == 4 and words[:3] == ('api', '--paginate', '--slurp')
@@ -10177,6 +10203,19 @@ def selftest_orchestrator(expect):
 
                 gh_calls.clear()
                 globals()['gh_read'] = gh
+
+            def brief_calls(calls):
+                """`calls` in short form: a repo read, a pull request query or a comment post."""
+                out = []
+                for call in calls:
+                    if call[:2] == ('api', 'graphql'):
+                        number = next((word for word in call if word.startswith('number=')), '')
+                        out.append(('graphql', number))
+                    elif call[:2] == ('api', '-X'):
+                        out.append(('post', call[3], call[5]))
+                    else:
+                        out.append(call)
+                return out
 
             def capped(name, limit, exempt=(), slots=10):
                 return use(name, slots=slots, per_owner=10,
@@ -10248,8 +10287,24 @@ def selftest_orchestrator(expect):
                 globals()['detach'], globals()['git_out'] = real_detach, real_git_out
                 queue_of(path, entry(1, pull_request='o/r#3'))
                 said.append(drained()[1])
-                expect('cap 3 only a new lane is checked', (said, gh_calls),
-                       ([None] * 7, [('api', 'repos/o/r')] * 3))
+                expect('cap 3 only a new lane is checked', (said, brief_calls(gh_calls)),
+                       ([None] * 7,
+                        [('api', 'repos/o/r'),
+                         ('post', 'repos/o/r/issues/3/comments',
+                          f'body=Model choice for junior-engineer: {FLASH} ran.'),
+                         ('graphql', 'number=3'),
+                         ('api', 'repos/o/r'), ('api', 'repos/o/r'),
+                         ('post', 'repos/o/r/issues/3/comments',
+                          f'body=Model choice for senior-engineer: {FLASH} ran.'),
+                         ('graphql', 'number=3'),
+                         ('api', 'repos/o/r'), ('api', 'repos/o/r'),
+                         ('post', 'repos/o/r/issues/3/comments',
+                          f'body=Model choice for lane: {FLASH} ran.'),
+                         ('api', 'repos/o/r'),
+                         ('graphql', 'number=3'),
+                         ('api', 'repos/o/r'), ('api', 'repos/o/r'),
+                         ('post', 'repos/o/r/issues/3/comments',
+                          f'body=Model choice for senior-engineer: {FLASH} ran.')]))
 
                 capped('cap-exempt', 0, exempt=('O/r#7', 'o/Whole'))
                 unfinished(0, fail='api')
@@ -10260,7 +10315,8 @@ def selftest_orchestrator(expect):
                 said.append(called(lambda: run_start(lane_args(issue='o/r#8')))[1])
                 expect('cap 4 an exempt issue starts and reads nothing', (said, calls),
                        ([None, None, over(0, 'o/r#8', limit=0)],
-                        [('api', 'repos/o/r'), ('api', 'repos/o/whole')]))
+                        [('api', 'repos/o/r'), ('api', 'repos/o/r'),
+                         ('api', 'repos/o/whole'), ('api', 'repos/o/whole')]))
 
                 capped('cap-unreadable', 1)
                 said = []
@@ -10348,10 +10404,15 @@ def selftest_orchestrator(expect):
                 globals()['detach'], globals()['git_out'] = real_detach, real_git_out
                 expect('cap 19 a senior queued for a pull request keeps its exemption',
                        (queued[1], queued[3], code, refusal,
-                        [one['pull_request'] for one in started], err, gh_calls,
+                        [one['pull_request'] for one in started], err, brief_calls(gh_calls),
                         orchestrator.load_state(path)['queue']),
                        (None, 'orchestrator: queued 1 (slots full 1/1)\n', 0, None, ['o/r#3'], '',
-                        [('api', 'repos/o/r')] * 2, []))
+                        [('graphql', 'number=3'),
+                         ('api', 'repos/o/r'), ('api', 'repos/o/r'),
+                         ('graphql', 'number=3'),
+                         ('api', 'repos/o/r'), ('api', 'repos/o/r'),
+                         ('post', 'repos/o/r/issues/3/comments',
+                          f'body=Model choice for senior-engineer: {FLASH} ran.')], []))
 
                 path = capped('cap-named', 1, exempt=('o/r#7',))
                 unfinished(1)
@@ -10408,7 +10469,11 @@ def selftest_orchestrator(expect):
                 line = shown()[0]
                 expect('cap 15 the count that was read is kept and an unreadable one is not',
                        (line.startswith('unfinished 2/24 read=2'), line.endswith(' exempt=[]'),
-                        after_bytes == before_bytes, gh_calls[2:]), (True, True, True, []))
+                        after_bytes == before_bytes, gh_calls),
+                       (True, True, True,
+                        [('api', 'repos/o/r'), ('api', 'repos/o/r'),
+                         ('api', '--paginate', 'orgs/nifeos/members?per_page=100',
+                          '--jq', '.[].login')]))
                 os.remove(kept)
                 os.mkdir(kept)
                 unfinished(0)
@@ -10589,6 +10654,629 @@ def selftest_models(expect):
             ROUTES.update(saved_routes)
             TRAILERS.clear()
             TRAILERS.update(saved_trailers)
+
+
+def selftest_capabilities(expect):
+    """The launcher's capability choices: the first entry that answers, the listed check, the
+    senior-fallback guards, queued starts, a continue, a session start, status and the defaults."""
+    script = os.path.abspath(__file__)
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = os.path.join(tmp, 'tree')
+        os.mkdir(tree)
+        private_tree = os.path.join(tmp, 'private-tree')
+        os.mkdir(private_tree)
+        git_env = {key: value for key, value in os.environ.items()
+                   if not key.startswith('GIT_')}
+        for words in (['init', '-q', '-b', 'lane/x', tree],
+                      ['-C', tree, 'remote', 'add', 'origin', 'https://github.com/o/r.git'],
+                      ['-C', tree, '-c', 'user.name=t', '-c', 'user.email=t@example.com',
+                       'commit', '-q', '--allow-empty', '-m', 'x'],
+                      ['init', '-q', '-b', 'lane/y', private_tree],
+                      ['-C', private_tree, 'remote', 'add', 'origin',
+                       'git@github.com:o/private.git'],
+                      ['-C', private_tree, '-c', 'user.name=t', '-c', 'user.email=t@example.com',
+                       'commit', '-q', '--allow-empty', '-m', 'x']):
+            subprocess.run(['git', *words], env=git_env, check=True, capture_output=True)
+        policy = os.path.join(tmp, 'policy.toml')
+        with open(policy, 'w', encoding='utf-8') as f:
+            f.write('[host]\nslots = 1024\nper_owner = 1024\ndisk_floor_gb = 0\n'
+                    'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n\n'
+                    '[queue]\norder = "oldest-waiting-first"\n')
+        one_policy = os.path.join(tmp, 'one-policy.toml')
+        with open(one_policy, 'w', encoding='utf-8') as f:
+            f.write('[host]\nslots = 1\nper_owner = 1024\ndisk_floor_gb = 0\n'
+                    'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n\n'
+                    '[queue]\norder = "oldest-waiting-first"\n')
+        bindir = os.path.join(tmp, 'bin')
+        os.mkdir(bindir)
+        gh_script = r'''#!/usr/bin/env python3
+import json, os, re, sys
+here = os.path.dirname(os.path.abspath(__file__))
+root = os.path.dirname(here)
+args = sys.argv[1:]
+with open(os.path.join(root, 'gh-calls'), 'a') as f:
+    f.write(' '.join(args) + '\n')
+def default_node():
+    return {'state': 'OPEN', 'isDraft': True, 'isCrossRepository': False,
+            'body': '**Lane:** `lane/x` \u00b7 **Owner:** `none` since t\n\nSecurity: no\n',
+            'lastEditedAt': None, 'createdAt': '2026-01-01T00:00:00Z',
+            'author': {'__typename': 'User', 'login': 'member'},
+            'labels': {'totalCount': 0, 'nodes': []},
+            'files': {'totalCount': 0, 'nodes': [],
+                      'pageInfo': {'hasNextPage': False, 'endCursor': None}},
+            'closingIssuesReferences': {'totalCount': 0, 'nodes': []},
+            'comments': {'nodes': []}, 'reviews': {'nodes': []},
+            'headRefOid': '0' * 40, 'changedFiles': 0}
+if args[:3] == ['api', '--paginate', '--slurp']:
+    print('[[]]')
+    sys.exit(0)
+if args[:2] == ['api', '--paginate']:
+    print('member')
+    sys.exit(0)
+if args[:3] == ['api', '-X', 'POST'] and len(args) == 6 and args[4] == '-f' \
+        and args[5].startswith('body=') \
+        and re.fullmatch(r'repos/[^/]+/[^/]+/issues/[0-9]+/comments', args[3]):
+    with open(os.path.join(root, 'comments.log'), 'a') as f:
+        f.write(args[5][len('body='):] + '\n')
+    print('{}')
+    sys.exit(0)
+if len(args) == 2 and args[0] == 'api' and re.fullmatch(r'repos/[^/]+/[^/]+', args[1]):
+    path = os.path.join(root, 'repo-' + args[1][len('repos/'):].replace('/', '-') + '.json')
+    print(open(path).read() if os.path.exists(path) else '{"private": false}')
+    sys.exit(0)
+if args[:2] == ['api', 'graphql']:
+    words = dict(arg.split('=', 1) for arg in args if '=' in arg)
+    number = words.get('number')
+    node = default_node()
+    if number is not None:
+        path = os.path.join(root, 'pr-' + number + '.json')
+        if os.path.exists(path):
+            node = json.load(open(path))
+    print(json.dumps({'data': {'repository': {'pullRequest': node}}}))
+    sys.exit(0)
+if args[:2] == ['pr', 'view']:
+    print(json.dumps({'state': 'OPEN'}))
+    sys.exit(0)
+sys.exit(1)
+'''
+        gh_path = os.path.join(bindir, 'gh')
+        with open(gh_path, 'w', encoding='utf-8') as f:
+            f.write(gh_script)
+        os.chmod(gh_path, 0o755)
+        fake_claude = os.path.join(tmp, 'fake-claude')
+        with open(fake_claude, 'w', encoding='utf-8') as f:
+            f.write('#!/bin/sh\n'
+                    'echo run >> "$FAKE_CLAUDE_DIR/claude-runs"\n'
+                    'printf "%s\\n" "$@" > "$FAKE_CLAUDE_DIR/claude-args"\n'
+                    'cat > "$FAKE_CLAUDE_DIR/claude-stdin"\n'
+                    'printf "%s" "$FAKE_CLAUDE_OUT"\n'
+                    'exit 0\n')
+        os.chmod(fake_claude, 0o755)
+        given, words = capture(tmp)
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith('FAKE_OPENCODE_') and not key.startswith('GIT_')
+               and key not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
+                               'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG', 'OPENCODE_CONFIG')}
+        env.update(given, OPENCODE_BIN=STAND_IN, CLAUDE_BIN=fake_claude,
+                   FAKE_CLAUDE_DIR=tmp, FAKE_CLAUDE_OUT=json.dumps(
+                       {'type': 'result', 'subtype': 'success', 'is_error': False,
+                        'num_turns': 9, 'total_cost_usd': 0.1, 'result': 'done'}),
+                   XDG_CACHE_HOME=os.path.join(tmp, 'cache'),
+                   XDG_STATE_HOME=os.path.join(tmp, 'state'),
+                   XDG_CONFIG_HOME=os.path.join(tmp, 'config'),
+                   XDG_DATA_HOME=os.path.join(tmp, 'data'),
+                   AGENT_WORKFLOW_ORCHESTRATOR=policy,
+                   AGENT_WORKFLOW_LEDGER=os.path.join(tmp, 'agents.jsonl'),
+                   INSTALLATION_TOKEN_CONFIG=os.path.join(tmp, 'no-installation-tokens.toml'),
+                   GIT_CEILING_DIRECTORIES=os.path.dirname(os.path.realpath(tmp)))
+        env['PATH'] = bindir + os.pathsep + env.get('PATH', '')
+        sessions = os.path.join(env['XDG_CACHE_HOME'], 'agent_workflow', 'opencode', 'sessions')
+        state_home = os.path.join(env['XDG_STATE_HOME'], 'agent_workflow')
+        os.makedirs(sessions, exist_ok=True)
+        os.makedirs(state_home, exist_ok=True)
+        ids = load_agent_id()
+
+        def write(path, data):
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write(data)
+
+        def write_pr(number, **changes):
+            node = {'state': 'OPEN', 'isDraft': True, 'isCrossRepository': False,
+                    'body': '**Lane:** `lane/x` \u00b7 **Owner:** `none` since t\n\n'
+                            'Security: no\n',
+                    'lastEditedAt': None, 'createdAt': '2026-01-01T00:00:00Z',
+                    'author': {'__typename': 'User', 'login': 'member'},
+                    'labels': {'totalCount': 0, 'nodes': []},
+                    'files': {'totalCount': 0, 'nodes': [],
+                              'pageInfo': {'hasNextPage': False, 'endCursor': None}},
+                    'closingIssuesReferences': {'totalCount': 0, 'nodes': []},
+                    'comments': {'nodes': []}, 'reviews': {'nodes': []},
+                    'headRefOid': '0' * 40, 'changedFiles': 0}
+            node.update(changes)
+            write(os.path.join(tmp, f'pr-{number}.json'), json.dumps(node))
+
+        def stop_pr(number):
+            write_pr(number, comments={'nodes': [{
+                'createdAt': '2026-01-01T01:00:00Z', 'body': 'STOP sonnet-fallback',
+                'author': {'__typename': 'User', 'login': 'member'}}]})
+
+        write(os.path.join(tmp, 'repo-o-private.json'), '{"private": true}')
+
+        def config(name, text):
+            path = os.path.join(tmp, name)
+            write(path, text)
+            return path
+
+        def brief(name, text):
+            path = os.path.join(tmp, name)
+            write(path, text)
+            return path
+
+        def run(*args, **extra):
+            r = subprocess.run([script, *args], env=dict(env, **extra), text=True,
+                               stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+            r.stderr = drop_no_limit_line(r.stderr)
+            return r
+
+        def start(*args, **extra):
+            r = run(*args, **extra)
+            session = session_of_text(r.stdout)
+            if session:
+                run('wait', session, '--timeout', '30', **extra)
+            return r, session
+
+        def reset_outputs():
+            for name in ('claude-args', 'claude-runs', 'comments.log', 'gh-calls'):
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(os.path.join(tmp, name))
+            for name in ('args', 'prompt', 'config', 'done'):
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(os.path.join(tmp, 'capture.' + name))
+
+        def read_tmp(name):
+            try:
+                with open(os.path.join(tmp, name), encoding='utf-8') as f:
+                    return f.read()
+            except FileNotFoundError:
+                return ''
+
+        def state_file(session):
+            return os.path.join(sessions, session + '.json')
+
+        def read_session(session):
+            return read_state(state_file(session))
+
+        def write_session(session, **fields):
+            write_state(state_file(session), dict(fields, session=session))
+
+        def session_id(number):
+            return 'ses_' + format(number, '026x')
+
+        def read_file(path):
+            with open(path, encoding='utf-8') as f:
+                return f.read()
+
+        def mint_session(model=FLASH):
+            session = 'ses_' + secrets.token_hex(13)
+            ids.mint(env['AGENT_WORKFLOW_LEDGER'], None, 'opencode', handle=session,
+                     model=model, agent_type=AGENT)
+            return session
+
+        def hold_slot():
+            state = {'rows': [{'session': 'ses_' + 'f' * 26, 'owner': 'held', 'lane': 'held',
+                               'started': utc_now(), 'heartbeat': utc_now(),
+                               'pid': os.getpid()}],
+                     'queue': [], 'last_prune': None}
+            write(os.path.join(state_home, 'orchestrator.json'), json.dumps(state))
+
+        def config_for(name, capability, entries):
+            lines = []
+            for model, non_public in entries:
+                lines.append(f'[[models.capabilities.{capability}]]\n'
+                             f'model = "{model}"\n'
+                             f'non_public = {"true" if non_public else "false"}\n')
+            return config(name, ''.join(lines))
+
+        @contextlib.contextmanager
+        def temp_env(values):
+            saved = dict(os.environ)
+            os.environ.clear()
+            os.environ.update(values)
+            try:
+                yield
+            finally:
+                os.environ.clear()
+                os.environ.update(saved)
+
+        def raised(thunk):
+            try:
+                thunk()
+            except Exception as err:  # noqa: BLE001
+                return err
+            return None
+
+        brief_agent = brief('agent.md', 'carry out the change\n')
+        brief_plan = brief('plan.md', 'plan https://github.com/o/r/pull/1\n')
+        brief_stop = brief('stop.md', 'The event is STOP sonnet-fallback on o/r#1\n')
+
+        # 1: the first entry answers
+        reset_outputs()
+        cfg = config_for('first.toml', 'junior-engineer', [(FLASH, True), (FLASH_EARLIER, True)])
+        r, session = start('start', tree, brief_agent, '--parent', 'none', '--agent', AGENT,
+                           '--detach', '--pull-request', 'o/r#1', REPO_OWNER_CONFIG=cfg)
+        expect('capabilities: the first entry answers',
+               (r.returncode, read_session(session)['model']), (0, FLASH))
+        words()
+
+        # 2: a used-up first entry runs the second
+        reset_outputs()
+        write_session(session_id(2), pull_request='o/r#2', model=FLASH, started=utc_now(),
+                      exit='launcher error', status='ended', agent=AGENT)
+        cfg = config_for('second.toml', 'junior-engineer', [(FLASH, True), (FLASH_EARLIER, True)])
+        r, session = start('start', tree, brief_agent, '--parent', 'none', '--agent', AGENT,
+                           '--detach', '--pull-request', 'o/r#2', REPO_OWNER_CONFIG=cfg)
+        expect('capabilities: a used-up first entry runs the second',
+               (r.returncode, read_session(session)['model']), (0, FLASH_EARLIER))
+        words()
+
+        # 3: no entry can answer waits with its reason
+        reset_outputs()
+        cfg = config_for('wait.toml', 'lane',
+                         [(CLAUDE_SONNET, True), (CLAUDE_OPUS, True)])
+        usage = os.path.join(state_home, 'claude-usage.json')
+        write(usage, json.dumps({'read': utc_now(), 'status': 'rejected', 'week': None}))
+        write_pr(3)
+        r, _session = start('start', tree,
+                            brief('lane3.md', 'final-review https://github.com/o/r/pull/3\n'),
+                            '--parent', 'none', '--agent', 'lane', '--detach',
+                            '--pull-request', 'o/r#3', REPO_OWNER_CONFIG=cfg)
+        marks = []
+        for name in os.listdir(sessions):
+            if name.endswith('.waiting'):
+                mark = read_state(os.path.join(sessions, name))
+                if isinstance(mark, dict):
+                    marks.append((name, mark))
+        os.unlink(usage)
+        expect('capabilities: no entry can answer waits with its reason',
+               (r.returncode, r.stderr.split('\n')[0].startswith(
+                   'opencode_junior: no entry for lane can answer:'),
+                'the Claude subscription allowance is used up' in r.stderr,
+                [(mark.get('target'), mark.get('capability'), mark.get('agent'),
+                  mark.get('waiting', '').startswith('no entry for lane can answer:'),
+                  name == mark.get('session') + '.waiting') for name, mark in marks]),
+               (2, True, True,
+                [('o/r#3', 'lane', 'lane', True, True)]))
+        for name, _mark in marks:
+            os.unlink(os.path.join(sessions, name))
+
+        # 4: a private lane skips a public-only entry
+        reset_outputs()
+        cfg = config_for('private-lane.toml', 'junior-engineer',
+                         [(FLASH, False), (FLASH_EARLIER, True)])
+        r, session = start('start', tree, brief_agent, '--parent', 'none', '--agent', AGENT,
+                           '--detach', '--pull-request', 'o/private#4', REPO_OWNER_CONFIG=cfg)
+        expect('capabilities: a private lane skips a public-only entry',
+               (r.returncode, read_session(session)['model']), (0, FLASH_EARLIER))
+        words()
+
+        # 5: a start with no reference in a private checkout skips a public-only entry
+        reset_outputs()
+        r = run('start', private_tree, brief_agent, '--parent', 'none', '--agent', AGENT,
+                REPO_OWNER_CONFIG=cfg)
+        at, _prompt, _config = words()
+        expect('capabilities: a start with no reference in a private checkout skips a '
+               'public-only entry',
+               (r.returncode, model_word(at)), (0, FLASH_EARLIER))
+
+        # 6: a reviewer on an unlisted model is refused
+        reset_outputs()
+        write_pr(6)
+        r = run('start', tree, brief_plan, '--parent', 'none', '--agent', REVIEW_ROLE,
+                '--model', FLASH)
+        expect('capabilities: a reviewer on an unlisted model is refused',
+               (r.returncode, r.stderr.split('\n')[0]),
+               (1, f'opencode_junior: a review on {FLASH} is refused: {FLASH} is not listed for '
+                   f'plan-review'))
+
+        # 7: a public-only reviewer model on private work is refused
+        reset_outputs()
+        write_pr(7)
+        cfg = config_for('public-review.toml', 'plan-review', [(FLASH, False)])
+        r = run('start', tree, brief('plan7.md', 'plan https://github.com/o/private/pull/7\n'),
+                '--parent', 'none', '--agent', REVIEW_ROLE, '--model', FLASH,
+                REPO_OWNER_CONFIG=cfg)
+        expect('capabilities: a public-only reviewer model on private work is refused',
+               (r.returncode, r.stderr.split('\n')[0]),
+               (1, f'opencode_junior: a review on {FLASH} is refused: {FLASH} may see public '
+                   f'text only for plan-review'))
+
+        # 8: a dependency review keeps its default model
+        reset_outputs()
+        write_pr(8)
+        r = run('start', tree, brief('dep.md', 'dependency https://github.com/o/r/pull/8\n'),
+                '--parent', 'none', '--agent', REVIEW_ROLE)
+        at, _prompt, _config = words()
+        expect('capabilities: a dependency review keeps its default model',
+               (r.returncode, model_word(at), 'graphql' in read_tmp('gh-calls')),
+               (0, FLASH, False))
+
+        # 9: a reviewer brief with its URL after a blank line is still security work
+        reset_outputs()
+        write_pr(9, labels={'totalCount': 1, 'nodes': [{'name': 'security'}]})
+        r = run('start', tree, brief('blank.md', 'plan\n\nhttps://github.com/o/r/pull/9\n'),
+                '--parent', 'none', '--agent', REVIEW_ROLE)
+        expect('capabilities: a reviewer brief with its URL after a blank line is still '
+               'security work',
+               (r.returncode, 'claude-opus-5-6' in read_tmp('claude-args'),
+                read_tmp('claude-runs').splitlines()),
+               (0, True, ['run']))
+
+        # 10: a choice writes on the pull request and names skipped entries
+        reset_outputs()
+        write_session(session_id(10), pull_request='o/r#10', model=FLASH, started=utc_now(),
+                      exit='launcher error', status='ended', agent=AGENT)
+        cfg = config_for('choice.toml', 'junior-engineer',
+                         [(FLASH, True), (FLASH_EARLIER, True)])
+        r, session = start('start', tree, brief_agent, '--parent', 'none', '--agent', AGENT,
+                           '--detach', '--pull-request', 'o/r#10', REPO_OWNER_CONFIG=cfg)
+        expect('capabilities: a choice writes on the pull request and names skipped entries',
+               (r.returncode, read_session(session)['model'], read_tmp('comments.log').strip()),
+               (0, FLASH_EARLIER,
+                f'Model choice for junior-engineer: {FLASH_EARLIER} ran. Earlier entries did not '
+                f'answer: {FLASH}: its limit of 1 run(s) is reached'))
+        words()
+
+        # 11: a senior on a trusted STOP selects senior-fallback
+        reset_outputs()
+        stop_pr(11)
+        r, session = start('start', tree, brief_stop, '--parent', 'none', '--agent',
+                           'senior-engineer', '--detach', '--pull-request', 'o/r#11')
+        expect('capabilities: a senior on a trusted STOP selects senior-fallback',
+               (r.returncode, read_session(session)['model'],
+                read_tmp('claude-runs').splitlines(),
+                f'Model choice for senior-fallback: {CLAUDE_SONNET} ran.'
+                in read_tmp('comments.log')),
+               (0, CLAUDE_SONNET, ['run'], True))
+        words()
+
+        # 12: a senior-fallback entry gives the STOP senior its model
+        reset_outputs()
+        stop_pr(12)
+        cfg = config_for('fallback.toml', 'senior-fallback', [(FLASH_EARLIER, True)])
+        r, session = start('start', tree, brief('stop12.md',
+                                                'The event is STOP sonnet-fallback on o/r#12\n'),
+                           '--parent', 'none', '--agent', 'senior-engineer', '--detach',
+                           '--pull-request', 'o/r#12', REPO_OWNER_CONFIG=cfg)
+        at, _prompt, _config = words()
+        expect('capabilities: a senior-fallback entry gives the STOP senior its model',
+               (r.returncode, read_session(session)['model'], model_word(at),
+                read_tmp('claude-runs'),
+                f'Model choice for senior-fallback: {FLASH_EARLIER} ran.'
+                in read_tmp('comments.log')),
+               (0, FLASH_EARLIER, FLASH_EARLIER, '', True))
+
+        # 13: a senior-fallback start needs detach and pull request
+        reset_outputs()
+        stop_pr(13)
+        r = run('start', tree, brief('stop13.md',
+                                     'The event is STOP sonnet-fallback on o/r#13\n'),
+                '--parent', 'none', '--agent', 'senior-engineer', '--pull-request', 'o/r#13')
+        expect('capabilities: a senior-fallback start needs detach and pull request',
+               (r.returncode, r.stderr.split('\n')[0]),
+               (1, 'opencode_junior: a senior-fallback senior needs --detach and --pull-request'))
+
+        # 14: a senior-fallback senior is refused for a pass or a seat
+        reset_outputs()
+        stop_pr(14)
+        brief14 = brief('stop14.md', 'The event is STOP sonnet-fallback on o/r#14\n')
+        refused_for = []
+        with temp_env(env):
+            for attribute in ('swept_by', 'requested_by', 'seat_session'):
+                args = parse(['start', tree, brief14, '--parent', 'none', '--agent',
+                              'senior-engineer', '--detach', '--pull-request', 'o/r#14'])[1]
+                setattr(args, attribute, 'ses_' + '1' * 26)
+                err = raised(lambda args=args: run_start(args))
+                refused_for.append(str(err) if isinstance(err, SeniorRefused) else repr(err))
+        expect('capabilities: a senior-fallback senior is refused for a pass or a seat',
+               refused_for, ['senior-fallback senior refused: a pass starts it'] * 3)
+
+        # 15: the senior-fallback guards run for whatever model it lists
+        reset_outputs()
+        stop_pr(15)
+        for index in range(10):
+            write_session(session_id(100 + index), pull_request='o/r#15',
+                          model=FLASH_EARLIER, started=utc_now(), exit=0,
+                          status='ended', agent='senior-engineer')
+        cfg = config_for('fallback-guard.toml', 'senior-fallback', [(FLASH_EARLIER, True)])
+        r = run('start', tree, brief('stop15.md',
+                                     'The event is STOP sonnet-fallback on o/r#15\n'),
+                '--parent', 'none', '--agent', 'senior-engineer', '--detach',
+                '--pull-request', 'o/r#15', REPO_OWNER_CONFIG=cfg)
+        expect('capabilities: the senior-fallback guards run for whatever model it lists',
+               (r.returncode, r.stderr.split('\n')[0]),
+               (2, 'opencode_junior: senior-fallback senior refused: 10 senior-fallback seniors '
+                   'started on o/r#15 in 24 hours'))
+
+        # 16: a run that ended well does not use up its entry
+        reset_outputs()
+        write_session(session_id(16), pull_request='o/r#16', model=FLASH, started=utc_now(),
+                      exit=0, status='ended', agent=AGENT)
+        cfg = config_for('ended-well.toml', 'junior-engineer',
+                         [(FLASH, True), (FLASH_EARLIER, True)])
+        r, session = start('start', tree, brief_agent, '--parent', 'none', '--agent', AGENT,
+                           '--detach', '--pull-request', 'o/r#16', REPO_OWNER_CONFIG=cfg)
+        expect('capabilities: a run that ended well does not use up its entry',
+               (r.returncode, read_session(session)['model']), (0, FLASH))
+        words()
+
+        # 17: a refused run uses up its entry
+        reset_outputs()
+        summary17 = (f'session x\ncommands 1 total=0 failed=0\n{NO_TOKENS}\n'
+                     'error provider.transport no endpoint\n\nOutcome: failed\n')
+        write_session(session_id(17), pull_request='o/r#17', model=FLASH, started=utc_now(),
+                      exit=1, runs=1, status='ended', summary=summary17, agent=AGENT)
+        cfg = config_for('refused-run.toml', 'junior-engineer',
+                         [(FLASH, True), (FLASH_EARLIER, True)])
+        r, session = start('start', tree, brief_agent, '--parent', 'none', '--agent', AGENT,
+                           '--detach', '--pull-request', 'o/r#17', REPO_OWNER_CONFIG=cfg)
+        expect('capabilities: a refused run uses up its entry',
+               (r.returncode, read_session(session)['model']), (0, FLASH_EARLIER))
+        words()
+
+        # 18: a refused run on a single entry starts it again
+        reset_outputs()
+        write_session(session_id(18), pull_request='o/r#18', model=FLASH, started=utc_now(),
+                      exit='launcher error', status='ended', agent=AGENT)
+        cfg = config_for('single.toml', 'junior-engineer', [(FLASH, True)])
+        r, session = start('start', tree, brief_agent, '--parent', 'none', '--agent', AGENT,
+                           '--detach', '--pull-request', 'o/r#18', REPO_OWNER_CONFIG=cfg)
+        expect('capabilities: a refused run on a single entry starts it again',
+               (r.returncode, read_session(session)['model']), (0, FLASH))
+        words()
+
+        # 19: a queued start resolves its model when drain runs
+        reset_outputs()
+        hold_slot()
+        cfg = config_for('queued.toml', 'junior-engineer',
+                         [(FLASH, True), (FLASH_EARLIER, True)])
+        r, _session = start('start', tree, brief_agent, '--parent', 'none', '--agent', AGENT,
+                            '--detach', '--pull-request', 'o/r#19', REPO_OWNER_CONFIG=cfg,
+                            AGENT_WORKFLOW_ORCHESTRATOR=one_policy)
+        queued_state = json.loads(read_file(os.path.join(state_home, 'orchestrator.json')))
+        queued_session = queued_state['queue'][0]['args']['session']
+        write_session(session_id(19), pull_request='o/r#19', model=FLASH, started=utc_now(),
+                      exit='launcher error', status='ended', agent=AGENT)
+        drained = run('drain', REPO_OWNER_CONFIG=cfg)
+        run('wait', queued_session, '--timeout', '30', REPO_OWNER_CONFIG=cfg)
+        expect('capabilities: a queued start resolves its model when drain runs',
+               (r.returncode, r.stdout.startswith('orchestrator: queued 1'),
+                drained.returncode, read_session(queued_session)['model'],
+                f'Model choice for junior-engineer: {FLASH_EARLIER} ran.'
+                in read_tmp('comments.log')),
+               (0, True, 0, FLASH_EARLIER, True))
+        words()
+
+        # 20: a waiting queued start does not hold the one behind it
+        reset_outputs()
+        hold_slot()
+        cfg_a = config('queue-a.toml',
+                       '[[models.capabilities.lane]]\n'
+                       f'model = "{FLASH}"\nnon_public = true\n'
+                       '[[models.capabilities.junior-engineer]]\n'
+                       f'model = "{FLASH}"\nnon_public = true\n')
+        write_pr(20)
+        r1, _s1 = start('start', tree,
+                        brief('lane20.md', 'final-review https://github.com/o/r/pull/20\n'),
+                        '--parent', 'none', '--agent', 'lane', '--detach', '--pull-request',
+                        'o/r#20', REPO_OWNER_CONFIG=cfg_a,
+                        AGENT_WORKFLOW_ORCHESTRATOR=one_policy)
+        r2, _s2 = start('start', tree, brief_agent, '--parent', 'none', '--agent', AGENT,
+                        '--detach', '--pull-request', 'o/r#20', REPO_OWNER_CONFIG=cfg_a,
+                        AGENT_WORKFLOW_ORCHESTRATOR=one_policy)
+        queue_state = json.loads(read_file(os.path.join(state_home, 'orchestrator.json')))
+        lane_session = queue_state['queue'][0]['args']['session']
+        junior_session = queue_state['queue'][1]['args']['session']
+        cfg_b = config('queue-b.toml',
+                       '[[models.capabilities.lane]]\n'
+                       f'model = "{CLAUDE_SONNET}"\nnon_public = true\n'
+                       '[[models.capabilities.junior-engineer]]\n'
+                       f'model = "{FLASH}"\nnon_public = true\n')
+        usage = os.path.join(state_home, 'claude-usage.json')
+        write(usage, json.dumps({'read': utc_now(), 'status': 'rejected', 'week': None}))
+        drained = run('drain', REPO_OWNER_CONFIG=cfg_b)
+        run('wait', junior_session, '--timeout', '30', REPO_OWNER_CONFIG=cfg_b)
+        after = json.loads(read_file(os.path.join(state_home, 'orchestrator.json')))
+        os.unlink(usage)
+        expect('capabilities: a waiting queued start does not hold the one behind it',
+               (r1.returncode, r1.stdout.startswith('orchestrator: queued 1'),
+                r2.returncode, r2.stdout.startswith('orchestrator: queued 2'),
+                drained.returncode, 'orchestrator: queued 2 (no entry for lane can answer:' in
+                drained.stdout, read_session(junior_session)['model'],
+                [entry['args']['session'] for entry in after['queue']]),
+               (0, True, 0, True, 0, True, FLASH, [lane_session]))
+        words()
+
+        # 21: a continue keeps its recorded model and a fresh one asks its capability
+        reset_outputs()
+        cfg = config_for('continue.toml', 'junior-engineer',
+                         [(FLASH, True), (FLASH_EARLIER, True)])
+
+        def continue_session(number, model):
+            session = mint_session(model)
+            write_session(session, worktree=os.path.realpath(tree), agent=AGENT,
+                          model=model, runs=1, status='ended', exit=0,
+                          pull_request=f'o/r#{number}', started=utc_now())
+            r = run('continue', tree, session, brief_agent, '--detach',
+                    REPO_OWNER_CONFIG=cfg)
+            run('wait', session, '--timeout', '30', REPO_OWNER_CONFIG=cfg)
+            at, _prompt, _config = words()
+            return (r.returncode, read_session(session)['model'], model_word(at))
+
+        kept = continue_session(21, FLASH_EARLIER)
+        fresh = continue_session(21, 'gateway/old')
+        expect('capabilities: a continue keeps its recorded model and a fresh one asks its '
+               'capability',
+               (kept, fresh), ((0, FLASH_EARLIER, FLASH_EARLIER), (0, FLASH, FLASH)))
+
+        # 22: a start with --session asks its capability and a silent repeat keeps its model
+        reset_outputs()
+        cfg = config_for('session.toml', 'junior-engineer', [(FLASH_EARLIER, True)])
+        session = mint_session(FLASH)
+        r, _session = start('start', tree, brief_agent, '--session', session, '--detach',
+                            '--pull-request', 'o/r#22', REPO_OWNER_CONFIG=cfg)
+        at, prompt, _config = words()
+        row = ids.by_handle(ids.agents(ids.read_rows(env['AGENT_WORKFLOW_LEDGER'])), session)
+        asked = (r.returncode, read_session(session)['model'], row.get('model'),
+                 model_word(at), trailer(FLASH_EARLIER) in prompt)
+        reset_outputs()
+        silent_session = mint_session(FLASH)
+        write_session(silent_session, worktree=os.path.realpath(tree), pull_request='o/r#22',
+                      model=FLASH_EARLIER, runs=1, no_event=[], status='ended',
+                      exit=NO_EVENT, started=utc_now(), agent=AGENT)
+        cfg_silent = config_for('silent.toml', 'junior-engineer', [(CLAUDE_SONNET, True)])
+        usage = os.path.join(state_home, 'claude-usage.json')
+        write(usage, json.dumps({'read': utc_now(), 'status': 'rejected', 'week': None}))
+        silent_env = dict(env, REPO_OWNER_CONFIG=cfg_silent)
+        with temp_env(silent_env):
+            args = parse(['start', tree, brief_agent, '--session', silent_session,
+                          '--detach', '--pull-request', 'o/r#22'])[1]
+            args.handed_off = True
+            with contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                err = raised(lambda: run_start(args))
+        run('wait', silent_session, '--timeout', '30', REPO_OWNER_CONFIG=cfg_silent)
+        os.unlink(usage)
+        at, _prompt, _config = words()
+        expect('capabilities: a start with --session asks its capability and a silent repeat '
+               'keeps its model',
+               (asked, err is None, read_session(silent_session)['model'], model_word(at),
+                'Model choice' in read_tmp('comments.log')),
+               ((0, FLASH_EARLIER, FLASH, FLASH_EARLIER, True), True, FLASH_EARLIER,
+                FLASH_EARLIER, False))
+
+        # 23: status names a waiting start
+        reset_outputs()
+        for name in os.listdir(sessions):
+            if name.endswith(WAITING_START_MARK):
+                os.unlink(os.path.join(sessions, name))
+        mark_session = session_id(23)
+        write_state(os.path.join(sessions, mark_session + WAITING_START_MARK),
+                    {'session': mark_session, 'agent': AGENT, 'target': 'o/r#23',
+                     'capability': 'code-review',
+                     'waiting': 'no entry for code-review can answer: x', 'at': utc_now()})
+        r = run('status')
+        lines = [line for line in r.stdout.split('\n')
+                 if line == 'start wait o/r#23 no entry for code-review can answer: x']
+        expect('capabilities: status names a waiting start',
+               (r.returncode, lines),
+               (0, ['start wait o/r#23 no entry for code-review can answer: x']))
+
+        # 24: the shipped defaults give each role the same model
+        mc = load_model_capabilities()
+        routes = resolve_models(env={})[0]
+        defaults = {role: mc.entries(role, env={})[0]['model'] for role in ROLES}
+        expect('capabilities: the shipped defaults give each role the same model',
+               defaults, {role: routes[role] for role in ROLES})
 
 
 def selftest_reap(expect):
@@ -11802,6 +12490,10 @@ if args[:2] == ['api', '--paginate']:
         sys.exit('gh: no')
     print('member')
     sys.exit(0)
+if args[:3] == ['api', '-X', 'POST'] and len(args) == 6 and args[3].startswith('repos/') \
+        and args[4] == '-f' and args[5].startswith('body='):
+    print(json.dumps({'id': 1, 'body': args[5][len('body='):]}))
+    sys.exit(0)
 
 
 def proof_answer(one):
@@ -12164,14 +12856,12 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
             r = run(*review_words(95))
             expect('sonnet review 1: a repeat plan review of a security lane runs',
                    (r.returncode, read('runs'), rows()), (0, 'run\n', (0, 0)))
-            unread = 'the review history or the security test cannot be read: gh: no'
-            for label, words, why, fails in (
-                    ('a security lane', review_words(91), 'it carries the security label', False),
-                    ('an earlier final review', review_words(94),
-                     'https://r/94 reviewed it already', False),
+            for label, words, capability, fails in (
+                    ('a security lane', review_words(91), 'security-review', False),
+                    ('an earlier final review', review_words(94), 'plan-review-again', False),
                     ('a final brief', review_words(90, 'final https://github.com/o/r/pull/90\n'),
-                     'the brief is not one plan line', False),
-                    ('a history that cannot be read', review_words(93), unread, True)):
+                     'code-review', False),
+                    ('a history that cannot be read', review_words(93), 'security-review', True)):
                 forget('runs', 'gh-fails')
                 if fails:
                     with open(os.path.join(tmp, 'gh-fails'), 'w') as f:
@@ -12182,8 +12872,8 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                 expect(f'sonnet review 2: {label} is refused',
                        (said_by(r), read('runs'), rows(),
                         len(ids.read_rows(ids.default_ledger())) - before),
-                       ((1, f'opencode_junior: a review on Claude Sonnet is refused: {why}; start '
-                            f'it with --model {CLAUDE_OPUS}'), '', (0, 0), 0))
+                       ((1, f'opencode_junior: a review on {CLAUDE_SONNET} is refused: '
+                            f'{CLAUDE_SONNET} is not listed for {capability}'), '', (0, 0), 0))
             forget('runs')
             r = run(*review_words(90), '--detach', '--pull-request', 'o/r#90')
             expect('sonnet review 3: a detached reviewer stays refused',
@@ -12208,11 +12898,9 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
             finally:
                 globals()['REVIEW_WAIT_PATH'] = asked_of
             expect('sonnet review 5: with no script/review_wait to ask, the start is refused',
-                   (said_why.startswith('a review on Claude Sonnet is refused: cannot load '
-                                        f'{missing}: '),
-                    said_why.endswith(f'; start it with --model {CLAUDE_OPUS}'), read('runs'),
-                    rows(), len(ids.read_rows(ids.default_ledger())) - before),
-                   (True, True, '', (0, 0), 0))
+                   (said_why.startswith(f'cannot load {missing}: '),
+                    read('runs'), rows(), len(ids.read_rows(ids.default_ledger())) - before),
+                   (True, '', (0, 0), 0))
 
             # 2: no STOP
             put(2, pull(comments=[]))
@@ -12924,7 +13612,7 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
             forget('issue-calls')
             unbounded = said_by(forged(issue_words('o/r#7')))
             expect('issue 3 at a bound of 0 the issue is not read',
-                   (unbounded, read('issue-calls')), ((0, ''), 'repos/o/r\\n'))
+                   (unbounded, read('issue-calls')), ((0, ''), 'repos/o/r\\n' * 2))
             bound(1)
 
             put_issue('o/r#7')
@@ -13292,8 +13980,15 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                     f.write(text)
                 return ['start', tree, path, '--agent', REVIEW_ROLE, '--parent', parent, *extra]
 
+            review_config = os.path.join(tmp, 'review-config.toml')
+            with open(review_config, 'w', encoding='utf-8') as f:
+                for capability in ('plan-review', 'code-review'):
+                    for model in (CLAUDE_SONNET, CLAUDE_OPUS, CLAUDE_OPUS_FALLBACK, FLASH):
+                        f.write(f'[[models.capabilities.{capability}]]\n'
+                                f'model = "{model}"\nnon_public = true\n')
+
             # security 1: a labelled pull request gets the ordinary senior, at 0 and at 1
-            put(301, pull(labels=listed('name', ['security'])))
+            put(301, pull(labels=listed('name', ['security']), comments=[]))
             starts = []
             for count in (0, 0, 1, 1):
                 bound(count)
@@ -13358,21 +14053,22 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                    [None] * 4)
 
             # security 5: a private report is refused
-            put(321, pull(labels=listed('name', ['security'])))
+            put(321, pull(labels=listed('name', ['security']), comments=[]))
             expected = private('it carries the security label')
             expect('security 5 a private report is refused',
                    [finished(flash_words('o/private#321')),
                     finished(words_of('o/private#321'))],
                    [flash_refused(expected), sonnet_refused(expected)])
             put_repo('nifeos/nife', {'private': True})
-            put(322, pull(files=listed('path', ['kernel/src/revoke.rs'])))
+            put(322, pull(files=listed('path', ['kernel/src/revoke.rs']), comments=[]))
             listed_reason = private('it changes kernel/src/revoke.rs, which the security test lists')
             expect('security 5 a private report is refused for a listed path',
                    [finished(flash_words('nifeos/nife#322')),
                     finished(words_of('nifeos/nife#322'))],
                    [flash_refused(listed_reason), sonnet_refused(listed_reason)])
             put_repo('nifeos/nife')
-            put(323, pull(body=body.replace('Security: no\n', 'Security: yes (a token)\n')))
+            put(323, pull(body=body.replace('Security: no\n', 'Security: yes (a token)\n'),
+                          comments=[]))
             says_yes = private('its body says Security: yes')
             expect('security 5 a private report is refused for Security: yes',
                    [finished(flash_words('o/private#323')),
@@ -13384,13 +14080,13 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                    [finished(flash_words(f'{fork}#324')),
                     finished(words_of(f'{fork}#324'))],
                    [flash_refused(advisory), sonnet_refused(advisory)])
-            put(325, pull(body=lane_body))
+            put(325, pull(body=lane_body, comments=[]))
             no_line = private('its body has no Security: no line')
             expect('security 5 a private pull request with no class line is refused',
                    [finished(flash_words('o/private#325')),
                     finished(words_of('o/private#325'))],
                    [flash_refused(no_line), sonnet_refused(no_line)])
-            put(326, pull(body=lane_body + 'Security: no, I think\n'))
+            put(326, pull(body=lane_body + 'Security: no, I think\n', comments=[]))
             quoted_line = private('its body has no Security: no line; the line "Security: no, I '
                                   'think" has text after Security: no that is not a reason in '
                                   'parentheses')
@@ -13463,31 +14159,28 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                     (365, pull(labels=listed('name', ['security'])))):
                 put(number, node)
 
-            def deepseek_refusal(number, why):
-                return (1, f'opencode_junior: a review on DeepSeek is refused: o/r#{number}: '
-                           f'{why}; start it with script/review_wait, or with --model '
-                           f'{CLAUDE_OPUS}')
+            def deepseek_refusal():
+                return (1, f'opencode_junior: a review on {FLASH} is refused: {FLASH} is not '
+                           f'listed for security-review')
 
             answers = []
             answers.append(said_by(forged(review_brief(
-                'deepseek-url.md', 'plan https://github.com/o/r/pull/361\n'))))
+                'deepseek-url.md', 'plan https://github.com/o/r/pull/361\n', '--model', FLASH))))
             answers.append(said_by(forged(review_brief(
-                'deepseek-first.md', 'plan o/r#362\n'))))
+                'deepseek-first.md', 'plan o/r#362\n', '--model', FLASH))))
             answers.append(said_by(forged(review_brief(
                 'deepseek-option.md', 'final o/r#363\n', '--detach',
-                '--pull-request', 'o/r#363'))))
+                '--pull-request', 'o/r#363', '--model', FLASH))))
             answers.append(said_by(forged(review_brief(
-                'deepseek-noclass.md', 'plan https://github.com/o/r/pull/364\n'))))
+                'deepseek-noclass.md', 'plan https://github.com/o/r/pull/364\n',
+                '--model', FLASH))))
             open(os.path.join(tmp, 'gh-fails'), 'w').close()
             answers.append(said_by(forged(review_brief(
-                'deepseek-fail.md', 'plan https://github.com/o/r/pull/365\n'))))
+                'deepseek-fail.md', 'plan https://github.com/o/r/pull/365\n',
+                '--model', FLASH))))
             forget('gh-fails')
             expect('security 8 a DeepSeek review of a security lane is refused', answers,
-                   [deepseek_refusal(361, 'it carries the security label'),
-                    deepseek_refusal(362, 'it carries the security label'),
-                    deepseek_refusal(363, 'it carries the security label'),
-                    deepseek_refusal(364, 'its body has no Security: no line'),
-                    deepseek_refusal(365, 'gh: no')])
+                   [deepseek_refusal()] * 5)
 
             # security 9: other DeepSeek reviews start
             put(371, pull())
@@ -13495,9 +14188,11 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
             put(372, pull(author=dependabot))
             starts = []
             r = forged(review_brief('deepseek-private.md',
-                                    'plan https://github.com/o/r/pull/371\n'))
+                                    'plan https://github.com/o/r/pull/371\n',
+                                    '--model', FLASH), REPO_OWNER_CONFIG=review_config)
             starts.append((r.returncode, r.stderr.splitlines()))
-            r = forged(review_brief('deepseek-item.md', 'final o/r#371\n'))
+            r = forged(review_brief('deepseek-item.md', 'final o/r#371\n', '--model', FLASH),
+                       REPO_OWNER_CONFIG=review_config)
             starts.append((r.returncode, r.stderr.splitlines()))
             forget('pr-calls')
             r = forged(review_brief('deepseek-dependency.md',
@@ -13507,9 +14202,9 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                    [(0, []), (0, []), (0, [], '')])
             second = said_by(forged(review_brief(
                 'deepseek-dependency-two.md',
-                'dependency https://github.com/o/r/pull/372\nand more\n')))
+                'dependency https://github.com/o/r/pull/372\nand more\n', '--model', FLASH)))
             expect('security 9 a dependency brief with a second line is refused', second,
-                   deepseek_refusal(372, 'its branch or its author is not ours'))
+                   deepseek_refusal())
 
             # security 10: an Opus review of a security lane starts, and reads no class
             put(381, pull(labels=listed('name', ['security'])))
@@ -13518,7 +14213,8 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                                   'plan https://github.com/o/r/pull/381\n',
                                   '--model', CLAUDE_OPUS))
             expect('security 10 an Opus review of a security lane starts',
-                   (r.returncode, read('pr-calls'), read('runs')), (0, '', 'run\n'))
+                   (r.returncode, read('pr-calls'), read('runs')),
+                   (0, 'first\nfirst\n', 'run\n'))
 
             # security 11: no second senior beside an Opus one, at claude_seniors 0
             bound(0)
@@ -16021,6 +16717,7 @@ SELFTEST_PARTS = (
     ('shepherd-seniors', selftest_shepherd_seniors),
     ('seat-requests', selftest_seat_requests),
     ('busy', selftest_busy),
+    ('capabilities', selftest_capabilities),
     ('routes', selftest_routes),
     ('routes-command', selftest_routes_command),
     ('flash-host', selftest_flash_host),
