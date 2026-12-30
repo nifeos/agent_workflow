@@ -2394,7 +2394,7 @@ and gives a status or a delivery citation, when the status it declares is termin
 declares a status and names none of the blocks read; otherwise the plan reviewer judges that. Exit
 is 3 on a refusal and 5 when every named block is already terminal at the base commit. The plan
 review runs it in item 7 and makes each `refused` line Blocking
-(`agents/pull-request-reviewer.md`). The block is read at the pull request's base commit from a
+(`agents/tasks/pull-request-reviewer/plan-review.md`). The block is read at the pull request's base commit from a
 nifeos/record checkout: `--record <path>`, or `$NIFE_RECORD`, or `../record`. The rules, the
 output and the exit codes are at the top of the script.
 
@@ -2511,7 +2511,7 @@ items whose reason the owner audits.
 ## Dependency reviews
 
 A Dependabot pull request that is not armed, labelled `dependency-review` or not, waits for a
-`pull-request-reviewer` in dependency mode (`agents/pull-request-reviewer.md`), unless the arm
+`pull-request-reviewer` in dependency mode (`agents/tasks/pull-request-reviewer/dependency-review.md`), unless the arm
 workflow judged that every change in it is ours. The reviewer reads the upstream change between the
 two versions without building or running it, and posts one review that ends with a verdict line.
 `script/dependency_verdict read` gives the verdict at the pull request's current head, counting only
