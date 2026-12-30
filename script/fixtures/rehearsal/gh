@@ -710,11 +710,11 @@ def post_comment(state, words):
 def delete_issue_comment(state, words):
     """`api -X DELETE repos/<o>/<r>/issues/comments/<id>`."""
     match = re.fullmatch(r'repos/([^/]+/[^/]+)/issues/comments/([0-9]+)', words[2]) \
-        if len(words) == 4 else None
+        if len(words) == 3 else None
     if not match or words[:2] != ['-X', 'DELETE']:
         raise Unmatched('issue comment delete call')
     repo = repository(state, match.group(1))
-    cid = int(match.group(3))
+    cid = int(match.group(2))
     removed = False
     for one in repo['items']:
         comments = one.get('comments', [])
@@ -811,7 +811,7 @@ def api(state, words):
         return emit(post_review(state, words))
     if len(words) == 5 and words[:2] == ['-X', 'POST'] and jq is None:
         return emit(post_comment(state, words))
-    if len(words) == 4 and words[:2] == ['-X', 'DELETE'] and jq is None:
+    if len(words) == 3 and words[:2] == ['-X', 'DELETE'] and jq is None:
         return emit(delete_issue_comment(state, words))
     match = re.fullmatch(r'repos/([^/?]+/[^/?]+)/labels', words[0] if words else '')
     if match:
