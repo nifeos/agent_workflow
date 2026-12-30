@@ -1412,7 +1412,9 @@ def _case_start_stop(directory):
     stopped._stopped = True
     stopped._accept(_FakeListener([TimeoutError()], []))
     retried = ModelProxy(os.path.join(mine, "retried.sock"), log, route)
-    retried._accept(_FakeListener([TimeoutError(), OSError(), OSError()], [5, 5, -1]))
+    failing = _FakeListener([TimeoutError(), OSError(), OSError()], [5, 5, -1])
+    retried._accept(failing)
+    _expect(failing.results == [], "the accept loop ended at a failure it should pass over")
     closed = []
     class _Client:
         def close(self):
@@ -1433,6 +1435,7 @@ def _case_start_stop(directory):
     ending.active.append(held)
     ending.stop()
     _expect(held.fileno() < 0 and peer.recv(1) == b"", "a stopped provider kept a connection")
+
 
 _SERVE_FIXTURE = """
 import http.client, importlib.util, os, sys
