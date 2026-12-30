@@ -5799,6 +5799,7 @@ def selftest_continuation(check):
     final_brief = 'final https://github.com/nifeos/nife/pull/9\n'
     short = f'short: since {"1" * 40} ({url})'
     member = {'login': 'calef', 'type': 'User'}
+    stranger = {'login': 'stranger', 'type': 'User'}
     plan_data = {'comments': [{'created_at': '2026-12-30T11:00:00Z',
                                'body': '# Plan review of nifeos/nife#9\n\nLooks right.',
                                'html_url': plan_url, 'user': member}],
@@ -5876,6 +5877,48 @@ def selftest_continuation(check):
     check('continuation: an unreadable short line',
           final({}, kind_line='short: broken'),
           (None, 'the earlier review cannot be read', None))
+    not_plan_data = {'comments': [
+        {'created_at': '2026-12-30T11:00:00Z', 'body': 'A comment without a plan heading.',
+         'html_url': 'https://example/c/1', 'user': member},
+        {'created_at': '2026-12-30T11:10:00Z',
+         'body': '# Plan review of nifeos/nife#9\n\nLooks right.',
+         'html_url': 'https://example/c/2', 'user': stranger},
+    ], 'reviews': [{'submitted_at': '2026-12-30T11:20:00Z',
+                    'body': '# Plan review of nifeos/nife#9\n\nLooks right.',
+                    'html_url': 'https://example/r/3', 'user': stranger}]}
+    check('plan_reviews: a comment without a heading and a stranger are skipped',
+          plan_reviews(not_plan_data), [])
+    check('continuation: no earlier plan review that counts',
+          continuation(pr, plan_brief, model, '/w', 'plan-review', data=not_plan_data,
+                       sessions={plan_url: record()}, now=now,
+                       resumable=lambda s, t: True, host=host),
+          (None, 'no earlier plan review that counts', None))
+    missing_ended = record()
+    del missing_ended['ended']
+    for label, ended in (('missing', missing_ended), ('not in the form', record(ended='yesterday'))):
+        check(f'continuation: an ended that is {label}',
+              plan({plan_url: ended}),
+              (None, 'the end of the session cannot be read', None))
+    real_kind = globals()['kind']
+    try:
+        globals()['kind'] = lambda _pr: short  # noqa: E731
+        check('continuation: a final brief calls kind when kind_line is None',
+              continuation(pr, final_brief, model, '/w', 'code-review', kind_line=None,
+                           sessions={url: record(kind='final')}, now=now,
+                           resumable=lambda s, t: True, host=host),
+              (session, 'the session ended 10 minutes ago', url))
+
+        def failing_kind(_pr):
+            raise Failure('no kind')
+
+        globals()['kind'] = failing_kind
+        check('continuation: a kind that fails',
+              continuation(pr, final_brief, model, '/w', 'code-review', kind_line=None,
+                           sessions={url: record(kind='final')}, now=now,
+                           resumable=lambda s, t: True, host=host),
+              (None, 'the kind of the final review cannot be read', None))
+    finally:
+        globals()['kind'] = real_kind
 
     other = 'nifeos/nife#10'
     other_url = 'https://github.com/nifeos/nife/pull/10#pullrequestreview-1'
@@ -5884,8 +5927,46 @@ def selftest_continuation(check):
     check('review sessions: save and load round trip',
           (load_review_sessions(other), load_review_sessions('nifeos/nife#11')),
           ({other_url: saved}, {}))
+    bad_pr = 'nifeos/nife#12'
+    bad_path = review_sessions_path(bad_pr)
+    os.makedirs(os.path.dirname(bad_path), exist_ok=True)
+    for label, text in (
+            ('not JSON', 'not json'),
+            ('reviews that is not a mapping', json.dumps({'reviews': []})),
+            ('a record that is not a mapping',
+             json.dumps({'reviews': {'https://example/r/1': 'not a record'}}))):
+        with open(bad_path, 'w', encoding='utf-8') as f:
+            f.write(text)
+        check(f'load_review_sessions: a file that is {label}', load_review_sessions(bad_pr), {})
     with contextlib.suppress(OSError):
-        os.unlink(review_sessions_path(other))
+        os.unlink(bad_path)
+
+    failed_pr = 'nifeos/nife#13'
+    failed_path = review_sessions_path(failed_pr)
+    failed_url = 'https://github.com/nifeos/nife/pull/13#pullrequestreview-1'
+    real_replace = os.replace
+
+    def failing_replace(*_args):
+        raise OSError('replace failed')
+
+    os.replace = failing_replace
+    try:
+        try:
+            save_review_session(failed_pr, failed_url, record())
+            raised = None
+        except OSError as error:
+            raised = str(error)
+        leftovers = [name for name in os.listdir(os.path.dirname(failed_path))
+                     if name.startswith('.review-sessions-')]
+        check('save_review_session: a failed replace raises and leaves no temporary file',
+              (raised, os.path.exists(failed_path), leftovers),
+              ('replace failed', False, []))
+    finally:
+        os.replace = real_replace
+        with contextlib.suppress(OSError):
+            os.unlink(failed_path)
+        with contextlib.suppress(OSError):
+            os.unlink(review_sessions_path(other))
 
 
 def selftest_cases(home):
@@ -6211,12 +6292,20 @@ def selftest_cases(home):
             base.update(fields)
             save_review_session(pr, url_value, base)
 
-        def planned_choice(runs, reads, case_args, case_choice=None):
+        def carried_entry():
+            return {'pull_request': pr, 'worktree': ctmp, 'parent': 'u', 'owner': 'u',
+                    'model': launcher.CLAUDE_OPUS, 'timeout': 3000,
+                    'brief': 'final https://github.com/nifeos/nife/pull/9\n',
+                    'requested': utc_now(), 'queued': utc_now(), 'accepted': True,
+                    'pid': None, 'held': None, 'failures': 0, 'tried': [],
+                    'capability': 'code-review'}
+
+        def planned_choice(runs, reads, case_args, case_choice=None, carried=None):
             plan['runs'], plan['reads'] = list(runs), list(reads)
             ran.clear()
             capture = io.StringIO()
             with contextlib.redirect_stderr(capture):
-                result = review(pr, case_args, choice=case_choice)
+                result = review(pr, case_args, carried=carried, choice=case_choice)
             return result, capture.getvalue()
 
         try:
@@ -6296,6 +6385,89 @@ def selftest_cases(home):
                           (2, 1, False))
                 finally:
                     clear_record()
+
+                save_record(final_url)
+                try:
+                    refused_resume = (1, f'opencode_junior: cannot resume Claude Code session '
+                                         f'{resume_uuid}: gone\n')
+                    landed_choice = dict(continuation_choice, tried=[launcher.CLAUDE_OPUS])
+                    entry = carried_entry()
+                    with recording():
+                        (code, line), said = planned_choice(
+                            [refused_resume], [landed_data], base_args, landed_choice,
+                            carried=entry)
+                    record = load_review_sessions(pr).get(landed_url)
+                    check('a refused resume after a review landed',
+                          (code, line, len(starts()), option_value(starts()[0], '--resume'),
+                           record.get('continued') if record else None, entry['tried']),
+                          (0, f'event {pr} review-landed {landed_url}', 1, resume_uuid, True, []))
+                finally:
+                    clear_record()
+
+                save_record(final_url)
+                try:
+                    refused_resume = (1, f'opencode_junior: cannot resume Claude Code session '
+                                         f'{resume_uuid}: gone\n')
+                    with recording():
+                        (code, line), said = planned_choice(
+                            [refused_resume], [{}], tiny_args, continuation_choice)
+                    check('a refused resume with too little time left',
+                          (code, line, len(starts()), 'review-refused' in line),
+                          (3, f'event {pr} review-refused opencode_junior: cannot resume Claude '
+                              f'Code session {resume_uuid}: gone', 1, True))
+                finally:
+                    clear_record()
+
+                save_record(final_url)
+                entry = carried_entry()
+                try:
+                    with recording():
+                        (code, line), said = planned_choice(
+                            [ended, done], [{}, landed_data], base_args, continuation_choice,
+                            carried=entry)
+                    check('a continued carried review left no review: retry new and tried cleared',
+                          (code, len(starts()), '--resume' in starts()[0],
+                           '--resume' in starts()[1], entry['tried']),
+                          (0, 2, True, False, []))
+                finally:
+                    clear_record()
+
+                save_record(final_url)
+                try:
+                    with recording():
+                        (code, line), said = planned_choice(
+                            [(1, declined_56), done], [{}, landed_data], base_args,
+                            continuation_choice)
+                    check('a continued review that declined falls back without --resume',
+                          (code, len(starts()), '--resume' in starts()[0],
+                           '--resume' in starts()[1], len(starts()) == 2 and
+                           option_value(starts()[1], '--model') != launcher.CLAUDE_OPUS),
+                          (0, 2, True, False, True))
+                finally:
+                    clear_record()
+
+                real_failed_replace = os.replace
+                failed_record_url = 'https://example/r/failed-record'
+
+                def fail_replace(*_args):
+                    raise OSError('replace failed')
+
+                os.replace = fail_replace
+                try:
+                    with recording():
+                        capture = io.StringIO()
+                        with contextlib.redirect_stderr(capture):
+                            recorded = record_review_session(
+                                pr, failed_record_url, 'final', launcher.CLAUDE_OPUS, None, False,
+                                'why')
+                        said = capture.getvalue()
+                finally:
+                    os.replace = real_failed_replace
+                    clear_record()
+                check('record_review_session: a failed write prints and raises nothing',
+                      (recorded, said),
+                      (None, 'review_wait: the review session was not recorded: replace '
+                       'failed\n'))
 
                 plan_brief = os.path.join(ctmp, 'plan.md')
                 with open(plan_brief, 'w', encoding='utf-8') as f:
