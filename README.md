@@ -1176,7 +1176,7 @@ Measured on 2026-12-22 (UTC) from nifeos/agent_workflow@`b7650a63d383` on a Linu
 `script/sandbox probe --runtime runsc` printed `37 ok, 0 FAIL, 12 skip`, and
 `script/sandbox probe --egress github --runtime runsc` printed `45 ok, 0 FAIL, 12 skip`, the same
 counts as the default runtime on that host on the same day. The tables above are older and list two
-private paths fewer. Measured on 2026-12-30 (UTC) from nifeos/agent_workflow@`f2894df34284` on a
+private paths fewer. Measured on 2026-12-30 (UTC) from nifeos/agent_workflow@`57c88080ffa6` on a
 Linux host with `/usr/bin/runsc` release-20261230.0 and its sidecars in `/usr/bin/gvisor-bin`. A
 sandboxed run under `--runtime runsc --egress github` cloned `https://github.com/antirez/sds.git`,
 built it and ran its tests: `46 tests, 46 passed, 0 failed`.
