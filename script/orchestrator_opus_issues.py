@@ -59,8 +59,11 @@ import contextlib
 import datetime
 import functools
 import json
+import os
+import sys
 
-import order_of_work
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import order_of_work  # noqa: E402
 
 # the runs that started since the label was set, with no pull request, after which a pass asks
 ISSUE_RUNS = 2
