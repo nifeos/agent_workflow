@@ -382,12 +382,10 @@ body names no filer waits on its author until that comment is `[triage] host_day
 Fill before you comment. Run `triage.py missing <owner>/<repo>` first: it prints
 `#<number> missing: <names>` for each untriaged accepted issue from a trusted author that lacks a
 field, does not carry a hold label, and either has no trusted `Triage: missing` comment or is
-fleet-agent-filed, oldest first, within the budget, and changes nothing; it lists a fleet-agent
-issue that already carries a trusted `Triage: missing` comment, and the owner fills it instead of
-waiting on its author. A `github-actions[bot]` issue in a repository of a `[trust] organizations`
-organization and a host-account issue whose oldest trusted `Triage: missing` comment is at least
-`[triage] host_days` old are fleet-agent-filed too. An issue that is not accepted prints
-`#<number> untrusted intake` before the
+fleet-agent-filed, oldest first, within the budget, and changes nothing. A `github-actions[bot]`
+issue in a repository of a `[trust] organizations` organization and a host-account issue whose
+oldest trusted `Triage: missing` comment is at least `[triage] host_days` old are
+fleet-agent-filed too. An issue that is not accepted prints `#<number> untrusted intake` before the
 budget check and does not count against it. An accepted issue whose author is outside `[trust]` is
 skipped and does not count against the budget, and `inbox` comments `Triage: missing` on it instead.
 For each issue printed as `missing:` by `missing` or `escaped`, fill every field the issue's own
