@@ -85,9 +85,8 @@ pull requests' levels before `script/review_wait next`, and with fewer than two 
 for them. A pull request's level is that of the most urgent open issue it closes,
 is part of, or lets go on; one that names no open issue, or whose level cannot be read, counts as
 medium (`PULL_LEVEL_DEFAULT`). A pass that orders two or more pull requests reads the waiting graph
-once, and the hand-off, return and waiting-review steps also read the open board once; passes that
-do not have other steps read the shared open board and waiting graph once for the waiting reviews
-and the other steps reuse those reads. A step that ends the pass
+once, and the hand-off, return and waiting-review steps also read the open board once. Each read is
+shared by every step of the pass. A step that ends the pass
 writes its line and exits 0. Take the lock, or print
 that a pass is running. End when the fleet is paused (`paused`). End when the checkout that holds
 the launcher is on a branch other than `main` (`on-branch`) or cannot be read (`checkout-unread`),
@@ -15145,6 +15144,25 @@ def selftest(junior, module):
                 by_pr = {entry['pull_request']: entry
                          for entry in module.reviews(module.snapshot())}
                 expect('pass failed board read keeps a stored rank',
+                       (r.code, by_pr['nifeos/r#3'].get('rank'),
+                        'rank' in by_pr['nifeos/r#4']),
+                       (0, 2, False))
+
+            with scratch():
+                set_policy(slots=8, per_owner=4)
+                world = level_world({3: {'priority': 'High'}, 4: {'priority': 'Medium'}})
+                world.waiting_fails = 'boom'
+                gh = Board(lane(3, comments=[], closes=[3]),
+                           lane(4, comments=[], closes=[4]), world=world)
+                state_with(reviews=[
+                    waiting_review(3, pull_request='nifeos/r#3', queued=ago(minutes=5),
+                                   rank=2),
+                    waiting_review(4, pull_request='nifeos/r#4', queued=ago(minutes=10)),
+                ])
+                r = once(gh=gh)
+                by_pr = {entry['pull_request']: entry
+                         for entry in module.reviews(module.snapshot())}
+                expect('pass failed graph read keeps a stored rank',
                        (r.code, by_pr['nifeos/r#3'].get('rank'),
                         'rank' in by_pr['nifeos/r#4']),
                        (0, 2, False))

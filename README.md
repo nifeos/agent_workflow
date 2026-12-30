@@ -1566,11 +1566,11 @@ the trust lists, the whole waiting graph and the proofs of the issues it starts.
 the credit, the Sonnet seniors, the idle lanes, the reviews, the standing lanes and the ready watch
 targets share one read of the open pull requests, about 3 GraphQL points for each 50, and, while
 a lane has a STOP or waits for a review of itself, 2 REST requests for the member lists. When two
-or more reviews wait and do not rest, a pass also reads the waiting graph once for their ranks, one
-request for each 100 open issues plus 2 organization member reads (up to 7), and the open board
-once when no other step has; a pass with fewer than two waiting reviews reads nothing for their
-ranks, and a chain that starts a review sets the ranks and makes the same reads when two or more
-reviews wait. Before
+or more reviews wait and do not rest, a pass reads the waiting graph for their ranks, one request
+for each 100 open issues plus 2 organization member reads, and the open board when no other step
+has; the waiting graph and the open board are each read once in a pass, whichever step needs them
+first. A pass with fewer than two waiting reviews reads nothing for their ranks, and a chain that
+starts a review sets the ranks and makes the same reads when two or more reviews wait. Before
 it starts a watch run for a ready target it reads that pull request's review threads, one GraphQL
 request and one more for each further 100 threads; a failed read or an unresolved thread starts
 none. It also makes one
