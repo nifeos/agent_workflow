@@ -93,11 +93,12 @@ UNTRIAGED_QUERY = 'ffb43ce78001a16f360f957a9638040e5d94065cf62c72ca9f8294802b807
 # untriaged_search_text in agents/repo-owner/scripts/triage.py, for the shipped settings
 UNTRIAGED_SEARCHES = {
     'nifeos': (
-        'org:nifeos is:issue is:open no:assignee -label:"agent-ready" -label:"duplicate" '
-        '-label:"invalid" -label:"outbound-pending" -label:"outbound-sent" '
-        '-label:"repo-ledger" -label:"repo-owners" -label:"triaged" -label:"wontfix"'),
+        'org:nifeos is:issue is:open archived:false no:assignee -label:"agent-ready" '
+        '-label:"duplicate" -label:"invalid" -label:"outbound-pending" '
+        '-label:"outbound-sent" -label:"repo-ledger" -label:"repo-owners" '
+        '-label:"triaged" -label:"wontfix"'),
     'partsfoundry': (
-        'org:partsfoundry is:issue is:open no:assignee -label:"agent-ready" '
+        'org:partsfoundry is:issue is:open archived:false no:assignee -label:"agent-ready" '
         '-label:"duplicate" -label:"invalid" -label:"outbound-pending" '
         '-label:"outbound-sent" -label:"repo-ledger" -label:"repo-owners" '
         '-label:"triaged" -label:"wontfix"'),

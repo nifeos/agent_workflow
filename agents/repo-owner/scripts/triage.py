@@ -114,8 +114,8 @@ when unset) and the count of its open sub-issues (`open_sub_issues`), adding one
 also carries the count of all its sub-issues (`sub_issue_count`).
 
 `untriaged_search_text(org, settings)` builds the search text for one organization, `org:<org>
-is:issue is:open no:assignee` followed by `-label:"<name>"` for each name in the configured ready,
-closed, ignore and ledger labels, deduplicated and sorted; holds are not excluded.
+is:issue is:open archived:false no:assignee` followed by `-label:"<name>"` for each name in the
+configured ready, closed, ignore and ledger labels, deduplicated and sorted; holds are not excluded.
 `untriaged_search(settings, run=gh)` sends one GraphQL search (`UNTRIAGED_QUERY`) per organization
 in sorted `[trust] organizations`, with private repositories included, and returns each issue as
 `number`, `repository`, `createdAt`, `updatedAt` and `private`, sorted by repository and number.
@@ -226,10 +226,12 @@ Else it writes the field, posts the record comment, and prints `#<N> Priority <o
 `inbox` also takes `comment=False` to label and print without posting a `Triage: missing`
 comment, `trusted` to use trust lists already read, and a `result` dict that it fills with
 `triaged` (the count of labelled issues), `missing` (the count of issues printed missing), `stopped`
-(true when the loop ended at the budget with `len(pending) > triaged`) and `issues` (the pending
-untriaged list it read, before processing). With `comment=False`, an issue printed as missing does
-not count against `budget`: only a labelled issue does; with the default `comment=True` the count
-is unchanged.
+(true when the loop ended at the budget with `len(pending) > triaged`), `issues` (the pending
+untriaged list it read, before processing) and `unread` (the numbers of the issues whose
+acceptance could not be read). With `comment=False`, an issue printed as missing does not count
+against `budget`: only a labelled issue does; with the default `comment=True` the count is
+unchanged. `issue_accepted` takes `unread=None`: when it is a list and `trust.acceptance` raises
+`Failure`, it appends the issue's number; it still returns False.
 
 `inbox --dry-run` prints the same lines, except a `not written` line, which it never prints, and
 changes nothing. `inbox` prints one line for each acted
@@ -411,6 +413,8 @@ BUGS.
 24. The untriaged search returns at most 1,000 issues, since GitHub search returns no more.
 25. A label changed between the search and `inbox` is still passed to `inbox`.
 26. `result['issues']` is the list before `inbox` labelled any of it.
+27. An acceptance read that keeps failing makes its repository be read at every pass, since
+    `result['unread']` keeps its `triage_seen` entry `more` true.
 
 Name: the command security is provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495,
 and so are NATIVE_QUERY, SET_PRIORITY_MUTATION, SET_TYPE_MUTATION and write_native, minted
@@ -688,7 +692,7 @@ def untriaged_search_text(org, settings):
     labels = settings['labels']
     excluded = (set(labels['ready']) | set(labels['closed'])
                 | set(labels.get('ignore', ())) | {labels['ledger']})
-    parts = [f'org:{org}', 'is:issue', 'is:open', 'no:assignee']
+    parts = [f'org:{org}', 'is:issue', 'is:open', 'archived:false', 'no:assignee']
     parts += [f'-label:"{name}"' for name in sorted(excluded)]
     return ' '.join(parts)
 
@@ -1217,8 +1221,11 @@ def issue_author_trusted(issue, trusted):
     return trust.author_trusted(author_login(issue.get('author')), trusted)
 
 
-def issue_accepted(repo, issue, trusted, run=gh):
-    """True when the author is trusted or `trust.acceptance` accepts the issue."""
+def issue_accepted(repo, issue, trusted, run=gh, unread=None):
+    """True when the author is trusted or `trust.acceptance` accepts the issue.
+
+    When `unread` is a list and `trust.acceptance` raises `Failure`, it appends the issue's number
+    and the result is False."""
     login = author_login(issue.get('author'))
     if trust.author_trusted(login, trusted):
         return True
@@ -1232,6 +1239,8 @@ def issue_accepted(repo, issue, trusted, run=gh):
     try:
         verdict = trust.acceptance(repo, item, trusted, run=run)
     except Failure:
+        if isinstance(unread, list):
+            unread.append(issue['number'])
         return False
     return isinstance(verdict, trust.Verdict) and verdict.accepted
 
@@ -1840,13 +1849,14 @@ def inbox(repo, settings, dry_run=False, comment=True, trusted=None, result=None
     acted = 0
     triaged = 0
     missing = 0
+    unread = []
     stopped = False
     for issue in pending:
         if acted >= budget:
             stopped = True
             break
         number = issue['number']
-        if not issue_accepted(repo, issue, trusted):
+        if not issue_accepted(repo, issue, trusted, unread=unread):
             print(f'#{number} untrusted intake')
             continue
         absent = missing_fields(issue.get('body'), names(issue),
@@ -1880,6 +1890,7 @@ def inbox(repo, settings, dry_run=False, comment=True, trusted=None, result=None
         result['missing'] = missing
         result['stopped'] = stopped and len(pending) > triaged
         result['issues'] = list(pending)
+        result['unread'] = list(unread)
     return 0
 
 
@@ -4604,12 +4615,14 @@ def selftest():
                 ('untriaged search text excludes labels, deduplicates and sorts',
                  (search_text,
                   untriaged_search_text('o', quoted_settings)),
-                 ('org:nifeos is:issue is:open no:assignee -label:"agent-ready" '
-                  '-label:"duplicate" -label:"invalid" -label:"outbound-pending" '
-                  '-label:"outbound-sent" -label:"repo-ledger" -label:"repo-owners" '
-                  '-label:"triaged" -label:"wontfix"',
-                  'org:o is:issue is:open no:assignee -label:"go" -label:"ignore me" '
-                  '-label:"ledger" -label:"nope"')),
+                 ('org:nifeos is:issue is:open archived:false no:assignee '
+                  '-label:"agent-ready" -label:"duplicate" -label:"invalid" '
+                  '-label:"outbound-pending" -label:"outbound-sent" -label:"repo-ledger" '
+                  '-label:"repo-owners" -label:"triaged" -label:"wontfix"',
+                  'org:o is:issue is:open archived:false no:assignee -label:"go" '
+                  '-label:"ignore me" -label:"ledger" -label:"nope"')),
+                ('untriaged search text excludes archived repositories',
+                 'archived:false' in search_text, True),
                 ('untriaged search text keeps holds out of the exclusions',
                  ('-label:"needs-bench"' in search_text, '-label:"needs-architect"'
                   in search_text),
@@ -4653,15 +4666,14 @@ def selftest():
                   sorted(arg for call in search_calls for arg in call
                          if arg.startswith('search='))),
                  (2, ('api', 'graphql', '--paginate', '--slurp'), True, True, True,
-                  ['search=org:nifeos is:issue is:open no:assignee -label:"agent-ready" '
-                   '-label:"duplicate" -label:"invalid" -label:"outbound-pending" '
-                   '-label:"outbound-sent" -label:"repo-ledger" -label:"repo-owners" '
-                   '-label:"triaged" -label:"wontfix"',
-                   'search=org:partsfoundry is:issue is:open no:assignee '
+                  ['search=org:nifeos is:issue is:open archived:false no:assignee '
                    '-label:"agent-ready" -label:"duplicate" -label:"invalid" '
-                   '-label:"outbound-pending" -label:"outbound-sent" '
-                   '-label:"repo-ledger" -label:"repo-owners" -label:"triaged" '
-                   '-label:"wontfix"'])),
+                   '-label:"outbound-pending" -label:"outbound-sent" -label:"repo-ledger" '
+                   '-label:"repo-owners" -label:"triaged" -label:"wontfix"',
+                   'search=org:partsfoundry is:issue is:open archived:false no:assignee '
+                   '-label:"agent-ready" -label:"duplicate" -label:"invalid" '
+                   '-label:"outbound-pending" -label:"outbound-sent" -label:"repo-ledger" '
+                   '-label:"repo-owners" -label:"triaged" -label:"wontfix"'])),
                 ('untriaged search returns the issues in repository and number order',
                  [(item['repository'], item['number'], item['private'])
                   for item in searched],
@@ -4775,6 +4787,30 @@ def selftest():
                   ['#64 missing: Acceptance',
                    'inbox: triaged 0, missing 1, untriaged remaining 1'])),
             ]
+
+            failing_numbers.add(65)
+            result = {}
+            rc, lines, recorded = inbox_direct(
+                [issue(65, '2026-12-18T00:00:00Z', all_fields,
+                       author={'login': 'stranger'})], comment=False, result=result)
+            failing_numbers.discard(65)
+            cases.append((
+                'inbox result unread names an issue whose acceptance read failed',
+                (rc, result.get('unread'), result.get('triaged'), lines),
+                (0, [65], 0, ['#65 untrusted intake',
+                              'inbox: triaged 0, missing 0, untriaged remaining 1'])))
+            accepted_numbers.add(66)
+            result = {}
+            rc, lines, recorded = inbox_direct(
+                [issue(66, '2026-12-18T00:00:00Z', all_fields,
+                       author={'login': 'stranger'})], comment=False, result=result)
+            accepted_numbers.discard(66)
+            cases.append((
+                'inbox result unread is empty when the acceptance read succeeds',
+                (rc, result.get('unread'), result.get('triaged'),
+                 called(recorded, 'issue', 'edit', '66', '-R', 'o/r',
+                        '--add-label', 'triaged')),
+                (0, [], 1, True)))
 
             budget_one = write('budget-one.toml', '[triage]\nbudget = 1\n')
             fixture_b = [
