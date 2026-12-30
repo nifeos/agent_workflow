@@ -244,7 +244,13 @@ owner's seat for its own repository, or from a waiting choice held with no model
 `capability`, `waiting`, `tried` and `rest_until = waiting_rest()`). The check keeps an agent to
 its role. It is no barrier against a process of the same user, which can write the state file.
 
-A refusal of the parent, the form or the model, a disk refusal and a paused fleet are not kept. The
+A refusal of the parent, the form or the model, a disk refusal and a paused fleet are not kept, and
+a refused helper (`helper not admitted`) is not kept either: it exits 3 and leaves no entry.
+`review_request` accepts the four options of `START_OPTIONS`, each required, and one `--slot
+<session>` more, whose value it checks against `SESSION_FORM` and leaves out of the entry. A start
+with `--slot` is held in the list while it runs, and any other start of that review answers
+`review-queued running`; an entry that goes on the queue later starts without `--slot`, in a slot
+of its own. The
 entry holds the brief's text, so its file may be deleted, and fixed fields, never a command line.
 The start is rebuilt from them, always as `start <worktree> <brief copy> --agent
 pull-request-reviewer --parent <parent> --model <model> --line --timeout <timeout>`. A run whose
@@ -1419,16 +1425,20 @@ def review_request(pr, launcher_args):
     if launcher_args[:1] != ['start'] or len(launcher_args) < 3 \
             or launcher_args[1].startswith('--') or launcher_args[2].startswith('--'):
         return None
-    options, line, rest = {}, False, launcher_args[3:]
+    options, line, slot, rest = {}, False, None, launcher_args[3:]
     while rest:
         if rest[0] == '--line' and not line:
             line, rest = True, rest[1:]
         elif rest[0] in START_OPTIONS and rest[0] not in options and len(rest) > 1:
             options[rest[0]], rest = rest[1], rest[2:]
+        elif rest[0] == '--slot' and slot is None and len(rest) > 1:
+            slot, rest = rest[1], rest[2:]
         else:
             return None
     if not line or len(options) != len(START_OPTIONS) \
             or options['--agent'] != 'pull-request-reviewer':
+        return None
+    if slot is not None and not re.fullmatch(load_launcher().SESSION_FORM, slot):
         return None
     orchestrator = load_orchestrator()
     try:
@@ -2602,6 +2612,32 @@ def selftest_queue(check, home):
                            measure=lambda _path: 1000)
         orchestrator.release(session, state_path())
         check('15: kept', entries(), [entry()])
+
+        # 15: a start with `--slot` is held while it runs, a second start of the same review
+        # gets `running`, and a refused helper exits 3 and leaves no entry.
+        fresh()
+        slot_args = arguments() + ['--slot', session]
+        made = review_request(pr, slot_args)
+        check('15: --slot is accepted, once, and left out of the entry',
+              (made is not None, made is not None and 'slot' not in made,
+               review_request(pr, slot_args + ['--slot', session]),
+               review_request(pr, arguments() + ['--slot', 'not-a-session'])),
+              (True, True, None, None))
+        held = orchestrator.hold_review(made, os.getpid()) if made is not None else None
+        code, out, _err = run(slot_args)
+        check('15: a start with --slot is held while it runs',
+              (held, code, out, ran),
+              ('new', 4, [f'event {pr} review-queued running'], []))
+        if made is not None:
+            orchestrator.drop_review(pr, os.getpid())
+        fresh()
+        replies.append((1, 'opencode_junior: helper not admitted (helpers full 1/1 for '
+                           f'{session}); a helper is never queued\n'))
+        code, out, _err = run(slot_args)
+        check('15: a refused helper exits 3 and leaves no entry',
+              (code, entries(), out),
+              (3, [], [f'event {pr} review-refused opencode_junior: helper not admitted '
+                       f'(helpers full 1/1 for {session}); a helper is never queued']))
 
         # 16: the read after the reviewer fails once.
         queue_one()
