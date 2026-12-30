@@ -5514,6 +5514,18 @@ def selftest_token_ceiling(expect):
             state_file = orchestrator.default_state_path()
             hold = load_provider_hold()
             record_file = hold.path(state_file)
+            tokens_module = load_session_tokens()
+            expect('token ceiling weighted_total counts output at four times input',
+                   tokens_module.weighted_total(input=1000, output=1), 1004)
+            expect('token ceiling weighted_total counts a cache read at a fiftieth',
+                   tokens_module.weighted_total(cache_read=1000), 20)
+            expect('token ceiling weighted_total counts the measured session',
+                   tokens_module.weighted_total(input=3063490, output=141432, reasoning=209253,
+                                                cache_read=146631596), 7398862)
+            expect('token ceiling weighted_total of 150000000 input is unchanged',
+                   tokens_module.weighted_total(input=150000000), 150000000)
+            expect('token ceiling weighted_total of nothing is zero',
+                   tokens_module.weighted_total(), 0)
 
             def clear_record():
                 with contextlib.suppress(FileNotFoundError):
@@ -5641,7 +5653,7 @@ def selftest_token_ceiling(expect):
             lines = out.split('\n')
             expect('token ceiling a foreground start is stopped',
                    (code, 'exit stopped: token ceiling' in lines,
-                    'error token-ceiling: 1001 tokens, over [budget] session_tokens = 1000'
+                    'error token-ceiling: 1004 weighted tokens, over [budget] session_tokens = 1000'
                     in lines, free, err, pid is not None and gone(pid), taken < 30),
                    (1, True, True, True, '', True, True))
             scratch_top = os.path.join(tmp, 'cache', 'tmp', 'runs')
@@ -5651,10 +5663,10 @@ def selftest_token_ceiling(expect):
                    (True, []))
 
             code, out, err, free, _taken, session = foreground(
-                lambda s: [(s, None, {}), ('ses_child', s, {'input': 1001})], seconds=60)
+                lambda s: [(s, None, {}), ('ses_child', s, {'reasoning': 251})], seconds=60)
             expect('token ceiling a child session is counted',
                    (code, 'exit stopped: token ceiling' in out.split('\n'),
-                    'error token-ceiling: 1001 tokens, over [budget] session_tokens = 1000'
+                    'error token-ceiling: 1004 weighted tokens, over [budget] session_tokens = 1000'
                     in out.split('\n'), free, err), (1, True, True, True, ''))
 
             original_agent = ROUTES[AGENT]
@@ -5662,17 +5674,17 @@ def selftest_token_ceiling(expect):
             TRAILERS['gateway/ceiling-1214'] = {'name': 'Test', 'address': 'noreply@example.com'}
             try:
                 code, out, err, free, _taken, session = foreground(
-                    lambda s: [(s, None, {'input': 1001})], seconds=60)
+                    lambda s: [(s, None, {'cache_write': 1001})], seconds=60)
             finally:
                 ROUTES[AGENT] = original_agent
                 TRAILERS.pop('gateway/ceiling-1214', None)
             expect('token ceiling a gateway run has the ceiling too',
                    (code, 'exit stopped: token ceiling' in out.split('\n'),
-                    'error token-ceiling: 1001 tokens, over [budget] session_tokens = 1000'
+                    'error token-ceiling: 1001 weighted tokens, over [budget] session_tokens = 1000'
                     in out.split('\n'), free, err), (1, True, True, True, ''))
 
             code, out, err, free, _taken, session = foreground(
-                lambda s: [(s, None, {'cache_read': 1000})], seconds=0.8)
+                lambda s: [(s, None, {'input': 1000})], seconds=0.8)
             expect('token ceiling exactly the ceiling is not stopped',
                    (code, 'exit timeout' in out.split('\n'), free, 'cannot be read' in err),
                    (1, True, True, False))
@@ -5683,6 +5695,26 @@ def selftest_token_ceiling(expect):
             expect('token ceiling an unrelated session is not counted',
                    (code, 'exit timeout' in out.split('\n'), free, 'cannot be read' in err),
                    (1, True, True, False))
+
+            set_policy(tokens=150000000)
+            try:
+                code, out, err, free, _taken, session = foreground(
+                    lambda s: [(s, None, {'input': 3063490, 'output': 141432,
+                                          'reasoning': 209253, 'cache_read': 146631596})],
+                    seconds=0.8)
+                expect('token ceiling a cache-read-heavy session is not stopped',
+                       (code, 'exit timeout' in out.split('\n'), free, 'cannot be read' in err),
+                       (1, True, True, False))
+
+                code, out, err, free, _taken, session = foreground(
+                    lambda s: [(s, None, {'input': 150045771})], seconds=60)
+                expect('token ceiling a session of the same raw length is stopped',
+                       (code, 'exit stopped: token ceiling' in out.split('\n'),
+                        'error token-ceiling: 150045771 weighted tokens, over [budget] '
+                        'session_tokens = 150000000' in out.split('\n'), free, err),
+                       (1, True, True, True, ''))
+            finally:
+                set_policy()
 
             code, out, err, free, _taken, session = foreground(
                 lambda s: [], no_store=True, seconds=0.8)
@@ -5774,7 +5806,7 @@ def selftest_token_ceiling(expect):
             failure, code = failure_of(lambda: run_continue(continue_args(over_session)))
             orchestrator_after = (open(state_file, 'rb').read()
                                   if os.path.exists(state_file) else None)
-            message = (f'session {over_session} has used 1001 tokens, over [budget] '
+            message = (f'session {over_session} has used 1001 weighted tokens, over [budget] '
                        f'session_tokens = 1000; mint a fresh session for what is left')
             expect('token ceiling continue over the ceiling is refused',
                    (failure, code, open(session_path(over_session, '.json'), 'rb').read()
@@ -5889,7 +5921,7 @@ def selftest_token_ceiling(expect):
                             os.unlink(session_path(junior, ending))
 
             failure, code, out, exists, unchanged, same, junior = hand_off_case(1001)
-            message = (f'session {junior} has used 1001 tokens, over [budget] '
+            message = (f'session {junior} has used 1001 weighted tokens, over [budget] '
                        f'session_tokens = 1000; mint a fresh session for what is left')
             expect('token ceiling hand-off over the ceiling is refused',
                    (failure, code, out, exists, unchanged, same),

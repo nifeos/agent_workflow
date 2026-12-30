@@ -78,8 +78,10 @@ seats_max = 4
 # the file ("unknown key"), so add it only once each checkout that starts runs has it.
 # start_backlog = true
 
-# The most tokens that one opencode session and the sessions below it may use before the launcher
-# ends the run and refuses to continue it; 150000000 when absent. A checkout older than this
+# The most weighted input-equivalent tokens that one opencode session and the sessions below it
+# may use before the launcher ends the run and refuses to continue it; 150000000 when absent.
+# The weights are input and cache write 1, output and reasoning 4, cache read 0.02; 150000000 is
+# about $22.50 at the Token Pass list price. A checkout older than this
 # section refuses the whole file ("unknown section"), so add it only once every checkout on the
 # host that starts runs has this code, and take it out before one goes back behind it.
 # The limit in seconds of a short call in a Flash session; 110 when absent, and 0 turns short
