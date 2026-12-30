@@ -119,10 +119,12 @@ After that, when `body_step` names a step in a holding line of the body, the rea
 `step_reason`, a task, whatever string `idle_lane` gave; a None from `idle_lane` is `nothing says
 what is next`, held, and a `Due` keeps its reasons below. A `Due` tuple is a lane that this step
 may start, and the first of these that holds is its reason: `wait_state` of its `items` is not
-None; the hold of `passing.silent_twice` on its last senior comes next, as a task with the reason
-`its runs printed no event twice, and only a person clears that hold`; the two reasons for the
-start limits, unchanged,
-as tasks; else `it waits for a senior that a pass starts`, `waits`.
+None; the hold of `passing.silent_twice` on its last run comes next, asked only when a last run
+exists, as a task with the reason `its runs printed no event twice, and only a person clears that
+hold`; the two reasons for the start limits, unchanged, as tasks; else `it waits for a senior that a
+pass starts`, `waits` for the no-run, answered-review, old-senior and ended-wait lanes.
+`no run of it is known on this host` and `its junior ended and no senior followed` remain when the
+owner line is not `none`.
 
 THE FILE. `unstarted(...)` keeps its signature. It builds `{'at': <now>, 'lanes': [{'pull_request',
 'since', 'reason', 'task'}, ...]}`, oldest `since` first and then by name; `since` is the last
@@ -415,7 +417,8 @@ def plain_reason(node, passing, sonnets, idle, step, age_of, state, open_now, re
         if waited is not None:
             return wait_reason(waited)
         pull_request_key = sonnets.pull_request_of(node).lower()
-        if passing.silent_twice(step.junior, result.last, pull_request_key, step.round.clock()):
+        if result.last is not None and passing.silent_twice(
+                step.junior, result.last, pull_request_key, step.round.clock()):
             return 'its runs printed no event twice, and only a person clears that hold', 'task'
         if len(step.round.memory.get('idle', {}).get(pull_request_key, [])) >= idle.IDLE_RETURNS:
             return 'two starts in 24 hours did not move it', 'task'
