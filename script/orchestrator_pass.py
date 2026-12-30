@@ -61,7 +61,9 @@ a key added again starts the hours afresh. It
 is written through a temporary file and `os.replace`.
 `pass.log` has one line for each pass, and `chain.log` one for each chain ("THE CHAIN"). The
 folder also holds `findings.json` (0600), written by `agents/repo-owner/scripts/findings.py`, the
-state of the daily wait check, and `wake.json` (0600), the wake record of
+state of the daily wait check; `status-check.json` (0600), written by `script/issue_status` with
+`at`, `open`, `corrected`, `named` and `rest`, the last result of the daily status check; and
+`wake.json` (0600), the wake record of
 `script/orchestrator_wake.py`: `session`, `sent`, `woke_for`, `stop`, `program`, `unanswered`,
 `held` and `socket`. A
 `pass.json` that cannot be parsed refuses the pass, because
@@ -459,6 +461,18 @@ repository with an unread finding of the check is seated even when no other work
 seat's brief carries `FINDINGS_BRIEF` with the findings; the pass marks them handed when that seat
 starts.
 
+A pass runs the daily status check of `script/issue_status` (`Round.daily_status`) after the
+GitHub floor's early ends (`github_word`) and the red-main step, and before the issue starts, at
+most once a UTC day. It reads the waiting graph and the open pull requests of the trusted
+organizations once (one search page for each 100, up to 1000), `deps.read_refusals_of` for each
+repository with an issue that has nothing open, 20 issues per call, and one read and one mutation
+per corrected issue; a start on an issue reads once and mutates once when it sets a status. The
+line of the pass notes `status-check <corrected> corrected, <named> named` on success and
+`status-check-unread (<message>)` on a failure, which rests the check `STATUS_CHECK_REST_MINUTES`
+(60) through the key `status_check_failed` of `pass.json`; a successful check clears that key and
+updates the graph's statuses for later steps. A dry pass makes no check and writes no
+`status-check.json`, and `AGENT_WORKFLOW_ISSUE_STATUS=off` turns the check off.
+
 THE ISSUE STATES. After the GitHub floor and before the daily limit and the reviews, every pass
 calls `Round.issue_states`, which runs `script/orchestrator_issue_states.py` (`issue_states`) over
 the pass's cached waiting graph (`Round.waiting_graph`), the open pull-request board read through
@@ -839,6 +853,10 @@ repositories (measured 2026-12-30), and the stop after `MAIN_RED_UNREAD_STOP` fa
 does not bound reads that are slow and succeed. The check reads one REST request for each repository
 every pass, about 720 an hour at 60 repositories and a pass every 5 minutes.
 
+Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#980:
+`STATUS_CHECK_REST_MINUTES`, `Round.daily_status`, `status-check.json`, the key
+`status_check_failed` of `pass.json`, and the words `status-check` and `status-check-unread`.
+
 Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1012: `MAIN_RED_FAILED`,
 `MAIN_RED_WORDS`, `MAIN_RED_NOT_RUN`, `MAIN_RED_PAGE`, `MAIN_RED_UNREAD_STOP`,
 `MAIN_RED_DESCRIPTION`, `MAIN_RED_PRIORITY_REASON`, `main_red_title`, `main_red_body`,
@@ -1028,6 +1046,8 @@ RETURN_LIMIT = 6
 RETURN_TRIES = 3
 # how long an agent that ran `take` has to start the senior before a pass takes the end itself
 TAKEN_MINUTES = 5
+# how long a pass rests after a failed daily status check before it tries again
+STATUS_CHECK_REST_MINUTES = 60
 # the last line of a returning senior's brief (nifeos/agent_workflow#489): the rule, or, for a pull
 # request that carries one of `RETURN_HOLD_LABELS`, the refusal that names them
 RETURN_MAY_ARM = ('Mark this pull request ready and arm it once its final review is clean on the '
@@ -1652,10 +1672,15 @@ class ReadFailed(Exception):
 
 
 def seat_scripts(junior):
-    """The repo-owner scripts that the seating tests call, and their settings."""
+    """The repo-owner scripts and `script/issue_status` that the seating tests call, and their
+    settings."""
     loaded = {name: junior.load_repo_script(name)
               for name in ('lease', 'triage', 'deps', 'trust', 'ruling', 'findings', 'palette')}
-    return types.SimpleNamespace(settings=loaded['triage'].config.load(), **loaded)
+    issue_status = junior.load_beside(
+        'issue_status',
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), 'issue_status'))
+    return types.SimpleNamespace(settings=loaded['triage'].config.load(),
+                                 issue_status=issue_status, **loaded)
 
 
 # what a query reads of each ready issue, and `read_ready` reads of its answer
@@ -2935,6 +2960,7 @@ class Round:
         if word is not None:
             return self.end(records, word, free)
         self.red_mains()
+        self.daily_status(state)
         # the red-main step can take minutes, in which runs end and a person can pause the fleet
         state = self.module.snapshot()
         if self.module.gate(state)[0] == self.module.PAUSED:
@@ -4349,6 +4375,60 @@ class Round:
         scripts.findings.record(path, found, self.clock())
         if found:
             self.notes.append(f'findings {len(found)}')
+
+    def daily_status(self, state):
+        """Run the daily status check once a UTC day, correct issue statuses and note the rest."""
+        if self.dry:
+            return
+        if os.environ.get('AGENT_WORKFLOW_ISSUE_STATUS') == 'off':
+            return
+        try:
+            scripts = self.scripts()
+            step = scripts.issue_status
+        except Exception as err:
+            message = (str(err).splitlines() or [type(err).__name__])[0]
+            self.notes.append(f'status-check-unread ({message})')
+            self.memory['status_check_failed'] = stamp(self.clock())
+            return
+        path = folder(self.module)
+        failed_at = parse_time(self.memory.get('status_check_failed'))
+        if (failed_at is not None
+                and self.clock() - failed_at
+                < datetime.timedelta(minutes=STATUS_CHECK_REST_MINUTES)):
+            return
+        if not step.status_check_due(path, self.clock()):
+            return
+        graph = self.waiting_graph(scripts)
+        if self.waiting_whole is not True:
+            self.notes.append('status-check-unread (the waiting graph is unread)')
+            self.memory['status_check_failed'] = stamp(self.clock())
+            return
+        board = self.module.snapshot()
+        active_refs = {
+            lane.lower() for row in board.get('rows', ())
+            if self.module.is_alive(row.get('pid'))
+            for lane in (row.get('lane'),) if isinstance(lane, str)}
+        active_refs.update(
+            lane.lower() for entry in board.get('queue', ())
+            for lane in (entry.get('lane'),) if isinstance(lane, str))
+        try:
+            result = step.check(
+                scripts.settings, self.trust(scripts),
+                run=lambda *args: self.read(self.gh_read, *args),
+                now=self.clock(), dry=False, graph=graph, active_refs=active_refs)
+            step.save_check(path, result, self.clock())
+        except Exception as err:
+            message = (str(err).splitlines() or [type(err).__name__])[0]
+            self.notes.append(f'status-check-unread ({message})')
+            self.memory['status_check_failed'] = stamp(self.clock())
+            return
+        self.memory.pop('status_check_failed', None)
+        self.notes.append(
+            f"status-check {result['corrected']} corrected, {result['named']} named")
+        for change in result['changes']:
+            key = str(change['ref']).lower()
+            if key in graph['issues']:
+                graph['issues'][key]['status'] = change['status']
 
     def issue_states(self, free, limit, allowed):
         """Give every accepted issue a state and note any alarm (`script/orchestrator_issue_states.py`):
@@ -5824,7 +5904,8 @@ def selftest(junior, module, chosen_part):
 
     names = ('XDG_STATE_HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME', 'AGENT_WORKFLOW_ORCHESTRATOR',
              'OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID', 'OPENCODE_BIN',
-             'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG', 'AGENT_WORKFLOW_LEDGER', 'OPENCODE_DB')
+             'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG', 'AGENT_WORKFLOW_LEDGER', 'OPENCODE_DB',
+             'AGENT_WORKFLOW_ISSUE_STATUS')
     saved = {name: os.environ.get(name) for name in names}
     interrupt = signal.getsignal(signal.SIGINT)
     now = datetime.datetime(2026, 12, 1, 12, 0, 0, tzinfo=datetime.timezone.utc)
@@ -5931,7 +6012,8 @@ def selftest(junior, module, chosen_part):
             os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = os.path.join(home, 'policy.toml')
             os.environ['OPENCODE_DB'] = os.path.join(home, 'store.db')
             for name in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID', 'OPENCODE_BIN',
-                         'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG', 'AGENT_WORKFLOW_LEDGER'):
+                         'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG', 'AGENT_WORKFLOW_LEDGER',
+                         'AGENT_WORKFLOW_ISSUE_STATUS'):
                 os.environ.pop(name, None)
             os.environ['OPENCODE_BIN'] = junior.STAND_IN
             set_policy()
@@ -6471,6 +6553,11 @@ def selftest(junior, module, chosen_part):
             self.waiting = None
             self.findings_due = False
             self.findings_found = []
+            # the daily status check
+            self.status_check_due = False
+            self.status_check_result = None
+            self.status_check_calls = []
+            self.real_status_check_due = False
             # the issues whose timeline was read
             self.timelines = []
             # the repositories whose issues were read, and the reads of the lease issue
@@ -6622,6 +6709,18 @@ def selftest(junior, module, chosen_part):
         def findings_mark_handed(self, folder, repository, keys, now):
             return shipped.findings.mark_handed(folder, repository, keys, now)
 
+        def status_check_due_now(self, folder, now):
+            if self.real_status_check_due:
+                return shipped.issue_status.status_check_due(folder, now)
+            return self.status_check_due
+
+        def status_check_check(self, *args, **kwargs):
+            self.status_check_calls.append((args, kwargs))
+            result = self.status_check_result
+            if isinstance(result, BaseException):
+                raise result
+            return result
+
         def item(self, name, number, run=None):
             self.items.append(f'{name}#{number}')
             return (name, number)
@@ -6707,6 +6806,12 @@ def selftest(junior, module, chosen_part):
                     record=self.findings_record, pending=self.findings_pending,
                     mark_handed=self.findings_mark_handed,
                     WAIT_LINE=shipped.findings.WAIT_LINE),
+                issue_status=types.SimpleNamespace(
+                    status_check_due=self.status_check_due_now,
+                    check=self.status_check_check,
+                    save_check=shipped.issue_status.save_check,
+                    backlog_to_todo=shipped.issue_status.backlog_to_todo,
+                    check_status_lines=shipped.issue_status.check_status_lines),
                 palette=shipped.palette)
 
     class Result:
@@ -10748,7 +10853,9 @@ def selftest(junior, module, chosen_part):
                                      'waiting_graph')),
                            ('trust', ('load_trust', 'item', 'acceptance', 'TRUSTED', 'ACCEPTED',
                                       'author_trusted', 'wait_trust')),
-                           ('ruling', ('asks', 'LABEL', 'OWNER_HOLD', 'HOLD')))
+                           ('ruling', ('asks', 'LABEL', 'OWNER_HOLD', 'HOLD')),
+                           ('issue_status', ('check', 'backlog_to_todo', 'status_check_due',
+                                             'save_check', 'check_status_lines')))
                         for function in functions
                         if not hasattr(getattr(loaded, name), function)]
                        + sorted({'labels', 'lease', 'trust'} - set(loaded.settings)), [])
@@ -19805,6 +19912,252 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                     fields[number] = {'status': 'Todo',
                                       'createdAt': '2026-11-30T00:00:00Z', **one}
                 return World().add(repository, ready=ready, fields=fields, **repo_fields)
+
+            if chosen_part == 'start':
+                with scratch():
+                    world = World().add('o/r', ready=[1], fields={
+                        1: {'status': 'Backlog', 'open_sub_issues': 1}})
+                    world.status_check_due = True
+                    world.status_check_result = {
+                        'open': 1, 'corrected': 1, 'named': 1,
+                        'lines': ['set o/r#1 Backlog -> Todo', 'rest o/r#2 Todo: why'],
+                        'rest': [{'ref': 'o/r#2', 'status': 'Todo', 'reason': 'why'}],
+                        'changes': [{'ref': 'o/r#1', 'old': 'Backlog', 'status': 'Todo'}]}
+                    set_policy(seat_skip=['o/r'])
+                    graphs = []
+                    real_waiting = world.waiting_graph
+
+                    def waiting(*args, **kwargs):
+                        found = real_waiting(*args, **kwargs)
+                        graphs.append(found)
+                        return found
+
+                    world.waiting_graph = waiting
+                    gh = Allowance(world=world)
+                    r = once(gh=gh)
+                    saved_check = json.loads(read('status-check.json') or 'null')
+                    call = world.status_check_calls[0] if world.status_check_calls else None
+                    args = call[0] if call else ()
+                    kwargs = call[1] if call else {}
+                    graph = graphs[0] if graphs else {}
+                    run_result = kwargs.get('run')
+                    before = len(gh.calls)
+                    ran_out = run_result('api', 'rate_limit') if run_result else None
+                    ran_ok = (isinstance(ran_out, str)
+                              and json.loads(ran_out)['resources']['graphql']['remaining'] == 5000
+                              and gh.calls[before:] == [('api', 'rate_limit')])
+                    expect('status check: a pass checks, saves and notes its result',
+                           ('status-check 1 corrected, 1 named' in r.parts,
+                            saved_check,
+                            len(world.status_check_calls),
+                            args[0] == shipped.settings,
+                            args[1] == shipped.trust.Trust(
+                                members=frozenset(('m',)),
+                                bots=frozenset(('filer[bot]',)),
+                                settings=shipped.settings['trust']),
+                            kwargs.get('graph') is graph,
+                            kwargs.get('now') == now,
+                            kwargs.get('dry') is False,
+                            kwargs.get('active_refs') == set(),
+                            ran_ok,
+                            graph.get('issues', {}).get('o/r#1', {}).get('status')),
+                           (True,
+                            {'at': stamp(now), 'open': 1, 'corrected': 1, 'named': 1,
+                             'rest': [{'ref': 'o/r#2', 'status': 'Todo', 'reason': 'why'}]},
+                            1, True, True, True, True, True, True, True, 'Todo'))
+
+                with scratch():
+                    world = World().add('o/r', ready=[1], fields={
+                        1: {'status': 'In progress', 'open_sub_issues': 1}})
+                    world.status_check_due = True
+                    world.status_check_result = {
+                        'open': 1, 'corrected': 0, 'named': 0, 'lines': [], 'rest': [],
+                        'changes': []}
+                    set_policy(seat_skip=['o/r'])
+                    module.save_state(module.default_state_path(), {
+                        'rows': [
+                            {'session': sid('a'), 'owner': 'o', 'lane': 'O/R#1',
+                             'pid': os.getpid()},
+                            {'session': sid('b'), 'owner': 'o', 'lane': 'O/R#2', 'pid': 0}],
+                        'queue': [queued_entry('p', 'O/R#3')],
+                        'last_prune': None})
+                    real_waiting = world.waiting_graph
+
+                    def waiting(*args, **kwargs):
+                        found = real_waiting(*args, **kwargs)
+                        state = module.snapshot()
+                        state['queue'].append(queued_entry('p4', 'O/R#4'))
+                        module.save_state(module.default_state_path(), state)
+                        return found
+
+                    world.waiting_graph = waiting
+                    r = once(gh=Allowance(world=world))
+                    call = world.status_check_calls[0] if world.status_check_calls else None
+                    active = call[1].get('active_refs') if call else None
+                    expect('status check: active refs are read after the waiting graph',
+                           (active, r.code), ({'o/r#1', 'o/r#3', 'o/r#4'}, 0))
+
+                with scratch():
+                    world = World().add('o/r', ready=[1], fields={
+                        1: {'status': 'Todo', 'open_sub_issues': 1}})
+                    world.status_check_due = False
+                    set_policy(seat_skip=['o/r'])
+                    r = once(gh=Allowance(world=world))
+                    expect('status check: not due runs no check and notes nothing',
+                           (world.status_check_calls,
+                            [part for part in r.parts if part.startswith('status-check')],
+                            read('status-check.json')),
+                           ([], [], None))
+
+                with scratch():
+                    world = World().add('o/r', ready=[1], fields={
+                        1: {'status': 'Todo', 'open_sub_issues': 1}})
+                    world.real_status_check_due = True
+                    world.status_check_result = {
+                        'open': 1, 'corrected': 0, 'named': 0, 'lines': [], 'rest': [],
+                        'changes': []}
+                    set_policy(seat_skip=['o/r'])
+                    gh = Allowance(world=world)
+                    first = once(gh=gh, at=now)
+                    first_calls = len(world.status_check_calls)
+                    saved_check = json.loads(read('status-check.json') or 'null')
+                    second = once(gh=gh, at=now + datetime.timedelta(hours=1))
+                    second_calls = len(world.status_check_calls)
+                    third = once(gh=gh, at=now + datetime.timedelta(days=1))
+                    third_calls = len(world.status_check_calls)
+                    expect('status check: one check a UTC day',
+                           (first.code, first_calls,
+                            saved_check is not None and saved_check.get('at') == stamp(now),
+                            second.code, second_calls, third.code, third_calls),
+                           (0, 1, True, 0, 1, 0, 2))
+
+                with scratch():
+                    world = World().add('o/r', ready=[1], fields={
+                        1: {'status': 'Todo', 'open_sub_issues': 1}})
+                    world.real_status_check_due = True
+                    world.status_check_result = junior.Failure('check broke')
+                    set_policy(seat_skip=['o/r'])
+                    gh = Allowance(world=world)
+                    first = once(gh=gh, at=now)
+                    first_memory = memory()
+                    first_no_file = read('status-check.json') is None
+                    first_calls = len(world.status_check_calls)
+                    one_minute = once(gh=gh, at=now + datetime.timedelta(minutes=1))
+                    one_calls = len(world.status_check_calls)
+                    world.status_check_result = {
+                        'open': 1, 'corrected': 1, 'named': 0,
+                        'lines': ['set o/r#1 Backlog -> Todo'], 'rest': [],
+                        'changes': [{'ref': 'o/r#1', 'old': 'Backlog', 'status': 'Todo'}]}
+                    later_pass = once(gh=gh, at=now + datetime.timedelta(minutes=61))
+                    later_memory = memory()
+                    expect('status check: a failed check rests an hour and clears on success',
+                           ('status-check-unread (check broke)' in first.parts,
+                            first_no_file,
+                            first_memory.get('status_check_failed') == stamp(now),
+                            first_calls, one_calls,
+                            [part for part in one_minute.parts
+                             if part.startswith('status-check')],
+                            'status_check_failed' in later_memory,
+                            len(world.status_check_calls),
+                            later_pass.code),
+                           (True, True, True, 1, 1, [], False, 2, 0))
+
+                with scratch():
+                    world = World().add('o/r', ready=[1], fields={
+                        1: {'status': 'Todo', 'open_sub_issues': 1}})
+                    world.status_check_due = True
+                    world.status_check_result = {
+                        'open': 1, 'corrected': 0, 'named': 0, 'lines': [], 'rest': [],
+                        'changes': []}
+                    set_policy(seat_skip=['o/r'])
+                    gh = Allowance(remaining=GITHUB_FLOOR - 1, world=world)
+                    r = once(gh=gh)
+                    expect('status check: a github-low pass leaves the check due',
+                           (r.parts[-1], world.status_check_calls,
+                            read('status-check.json')),
+                           ('github-low', [], None))
+
+                with scratch():
+                    world = World().add('o/r', ready=[1], fields={
+                        1: {'status': 'Todo', 'open_sub_issues': 1}})
+                    world.status_check_due = True
+                    world.status_check_result = {
+                        'open': 1, 'corrected': 0, 'named': 0, 'lines': [], 'rest': [],
+                        'changes': []}
+                    set_policy(seat_skip=['o/r'])
+                    r = once(gh=Allowance(world=world), dry=True)
+                    expect('status check: a dry pass calls no check and writes no file',
+                           (r.code, world.status_check_calls,
+                            [part for part in r.parts if part.startswith('status-check')],
+                            read('status-check.json')),
+                           (0, [], [], None))
+
+                with scratch():
+                    world = World().add('o/r', ready=[1], fields={
+                        1: {'status': 'Todo', 'open_sub_issues': 1}})
+                    world.status_check_due = True
+                    world.status_check_result = {
+                        'open': 1, 'corrected': 0, 'named': 0, 'lines': [], 'rest': [],
+                        'changes': []}
+                    set_policy(seat_skip=['o/r'])
+                    saved_env = os.environ.get('AGENT_WORKFLOW_ISSUE_STATUS')
+                    os.environ['AGENT_WORKFLOW_ISSUE_STATUS'] = 'off'
+                    try:
+                        r = once(gh=Allowance(world=world))
+                    finally:
+                        if saved_env is None:
+                            os.environ.pop('AGENT_WORKFLOW_ISSUE_STATUS', None)
+                        else:
+                            os.environ['AGENT_WORKFLOW_ISSUE_STATUS'] = saved_env
+                    expect('status check: off turns off the check',
+                           (r.code, world.status_check_calls,
+                            [part for part in r.parts if part.startswith('status-check')],
+                            read('status-check.json')),
+                           (0, [], [], None))
+
+                order_of_work = junior.load_beside(
+                    'order_of_work',
+                    os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                 'order_of_work.py'))
+                with lanes(seniors=False):
+                    world = issue_world({
+                        1: {'status': 'Backlog', 'priority': 'high'},
+                        2: {'status': 'Backlog', 'priority': 'urgent'}})
+                    issue_policy(world, start_backlog=False)
+                    dry = issue_pass(issue_board(world=world), dry=True)
+                    skipped = [line for line in dry.lines if line.startswith('skip issue ')]
+                    expect('status check: Backlog issues are skipped whatever their level',
+                           skipped,
+                           ['skip issue nifeos/s#2 it is in Backlog',
+                            'skip issue nifeos/s#1 it is in Backlog'])
+                with lanes(seniors=False):
+                    world = issue_world({
+                        1: {'status': 'Backlog', 'labels': ('main-red',),
+                            'priority': 'urgent'}})
+                    world.status_check_due = True
+                    world.status_check_result = {
+                        'open': 1, 'corrected': 1, 'named': 0,
+                        'lines': ['set nifeos/s#1 Backlog -> Todo'], 'rest': [],
+                        'changes': [{'ref': 'nifeos/s#1', 'old': 'Backlog',
+                                     'status': 'Todo'}]}
+                    recorded_check = world.status_check_check
+
+                    def checked(*args, **kwargs):
+                        world.repos['nifeos/s']['fields'][1]['status'] = 'Todo'
+                        return recorded_check(*args, **kwargs)
+
+                    world.status_check_check = checked
+                    issue_policy(world, start_backlog=False)
+                    r = issue_pass(issue_board(world=world))
+                    call = world.status_check_calls[0] if world.status_check_calls else None
+                    graph = call[1].get('graph') if call else {}
+                    issue = graph.get('issues', {}).get('nifeos/s#1') if graph else None
+                    started = bool(issue) and order_of_work.startable(
+                        order_of_work.issue_item(issue), backlog_gate=True)
+                    expect('status check: a main-red Backlog issue moves to Todo and starts',
+                           (issue_refs(r),
+                            issue.get('status') if issue else None, started),
+                           (['nifeos/s#1'], 'Todo', True))
 
             if chosen_part == 'security-steps':
                 issue_event = 'label 2026-12-01T09:00:00Z'
