@@ -238,12 +238,12 @@ the owner posts its reading as a recommendation (the same section, "A labeler ho
 architect's alone").
 
 1. The ask's author posts the `Ask:` comment in the form below, then holds the item, which keeps it
-   out of every lane while the ask waits: an issue with
-   `agents/repo-owner/scripts/triage.py hold <owner>/<repo> <N> --label needs-owner`, from a
-   checkout of nifeos/agent_workflow, which creates the label where the repository lacks it, and a
-   pull request with the label `blocked`. On a ready pull request the author also makes it a
-   draft (`gh pr ready <N> --undo`), which is what holds it. The author never adds
-   `needs-architect`. When a labeler hold is on already, the author leaves every label as it is.
+   out of every lane while the ask waits: an issue with `agents/repo-owner/scripts/triage.py hold
+   <owner>/<repo> <N> --label needs-owner`, from a checkout of nifeos/agent_workflow, which creates
+   a missing label, and a pull request with the label `blocked`. On a ready pull request the author
+   also makes it a draft (`gh pr ready <N> --undo`), which is what holds it. No author but
+   `script/orchestrator_asks.py` adds `needs-architect`. When a labeler hold is on already, the
+   author leaves every label as it is.
 2. The repository owner reviews the ask at its next turn. It checks the `Standing rulings:` line
    first: it opens each link, and leaves out an option that a standing rule forbids. Then it checks
    the `Fails the two-way test:` line against the options that are left. When the line is missing or
@@ -360,10 +360,10 @@ A ruling swaps the labels on the item: `needs-architect` comes off and `architec
 new `needs-architect` ask removes an `architect-ruled` left from an earlier ruling, so the old
 ruling cannot release the new hold. An owner's provisional ruling on a two-way door does not add
 `architect-ruled`. When the decision-maker rules outside GitHub, whoever he tells comments
-`Ruling: <what he ruled or did>` on the item, then removes `needs-architect` and adds
-`architect-ruled`. On a pull request with a labeler hold, the labels change only when the architect
-has answered the hold and each other ask that is his there (`agents/repo-owner.md`, "Rulings"), or
-as the next section says.
+`Ruling: <what he ruled or did>` on the item, then swaps the labels and removes the ask's hold. On
+a pull request with a labeler hold, the labels change only when the architect has answered the
+hold and each other ask that is his there (`agents/repo-owner.md`, "Rulings"), or as the next
+section says.
 
 ### Release a hold under a ruling
 
