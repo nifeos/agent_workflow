@@ -194,6 +194,11 @@ DEFAULTS = {
                 {'model': 'claude-code/claude-opus-5.6', 'non_public': True, 'runs': 1},
                 {'model': 'claude-code/claude-opus-5.5', 'non_public': True, 'runs': 1},
             ],
+            'security-plan-review-again': [
+                {'model': 'claude-code/claude-sonnet-5.6', 'non_public': True, 'runs': 1},
+                {'model': 'claude-code/claude-opus-5.6', 'non_public': True, 'runs': 1},
+                {'model': 'claude-code/claude-opus-5.5', 'non_public': True, 'runs': 1},
+            ],
             'low-risk-review': [
                 {'route': 'pull-request-reviewer', 'non_public': True, 'runs': 1},
                 {'model': 'vercel/deepseek/deepseek-v4.1-flash-1214', 'non_public': True,

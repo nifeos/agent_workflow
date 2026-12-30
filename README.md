@@ -11,6 +11,8 @@ on those repositories is split between agents reads them as the job descriptions
 
 - `agents/<name>.md`: one role each. A definition is thin: the role, its model, its tools, its hard
   limits, its report and the skills it loads.
+- `agents/tasks/<role>/`: the task files of a definition that is split into a core and one file for
+  each task. The core lists them.
 - `agents/<role>/scripts/`: the action scripts the role owns, one action each, with their templates
   and fixtures. `script/owners.json` registers every action to one script and one owner.
 - `skills/<name>/SKILL.md`: procedures that more than one role follows. `skills/queue/senior.md` is
@@ -40,7 +42,8 @@ old label name, in the same files and under `.opencode/`. The ordinary word for 
 maintains a project passes.
 It holds the size of each agent definition, task file and skill: 16,000 characters, or for a file
 that had more when the rule came its number in `OVER_LIMIT` of `script/lint`, which only falls. A
-change that would take a file over moves text to the file where it is needed, or cuts it.
+core with any one of its task files under `agents/tasks/<role>/` may have 28,000. A change that
+would take a file over moves text to the file where it is needed, or cuts it.
 `script/lint` runs
 `agents/repo-owner/scripts/palette.py check-copy`, which clones partsfoundry/crate-workflows, so a
 full lint reads GitHub once; when the palette cannot be read, lint fails and says that the palette
@@ -50,7 +53,7 @@ could not be read. CI runs it on every pull request, and a pull request merges o
 `script/starting_context --selftest`, `script/opencode_junior --selftest`,
 `script/opencode_junior check`, `script/orchestrator --selftest`, `script/agent_id --selftest`,
 `script/senior_model --selftest`, `script/pull_request_figures --selftest`,
-`script/stale_lanes --selftest`, `script/review_wait --selftest`, `script/trial_log --selftest`, `script/owner_state --selftest`,
+`script/stale_lanes --selftest`, `script/review_wait --selftest`, `script/helper --selftest`, `script/trial_log --selftest`, `script/owner_state --selftest`,
 `script/lane_tokens --selftest`, `script/dependency_verdict --selftest`,
 `script/merge_records --selftest`, `script/block_edit --selftest`, `script/trial_cost --selftest`,
 `script/pin_drift --selftest`, `script/permission_probe --selftest`,
@@ -215,12 +218,15 @@ do.
 Flash 1214 (`vercel/deepseek/deepseek-v4.1-flash-1214`) (#621). A lane's class picks its reviewers
 as `script/senior_model`'s docstring says, including the four-condition security test: every senior
 lane, whatever its kind, runs on DeepSeek V4.1 Flash 1214 under opencode (`standard`); a security
-lane gets the engineer of every other lane, and its plan and final reviews run on Claude Opus.
+lane gets the engineer of every other lane, its first plan review and final reviews run on Claude
+Opus, and a repeat plan review on Claude Sonnet 5.6.
 A senior lane is still bracketed (#42): the senior writes the specification, the junior carries it
 out, and a fresh senior judges the result, except a small lane that the trial of #768 picks, where
-the senior makes the change itself (`agents/senior-engineer.md`, "Making the change itself"). A
-Flash lane's plan and final reviews and the Sonnet takeover are in `agents/senior-engineer.md` step
-5 and "The bracket". `script/lane_tokens` measures
+the senior makes the change itself (`agents/tasks/senior-engineer/hand-off.md`, "Making the change
+itself"). A Flash lane's plan and final reviews and the Sonnet takeover are in
+`agents/tasks/senior-engineer/specify.md`, step 5, `agents/tasks/senior-engineer/answer-a-review.md`,
+"Review wait and send-back", and `agents/senior-engineer.md`, "The bracket". `script/lane_tokens`
+measures
 the cost; opencode is billed per token through Vercel AI Gateway, and the Claude scales cost too
 much. #42 first routed the senior roles to Claude Opus 5.5 and the junior roles to Flash 1017. The
 Claude Code definitions in `agents/` keep their own models.
@@ -234,7 +240,8 @@ Which model serves a review comes from `[models.capabilities]` in the repo-owner
 of `ROLES` (`repo-owner`, `senior-engineer`, `lane`, `pull-request-reviewer`, `junior-engineer`,
 `research-gatherer`, `shepherd`, `technical-writer`, `organization-steward`), `security-engineer`,
 `senior-fallback`, and the review capabilities `plan-review`, `plan-review-again`, `code-review`,
-`security-review` and `low-risk-review`. Each capability is an ordered list of entries, each with
+`security-review`, `security-plan-review-again` and `low-risk-review`. Each capability is an
+ordered list of entries, each with
 `model` or `route` (a role of `[models.routes]`), `non_public` (default false: public work only)
 and `runs` (default 1). `script/model_capabilities` reads the ordered list and chooses the first
 entry that can answer: it may see the work, its runs are not used up, its provider takes calls
@@ -1168,13 +1175,15 @@ wait`. When the junior ends, that agent, or a pass, for an end that nobody took 
 or whose taker started no senior within five,
 claims the end (for an agent, `script/orchestrator take <session>`), releases the junior's owner and
 launches a fresh senior with the waiter's output: the returning senior on `done`, an answering
-senior on `stopped`, `failed` or `refused`. The returning senior judges the diff against the specification,
-runs the code review, and finishes the lane (`agents/senior-engineer.md`, "Return").
+senior on `stopped`, `failed` or `refused`. The returning senior judges the diff against the
+specification, runs the code review, and finishes the lane
+(`agents/tasks/senior-engineer/judge.md`, `agents/tasks/senior-engineer/ready-and-arm.md`).
 
 The trial of #768 lets a senior that runs on DeepSeek V4.1 Flash 1214 make a small change itself,
 without a junior: the specification and its plan review stay as they are, and once the plan is
 approved the senior that returns makes the change itself, edits, commits, gates, push and ready
-included, and starts no junior (`agents/senior-engineer.md`, "Making the change itself"). If the
+included, and starts no junior (`agents/tasks/senior-engineer/hand-off.md`, "Making the change
+itself"). If the
 work grows past 100 changed lines of source or needs a new decision, the lane goes on as a bracketed
 one. Its final review stays with Claude in a session of its own, the pull request is not counted in
 the trial of #762, and its body says that the senior made the change.
@@ -1186,8 +1195,9 @@ specifies, the junior carries the work out and a fresh senior judges, all three 
 Flash 1214.
 
 A Flash lane's plan and final reviews, its review waits and the send-back and Sonnet takeover are
-in `agents/senior-engineer.md` step 5 and "Return"; the `review` route is in
-`skills/queue/SKILL.md` "Routing" and `agents/shepherd.md` "Stalled lanes".
+in `agents/tasks/senior-engineer/specify.md`, step 5, `agents/tasks/senior-engineer/judge.md`, and
+`agents/tasks/senior-engineer/answer-a-review.md`, "Review wait and send-back"; the `review` route is
+in `skills/queue/SKILL.md` "Routing" and `agents/shepherd.md` "Stalled lanes".
 
 The waiter's output is the whole brief. It names the pull request, the worktree, the junior's
 session and model, the commits, the launcher's summary (tokens and cost included), and the junior's
@@ -1222,16 +1232,20 @@ Some work stays on Claude:
 - The Claude plan and final reviews of a Flash lane, and the plan and final reviews of a security
   lane. They run under Claude Code on the subscription, never through a gateway. The model comes
   from `[models.capabilities]` in the repo-owner configuration, whose defaults are the models named
-  here: a plan review runs on Claude Sonnet 5.6 unless the lane is security work, and every other
-  review on Claude Opus 5.6, save the final review of a low-risk pull request (documents, issue
-  forms and pins of our own repositories), which runs on DeepSeek V4.1 Flash 1214 (#750).
+  here: a plan review of a lane that is not security work, and a repeat plan review of a security
+  lane (a posted plan review on the same pull request, asking for `security-plan-review-again`),
+  run on Claude Sonnet 5.6; the first plan review of a security lane, a plan review whose history
+  cannot be read and every final review run on Claude Opus 5.6, save the final review of a low-risk
+  pull request (documents, issue forms and pins of our own repositories), which runs on DeepSeek
+  V4.1 Flash 1214 (#750).
   `script/review_wait` picks the model from the capability settings, and reads the class from the
   pull request at its head.
   The launcher runs a reviewer on Claude Opus and refuses every other role on it. The senior of a
   private report is started by the principal on Claude Opus, in a Claude Code session of its own,
   not through the launcher (`skills/queue/SKILL.md`, "Security lanes"). The launcher also accepts
   Claude Sonnet 5.6
-  for a plan review of a lane that is not security work, and refuses it for every other review. A
+  for a plan review of a lane that is not security work or a repeat plan review of a security lane,
+  and refuses it for every other review. A
   review that Opus 5.6 declines runs once more on Opus 5.5 (`script/review_wait`). The brief of a
   final review gets a last line, `Review kind: <line>`, that says whether the review is short or
   full and, for a short one, the commit that the last review read; the reviewer still runs
@@ -1268,6 +1282,28 @@ fleet, or when the launcher died. `chain.log`, beside `pass.log`, has one line f
 what started or `left to a pass: <why>`. The end of a junior or of a review still waits for a pass,
 a shepherd or the session that launched it. `script/orchestrator_pass.py`, "THE CHAIN", states the
 rules.
+
+### Helpers in a slot
+
+With `helpers_per_slot` over 0 in `[host]` of the host's policy file, a detached senior can get a
+plan or final review without ending its session (#890):
+
+```
+script/helper review plan <owner>/<repo>#<N> <worktree>
+script/helper review final <owner>/<repo>#<N> <worktree>
+```
+
+The call asks the helper server beside the senior's session, which runs the review in the senior's
+slot and outside its session. The call prints what `script/review_wait run` prints and exits with
+its status. When the review still runs after 110 seconds, the call exits 76 and asks for the same
+command again; a refusal is `helper: <why>` on standard error, exit 3. A senior that is continued
+or a seat's lane has no server, and neither has a foreground start.
+
+The setting is 0 when absent, so no server starts and nothing changes until a person sets it. Turn
+it off by setting it back to 0, or by removing the key. A checkout older than the key refuses the
+whole policy file (`unknown key`), so every checkout of the host needs this code before a person
+sets it. After that a person may set it to 2 on one host as a trial; #892 turns it on for the
+fleet. Helpers for juniors and the role texts follow in #891 and #892.
 
 ## The orchestrator
 
@@ -1351,6 +1387,14 @@ again. `start` does not resume an interrupted run yet (nifeos/agent_workflow#387
 pass returns a senior for a junior that `stop` ended, within the limits of
 `script/orchestrator_pass.py`, and the next sweep queues an interrupted review again. No pass
 returns a run listed as `lost`: a person continues it or starts it again.
+
+`script/orchestrator start` refuses while another fleet has been active in the last 60 minutes,
+naming each such fleet and its newest activity time, and writes no gate; `script/orchestrator
+start --confirm-second` prints the same line and starts anyway. A fleet is active when an open
+pull request of it whose first line starts with `**Lane:**` and whose author is trusted has a head
+commit, or an owner line whose owner host is that fleet, under 60 minutes old; comments, reviews
+and body edits do not count (`script/orchestrator_start.py`). A failed read refuses without the
+flag and prints the reason; with the flag it prints it and starts.
 
 To stop the fleet in a hurry, run `script/orchestrator stop --now`: it refuses new starts, signals
 each run at once, and writes the interrupted list before the first signal. For a shutdown of the
@@ -1889,7 +1933,9 @@ A host follows `stable` only after a person turns it on there with `script/stabl
 `script/stable_worktree off` turns it off again; `script/stable_worktree status` shows the commit
 and each worktree. While it is on, every start follows `stable` wherever the launcher is run from,
 a lane's own worktree of this repository included: the run uses the launcher, the roles, the
-configuration and the rule hook of the promoted commit, from that commit's own worktree. A run that
+configuration and the rule hook of the promoted commit, from that commit's own worktree. The task
+files of a definition are the exception: a session reads them from current main, so a rollback does
+not bring back an older one. A run that
 is going keeps its own commit, and so does the step that a senior's launcher starts at its end ("The
 chain"); the step after it follows `stable` again. While following is off,
 a pass uses the same folder of worktrees for

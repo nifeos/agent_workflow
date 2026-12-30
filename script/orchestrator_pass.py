@@ -372,9 +372,10 @@ Priority of an issue in `best_startable` is its effective Priority from `deps.wa
 highest Priority of itself and every open issue behind it through the chain and across the trusted
 organizations, the field on GitHub unchanged; an issue behind that carries `needs-bench` or
 `needs-architect`, or is the cleanup issue, does not count and is not walked through. The highest
-rank comes first, where the rank is that of its level in `triage.LEVELS`, or below all of them with
-no Priority, and each full 24 hours that it has been startable raises a rank below `high` by one, up
-to `high`. Among equals, more
+rank comes first, where the rank is that of its level in `triage.LEVELS`, or below all of them when
+it has no Priority and no entry in the waiting graph (an entry counts an issue with no Priority as
+medium), and each full 24 hours that it has been startable raises a rank below `high` by one, up to
+`high`. Among equals, more
 issues behind come first, then the earliest `since`. The graph is read once in a pass and cached,
 and its read is the one cached read of the graph the order costs; a failed read does not end the
 step: the pass notes `waiting-unread <message>` and orders by each issue's own Priority. Each cycle
@@ -2255,7 +2256,7 @@ def lane_runs(junior, module, state, each, states, ids, records, caller=None):
             return (isinstance(directory, str) and bool(directory)
                     and os.path.realpath(directory) == here)
 
-        for row in state['rows']:
+        for row in module.live_rows(state):
             session = row.get('session')
             if (isinstance(session, str) and session != caller and same(row.get('dir'))
                     and (module.is_alive(row.get('pid')) or junior.launcher_running(session))):
@@ -8859,7 +8860,8 @@ def selftest(junior, module):
             expect('pass the days raise no further than high',
                    [ordered(a=(120, low), b=(1, urgent)), ordered(a=(1, high), b=(120, low))],
                    [['o/b', 'o/a'], ['o/b', 'o/a']])
-            expect('pass no Priority comes after low', ordered(a=3, b=(2, low)), ['o/b', 'o/a'])
+            expect('pass no Priority counts as medium before low',
+                   ordered(a=3, b=(2, low)), ['o/a', 'o/b'])
             expect('pass the Priority is read from the field alone',
                    ordered(a=(3, medium), b=(2, {'body': 'Priority: high'}),
                            c=(1, {'priority': 'High', 'body': 'Priority: low'})),
@@ -8868,10 +8870,10 @@ def selftest(junior, module):
                    ordered(a=(3, {'priority': 'Medium', 'body': 'Priority: high'}),
                            b=(2, {'priority': 'Low', 'body': 'Priority: high'})),
                    ['o/a', 'o/b'])
-            expect('pass an escaped defect with Severity high and no field has no level',
+            expect('pass an escaped defect with Severity high and no field counts as medium',
                    ordered(a=(2, low), b=(3, {'labels': ('escaped-defect',),
                                               'body': 'Severity: high'})),
-                   ['o/a', 'o/b'])
+                   ['o/b', 'o/a'])
             with scratch():
                 r = seat_pass(waits(a=[(5, medium), (1, high)], b=(0.5, high), c=(2, high)))
                 expect('pass the best issue gives the place, the oldest is named',
@@ -11210,6 +11212,13 @@ def selftest(junior, module):
                                        {'session': b, 'pull_request': pull_request})
                 return arrange
 
+            def helper_in_worktree():
+                state = module.snapshot()
+                state.setdefault('helpers', []).append(dict(
+                    module._row(sid('h'), 'o', 'l', os.getpid()), slot=sid('a'),
+                    dir=worktree_of()))
+                module.save_state(module.default_state_path(), state)
+
             def queued_beside_a_sweep():
                 queued_sweep()
 
@@ -11219,8 +11228,9 @@ def selftest(junior, module):
                     blocked(lambda: hand_off(a, pull_request=pr)),
                     blocked(starting_of(pr)),
                     blocked(lambda: None, lock=parent_of('j')),
-                    blocked(lambda: None, lock=sid('j'))],
-                   [(0, 0, [])] * 6)
+                    blocked(lambda: None, lock=sid('j')),
+                    blocked(helper_in_worktree)],
+                   [(0, 0, [])] * 7)
             expect('return beside a sweep',
                    [blocked(lambda: None, lock=previous)[:2],
                     blocked(queued_beside_a_sweep, lock=previous)[:2]],
@@ -15410,7 +15420,7 @@ def selftest(junior, module):
                 'silent once': 'it waits for a senior that a pass starts',
                 'no ledger entry': 'the ledger has no entry for its last senior',
                 'unknown owner': 'its owner line names a run that this host does not know',
-                'held body': 'a line of its body holds it',
+                'held body': 'it waits for a ruling; no issue records that step',
                 'edited': 'another account edited a comment',
                 'stop': 'it waits for a Claude Sonnet senior',
                 'ask': 'an `Ask:` has no ruling',
@@ -15604,7 +15614,8 @@ def selftest(junior, module):
                 'queue': [],
                 'checks': [],
                 'label': [row_of('it has the label `held-by-lane`', at='10:00')],
-                'body': [row_of('a line of its body holds it', at='10:00')],
+                'body': [row_of('it waits for a ruling; no issue records that step',
+                                at='10:00')],
                 'dirty': [row_of('it is ready and conflicts with its base', at='10:00')],
                 'failed': [row_of('it is ready and a check failed', at='10:00')],
                 'passed': [],
@@ -16291,6 +16302,206 @@ def selftest(junior, module):
 
             expect('standing three hours: a name that NAME refuses is never listed',
                    listed_of(fork=True, edited=over, repository='bad name/r'), [])
+
+            # -- standing steps --
+            steps_auto = {'enabledAt': '2026-12-01T09:00:00Z'}
+            steps_got, steps_want = {}, {}
+            for phrase, step in unstarted_step.STEPS:
+                step_line = f'it waits for {step}; no issue records that step'
+                for where, fields in (
+                        ('WAITING', {'comments': [said(f'WAITING {phrase}', 10, 0)]}),
+                        ('body', {'body': f'\nHeld on {phrase}\n'})):
+                    name = f'{phrase} {where}'
+                    steps_got[f'{name} draft'] = listed_of(edited=two_hours, **fields)
+                    steps_got[f'{name} ready'] = listed_of(
+                        draft=False, edited=two_hours, auto_merge=steps_auto, **fields)
+                    if where == 'WAITING':
+                        steps_got[f'{name} claude'] = listed_of(
+                            edited=two_hours, arrange=cap_sonnets,
+                            comments=[said(stopped_line, 9, 0),
+                                      said(f'WAITING {phrase}', 10, 0)])
+                    else:
+                        steps_got[f'{name} claude'] = listed_of(
+                            edited=two_hours, arrange=cap_sonnets,
+                            body=f'\nHeld on {phrase}\n',
+                            comments=[said(stopped_line, 9, 0)])
+                    for kind in ('draft', 'ready', 'claude'):
+                        steps_want[f'{name} {kind}'] = [row_of(step_line, at='10:00')]
+            expect('standing steps: each fixed word on a WAITING line and a body line',
+                   steps_got, steps_want)
+
+            steps_reason = 'it waits for a soak; no issue records that step'
+            steps_item_line = 'WAITING nifeos/r#2 and a soak'
+            steps_item_body = '\nBlocked-by: nifeos/r#2 and a soak\n'
+            steps_items = {'nifeos/r#2': open_item}
+            steps_reads = []
+            steps_got = {}
+            for where, fields in (
+                    ('line', {'comments': [said(steps_item_line, 10, 0)]}),
+                    ('body', {'body': steps_item_body})):
+                steps_got[f'draft {where}'] = listed_of(
+                    edited=two_hours, items=steps_items, reads=steps_reads, **fields)
+                steps_got[f'ready {where}'] = listed_of(
+                    draft=False, edited=two_hours, auto_merge=steps_auto,
+                    items=steps_items, reads=steps_reads, **fields)
+                if where == 'line':
+                    steps_got['claude line'] = listed_of(
+                        edited=two_hours, arrange=cap_sonnets, items=steps_items,
+                        reads=steps_reads,
+                        comments=[said(stopped_line, 9, 0), said(steps_item_line, 10, 0)])
+                else:
+                    steps_got['claude body'] = listed_of(
+                        edited=two_hours, arrange=cap_sonnets, items=steps_items,
+                        reads=steps_reads, body=steps_item_body,
+                        comments=[said(stopped_line, 9, 0)])
+            expect('standing steps: an item beside a step names the step',
+                   (steps_got, steps_reads),
+                   (dict.fromkeys(steps_got, [row_of(steps_reason, at='10:00')]), []))
+
+            steps_stranger = [said('WAITING a stranger run', 9, 30, author=stranger)]
+            steps_clean = {
+                'draft': listed_of(False, other_senior, edited=two_hours),
+                'ready': listed_of(draft=False, edited=two_hours, auto_merge=steps_auto),
+                'claude': listed_of(edited=two_hours, arrange=cap_sonnets,
+                                    comments=[said(stopped_line, 9, 0)]),
+            }
+            steps_marked = {
+                'draft': listed_of(False, other_senior, edited=two_hours,
+                                   comments=steps_stranger),
+                'ready': listed_of(draft=False, edited=two_hours, auto_merge=steps_auto,
+                                   comments=steps_stranger),
+                'claude': listed_of(edited=two_hours, arrange=cap_sonnets,
+                                    comments=[said(stopped_line, 9, 0), *steps_stranger]),
+            }
+            steps_untrusted = listed_of(author=stranger, edited=over,
+                                        body='\nHeld on a soak\n')
+            expect('standing steps: a line of an untrusted author names nothing',
+                   (steps_marked == steps_clean,
+                    [reason for rows in (*steps_marked.values(), *steps_clean.values())
+                     for _pr, _since, reason, _task in rows
+                     if 'no issue records that step' in reason],
+                    steps_untrusted),
+                   (True, [], [row_of('its author is not trusted', at='09:00')]))
+
+            steps_got = {
+                'waiting none': listed_of(
+                    edited=two_hours, comments=[said('WAITING the next part', 10, 0)]),
+                'draft body none': listed_of(edited=two_hours, body='\nHeld on a thing\n'),
+                'ready body none': listed_of(
+                    draft=False, edited=two_hours, auto_merge=steps_auto,
+                    body='\nHeld on a thing\n'),
+            }
+            expect('standing steps: a line that matches none keeps its reason',
+                   steps_got,
+                   {
+                       'waiting none': [row_of(
+                           'its `WAITING` line names more than items that can end',
+                           at='10:00')],
+                       'draft body none': [row_of('a line of its body holds it', at='10:00')],
+                       'ready body none': [row_of('a line of its body holds it', at='10:00')],
+                   })
+
+            with lanes(seniors=False, claude_seniors=0):
+                other_senior()
+                gh = Board(
+                    idle_lane_of(
+                        number=3, edited=two_hours,
+                        comments=[said('WAITING a stranger run | @someone <b>', 10, 0)]),
+                    idle_lane_of(
+                        number=4, edited=two_hours,
+                        body='\nHeld on a soak | @someone <b>\n'))
+                r = passing(gh)
+                text = read(unstarted_step.FILE_NAME) or ''
+                status_text = '\n'.join(status_now())
+                expect('standing steps: quotes nothing',
+                       ([word for word in ('@someone', '<b>')
+                         if word in text or word in r.line or word in status_text],
+                        rows_of()),
+                       ([], [row_of(
+                           'it waits for a stranger run; no issue records that step',
+                           at='10:00'),
+                           row_of('it waits for a soak; no issue records that step',
+                                  number=4, at='10:00')]))
+
+            def steps_read_calls(word):
+                with lanes(seniors=False, claude_seniors=0):
+                    other_senior()
+                    cap_sonnets()
+                    gh = Board(
+                        idle_lane_of(
+                            number=3, edited=two_hours,
+                            comments=[said(f'WAITING {word}', 10, 0)]),
+                        idle_lane_of(
+                            number=4, draft=False, edited=two_hours,
+                            auto_merge=steps_auto, body=f'\nHeld on {word}\n'),
+                        idle_lane_of(
+                            number=5, edited=two_hours,
+                            comments=[said(stopped_line, 9, 0),
+                                      said(f'WAITING {word}', 10, 0)]))
+                    passing(gh)
+                    return gh
+
+            steps_stepped = steps_read_calls('a soak')
+            steps_plain = steps_read_calls('the next part')
+            expect('standing steps: reads no more',
+                   (steps_stepped.calls == steps_plain.calls,
+                    steps_stepped.reads == steps_plain.reads,
+                    steps_stepped.searches == steps_plain.searches,
+                    steps_stepped.item_reads, steps_stepped.unexpected, steps_stepped.posts),
+                   (True, True, True, [], [], []))
+
+            steps_order = {
+                'dirty': listed_of(
+                    draft=False, edited=two_hours, merge_state='DIRTY',
+                    auto_merge=steps_auto,
+                    comments=[said('WAITING a soak', 10, 0)]),
+                'failed': listed_of(
+                    draft=False, edited=two_hours, auto_merge=steps_auto,
+                    commits=failing_commit,
+                    comments=[said('WAITING a soak', 10, 0)]),
+                'armed edited': listed_of(
+                    draft=False, edited=two_hours, auto_merge=steps_auto,
+                    comments=edited_last(said('WAITING a soak', 10, 0), an_app)),
+                'armed item': listed_of(
+                    draft=False, edited=two_hours, auto_merge=steps_auto,
+                    comments=[said('WAITING nifeos/soak#2', 10, 0)]),
+                'armed link': listed_of(
+                    draft=False, edited=two_hours, auto_merge=steps_auto,
+                    comments=[said('WAITING https://github.com/nifeos/soak/issues/2', 10, 0)]),
+            }
+            steps_wait_item = listed_of(
+                {'began': 240}, edited=over,
+                comments=[said('WAITING nifeos/soak#2', 9, 0)],
+                items={'nifeos/soak#2': open_item})
+            steps_claude_order = listed_of(
+                edited=two_hours, arrange=cap_sonnets,
+                body='\nHeld on a soak\n',
+                comments=[said(stopped_line, 9, 0),
+                          said('WAITING the next part', 10, 0)])
+            expect('standing steps: order and guards',
+                   (steps_order, steps_wait_item, steps_claude_order),
+                   ({'dirty': [row_of(
+                        'it is ready and conflicts with its base', at='10:00')],
+                     'failed': [row_of('it is ready and a check failed', at='10:00')],
+                     'armed edited': [row_of(
+                         'it is armed and has not merged', at='10:00')],
+                     'armed item': [row_of(
+                         'it is armed and has not merged', at='10:00')],
+                     'armed link': [row_of(
+                         'it is armed and has not merged', at='10:00')]},
+                    [row_of('it waits for `nifeos/soak#2`', at='09:00')],
+                    [row_of(steps_reason, at='10:00')]))
+
+            steps_body = {
+                'claude senior': listed_of(
+                    {'model': junior.CLAUDE_SONNET}, edited=two_hours,
+                    body='\nHeld on a soak\n'),
+                'other senior': listed_of(
+                    False, other_senior, edited=two_hours, body='\nHeld on a soak\n'),
+            }
+            expect('standing steps: a draft whose body holds a step names it before '
+                   'idle_lane gives another reason', steps_body,
+                   dict.fromkeys(steps_body, [row_of(steps_reason, at='10:00')]))
 
             # -- blockers of open work --
 

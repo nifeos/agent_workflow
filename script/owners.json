@@ -335,6 +335,11 @@
     "owner": "senior-engineer",
     "description": "Start a heavy command inside the host's one memory limit, or wait for room."
   },
+  "helper": {
+    "script": "script/helper",
+    "owner": "senior-engineer",
+    "description": "Run a review in the slot of a detached senior: the server beside the session and the call that asks it."
+  },
   "short_wait": {
     "script": "script/short_wait.py",
     "owner": "senior-engineer",

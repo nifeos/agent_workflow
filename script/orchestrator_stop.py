@@ -631,6 +631,35 @@ def selftest(expect, junior, module, going, run_line, say, scratch, person):
         expect('a seat ends its lane', (code, made.pids(), sessions_of(made)),
                (0, [SEAT_PID], [seat, lane]))
 
+    helper = name('h')
+    with fleet() as made:
+        pid = os.getppid()
+        made.process(pid, launcher_words())
+        made.write(helper, status='running', launcher_pid=pid, owner='opencode@h/h',
+                   pull_request='o/r#2', started=ago(hours=1))
+        state = module.snapshot()
+        state['helpers'] = [dict(module._row(helper, 'opencode@h/h', 'o/r#2', pid),
+                                 slot=name('a'), dir='/w')]
+        module.save_state(module.default_state_path(), state)
+
+        def end_helper():
+            made.table.pop(pid, None)
+            current = module.snapshot()
+            current['helpers'] = [entry for entry in current['helpers']
+                                  if entry.get('session') != helper]
+            module.save_state(module.default_state_path(), current)
+            record = session_record(junior, helper)
+            made.write(helper, **{key: value for key, value in
+                                  dict(record, status='ended',
+                                       exit='signal SIGTERM').items() if key != 'session'})
+
+        made.on_kill[pid] = end_helper
+        code, lines = made.stop()
+        expect('a helper that stop --now ends',
+               (code, made.pids(), sessions_of(made), module.snapshot().get('helpers'),
+                lines[-1]),
+               (0, [pid], [helper], [], POWER_OFF))
+
     for label, status in (('ended', 'ended'), ('running with its launcher gone', 'running')):
         with fleet() as made:
             seat_and_lane(made)

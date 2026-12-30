@@ -201,7 +201,8 @@ WAITED_BRIEF = """\
 Take the lane of {pull_request} as its returning senior. The senior before you ended waiting for a
 {kind} review, and in this run no sweep starts one. Read the pull request. When a review newer than
 that wait is there, answer it. Otherwise start the review yourself with `script/review_wait run`, as
-step 5 of "Work" in agents/senior-engineer.md says, and answer it. Then go on with the lane.
+step 5 of "Work" in agents/tasks/senior-engineer/specify.md says, and answer it. Then go on with
+the lane.
 """
 # A subagent has no session lock and no ledger row, so its tokens are found through its parent.
 TOKENS_QUERY = (
