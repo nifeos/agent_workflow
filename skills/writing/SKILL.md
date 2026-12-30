@@ -227,8 +227,7 @@ merged.
 `label:needs-architect org:nifeos org:partsfoundry` and picks items in their own order. No session
 brings a decision in chat or keeps a buffer of them.
 
-Only a decision that fails the two-way test goes to the architect. It fails when it is one of these:
-a one-way door, security and trust, money, an outward step, a public name, or a standing approval.
+Only a decision that fails the two-way test goes to the architect; its categories are below.
 Any other decision is a two-way door: it never carries `needs-architect`, and the repository owner
 rules it provisionally (`agents/repo-owner.md`, "Asks"). The one exception is a hold that a labeler
 of nifeos/nife, nifeos/record or a crate, or nife's merge drain, put on a pull request: while what
@@ -237,22 +236,19 @@ given releases it when it names the exact change ("Release a hold under a ruling
 the owner posts its reading as a recommendation (the same section, "A labeler hold is the
 architect's alone").
 
-1. The ask's author posts the `Ask:` comment in the form below, then holds the item, which keeps it
-   out of every lane while the ask waits: an issue with `agents/repo-owner/scripts/triage.py hold
-   <owner>/<repo> <N> --label needs-owner`, from a checkout of nifeos/agent_workflow, which creates
-   a missing label, and a pull request with the label `blocked`. On a ready pull request the author
-   also makes it a draft (`gh pr ready <N> --undo`), which is what holds it. No author but
-   `script/orchestrator_asks.py` adds `needs-architect`. When a labeler hold is on already, the
-   author leaves every label as it is.
+1. The ask's author posts the `Ask:` comment below, then holds the item: an issue with
+   `agents/repo-owner/scripts/triage.py hold <owner>/<repo> <N> --label needs-owner`, from a checkout
+   of nifeos/agent_workflow, which creates a missing label, and a pull request with `blocked`. On a
+   ready pull request the author also makes it a draft (`gh pr ready <N> --undo`). An ask that says
+   it fails the two-way test gets `needs-architect` when posted; a pass labels one whose author
+   forgot. When a labeler hold is on already, the author leaves every label as it is.
 2. The repository owner reviews the ask at its next turn. It checks the `Standing rulings:` line
    first: it opens each link, and leaves out an option that a standing rule forbids. Then it checks
    the `Fails the two-way test:` line against the options that are left. When the line is missing or
-   its reason does not hold, the owner rules the ask, unless it is about a labeler hold. When the
-   reason holds, the owner replaces that label with `needs-architect`, and removes any
-   `architect-ruled` left from an earlier ruling so it cannot release the new hold. A full ask about
-   a one-way door that a standing ruling decides is posted again as the confirmation below, or
-   withdrawn when a ruling of the architect names the exact change and no hold is on that
-   `ruling.py release` does not take.
+   its reason does not hold, the owner rules the ask, unless it is about a labeler hold, and takes
+   `needs-architect` off when not the architect's. When the reason holds, a pass labels it whole,
+   or the owner swaps its hold for `needs-architect`, and any `architect-ruled` left is removed so
+   it cannot release it. A full ask about
 
 The review is of the ask itself, by another role, so one before the ask existed does not count.
 A fresh `pull-request-reviewer` reviews the owner's; its brief begins `ask <its URL>` and says
@@ -283,12 +279,13 @@ Recommendation: <option>, because <reason>.
 ```
 
 `<category>` is exactly one of `one-way door`, `security and trust`, `money`, `outward step`,
-`public name` and `standing approval`. An ask about a two-way door leaves the line out, and an ask
-without the line is never the architect's. In nifeos/agent_workflow a workflow
-(`.github/workflows/needs-architect-gate.yml`) replaces `needs-architect` with `needs-owner` on an
-issue, or `blocked` on a pull request, on an item whose newest ask lacks either line, or that has a
-comment that another account edited (README, "The needs-architect gate"). An issue that a script files for the architect carries both lines in its
-body and needs no ask.
+`public name`, `standing approval` and `calef acts` (provisional): an act only calef can do that no
+ruling left as a step (the confirmation below), asked with both lines and no options. An ask about a two-way door leaves the line out, and an ask without
+it is never the architect's. In nifeos/agent_workflow a workflow
+(`.github/workflows/needs-architect-gate.yml`) leaves `needs-architect` on an item whose newest ask
+lacks either line, and comments what it lacks, unless another account edited a comment (README, "The
+needs-architect gate"). An issue a script files for the architect carries both lines in its body
+and needs no ask.
 
 Every ask has the `Standing rulings:` line. It is `Standing rulings: <links>; <why they do not
 decide it>`, or `Standing rulings: none found in <where you looked>`. Look in the record (for a

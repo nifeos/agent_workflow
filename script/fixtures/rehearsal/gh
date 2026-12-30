@@ -72,6 +72,8 @@ STABLE_CANARY_QUERY = '6cc0288cd1e2f8d76a33adcb4d1d8785d886f10cf408b792aa8c93517
 UNFINISHED_QUERY = '5917b8c8ac8bb246e39e69307396d54df6fb79968d713767ae0bd9e0936200dd'
 # SEARCH in script/unfinished_cap.py
 UNFINISHED_SEARCH = 'org:nifeos org:partsfoundry is:pr is:open'
+# ASK_QUERY in script/orchestrator_pass.py
+ASK_QUERY = 'efe8b2ffee7a39786f217594dc0d0fc5afd18adfd84b978b0d4a1797aebc0403'
 # QUERY in script/sonnet_fallback.py
 LANE_QUERY = '4aa4a8ce5b6113a997072038a7115b18b4af5b784d24b13db22efe0a9f5375a6'
 # SEARCH_QUERY in script/stale_lanes
@@ -107,6 +109,7 @@ DELETE_LABEL_CALL = ([], {'id': '-f'})  # drop_lock
 UNFINISHED_CALL = ([], {'q': '-f', 'owner': '-f', 'name': '-f', 'number': '-F'})
 LANE_CALL = ([], {'owner': '-f', 'name': '-f', 'number': '-F'})  # sonnet_fallback.read
 BOARD_CALL = ([], {'q': '-f'})  # read_board; no page follows here
+ASK_CALL = ([], {'q': '-f'})  # ASK_QUERY in script/orchestrator_pass.py
 
 # What `take_lock` sends after the name of the label it creates.
 LOCK_LABEL_COLOR = re.compile(r'color=[0-9a-f]{6}\Z')
@@ -525,6 +528,7 @@ def graphql(state, words, jq):
              UNFINISHED_QUERY: UNFINISHED_CALL, BOARD_QUERY: BOARD_CALL, LANE_QUERY: LANE_CALL,
              REFUSALS_QUERY: REFUSALS_CALL, REFUSALS_OF_QUERY: REFUSALS_OF_CALL,
              WAITING_QUERY: WAITING_CALL,
+             ASK_QUERY: ASK_CALL,
              NATIVE_QUERY: NATIVE_CALL,
              SET_PRIORITY_MUTATION: SET_PRIORITY_CALL, SET_TYPE_MUTATION: SET_TYPE_CALL,
              POST_REVIEW_QUERY: POST_REVIEW_CALL, POST_REVIEW_PENDING: POST_REVIEW_PENDING_CALL}
@@ -543,6 +547,11 @@ def graphql(state, words, jq):
         if values['q'] not in (BOARD_SEARCH, OPEN_BOARD_SEARCH):
             raise Unmatched('graphql search')
         return board(state, values['q'] == BOARD_SEARCH)
+    if known == ASK_QUERY:
+        if values['q'] != 'is:open org:nifeos org:partsfoundry "Ask:" in:comments':
+            raise Unmatched('graphql search')
+        return {'data': {'search': {'issueCount': 0, 'nodes': [],
+                                    'pageInfo': {'hasNextPage': False, 'endCursor': None}}}}
     if known == POST_REVIEW_QUERY:
         repository(state, f'{values["owner"]}/{values["name"]}')
         return {'data': {'repository': {'defaultBranchRef': {'name': 'main'}, 'pullRequest': {
