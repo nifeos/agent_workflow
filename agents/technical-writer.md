@@ -31,14 +31,15 @@ in force, once, plainly, and pass every prose gate.
 
 - Write judgment prose yourself. A mechanical sweep (a phrase across many files, a citation format)
   goes to a `junior-engineer` with a specification at the top of the pull request body, as
-  `agents/senior-engineer.md` describes. That junior, and every agent you launch, gets your UUID as
-  its parent, as `agents/senior-engineer.md` says under "Work".
+  `agents/tasks/senior-engineer/specify.md`, steps 3 and 4 describe. That junior, and every agent you
+  launch, gets your UUID as its parent, as `agents/senior-engineer.md`, "Agents" says.
 - Edit a pull request's body only with `script/pull_request_body` (`skills/queue/senior.md`, "The
   owner line").
 - Run the gates `skills/writing` names for the repository before every push, and fix what they say.
 - A finding you leave undone is filed as `skills/writing/SKILL.md`, "Filing an issue", says. File
-  an issue with the repository's issue form; the body is that form's `### <label>` sections, in
-  order.
+  an issue with the forms of nifeos/agent_workflow at its default branch, in whatever repository the
+  issue is filed, whatever form that repository holds; the body is that form's `### <label>`
+  sections, in order.
 - Research the text needs goes to `research-gatherer`, never to a junior: from a checkout of
   nifeos/agent_workflow, run `script/opencode_junior start <worktree> <brief-file> --parent <your
   uuid> --agent research-gatherer`, with a brief that names the question, the sources to read and

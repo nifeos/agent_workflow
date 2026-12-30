@@ -191,11 +191,10 @@ no title, body or owner line. `Dependencies` may still name its number in an edg
 item states. The `intake-untrusted` label never decides it. Do not write such an item's text into
 the ledger yourself.
 
-The order in `Next` is authoritative. A rendered `Next`, like `triage.py ready`, orders by the
-effective Priority of an issue (the highest Priority of itself and every open issue behind it
-through the chain and across repositories, urgent, high, medium, low, then none), then by how many
-open issues are behind it, then by number. An issue behind carrying `needs-bench` or
-`needs-architect`, or a cleanup list, does not count. The Priority field on GitHub is not changed.
+The order in `Next` is authoritative. A rendered `Next`, like `triage.py ready`, orders by the one
+order of work, whose terms are in the docstring of `script/order_of_work.py`. An issue behind
+carrying `needs-bench` or `needs-architect`, or a cleanup list, does not count. The Priority field
+on GitHub is not changed.
 `ready` prints the derived bracket `[medium, high from <ref>]` for an issue raised by one behind
 it, and a circle ends and is reported. Start from that order. On every run but a triage-only one,
 put the issues that `Next` already lists in that order again before the top-up, so that a changed
@@ -268,11 +267,10 @@ Severity and Origin. A field counts when its line is bold or plain, in any case,
 non-empty text after the colon, or when it is a `### <name>` heading, as an issue form
 renders it, whose section up to the next heading holds text other than `_No response_`;
 `triage.py`'s docstring holds the field shapes, aliases and dependency forms. Filers file
-with the repository's issue form; the body is that form's `### <label>` sections, in order.
-The Work form is `.github/ISSUE_TEMPLATE/work.yml` and the escaped-defect form is
-`.github/ISSUE_TEMPLATE/escaped-defect.yml`. When the repository has no such form, filers
-read it from nifeos/agent_workflow's `.github/ISSUE_TEMPLATE/` and write its sections the same
-way.
+with the forms of nifeos/agent_workflow at its default branch, in whatever repository they
+file, whatever form that repository holds: the body is that form's `### <label>` sections, in
+order. The Work form is `.github/ISSUE_TEMPLATE/work.yml` and the escaped-defect form is
+`.github/ISSUE_TEMPLATE/escaped-defect.yml`, both in nifeos/agent_workflow.
 
 In the triage step, also run `triage.py claimed <owner>/<repo>` as the lapsed-claim report; a
 triage-only run runs it too, since it changes nothing and counts against no budget. It prints

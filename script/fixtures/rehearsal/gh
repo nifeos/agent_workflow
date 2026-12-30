@@ -48,6 +48,8 @@ LOCK = STATE + '.lock'
 
 # triage.ISSUES_QUERY in agents/repo-owner/scripts/triage.py
 ISSUES_QUERY = '65fb2dd2e4573e4baca37ead4784d0ce3991dcc761184499d7319e2d8a59c3c7'
+# triage.ISSUES_BLOCKERS_QUERY in agents/repo-owner/scripts/triage.py
+ISSUES_BLOCKERS_QUERY = '9192bf26ae5e607ced5a665879212f569044d083dd35768a93241c407301fa63'
 # EDITORS_QUERY in agents/repo-owner/scripts/trust.py
 EDITORS_QUERY = '682d5944f15d9f083bdb5667cba45f4b5b05302759a8ef8aa166ff1d9143306a'
 # triage.NATIVE_QUERY, triage.SET_PRIORITY_MUTATION and triage.SET_TYPE_MUTATION in the same file
@@ -330,8 +332,18 @@ def pull_request(state, name, number):
 
 def issues_page(state, name):
     repo = repository(state, name)
-    nodes = [graphql_node(found) for found in repo['items']
-             if found['kind'] == 'issue' and is_open(found)]
+    nodes = []
+    for found in repo['items']:
+        if found['kind'] != 'issue' or not is_open(found):
+            continue
+        blockers = []
+        for ref in found.get('blocked_by', []):
+            blocker_name, _, blocker_number = ref.rpartition('#')
+            _repo, blocker = item(state, blocker_name, int(blocker_number))
+            blockers.append({
+                'state': 'OPEN' if is_open(blocker) else 'CLOSED',
+                'url': f'https://github.com/{blocker_name}/issues/{blocker_number}'})
+        nodes.append({**graphql_node(found), 'blockedBy': {'nodes': blockers}})
     return {'data': {'repository': {'issues': {
         'pageInfo': {'hasNextPage': False, 'endCursor': None}, 'nodes': nodes}}}}
 
@@ -507,7 +519,7 @@ def graphql(state, words, jq):
     if query_flag != '-f':
         raise Unmatched('graphql without -f query')
     known = digest(ISSUES_RUN.sub('ISSUES', query))
-    calls = {ISSUES_QUERY: ISSUES_CALL,
+    calls = {ISSUES_QUERY: ISSUES_CALL, ISSUES_BLOCKERS_QUERY: ISSUES_CALL,
              PR_WAIT_QUERY: PR_WAIT_CALL, ISSUE_STATUS_PR_QUERY: ISSUE_STATUS_PR_CALL,
              DELETE_LABEL_QUERY: DELETE_LABEL_CALL,
              UNFINISHED_QUERY: UNFINISHED_CALL, BOARD_QUERY: BOARD_CALL, LANE_QUERY: LANE_CALL,
@@ -575,7 +587,7 @@ def graphql(state, words, jq):
         return unfinished(state, name, int(values['number']))
     if known == LANE_QUERY:
         return lane(state, name, int(values['number']))
-    if known == ISSUES_QUERY:
+    if known in (ISSUES_QUERY, ISSUES_BLOCKERS_QUERY):
         return [issues_page(state, name)]
     if known == REFUSALS_QUERY:
         return test_four(state, name, int(values['number']))
@@ -1073,11 +1085,13 @@ def pr(state, words):
                           'author': {'login': one['author'], 'is_bot': False},
                           'labels': [{'name': label} for label in one['labels']]}
                          for one in pulls])
-        if fields == 'number,title,isDraft,labels,body' and limit == '200':
+        if fields == 'number,title,isDraft,labels,body,author' and limit == '1000':
             return emit([{'number': one['number'], 'title': one['title'],
                           'isDraft': one['is_draft'],
                           'labels': [{'name': label} for label in one['labels']],
-                          'body': one['body']} for one in pulls])
+                          'body': one['body'],
+                          'author': {'login': one['author'], 'is_bot': False}}
+                         for one in pulls])
         raise Unmatched('pr list fields ' + fields)
     raise Unmatched()
 

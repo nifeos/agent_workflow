@@ -58,7 +58,7 @@ if [ -n "${REHEARSAL_REVIEW:-}" ]; then
     # rehearsal: the brief of the final review, which a model writes
     printf 'final https://github.com/%s/pull/%s\n' "$REPO" "$PR" > "$OUT/final-brief"
 
-    # from agents/senior-engineer.md: script/review_wait run <owner>/<repo>#<N> -- start
+    # from agents/tasks/senior-engineer/specify.md: script/review_wait run <owner>/<repo>#<N> -- start
     # <worktree> <brief-file> --agent pull-request-reviewer --parent <your uuid>
     # --line --timeout 3000
     code=0
@@ -68,7 +68,7 @@ if [ -n "${REHEARSAL_REVIEW:-}" ]; then
     # rehearsal: no slot is free, so the review is queued and the exit is 4
     [ "$code" -eq 4 ] || exit 1
 
-    # from agents/senior-engineer.md: or `WAITING final-review on <owner>/<repo>#<N>`, releases
+    # from agents/tasks/senior-engineer/answer-a-review.md: or `WAITING final-review on <owner>/<repo>#<N>`, releases
     # the owner line (`none`, with the time) and ends its turn
     printf 'WAITING final-review on %s#%s\n' "$REPO" "$PR" > "$OUT/waiting-$N"
     gh pr comment "$PR" -R "$REPO" --body-file "$OUT/waiting-$N" > "$OUT/pr-comment-$N" 2>&1
