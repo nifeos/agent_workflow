@@ -1823,7 +1823,6 @@ def provider_refuses(scenario, tmp, out, env):
     scenario.expect('step 4: the refused seat holds no lease and the two issues wait',
                     left('step-4'), waiting)
 
-    since = load_json(record)['since']
     again = run([junior_of(env), 'start', env['REHEARSAL_ROOT'],
                  os.path.join(tmp, f'{seat}-brief.md'), '--agent', 'repo-owner', '--repository',
                  repo, '--parent', 'none', '--detach'], env)
@@ -1831,8 +1830,10 @@ def provider_refuses(scenario, tmp, out, env):
     said = first_line(again.stderr)
     scenario.expect(
         'step 5: a second start is refused',
-        (again.returncode, said.startswith('opencode_junior: no start on token-pass: '),
-         said.endswith(f'(since {since}); script/opencode_junior probe asks it again')),
+        (again.returncode,
+         said.startswith('opencode_junior: no entry for repo-owner can answer: '),
+         said.endswith('provider token-pass held month-used: the Token Pass credits are used up '
+                       'until the next billing cycle')),
         (2, True, True))
     scenario.expect('step 5: the refused start leaves all as it was', left('step-5'), waiting)
 
