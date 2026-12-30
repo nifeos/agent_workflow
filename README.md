@@ -69,7 +69,7 @@ could not be read. CI runs it on every pull request, and a pull request merges o
 `script/heavy --selftest`, `script/short_wait.py --selftest`, `script/reproduction --selftest`,
 `script/rework_report --selftest`,
 `script/scratch_sweep --selftest`, `script/run_scratch.py --selftest`,
-`script/low_risk_review.py --selftest`, `script/trial_review.py --selftest`,
+`script/low_risk_review.py --selftest`,
 `script/executive_checks --selftest`, `script/executive_guard --selftest`,
 `script/issue_status --selftest`, `script/orchestrator_issue_states.py --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
@@ -1186,8 +1186,8 @@ approved the senior that returns makes the change itself, edits, commits, gates,
 included, and starts no junior (`agents/tasks/senior-engineer/hand-off.md`, "Making the change
 itself"). If the
 work grows past 100 changed lines of source or needs a new decision, the lane goes on as a bracketed
-one. Its final review stays with Claude in a session of its own, the pull request is not counted in
-the trial of #762, and its body says that the senior made the change.
+one. Its final review stays with Claude in a session of its own, and its body says that the senior
+made the change.
 
 The three phases run on the model in "Model routing" above, and `agents/senior-engineer.md` ("The
 bracket") states the same table. `script/opencode_junior check` reads that table and fails when it
@@ -1462,8 +1462,7 @@ names another fleet is held when no run is known, and an ended junior whose ledg
 parent that the ledger lacks is held (`script/orchestrator_idle.py`, "THE RULE";
 `script/sonnet_fallback.py`, "WHAT ENDS A WAIT"), the hourly sweep when it is due, the watch runs
 that an ended sweep, shepherd or senior asks for, or that a ready pull request quiet for an hour
-needs, the
-trial review that is due ("The trial reviews"),
+needs,
 the starts of the ordinary engineers of the next launchable issues ("The issue starts"),
 and then a repository owner in each repository that passes the seating tests of
 `skills/queue/SKILL.md`, while two slots are free for each. An idle lane's senior starts ten
@@ -1901,7 +1900,7 @@ A pass starts, within the limits above: the plan and final reviews that wait for
 whose hand-offs wait; the senior that follows a junior; the starts that the launcher queued; the
 hourly sweep; the Claude Sonnet senior of a lane after a second send-back, which
 `script/opencode_junior` starts when the pull request proves it due; the watch runs that an ended
-sweep, shepherd or senior asks for; the trial review that is due; and a repository owner in each
+sweep, shepherd or senior asks for; and a repository owner in each
 repository that has work. It does not start: the senior that answers a review, other than the
 Sonnet senior above and a senior whose lane was left with no line, which a repository owner's turn
 or the next sweep starts; a run that a reboot or a signal cut short (nifeos/agent_workflow#387); and
@@ -2155,37 +2154,6 @@ the row's `notes` (`senior_tokens=<n>`, `provider=<openrouter|vercel>` for a Fla
 `review_model=<MODEL>`, `review_tokens=<TOKENS>`) so the analysis can recompute the share and the
 input-equivalent figures when a weight changes.
 The rule and its assumptions are at the top of `script/trial_cost`.
-
-## The trial reviews
-
-`script/trial_review.py` runs the trial of nifeos/agent_workflow#762: DeepSeek V4.1 Flash 1214 at
-reasoning effort `max` reviews simple code changes at the commit that Claude's first final review
-read, and neither sees the other's review. Claude's verdict stands. `script/review_wait` notes each
-pair, a pass runs one trial review at a time, and each is posted on #762 beside the link to
-Claude's. The top of the script says what is taken, when a run is thrown away and what ends the
-trial.
-
-The host needs the model in its two files ("A gateway of the host"): `deepseek-v4.1-flash-max` under
-`models` of `opencode.json`, and in `repo-owner.toml`:
-
-```toml
-[models.trailers."gateway/deepseek-v4.1-flash-max"]
-name = "DeepSeek V4.1 Flash"
-address = "noreply@deepseek.com"
-snapshot = "1214"
-```
-
-Name it under no role: only the trial uses it. Until both are there, the line of a pass has
-`trial-waits` with what is missing. `script/trial_review.py status` lists the pairs and says how the
-trial stands. The executive reads both reviews of a posted pair and gives its numbers, outside every
-launched session:
-
-```sh
-script/trial_review.py score <owner>/<repo>#<N> --claude 1 --deepseek 0 --missed 1 --wrong-claude 0 --wrong-deepseek 2
-```
-
-`status` then prints `trial pass` or `trial fail` once the pairs are enough. A pair that is `held`
-had three runs thrown away; `script/trial_review.py again <owner>/<repo>#<N>` gives it three more.
 
 ## Stalled lanes
 
