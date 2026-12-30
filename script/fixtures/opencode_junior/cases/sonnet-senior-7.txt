@@ -1,0 +1,5 @@
+security 1 a labelled pull request gets the ordinary senior
+security 2 a labelled issue gets the ordinary senior
+security 3 a senior on Claude Opus is refused
+security 3 a queued Opus start is dropped and the next starts
+security 4 a STOP on a security lane starts the Sonnet senior

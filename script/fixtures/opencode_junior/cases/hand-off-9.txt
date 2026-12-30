@@ -1,0 +1,3 @@
+hand-off: a pull request that an agent under the session opened
+hand-off: the junior of an opened pull request starts on it
+hand-off 2: the caller itself, its session handle, or an unedited description

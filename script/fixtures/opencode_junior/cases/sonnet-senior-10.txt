@@ -1,0 +1,6 @@
+security 8 a DeepSeek review of a security lane is refused
+security 9 other DeepSeek reviews start
+security 9 a dependency brief with a second line is refused
+security 10 an Opus review of a security lane starts
+security 11 no second senior beside an Opus one
+configuration a refused Claude Code run is a launcher error
