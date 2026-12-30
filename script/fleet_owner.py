@@ -10,19 +10,26 @@ the lane, as
 
 `<host>` is the short host name lowercased, as in an owner string. `script/pull_request_body owner`
 and the orchestrator pass add the field when they write a lane line that has none, and never change
-one that is there. `local_fleet` returns this host's name, `owner_host` the host in an owner string,
-`fleet_for` picks the host from the old owner, the new owner or this host in that order, and
-`with_fleet` adds the field to a body's first line.
+one that is there; `script/pull_request_body fleet` is the one command that changes it. `local_fleet`
+returns this host's name, `owner_host` the host in an owner string, `fleet_for` picks the host from
+the old owner, the new owner or this host in that order, and `with_fleet` adds the field to a body's
+first line. `field_fleet` reads the field from the first line, lowercased, or None; `fleet_of` picks
+the field, the owner's host on that line, a given local fleet or this host in that order; and
+`set_fleet` changes only the Fleet part of a lane line.
 
 `--selftest` prints `fleet_owner selftest: <n> cases pass`, or one line per failure on stderr and
 exit 1. Any other argument list prints this usage and exits 2.
 
 BUGS. nife's `script/claim` writes the owner line without the field, so it appears at the first
 owner edit through `script/pull_request_body owner` or the pass. `pull_request_body write` does not
-refuse a body that drops the field. Nothing reads the field yet (#918 to #921).
+refuse a body that drops the field. Only `pull_request_body fleet`, `script/orchestrator start`
+(through `script/orchestrator_start.py`) and `script/orchestrator handover` read the field; #919 and
+#920 do not yet.
 
 The names `**Fleet:**`, `fleet_owner.py`, `local_fleet`, `owner_host`, `fleet_for` and `with_fleet`
-are provisional, minted 2026-12-29 (UTC) by lane/802-fleet-ownership.
+are provisional, minted 2026-12-29 (UTC) by lane/802-fleet-ownership. The names `FLEET`,
+`FLEET_PART`, `OWNER_PART`, `field_fleet`, `fleet_of` and `set_fleet` are provisional, minted
+2026-12-29 (UTC) by lane/918-handover.
 """
 
 import re
@@ -30,6 +37,9 @@ import socket
 import sys
 
 OWNER_HOST = re.compile(r'[\w.-]+@([\w.-]+)/\S+')
+FLEET = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_-]*')
+FLEET_PART = re.compile(r'\*\*Fleet:\*\*[ \t]*`([A-Za-z0-9_][A-Za-z0-9_-]*)`')
+OWNER_PART = re.compile(r'\*\*Owner:\*\*[ \t]*`?([^`\s]+)`?')
 
 
 def local_fleet():
@@ -63,8 +73,41 @@ def with_fleet(body, fleet):
     return line + newline + rest
 
 
+def field_fleet(body):
+    """The fleet the first line of `body` names in its Fleet field, lowercased, or None."""
+    matched = FLEET_PART.search(body.split('\n', 1)[0])
+    return matched.group(1).lower() if matched else None
+
+
+def fleet_of(body, local=None):
+    """The fleet of a lane body: its field, its owner's host, `local` or this host."""
+    fleet = field_fleet(body)
+    if fleet is not None:
+        return fleet
+    matched = OWNER_PART.search(body.split('\n', 1)[0])
+    if matched:
+        host = owner_host(matched.group(1))
+        if host:
+            return host
+    return local_fleet() if local is None else local
+
+
+def set_fleet(body, fleet):
+    """`body` with the Fleet part of its first line set to `fleet`, if it can be changed."""
+    line, newline, rest = body.partition('\n')
+    if not line.startswith('**Lane:**'):
+        return body
+    matched = FLEET_PART.search(line)
+    if matched:
+        line = line[:matched.start()] + f'**Fleet:** `{fleet}`' + line[matched.end():]
+        return line + newline + rest
+    if '**Fleet:**' in line:
+        return body
+    return with_fleet(body, fleet)
+
+
 def selftest():
-    """Exercise `owner_host`, `fleet_for` and `with_fleet`; 0 when every case holds."""
+    """Exercise the field functions; 0 when every case holds."""
     checks = []
 
     def check(label, got, want):
@@ -99,6 +142,55 @@ def selftest():
     check('with_fleet: an owner on a later line',
           with_fleet('**Lane:** `lane/x`\n\n**Owner:** `opencode@h/x` since T\n', 'h'),
           '**Lane:** `lane/x` · **Fleet:** `h`\n\n**Owner:** `opencode@h/x` since T\n')
+    check('field_fleet: a readable field',
+          field_fleet('**Lane:** `lane/x` · **Fleet:** `Host` · **Owner:** `none` since T\nOne.'),
+          'host')
+    check('field_fleet: no field',
+          field_fleet('**Lane:** `lane/x` · **Owner:** `none` since T\nOne.'), None)
+    check('field_fleet: a field on a later line',
+          field_fleet('**Lane:** `lane/x`\n**Fleet:** `host`\n'), None)
+    check('field_fleet: an unreadable field',
+          field_fleet('**Lane:** `lane/x` · **Fleet:** `h.example`\n'), None)
+    check('fleet_of: the field before the owner',
+          fleet_of('**Lane:** `lane/x` · **Fleet:** `far` · **Owner:** `opencode@host/x` since T\n',
+                   'loc'),
+          'far')
+    check('fleet_of: the owner host',
+          fleet_of('**Lane:** `lane/x` · **Owner:** `opencode@host/x` since T\n'), 'host')
+    check('fleet_of: a dotted upper-case owner host',
+          fleet_of('**Lane:** `lane/x` · **Owner:** `claude-code@Host.Example/x` since T\n'),
+          'host')
+    check('fleet_of: owner none uses the given local fleet',
+          fleet_of('**Lane:** `lane/x` · **Owner:** `none` since T\n', 'loc'), 'loc')
+    check('fleet_of: owner none uses this host',
+          fleet_of('**Lane:** `lane/x` · **Owner:** `none` since T\n'), local_fleet())
+    check('fleet_of: an owner on a later line is not read',
+          fleet_of('**Lane:** `lane/x`\n**Owner:** `opencode@h/x` since T\n', 'loc'), 'loc')
+    check('fleet_of: neither uses the given local fleet',
+          fleet_of('**Lane:** `lane/x`\n', 'loc'), 'loc')
+    check('fleet_of: neither uses this host',
+          fleet_of('**Lane:** `lane/x`\n'), local_fleet())
+    check('set_fleet: replaces only the Fleet part',
+          set_fleet('**Lane:** `lane/x` · **Fleet:** `old` · **Owner:** `opencode@h/x` since T\n'
+                    'Rest\n', 'new'),
+          '**Lane:** `lane/x` · **Fleet:** `new` · **Owner:** `opencode@h/x` since T\nRest\n')
+    check('set_fleet: adds the field before the owner',
+          set_fleet('**Lane:** `lane/x` · **Owner:** `opencode@h/x` since T\n', 'new'),
+          '**Lane:** `lane/x` · **Fleet:** `new` · **Owner:** `opencode@h/x` since T\n')
+    check('set_fleet: keeps CRLF',
+          set_fleet('**Lane:** `lane/x` · **Fleet:** `old`\r\nRest\r\n', 'new'),
+          '**Lane:** `lane/x` · **Fleet:** `new`\r\nRest\r\n')
+    check('set_fleet: adds the field with CRLF',
+          set_fleet('**Lane:** `lane/x`\r\nRest\r\n', 'new'),
+          '**Lane:** `lane/x` · **Fleet:** `new`\r\nRest\r\n')
+    check('set_fleet: an unreadable Fleet part stays',
+          set_fleet('**Lane:** `lane/x` · **Fleet:** `h.example`\n', 'new'),
+          '**Lane:** `lane/x` · **Fleet:** `h.example`\n')
+    check('set_fleet: a line that is no lane line stays',
+          set_fleet('Text · **Fleet:** `old`\n', 'new'), 'Text · **Fleet:** `old`\n')
+    check('set_fleet: no Lane line stays',
+          set_fleet('Text.\n**Lane:** `lane/x` · **Fleet:** `old`\n', 'new'),
+          'Text.\n**Lane:** `lane/x` · **Fleet:** `old`\n')
 
     bad = 0
     for label, got, want in checks:

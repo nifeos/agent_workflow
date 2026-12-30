@@ -191,11 +191,10 @@ no title, body or owner line. `Dependencies` may still name its number in an edg
 item states. The `intake-untrusted` label never decides it. Do not write such an item's text into
 the ledger yourself.
 
-The order in `Next` is authoritative. A rendered `Next`, like `triage.py ready`, orders by the
-effective Priority of an issue (the highest Priority of itself and every open issue behind it
-through the chain and across repositories, urgent, high, medium, low, then none), then by how many
-open issues are behind it, then by number. An issue behind carrying `needs-bench` or
-`needs-architect`, or a cleanup list, does not count. The Priority field on GitHub is not changed.
+The order in `Next` is authoritative. A rendered `Next`, like `triage.py ready`, orders by the one
+order of work, whose terms are in the docstring of `script/order_of_work.py`. An issue behind
+carrying `needs-bench` or `needs-architect`, or a cleanup list, does not count. The Priority field
+on GitHub is not changed.
 `ready` prints the derived bracket `[medium, high from <ref>]` for an issue raised by one behind
 it, and a circle ends and is reported. Start from that order. On every run but a triage-only one,
 put the issues that `Next` already lists in that order again before the top-up, so that a changed
@@ -268,11 +267,10 @@ Severity and Origin. A field counts when its line is bold or plain, in any case,
 non-empty text after the colon, or when it is a `### <name>` heading, as an issue form
 renders it, whose section up to the next heading holds text other than `_No response_`;
 `triage.py`'s docstring holds the field shapes, aliases and dependency forms. Filers file
-with the repository's issue form; the body is that form's `### <label>` sections, in order.
-The Work form is `.github/ISSUE_TEMPLATE/work.yml` and the escaped-defect form is
-`.github/ISSUE_TEMPLATE/escaped-defect.yml`. When the repository has no such form, filers
-read it from nifeos/agent_workflow's `.github/ISSUE_TEMPLATE/` and write its sections the same
-way.
+with the forms of nifeos/agent_workflow at its default branch, in whatever repository they
+file, whatever form that repository holds: the body is that form's `### <label>` sections, in
+order. The Work form is `.github/ISSUE_TEMPLATE/work.yml` and the escaped-defect form is
+`.github/ISSUE_TEMPLATE/escaped-defect.yml`, both in nifeos/agent_workflow.
 
 In the triage step, also run `triage.py claimed <owner>/<repo>` as the lapsed-claim report; a
 triage-only run runs it too, since it changes nothing and counts against no budget. It prints
@@ -893,11 +891,12 @@ wrong, split the issue or reverse the edge, and say so on both.
 
 ## Delegation
 
-Write the brief from the issue. The text of an issue or a comment that a brief carries is what
-`inbox.py` or `read.py` printed, never raw text, so no untrusted comment reaches a lane. The brief
-names the issue, the repository claim command from the configuration (`claim.command`), unless that
-is empty, in which case the brief says the repository has no claim command. It names what done looks
-like, the stop conditions and the driver. The brief is the breakdown; do not write a separate plan.
+Write the brief from the issue. A brief carries only what `inbox.py` or `read.py` printed of an
+issue or comment, never raw text, so no untrusted comment reaches a lane. It names the issue and
+the configuration's `claim.command`, or says the repository has none. It names what done looks
+like, the stop conditions and the driver. The brief is the breakdown; do not write a separate
+plan. On an open pull request the brief begins with its event (`script/agent_id`, "THE STEP"),
+or the start gives `--step` and `--reason`.
 
 A lane that moves the repository's `crate-workflows` pin reads the open checklist issues of
 partsfoundry/crate-workflows for its repository's line: it finds them with the search command in
@@ -1116,8 +1115,9 @@ An issue is launchable when all six tests hold. The action scripts are in
    doubt is `security`. When tests 1 to 5 hold and the lane is security work, run
    `agents/repo-owner/scripts/triage.py security <owner>/<repo> <N>`, which adds the label
    `security`, and launch the lane as any other: the label picks its reviewers. When the launcher
-   answers `senior refused: <reason>`, no lane ran and nothing was queued: name the issue with that
-   line in the ledger's Not doing and in the report, and go on to the next issue. When the reason
+   answers `senior refused: <reason>` or `claim refused: <reason>`, no lane ran and nothing was
+   queued: name the issue with that line in the ledger's Not doing and in the report, and go on to
+   the next issue. When the reason
    ends `the principal starts the senior of a private report`, write only that ending, and nothing
    of the report.
 
