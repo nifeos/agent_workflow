@@ -846,6 +846,8 @@ Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1012: `MAIN_
 `Round.name_red`, `red_runs`, `red_repositories`, `main-red-failed`, `main-red-unprioritized` and
 `main-red-unread`.
 
+Name: provisional, minted 2026-12-30 (UTC) by lane/876-capability-launcher: `provider_waiting`.
+
 Name: provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#817: `silent_twice` and
 the reason `no event twice`.
 
@@ -1562,9 +1564,18 @@ def launcher_message(err):
     return found[-1][len(PREFIX):] if found else None
 
 
+def provider_waiting(message):
+    """Whether `message` is a waiting message whose reasons include a provider hold. Name:
+    provisional, minted 2026-12-30 (UTC) by lane/876-capability-launcher."""
+    return bool(re.match(r'^no entry for \S+ can answer: ', message)
+                and re.search(r'provider \S+ held (?:month-used|no-credit|window-used|key-refused): '
+                              r'|the Claude subscription allowance is used up', message))
+
+
 def classify(message, record):
     """The pass's reason for a `junior-start` that did not start, from its whole message.
 
+    A waiting message whose reason is a provider hold (`provider_waiting`) is `host-refused`.
     TABLE, in order: a full slot table stops the pass (`not-admitted`), an owner at its cap waits
     (`owner-cap`), a request behind a queued deadline stops it (`behind-queue`), a pause ends it
     (`paused`), a disk, credit, GitHub, missing opencode or route file (`OPENCODE_CONFIG: `)
@@ -1576,6 +1587,8 @@ def classify(message, record):
     """
     if message is None:
         return 'failed'
+    if provider_waiting(message):
+        return 'host-refused'
     session = re.escape(record['session'])
     pull_request = re.escape(record['pull_request'])
     waits = r'\); the hand-off waits'
@@ -3302,7 +3315,8 @@ class Round:
                 self.started.append(said)
                 continue
             self.skip(record, reason, detail)
-            if self.flash is None and detail.startswith('no start on '):
+            if self.flash is None and (detail.startswith('no start on ')
+                                       or provider_waiting(detail)):
                 continue
             if reason in STOPS:
                 stop = (reason, detail)
@@ -7054,7 +7068,11 @@ def selftest(junior, module, chosen_part):
             if chosen_part == 'start':
                 host_refused('pass a hold on the provider rests nothing', [
                     'no start on token-pass: the gateway has no prepaid credit left (since '
-                f'{ago(minutes=1)}); script/opencode_junior probe asks it again'] * 2)
+                    f'{ago(minutes=1)}); script/opencode_junior probe asks it again',
+                    'no entry for junior-engineer can answer: '
+                    'vercel/deepseek/deepseek-v4.1-flash-1214: provider token-pass-then-deepinfra '
+                    'held month-used: the Token Pass credits are used up until the next billing '
+                    'cycle'] * 2)
                 host_refused('pass disk floor rests nothing',
                              ('disk below floor', 'disk still below floor',
                               'remaining credit 0.50 USD is under reserve 1.00 USD',
@@ -13762,17 +13780,22 @@ def selftest(junior, module, chosen_part):
                     expect('provider the own drain of the launcher lets the pass reach its returns',
                            (module.snapshot()['queue'], len(seniors(r))), ([], 1))
 
-                refused = ('no start on token-pass: the Token Pass credits are used up (since '
-                       '2026-12-01T12:00:00Z); script/opencode_junior probe asks it again')
-                with scratch() as home, routed(home, every):
-                    put_hold()
-                    hand_off(a, 20)
-                    hand_off(b)
-                    r = passed(Commands({('junior-start', a): refuse(refused)}))
-                    expect('provider a continued Vercel session stops only its own hand-off',
-                           (r.commands.made(), r.skips(), f'junior {b} o/r#3' in r.lines),
-                           ([('junior-start', a), ('junior-start', b)], [f'skip {a} host-refused'],
-                            True))
+                for refused in (
+                        'no start on token-pass: the Token Pass credits are used up (since '
+                        '2026-12-01T12:00:00Z); script/opencode_junior probe asks it again',
+                        'no entry for junior-engineer can answer: '
+                        'vercel/deepseek/deepseek-v4.1-flash-1214: provider '
+                        'token-pass-then-deepinfra held month-used: the Token Pass credits are '
+                        'used up until the next billing cycle'):
+                    with scratch() as home, routed(home, every):
+                        put_hold()
+                        hand_off(a, 20)
+                        hand_off(b)
+                        r = passed(Commands({('junior-start', a): refuse(refused)}))
+                        expect('provider a continued Vercel session stops only its own hand-off',
+                               (r.commands.made(), r.skips(), f'junior {b} o/r#3' in r.lines),
+                               ([('junior-start', a), ('junior-start', b)],
+                                [f'skip {a} host-refused'], True))
 
             # -- take --
 

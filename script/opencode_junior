@@ -987,11 +987,15 @@ file or route file is exit 1 with nothing on stdout. It starts nothing and write
 is sent as text, not read as a flag.
 
 A refusal of the provider that will not pass by itself in minutes puts a hold on the host that
-`flash_host` names (`script/provider_hold.py` says which refusals do). While it stands, `start`,
-`continue` and `junior-start` of a `vercel/` model, and `drain` while a role, or a queued start's
-own `--model`, is on a `vercel/` model, are refused with exit 2 and one line, `no start on <host>:
-<why> (since <time>); script/opencode_junior probe asks it again`, before a session is minted, a
-request queued, a hand-off used up or opencode run. A run on a gateway of the host neither makes nor
+`flash_host` names (`script/provider_hold.py` says which refusals do). While it stands, a `start`
+or `continue` that names or keeps a `vercel/` model, `junior-start` of a `vercel/` model, and
+`drain` while a role or a queued start's own `--model` is on a `vercel/` model, exit 2 with `no
+start on <host>: <why> (since <time>); script/opencode_junior probe asks it again`, before a
+session is minted, a request queued, a hand-off used up or opencode run. A `start` with no
+`--model` whose capability choice finds only a held provider exits 2 with `no entry for
+<capability> can answer: ... provider <host> held <word>: ...`, writes its waiting mark, and
+`status` prints `start wait <target> <waiting>`; both are the same hold, and a pass counts both
+`host-refused`. A run on a gateway of the host neither makes nor
 meets a hold. While a `vercel/` run lasts, the launcher reads opencode's store (`$OPENCODE_DB`, else
 under `$XDG_DATA_HOME` or `~/.local/share`) every `WATCH_SECONDS`, and ends a run that waits at the
 five-hour limit of the Token Pass, with an `error provider.rate-limit` line and exit 1. A run that
