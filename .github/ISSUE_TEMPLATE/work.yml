@@ -19,14 +19,14 @@ body:
     id: scope
     attributes:
       label: Scope
-      description: The work, bounded so that a lane can finish it.
+      description: The work, bounded so that a lane can finish it: one piece of work. Work that needs several pull requests is split into sub-issues first (nifeos/agent_workflow:skills/writing/one-piece.md).
     validations:
       required: true
   - type: textarea
     id: acceptance
     attributes:
       label: Acceptance
-      description: How the repository's owner judges it done.
+      description: How the repository's owner judges it done. It asks for nothing that can only be known after the merge (nifeos/agent_workflow:skills/writing/one-piece.md).
     validations:
       required: true
   - type: textarea
