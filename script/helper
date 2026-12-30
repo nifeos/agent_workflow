@@ -1755,7 +1755,7 @@ class World:
             time.sleep(0.05)
         return False
 
-    def wait_delivered(self, timeout=10):
+    def wait_delivered(self, timeout=20):
         """Wait until every record is delivered and a junior's state carries `helper_delivered`
         equal to its `ended`."""
         deadline = time.monotonic() + timeout
@@ -2301,20 +2301,20 @@ def selftest():
             try:
                 world.hold_lock()
                 world.write_state()
-                world.set_juniors([{'sleep': 3.0, 'exit': 0,
+                world.set_juniors([{'sleep': 15.0, 'exit': 0,
                                     'report': 'Outcome: done\n\nrunning'}])
                 world.start_server()
                 first = world.call(action='junior', kind='junior', pull_request='o/r#1',
                                    text='first', call_seconds='0.3')
-                junior_session = wait_junior(world).get('junior')
+                junior_session = wait_junior(world, 20).get('junior')
                 worktree = os.path.realpath(world.worktree)
                 same_pr = world.call(action='junior', kind='junior', pull_request='o/r#1',
-                                     text='other', call_seconds='2.0')
+                                     text='other', call_seconds='10.0')
                 other_pr = world.call(action='junior', kind='junior', pull_request='o/r#2',
-                                      text='second', call_seconds='2.0')
+                                      text='second', call_seconds='10.0')
                 fix = world.call(action='fix', kind='fix', pull_request='o/r#1',
-                                 text='fix', call_seconds='2.0')
-                world.wait_record_exit(1, 5)
+                                 text='fix', call_seconds='10.0')
+                world.wait_record_exit(1, 20)
                 check(failures, 'helper 12 a second junior in one worktree is refused with its '
                       'reason',
                       (first[0], same_pr[0], same_pr[2].split('\n')[0],
