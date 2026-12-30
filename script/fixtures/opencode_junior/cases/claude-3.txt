@@ -1,0 +1,4 @@
+claude reviewer holds a slot
+claude reviewer skips the credit reserve
+claude cost is not summed
+claude killed after work

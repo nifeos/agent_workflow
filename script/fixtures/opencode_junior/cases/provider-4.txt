@@ -1,0 +1,13 @@
+provider drain starts a queued start when every role moved
+provider a hold refuses drain while one role is left
+provider a hold refuses drain while a queued start names a Vercel model
+provider a hold refuses drain while the routes are the shipped ones
+provider a refusal of a host no longer set leaves the hold of the one set
+provider a recovered run notes no hold
+provider a recovered run ends a hold from before it
+provider a run that began before a hold does not end it
+provider an error that was answered makes no hold
+provider an error followed by step_finish makes no hold
+provider an error followed by text makes no hold
+provider an error followed by tool_use makes no hold
+provider the last of two errors decides the word
