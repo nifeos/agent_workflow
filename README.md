@@ -808,6 +808,8 @@ Measured by https://github.com/calef/agent-workflow-permission-canary/actions/ru
 | `other-comment-edit` | allowed | allowed | allowed | allowed | allowed | allowed | refused (permission) | allowed | allowed | allowed | refused (permission) | refused (permission) |
 | `auto-merge` | refused (permission) | allowed | allowed | allowed | allowed | allowed | refused (permission) | allowed | refused (permission) | allowed | allowed | refused (permission) |
 
+The `bench-operator` column was measured before its row lost `pull_requests` write (#1064); `pull-request-comment` and `pull-request-review` have not been measured again for it.
+
 ### Known gaps
 
 - `label-create`: every row holding `issues` write or `pull_requests` write creates a label.
@@ -867,6 +869,8 @@ Measured on 2026-12-19 (UTC) from nifeos/agent_workflow@`48901b87b56d` with run 
 | `user-read` | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) |
 | `hooks-read` | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) |
 | `variables-read` | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) |
+
+The `bench-operator` column was measured before its row lost `pull_requests` write (#1064); `pull-request-comment` and `pull-request-review` have not been measured again for it.
 
 Every grant GitHub reported held `metadata: read`.
 
