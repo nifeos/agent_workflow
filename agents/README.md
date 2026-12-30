@@ -6,7 +6,8 @@ it loads. Procedures shared between roles live in `../skills/`; rules live in
 
 A definition may be split into a core, `agents/<role>.md`, and one file for each task under
 `agents/tasks/<role>/`. The core lists its task files. A core may have 16,000 characters, and a
-core with any one of its task files may have 28,000.
+core with any one of its task files may have 28,000. The definitions split this way are
+`senior-engineer` (and its alias `lane`) and `pull-request-reviewer`.
 
 | agent | model | tools | role | loads |
 |---|---|---|---|---|
@@ -52,9 +53,10 @@ one, and its definition is generated from `research-gatherer.md`.
 definition of its role (#42). Every role runs on DeepSeek V4.1 Flash 1214
 (`vercel/deepseek/deepseek-v4.1-flash-1214`, #621). A lane's class picks its reviewers as
 `script/senior_model`'s docstring says, including the four-condition security test: every senior
-lane, whatever its kind, runs on Flash 1214 under opencode, and a security lane's plan and final
-reviews run on Claude Opus. A Flash lane's plan and final reviews are as
-`agents/tasks/senior-engineer/specify.md` step 5 says. `script/lane_tokens` measures the cost; opencode is billed
+lane, whatever its kind, runs on Flash 1214 under opencode, and a security lane's first plan review
+and final reviews run on Claude Opus, and a repeat plan review on Claude Sonnet 5.6. A Flash lane's
+plan and final reviews are as `agents/tasks/senior-engineer/specify.md`
+step 5 says. `script/lane_tokens` measures the cost; opencode is billed
 per token through Vercel AI Gateway, and the Claude scales cost too much. #42 first routed the
 senior roles to Claude Opus 5.5 and the junior roles to Flash 1017; the Claude Code definitions keep
 their own models.
@@ -84,7 +86,8 @@ as `agents/senior-engineer.md` ("The bracket") says.
 
 Which model serves a review comes from `[models.capabilities]` in the repo-owner configuration
 (`agents/repo-owner/config.toml`): the capability names are `plan-review`, `plan-review-again`,
-`code-review`, `security-review` and `low-risk-review`, each an ordered list of entries with
+`code-review`, `security-review`, `security-plan-review-again` and `low-risk-review`, each an
+ordered list of entries with
 `model` or `route`, `non_public` and `runs`. `script/model_capabilities` reads the settings and
 `script/review_wait` chooses the first entry that can answer; its defaults keep every role's model
 and the review models named in `agents/tasks/senior-engineer/specify.md` step 5. The launcher,

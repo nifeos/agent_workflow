@@ -151,7 +151,7 @@ its report, and the hourly sweep routes it.
 | event | action |
 |---|---|
 | `check-failed`, and the log shows a flake or an infrastructure failure (a lost runner, a network timeout, a rate limit, or an `actions/checkout` that could not reach github.com) | re-run the failed jobs once (`gh run rerun <run> --failed`); a second failure on the same check routes as a real one, unless its log still shows the infrastructure signature. A job that failed in checkout did not read the change, so its name is not evidence about it |
-| `behind` or `dirty` with a mechanical cause (main to merge in, a CHANGELOG conflict, a pin bump) | a `junior-engineer`, with a short specification in its brief |
+| `behind` or `dirty` with a mechanical cause (main to merge in, a CHANGELOG conflict, a pin bump) | a `junior-engineer`, with a short specification in its brief. When the pull request is ready and the junior will push a commit after which the final review runs again (a merge with a resolved conflict, a pin bump), the session that starts or hands off the junior first disarms it and makes it a draft (`agents/tasks/senior-engineer/ready-and-arm.md`, "A fix to a ready pull request"), and it gets a new final review |
 
 ## A senior's hand-off
 

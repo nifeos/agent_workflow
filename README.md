@@ -53,12 +53,12 @@ could not be read. CI runs it on every pull request, and a pull request merges o
 `script/starting_context --selftest`, `script/opencode_junior --selftest`,
 `script/opencode_junior check`, `script/orchestrator --selftest`, `script/agent_id --selftest`,
 `script/senior_model --selftest`, `script/pull_request_figures --selftest`,
-`script/stale_lanes --selftest`, `script/review_wait --selftest`, `script/trial_log --selftest`, `script/owner_state --selftest`,
+`script/stale_lanes --selftest`, `script/review_wait --selftest`, `script/helper --selftest`, `script/trial_log --selftest`, `script/owner_state --selftest`,
 `script/lane_tokens --selftest`, `script/dependency_verdict --selftest`,
 `script/merge_records --selftest`, `script/block_edit --selftest`, `script/trial_cost --selftest`,
 `script/pin_drift --selftest`, `script/permission_probe --selftest`,
 `script/pull_request_body --selftest`, `script/post_review --selftest`,
-`script/fleet_owner.py --selftest`,
+`script/fleet_owner.py --selftest`, `script/fleet_claim.py --selftest`,
 `script/close_pull_request --selftest`,
 `script/installation_token --selftest`, `script/app_installations --selftest`,
 `script/sandbox --selftest`, `script/sandbox_egress.py --selftest`,
@@ -218,7 +218,8 @@ do.
 Flash 1214 (`vercel/deepseek/deepseek-v4.1-flash-1214`) (#621). A lane's class picks its reviewers
 as `script/senior_model`'s docstring says, including the four-condition security test: every senior
 lane, whatever its kind, runs on DeepSeek V4.1 Flash 1214 under opencode (`standard`); a security
-lane gets the engineer of every other lane, and its plan and final reviews run on Claude Opus.
+lane gets the engineer of every other lane, its first plan review and final reviews run on Claude
+Opus, and a repeat plan review on Claude Sonnet 5.6.
 A senior lane is still bracketed (#42): the senior writes the specification, the junior carries it
 out, and a fresh senior judges the result, except a small lane that the trial of #768 picks, where
 the senior makes the change itself (`agents/tasks/senior-engineer/hand-off.md`, "Making the change
@@ -239,7 +240,8 @@ Which model serves a review comes from `[models.capabilities]` in the repo-owner
 of `ROLES` (`repo-owner`, `senior-engineer`, `lane`, `pull-request-reviewer`, `junior-engineer`,
 `research-gatherer`, `shepherd`, `technical-writer`, `organization-steward`), `security-engineer`,
 `senior-fallback`, and the review capabilities `plan-review`, `plan-review-again`, `code-review`,
-`security-review` and `low-risk-review`. Each capability is an ordered list of entries, each with
+`security-review`, `security-plan-review-again` and `low-risk-review`. Each capability is an
+ordered list of entries, each with
 `model` or `route` (a role of `[models.routes]`), `non_public` (default false: public work only)
 and `runs` (default 1). `script/model_capabilities` reads the ordered list and chooses the first
 entry that can answer: it may see the work, its runs are not used up, its provider takes calls
@@ -1230,16 +1232,20 @@ Some work stays on Claude:
 - The Claude plan and final reviews of a Flash lane, and the plan and final reviews of a security
   lane. They run under Claude Code on the subscription, never through a gateway. The model comes
   from `[models.capabilities]` in the repo-owner configuration, whose defaults are the models named
-  here: a plan review runs on Claude Sonnet 5.6 unless the lane is security work, and every other
-  review on Claude Opus 5.6, save the final review of a low-risk pull request (documents, issue
-  forms and pins of our own repositories), which runs on DeepSeek V4.1 Flash 1214 (#750).
+  here: a plan review of a lane that is not security work, and a repeat plan review of a security
+  lane (a posted plan review on the same pull request, asking for `security-plan-review-again`),
+  run on Claude Sonnet 5.6; the first plan review of a security lane, a plan review whose history
+  cannot be read and every final review run on Claude Opus 5.6, save the final review of a low-risk
+  pull request (documents, issue forms and pins of our own repositories), which runs on DeepSeek
+  V4.1 Flash 1214 (#750).
   `script/review_wait` picks the model from the capability settings, and reads the class from the
   pull request at its head.
   The launcher runs a reviewer on Claude Opus and refuses every other role on it. The senior of a
   private report is started by the principal on Claude Opus, in a Claude Code session of its own,
   not through the launcher (`skills/queue/SKILL.md`, "Security lanes"). The launcher also accepts
   Claude Sonnet 5.6
-  for a plan review of a lane that is not security work, and refuses it for every other review. A
+  for a plan review of a lane that is not security work or a repeat plan review of a security lane,
+  and refuses it for every other review. A
   review that Opus 5.6 declines runs once more on Opus 5.5 (`script/review_wait`). The brief of a
   final review gets a last line, `Review kind: <line>`, that says whether the review is short or
   full and, for a short one, the commit that the last review read; the reviewer still runs
@@ -1276,6 +1282,28 @@ fleet, or when the launcher died. `chain.log`, beside `pass.log`, has one line f
 what started or `left to a pass: <why>`. The end of a junior or of a review still waits for a pass,
 a shepherd or the session that launched it. `script/orchestrator_pass.py`, "THE CHAIN", states the
 rules.
+
+### Helpers in a slot
+
+With `helpers_per_slot` over 0 in `[host]` of the host's policy file, a detached senior can get a
+plan or final review without ending its session (#890):
+
+```
+script/helper review plan <owner>/<repo>#<N> <worktree>
+script/helper review final <owner>/<repo>#<N> <worktree>
+```
+
+The call asks the helper server beside the senior's session, which runs the review in the senior's
+slot and outside its session. The call prints what `script/review_wait run` prints and exits with
+its status. When the review still runs after 110 seconds, the call exits 76 and asks for the same
+command again; a refusal is `helper: <why>` on standard error, exit 3. A senior that is continued
+or a seat's lane has no server, and neither has a foreground start.
+
+The setting is 0 when absent, so no server starts and nothing changes until a person sets it. Turn
+it off by setting it back to 0, or by removing the key. A checkout older than the key refuses the
+whole policy file (`unknown key`), so every checkout of the host needs this code before a person
+sets it. After that a person may set it to 2 on one host as a trial; #892 turns it on for the
+fleet. Helpers for juniors and the role texts follow in #891 and #892.
 
 ## The orchestrator
 
@@ -1351,6 +1379,18 @@ be powered off`. On `do not power off the host`, read each process that a `still
 with `ps -p <pid>`, and wait until they are gone. Run `stop --now` again only for a run that is not
 already ending. A line with `-` for the session can be a canary, which `script/canary stop` ends.
 
+When a person's `stop` ends with `nothing that the launcher started is running; the host can be
+powered off`, the line before it offers the handover:
+`hand this fleet's pull requests to another fleet: script/orchestrator handover --to <fleet>`.
+`script/orchestrator handover --to <fleet> [<owner>/<repo>#<N>...]` moves the `**Fleet:**` field
+of the named pull requests through `script/pull_request_body fleet`, and with none named selects
+the local fleet's open pull requests in public repositories whose first line starts with `**Lane:**`
+and whose fleet is not already the target. When `--to` names this host's fleet, it takes a named
+pull request of another fleet only when that fleet has shown no activity on any of its open pull
+requests, nor an owner `since`, within 120 minutes, and refuses (exit 3) when the fleet is active.
+It reads only the pull requests of trusted authors, and prints `handover: no pull requests
+selected` when nothing is named and none is selected.
+
 After the boot, `script/orchestrator status` still says `stopped since`, and lists what was
 interrupted, with `(cannot be resumed: <reason>)` after a run that the fleet will not resume by
 itself, as far as the files of the host say. A person can still continue some of them, such as a
@@ -1359,6 +1399,14 @@ again. `start` does not resume an interrupted run yet (nifeos/agent_workflow#387
 pass returns a senior for a junior that `stop` ended, within the limits of
 `script/orchestrator_pass.py`, and the next sweep queues an interrupted review again. No pass
 returns a run listed as `lost`: a person continues it or starts it again.
+
+`script/orchestrator start` refuses while another fleet has been active in the last 60 minutes,
+naming each such fleet and its newest activity time, and writes no gate; `script/orchestrator
+start --confirm-second` prints the same line and starts anyway. A fleet is active when an open
+pull request of it whose first line starts with `**Lane:**` and whose author is trusted has a head
+commit, or an owner line whose owner host is that fleet, under 60 minutes old; comments, reviews
+and body edits do not count (`script/orchestrator_start.py`). A failed read refuses without the
+flag and prints the reason; with the flag it prints it and starts.
 
 To stop the fleet in a hurry, run `script/orchestrator stop --now`: it refuses new starts, signals
 each run at once, and writes the interrupted list before the first signal. For a shutdown of the
@@ -1535,6 +1583,20 @@ both rests and puts its repository first, for up to two seats that end.
 An open issue which an open pull request waits for, itself or through a chain of blockers, puts its
 repository next, for up to two seats in 24 hours, and the cap on unfinished pull requests does not
 hold its lane when the wait is direct or through a chain of at most three native links.
+
+Before a detached issue start, the fleet claims the issue on GitHub (`script/fleet_claim.py`): a
+comment on the issue itself. It reads the live claims first: when the earliest is this fleet's it
+posts nothing and goes on; when it is another fleet's it posts nothing and refuses; otherwise it
+posts a claim, reads the comments back, and deletes its own comment when another fleet's is older.
+A claim counts for 60 minutes from its comment's time; it is not renewed or released, and a handover
+leaves the old fleet's claims live until they end. A refused claim exits 2 before admission. A
+non-detached start reads no claim. A claim is made before admission, so a start that is then
+refused, queued or fails leaves its claim until its 60 minutes end. Another fleet does not start the
+work in that time; the same fleet can. A queued start claims again when `drain` starts it, and is
+dropped when another fleet holds the claim by then or when GitHub cannot be read. A start that goes
+on with a live claim of its own fleet does not renew it. When that claim ends before the lane has a
+pull request that closes the issue, another fleet can claim the issue and start it too.
+
 A ready issue that only merged lane pull requests hold, each saying `Part of` it, gives its
 repository a seat to close it or file the work that is left, and again only after something newer
 or 7 days.
@@ -2358,7 +2420,7 @@ and gives a status or a delivery citation, when the status it declares is termin
 declares a status and names none of the blocks read; otherwise the plan reviewer judges that. Exit
 is 3 on a refusal and 5 when every named block is already terminal at the base commit. The plan
 review runs it in item 7 and makes each `refused` line Blocking
-(`agents/pull-request-reviewer.md`). The block is read at the pull request's base commit from a
+(`agents/tasks/pull-request-reviewer/plan-review.md`). The block is read at the pull request's base commit from a
 nifeos/record checkout: `--record <path>`, or `$NIFE_RECORD`, or `../record`. The rules, the
 output and the exit codes are at the top of the script.
 
@@ -2475,7 +2537,7 @@ items whose reason the owner audits.
 ## Dependency reviews
 
 A Dependabot pull request that is not armed, labelled `dependency-review` or not, waits for a
-`pull-request-reviewer` in dependency mode (`agents/pull-request-reviewer.md`), unless the arm
+`pull-request-reviewer` in dependency mode (`agents/tasks/pull-request-reviewer/dependency-review.md`), unless the arm
 workflow judged that every change in it is ours. The reviewer reads the upstream change between the
 two versions without building or running it, and posts one review that ends with a verdict line.
 `script/dependency_verdict read` gives the verdict at the pull request's current head, counting only
