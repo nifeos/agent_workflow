@@ -132,7 +132,8 @@ of `pass.json` and the words `sonnet`, `sonnet-rests`, `sonnet-held`, `sonnet-el
 provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#689. Provisional, minted 2026-12-28
 (UTC) in nifeos/agent_workflow#820: `SCRATCH`, `Step.clones`, `Step.loose_worktree`,
 `Step.switch_words`, `Step.put_back`, `Step.on_no_branch`, `Step.lane_worktree`, `Step.settle`,
-and the notes `put-back <pull request>` and `would put back <pull request>`.
+and the notes `put-back <pull request>` and `would put back <pull request>`. `Step.review_url`:
+provisional, minted 2026-12-29 (UTC) by lane/950-idle-draft.
 """
 
 import datetime
@@ -451,6 +452,15 @@ class Step:
                    and state.get('model') in self.junior.CLAUDE_SENIORS
                    and self.junior.launcher_running(state['session']))
 
+    def review_url(self, node):
+        """The URL of the newest trusted review of `node` that `stale.opens_review` accepts."""
+        reviews = [(one.get(time) or '', one.get('url'))
+                   for field, time in (('comments', 'createdAt'), ('reviews', 'submittedAt'))
+                   for one in node[field]['nodes']
+                   if self.stale.opens_review(one.get('body') or '')
+                   and self.stale.review_author_trusted(one.get('author'))]
+        return max(reviews, key=lambda review: review[0])[1]
+
     def event(self, kind, node):
         """`(event, what)` of a lane that is due: `what` is what its brief is made of."""
         stale = self.stale
@@ -480,12 +490,7 @@ class Step:
             session = junior[1]
             state = self.junior.read_state(self.junior.session_path(session, '.json')) or {}
             return f"junior {session} {state.get('ended')}{ruled}", ('junior', session)
-        reviews = [(one.get(time) or '', one.get('url'))
-                   for field, time in (('comments', 'createdAt'), ('reviews', 'submittedAt'))
-                   for one in node[field]['nodes']
-                   if stale.opens_review(one.get('body') or '')
-                   and stale.review_author_trusted(one.get('author'))]
-        url = max(reviews, key=lambda review: review[0])[1]
+        url = self.review_url(node)
         return f'{word} {url}{ruled}', ('review', f'{word} {url}')
 
     def brief(self, node, what):
