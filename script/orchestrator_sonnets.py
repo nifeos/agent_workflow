@@ -60,12 +60,14 @@ started since `since` did not move the lane; a run that ended `launcher error` (
 does not count. A dry run prints `would start sonnet <pull request>`, `would release <pull
 request>` and `skip sonnet <pull request> <reason>`. Else the pass writes
 `pass-briefs/sonnet--<owner>--<repo>--<N>.md` and runs `start --agent senior-engineer --parent none
---model <model> --detach --pull-request` with the launcher of the checkout that `run_root` gives,
-in the lane's worktree, and prints `sonnet <session> <pull request>`. The model is the first
-listed entry of `senior-fallback` in `[models.capabilities]` that can answer, read with
-`script/model_capabilities.choose`; `Waiting` is counted `sonnet-waits (<pull request> <waiting>)`
-and the next lane is tried without a start, and `Failure` is counted `sonnet-failed` with the
-message. The
+--detach --pull-request` with the launcher of the checkout that `run_root` gives, in the lane's
+worktree, and prints `sonnet <session> <pull request>`. The start runs with no `--model` so the
+launcher chooses `senior-fallback` and runs its guards (`refuse_fallback_start`'s proof, lock,
+second-senior test and 10-start count). The pass reads `senior-fallback` with
+`script/model_capabilities.choose` only to count `Waiting` as `sonnet-waits (<pull request>
+<waiting>)` and `Failure` as `sonnet-failed` with the message, without a start, and to know the
+model for `SONNET_RUNS`. The model is the first listed entry of `senior-fallback` in
+`[models.capabilities]` that can answer. The
 brief's first line names the review and its URL; or is the junior waiter's output; or says that the
 lane is taken over after the STOP, with the `Plan send-back` lines of trusted authors; or, for the
 end of a named wait, says that the items have merged or closed, to take the blocker lines that name
@@ -828,9 +830,8 @@ def sonnets(round_, passing, free, limit, allowed):
             name = f'{kind}--' + pull_request.replace('/', '--').replace('#', '--') + '.md'
             brief = round_.write_brief(name, text)
             said = round_.begin(['start', worktree, brief, '--agent', 'senior-engineer',
-                                 '--parent', 'none', '--model', model, '--detach',
-                                 '--pull-request', pull_request], round_.count_start(), kind,
-                                pull_request, root)
+                                 '--parent', 'none', '--detach', '--pull-request', pull_request],
+                                round_.count_start(), kind, pull_request, root)
         if said == 'started':
             number += 1
             free -= 1

@@ -87,7 +87,8 @@ ASKED_BY = {'sonnet': SONNET_ASK, 'opus': OPUS_ASK, 'issue': ISSUE_ASK}
 NAMES = {'sonnet': 'Sonnet', 'opus': 'Opus', 'issue': 'ordinary'}
 # a pull request keeps `blocked`; an issue is held with `needs-owner`
 HOLDS = {'sonnet': 'blocked', 'opus': 'blocked', 'issue': 'needs-owner'}
-REFUSED = ('sonnet senior refused: ', 'opus senior refused: ')
+REFUSED = ('sonnet senior refused: ', 'opus senior refused: ',
+           'senior-fallback senior refused: ')
 # per key the published text, where `{name}` stands for that of NAMES
 CAUSES = {
     'worktree': 'the host that runs the pass has no worktree of the lane',

@@ -14569,7 +14569,9 @@ def selftest(junior, module, chosen_part):
 
             def sonnet_starts_in(result):
                 return [call for call in result.commands.calls
-                        if call[2] == 'start' and junior.CLAUDE_SONNET in call]
+                        if call[2] == 'start' and '--model' not in call
+                        and len(call) > 4
+                        and os.path.basename(call[4]).startswith('sonnet--')]
 
             def sonnet_parts(result):
                 return [part for part in result.parts
@@ -14579,10 +14581,10 @@ def selftest(junior, module, chosen_part):
                 return os.path.join(folder(module), 'pass-briefs',
                                     f'sonnet--nifeos--r--{number}.md')
 
-            def sonnet_argv(worktree=tree, number=3, model=junior.CLAUDE_SONNET):
+            def sonnet_argv(worktree=tree, number=3):
                 return [sys.executable, script, 'start', worktree, sonnet_brief(number),
-                        '--agent', 'senior-engineer', '--parent', 'none', '--model',
-                        model, '--detach', '--pull-request', f'nifeos/r#{number}']
+                        '--agent', 'senior-engineer', '--parent', 'none',
+                        '--detach', '--pull-request', f'nifeos/r#{number}']
 
             @contextlib.contextmanager
             def owner_config(text):
@@ -14635,7 +14637,17 @@ def selftest(junior, module, chosen_part):
                         r = passing(gh)
                     expect('sonnet configured senior-fallback model',
                            [call for call in r.commands.calls if call[2] == 'start'],
-                           [sonnet_argv(model='claude-code/claude-opus-5.5')])
+                           [sonnet_argv()])
+
+                with lanes():
+                    gh = Board(lane(comments=[strangers_line, sent_back, stop_comment]))
+                    with owner_config('[[models.capabilities.senior-fallback]]\n'
+                                      'model = "vercel/deepseek/deepseek-v4.1-flash-1017"\n'
+                                      'non_public = true\n'):
+                        r = passing(gh)
+                    expect('sonnet start on a non-Sonnet entry names no model',
+                           [call for call in r.commands.calls if call[2] == 'start'],
+                           [sonnet_argv()])
 
                 with lanes():
                     gh = Board(lane())
@@ -19527,8 +19539,10 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                 expect('ask causes of the real security test',
                        ([asks.cause_of(one) for one in found],
                         [asks.cause_of('sonnet senior refused: ' + one) for one in found],
-                        [asks.cause_of('opus senior refused: ' + one) for one in found]),
-                       (want, want, want))
+                        [asks.cause_of('opus senior refused: ' + one) for one in found],
+                        [asks.cause_of('senior-fallback senior refused: ' + one)
+                         for one in found]),
+                       (want, want, want, want))
 
                 with lanes():
                     gh = Board(lane())
