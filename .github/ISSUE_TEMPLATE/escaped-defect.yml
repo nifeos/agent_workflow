@@ -62,7 +62,7 @@ body:
     id: scope
     attributes:
       label: Scope
-      description: The work, bounded so that a lane can finish it: one piece of work. Work that needs several pull requests is split into sub-issues first (nifeos/agent_workflow:skills/writing/one-piece.md).
+      description: One piece of work, bounded so that a lane can finish it. Work that needs several pull requests is split into sub-issues first (nifeos/agent_workflow:skills/writing/one-piece.md).
     validations:
       required: true
   - type: textarea

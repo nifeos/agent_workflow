@@ -7,9 +7,11 @@ Two lists are not split and are not named by triage: the cleanup issue and a `Ch
 of partsfoundry/crate-workflows (`skills/writing/SKILL.md`, "Filing an issue").
 
 - **Its pull request closes it.** A pull request that carries the whole of its issue says
-  `Closes #N` (or `Closes <owner>/<repo>#N`). A pull request that carries only a part says
-  `Part of #N` and names the issues for the rest. When either is missing, the final review asks
-  for it (`agents/tasks/pull-request-reviewer/code-review.md`).
+  `Closes #N` (or `Closes <owner>/<repo>#N`). `Part of #N` is for a parent of sub-issues, or for an
+  issue with a part left that has no issue of its own yet, and it names the issues for the rest.
+  Once every part left of an issue that is not a parent has its issue, the pull request says
+  `Closes #N` instead. When a `Closes` line or the issues for the rest are missing, the final
+  review asks for them (`agents/tasks/pull-request-reviewer/code-review.md`).
 - **A measurement after the merge is its own issue.** No issue asks in its acceptance for a count
   or measurement that can only be known after its own merge. That measurement is an issue of its
   own, at medium Priority, held with `needs-owner` and a line
@@ -29,7 +31,9 @@ of partsfoundry/crate-workflows (`skills/writing/SKILL.md`, "Filing an issue").
   what it waited for, and closes the original with a comment naming the new issues
   (`agents/tasks/senior-engineer/ready-and-arm.md`). While that pull request has not merged, the
   engineer does not close the original by hand: once every part left has its issue, the pull
-  request says `Closes #N`, and the merge closes it. A parent of sub-issues is not such an original: a merged `Part of` it leaves it open, its open sub-issues carry what is left, and nothing is filed or closed for it.
+  request says `Closes #N`, and the merge closes it. A parent of
+  sub-issues is not such an original: a merged pull request that says `Part of` the parent leaves
+  the parent open, its open sub-issues carry what is left, and nothing is filed or closed for it.
 - **Triage names a breach.** Triage names an open issue whose acceptance asks for a measurement
   after its merge, or whose scope says the work needs several pull requests (for example `each` ...
   `in its own pull request`) while the issue has no sub-issues. The check reads that planned wording

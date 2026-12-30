@@ -313,8 +313,8 @@ after its merge` when the issue's body has no `Waits for:` line and its Acceptan
 phrase that asks for something after the merge (`after the merge`, `after <number>`, `once
 merged`, `posted here` and the like) and a measurement word (`count`, `how many`, `number of`,
 `median`, `percent`, `%`, `sample`, `reported` and the like), and `scope says the work needs
-several pull requests and the issue has no sub-issues` when the Scope field matches `PLANNED`
-(planned wording such as `each` ... `in its own pull request`; a scope that only cites pull
+several pull requests and the issue has no sub-issues` when the Scope field (or `What`) matches `PLANNED`
+(planned wording such as `each` ... `in its own pull request`, or `needs several pull requests`; a scope that only cites pull
 requests is not named) and `sub_issue_count` is 0. `reported here` and `measured here` are
 both such a phrase and such a word, so each counts alone. An issue that is not accepted prints
 `#<number> untrusted intake` and its body is not read. It skips an issue whose title is
@@ -492,7 +492,8 @@ MEASUREMENT = re.compile(
     re.IGNORECASE)
 PLANNED = re.compile(
     r'\beach\s+(?:as\s+)?(?:(?:a|an)\s+|its\s+own\s+)pull\s+request\b'
-    r'|\b(?:in|as)\s+its\s+own\s+pull\s+request\b',
+    r'|\b(?:in|as)\s+its\s+own\s+pull\s+request\b'
+    r'|\bneeds\s+(?:several|two|three|four|five|six)\s+pull\s+requests\b',
     re.IGNORECASE)
 REVISIT_DAYS = 14
 REVISIT_LIMIT = 3
@@ -2011,7 +2012,7 @@ def pieces_reasons(issue):
     body = issue.get('body') or ''
     if acceptance_after_merge(body):
         reasons.append('acceptance asks for a measurement after its merge')
-    scope = field_text(body, ('scope',)) or ''
+    scope = field_text(body, ('scope', 'what')) or ''
     if PLANNED.search(scope) and not issue.get('sub_issue_count', 0):
         reasons.append(
             'scope says the work needs several pull requests and the issue has no sub-issues')
@@ -2478,6 +2479,30 @@ def selftest():
         ('pieces_reasons: ordinary scope',
          pieces_reasons({'body': '### Scope\n\nadd the check\n', 'sub_issue_count': 0}),
          []),
+        ('pieces_reasons: scope says needs several pull requests',
+         pieces_reasons({'body': '### Scope\n\nThis needs several pull requests.\n',
+                         'sub_issue_count': 0}),
+         ['scope says the work needs several pull requests and the issue has no sub-issues']),
+        ('pieces_reasons: What field with planned wording',
+         pieces_reasons({'body': '**What:** Each part lands in its own pull request.\n',
+                         'sub_issue_count': 0}),
+         ['scope says the work needs several pull requests and the issue has no sub-issues']),
+        ('pieces_reasons: each a pull request',
+         pieces_reasons({'body': '### Scope\n\nThe three parts, each a pull request.\n',
+                         'sub_issue_count': 0}),
+         ['scope says the work needs several pull requests and the issue has no sub-issues']),
+        ('acceptance_after_merge: once merged count',
+         acceptance_after_merge(
+             '### Acceptance\n\nOnce merged, the count of runs is posted.\n'),
+         True),
+        ('acceptance_after_merge: when this lands median',
+         acceptance_after_merge(
+             '### Acceptance\n\nWhen this lands, the median is known.\n'),
+         True),
+        ('acceptance_after_merge: reported here',
+         acceptance_after_merge('### Acceptance\n\nThe total is reported here.\n'), True),
+        ('acceptance_after_merge: measured here',
+         acceptance_after_merge('### Acceptance\n\nThe time is measured here.\n'), True),
     ]
     escaped_elements = form_fields(ESCAPED_FORM)
     escaped_values = {
