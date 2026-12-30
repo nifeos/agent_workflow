@@ -7888,6 +7888,30 @@ def selftest(junior, module):
                         seats_of(r), r.parts[-1]),
                        (line, True, [], 'slots-full'))
 
+            with scratch() as home:
+                calef = {
+                    'key': 'secret-scanning:o/r:7',
+                    'source': 'secret-scanning',
+                    'repository': 'o/r',
+                    'number': '7',
+                    'severity': 'critical',
+                    'link': 'https://github.com/o/r/security/secret-scanning/7',
+                    'created_at': ago(days=1),
+                    'status': 'calef',
+                    'text': 'calef o/r 7 critical https://github.com/o/r/security/secret-scanning/7',
+                }
+                os.mkdir(os.path.join(home, 'executive-message.md'))
+                world = World('o/r')
+                world.add('o/r', ready=[])
+                world.security_due = True
+                world.security_found = {'findings': [calef], 'unread': []}
+                r = once(gh=Allowance(world=world))
+                expect('a failed calef write is noted and kept for a later pass',
+                       (r.code,
+                        any(part.startswith('security-calef-failed (') for part in r.parts),
+                        shipped.security_findings.calef_unnotified(folder(module))),
+                       (0, True, [(calef['key'], calef['text'])]))
+
             with scratch():
                 world = World('o/r')
                 world.add('o/r', ready=[])
