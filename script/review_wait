@@ -50,6 +50,9 @@ Name: provisional, `FINAL_BRIEF`, `LEFT_LINE`, `LEFT_NOTE`, `LOW_RISK_LINE`, `LO
 
 Name: provisional, `note_trial`, minted 2026-12-29 (UTC) by lane/879-trial-reviews (#879).
 
+Name: provisional, `PLAN_HEADERS` and `earlier_plan_review`, minted 2026-12-29 (UTC) by
+lane/982-security-plan-review-again (nifeos/agent_workflow#982).
+
 Name: provisional, `GITHUB_RATE_LIMIT`, `RATE_LIMIT_REST_MINUTES`, `github_rate_limit`,
 `read_rate_limit`, `rate_limit_rest` and `rest_until`, minted 2026-12-28 (UTC) by
 lane/797-rate-limit-rest.
@@ -128,8 +131,9 @@ Name: provisional, `review_capability`, `review_choice`, `waiting_copy`, `post_c
    line counts only from an author whose review counts, and in that author's own text.
 
    A next run starts with at least `LEAST_SECONDS` of the timeout left. With under
-   `REVIEW_SECONDS` left, a run of the first entry of `plan-review` or a low-risk run does not
-   start the next entry here, and the review goes on the queue. When no entry can answer
+   `REVIEW_SECONDS` left, a run of the first entry of `plan-review` or `security-plan-review-again`
+   or a low-risk run does not start the next entry here, and the review goes on the queue. When no
+   entry can answer
    (`Waiting`), a lasting result (`only_lasting`: at least one reason is a run limit and every
    reason is a run limit, privacy, snapshot or the #876 Sonnet rule) is `review-missing` and drops
    the entry; otherwise the review waits on the queue with `waiting_rest()`. A start that has no
@@ -145,7 +149,7 @@ Name: provisional, `review_capability`, `review_choice`, `waiting_copy`, `post_c
 | 4 | `event <pr> review-queued <position> (<reason>)` or `event <pr> review-queued running` | no slot was free, so the review waits on this host and `next` starts it, or a process runs it already: the wait stays standing |
 | 4 | `event <pr> review-queued <position> (added)` | from `add`: the review waits on this host and `next` starts it |
 | 4 | `event <pr> review-queued <position> (no model can answer for <capability>: <message>)` | no entry of the capability can answer now: the entry waits on the queue with its reason, `rest_until = waiting_rest()`, and `next` tries it again later; no failure, and no shepherd |
-| 4 | `event <pr> review-queued <position> (<model> ended without a review)` | a run of the first entry of `plan-review` or a low-risk run left no review and under `REVIEW_SECONDS` of the timeout is left: the review waits and `next` starts it; no failure, and no shepherd |
+| 4 | `event <pr> review-queued <position> (<model> ended without a review)` | a run of the first entry of `plan-review` or `security-plan-review-again`, or a low-risk run, left no review and under `REVIEW_SECONDS` of the timeout is left: the review waits and `next` starts it; no failure, and no shepherd |
 | 4 | `event <pr> review-queued <position> (the pull request is not low-risk now)` | the same, for a review that does not count |
 | 1 | a message on stderr | bad usage, GitHub did not answer, or the state could not be read, or the trusted reviewers or the edit record could not be read; from `add`, also a review that cannot be queued or a caller that may not add it |
 
@@ -173,19 +177,23 @@ review_bots`); any other author's is ignored, and so is one whose text is not it
 # THE MODEL
 
 A review asks for a capability (`plan-review`, `plan-review-again`, `code-review`,
-`security-review`, `low-risk-review`) and `[models.capabilities]` in the repo-owner configuration
-lists the models that have it, in order (`script/model_capabilities`). Each entry is a `model` or a
-`route` (a role of `[models.routes]`), `non_public` (default false: public work only) and `runs`
-(default 1). `review_capability(brief, run=None, pr=None)` gives `(capability, why)`:
-`security_shown` is asked first, on the pull request waited on and on the one that the brief names,
-for every brief form; a reason, or a read that fails, gives `security-review`. Only when both give
-None are the brief form, the review history and the class looked at: a brief that is not one
-plan/final line is `code-review`, `the brief is not one plan line`; a brief naming another pull
-request is `code-review`, `the brief names <named>`; a final brief is `low-risk-review`, `it is
-low-risk` when `class_refusal` gives None, else `code-review` with its reason; a plan brief is
-`plan-review-again` with `<url> reviewed it already` when `earlier_review` finds a final review,
-else `plan-review`. A read that fails is `code-review` with the reason. A `run` of None is
-`trust.gh`.
+`security-review`, `security-plan-review-again`, `low-risk-review`) and `[models.capabilities]` in
+the repo-owner configuration lists the models that have it, in order (`script/model_capabilities`).
+Each entry is a `model` or a `route` (a role of `[models.routes]`), `non_public` (default false:
+public work only) and `runs` (default 1). `review_capability(brief, run=None, pr=None)` gives
+`(capability, why)`: the security test (`security_shown`) is asked first, on the pull request waited
+on and on the one that the brief names, for every brief form; a read that fails gives
+`security-review`, `the security test cannot be read: <error>`. A reason on a plan brief reads the
+history with `earlier_plan_review`: a posted plan review gives `security-plan-review-again`,
+`<url> reviewed it already`; none, or a read that fails (`the review history cannot be read:
+<error>`), gives `security-review` with the reason or the failure. A final brief and every other
+security brief give `security-review` with the reason. Only when the test gives None are the brief
+form, the review history and the class looked at: a brief that is not one plan/final line is
+`code-review`, `the brief is not one plan line`; a brief naming another pull request is
+`code-review`, `the brief names <named>`; a final brief is `low-risk-review`, `it is low-risk` when
+`class_refusal` gives None, else `code-review` with its reason; a plan brief is `plan-review-again`
+with `<url> reviewed it already` when `earlier_review` finds a final review, else `plan-review`. A
+read that fails is `code-review` with the reason. A `run` of None is `trust.gh`.
 
 `review_choice(brief, run=None, pr=None, tried=None, keep=None, providers=None)` gives the
 `choose` dict of `script/model_capabilities` with `why` and the `tried` list it used. It calls
@@ -202,7 +210,8 @@ not move between models. A `Waiting` propagates.
 `choose` takes the first entry that `availability` says can answer: its trailer is the low-risk
 snapshot for a `low-risk-review` entry whose route is `pull-request-reviewer`; no other tried key
 of the same trailer already ran for `low-risk-review`; `claude-code/claude-sonnet-5.6` is only the
-first entry of `plan-review`; `non_public` permits the work; the entry's `runs` are not used up;
+first entry of `plan-review` or of `security-plan-review-again`; `non_public` permits the work; the
+entry's `runs` are not used up;
 and its provider takes calls (`vercel/` is held when `script/provider_hold.py` holds the policy's
 `flash_host`; `claude-code/` is skipped when `claude-usage.json` beside the state file, under
 `CLAUDE_USAGE_HOURS` old, says rejected or a full week). When none can answer, `Waiting` names
@@ -211,7 +220,13 @@ reason is lasting; that is `review-missing` and drops the entry, otherwise the r
 
 `review_model(brief, run=None, pr=None)` gives `(first_model, why)` for the first listed entry of
 the capability, ignoring availability, because the launcher asks it whether a model may serve the
-brief's class; it raises `Failure(str(Waiting))` when the capability lists no entry.
+brief's class; it raises `Failure(str(Waiting))` when the capability lists no entry. For a plan
+brief it asks the security test first: a reason reads the history with `earlier_plan_review` and
+gives `security-plan-review-again` when one exists, else `security-review`; a failed security test
+gives `security-review` with `the review history or the security test cannot be read: <error>`, and
+a failed history read after a security reason gives `security-review` with `the review history
+cannot be read: <error>`; when the test gives None the non-security path is `plan-review-again` or
+`plan-review`, and a failed read is `code-review`.
 `with_model` returns `(launcher_args, choice)`: a named model that is not listed for the
 capability and work is refused (exit 1, no launcher run); a listed named model is kept; an
 unnamed one is chosen by `review_choice`, and a `Waiting` leaves the arguments alone and returns
@@ -229,7 +244,13 @@ owner's seat for its own repository, or from a waiting choice held with no model
 `capability`, `waiting`, `tried` and `rest_until = waiting_rest()`). The check keeps an agent to
 its role. It is no barrier against a process of the same user, which can write the state file.
 
-A refusal of the parent, the form or the model, a disk refusal and a paused fleet are not kept. The
+A refusal of the parent, the form or the model, a disk refusal and a paused fleet are not kept, and
+a refused helper (`helper not admitted`) is not kept either: it exits 3 and leaves no entry.
+`review_request` accepts the four options of `START_OPTIONS`, each required, and one `--slot
+<session>` more, whose value it checks against `SESSION_FORM` and leaves out of the entry. A start
+with `--slot` is held in the list while it runs, and any other start of that review answers
+`review-queued running`; an entry that goes on the queue later starts without `--slot`, in a slot
+of its own. The
 entry holds the brief's text, so its file may be deleted, and fixed fields, never a command line.
 The start is rebuilt from them, always as `start <worktree> <brief copy> --agent
 pull-request-reviewer --parent <parent> --model <model> --line --timeout <timeout>`. A run whose
@@ -354,7 +375,10 @@ and may make a short review full (`agents/pull-request-reviewer.md`, "Method", s
   leaves the class is caught by the senior, who runs `class` before the arming
   (`agents/tasks/senior-engineer/ready-and-arm.md`, "Ready and arm").
 - Until #876 a `claude-code/claude-sonnet-5.6` entry works only as the first entry of
-  `plan-review`; `script/model_capabilities` skips it everywhere else.
+  `plan-review` or of `security-plan-review-again`; `script/model_capabilities` skips it everywhere
+  else.
+- A lane that becomes security work after a plan review on Sonnet counts as reviewed, so its next
+  plan review is a repeat and runs on Sonnet; its final review runs on Opus.
 - The agent ledger still has no effort and no panel (#876): `effort` is null and a capability
   entry names one model.
 - A listed model needs a `[models.trailers]` row and an opencode definition, or the launcher
@@ -453,6 +477,7 @@ ADD_TIMEOUT = 3000
 ALWAYS_SHORT = ('nifeos/agent_workflow', 'partsfoundry/crate-workflows')
 # How a line of a final review's heading opens, and the two verdicts that allow a short one.
 FINAL_HEADER = '# Review of'
+PLAN_HEADERS = ('# Plan review of', '# Plan re-review of')
 SHOULD_FIX = 'merge after the should-fix items'
 AS_IS = 'merge as is'
 VERDICT = re.compile(r'^\*\*Verdict:\*\*(.*)$', re.MULTILINE)
@@ -800,6 +825,20 @@ def earlier_review(data):
     return None
 
 
+def earlier_plan_review(data):
+    """The URL (`-` when empty) of a plan review in `data`, what `fetch_pull_request` gives, by
+    an author whose review counts (`author_counts`); None when there is none. One of the first
+    three lines of its body opens with a heading in `PLAN_HEADERS`. Who edited it since does not
+    matter: the pull request was reviewed."""
+    for field in ('comments', 'reviews'):
+        for item in data.get(field) or []:
+            if any(line.lstrip().startswith(PLAN_HEADERS)
+                   for line in (item.get('body') or '').split('\n')[:3]) \
+                    and author_counts(item.get('user')):
+                return item.get('html_url') or '-'
+    return None
+
+
 def flash_models():
     """The models that a low-risk final review may run on, the one that it starts on first: the
     model that this host routes a reviewer to, where that is the snapshot of the launcher's
@@ -887,6 +926,7 @@ def review_capability(brief, run=None, pr=None):
     named_any = _brief_pull_request(brief)
     if named_any is not None and (not refs or refs[0].lower() != named_any.lower()):
         refs.append(named_any)
+    security_why = None
     for ref in refs:
         try:
             use = run if run is not None else trust_gh()
@@ -894,8 +934,22 @@ def review_capability(brief, run=None, pr=None):
         except Exception as error:
             return 'security-review', ('the security test cannot be read: '
                                        + one_line(str(error) or type(error).__name__))
-        if why is not None:
-            return 'security-review', why
+        if why is not None and security_why is None:
+            security_why = why
+    if security_why is not None:
+        plan = PLAN_BRIEF.fullmatch(brief)
+        if plan is not None:
+            named = '{}/{}#{}'.format(*plan.groups())
+            if pr is None or named.lower() == pr.lower():
+                try:
+                    url = earlier_plan_review(fetch_pull_request(named))
+                except Exception as error:
+                    return 'security-review', (
+                        'the review history cannot be read: '
+                        + one_line(str(error) or type(error).__name__))
+                if url is not None:
+                    return 'security-plan-review-again', f'{url} reviewed it already'
+        return 'security-review', security_why
     final = FINAL_BRIEF.fullmatch(brief)
     found = final or PLAN_BRIEF.fullmatch(brief)
     if not found:
@@ -941,16 +995,36 @@ def review_model(brief, run=None, pr=None):
                 capability = 'code-review'
         else:
             try:
-                url = earlier_review(fetch_pull_request(named))
-                if url is not None:
-                    capability, why = 'plan-review-again', f'{url} reviewed it already'
-                else:
-                    why = security_shown(named, run or trust_gh())
-                    capability = 'security-review' if why is not None else 'plan-review'
+                why = security_shown(named, run or trust_gh())
             except Exception as error:
-                capability = 'code-review'
+                capability = 'security-review'
                 why = ('the review history or the security test cannot be read: '
-                       + one_line(str(error)))
+                       + one_line(str(error) or type(error).__name__))
+            else:
+                if why is not None:
+                    try:
+                        url = earlier_plan_review(fetch_pull_request(named))
+                    except Exception as error:
+                        capability = 'security-review'
+                        why = ('the review history cannot be read: '
+                               + one_line(str(error) or type(error).__name__))
+                    else:
+                        if url is not None:
+                            capability = 'security-plan-review-again'
+                            why = f'{url} reviewed it already'
+                        else:
+                            capability = 'security-review'
+                else:
+                    try:
+                        url = earlier_review(fetch_pull_request(named))
+                        if url is not None:
+                            capability, why = 'plan-review-again', f'{url} reviewed it already'
+                        else:
+                            capability, why = 'plan-review', None
+                    except Exception as error:
+                        capability = 'code-review'
+                        why = ('the review history or the security test cannot be read: '
+                               + one_line(str(error) or type(error).__name__))
     mc = load_model_capabilities()
     try:
         entries = mc.entries(capability)
@@ -1351,16 +1425,20 @@ def review_request(pr, launcher_args):
     if launcher_args[:1] != ['start'] or len(launcher_args) < 3 \
             or launcher_args[1].startswith('--') or launcher_args[2].startswith('--'):
         return None
-    options, line, rest = {}, False, launcher_args[3:]
+    options, line, slot, rest = {}, False, None, launcher_args[3:]
     while rest:
         if rest[0] == '--line' and not line:
             line, rest = True, rest[1:]
         elif rest[0] in START_OPTIONS and rest[0] not in options and len(rest) > 1:
             options[rest[0]], rest = rest[1], rest[2:]
+        elif rest[0] == '--slot' and slot is None and len(rest) > 1:
+            slot, rest = rest[1], rest[2:]
         else:
             return None
     if not line or len(options) != len(START_OPTIONS) \
             or options['--agent'] != 'pull-request-reviewer':
+        return None
+    if slot is not None and not re.fullmatch(load_launcher().SESSION_FORM, slot):
         return None
     orchestrator = load_orchestrator()
     try:
@@ -1549,8 +1627,8 @@ def run_reviewer(pr, launcher_args, entry=None, choice=None):
             if entry is not None:
                 entry['requested'] = since
         elapsed = time.monotonic() - began
-        if (capability == 'plan-review' and _is_first_entry(capability, current_choice)) \
-                or low_risk_run:
+        if (capability in ('plan-review', 'security-plan-review-again')
+                and _is_first_entry(capability, current_choice)) or low_risk_run:
             left = seconds_left(original_args, elapsed)
             if left is not None and left < REVIEW_SECONDS:
                 if entry is not None:
@@ -2534,6 +2612,32 @@ def selftest_queue(check, home):
                            measure=lambda _path: 1000)
         orchestrator.release(session, state_path())
         check('15: kept', entries(), [entry()])
+
+        # 15: a start with `--slot` is held while it runs, a second start of the same review
+        # gets `running`, and a refused helper exits 3 and leaves no entry.
+        fresh()
+        slot_args = arguments() + ['--slot', session]
+        made = review_request(pr, slot_args)
+        check('15: --slot is accepted, once, and left out of the entry',
+              (made is not None, made is not None and 'slot' not in made,
+               review_request(pr, slot_args + ['--slot', session]),
+               review_request(pr, arguments() + ['--slot', 'not-a-session'])),
+              (True, True, None, None))
+        held = orchestrator.hold_review(made, os.getpid()) if made is not None else None
+        code, out, _err = run(slot_args)
+        check('15: a start with --slot is held while it runs',
+              (held, code, out, ran),
+              ('new', 4, [f'event {pr} review-queued running'], []))
+        if made is not None:
+            orchestrator.drop_review(pr, os.getpid())
+        fresh()
+        replies.append((1, 'opencode_junior: helper not admitted (helpers full 1/1 for '
+                           f'{session}); a helper is never queued\n'))
+        code, out, _err = run(slot_args)
+        check('15: a refused helper exits 3 and leaves no entry',
+              (code, entries(), out),
+              (3, [], [f'event {pr} review-refused opencode_junior: helper not admitted '
+                       f'(helpers full 1/1 for {session}); a helper is never queued']))
 
         # 16: the read after the reviewer fails once.
         queue_one()
@@ -3696,6 +3800,7 @@ def selftest_flash(check, queue):
 def selftest_choice(check, queue):
     """The capability choice, named models, waits and keeps, with the fakes and helpers of
     `selftest_queue`, whose locals are `queue`."""
+    global time
     (launcher, orchestrator, pr, pr2, pr3, reviewed, member, old, between, full, done, ran,
      shepherds, replies, reads, states_of_review, asked_gh, pull_labels, fresh, save, entry,
      entries, arguments, run, call, queue_one, add, park, missing, posted_choices, repo_private,
@@ -3768,11 +3873,86 @@ def selftest_choice(check, queue):
     fresh()
     pull_labels.append('security')
     replies.append(done)
-    states_of_review.append(reviewed)
+    states_of_review.append({})
     code, _out, err = run(arguments(model=sonnet, text=plan))
     check('named Sonnet refused for a security pull request',
           (code, ran, f'review_wait: {sonnet} is not listed for security-review' in err,
            entries()), (1, [], True, []))
+
+    # A repeat plan review of a security lane runs on Sonnet; the first and the final on Opus.
+    prior = {'comments': [{'created_at': old, 'body': '# Plan review of o/r#1\n\nLooks right.',
+                           'html_url': 'https://r/prior', 'user': member}]}
+    fresh()
+    pull_labels.append('security')
+    replies.append(done)
+    states_of_review.extend([{}, reviewed])
+    code, _out, err = run(unnamed(plan))
+    check('security plan review: the first plan review runs on Opus',
+          (code, models(), posted_choices[-1][1] if posted_choices else '',
+           f'review_wait: {opus}: it carries the security label' in err),
+          (0, [opus], f'Model choice for security-review: {opus} ran.', True))
+    fresh()
+    pull_labels.append('security')
+    replies.append(done)
+    states_of_review.extend([prior, reviewed])
+    code, _out, _err = run(unnamed(plan))
+    check('security plan review: a repeat plan review runs on Sonnet',
+          (code, models(), posted_choices[-1][1] if posted_choices else ''),
+          (0, [sonnet],
+           f'Model choice for security-plan-review-again: {sonnet} ran.'))
+    fresh()
+    pull_labels.append('security')
+    replies.append(done)
+    states_of_review.append(reviewed)
+    code, _out, _err = run(unnamed(final))
+    check('security final review: runs on Opus',
+          (code, models(), posted_choices[-1][1] if posted_choices else ''),
+          (0, [opus], f'Model choice for security-review: {opus} ran.'))
+    fresh()
+    pull_labels.append('security')
+    replies.append(done)
+    states_of_review.extend([Failure('review_wait: gh could not read o/r#1'), reviewed])
+    code, _out, err = run(unnamed(plan))
+    check('security plan review: an unreadable history runs on Opus',
+          (code, models(), posted_choices[-1][1] if posted_choices else '',
+           'the review history cannot be read' in err),
+          (0, [opus], f'Model choice for security-review: {opus} ran.', True))
+    fresh()
+    pull_labels.append('security')
+    replies.extend([done, done])
+    states_of_review.extend([prior, prior, prior, reviewed])
+    code, _out, _err = run(unnamed(plan))
+    check('security plan review: Sonnet leaves no review, Opus runs',
+          (code, models(), ENDED_NOTE.format(model=sonnet, fallback=opus) in ran[1][1],
+           posted_choices[-1][1] if posted_choices else ''),
+          (0, [sonnet, opus], True,
+           f'Model choice for security-plan-review-again: {opus} ran. Earlier entries did not '
+           f'answer: {sonnet}: its limit of 1 run(s) is reached'))
+    real_time, clock = time, [0]
+    time = types.SimpleNamespace(monotonic=lambda: clock[0])
+    real_launcher = run_launcher
+    took = [2300]
+
+    def timed_launcher(args):
+        got = real_launcher(args)
+        clock[0] += took.pop(0)
+        return got
+
+    globals()['run_launcher'] = timed_launcher
+    try:
+        fresh()
+        pull_labels.append('security')
+        replies.append(done)
+        states_of_review.extend([prior, prior])
+        code, out, _err = run(unnamed(plan))
+        queued = entries()[0] if entries() else {}
+        check('security plan review: under 900 seconds queues on Sonnet',
+              (code, out, queued.get('model'), queued.get('tried')),
+              (4, [f'event {pr} review-queued 1 ({sonnet} ended without a review)'],
+               sonnet, [sonnet]))
+    finally:
+        time = real_time
+        globals()['run_launcher'] = real_launcher
     fresh()
     pull_body[0] = 'Security: no\nSenior made the change: yes'
     replies.append(done)
@@ -4702,6 +4882,14 @@ def selftest_model(check, posted, member, stranger):
             ('a final heading on line 4', 'a\nb\nc\n# Review of o/r#9', (sonnet, None))):
         ask(f'{label} by a member', want, comments=[said(heading)])
         ask(f'{label} as a pull request review', want, reviews=[said(heading)])
+    ask('a plan review of a security pull request',
+        (opus, 'it carries the security label'), read=node(labels=('security',)))
+    ask('a repeat plan review of a security pull request',
+        (sonnet, 'c/1 reviewed it already'),
+        comments=[said('# Plan review of o/r#9')], read=node(labels=('security',)))
+    ask('a plan review by a stranger of a security pull request',
+        (opus, 'it carries the security label'),
+        comments=[said('# Plan review of o/r#9', stranger)], read=node(labels=('security',)))
     ask('an edited final review still counts', reviewed,
         comments=[{**said('# Review of o/r#9'), 'altered': True}])
     ask('a review by a stranger', (sonnet, None),
@@ -4724,12 +4912,40 @@ def selftest_model(check, posted, member, stranger):
         ask_capability('the history cannot be read',
                        ('code-review', 'the review history cannot be read: '
                         'review_wait: gh could not read o/r#9'))
+        ask('the history cannot be read on a security pull request',
+            (opus, 'the review history cannot be read: '
+                   'review_wait: gh could not read o/r#9'),
+            read=node(labels=('security',)))
+        ask_capability('the history cannot be read on a security pull request',
+                       ('security-review', 'the review history cannot be read: '
+                        'review_wait: gh could not read o/r#9'),
+                       read=node(labels=('security',)))
     finally:
         globals()['fetch_pull_request'] = real_fetch
 
     # review_capability: security first, for every brief form.
     ask_capability('a first plan review', ('plan-review', None))
     ask_capability('the security label', ('security-review', 'it carries the security label'),
+                   read=node(labels=('security',)))
+    ask_capability('a first plan review of a security pull request',
+                   ('security-review', 'it carries the security label'),
+                   read=node(labels=('security',)))
+    for label, heading in (('a plan review', '# Plan review of o/r#9'),
+                           ('a plan re-review', '# Plan re-review of o/r#9')):
+        ask_capability(f'{label} on a security pull request',
+                       ('security-plan-review-again', 'c/1 reviewed it already'),
+                       comments=[said(heading)], read=node(labels=('security',)))
+        ask_capability(f'{label} on a security pull request as a pull request review',
+                       ('security-plan-review-again', 'c/1 reviewed it already'),
+                       reviews=[said(heading)], read=node(labels=('security',)))
+    ask_capability('a plan review by a stranger on a security pull request',
+                   ('security-review', 'it carries the security label'),
+                   comments=[said('# Plan review of o/r#9', stranger)],
+                   read=node(labels=('security',)))
+    ask_capability('a final brief with a plan review on a security pull request',
+                   ('security-review', 'it carries the security label'),
+                   text=brief.replace('plan', 'final'),
+                   comments=[said('# Plan review of o/r#9')],
                    read=node(labels=('security',)))
     ask_capability('a two-line brief on a security pull request',
                    ('security-review', 'it carries the security label'),

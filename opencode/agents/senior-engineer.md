@@ -76,8 +76,9 @@ itself, and the final review is Claude's, in a session of its own.
 
 The lane's class picks its reviewers: `script/senior_model <class>` states it, and its docstring
 states the four-condition security test. Every senior lane, whatever its kind, runs on DeepSeek
-V4.1 Flash 1214 under opencode; a security lane has the engineer of every other lane, and its plan
-and final reviews run on Claude Opus. A standard senior
+V4.1 Flash 1214 under opencode; a security lane has the engineer of every other lane, and its
+first plan review and the final reviews run on Claude Opus, and a repeat plan review on Claude
+Sonnet 5.6. A standard senior
 starts with `script/opencode_junior start <worktree> <brief> --agent senior-engineer --parent
 <uuid> --detach --pull-request <owner>/<repo>#<N>` (or `--agent lane`), and the launcher runs
 `script/opencode_junior wait <session>` and routes its exit.
