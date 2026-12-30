@@ -40,8 +40,9 @@ reviewer's definition says too. A run that read it is thrown away, and so is one
 no whole review, or used no reasoning token; the pair rests and runs again. After `TRIES` such runs
 the pair is `held`: it does not count, the next pair takes its place, and `again`, which a person
 runs as for the other commands that start runs, puts it at the end of the list with its tries back.
-A start that the launcher refuses is no run, except one that says a review on DeepSeek is refused
-(`DEEPSEEK_REFUSED`): that counts as a run that was thrown away.
+A start that the launcher refuses is no run, except one that says a review on
+`gateway/deepseek-v4.1-flash-max` is refused (`DEEPSEEK_REFUSED`): that counts as a run that was
+thrown away.
 
 A review that stands is posted on the issue of the trial as one comment with the link to Claude's.
 Each line is quoted, so that none can be read as a line of ours, and a name after `@` notifies
@@ -118,7 +119,7 @@ REVIEW_URL = re.compile(r'https://github\.com/[^/\s]+/[^/\s]+/pull/[0-9]+'
                         r'#pullrequestreview-([0-9]+)')
 # A refusal of the launcher after which the pair need not rest.
 SOON = re.compile(r'not admitted \(|the fleet is paused since')
-DEEPSEEK_REFUSED = 'a review on DeepSeek is refused:'
+DEEPSEEK_REFUSED = f'a review on {MODEL} is refused:'
 OWN_LINE = '# Trial review of {pull_request} at {commit:.7} (base {base:.7})'
 BRIEF = '''final https://github.com/{repository}/pull/{number}
 dry-run

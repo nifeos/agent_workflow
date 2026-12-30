@@ -13362,10 +13362,26 @@ def selftest(junior, module):
                 return os.path.join(folder(module), 'pass-briefs',
                                     f'sonnet--nifeos--r--{number}.md')
 
-            def sonnet_argv(worktree=tree, number=3):
+            def sonnet_argv(worktree=tree, number=3, model=junior.CLAUDE_SONNET):
                 return [sys.executable, script, 'start', worktree, sonnet_brief(number),
                         '--agent', 'senior-engineer', '--parent', 'none', '--model',
-                        junior.CLAUDE_SONNET, '--detach', '--pull-request', f'nifeos/r#{number}']
+                        model, '--detach', '--pull-request', f'nifeos/r#{number}']
+
+            @contextlib.contextmanager
+            def owner_config(text):
+                """A temporary `REPO_OWNER_CONFIG` for one case."""
+                home = os.path.dirname(os.environ['XDG_STATE_HOME'])
+                path = os.path.join(home, 'capabilities.toml')
+                with open(path, 'w', encoding='utf-8') as f:
+                    f.write(text)
+                before = os.environ.pop('REPO_OWNER_CONFIG', None)
+                os.environ['REPO_OWNER_CONFIG'] = path
+                try:
+                    yield path
+                finally:
+                    os.environ.pop('REPO_OWNER_CONFIG', None)
+                    if before is not None:
+                        os.environ['REPO_OWNER_CONFIG'] = before
 
             def entries():
                 return memory().get('sonnets', {})
@@ -13392,6 +13408,28 @@ def selftest(junior, module):
                     got = [len(sonnet_starts_in(passing(gh, at=later(minutes))))
                            for minutes in (1, 61, 600)]
                 expect('sonnet again while its senior runs', got, [0, 0, 0])
+
+            with lanes():
+                gh = Board(lane(comments=[strangers_line, sent_back, stop_comment]))
+                with owner_config('[[models.capabilities.senior-fallback]]\n'
+                                  'model = "claude-code/claude-opus-5.5"\n'
+                                  'non_public = true\n'):
+                    r = passing(gh)
+                expect('sonnet configured senior-fallback model',
+                       [call for call in r.commands.calls if call[2] == 'start'],
+                       [sonnet_argv(model='claude-code/claude-opus-5.5')])
+
+            with lanes():
+                gh = Board(lane())
+                with owner_config('[[models.capabilities.senior-fallback]]\n'
+                                  'model = "claude-code/claude-opus-5.5"\n'
+                                  'non_public = false\n'):
+                    r = passing(gh)
+                expect('sonnet waiting counted without a start',
+                       ([call for call in r.commands.calls if call[2] == 'start'],
+                        sonnet_parts(r)),
+                       ([], [f'sonnet-waits 1 ({sonnet_pr} no entry for senior-fallback can '
+                             'answer: claude-code/claude-opus-5.5: it may see public text only)']))
 
             with lanes():
                 gh = Board(lane())
