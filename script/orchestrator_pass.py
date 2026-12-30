@@ -16197,95 +16197,96 @@ def selftest(junior, module, chosen_part):
                         reads.extend(gh.item_reads)
                     return rows_of()
 
-            labeler_actor = {'__typename': 'Bot', 'login': 'github-actions'}
-            ruled_event_0830 = {'createdAt': '2026-12-01T08:30:00Z', 'actor': labeler_actor,
-                                'label': {'name': 'needs-architect'}}
-            ruled_event_1050 = {'createdAt': '2026-12-01T10:50:00Z', 'actor': labeler_actor,
-                                'label': {'name': 'needs-architect'}}
-            ruled_event_1120 = {'createdAt': '2026-12-01T11:20:00Z', 'actor': labeler_actor,
-                                'label': {'name': 'needs-architect'}}
+            if chosen_part == 'standing':
+                labeler_actor = {'__typename': 'Bot', 'login': 'github-actions'}
+                ruled_event_0830 = {'createdAt': '2026-12-01T08:30:00Z', 'actor': labeler_actor,
+                                    'label': {'name': 'needs-architect'}}
+                ruled_event_1050 = {'createdAt': '2026-12-01T10:50:00Z', 'actor': labeler_actor,
+                                    'label': {'name': 'needs-architect'}}
+                ruled_event_1120 = {'createdAt': '2026-12-01T11:20:00Z', 'actor': labeler_actor,
+                                    'label': {'name': 'needs-architect'}}
 
-            with lanes(seniors=False):
-                agent, _owner = idle_senior()
-                want_argv = idle_argv(agent)
-                gh = Board(idle_lane_of(
-                    labels=['needs-architect'],
-                    comments=[said('Ask: which?', 8, 10), said('Ruling: go on.', 8, 20)],
-                    timelineItems=[ruled_event_0830]))
-                r = passing(gh)
-                first_run = (idle_starts_in(r),
-                             (contents(idle_brief()) or '-').splitlines()[-1])
-            with lanes(seniors=False):
-                idle_senior()
-                gh = Board(idle_lane_of(
-                    labels=['needs-architect', 'needs-bench'],
-                    comments=[said('Ask: which?', 8, 10), said('Ruling: go on.', 8, 20)],
-                    timelineItems=[ruled_event_0830]))
-                blocked_run = passing(gh)
-            expect('a ruled labeler hold: the returning senior starts',
-                   (first_run, idle_starts_in(blocked_run)),
-                   (([want_argv], may_not_arm('needs-architect')), []))
+                with lanes(seniors=False):
+                    agent, _owner = idle_senior()
+                    want_argv = idle_argv(agent)
+                    gh = Board(idle_lane_of(
+                        labels=['needs-architect'],
+                        comments=[said('Ask: which?', 8, 10), said('Ruling: go on.', 8, 20)],
+                        timelineItems=[ruled_event_0830]))
+                    r = passing(gh)
+                    first_run = (idle_starts_in(r),
+                                 (contents(idle_brief()) or '-').splitlines()[-1])
+                with lanes(seniors=False):
+                    idle_senior()
+                    gh = Board(idle_lane_of(
+                        labels=['needs-architect', 'needs-bench'],
+                        comments=[said('Ask: which?', 8, 10), said('Ruling: go on.', 8, 20)],
+                        timelineItems=[ruled_event_0830]))
+                    blocked_run = passing(gh)
+                expect('a ruled labeler hold: the returning senior starts',
+                       (first_run, idle_starts_in(blocked_run)),
+                       (([want_argv], may_not_arm('needs-architect')), []))
 
-            with lanes():
-                want_argv = sonnet_argv()
-                gh = Board(lane(
-                    labels=['needs-architect'],
-                    comments=[stop_comment, said('Ask: which?', 10, 30),
-                              said('Ruling: go on.', 10, 40)],
-                    timelineItems=[ruled_event_1050]))
-                r = passing(gh)
-                first_run = (sonnet_starts_in(r),
-                             (contents(sonnet_brief()) or '-').splitlines()[-1])
-            with lanes():
-                gh = Board(lane(
-                    labels=['needs-architect', 'needs-bench'],
-                    comments=[stop_comment, said('Ask: which?', 10, 30),
-                              said('Ruling: go on.', 10, 40)],
-                    timelineItems=[ruled_event_1050]))
-                blocked_run = passing(gh)
-            expect('a ruled labeler hold: the Sonnet senior starts',
-                   (first_run, sonnet_starts_in(blocked_run)),
-                   (([want_argv], may_not_arm('needs-architect')), []))
+                with lanes():
+                    want_argv = sonnet_argv()
+                    gh = Board(lane(
+                        labels=['needs-architect'],
+                        comments=[stop_comment, said('Ask: which?', 10, 30),
+                                  said('Ruling: go on.', 10, 40)],
+                        timelineItems=[ruled_event_1050]))
+                    r = passing(gh)
+                    first_run = (sonnet_starts_in(r),
+                                 (contents(sonnet_brief()) or '-').splitlines()[-1])
+                with lanes():
+                    gh = Board(lane(
+                        labels=['needs-architect', 'needs-bench'],
+                        comments=[stop_comment, said('Ask: which?', 10, 30),
+                                  said('Ruling: go on.', 10, 40)],
+                        timelineItems=[ruled_event_1050]))
+                    blocked_run = passing(gh)
+                expect('a ruled labeler hold: the Sonnet senior starts',
+                       (first_run, sonnet_starts_in(blocked_run)),
+                       (([want_argv], may_not_arm('needs-architect')), []))
 
-            with lanes(seniors=False):
-                senior_ran(worktree=os.path.join(checkouts_real, 'gone'))
-                gh = Board(lane(
-                    labels=['needs-architect'],
-                    comments=[stop_comment, said('Ask: which?', 10, 30),
-                              said('Ruling: go on.', 10, 40)],
-                    timelineItems=[ruled_event_1050]))
-                r = passing(gh)
-            expect('a ruled labeler hold: the ask is posted', sonnet_parts(r),
-                   [f'sonnet-held 1 ({sonnet_pr} no worktree)',
-                    f'asked 1 ({sonnet_pr} worktree)'])
+                with lanes(seniors=False):
+                    senior_ran(worktree=os.path.join(checkouts_real, 'gone'))
+                    gh = Board(lane(
+                        labels=['needs-architect'],
+                        comments=[stop_comment, said('Ask: which?', 10, 30),
+                                  said('Ruling: go on.', 10, 40)],
+                        timelineItems=[ruled_event_1050]))
+                    r = passing(gh)
+                expect('a ruled labeler hold: the ask is posted', sonnet_parts(r),
+                       [f'sonnet-held 1 ({sonnet_pr} no worktree)',
+                        f'asked 1 ({sonnet_pr} worktree)'])
 
-            with lanes(seniors=False):
-                agent, _owner = idle_senior(minutes=35)
-                node = waiting_lane(
-                    waited(), said('Ask: which?', 11, 5), said('Ruling: go on.', 11, 10),
-                    labels=['needs-architect'], timelineItems=[ruled_event_1120])
-                r = passing(Board(node), asking())
-            expect('a ruled labeler hold: the final review is asked',
-                   (asks_in(r), ask_parts(r), f'review-asked {sonnet_pr} final' in r.lines),
-                   ([ask_argv(agent, 'final')],
-                    [f'review-asked 1 ({sonnet_pr} final)'], True))
+                with lanes(seniors=False):
+                    agent, _owner = idle_senior(minutes=35)
+                    node = waiting_lane(
+                        waited(), said('Ask: which?', 11, 5), said('Ruling: go on.', 11, 10),
+                        labels=['needs-architect'], timelineItems=[ruled_event_1120])
+                    r = passing(Board(node), asking())
+                expect('a ruled labeler hold: the final review is asked',
+                       (asks_in(r), ask_parts(r), f'review-asked {sonnet_pr} final' in r.lines),
+                       ([ask_argv(agent, 'final')],
+                        [f'review-asked 1 ({sonnet_pr} final)'], True))
 
-            expect('a ruled labeler hold: the standing list does not hold it',
-                   [listed_of(False, labels=['needs-architect'],
-                              comments=[said('Ask: which?', 8, 10),
-                                        said('Ruling: go on.', 8, 20)],
-                              timelineItems=[ruled_event_0830], edited=two_hours),
-                    listed_of(False, labels=['needs-architect'],
-                              comments=[said('Ask: which?', 8, 10),
-                                        said('Ruling: go on.', 8, 20)],
-                              timelineItems=[ruled_event_0830], edited=two_hours,
-                              draft=False)],
-                   [[row_of('this host has no clean worktree of its branch', at='10:00')], []])
+                expect('a ruled labeler hold: the standing list does not hold it',
+                       [listed_of(False, labels=['needs-architect'],
+                                  comments=[said('Ask: which?', 8, 10),
+                                            said('Ruling: go on.', 8, 20)],
+                                  timelineItems=[ruled_event_0830], edited=two_hours),
+                        listed_of(False, labels=['needs-architect'],
+                                  comments=[said('Ask: which?', 8, 10),
+                                            said('Ruling: go on.', 8, 20)],
+                                  timelineItems=[ruled_event_0830], edited=two_hours,
+                                  draft=False)],
+                       [[row_of('this host has no clean worktree of its branch', at='10:00')], []])
 
-            expect('needs-architect with no later ruling still holds',
-                   (idle_not_due(labels=['needs-architect']),
-                    listed_of(labels=['needs-architect'], edited=two_hours)),
-                   ((0, 0), []))
+                expect('needs-architect with no later ruling still holds',
+                       (idle_not_due(labels=['needs-architect']),
+                        listed_of(labels=['needs-architect'], edited=two_hours)),
+                       ((0, 0), []))
 
             def other_senior():
                 """An ended senior of another lane, so that the step reads the board."""
