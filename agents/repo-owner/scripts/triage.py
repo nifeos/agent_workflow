@@ -50,22 +50,27 @@ whatever their order. A malformed line is named on standard error as `triage: #<
 has no valid date: <line>`. The trust gate decides first: an issue that is not accepted is kept
 without its body being read, and carries no warning.
 
-`ready` prints the accepted issues in the order of `by_priority`: the effective Priority first, the
-highest Priority of the issue itself and every open issue behind it through the chain and across
-repositories, then the number of open issues behind it descending, then the number; each as
+`ready` prints the accepted issues in the order of `order_of_work.place`: a red `main`; urgent
+work, started or not, oldest first; started work high to low, oldest first within each level; work
+not started high to low, oldest first within each level; tie by lowercased ref. It leaves out an
+issue in `Backlog` silently when `backlog_gate()` is true. Each line is
 `#<number> <title> [<priority text>]`, where `priority_text` is the issue's own level (urgent,
 high, medium, low) or `no priority`, or for a raised issue its own level and the higher level with
 its source, as `[low, high from <ref>]`; then each untrusted one by number, with neither level nor
 title. A marked line goes on ` merged part: <refs, one space between>`, each ref
 `<owner>/<repo>#<M>`.
 
-`ready` reads the waiting graph once with `deps.waiting_graph` after the accepted and refused
-lists are built, and caches it for the whole listing; it never reads it once per issue. The
+`ready` reads the waiting graph once with `deps.waiting_graph` before the issue list, and caches
+it for the whole listing; it never reads it once per issue. When that read succeeds and the
+repository owner is in `[trust] organizations`, `ready` builds its list from the graph's issues
+of the repository, sorted by creation time and number, and uses the graph's accepted flag, so no
+separate issue list is read; otherwise it reads `issues()` and checks acceptance per issue. The
 waiting graph orders by effective Priority across open issues of the trusted organizations, and an
 issue behind carrying `needs-bench` or `needs-architect`, or a cleanup issue, does not count. When
 that read raises `Failure`, `ready` prints `triage: waiting graph not read` on standard error,
-orders by each issue's own Priority and then its number as before, and keeps exit code 0. When the
-read succeeds, `print_circles` prints `triage: circle <ref> -> <ref> -> <ref>` on standard error
+keeps exit code 0, and still orders by `order_of_work.place` from each issue's own level and
+status. When the read succeeds, `print_circles` prints `triage: circle <ref> -> <ref> -> <ref>` on
+standard error
 for each circle that contains an issue of the repository; a circle ends the walk and is reported.
 `a private repository` stands in place of the ref, in a circle and as the source of a level, when
 the issue it names is private and the repository is public.
@@ -96,11 +101,14 @@ members only, and a token that cannot see it gets an answer without it and no er
 unset. So the query asks for `viewerCanSetFields`, which keeps the read on the login's token
 (`script/gh_reads.py`), at the cost of about 6 points a page from the login's GraphQL allowance.
 
-Every command reads every open issue, oldest first, by paging through the repository's open issues
-in creation order (`issues`), so a repository with more open issues than one page loses none of
-them. Each issue carries its native status name (`status`, or None when unset) and the count of
-its open sub-issues (`open_sub_issues`), adding one when `subIssues.totalCount` is more than the
-nodes read, since an unread remainder counts as open.
+Every command except `ready` and `blockers` reads every open issue, oldest first, by paging through
+the repository's open issues in creation order (`issues`), so a repository with more open issues
+than one page loses none of them. `ready` and `blockers` take their issues from the search behind
+`deps.waiting_graph`. `issues(repo, blockers=True)` sends `ISSUES_BLOCKERS_QUERY`, the same query
+with each issue's native `blockedBy` node states and URLs, which `ledger.py` reads; without
+`blockers` it sends `ISSUES_QUERY`. Each issue carries its native status name (`status`, or None
+when unset) and the count of its open sub-issues (`open_sub_issues`), adding one when
+`subIssues.totalCount` is more than the nodes read, since an unread remainder counts as open.
 
 A fleet-agent issue is one whose author is a role App, `github-actions[bot]` in a repository of a
 trusted organization, or the host account naming its agent ID or whose oldest trusted
@@ -378,12 +386,17 @@ minted 2026-12-26 (UTC) by lane/706-waiting-issues. `RETIRED_HOLD`, `RETIRED_ANS
 `HOLD_DESCRIPTIONS` are provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#808.
 `NOT_BEFORE_LINE` and `not_before` are provisional, minted 2026-12-28 (UTC) in
 nifeos/agent_workflow#809. `initial_priority`, `set_filed_priority` and the command `text-priority`
-are provisional names, minted 2026-12-29 (UTC) in nifeos/agent_workflow#822.
+are provisional names, minted 2026-12-29 (UTC) in nifeos/agent_workflow#822. The argument
+`blockers` of `issues`, `ISSUES_BLOCKERS_QUERY`, and the argument `current` of `apply_ready_label`
+are provisional, minted 2026-12-29 (UTC) by lane/812-pass-reads in nifeos/agent_workflow#812.
+`backlog_gate` is provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#965;
+`_load_orchestrator` is private.
 """
 
 import argparse
 import contextlib
 import datetime
+import importlib.machinery
 import importlib.util
 import io
 import json
@@ -395,7 +408,10 @@ import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                '..', '..', '..', 'script'))
 import config  # noqa: E402
+import order_of_work  # noqa: E402
 import palette  # noqa: E402
 import trust  # noqa: E402
 
@@ -494,6 +510,10 @@ ISSUES_QUERY = '''query($owner: String!, $name: String!, $endCursor: String) {
     }
   }
 }'''
+ISSUES_BLOCKERS_QUERY = ISSUES_QUERY.replace(
+    '        timelineItems(last: 1, itemTypes: [ASSIGNED_EVENT]) {',
+    '        blockedBy(first: 100) { nodes { state url } }\n'
+    '        timelineItems(last: 1, itemTypes: [ASSIGNED_EVENT]) {')
 # The value of `viewerCanSetFields` is read: without it the writes are not tried. The word `viewer`
 # also keeps this read on the login's token (`script/gh_reads.py`), as for `ISSUES_QUERY`.
 NATIVE_QUERY = '''query($owner: String!, $name: String!, $number: Int!) {
@@ -538,13 +558,13 @@ def gh(*args, input_text=None):
     return run.stdout
 
 
-def issues(repo):
+def issues(repo, blockers=False):
     owner, sep, name = repo.partition('/')
     if not sep or not owner or not name:
         raise Failure(f'{repo}: expected <owner>/<repo>')
     out = gh('api', 'graphql', '--paginate', '--slurp',
              '-f', f'owner={owner}', '-f', f'name={name}',
-             '-f', 'query=' + ISSUES_QUERY)
+             '-f', 'query=' + (ISSUES_BLOCKERS_QUERY if blockers else ISSUES_QUERY))
     try:
         pages = json.loads(out or '[]')
     except ValueError:
@@ -603,6 +623,11 @@ def _issue_from_node(node):
     if isinstance(closed, dict) and isinstance(closed.get('nodes'), list):
         closed_by = [entry.get('state') for entry in closed['nodes']
                      if isinstance(entry, dict) and isinstance(entry.get('state'), str)]
+    blocked = node.get('blockedBy')
+    blocked_nodes = []
+    if isinstance(blocked, dict) and isinstance(blocked.get('nodes'), list):
+        blocked_nodes = [{'state': entry.get('state'), 'url': entry.get('url')}
+                         for entry in blocked['nodes'] if isinstance(entry, dict)]
     timeline = node.get('timelineItems')
     assigned_at = None
     if isinstance(timeline, dict):
@@ -643,6 +668,7 @@ def _issue_from_node(node):
         'author': mapped_author,
         'priority': level if level in LEVELS else None,
         'closed_by': closed_by,
+        'blockedBy': {'nodes': blocked_nodes},
         'assignedAt': assigned_at,
     }
 
@@ -906,17 +932,36 @@ def waiting_behind(repo, number, settings, items, trusted):
     return (needed, [f'{repo}#{issue_number}' for issue_number in sorted(levels[needed])])
 
 
+def _load_orchestrator():
+    """`script/orchestrator.py` loaded by path, with no `__pycache__` left."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        '..', '..', '..', 'script', 'orchestrator.py')
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader = importlib.machinery.SourceFileLoader('orchestrator', path)
+        spec = importlib.util.spec_from_loader('orchestrator', loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = saved
+    return module
+
+
+def backlog_gate(env=None):
+    """True when the pass does not offer issues in `Backlog` (`[pass] start_backlog` false); the
+    gate is off when the policy cannot be read."""
+    try:
+        return not _load_orchestrator().load_policy(env=env, announce=False).get(
+            'start_backlog', True)
+    except Exception:
+        return False
+
+
 def by_priority(issue, waiting=None, repo=None):
-    """A sort key: the effective Priority first, none last, then the count behind, then the
-    number."""
-    entry = ((waiting or {}).get('order') or {}).get(
-        f"{repo}#{issue['number']}".lower()) if repo else None
-    if entry is None:
-        level = priority_for(issue)
-    else:
-        level = entry.get('level')
-    behind = entry.get('behind', 0) if entry else 0
-    return (-LEVELS.index(level) if level else 1, -behind, issue['number'])
+    """A sort key: the one order of work from `order_of_work.place`."""
+    return order_of_work.place(order_of_work.issue_item(issue, repo),
+                               (waiting or {}).get('order') or {})
 
 
 def missing_fields(body, labels=()):
@@ -1475,12 +1520,13 @@ def ensure_label(repo, name, color, description):
     palette.ensure(gh, repo, name, color, description)
 
 
-def apply_ready_label(repo, number, labels):
+def apply_ready_label(repo, number, labels, current=None):
     """Add the primary ready label and drop the other ready labels; return the primary."""
     primary = labels['primary_ready']
     ensure_label(repo, primary, palette.color('triaged'), labels['ready_description'])
-    current = json.loads(gh('issue', 'view', str(number), '-R', repo,
-                            '--json', 'labels') or '{}')
+    if current is None:
+        current = json.loads(gh('issue', 'view', str(number), '-R', repo,
+                                '--json', 'labels') or '{}')
     gh('issue', 'edit', str(number), '-R', repo, '--add-label', primary)
     for other in labels['ready']:
         if other != primary and other in names(current):
@@ -1640,7 +1686,7 @@ def inbox(repo, settings, dry_run=False):
                 primary = labels['primary_ready']
             else:
                 write_native(repo, issue)
-                primary = apply_ready_label(repo, number, labels)
+                primary = apply_ready_label(repo, number, labels, current=issue)
             print(f'#{number} triaged: {primary}')
             if issue.get('priority') is None and initial_priority(issue) is None:
                 print(f'#{number} no priority')
@@ -2055,26 +2101,41 @@ def main(argv):
             import deps  # here, since deps imports this module
             trusted = trust.load_trust(settings, run=gh)
             accepted, refused = [], []
-            verdicts = {}
-
-            def accepted_issue(issue):
-                number = issue['number']
-                if number not in verdicts:
-                    verdicts[number] = issue_accepted(args.repo, issue, trusted)
-                return verdicts[number]
-
             warnings = []
-            for issue in ready(issues(args.repo), labels, accepted=accepted_issue,
-                               warnings=warnings):
+            waiting = None
+            try:
+                waiting = deps.waiting_graph(settings, trusted=trusted, run=gh)
+            except Failure:
+                pass
+            if waiting is not None and in_trusted_org(args.repo, settings):
+                pool = sorted(
+                    (issue for issue in waiting['issues'].values()
+                     if issue['repository'].lower() == args.repo.lower()),
+                    key=lambda issue: (issue.get('createdAt'), issue['number']))
+
+                def accepted_issue(issue):
+                    return issue.get('accepted')
+            else:
+                verdicts = {}
+
+                def accepted_issue(issue):
+                    number = issue['number']
+                    if number not in verdicts:
+                        verdicts[number] = issue_accepted(args.repo, issue, trusted)
+                    return verdicts[number]
+
+                pool = issues(args.repo)
+            gate = backlog_gate()
+            for issue in ready(pool, labels, accepted=accepted_issue, warnings=warnings):
+                if not order_of_work.startable(order_of_work.issue_item(issue, args.repo),
+                                               backlog_gate=gate):
+                    continue
                 kept = accepted if accepted_issue(issue) else refused
                 kept.append(issue)
             for number, line in warnings:
                 print(f'triage: #{number}: Not before line has no valid date: {line}',
                       file=sys.stderr)
-            waiting = None
-            try:
-                waiting = deps.waiting_graph(settings, trusted=trusted, run=gh)
-            except Failure:
+            if waiting is None:
                 print('triage: waiting graph not read', file=sys.stderr)
             if waiting is not None:
                 print_circles(args.repo, waiting)
@@ -2118,7 +2179,7 @@ def main(argv):
             return 0
         if args.command == 'security':
             ensure_label(args.repo, 'security', palette.color('security'),
-                         'Security work: Claude Opus reviews it (script/senior_model).')
+                         'Security work: its class picks its reviewers (script/senior_model).')
             gh('issue', 'edit', str(args.number), '-R', args.repo, '--add-label', 'security')
             print(f'#{args.number}: security')
             return 0
@@ -2340,6 +2401,26 @@ def selftest():
         ('apply_ready_label creates the ready label with the color of triaged',
          (ready_primary, [call[call.index('--color') + 1] for call in ready_creates]),
          (labels['primary_ready'], [palette.color('triaged')])))
+    cases.append(
+        ('apply_ready_label without current reads the issue view',
+         [call for call in ready_calls if call[:2] == ('issue', 'view')],
+         [('issue', 'view', '1', '-R', 'o/r', '--json', 'labels')]))
+    del ready_calls[:]
+    globals()['gh'] = fake_ready_gh
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            given_primary = apply_ready_label(
+                'o/r', 1, labels, current={'labels': [{'name': 'agent-ready'}]})
+    finally:
+        globals()['gh'] = saved_gh
+    cases.append((
+        'apply_ready_label with current makes no view call and removes the other ready label',
+        (given_primary,
+         [call for call in ready_calls if call[:2] == ('issue', 'view')],
+         [call for call in ready_calls if call[:2] == ('issue', 'edit')]),
+        (labels['primary_ready'], [],
+         [('issue', 'edit', '1', '-R', 'o/r', '--add-label', 'triaged'),
+          ('issue', 'edit', '1', '-R', 'o/r', '--remove-label', 'agent-ready')])))
 
     def run_security(argv):
         del calls[:]
@@ -2360,7 +2441,7 @@ def selftest():
          (0, '#4: security\n',
           [('label', 'create', 'security', '-R', 'o/r', '--color', palette.color('security'),
             '--description',
-            'Security work: Claude Opus reviews it (script/senior_model).'),
+            'Security work: its class picks its reviewers (script/senior_model).'),
            ('issue', 'edit', '4', '-R', 'o/r', '--add-label', 'security')])))
     cases.append(
         ('security refuses no number, --label and --dry-run',
@@ -2375,6 +2456,36 @@ def selftest():
         except Failure as err:
             return str(err)
         return None
+
+    policy_calls = []
+
+    def policy_stand_in(result=None, error=None):
+        class StandIn:
+            def load_policy(self, env=None, announce=True):
+                policy_calls.append((env, announce))
+                if error is not None:
+                    raise error
+                return result
+
+        return lambda: StandIn()
+
+    saved_load = globals()['_load_orchestrator']
+    try:
+        globals()['_load_orchestrator'] = policy_stand_in({'start_backlog': False})
+        gate_on = backlog_gate({'X': '1'})
+        gate_call = policy_calls[-1]
+        globals()['_load_orchestrator'] = policy_stand_in({'start_backlog': True})
+        gate_off = backlog_gate()
+        globals()['_load_orchestrator'] = policy_stand_in({})
+        gate_empty = backlog_gate()
+        globals()['_load_orchestrator'] = policy_stand_in(error=RuntimeError('bad'))
+        gate_error = backlog_gate()
+    finally:
+        globals()['_load_orchestrator'] = saved_load
+    cases.append((
+        'backlog_gate is true only when start_backlog is false',
+        (gate_on, gate_call, gate_off, gate_empty, gate_error),
+        (True, ({'X': '1'}, False), False, False, False)))
 
     with tempfile.TemporaryDirectory() as tmp:
         override_path = os.path.join(tmp, 'override.toml')
@@ -2466,7 +2577,8 @@ def selftest():
 
         def issue(number, created, body, title=None, author=None, comments=(),
                   label_names=(), assignees=(), priority=None, closed_by=(),
-                  assigned_at=None, updated=None, blocked_by=(), private=False):
+                  assigned_at=None, updated=None, blocked_by=(), private=False,
+                  status=None):
             return {'priority': priority, 'number': number, 'title': title or f'issue {number}',
                     'labels': [{'name': name} for name in label_names],
                     'assignees': [{'login': login} for login in assignees],
@@ -2475,7 +2587,8 @@ def selftest():
                     'body': body, 'comments': list(comments),
                     'blocked_by': list(blocked_by), 'private': private,
                     'author': author or {'login': 'member'},
-                    'closed_by': list(closed_by), 'assignedAt': assigned_at}
+                    'closed_by': list(closed_by), 'assignedAt': assigned_at,
+                    'status': status}
 
         def comment(body, login='member', bot=False, created=None, lastEditedAt=None,
                     editor=None):
@@ -2511,6 +2624,7 @@ def selftest():
                 'issueFieldValues': {'nodes': values},
                 'number': item['number'],
                 'title': item.get('title'),
+                'status': {'name': item['status']} if item.get('status') else None,
                 'createdAt': item.get('createdAt'),
                 'updatedAt': item.get('updatedAt'),
                 'body': item.get('body'),
@@ -2584,7 +2698,7 @@ def selftest():
                           'issueType': None if kind is None else {'name': kind},
                           'issueFieldValues': {'nodes': values}}}}}
 
-        def fake_inbox(fixture, page_size=None, raw=None, fail=None, **native):
+        def fake_inbox(fixture, page_size=None, raw=None, fail=None, repository='o/r', **native):
             """`raw` is the text of the answer to `NATIVE_QUERY`, `fail` maps a step (`read`,
             `field`, `type` or `comment`) to the message its call is refused with, and `native`
             goes to `native_answer`."""
@@ -2605,8 +2719,9 @@ def selftest():
                         blockers.append({'number': int(number), 'state': 'OPEN',
                                          'repository': {'nameWithOwner': repo}})
                     nodes.append({**base, 'state': 'OPEN',
-                                  'repository': {'nameWithOwner': 'o/r',
-                                                 'isPrivate': item.get('private', False)},
+                                  'repository': {
+                                      'nameWithOwner': item.get('repository', repository),
+                                      'isPrivate': item.get('private', False)},
                                   'blockedBy': {'totalCount': len(blockers),
                                                 'nodes': blockers}})
                 return [{'data': {'search': {
@@ -3057,6 +3172,8 @@ def selftest():
                              '--add-label', 'triaged'),
                   [call for call in recorded if call[:3] == ('issue', 'comment', '30')]),
                  (0, True, [])),
+                ('inbox makes no issue view call for a triaged issue',
+                 [call for call in recorded if call[:2] == ('issue', 'view')], []),
                 ('inbox incomplete issue is commented',
                  (called(recorded, 'issue', 'comment', '31', '-R', 'o/r', '--body',
                          'Triage: missing Acceptance.'),
@@ -3112,6 +3229,32 @@ def selftest():
                 return issue(number, '2026-12-18T00:00:00Z', body, priority=priority,
                              label_names=('triaged',), **given)
 
+            in_progress_issue = issue(60, '2026-12-18T00:00:00Z', '', priority='medium',
+                                      status='In progress')
+            older_todo_issue = issue(61, '2026-12-17T00:00:00Z', '', priority='medium',
+                                     status='Todo')
+            cases.append((
+                'by_priority puts an In progress issue without a pull request before an older Todo',
+                by_priority(in_progress_issue, None, 'o/r')
+                < by_priority(older_todo_issue, None, 'o/r'), True))
+            low_blocker_issue = {**issue(62, '2026-12-18T00:00:00Z', '', priority='low',
+                                         status='Todo'),
+                                 'ref': 'o/r#62', 'repository': 'o/r', 'accepted': True}
+            started_high_issue = {**issue(63, '2026-12-18T00:00:00Z', '', priority='high',
+                                          status='In progress'),
+                                  'ref': 'o/r#63', 'repository': 'o/r', 'accepted': True}
+            order_map, cycles = deps.waiting_order(
+                [low_blocker_issue, started_high_issue], [('o/r#62', 'o/r#63')])
+            whole_graph = {'issues': {}, 'order': order_map, 'cycles': cycles, 'edges': []}
+            high_todo_issue = issue(64, '2026-12-18T00:00:00Z', '', priority='high',
+                                    status='Todo')
+            cases.append((
+                'by_priority raises a low blocker of a started high issue from the whole graph',
+                (by_priority(low_blocker_issue, whole_graph, 'o/r')
+                 < by_priority(high_todo_issue, whole_graph, 'o/r'),
+                 order_map['o/r#62'].get('started'), order_map['o/r#62'].get('level')),
+                (True, True, 'high')))
+
             fake, recorded = fake_inbox(
                 [ready_issue(9, 'urgent', author={'login': 'stranger'}), ready_issue(1),
                  ready_issue(2, 'low'), ready_issue(3, 'medium'), ready_issue(6, 'high'),
@@ -3121,8 +3264,51 @@ def selftest():
             cases.append((
                 'ready is in priority order, untrusted last', out.splitlines(),
                 ['#5 issue 5 [urgent]', '#4 issue 4 [high]', '#6 issue 6 [high]',
-                 '#3 issue 3 [medium]', '#2 issue 2 [low]', '#1 issue 1 [no priority]',
+                 '#1 issue 1 [no priority]', '#3 issue 3 [medium]', '#2 issue 2 [low]',
                  '#8 untrusted intake', '#9 untrusted intake']))
+            cases.append((
+                'ready o/r reads ISSUES_QUERY once when the waiting graph succeeds',
+                len([call for call in recorded if 'query=' + ISSUES_QUERY in call]), 1))
+            other_repo_issue = ready_issue(77, 'urgent')
+            other_repo_issue['repository'] = 'nifeos/other'
+            nr_fixture = [ready_issue(9, 'urgent', author={'login': 'stranger'}),
+                          ready_issue(1), ready_issue(2, 'low'), ready_issue(3, 'medium'),
+                          ready_issue(6, 'high'), ready_issue(4, 'high'),
+                          ready_issue(5, 'urgent'),
+                          ready_issue(8, author={'login': 'stranger'}),
+                          other_repo_issue]
+            fake_nr, recorded_nr = fake_inbox(nr_fixture, repository='nifeos/r')
+            rc_nr, out_nr, _ = run_main(['ready', 'nifeos/r'], fake_nr)
+            cases.append((
+                'ready nifeos/r reads no ISSUES_QUERY',
+                [call for call in recorded_nr if 'query=' + ISSUES_QUERY in call], []))
+            cases.append((
+                'ready nifeos/r lists the same lines as the o/r case',
+                out_nr.splitlines(),
+                ['#5 issue 5 [urgent]', '#4 issue 4 [high]', '#6 issue 6 [high]',
+                 '#1 issue 1 [no priority]', '#3 issue 3 [medium]', '#2 issue 2 [low]',
+                 '#8 untrusted intake', '#9 untrusted intake']))
+            cases.append((
+                'ready nifeos/r lists an untrusted issue last',
+                out_nr.splitlines()[-2:], ['#8 untrusted intake', '#9 untrusted intake']))
+            cases.append((
+                'ready nifeos/r leaves out an issue of another repository',
+                '#77' in out_nr, False))
+            nr_warnings = [
+                issue(60, '2026-12-18T02:00:00Z', '\nNot before: 2026-02-30; second\n',
+                      label_names=('triaged',)),
+                issue(61, '2026-12-18T01:00:00Z', '\nNot before: 2026-02-30; first\n',
+                      label_names=('triaged',)),
+            ]
+            fake_w, _ = fake_inbox(nr_warnings, repository='nifeos/r')
+            rc_w, out_w, err_w = run_main(['ready', 'nifeos/r'], fake_w)
+            cases.append((
+                'ready nifeos/r prints two Not before warnings in creation order',
+                (rc_w, out_w.splitlines(), err_w.splitlines()),
+                (0, [], ['triage: #61: Not before line has no valid date: '
+                         'Not before: 2026-02-30; first',
+                         'triage: #60: Not before line has no valid date: '
+                         'Not before: 2026-02-30; second'])))
 
             def part(number, state='MERGED', repo='nifeos/x'):
                 return {'source': {
@@ -3193,11 +3379,14 @@ def selftest():
                  [(1, 2, 3)])))
             got, read = part_run({n: part(n, 'OPEN') for n in range(1, 42) if n != 3},
                                  [ready_issue(n) for n in range(1, 42)])
+            chunk_one = (1, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 2, 20, 21, 22,
+                         23, 24, 25, 26, 27)
             cases.append((
                 'ready keeps a failed read to its own 20 issues',
-                (got[0], len(got[1]), got[2], tuple(range(21, 41)) in read,
+                (got[0], len(got[1]), got[2], chunk_one in read,
                  sorted(n for n in read if isinstance(n, int) and n > 20)),
-                (0, 41, ['triage: #3: test 4 not read'], True, [41])))
+                (0, 41, ['triage: #3: test 4 not read'], True,
+                 [28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41])))
             cases.append(('ready makes no read for an untrusted issue',
                           part_run({}, [ready_issue(7, author={'login': 'stranger'})]),
                           ((0, ['#7 untrusted intake'], []), [])))
@@ -3239,16 +3428,16 @@ def selftest():
                          issue(14, '2026-12-18T00:00:00Z', 'Blocked-by: #11')]
             fake, recorded = ready_fixture(fixture_b)
             rc, out, err = run_main(['ready', 'o/r'], fake)
-            cases.append(('ready puts the medium issue with more behind it first',
+            cases.append(('ready ignores the count behind in the one order of work',
                           (rc, out.splitlines(), err),
-                          (0, ['#11 issue 11 [medium]', '#10 issue 10 [medium]'], '')))
+                          (0, ['#10 issue 10 [medium]', '#11 issue 11 [medium]'], '')))
 
             fixture_b2 = [ready_issue(15, 'medium'), ready_issue(17, 'medium'),
                           issue(16, '2026-12-18T00:00:00Z', 'Blocked-by: #15'),
                           issue(18, '2026-12-18T00:00:00Z', 'Blocked-by: #17')]
             fake, recorded = ready_fixture(fixture_b2)
             rc, out, err = run_main(['ready', 'o/r'], fake)
-            cases.append(('ready breaks a tie on the count behind by number',
+            cases.append(('ready breaks a tie by ref',
                           (rc, out.splitlines(), err),
                           (0, ['#15 issue 15 [medium]', '#17 issue 17 [medium]'], '')))
 
@@ -3306,6 +3495,9 @@ def selftest():
                 (rc, out.splitlines(), err),
                 (0, ['#41 issue 41 [high]', '#42 issue 42 [medium]',
                      '#40 issue 40 [low]'], 'triage: waiting graph not read\n')))
+            cases.append((
+                'ready waiting_fail fallback reads ISSUES_QUERY once',
+                len([call for call in recorded if 'query=' + ISSUES_QUERY in call]), 1))
 
             fixture_i = [ready_issue(50, 'low'),
                          issue(51, '2026-12-18T00:00:00Z', 'Blocked-by: #50',
@@ -3316,6 +3508,24 @@ def selftest():
                 'ready names a private issue behind without its ref',
                 (rc, out.splitlines(), err),
                 (0, ['#50 issue 50 [low, high from a private repository]'], '')))
+
+            backlog_fixture = [ready_issue(70, 'high', status='Backlog'),
+                               ready_issue(71, 'low', status='Todo')]
+            fake, recorded = ready_fixture(backlog_fixture)
+            saved_gate = globals()['backlog_gate']
+            try:
+                globals()['backlog_gate'] = lambda: True
+                rc_on, out_on, err_on = run_main(['ready', 'o/r'], fake)
+                globals()['backlog_gate'] = lambda: False
+                rc_off, out_off, err_off = run_main(['ready', 'o/r'], fake)
+            finally:
+                globals()['backlog_gate'] = saved_gate
+            cases.append((
+                'ready leaves out a Backlog issue when backlog_gate is true',
+                (rc_on, out_on.splitlines(), err_on,
+                 rc_off, out_off.splitlines(), err_off),
+                (0, ['#71 issue 71 [low]'], '',
+                 0, ['#70 issue 70 [high]', '#71 issue 71 [low]'], '')))
 
             blocker_fixture = [
                 issue(10, '2026-12-18T00:00:00Z', '', priority='high'),
@@ -3342,7 +3552,7 @@ def selftest():
                 (0, ['#12 issue 12 [medium] 3 behind: claim',
                      '#10 issue 10 [high] 2 behind: not triaged',
                      '#11 issue 11 [high] 2 behind: not triaged',
-                     '#13 issue 13 [low] 2 behind: hold: needs-bench',
+                     '#13 issue 13 [low, medium from o/r#108] 2 behind: hold: needs-bench',
                      '#14 issue 14 [high] 1 behind: deps.py refusals'], '')))
 
             fixture_h = [ready_issue(20, 'medium'),
@@ -3889,7 +4099,19 @@ def selftest():
                   'author': {'login': 'app/github-actions', 'is_bot': True},
                   'priority': None,
                   'closed_by': [],
+                  'blockedBy': {'nodes': []},
                   'assignedAt': None}]))
+            mapped_blockers = _issue_from_node({
+                'number': 1,
+                'blockedBy': {'nodes': [
+                    {'state': 'OPEN', 'url': 'https://github.com/o/r/issues/2'},
+                    {'state': 'CLOSED', 'url': 'https://github.com/o/r/issues/3'},
+                    'not a node']}})
+            cases.append((
+                'issues map blockedBy nodes with state and url',
+                mapped_blockers['blockedBy'],
+                {'nodes': [{'state': 'OPEN', 'url': 'https://github.com/o/r/issues/2'},
+                           {'state': 'CLOSED', 'url': 'https://github.com/o/r/issues/3'}]}))
             status_nodes = [
                 ({'number': 1, 'status': {'name': 'Backlog'},
                   'subIssues': {'totalCount': 2,

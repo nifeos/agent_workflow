@@ -391,9 +391,10 @@ def refresh(root, folder):
 
 
 def live_runs(env):
-    """`(session, directory)` of each live row of the orchestrator's state, by real path."""
+    """`(session, directory)` of each live row and helper of the orchestrator's state, by real
+    path."""
     orchestrator = load('orchestrator')
-    rows = orchestrator.snapshot(orchestrator.default_state_path(env))['rows']
+    rows = orchestrator.live_rows(orchestrator.snapshot(orchestrator.default_state_path(env)))
     return [(row.get('session'), os.path.realpath(row['dir'])) for row in rows
             if orchestrator.is_alive(row.get('pid')) and isinstance(row.get('dir'), str)]
 
@@ -1151,6 +1152,13 @@ def case_cleaning(w):
         row(os.getpid(), directory)
         move(label)
         expect(f'{label}: it stays', os.path.isdir(old), True)
+    orchestrator.save_state(state_path, {
+        'rows': [],
+        'helpers': [{'session': 'ses_helper', 'pid': os.getpid(), 'dir': old,
+                     'slot': 'ses_live'}],
+        'queue': [], 'last_prune': None})
+    move('a helper in it')
+    expect('a helper in it: it stays', os.path.isdir(old), True)
     put(state_path, b'{')
     code, _out, err = w.run('move')
     expect('a damaged orchestrator state',

@@ -200,6 +200,11 @@
     "owner": "senior-engineer",
     "description": "Add the Fleet field to a lane's first line, and read the host from an owner string or this host."
   },
+  "fleet_claim": {
+    "script": "script/fleet_claim.py",
+    "owner": "senior-engineer",
+    "description": "Claim an issue or a repository seat for a fleet on GitHub before a start."
+  },
   "close_pull_request": {
     "script": "script/close_pull_request",
     "owner": "senior-engineer",
@@ -329,6 +334,11 @@
     "script": "script/heavy",
     "owner": "senior-engineer",
     "description": "Start a heavy command inside the host's one memory limit, or wait for room."
+  },
+  "helper": {
+    "script": "script/helper",
+    "owner": "senior-engineer",
+    "description": "Run a review in the slot of a detached senior: the server beside the session and the call that asks it."
   },
   "short_wait": {
     "script": "script/short_wait.py",
