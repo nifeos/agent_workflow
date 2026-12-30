@@ -1,0 +1,3 @@
+paused leaves hand-off alone
+paused leaves withdraw alone
+paused refuses junior-start
