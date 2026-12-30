@@ -12337,6 +12337,8 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                        proof(labeler_pull(ruled_comments, 4, member)),
                        proof(labeler_pull(ruled_comments, 4,
                                           {'__typename': 'User', 'login': 'github-actions'})),
+                       proof(labeler_pull(ruled_comments, 4,
+                                          {'__typename': 'Bot', 'login': None})),
                        proof(labeler_pull(
                            [said(1, stop),
                             dict(said(2, 'Ask: which way?'), lastEditedAt=when(4),
@@ -12348,10 +12350,23 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                    [None, None,
                     'it waits on needs-architect', 'it waits on needs-architect',
                     'it waits on needs-architect', 'it waits on needs-architect',
-                    'it waits on needs-architect', 'it waits on needs-bench'])
+                    'it waits on needs-architect', 'it waits on needs-architect',
+                    'it waits on needs-bench'])
             expect('sonnet labeler logins match ruling.LABELERS',
                    set(load_sonnet_fallback().LABELER_LOGINS),
                    set(load_repo_script('ruling').LABELERS))
+            fb = load_sonnet_fallback()
+            wait_trusted = lambda author: author == member
+            guard_node = pull(labels=listed('name', ['needs-architect']),
+                              comments=[said(2, 'Ask: which way?'), said(3, 'Ruling: go on.')])
+            no_timeline = dict(guard_node)
+            del no_timeline['timelineItems']
+            expect('sonnet 5 a labeler hold covers its guards',
+                   [fb.ruled_labeler_hold(pull(labels=listed('name', [])), wait_trusted),
+                    fb.ruled_labeler_hold(no_timeline, wait_trusted),
+                    fb.ruled_labeler_hold(dict(guard_node, timelineItems={'nodes': []}),
+                                          wait_trusted)],
+                   [False, False, False])
 
             # 6: what followed the STOP
             gone_junior, busy_junior, no_junior = ('ses_' + c * 26 for c in 'abc')
