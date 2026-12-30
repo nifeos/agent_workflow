@@ -1,8 +1,8 @@
 """The class proof for private security work, and the left-over proof of an Opus senior.
 
 `script/opencode_junior` imports this module through `load_beside` for `ADVISORY_FORK` and
-`class_reason`, and `script/orchestrator_opus_issues.py` imports its Opus proof; it is not a
-command. It loads nothing and runs nothing by itself: the caller passes what a function reads,
+`class_reason`, and `script/orchestrator_opus_issues.py` imports `issue_start_refusal`; nothing of
+a pass uses `issue_refusal`. It is not a command. It loads nothing and runs nothing by itself: the caller passes what a function reads,
 such as the pull request node that `read` of `script/sonnet_fallback.py` gives, that module, the
 `stale_lanes` module, the `senior_model` module as `classes`, the repo-owner modules and the
 functions that decide trust.
@@ -46,8 +46,9 @@ THE CLASS, IN EACH DIRECTION. The two questions fail in opposite directions.
   a listed path still do.
 
 THE PROOF OF AN ISSUE. An issue that is security work and has no pull request has nothing that a
-pull request could show. `issue_refusal` returns one line that says why no senior starts on it, or
-None, with the time at which the label was set and the issue. The first rule that holds decides:
+pull request could show. `issue_refusal` (which nothing of a pass uses) returns one line that says
+why no Opus senior starts on it, or None, with the time at which the label was set and the issue.
+The first rule that holds decides:
 
 1. the issue is not an open issue of its repository;
 2. it does not carry the label `security`;
