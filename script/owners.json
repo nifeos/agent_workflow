@@ -290,11 +290,6 @@
     "owner": "senior-engineer",
     "description": "Say whether the files of a pull request are only documents, issue forms or pins of ours, or a simple code change."
   },
-  "trial_review": {
-    "script": "script/trial_review.py",
-    "owner": "executive",
-    "description": "Have DeepSeek review simple code changes beside Claude, post the pairs and keep their score."
-  },
   "starting_context": {
     "script": "script/starting_context",
     "owner": "repo-owner",
