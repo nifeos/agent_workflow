@@ -144,7 +144,10 @@ def plain(message):
 
 
 def passes_by(message):
-    """Whether the refusal `message` says that the lane moves, or that the host is full."""
+    """Whether the refusal `message` says that the lane moves, that the host is full, or that
+    another fleet holds the issue's claim (`claim refused: `, nifeos/agent_workflow#955)."""
+    if message.startswith('claim refused: '):
+        return True
     reason = plain(message)
     return reason.startswith(RUNS) or FULL.match(reason) is not None
 

@@ -11,12 +11,13 @@ high to low; an issue that blocks higher work takes its place through the chain 
 an issue with no level counts as medium; and within one place the oldest creation, then the
 lowercased ref decide. Every repository of both organizations is included, `seat_skip` does not
 apply, security issues and private repositories are included, and private security work is skipped
-by `private_reason`. No Claude model is read. One issue rests `HAND_OFF_MINUTES` after it was tried
-or refused by the proof, is left while a senior runs or waits on it, and is left while the cap on
-unfinished pull requests would refuse its lane. An issue with `ISSUE_RUNS` runs since its ready
-label was set, none of them `launcher error`, or with `START_TRIES` refused starts, is held, and
-the pass asks on the issue and adds `needs-owner` (`script/orchestrator_asks.py`). Setting the
-ready label anew frees it.
+by `private_reason`. No Claude model is read. Before a real start it claims the issue for this
+fleet (`Round.claim_issue`), and a refused claim starts nothing (`issue-claimed`). One issue rests
+`HAND_OFF_MINUTES` after it was tried or refused by the proof, is left while a senior runs or waits
+on it, and is left while the cap on unfinished pull requests would refuse its lane. An issue with
+`ISSUE_RUNS` runs since its ready label was set, none of them `launcher error`, or with
+`START_TRIES` refused starts, is held, and the pass asks on the issue and adds `needs-owner`
+(`script/orchestrator_asks.py`). Setting the ready label anew frees it.
 
 It starts the ordinary engineer (`start <worktree> <brief> --agent senior-engineer --parent none
 --detach --issue <issue>`, with no `--model`) from the checkout that `run_root` gives, in it, and
@@ -32,27 +33,29 @@ try or refused proof, and once a proof gave no reason `since`, the time the read
 with `failed`, the refused starts, and `asked`, the cause asked about. A new `since` drops the last
 two. An entry is dropped when the waiting graph no longer lists its issue.
 
-ITS WORDS. `issue` for a start; `issue-rests`, `issue-held`, `issue-failed`, `issue-owner-cap`,
-`issue-ledger-unread`, `issue-queued`, `issue-timeout`, `github-failed`, `asked`, `ask-failed`,
-`ask-label-failed`, `ask-cap`, `issue-started`, `issue-free` and `proof-limit`. A dry run prints
-`would start issue <issue>`, `skip issue <issue> <reason>`, `would ask <issue> <cause>` or `would
-hold back issue <issue>`.
+ITS WORDS. `issue` for a start; `issue-rests`, `issue-held`, `issue-failed`, `issue-claimed`,
+`issue-owner-cap`, `issue-ledger-unread`, `issue-queued`, `issue-timeout`, `github-failed`,
+`asked`, `ask-failed`, `ask-label-failed`, `ask-cap`, `issue-started`, `issue-free` and
+`proof-limit`. A dry run prints `would start issue <issue>`, `skip issue <issue> <reason>`, `would
+ask <issue> <cause>` or `would hold back issue <issue>`.
 
-BUGS. The launcher's guard sees one host, so two hosts that run passes can each start an engineer on
-one issue until its branch or draft is on GitHub; the brief has the engineer look for both before
-it claims. A lane in a repository of which no session on this host names a directory becomes
-`opus-elsewhere` once it has a draft, until a junior or a senior of it ran here. An issue whose
-first part merged as `Part of` is refused by test 4 as any other is, and a person continues it. A
-label that no trusted account set, or an issue that the proof refuses for another reason that
-lasts, is shown by a dry run only.
+BUGS. A fleet claims the issue on GitHub before the start (`script/fleet_claim.py`); a claim lasts
+60 minutes and is not renewed or released, `handover` does not release the old fleet's claims, the
+launcher claims again before admission, and its `claim refused: ` message is not a refused start.
+A lane in a repository of which no session on this host names a directory becomes `opus-elsewhere`
+once it has a draft, until a junior or a senior of it ran here. An issue whose first part merged as
+`Part of` is refused by test 4 as any other is, and a person continues it. A label that no trusted
+account set, or an issue that the proof refuses for another reason that lasts, is shown by a dry
+run only.
 
 Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495: this module,
 `opus_issues`, `ISSUE_RUNS`, `PROOFS`, `START_TRIES`, `COMMENTS_QUERY`, `brief_text`,
 `pass-briefs/opus-issue--<owner>--<repo>--<N>.md` and the key `opus_issues` of `pass.json`. Those
 names and the Opus spelling are provisional and keep it after nifeos/agent_workflow#943;
 nifeos/agent_workflow#867 must keep or rename them. `blocking_nodes` is a provisional name minted
-by this change (nifeos/agent_workflow#943). `Reads`: provisional, minted 2026-12-28 (UTC) by
-lane/774-app-reads.
+by this change (nifeos/agent_workflow#943). `issue-claimed` and `Round.claim_issue` are provisional
+names, minted 2026-12-29 (UTC) in nifeos/agent_workflow#920. `Reads`: provisional, minted
+2026-12-28 (UTC) by lane/774-app-reads.
 """
 
 import contextlib
@@ -415,6 +418,18 @@ def opus_issues(round_, passing, sonnets_step, asks, scripts_of, free, limit, al
             root = round_.run_root()
             if root is None:
                 return finish(round_, free, allowed, True, started, 'worktree-failed')
+            try:
+                claimed, holder = round_.claim_issue(scripts, issue_ref)
+            except passing.ReadFailed as err:
+                round_.count('issue-failed', f'{issue_ref} {err}')
+                settle(key, entry or {})
+                proofs += 1
+                if proofs >= PROOFS:
+                    return finish(round_, free, allowed, False, started, 'proof-limit')
+                continue
+            if not claimed:
+                round_.count('issue-claimed', f'{issue_ref} {holder}')
+                continue
         settle(key, entry)
         if round_.dry:
             if round_.new_work_waits:

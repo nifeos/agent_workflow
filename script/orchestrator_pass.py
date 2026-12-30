@@ -335,10 +335,11 @@ of the next launchable triaged open issue(s): `start --agent senior-engineer --p
 waiting graph, and it starts nothing unless every page was read (`issue-search-incomplete`). Its
 order is `script/order_of_work.py`. Every repository of both organizations is included, `seat_skip`
 does not apply, security issues and private repositories are included, private security work is
-skipped by `private_reason`, and no Claude model is read. It starts as many as free slots, the
-unfinished cap, the seats' share of the day's starts and credit allow after the lanes under way,
-the reviews and the slots kept for waiting work. Five proofs that end in a refusal or a failed read
-bound one pass (`proof-limit`), and it writes
+skipped by `private_reason`, and no Claude model is read. Before a real start it claims the issue
+for this fleet (`Round.claim_issue`), and a refused claim starts nothing (`issue-claimed`). It
+starts as many as free slots, the unfinished cap, the seats' share of the day's starts and credit
+allow after the lanes under way, the reviews and the slots kept for waiting work. Five proofs that
+end in a refusal or a failed read bound one pass (`proof-limit`), and it writes
 `pass-briefs/opus-issue--<owner>--<repo>--<N>.md` (`script/orchestrator_opus_issues.py`,
 "WHAT IT DOES"). Per-issue rest, runs, starts and ask stay.
 
@@ -836,7 +837,9 @@ nifeos/agent_workflow#495, legacy names of the issue-start step kept until nifeo
 `Round.waiting_whole`, the word `issue-search-incomplete` and the words `issue`, `issue-rests`,
 `issue-held`, `issue-failed`, `issue-owner-cap`, `issue-ledger-unread`, `issue-queued`,
 `issue-timeout`, `issue-started`, `issue-free` and `proof-limit`, provisional, minted 2026-12-29
-(UTC) in nifeos/agent_workflow#943; `Round.main_red`, `Round.red`, `MAIN_RED_LABEL`, `MAIN_RED_SEATS`,
+(UTC) in nifeos/agent_workflow#943; `load_fleet_claim`, `Round.claim_issue` and `issue-claimed`,
+provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#920; `Round.main_red`, `Round.red`,
+`MAIN_RED_LABEL`, `MAIN_RED_SEATS`,
 `MAIN_RED_ISSUES`, `MAIN_RED_BRIEF`, the label `main-red` and the words `main-red` and
 `main-red-unread`, provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#547;
 `SEAT_SHARE_PERCENT`, `seat_limit`, `Round.seat_limited`, `starts_part` and the word
@@ -2407,6 +2410,22 @@ def load_fleet_owner():
     return module
 
 
+@functools.lru_cache(maxsize=None)
+def load_fleet_claim():
+    """`script/fleet_claim.py` beside this file, as a module, without writing `__pycache__`."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fleet_claim.py')
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader = importlib.machinery.SourceFileLoader('fleet_claim', path)
+        spec = importlib.util.spec_from_loader('fleet_claim', loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = saved
+    return module
+
+
 def reowned(body, named, owner, at):
     """`body` with the owner that the match `named` of the lane line found replaced by `owner`,
     since `at`, and the `**Fleet:**` field added when the line has none; nothing else changes."""
@@ -3719,6 +3738,14 @@ class Round:
                                 self.load_step('orchestrator_sonnets'),
                                 self.load_step('orchestrator_asks'), self.scripts, free, limit,
                                 allowed)
+
+    def claim_issue(self, scripts, issue):
+        """Claim `issue` on GitHub for this fleet before the issue step starts it, returning
+        `(allowed, holder)`; a failed read is `ReadFailed`. `self.trust(scripts)` is the trust
+        lists the step already read. Name: provisional, minted 2026-12-29 (UTC) in
+        nifeos/agent_workflow#920."""
+        return self.read(load_fleet_claim().claim_issue, self.gh_read, issue,
+                         load_fleet_owner().local_fleet(), self.trust(scripts), self.clock())
 
     # -- the sweep --
 
@@ -5652,6 +5679,50 @@ def selftest(junior, module):
             # per `<owner>/<repo>#<N>`, its review threads as bool `isResolved`; and a failure
             self.review_threads = {}
             self.thread_fails = None
+            # the fleet-claim calls, apart from `calls`; their time and an optional failure
+            self.claim_at = '2026-12-01T12:00:00Z'
+            self.claim_fail = None
+            self.claim_calls = []
+
+        def claim_call(self, args):
+            """The answer to a fleet-claim call, or None for any other; its calls stay in
+            `claim_calls` and never in `calls`."""
+            if args[:3] == ('api', '--paginate', '--slurp') and len(args) == 4:
+                found = re.fullmatch(
+                    r'repos/([^/]+/[^/]+)/issues/([0-9]+)/comments\?per_page=100', args[3])
+                if found:
+                    self.claim_calls.append(args)
+                    if self.claim_fail:
+                        raise junior.Failure(self.claim_fail)
+                    repository, number = found[1], int(found[2])
+                    return json.dumps([self.world.claims.get((repository, number), [])])
+            if args[:3] == ('api', '-X', 'POST') and len(args) == 6 and args[4] == '-f':
+                found = re.fullmatch(
+                    r'repos/([^/]+/[^/]+)/issues/([0-9]+)/comments', args[3])
+                if (found and args[5].startswith('body=')
+                        and '<!-- fleet-claim: ' in args[5]):
+                    self.claim_calls.append(args)
+                    if self.claim_fail:
+                        raise junior.Failure(self.claim_fail)
+                    repository, number = found[1], int(found[2])
+                    comment = {'id': self.world.next_claim_id, 'body': args[5][5:],
+                               'created_at': self.claim_at,
+                               'user': dict(self.world.claim_user)}
+                    self.world.next_claim_id += 1
+                    self.world.claims.setdefault((repository, number), []).append(comment)
+                    return json.dumps(comment)
+            if args[:3] == ('api', '-X', 'DELETE') and len(args) == 4:
+                found = re.fullmatch(
+                    r'repos/([^/]+/[^/]+)/issues/comments/([0-9]+)', args[3])
+                if found:
+                    self.claim_calls.append(args)
+                    if self.claim_fail:
+                        raise junior.Failure(self.claim_fail)
+                    number = int(found[2])
+                    for comments in self.world.claims.values():
+                        comments[:] = [one for one in comments if one.get('id') != number]
+                    return '{}'
+            return None
 
         def sonnet_read(self, args):
             """The answer to a read for the Sonnet seniors, or None for any other."""
@@ -5692,6 +5763,9 @@ def selftest(junior, module):
             return json.dumps({'data': {'repository': {'pullRequest': dict(node, state='OPEN')}}})
 
         def __call__(self, *args):
+            said = self.claim_call(args)
+            if said is not None:
+                return said
             said = self.sonnet_read(args)
             if said is not None:
                 return said
@@ -5846,6 +5920,10 @@ def selftest(junior, module):
             self.leases = {}
             self.probe_fails = False
             self.claims_fail = False
+            # per `(repository, number)`, the REST comments; the next claim id and its user
+            self.claims = {}
+            self.next_claim_id = 1
+            self.claim_user = {'login': 'm', 'type': 'User'}
             # True, or 'cursor' for a page that gives its own cursor again
             self.page_fails = False
             self.hooks = {}
@@ -6177,6 +6255,7 @@ def selftest(junior, module):
                  scripts=None, opener=None):
             commands = Commands() if commands is None else commands
             gh = Allowance() if gh is None else gh
+            gh.claim_at = stamp(at)
             scripts = scripts or gh.world.scripts
 
             def no_credit():
@@ -10609,6 +10688,9 @@ def selftest(junior, module):
                     return [call for call in self.calls if call[:2] == ('api', '-X')]
 
                 def __call__(self, *args):
+                    said = self.claim_call(args)
+                    if said is not None:
+                        return said
                     if args[:2] == ('api', 'graphql') and 'viewerDidAuthor' in args[-1]:
                         self.calls.append(args)
                         if self.query_fails:
@@ -13217,6 +13299,9 @@ def selftest(junior, module):
                             repo['linked'][number] = repo['fields'][number]
 
                 def __call__(self, *args):
+                    said = self.claim_call(args)
+                    if said is not None:
+                        return said
                     if args[:4] == ('api', '-X', 'GET', 'search/issues'):
                         self.searches.append(args)
                         if self.search_error:
@@ -17896,6 +17981,8 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                 return World().add(repository, ready=ready, fields=fields, **repo_fields)
 
             issue_event = 'label 2026-12-01T09:00:00Z'
+            fleet = load_fleet_owner().local_fleet()
+            fleet_claim = load_fleet_claim()
             texts = {key: asks.text_of('issue', key, issue_event, True)
                      for key in ('runs', 'starts')}
             got = {}
@@ -18184,6 +18271,108 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                         'secret title' not in (brief or '') and 'secret body' not in (brief or ''),
                         mode(brief_path)),
                        (['nifeos/s#1'], True, True, True, True, True, True, True, 0o600))
+
+            with lanes(seniors=False):
+                world = issue_world([1])
+                issue_policy(world)
+                r = issue_pass(issue_board(world=world))
+                comments = world.claims.get(('nifeos/s', 1), [])
+                marker = (f'<!-- fleet-claim: kind=issue target=nifeos/s#1 fleet={fleet} -->')
+                expect('issue claim',
+                       (issue_refs(r), len(comments),
+                        marker in (comments[0]['body'] if comments else ''),
+                        fleet_claim.trusted_author(
+                            comments[0] if comments else {},
+                            world.load_trust(shipped.settings))),
+                       (['nifeos/s#1'], 1, True, True))
+
+            with lanes(seniors=False):
+                world = issue_world([1])
+                issue_policy(world)
+                world.claims[('nifeos/s', 1)] = [{
+                    'id': 1,
+                    'body': fleet_claim.claim_text('issue', 'nifeos/s#1', fleet),
+                    'created_at': ago(minutes=30),
+                    'user': {'login': 'm', 'type': 'User'}}]
+                gh = issue_board(world=world)
+                r = issue_pass(gh)
+                expect('issue claim: own live claim posts nothing and starts',
+                       (issue_refs(r), len(world.claims[('nifeos/s', 1)]),
+                        [call for call in gh.claim_calls if '-X' in call],
+                        len(gh.claim_calls)),
+                       (['nifeos/s#1'], 1, [], 1))
+
+            with lanes(seniors=False):
+                world = issue_world([1])
+                issue_policy(world)
+                world.claims[('nifeos/s', 1)] = [{
+                    'id': 1,
+                    'body': fleet_claim.claim_text('issue', 'nifeos/s#1', 'other'),
+                    'created_at': ago(minutes=30),
+                    'user': {'login': 'm', 'type': 'User'}}]
+                gh = issue_board(world=world)
+                begins = []
+                real_begin = Round.begin
+
+                def begin(self, *args, **kwargs):
+                    begins.append((args, kwargs))
+                    return real_begin(self, *args, **kwargs)
+
+                Round.begin = begin
+                try:
+                    r = issue_pass(gh)
+                finally:
+                    Round.begin = real_begin
+                expect("issue claim: another fleet's claim counts issue-claimed and starts "
+                       'nothing',
+                       (issue_refs(r), 'issue-claimed 1 (nifeos/s#1 other)' in r.parts,
+                        begins, 'nifeos/s#1' in (memory().get('opus_issues') or {}),
+                        memory().get('starts')),
+                       ([], True, [], False, []))
+
+            with lanes(seniors=False):
+                world = issue_world([1, 2])
+                issue_policy(world, slots=2)
+                gh = issue_board(world=world)
+                original_claim = gh.claim_call
+                failed = []
+
+                def claim_call(args):
+                    if (not failed and args[:2] == ('api', '--paginate')
+                            and args[-1].endswith('/issues/1/comments?per_page=100')):
+                        failed.append(True)
+                        gh.claim_fail = 'gh: no'
+                        try:
+                            return original_claim(args)
+                        finally:
+                            gh.claim_fail = None
+                    return original_claim(args)
+
+                gh.claim_call = claim_call
+                r = issue_pass(gh)
+                entries = memory().get('opus_issues') or {}
+                expect('issue claim: a claim read failure settles the issue and goes on',
+                       (issue_refs(r), 'issue-failed 1 (nifeos/s#1 gh: no)' in r.parts,
+                        'at' in entries.get('nifeos/s#1', {})),
+                       (['nifeos/s#2'], True, True))
+
+            with lanes(seniors=False):
+                world = issue_world({1: {'labels': (), 'status': 'Todo'}})
+                issue_policy(world, slots=1)
+                remember(opus_issues={'nifeos/s#1': {
+                    'at': ago(hours=2), 'since': '2026-12-01T09:00:00Z', 'failed': 2}})
+                gh = issue_board(world=world)
+                commands = Commands({('start', detached): refuse(
+                    'claim refused: issue nifeos/s#1 is claimed by other')})
+                r = issue_pass(gh, commands=commands)
+                entry = (memory().get('opus_issues') or {}).get('nifeos/s#1', {})
+                labels = world.repos['nifeos/s']['fields'][1].get('labels')
+                expect('issue start: a launcher claim refusal is not a refused start',
+                       (not any(part.startswith('issue ses_') for part in r.parts),
+                        entry.get('failed'), gh.posts,
+                        'needs-owner' in (labels or ()),
+                        'issue-free 1 (start-failed)' in r.parts),
+                       (True, 2, [], False, True))
 
             with lanes(seniors=False):
                 world = issue_world([1], repository='o/r')

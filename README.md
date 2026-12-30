@@ -1644,10 +1644,14 @@ the cap on unfinished pull requests, the seats' share of the day's starts and cr
 lanes under way, the reviews and the slots kept for waiting work, and five proofs that end in a
 refusal or a failed read bound one pass (`proof-limit`). `per_owner` also bounds the engineers that
 passes start, and one admission stays free for the next sweep; a host that wants more sets it
-higher. The pass line names `issue-started <n>` and `issue-free <n> (<reason>)`, and `[pass]
-start_backlog` false keeps issues whose status is `Backlog` from starting. Two hosts that run
-passes can each start an engineer on one issue until its branch or draft is on GitHub; the brief
-has the engineer look for both before it claims.
+higher. The pass line names `issue-started <n>`, `issue-free <n> (<reason>)` and, when another
+fleet holds the issue, `issue-claimed <issue> <holder>`; `[pass] start_backlog` false keeps issues
+whose status is `Backlog` from starting. Before a real start the pass claims the issue on GitHub
+for its fleet (`script/fleet_claim.py`); a refused claim starts nothing, and a claim read failure
+counts `issue-failed`, rests the issue and goes on. A fleet claims the issue on GitHub before the
+start; a claim lasts 60 minutes and is not renewed or released, `handover` does not release the old
+fleet's claims, the launcher claims again before admission, and its `claim refused: ` message is
+not a refused start.
 
 The policy may hold `[pass]` with `starts_per_day`, 200 when absent; 0 means that a pass starts
 nothing, and no chain either ("The chain"). It counts only the starts that passes and chains make,
