@@ -1366,6 +1366,14 @@ pass returns a senior for a junior that `stop` ended, within the limits of
 `script/orchestrator_pass.py`, and the next sweep queues an interrupted review again. No pass
 returns a run listed as `lost`: a person continues it or starts it again.
 
+`script/orchestrator start` refuses while another fleet has been active in the last 60 minutes,
+naming each such fleet and its newest activity time, and writes no gate; `script/orchestrator
+start --confirm-second` prints the same line and starts anyway. A fleet is active when an open
+pull request of it whose first line starts with `**Lane:**` and whose author is trusted has a head
+commit, or an owner line whose owner host is that fleet, under 60 minutes old; comments, reviews
+and body edits do not count (`script/orchestrator_start.py`). A failed read refuses without the
+flag and prints the reason; with the flag it prints it and starts.
+
 To stop the fleet in a hurry, run `script/orchestrator stop --now`: it refuses new starts, signals
 each run at once, and writes the interrupted list before the first signal. For a shutdown of the
 host, a service can do it without a person:
