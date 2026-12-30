@@ -14,7 +14,7 @@ the timer of the passes on or off.
     script/orchestrator timer off
     script/orchestrator shutdown
     script/orchestrator shutdown install
-    script/orchestrator --selftest
+    script/orchestrator --selftest [PART]
 
 The fleet is what this machine's launcher, `script/opencode_junior`, runs. The gate is the `gate`
 key of the orchestrator's state file (`script/orchestrator.py`), so the lock that covers admission
@@ -240,7 +240,10 @@ scratch `XDG_STATE_HOME`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME` and `AGENT_WORKFLO
 with no network, and prints `orchestrator selftest: <n> cases pass`, the cases of
 `script/orchestrator_pass.py`, `script/orchestrator_timer.py`, `script/orchestrator_stop.py`,
 `script/orchestrator_start.py`, `script/orchestrator_handover.py` and
-`script/orchestrator_shutdown.py` among them.
+`script/orchestrator_shutdown.py` among them. With no part named it runs up to four parts at a time
+through `run_selftest_parts` of `script/opencode_junior`; a named part runs alone, and an unknown
+part is refused with exit 1. The case lists are in
+`script/fixtures/orchestrator/cases/<part>.txt`.
 
 BUGS. A launcher from a checkout older than this change does not read the gate, so it starts while
 the fleet is paused. A person who works inside a launched session is refused too, since the launcher
@@ -820,8 +823,8 @@ USAGE = __doc__.split('\n\n')[1]
 
 
 def main(argv):
-    if argv[1:] == ['--selftest']:
-        return selftest()
+    if argv[1:2] == ['--selftest'] and len(argv) <= 3:
+        return selftest(*argv[2:])
     if len(argv) == 2 and argv[1] in COMMANDS:
         return run(argv[1])
     if argv[1:] == ['start', '--confirm-second']:
@@ -856,6 +859,18 @@ def main(argv):
 
 # ---- the self-test -----------------------------------------------------------------------------
 
+# Names: `SELFTEST_PARTS`, `SELFTEST_CASES`, `SELFTEST_JOBS`, `start_selftest_part`,
+# `run_whole_selftest`, `selftest_missing` and the names of the parts are provisional, minted
+# 2026-12-30 (UTC) by lane/1003-orchestrator-selftest-parts.
+SELFTEST_CASES = os.path.join(ROOT, 'script', 'fixtures', 'orchestrator', 'cases')
+SELFTEST_PARTS = ('core', 'pass-start', 'pass-seats', 'pass-second-round', 'pass-sweep',
+                  'pass-returns', 'pass-provider', 'pass-sonnet', 'pass-idle', 'pass-reviews',
+                  'pass-standing', 'pass-blockers', 'pass-asks', 'pass-security-steps',
+                  'pass-new-work')
+# All parts at once took the lint to 1.97 GB of its 2 GB.
+SELFTEST_JOBS = 4
+
+
 @contextlib.contextmanager
 def compiled_once():
     """While it holds, a script that is loaded again, and whose file has not changed since, is run
@@ -879,9 +894,17 @@ def compiled_once():
         del loader.get_code
 
 
-def selftest():
+def selftest(part=None):
     """Every case, with the real `systemctl`, `loginctl` and `kill` out of reach for all of them:
-    the one case that ends launchers of its own passes `os.kill`."""
+    the one case that ends launchers of its own passes `os.kill`. With no part named, every part
+    runs up to four at a time through `run_selftest_parts` of `script/opencode_junior`; a named
+    part runs alone."""
+    if part is None:
+        return run_whole_selftest()
+    if part not in SELFTEST_PARTS:
+        print(f"orchestrator selftest: no part {part!r}; the parts are {', '.join(SELFTEST_PARTS)}",
+              file=sys.stderr)
+        return 1
     times = load_timer()
     real = times.run_command
     stopping = load_stop()
@@ -900,14 +923,53 @@ def selftest():
     stopping.kill_process = unkillable
     try:
         with compiled_once():
-            return selftest_cases()
+            return selftest_cases(part)
     finally:
         times.run_command = real
         shutting.run_command = real_shutdown
         stopping.kill_process = real_kill
 
 
-def selftest_cases():
+def start_selftest_part(part):
+    """Run one self-test part in a child orchestrator process."""
+    result = subprocess.run(
+        [sys.executable, '-I', os.path.abspath(__file__), '--selftest', part],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, errors='replace')
+    return result.returncode, result.stdout, result.stderr
+
+
+def run_whole_selftest():
+    """Run every part, up to four at a time, print its output and return its exit code."""
+    if hasattr(os, 'sched_getaffinity'):
+        limit = min(SELFTEST_JOBS, len(os.sched_getaffinity(0)))
+    else:
+        limit = min(SELFTEST_JOBS, os.cpu_count() or 1)
+    code, out, err = load_junior().run_selftest_parts('orchestrator', SELFTEST_PARTS,
+                                                      start_selftest_part, limit=limit)
+    sys.stdout.write(out)
+    sys.stderr.write(err)
+    return code
+
+
+def selftest_missing(part, labels):
+    """The cases on the list of `part` that are not in `labels`, each as often as it is missing.
+
+    A scratch folder in a label reads `<tmp>`. The lists are those of an ordinary user on Linux. A
+    few of their cases do not run for root, who can read a file that has no read permission, so
+    nothing is missing for root."""
+    if os.geteuid() == 0:
+        return []
+    with open(os.path.join(SELFTEST_CASES, part + '.txt'), encoding='utf-8') as f:
+        listed = f.read().splitlines()
+    for label in labels:
+        label = re.sub(r'/\S*/tmp\w{8}(?=/)', '<tmp>', label)
+        if label in listed:
+            listed.remove(label)
+    return listed
+
+
+def selftest_cases(part):
     """The command over a scratch state, cache and policy directory, with no network."""
     import sqlite3
 
@@ -921,12 +983,32 @@ def selftest_cases():
     saved_unit_path = shutting.UNIT_PATH
     failures = []
     cases = 0
+    labels = []
 
     def expect(label, got, want):
         nonlocal cases
         cases += 1
+        labels.append(label)
         if got != want:
             failures.append(f'{label}: got {got!r}, want {want!r}')
+
+    if part.startswith('pass-'):
+        pass_cases, pass_failures, pass_labels = load_pass().selftest(
+            _junior, module, part[len('pass-'):])
+        cases += pass_cases
+        failures += pass_failures
+        labels.extend(pass_labels)
+        if not labels:
+            failures.append(f'{part}: ran no case')
+        else:
+            failures += [f'{part}: a case on its list did not run: {label}'
+                         for label in selftest_missing(part, labels)]
+        if failures:
+            for failure in failures:
+                print(f'orchestrator selftest: {failure}', file=sys.stderr)
+            return 1
+        print(f'orchestrator selftest: {cases} cases pass')
+        return 0
 
     with tempfile.TemporaryDirectory() as home:
         path = os.path.join(home, 'twice')
@@ -2518,6 +2600,11 @@ def selftest_cases():
             expect('shutdown install reports a refusal',
                    (told[0], told[2]), (1, 'orchestrator: no luck\n'))
 
+        expect('selftest: the lists of cases are those of the parts',
+               (sorted(os.listdir(SELFTEST_CASES)),
+                [name for name in SELFTEST_PARTS if name.startswith('pass-')]),
+               (sorted(name + '.txt' for name in SELFTEST_PARTS),
+                ['pass-' + name for name in load_pass().SELFTEST_PARTS]))
         helper_selftest(expect, module, scratch, empty, row)
         prune_selftest(expect, module, scratch, empty, row)
         review_selftest(expect, module, scratch, empty)
@@ -2533,13 +2620,15 @@ def selftest_cases():
             else:
                 os.environ[name] = value
 
-    pass_cases, pass_failures = load_pass().selftest(_junior, module)
-    cases += pass_cases
-    failures += pass_failures
     load_timer().selftest(expect)
     load_shutdown().selftest(expect)
     load_start().selftest(expect)
     load_handover().selftest(expect)
+    if not labels:
+        failures.append(f'{part}: ran no case')
+    else:
+        failures += [f'{part}: a case on its list did not run: {label}'
+                     for label in selftest_missing(part, labels)]
     if failures:
         for failure in failures:
             print(f'orchestrator selftest: {failure}', file=sys.stderr)

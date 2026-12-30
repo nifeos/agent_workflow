@@ -1,0 +1,98 @@
+a paused pass says when seats come back
+issue proof: a body line and no label
+issue proof: a closed issue
+issue proof: a long test 4 refusal is cut
+issue proof: a sound issue
+issue proof: a timeline over the limit
+issue proof: an edge into it
+issue proof: an open pull request
+issue proof: an unaccepted issue of an outsider
+issue proof: gh fails
+issue proof: held
+issue proof: labelled by a bot that is no wait bot
+issue proof: labelled by a wait bot
+issue proof: labelled by an outsider
+issue proof: no label
+issue proof: removed after it was set
+issue proof: removed and set again by an outsider
+issue proof: withheld
+issue start proof: a label removed then set again at one time
+issue start proof: a sound issue
+issue start proof: a sound issue with the security label
+issue start proof: agent-ready removed leaves the triaged time
+issue start proof: an assignee and hold labels are not ready
+issue start proof: an issue in Backlog with start_backlog false
+issue start proof: an issue in Backlog with start_backlog true
+issue start proof: an open blocker
+issue start proof: an open pull request
+issue start proof: an open sub-issue
+issue start proof: an outsider labelled last at one time
+issue start proof: an outsider set the ready label
+issue start proof: an unaccepted author
+issue start proof: no ready label event
+issue start proof: withheld Dependencies field
+kept after a credit end
+kept behind the queue
+kept cleared when nothing waits
+kept counts only what could start
+kept damaged is none
+kept does not refuse the pass's own starts
+kept expires
+kept nothing on a used day
+kept nothing with a slot free
+kept refuses new work only
+kept refuses new work only
+kept review before a new-issue lane
+kept when the slot is lost during the pass
+kept when the slot is lost during the pass
+kept when the slot is lost during the returns
+kept with an unreadable ledger
+new work dry run
+new work goes at true
+new work waits at false
+new work waits for two hours at most
+new work waits with one free slot
+new work waits, a red main does not
+new work waits, work under way does not
+new work: a gap of 30 minutes starts the hours again
+new work: a status of 65536 bytes is read
+new work: an old false starts no hours
+new work: an unreadable status holds nothing
+new work: no address forgets both times
+new work: no address, no request
+new work: no free slot, no request
+new work: the status follows no redirect
+new work: true starts the hours again
+no part under the share
+pass drain ignores kept
+pass dry run keeps nothing
+pass dry run keeps nothing
+pass moved leaves kept
+pass paused leaves kept
+seats back after the second oldest start
+seats come back at the named time
+seats stop at the share with a ready issue
+seats stop at the share with untriaged issues
+seats stop in the middle of a pass
+seats stop, a hand-off, a return and a sweep go on
+seats stop, a queued seat starts
+seats stop, a watch run goes on
+seats under a limit of 0
+seats under a limit of 1
+seats under the share
+security: a STOP starts the Sonnet senior
+security: a return starts
+security: a standing draft starts without a local run
+security: an idle draft starts
+security: an idle draft starts
+security: its reviews go to Opus
+security: the return of a lane that an Opus senior specified
+security: the seats count it
+silent pass line
+silent pass line opencode
+starts back at the limit
+starts back under a lowered limit
+wake real module wakes a live orchestrator session
+wake step note on the pass line
+wake step on a dry pass writes nothing
+wake step runs before the paused return

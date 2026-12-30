@@ -1,0 +1,5 @@
+sonnet 7 a second start while the first runs is refused
+sonnet 16 status shows the run with its role and target
+sonnet 8 the tenth start is allowed and the eleventh refused
+sonnet 9 drain drops a refused entry and starts the one behind it
+sonnet 10 an unreadable pull request is refused

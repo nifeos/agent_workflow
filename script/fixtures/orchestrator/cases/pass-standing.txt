@@ -1,0 +1,71 @@
+a ruled labeler hold: the Sonnet senior starts
+a ruled labeler hold: the ask is posted
+a ruled labeler hold: the final review is asked
+a ruled labeler hold: the returning senior starts
+a ruled labeler hold: the standing list does not hold it
+deadline after github-failed
+deadline bot pull request
+deadline direct board fail
+deadline direct members fail
+deadline dry run
+deadline edited comment
+deadline live run holds every row as task false
+deadline members fail
+deadline native date status line
+deadline native holds
+deadline newest ask decides
+deadline not native
+deadline oldest first rows
+deadline open board fails
+deadline ready unarmed
+deadline six-hour limit
+deadline status_lines invalid shapes
+deadline subagent senior
+deadline write fails
+deadline written when idle stops the starts
+needs-architect with no later ruling still holds
+ready: 11 startable ready targets start the WATCH_LIMIT and count the rest over it
+ready: a live owner, a fresh shepherd, a hold label, a failed check, a running check or an open review thread gets no arming
+ready: a ready pull request quiet for an hour gets a watch run
+ready: a target named by an ended run, a hand-off, a queued entry or a running state is not started twice or beside that mover
+review threads: pages, open threads, errors and malformed answers
+shared board read: both orders of first read
+shared board read: levels then open_board
+standing claude
+standing comes back: same row and greater age, then empty after a comment
+standing comes back: two due lanes with one free slot
+standing dry run
+standing file
+standing file: a directory gives standing-failed and the start happens
+standing named wait: an open issue
+standing named wait: an open pull request of the board reads no item
+standing named wait: closed without ending its wait
+standing named wait: labels
+standing named wait: listed once the item has ended
+standing named wait: open item on a WAITING line and one unread
+standing old memory
+standing other host
+standing quiet: 59 minutes is not listed, 60 is
+standing quiet: a bot comment 59 minutes ago hides a lane under three hours
+standing quiet: a commit dated after now does not hide a lane
+standing quiet: comment, review, edit of the body and head commit each
+standing quotes nothing
+standing reads
+standing ready
+standing steps: a draft whose body holds a step names it before idle_lane gives another reason
+standing steps: a line of an untrusted author names nothing
+standing steps: a line that matches none keeps its reason
+standing steps: an item beside a step names the step
+standing steps: each fixed word on a WAITING line and a body line
+standing steps: order and guards
+standing steps: quotes nothing
+standing steps: reads no more
+standing three hours
+standing three hours: a bot comment changes neither row nor since; a member comment hides the lane
+standing three hours: a name that NAME refuses is never listed
+standing three hours: a waits lane is a task at 180
+standing: a lane the pass moved leaves the list
+unstarted drop_moved: missing, malformed and named rows
+unstarted not listed
+unstarted quiet, on the list or running
+unstarted rows
