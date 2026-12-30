@@ -238,12 +238,12 @@ the owner posts its reading as a recommendation (the same section, "A labeler ho
 architect's alone").
 
 1. The ask's author posts the `Ask:` comment in the form below, then holds the item, which keeps it
-   out of every lane while the ask waits: an issue with
-   `agents/repo-owner/scripts/triage.py hold <owner>/<repo> <N> --label needs-owner`, from a
-   checkout of nifeos/agent_workflow, which creates a missing label, and a
-   pull request with the label `blocked`. On a ready pull request the author also makes it a
-   draft (`gh pr ready <N> --undo`), which is what holds it. `script/orchestrator_asks.py` alone adds
-   `needs-architect`. When a labeler hold is on already, the author leaves every label as it is.
+   out of every lane while the ask waits: an issue with `agents/repo-owner/scripts/triage.py hold
+   <owner>/<repo> <N> --label needs-owner`, from a checkout of nifeos/agent_workflow, which creates
+   a missing label, and a pull request with the label `blocked`. On a ready pull request the author
+   also makes it a draft (`gh pr ready <N> --undo`), which is what holds it.
+   `script/orchestrator_asks.py` alone adds `needs-architect`. When a labeler hold is on already,
+   the author leaves every label as it is.
 2. The repository owner reviews the ask at its next turn. It checks the `Standing rulings:` line
    first: it opens each link, and leaves out an option that a standing rule forbids. Then it checks
    the `Fails the two-way test:` line against the options that are left. When the line is missing or
