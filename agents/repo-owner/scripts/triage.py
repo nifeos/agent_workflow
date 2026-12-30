@@ -99,13 +99,14 @@ members only, and a token that cannot see it gets an answer without it and no er
 unset. So the query asks for `viewerCanSetFields`, which keeps the read on the login's token
 (`script/gh_reads.py`), at the cost of about 6 points a page from the login's GraphQL allowance.
 
-Every command reads every open issue, oldest first, by paging through the repository's open issues
-in creation order (`issues`), so a repository with more open issues than one page loses none of
-them. `issues(repo, blockers=True)` sends `ISSUES_BLOCKERS_QUERY`, the same query with each
-issue's native `blockedBy` node states and URLs, which `ledger.py` reads; without `blockers` it
-sends `ISSUES_QUERY`. Each issue carries its native status name (`status`, or None when unset)
-and the count of its open sub-issues (`open_sub_issues`), adding one when `subIssues.totalCount`
-is more than the nodes read, since an unread remainder counts as open.
+Every command except `ready` and `blockers` reads every open issue, oldest first, by paging through
+the repository's open issues in creation order (`issues`), so a repository with more open issues
+than one page loses none of them. `ready` and `blockers` take their issues from the search behind
+`deps.waiting_graph`. `issues(repo, blockers=True)` sends `ISSUES_BLOCKERS_QUERY`, the same query
+with each issue's native `blockedBy` node states and URLs, which `ledger.py` reads; without
+`blockers` it sends `ISSUES_QUERY`. Each issue carries its native status name (`status`, or None
+when unset) and the count of its open sub-issues (`open_sub_issues`), adding one when
+`subIssues.totalCount` is more than the nodes read, since an unread remainder counts as open.
 
 A fleet-agent issue is one whose author is a role App, `github-actions[bot]` in a repository of a
 trusted organization, or the host account naming its agent ID or whose oldest trusted
@@ -501,43 +502,10 @@ ISSUES_QUERY = '''query($owner: String!, $name: String!, $endCursor: String) {
     }
   }
 }'''
-ISSUES_BLOCKERS_QUERY = '''query($owner: String!, $name: String!, $endCursor: String) {
-  repository(owner: $owner, name: $name) {
-    issues(first: 100, after: $endCursor, states: OPEN,
-           orderBy: {field: CREATED_AT, direction: ASC}) {
-      pageInfo { hasNextPage endCursor }
-      nodes {
-        number
-        title
-        createdAt
-        updatedAt
-        body
-        status { name }
-        subIssues(first: 100) { totalCount nodes { state } }
-        viewerCanSetFields
-        issueFieldValues(first: 100) {
-          nodes {
-            ... on IssueFieldSingleSelectValue {
-              name
-              field { ... on IssueFieldSingleSelect { name } }
-            }
-          }
-        }
-        author { __typename login }
-        labels(first: 100) { nodes { name } }
-        assignees(first: 100) { nodes { login } }
-        comments(first: 100) {
-          nodes { author { __typename login } body createdAt lastEditedAt editor { __typename login } }
-        }
-        closedByPullRequestsReferences(first: 20, includeClosedPrs: false) { nodes { state } }
-        blockedBy(first: 100) { nodes { state url } }
-        timelineItems(last: 1, itemTypes: [ASSIGNED_EVENT]) {
-          nodes { ... on AssignedEvent { createdAt } }
-        }
-      }
-    }
-  }
-}'''
+ISSUES_BLOCKERS_QUERY = ISSUES_QUERY.replace(
+    '        timelineItems(last: 1, itemTypes: [ASSIGNED_EVENT]) {',
+    '        blockedBy(first: 100) { nodes { state url } }\n'
+    '        timelineItems(last: 1, itemTypes: [ASSIGNED_EVENT]) {')
 # The value of `viewerCanSetFields` is read: without it the writes are not tried. The word `viewer`
 # also keeps this read on the login's token (`script/gh_reads.py`), as for `ISSUES_QUERY`.
 NATIVE_QUERY = '''query($owner: String!, $name: String!, $number: Int!) {
@@ -2687,8 +2655,9 @@ def selftest():
                         blockers.append({'number': int(number), 'state': 'OPEN',
                                          'repository': {'nameWithOwner': repo}})
                     nodes.append({**base, 'state': 'OPEN',
-                                  'repository': {'nameWithOwner': repository,
-                                                 'isPrivate': item.get('private', False)},
+                                  'repository': {
+                                      'nameWithOwner': item.get('repository', repository),
+                                      'isPrivate': item.get('private', False)},
                                   'blockedBy': {'totalCount': len(blockers),
                                                 'nodes': blockers}})
                 return [{'data': {'search': {
@@ -3207,11 +3176,17 @@ def selftest():
                 ['#5 issue 5 [urgent]', '#4 issue 4 [high]', '#6 issue 6 [high]',
                  '#3 issue 3 [medium]', '#2 issue 2 [low]', '#1 issue 1 [no priority]',
                  '#8 untrusted intake', '#9 untrusted intake']))
+            cases.append((
+                'ready o/r reads ISSUES_QUERY once when the waiting graph succeeds',
+                len([call for call in recorded if 'query=' + ISSUES_QUERY in call]), 1))
+            other_repo_issue = ready_issue(77, 'urgent')
+            other_repo_issue['repository'] = 'nifeos/other'
             nr_fixture = [ready_issue(9, 'urgent', author={'login': 'stranger'}),
                           ready_issue(1), ready_issue(2, 'low'), ready_issue(3, 'medium'),
                           ready_issue(6, 'high'), ready_issue(4, 'high'),
                           ready_issue(5, 'urgent'),
-                          ready_issue(8, author={'login': 'stranger'})]
+                          ready_issue(8, author={'login': 'stranger'}),
+                          other_repo_issue]
             fake_nr, recorded_nr = fake_inbox(nr_fixture, repository='nifeos/r')
             rc_nr, out_nr, _ = run_main(['ready', 'nifeos/r'], fake_nr)
             cases.append((
@@ -3226,6 +3201,9 @@ def selftest():
             cases.append((
                 'ready nifeos/r lists an untrusted issue last',
                 out_nr.splitlines()[-2:], ['#8 untrusted intake', '#9 untrusted intake']))
+            cases.append((
+                'ready nifeos/r leaves out an issue of another repository',
+                '#77' in out_nr, False))
             nr_warnings = [
                 issue(60, '2026-12-18T02:00:00Z', '\nNot before: 2026-02-30; second\n',
                       label_names=('triaged',)),

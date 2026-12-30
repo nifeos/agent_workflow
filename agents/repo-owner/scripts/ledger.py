@@ -446,7 +446,8 @@ def selftest():
                                                   {'name': 'needs-bench'}],
          'assignees': [], 'body': ''},
         {'number': 5, 'title': 'waits', 'labels': [{'name': 'triaged'}],
-         'assignees': [], 'body': 'Blocked-by: #2'},
+         'assignees': [], 'body': 'Blocked-by: #2',
+         'native_blockers': [('o/r#99', 'CLOSED')]},
         {'number': 6, 'title': 'request', 'labels': [{'name': 'request'}],
          'assignees': [], 'body': 'Request from: nifeos/nife#9'},
         {'number': 9, 'title': 'ledger-issue', 'labels': [{'name': 'repo-ledger'}],
@@ -456,7 +457,8 @@ def selftest():
         {'number': 11, 'title': 'heldassigned', 'labels': [{'name': 'needs-bench'}],
          'assignees': [{'login': 'calef'}], 'body': ''},
         {'number': 12, 'title': 'spaced', 'labels': [{'name': 'triaged'}],
-         'assignees': [], 'body': 'Blocked by: #2'},
+         'assignees': [], 'body': 'Blocked by: #2',
+         'native_blockers': [('x/y#9', 'OPEN')]},
         {'number': 13, 'title': 'lease-issue', 'labels': [{'name': 'repo-owners'}],
          'assignees': [], 'body': ''},
         {'number': 14, 'title': 'outbox-pending-issue',
@@ -532,6 +534,11 @@ def selftest():
             'labels': {'nodes': issue.get('labels', [])},
             'assignees': {'nodes': issue.get('assignees', [])},
             'issueFieldValues': {'nodes': values},
+            'blockedBy': {'nodes': [
+                {'state': state,
+                 'url': f'https://github.com/{ref.partition("#")[0]}'
+                        f'/issues/{ref.partition("#")[2]}'}
+                for ref, state in issue.get('native_blockers', ())]},
         }
 
     def fake_ledger_gh(pull_items, calls):
@@ -759,11 +766,8 @@ def selftest():
          (date_next, '- ready: 1' in date_text), ('- #41 today', True)),
     ]
 
-    def stand_in(calls, all_issues, all_pulls, verdict_issues=None, waiting_fail=False):
-        """One recording stand-in for `gh` in this module, `triage` and `deps`.
-
-        `deps` lists `verdict_issues` where given, and the issues `read` lists where not."""
-        listed = all_issues if verdict_issues is None else verdict_issues
+    def stand_in(calls, all_issues, all_pulls, waiting_fail=False):
+        """One recording stand-in for `gh` in this module, `triage` and `deps`."""
 
         def with_author(item):
             return {'number': item['number'], 'title': item.get('title'),
@@ -803,7 +807,7 @@ def selftest():
                     raise AssertionError(args)
                 return json.dumps([with_author(pull) for pull in all_pulls])
             if args[:2] == ('issue', 'list'):
-                return json.dumps([with_author(issue) for issue in listed])
+                return json.dumps([with_author(issue) for issue in all_issues])
             if args[0] == 'api' and args[1].startswith('repos/') and '--jq' in args:
                 return json.dumps({'state': 'open'})
             raise AssertionError(args)
@@ -934,6 +938,9 @@ def selftest():
                 del os.environ[config.ENV]
             else:
                 os.environ[config.ENV] = saved_env
+        state_calls = [call[1] for call in first_render_calls
+                       if call[:1] == ('api',) and call[2:3] == ('--jq',)
+                       and call[1].startswith('repos/')]
         cases += [
             ('render prints the Now count without a limit',
              (code, '## Now (WIP 4)' in out.getvalue(),
@@ -945,6 +952,12 @@ def selftest():
               len([call for call in first_render_calls
                    if call[:2] == ('pr', 'list') and limit_of(call) == '1000'])),
              (0, 1)),
+            ('render reads no state for an open item or open native blocker',
+             ([call for call in state_calls
+               if call in ('repos/o/r/issues/2', 'repos/x/y/issues/9')],
+              state_calls.count('repos/o/r/issues/99'),
+              state_calls),
+             ([], 1, ['repos/o/r/issues/99'])),
             ('retired ledger config is refused by render',
              (retired_code, 'unknown section [ledger]' in err.getvalue()), (1, True)),
         ]
@@ -989,7 +1002,6 @@ def selftest():
         outsider(60, 'SENTINEL-ISSUE-TITLE', 'SENTINEL-ISSUE-BODY'),
         outsider(61, 'SENTINEL-FAILS'),
         outsider(62, 'welcome', labels_of=('triaged', 'intake-untrusted')),
-        outsider(63, 'SENTINEL-UNLISTED', labels_of=('triaged',)),
     ]
     gate_pulls = [
         {**outsider(70, 'SENTINEL-PULL-TITLE',
@@ -1014,7 +1026,7 @@ def selftest():
     out = io.StringIO()
     try:
         triage.gh = globals()['gh'] = deps.gh = stand_in(
-            gate_calls, gate_issues, gate_pulls, verdict_issues=gate_issues[:3])
+            gate_calls, gate_issues, gate_pulls)
         trust.acceptance = fake_acceptance
         with contextlib.redirect_stdout(out):
             gate_code = main(['render', 'o/r'])
@@ -1050,8 +1062,6 @@ def selftest():
          '- #62 welcome' in parts.get('next', []), True),
         ('render prints an accepted outside pull request',
          '- #71 guest: opencode@h/ses_d' in parts.get('now', []), True),
-        ('render withholds an item the verdict read does not return',
-         ('- #63 untrusted intake' in withheld, 'SENTINEL-UNLISTED' in gated), (True, False)),
         ('render reads the text before the verdict',
          (issue_read is not None and pull_read is not None and verdict_read is not None
           and issue_read < verdict_read and pull_read < verdict_read,
