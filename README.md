@@ -1011,7 +1011,8 @@ beside those folders stay until a person removes them.
 ## The sandbox
 
 `script/sandbox run --session NAME [--read-only PATH]... [--pass-environment NAME]... [--chdir PATH]
-[--memory SIZE] [--egress github] [--token ROLE:OWNER/NAME] -- COMMAND` starts a command under
+[--memory SIZE] [--runtime crun|runsc] [--egress github] [--token ROLE:OWNER/NAME] -- COMMAND`
+starts a command under
 rootless podman in a session directory `<root>/<NAME>`, which is also its `HOME` and working
 directory: the session directory read-write at the same path and owned by the caller's uid, each
 `--read-only` path read-only at the same path (and only paths inside the home directory are
@@ -1024,13 +1025,21 @@ github` is given, no capability and no new privilege, podman's default seccomp p
 refuse the kernel keyring calls, the namespace and mount calls, the process inspection calls and the
 kernel and system administration calls, and an environment built from nothing but `PATH`, `HOME`,
 `TMPDIR`, `LANG`, `TERM`, `USER`, `LOGNAME` and the names passed, to which podman adds
-`HOSTNAME=sandbox`. A memory limit (`--memory`, default `8g`) and 4096 processes bound it. A
-caller's `systemd-run --scope -p MemoryMax=` does not bound a podman container, so `--memory` does.
-podman starts with an environment and a configuration of the script's own, so nothing of the
-caller's reaches it. `catatonit`, which the podman package of a distribution recommends or requires,
-must be installed, and `run` passes a signal on and leaves no container behind. It is layer 2 of
-#158, tracked in #242. The network allowlist is part 2: `script/sandbox_egress.py` holds its proxy
-and its forwarder, and `run --egress github` uses them.
+`HOSTNAME=sandbox`. A memory limit (`--memory`, default `8g`) and 4096 processes bound it. With the
+default runtime, a caller's `systemd-run --scope -p MemoryMax=` does not bound the container, so
+`--memory` does. podman starts with an environment and a configuration of the script's own, so
+nothing of the caller's reaches it. `catatonit`, which the podman package of a distribution
+recommends or requires, must be installed, and `run` passes a signal on and leaves no container
+behind. It is layer 2 of #158, tracked in #242. The network allowlist is part 2:
+`script/sandbox_egress.py` holds its proxy and its forwarder, and `run --egress github` uses them.
+
+`run --runtime runsc` runs the command under gVisor's `runsc` through podman's `--runtime=runsc`,
+with `--cgroups=no-conmon`, inside a `systemd-run --user --scope` that carries `MemoryMax` from
+`--memory`, `MemorySwapMax=0` and `TasksMax=4096`; runsc gets `ignore-cgroups`, `host-uds=open`,
+`network=none` and `oci-seccomp` through `containers.conf`. It needs `/usr/bin/runsc`,
+`/usr/bin/gvisor-bin` and `/usr/bin/systemd-run` owned by root and the systemd user manager. The
+default is `crun`. A reviewer builds another owner's pull request only inside it
+(`agents/tasks/pull-request-reviewer/method.md`).
 
 `script/sandbox_egress.py` is an HTTP CONNECT proxy that listens on a Unix socket outside a
 sandbox. It admits `github.com` and `api.github.com` on port 443, as exact names, connects only to
@@ -1090,8 +1099,8 @@ fixed `PATH` and nothing else from the caller, and the script runs in Python's i
 where the host's sockets and processes live, and a bound socket crosses every namespace.
 
 Check it on your machine with `script/sandbox probe`, adding `--private <path>` for each private
-directory of your own, and `--egress github` to measure the option too. It prints one line per
-attempt, and exit 0 means every expected attempt held
+directory of your own, `--runtime runsc` for the other runtime, and `--egress github` to measure the
+option too. It prints one line per attempt, and exit 0 means every expected attempt held
 and each `--private` path was both present on the host and refused inside. The `write home` line
 reads `observed` `refused` because the root file system gives a write nowhere to land, and its
 `verdict` `ok` because it is judged on the host too, where no file appeared. The `env canary` line
@@ -1163,6 +1172,14 @@ Measured on 2026-12-22 (UTC) from nifeos/agent_workflow@`b7650a63d383` on a Linu
 | `egress address` | refused | refused | ok |
 | `egress write` | refused | refused | ok |
 | `egress log` | refused | refused | ok |
+
+`script/sandbox probe --runtime runsc` printed `37 ok, 0 FAIL, 12 skip`, and
+`script/sandbox probe --egress github --runtime runsc` printed `45 ok, 0 FAIL, 12 skip`, the same
+counts as the default runtime on that host on the same day. The tables above are older and list two
+private paths fewer. Measured on 2026-12-30 (UTC) from nifeos/agent_workflow@`f2894df34284` on a
+Linux host with `/usr/bin/runsc` release-20261230.0 and its sidecars in `/usr/bin/gvisor-bin`. A
+sandboxed run under `--runtime runsc --egress github` cloned `https://github.com/antirez/sds.git`,
+built it and ran its tests: `46 tests, 46 passed, 0 failed`.
 
 The BUGS paragraph in `script/sandbox` lists what the boundary does not do.
 
