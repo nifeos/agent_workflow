@@ -5030,6 +5030,11 @@ def selftest_provider(expect):
             def clear():
                 with contextlib.suppress(FileNotFoundError):
                     os.remove(record_file)
+                sessions = os.path.dirname(session_path('x', '.json'))
+                with contextlib.suppress(OSError):
+                    for name in os.listdir(sessions):
+                        if name.endswith(WAITING_START_MARK):
+                            os.remove(os.path.join(sessions, name))
 
             def now():
                 return datetime.datetime.now(datetime.timezone.utc)
@@ -5043,8 +5048,10 @@ def selftest_provider(expect):
                 return ('start', tmp, brief, '--parent', 'none', *more)
 
             def refused(r, ran):
-                return (r.returncode, ran, 'no start on token-pass: ' in r.stderr
-                        and 'script/opencode_junior probe asks it again' in r.stderr)
+                old = ('no start on token-pass: ' in r.stderr
+                       and 'script/opencode_junior probe asks it again' in r.stderr)
+                waiting = 'no entry for ' in r.stderr and 'provider token-pass held ' in r.stderr
+                return (r.returncode, ran, old or waiting)
 
             # what each refused command must leave as it is: a detached session, a queued start
             # and a hand-off
@@ -5089,7 +5096,8 @@ def selftest_provider(expect):
                 sessions = os.path.dirname(session_path(junior, '.json'))
                 found = {}
                 for path in [state_file, ledger, record_file,
-                             *(os.path.join(sessions, name) for name in os.listdir(sessions))]:
+                             *(os.path.join(sessions, name) for name in os.listdir(sessions)
+                               if not name.endswith(WAITING_START_MARK))]:
                     with open(path, 'rb') as f:
                         found[path] = f.read()
                 return found
@@ -6838,6 +6846,10 @@ def selftest_steps(expect):
         with open(policy, 'w', encoding='utf-8') as f:
             f.write('[host]\nslots = 9\nper_owner = 9\ndisk_floor_gb = 0\n\n'
                     '[remediate]\nprune_command = ""\n')
+        config = os.path.join(tmp, 'capabilities.toml')
+        with open(config, 'w', encoding='utf-8') as f:
+            f.write('[[models.capabilities.code-review]]\n'
+                    f'model = "{FLASH}"\nnon_public = true\n')
         env = {key: value for key, value in os.environ.items()
                if not key.startswith('FAKE_OPENCODE_') and not key.startswith('GIT_')
                and key not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
@@ -6846,6 +6858,7 @@ def selftest_steps(expect):
                    XDG_CACHE_HOME=os.path.join(tmp, 'cache'),
                    XDG_STATE_HOME=os.path.join(tmp, 'state'),
                    XDG_CONFIG_HOME=os.path.join(tmp, 'config'),
+                   REPO_OWNER_CONFIG=config,
                    AGENT_WORKFLOW_ORCHESTRATOR=policy, AGENT_WORKFLOW_LEDGER=ledger,
                    INSTALLATION_TOKEN_CONFIG=os.path.join(tmp, 'no-installation-tokens.toml'),
                    GIT_CEILING_DIRECTORIES=os.path.dirname(os.path.realpath(tmp)),
@@ -15770,12 +15783,29 @@ def selftest_base(expect):
 
         class Recorder:
             def __init__(self, command, **kwargs):
-                recorded.append(command)
+                if command[:1] != ['git']:
+                    recorded.append(command)
+                self.args = command
                 self.pid = 0
                 self.returncode = 0
 
             def wait(self, timeout=None):
                 return 0
+
+            def poll(self):
+                return 0
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def communicate(self, input=None, timeout=None):
+                return '', ''
+
+            def kill(self):
+                pass
 
         with tempfile.TemporaryDirectory() as tmp:
             brief = os.path.join(tmp, 'brief.md')

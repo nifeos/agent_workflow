@@ -6594,10 +6594,13 @@ def run_continue(args):
             raise Failure(f'session {args.session} is still running')
     recorded = row_model if state is None else state.get('model')
     kept = recorded if recorded in TRAILERS else None
-    given = read_text(args.message, 'message')
+    given = None
     if args.model is None and kept is not None:
         model = kept
+    elif args.model is not None:
+        model = args.model
     else:
+        given = read_text(args.message, 'message')
         choice_args = types.SimpleNamespace(**vars(args))
         stored_state = state or {}
         choice_args.pull_request = stored_state.get('pull_request')
@@ -6632,6 +6635,8 @@ def run_continue(args):
     except stable.Error as err:
         raise Failure(str(err))
     need_directory(args.worktree)
+    if given is None:
+        given = read_text(args.message, 'message')
     message = continue_message(model, given, role)
     info = export_session(binary, args.session, args.worktree)
     if not resumable(info, args.session, args.worktree):
