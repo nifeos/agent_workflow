@@ -599,14 +599,14 @@ def check_draft_row(queue_senior, senior_texts):
         return ['skills/queue/senior.md: no `behind` or `dirty` row in "Routing for a senior"']
     path, paragraph = draft_paragraph(senior_texts)
     if paragraph is None:
-        return ['agents/senior-engineer.md: no "A fix to a ready pull request" paragraph']
+        return ['agents/senior-engineer.md and its task files: no "A fix to a ready pull request" paragraph']
     problems = []
     for phrase, what in (
             ('draft', 'make a ready pull request a draft'),
             ('disarm', 'disarm it when it is armed'),
             (f'`{path}`, "A fix to a ready pull request"',
              f'name "A fix to a ready pull request" in {path}'),
-            ('final review', 'give a resolved merge a new final review')):
+            ('gets a new final review', 'give the pull request a new final review')):
         if phrase not in action:
             problems.append(f'skills/queue/senior.md: the `behind` or `dirty` row does not {what}')
     for phrase, what in (
@@ -1257,7 +1257,8 @@ def selftest():
                "--disable-auto autoMergeRequest mergeQueueEntry --undo.\n")]), 0),
         ("a row that does not name the final review fails",
          check_draft_row(
-             "| `behind` or `dirty` | a `junior-engineer`. disarms it and makes it a draft "
+             "| `behind` or `dirty` | a `junior-engineer`. Before a commit after which the final "
+             "review runs again, disarms it and makes it a draft "
              '(`agents/tasks/senior-engineer/ready-and-arm.md`, "A fix to a ready pull request") '
              '|\n',
              [('agents/tasks/senior-engineer/ready-and-arm.md',
