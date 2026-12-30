@@ -4,7 +4,8 @@ the timer of the passes on or off.
 
     script/orchestrator pause
     script/orchestrator stop [--now | --grace <minutes>]
-    script/orchestrator start
+    script/orchestrator handover --to <fleet> [<owner>/<repo>#<N>...]
+    script/orchestrator start [--confirm-second]
     script/orchestrator status [--refresh]
     script/orchestrator pass [--dry-run]
     script/orchestrator take <session>
@@ -36,7 +37,32 @@ pid=<pid>` line for each process it still sees and `do not power off the host: <
 (exit 1). A keyboard interrupt in the grace period ends nothing and exits 130. When a person starts
 the fleet again while `stop` runs, it prints `the fleet was started again; do not power off the
 host` in place of that last answer and exits 1; after a `start` in the grace period it signals
-nothing. `script/orchestrator_stop.py` says each step.
+nothing. On the exit-0 branch of a person's `stop`, the offer line of `script/orchestrator_stop.py`
+is printed before `POWER_OFF`, so `POWER_OFF` stays the last line. `script/orchestrator_stop.py`
+says each step.
+
+`handover --to <fleet> [<owner>/<repo>#<N>...]` moves the `**Fleet:**` field of the named pull
+requests through `script/pull_request_body fleet`, and with none named selects the local fleet's
+open pull requests in public repositories whose first line starts with `**Lane:**` and whose fleet
+is not already the target. When `--to` names this host's fleet, it takes a named pull request of
+another fleet only while that fleet has had no activity, nor any owner `since`, on any of its open
+pull requests within 120 minutes, and refuses with exit 3 while the fleet is active. It reads only
+the pull requests of trusted authors, and prints `handover: no pull requests selected` when nothing
+is named and none is selected. It is allowed inside a launched session because the shepherd that
+must run it for a pull request of an idle fleet is one (nifeos/agent_workflow#919, not built yet).
+`script/orchestrator_handover.py` says its rules, limits and BUGS: a handover's own body edit counts
+as activity of the target fleet for 120 minutes, so this host cannot take the pull request back with
+`handover` until then even when that fleet never ran, and undo it with `script/pull_request_body
+fleet <ref> --from <fleet> --to <local>`; the board read covers at most `PAGES` pages of 50 open
+pull requests and fails when there are more; only an author `trusted` accepts is read, so another
+author's pull request is never selected, taken or activity; activity is the head commit's
+`committedDate`, the body's `lastEditedAt` or `createdAt`, trusted comments and reviews, and an
+owner `since`; an edit time on a comment or review is not read; a comment or review by any trusted
+author, and an owner `since`, count as activity of the fleet that the pull request names, whoever
+makes them, so #919's release route must run `handover` before its own writes; and private
+repositories are not read (`is:public`): activity there does not keep a fleet active, and a lane
+there is neither selected nor taken. Move it with `script/pull_request_body fleet <ref> --from
+<fleet> --to <local>`.
 
 `shutdown` is what the host's shutdown service runs in its `ExecStop`
 (`script/systemd/agent-workflow-shutdown.service`, installed by `shutdown install`). It asks
@@ -55,11 +81,21 @@ other than root, refuses a checkout on a branch and one whose git state cannot b
 daemon-reload`, `enable` and `restart` in that order, and prints `shutdown on`. A refusal prints
 `orchestrator: <message>` and exits 1.
 
-`start` writes the gate as started and prints `started since <since>`, or `started` when the
-state held no gate, which is already started, and nothing was written; with a queue that is not
-empty it then prints `queued <n>; script/opencode_junior drain starts the next one`, since a pause
-keeps the queue and starts nothing from it, and last, when a run was cut short,
-`interrupted <n>; script/orchestrator status lists them`; it resumes none of them. `status` prints
+`start` first reads the open pull requests of both organizations through
+`script/orchestrator_start.py`. A fleet is active when a trusted author's open pull request whose
+first line starts with `**Lane:**` has a head commit, or an owner line whose owner host is that
+fleet, under 60 minutes old (`RECENT_MINUTES`). When another fleet is active, `start` without
+`--confirm-second` prints `orchestrator: another fleet is active: <fleet> since <UTC time>[, ...];
+run script/orchestrator start --confirm-second to go on` on stderr, writes no gate and exits 1;
+with `--confirm-second` it prints `another fleet is active: <fleet> since <UTC time>[, ...]` and
+goes on. When the read fails, without the flag it prints `orchestrator: another fleet could not be
+read: <reason>` and exits 1; with the flag it prints that line followed by `; confirmed second` on
+stderr and goes on. The fleets are sorted by name and the time is `%Y-%m-%dT%H:%M:%SZ`. `start`
+writes the gate as started and prints `started since <since>`, or `started` when the state held no
+gate, which is already started, and nothing was written; with a queue that is not empty it then
+prints `queued <n>; script/opencode_junior drain starts the next one`, since a pause keeps the
+queue and starts nothing from it, and last, when a run was cut short, `interrupted <n>;
+script/orchestrator status lists them`; it resumes none of them. `status` prints
 the gate as `started`, `started since <since>`, `paused since <since>` or `stopped since <time>`,
 with ` (shutdown)` when the host's shutdown closed it;
 then what `script/opencode_junior status --line` prints, its
@@ -194,7 +230,8 @@ argument list prints the usage on stderr and exits 2, and an `Error` or a `Failu
 `orchestrator: <message>` on stderr and exits 1. `--selftest` runs the command in process over a
 scratch `XDG_STATE_HOME`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME` and `AGENT_WORKFLOW_ORCHESTRATOR`,
 with no network, and prints `orchestrator selftest: <n> cases pass`, the cases of
-`script/orchestrator_pass.py`, `script/orchestrator_timer.py`, `script/orchestrator_stop.py` and
+`script/orchestrator_pass.py`, `script/orchestrator_timer.py`, `script/orchestrator_stop.py`,
+`script/orchestrator_start.py`, `script/orchestrator_handover.py` and
 `script/orchestrator_shutdown.py` among them.
 
 BUGS. A launcher from a checkout older than this change does not read the gate, so it starts while
@@ -234,7 +271,15 @@ fleet alone. The shutdown command gives up after 50 seconds and the unit's `Time
 it within 60 seconds. The launcher of a run started from a login session is in that session's scope,
 which systemd stops at the same time as this service, so it can end before the list is written and
 be missing from it, while runs that a pass started are listed. The unit's `PATH` is the one `sudo`
-gives the command, which on Ubuntu is its `secure_path` and not the `PATH` of the shell.
+gives the command, which on Ubuntu is its `secure_path` and not the `PATH` of the shell. The fleet
+search sees at most `PAGES` pages of 50 open pull requests, so a fleet active only beyond the last
+page is not seen; only authors trusted by `[trust] wait_bots` and the organizations count, so
+activity in an untrusted author's pull request is not seen; a head commit's `committedDate` is
+when the commit was made, not when it was pushed; activity that is only a comment, review or body
+edit does not count; a start reads before it writes the gate, so a second fleet that starts after
+that read is not seen; the trust lists are read with the `gh` login of the process; a head commit
+counts for the fleet the pull request names now, so after a handover a commit made before it, under
+60 minutes old, names the receiving fleet.
 
 Name: provisional, minted 2026-12-22 (UTC) by lane/387-fleet-gate, with its subcommands and the
 state key gate; `pass` is provisional, minted 2026-12-22 (UTC) by lane/388-orchestrator-pass,
@@ -259,6 +304,18 @@ executive's checks` and the sections `The hourly dial check` and `The daily wait
 Provisional, minted 2026-12-29 (UTC) by lane/849-shutdown: `shutdown`, `shutdown install`,
 `script/orchestrator_shutdown.py` with its names, `script/systemd/agent-workflow-shutdown.service`
 and the status line `shutdown <word>`.
+Provisional, minted 2026-12-29 (UTC) by lane/921-start-confirm-second: `script/orchestrator_start.py`,
+its `RECENT_MINUTES`, `PAGES`, `ORGS`, `SEARCH_QUERY`, `GH_SECONDS`, `OWNER_PART`, `ReadError`,
+`load_fleet_owner`, `load_repo_script`, `run_gh`, `parse_time`, `owner_since`, `activities`,
+`read_open`, `default_trusted`, `fleet_read`, `local_fleet`, `active_others` and `selftest`;
+`START_PATH`, `load_start`, and the `confirm_second` and `fleet_read` options of `run` and
+`command_start`; the `--confirm-second` option of `start`; and the message wordings above.
+Provisional, minted 2026-12-29 (UTC) by lane/918-handover in nifeos/agent_workflow#970 and carried
+by lane/994-handover: `script/orchestrator_handover.py` with its `ACTIVITY_MINUTES`, `PAGES`,
+`SEARCH`, `FLEET`, `TARGET`, `run_gh`, `read_open`, `newest`, `fleet_idle`, `target_of`,
+`selected`, `default_edit_fleet`, `handover`, `load_beside`, `load_fleet_owner`, `load_stale` and
+`selftest`; `HANDOVER_PATH` and `load_handover`; the `handover` subcommand; and `HANDOVER_OFFER` in
+`script/orchestrator_stop.py` beside `POWER_OFF`.
 """
 
 import contextlib
@@ -299,6 +356,8 @@ SILENT_PATH = os.path.join(ROOT, 'script', 'orchestrator_silent.py')
 FINDINGS_PATH = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'findings.py')
 STOP_PATH = os.path.join(ROOT, 'script', 'orchestrator_stop.py')
 SHUTDOWN_PATH = os.path.join(ROOT, 'script', 'orchestrator_shutdown.py')
+START_PATH = os.path.join(ROOT, 'script', 'orchestrator_start.py')
+HANDOVER_PATH = os.path.join(ROOT, 'script', 'orchestrator_handover.py')
 GUARD = ("orchestrator: only a person changes the fleet's state; this is a session the launcher "
          "started")
 COMMANDS = ('pause', 'start', 'status', 'pass', 'stop')
@@ -363,6 +422,20 @@ def load_shutdown():
     if 'shutdown' not in _MODULES:
         _MODULES['shutdown'] = load_file('orchestrator_shutdown', SHUTDOWN_PATH)
     return _MODULES['shutdown']
+
+
+def load_start():
+    """`script/orchestrator_start.py` as a module, read once."""
+    if 'start' not in _MODULES:
+        _MODULES['start'] = load_file('orchestrator_start', START_PATH)
+    return _MODULES['start']
+
+
+def load_handover():
+    """`script/orchestrator_handover.py` as a module, read once."""
+    if 'handover' not in _MODULES:
+        _MODULES['handover'] = load_file('orchestrator_handover', HANDOVER_PATH)
+    return _MODULES['handover']
 
 
 def load_unstarted():
@@ -498,10 +571,30 @@ def command_pause(module):
     return 0
 
 
-def command_start(module):
+def command_start(module, confirm_second=False, fleet_read=None):
     """Write the started gate, say when it started, and name the queue it leaves alone and the runs
-    that were cut short."""
+    that were cut short; refuse first when another fleet was active."""
     _word, old_since = module.gate(module.snapshot())
+    start = load_start()
+    read = start.fleet_read if fleet_read is None else fleet_read
+    try:
+        pairs = read()
+    except start.ReadError as err:
+        if not confirm_second:
+            print(f'orchestrator: another fleet could not be read: {err}', file=sys.stderr)
+            return 1
+        print(f'orchestrator: another fleet could not be read: {err}; confirmed second',
+              file=sys.stderr)
+        pairs = []
+    others = start.active_others(pairs, start.local_fleet())
+    if others:
+        notice = 'another fleet is active: ' + ', '.join(
+            f'{fleet} since {at.strftime(TIME_FORMAT)}' for fleet, at in others)
+        if not confirm_second:
+            print(f'orchestrator: {notice}; run script/orchestrator start --confirm-second '
+                  'to go on', file=sys.stderr)
+            return 1
+        print(notice)
     _word, since, _changed = module.set_gate(module.STARTED)
     print('started' if old_since is None else f'started since {since}')
     state = module.snapshot()
@@ -614,12 +707,14 @@ def command_status(junior, module, count=None, timer=None, refresh=False, shutdo
 
 
 def run(command, env=None, table=None, pid=None, count=None, dry=False, timer=None,
-        session=None, grace=None, stop=None, refresh=False, shutdown=None):
+        session=None, grace=None, stop=None, refresh=False, shutdown=None, confirm_second=False,
+        fleet_read=None, to_fleet=None, refs=()):
     """Carry out `command`, with the paths read from the environment; its exit code.
 
     `grace` is that of `stop`, in minutes; `stop` holds a case's `table`, `kill`, `clock` and
     `sleep`, and `shutdown` a case's `command`, `folder`, `euid`, `lookup` and the `stop`
-    options."""
+    options; `confirm_second` is that of `start` and `fleet_read` is a case's reader of fleet
+    activity; `to_fleet` and `refs` are those of `handover`."""
     junior, module = modules()
     env = os.environ if env is None else env
     try:
@@ -631,7 +726,7 @@ def run(command, env=None, table=None, pid=None, count=None, dry=False, timer=No
         if command == 'pause':
             return command_pause(module)
         if command == 'start':
-            return command_start(module)
+            return command_start(module, confirm_second, fleet_read)
         if command == 'stop':
             stopping = load_stop()
             return stopping.stop(junior, module, going, run_line,
@@ -672,6 +767,13 @@ def run(command, env=None, table=None, pid=None, count=None, dry=False, timer=No
         if command == 'take':
             return load_pass().take(junior, module, session,
                                     caller=env.get('OPENCODE_SESSION_ID') or None)
+        if command == 'handover':
+            use_session_gh(junior)
+            try:
+                return load_handover().handover(to_fleet, refs)
+            except (ValueError, RuntimeError) as err:
+                print(f'orchestrator: {err}', file=sys.stderr)
+                return 1
         print(USAGE, file=sys.stderr)
         return 2
     except junior.Failure as err:
@@ -690,6 +792,8 @@ def main(argv):
         return selftest()
     if len(argv) == 2 and argv[1] in COMMANDS:
         return run(argv[1])
+    if argv[1:] == ['start', '--confirm-second']:
+        return run('start', confirm_second=True)
     if argv[1:] == ['status', '--refresh']:
         return run('status', refresh=True)
     if argv[1:] == ['stop', '--now']:
@@ -702,6 +806,12 @@ def main(argv):
         return run('take', session=argv[2])
     if len(argv) == 3 and argv[1] == 'chain':
         return run('chain', session=argv[2])
+    if len(argv) >= 4 and argv[1:3] == ['handover', '--to']:
+        handover = load_handover()
+        targets = argv[4:]
+        if (handover.FLEET.fullmatch(argv[3])
+                and all(handover.TARGET.fullmatch(target) for target in targets)):
+            return run('handover', to_fleet=argv[3], refs=tuple(targets))
     if argv[1:] in (['timer', 'on'], ['timer', 'off']):
         return run(' '.join(argv[1:]))
     if argv[1:] == ['shutdown']:
@@ -774,6 +884,7 @@ def selftest_cases():
              'AGENT_WORKFLOW_LEDGER', 'OPENCODE_DB', 'PATH')
     saved = {name: os.environ.get(name) for name in names}
     _junior, module = modules()
+    start = load_start()
     shutting = load_shutdown()
     saved_unit_path = shutting.UNIT_PATH
     failures = []
@@ -942,7 +1053,7 @@ def selftest_cases():
             write(path, empty(gate={'state': 'paused', 'since': '2026-01-01T00:00:00Z'}))
             paused = say('pause', **person)
             before = module.utc_now()
-            started = say('start', **person)
+            started = say('start', fleet_read=lambda: [], **person)
             after = module.utc_now()
             since = module.gate(module.snapshot())[1]
             expect('a state whose gate is paused since 2026-01-01T00:00:00Z',
@@ -966,7 +1077,7 @@ def selftest_cases():
             write(path, saved_state)
             kept = json.loads(json.dumps(saved_state))
             pause = say('pause', **person)
-            started = say('start', **person)
+            started = say('start', fleet_read=lambda: [], **person)
             got = module.load_state(path)
             expect('a saved row and queue survive pause and start byte for byte apart from gate',
                    (pause[1].split('\n')[1], started[0], started[1].split('\n')[1],
@@ -979,7 +1090,7 @@ def selftest_cases():
             write(path, empty())
             with open(path, 'rb') as f:
                 before_bytes = f.read()
-            started = say('start', **person)
+            started = say('start', fleet_read=lambda: [], **person)
             with open(path, 'rb') as f:
                 after_bytes = f.read()
             expect('start with no gate says started and writes nothing',
@@ -1075,7 +1186,7 @@ def selftest_cases():
 
         with scratch():
             module.set_shutdown()
-            started = say('start', **person)
+            started = say('start', fleet_read=lambda: [], **person)
             gate = module.snapshot()['gate']
             expect('a shutdown gate starts again',
                    (started[0], sorted(gate), gate['state']), (0, ['since', 'state'], 'started'))
@@ -1110,7 +1221,7 @@ def selftest_cases():
             paused = say('pause', **person)
             unchanged = held() == before_bytes
             told = say('status', count=lambda: 0, **person)
-            started = say('start', **person)
+            started = say('start', fleet_read=lambda: [], **person)
             expect('a stopped fleet through pause, status and start',
                    (paused[:2], unchanged, told[1].split('\n')[0],
                     started[1].split('\n')[1:2], 'stopped' in module.snapshot()['gate']),
@@ -1177,6 +1288,104 @@ def selftest_cases():
             try:
                 with contextlib.redirect_stderr(io.StringIO()) as err:
                     codes = [main(['orchestrator', *words]) for words in (
+                        ['start'], ['start', '--confirm-second'],
+                        ['start', '--confirm-second', 'x'])]
+            finally:
+                globals()['run'] = real_run
+            expect('start usage', (codes, asked, err.getvalue().count(USAGE)),
+                   ([0, 0, 2], [('start', {}), ('start', {'confirm_second': True})], 1))
+
+        with scratch():
+            path = module.default_state_path()
+            write(path, empty(gate={'state': 'paused', 'since': '2026-01-01T00:00:00Z'}))
+            at = minutes_ago(5)
+            told = say('start', fleet_read=lambda: [('elsewhere', start.parse_time(at))],
+                       **person)
+            expect('start refuses while another fleet is active',
+                   (told[0], told[1], told[2], module.snapshot()['gate']),
+                   (1, '',
+                    f'orchestrator: another fleet is active: elsewhere since {at}; '
+                    'run script/orchestrator start --confirm-second to go on\n',
+                    {'state': 'paused', 'since': '2026-01-01T00:00:00Z'}))
+
+        with scratch():
+            path = module.default_state_path()
+            write(path, empty(gate={'state': 'paused', 'since': '2026-01-01T00:00:00Z'}))
+            at = minutes_ago(5)
+            told = say('start', confirm_second=True,
+                       fleet_read=lambda: [('elsewhere', start.parse_time(at))], **person)
+            lines = told[1].splitlines()
+            expect('start --confirm-second names another fleet and starts',
+                   (told[0], told[2], lines[:1],
+                    len(lines) > 1 and lines[1].startswith('started since '),
+                    module.gate(module.snapshot())[0]),
+                   (0, '', [f'another fleet is active: elsewhere since {at}'], True,
+                    module.STARTED))
+
+        with scratch():
+            write(module.default_state_path(), empty())
+            fresh, stale = minutes_ago(30), minutes_ago(61)
+            told = [say('start', fleet_read=lambda: [
+                        (start.local_fleet(), start.parse_time(fresh))], **person),
+                    say('start', fleet_read=lambda: [
+                        ('elsewhere', start.parse_time(stale))], **person)]
+            expect('start ignores this fleet and an old fleet',
+                   [(case[0], case[1]) for case in told],
+                   [(0, 'started\n'), (0, 'started\n')])
+
+        with scratch():
+            path = module.default_state_path()
+            write(path, empty(gate={'state': 'paused', 'since': '2026-01-01T00:00:00Z'}))
+            at1, at2 = minutes_ago(4), minutes_ago(3)
+            told = say('start', fleet_read=lambda: [('zeta', start.parse_time(at1)),
+                                                    ('alpha', start.parse_time(at2))],
+                       **person)
+            expect('start names active fleets in name order',
+                   (told[0], told[1], told[2], module.snapshot()['gate']),
+                   (1, '',
+                    f'orchestrator: another fleet is active: alpha since {at2}, '
+                    f'zeta since {at1}; run script/orchestrator start --confirm-second '
+                    'to go on\n',
+                    {'state': 'paused', 'since': '2026-01-01T00:00:00Z'}))
+
+        with scratch():
+            path = module.default_state_path()
+            write(path, empty(gate={'state': 'paused', 'since': '2026-01-01T00:00:00Z'}))
+
+            def unreadable():
+                raise start.ReadError('no network')
+
+            first = say('start', fleet_read=unreadable, **person)
+            paused = module.snapshot()['gate'] == {
+                'state': 'paused', 'since': '2026-01-01T00:00:00Z'}
+            second = say('start', confirm_second=True, fleet_read=unreadable, **person)
+            expect('start reports an unreadable fleet list',
+                   (first[0], first[1], first[2], paused, second[0], second[2],
+                    second[1].startswith('started since '),
+                    module.gate(module.snapshot())[0]),
+                   (1, '', 'orchestrator: another fleet could not be read: no network\n', True,
+                    0, 'orchestrator: another fleet could not be read: no network; '
+                        'confirmed second\n', True, module.STARTED))
+
+        with scratch():
+            path = module.default_state_path()
+            write(path, empty(gate={'state': 'paused', 'since': '2026-01-01T00:00:00Z'}))
+            at, real_read = minutes_ago(5), start.fleet_read
+            start.fleet_read = lambda: [('elsewhere', start.parse_time(at))]
+            try:
+                told = say('start', **person)
+            finally:
+                start.fleet_read = real_read
+            expect('start with no reader given reads through fleet_read',
+                   (told[0], f'elsewhere since {at}' in told[2],
+                    module.gate(module.snapshot())[0]), (1, True, module.PAUSED))
+
+        with scratch():
+            real_run, asked = globals()['run'], []
+            globals()['run'] = lambda command, **options: asked.append((command, options)) or 0
+            try:
+                with contextlib.redirect_stderr(io.StringIO()) as err:
+                    codes = [main(['orchestrator', *words]) for words in (
                         ['shutdown'], ['shutdown', 'install'], ['shutdown', 'up'])]
             finally:
                 globals()['run'] = real_run
@@ -1193,7 +1402,8 @@ def selftest_cases():
                 write(path, empty(gate=value))
                 codes = []
                 for command in COMMANDS:
-                    codes.append(say(command, count=lambda: 0, stop=no_process, **person)[0])
+                    codes.append(say(command, count=lambda: 0, stop=no_process,
+                                      fleet_read=lambda: [], **person)[0])
                 try:
                     module.require_open()
                     raised = 'none'
@@ -1213,7 +1423,8 @@ def selftest_cases():
                                         'lane-c')]))
             with open(path, 'rb') as f:
                 before_bytes = f.read()
-            refused = [say(command, **dict(person, env={'OPENCODE_JUNIOR_LAUNCHED': '1'}))
+            refused = [say(command, fleet_read=lambda: [],
+                           **dict(person, env={'OPENCODE_JUNIOR_LAUNCHED': '1'}))
                        for command in ('pause', 'start')]
             with open(path, 'rb') as f:
                 after_bytes = f.read()
@@ -1230,7 +1441,8 @@ def selftest_cases():
             with open(path, 'rb') as f:
                 before_bytes = f.read()
             under = {'env': {}, 'table': launched, 'pid': 50}
-            refused = [say(command, **under) for command in ('pause', 'start')]
+            refused = [say(command, fleet_read=lambda: [], **under)
+                       for command in ('pause', 'start')]
             with open(path, 'rb') as f:
                 after_bytes = f.read()
             allowed = say('status', count=lambda: 0, **under)
@@ -1279,6 +1491,53 @@ def selftest_cases():
                 globals()['run'], passes.take = real_run, real_take
             expect('take usage', (codes, asked, err.getvalue().count(USAGE), callers),
                    ([2, 2, 0], [('take', {'session': 'a'})], 2, [session, None]))
+
+        with scratch():
+            real_run, asked = globals()['run'], []
+            globals()['run'] = lambda command, **options: asked.append((command, options)) or 0
+            try:
+                with contextlib.redirect_stderr(io.StringIO()) as err:
+                    codes = [main(['orchestrator', *words]) for words in (
+                        ['handover'], ['handover', '--to'], ['handover', '--to', 'bad fleet'],
+                        ['handover', '--to', 'fleet', 'bad target'],
+                        ['handover', '--to', 'fleet'],
+                        ['handover', '--to', 'fleet', 'o/r#1'])]
+            finally:
+                globals()['run'] = real_run
+            expect('handover usage', (codes, asked, err.getvalue().count(USAGE)),
+                   ([2, 2, 2, 2, 0, 0],
+                    [('handover', {'to_fleet': 'fleet', 'refs': ()}),
+                     ('handover', {'to_fleet': 'fleet', 'refs': ('o/r#1',)})], 4))
+
+        with scratch():
+            real_load, real_path = globals()['load_handover'], os.environ.get('PATH')
+            seen = []
+
+            class Good:
+                @staticmethod
+                def handover(to_fleet, refs):
+                    seen.append((to_fleet, refs))
+                    return 5
+
+            class Bad:
+                @staticmethod
+                def handover(to_fleet, refs):
+                    raise ValueError('bad handover')
+
+            inside = dict(person, env={'OPENCODE_JUNIOR_LAUNCHED': '1'})
+            try:
+                globals()['load_handover'] = lambda: Good
+                ok = say('handover', to_fleet='elsewhere', refs=('o/r#1',), **inside)
+                globals()['load_handover'] = lambda: Bad
+                bad = say('handover', to_fleet='elsewhere', refs=(), **inside)
+            finally:
+                globals()['load_handover'] = real_load
+                if real_path is not None:
+                    os.environ['PATH'] = real_path
+            expect('handover runs inside a launched session and reports an error',
+                   (ok, seen, bad),
+                   ((5, '', ''), [('elsewhere', ('o/r#1',))],
+                    (1, '', 'orchestrator: bad handover\n')))
 
         with scratch():
             allowed = say('pass', dry=True,
@@ -2083,7 +2342,7 @@ def selftest_cases():
         with timed(timer_file=True):
             write(module.default_state_path(), empty())
             timer = Timer()
-            codes = [say(command, timer=timer.options(), **person)[0]
+            codes = [say(command, timer=timer.options(), fleet_read=lambda: [], **person)[0]
                      for command in ('pause', 'start')]
             expect('start and pause leave the timer', (codes, timer.calls), ([0, 0], []))
 
@@ -2192,6 +2451,7 @@ def selftest_cases():
             expect('shutdown install reports a refusal',
                    (told[0], told[2]), (1, 'orchestrator: no luck\n'))
 
+        helper_selftest(expect, module, scratch, empty, row)
         prune_selftest(expect, module, scratch, empty, row)
         review_selftest(expect, module, scratch, empty)
         load_stop().selftest(expect, _junior, module, going, run_line, say, scratch, person)
@@ -2210,12 +2470,83 @@ def selftest_cases():
     failures += pass_failures
     load_timer().selftest(expect)
     load_shutdown().selftest(expect)
+    load_start().selftest(expect)
+    load_handover().selftest(expect)
     if failures:
         for failure in failures:
             print(f'orchestrator selftest: {failure}', file=sys.stderr)
         return 1
     print(f'orchestrator selftest: {cases} cases pass')
     return 0
+
+
+def helper_selftest(expect, module, scratch, empty, row):
+    """The `helpers_per_slot` key, and helpers in `reclaim_stale` and `release`."""
+    def value_of(text):
+        with open(os.environ['AGENT_WORKFLOW_ORCHESTRATOR'], 'w', encoding='utf-8') as f:
+            f.write(text)
+        try:
+            return module.load_policy(announce=False)['helpers_per_slot']
+        except module.Error as err:
+            return str(err).split(': ', 1)[1]
+
+    base = ('[host]\nslots = 4\nper_owner = 1\ndisk_floor_gb = 0\nreserve_usd = 1.0\n\n'
+            '[remediate]\nprune_command = ""\n\n[queue]\norder = "oldest-waiting-first"\n')
+    with scratch():
+        expect('helpers_per_slot policy key',
+               (value_of(base), value_of(base.replace('[host]\n', '[host]\nhelpers_per_slot = 2\n')),
+                value_of(base.replace('[host]\n', '[host]\nhelpers_per_slot = 0\n'))),
+               (0, 2, 0))
+        expect('helpers_per_slot policy key refused',
+               [value_of(base.replace('[host]\n', f'[host]\nhelpers_per_slot = {value}\n'))
+                for value in ('-1', 'true', '"5"')],
+               ['helpers_per_slot must be an integer at least 0'] * 3)
+    with scratch():
+        path = module.default_state_path()
+        live, gone, slot = ('ses_' + letter * 26 for letter in 'hgs')
+        module.save_state(path, empty(helpers=[
+            dict(row(live, os.getpid(), 'o', 'l'), slot=slot),
+            dict(row(gone, 0, 'o', 'l'), slot=slot)]))
+        out = io.StringIO()
+        state = module.load_state(path)
+        dropped = module.reclaim_stale(state, out=out)
+        module.save_state(path, state)
+        expect('reclaim_stale treats helpers as rows',
+               (dropped, out.getvalue(),
+                [entry['session'] for entry in module.snapshot()['helpers']]),
+               (1, f'orchestrator: reclaimed stale row {gone} (pid 0 gone)\n', [live]))
+        expect('release treats helpers as rows',
+               (module.release(live, path), module.release(live, path),
+                module.snapshot().get('helpers')),
+               (True, False, []))
+        try:
+            module.helpers({'helpers': 'x'})
+            malformed = None
+        except module.Error as err:
+            malformed = str(err)
+        expect('helpers refuses a value that is not a list of objects', malformed,
+               "the state's helpers are not a list of objects")
+        slot = 'ses_' + 's' * 26
+        module.save_state(path, empty(rows=[row(slot, os.getpid(), 'o', 'l')]))
+        base = dict(module.load_policy(announce=False), helpers_per_slot=1, disk_floor_gb=20)
+        low_out = io.StringIO()
+        try:
+            module.admit_helper(dict(base, prune_command=''), path, 'h1', slot, 'o', 'l',
+                                os.getpid(), measure=lambda _path: 5.0,
+                                run_shell=lambda command: None, out=low_out)
+            no_prune = None
+        except module.Error as err:
+            no_prune = (type(err).__name__, str(err))
+        space = [5.0, 50.0]
+        pruned = module.admit_helper(dict(base, prune_command='true'), path, 'h2', slot, 'o',
+                                     'l', os.getpid(), measure=lambda _path: space.pop(0),
+                                     run_shell=lambda command: subprocess.CompletedProcess(
+                                         command, 0, '', ''),
+                                     out=io.StringIO())
+        expect('admit_helper checks the disk and retries after a prune',
+               (no_prune, pruned, [entry['session'] for entry in module.snapshot()['helpers']],
+                list(space)),
+               (('Error', 'disk below floor'), {'admitted': True}, ['h2'], []))
 
 
 def review_selftest(expect, module, scratch, empty):

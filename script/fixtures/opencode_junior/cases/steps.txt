@@ -1,0 +1,23 @@
+steps a written brief names seat turn: Take the seat for o/r and run one turn a
+steps a written brief names sweep due: sweep the board
+steps a written brief names sweep watch: watch o/r#7
+steps a written brief names final-review junior-done: junior ses_11111111111111111111111111 do
+steps a written brief names repair junior-stopped: junior ses_11111111111111111111111111 st
+steps a written brief names repair junior-failed: junior ses_11111111111111111111111111 fa
+steps a written brief names pick-up idle-lane: The event is idle-lane on o/r#7: its las
+steps a written brief names pick-up idle-lane: The event is idle-lane on o/r#7: its las
+steps a written brief names plan-answer plan-review: plan-review https://github.com/o/r/pull/
+steps a written brief names final-review final-review: final-review https://github.com/o/r/pull
+steps a written brief names pick-up wait-ended: The event is the end of a wait on o/r#7:
+steps a written brief names plan-answer sonnet-fallback: The event is STOP sonnet-fallback on o/r
+steps a written brief names specify issue: Take o/r#7, an open issue with no pull r
+steps a written brief names pick-up wait-ended: The event is the end of a wait on o/r#7:
+steps a start whose brief names no step is refused, and leaves nothing
+steps a senior whose start names no item is refused
+steps the two options go together and take known words
+steps the two options name the step
+steps a reviewer gets its pull request from the brief
+steps a detached start has them in its record and the ledger
+steps a continue has its own
+steps a queued start keeps its own, and one queued without them is not lost
+steps a queued start keeps its two options

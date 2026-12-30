@@ -101,7 +101,8 @@ Agents never poll. `script/pr_wait <owner>/<repo>#<N>` polls for them and exits 
 event. Its header holds the contract: at least 300 seconds between polls, GraphQL only except one
 branch rules read for the pull request's base branch with
 `gh api repos/<owner>/<repo>/rules/branches/<base>`, `mergeQueueEntry { state }` for the queue,
-never `gh run watch`, and it changes nothing. Exit 0 prints `merged <target> <sha>`. Exit 2 prints
+never `gh run watch`, and it changes nothing but the status of the issues of a closed pull request.
+Exit 0 prints `merged <target> <sha>`. Exit 2 prints
 `event <target> <kind> <detail>`, and `<kind>` keys the table below. Start it again after acting on
 its event.
 
@@ -223,11 +224,11 @@ host; the rows stay `parked: sweep (no watch run)` until then. Under Claude Code
 message as a shepherd report: it starts the `WAITING watch` lines it names, and acts on every
 `ORCHESTRATOR` line as "The roles" says.
 
-`script/orchestrator pass` starts them too, from the last messages of the shepherds and seniors that
-ended on its host in the last two hours (`script/orchestrator_pass.py`, "THE WATCH RUNS"). It
-records no row for one that it does not start: its line in `pass.log` says why, and the row stays as
-the sweep left it. While `script/orchestrator status` says `timer on`, the orchestrator's session
-starts none of them, whatever the waiter rows of "Routing" say.
+`script/orchestrator pass` starts them too, from the last messages of shepherds and seniors that
+ended on its host in the last two hours (`script/orchestrator_pass.py`, "THE WATCH RUNS"). A ready
+pull request quiet an hour gets one too. It records no row for one it does not start: its `pass.log`
+line says why, and the row stays as the sweep left it. While `script/orchestrator status` says
+`timer on`, the orchestrator's session starts none, whatever the waiter rows of "Routing" say.
 
 A watch run holds one launcher slot and one of its requester's `per_owner` admissions until it
 ends; the launcher starts one only with `per_owner` at least 2 and two of its owner's admissions
@@ -340,10 +341,10 @@ for a start that a session, a shell or a shepherd makes:
 
 ## Security lanes
 
-A security lane has the engineer, the junior, the returns and the limits of every other lane. Its
-class picks its reviewers: `script/review_wait` gives its plan review and its final review to Claude
-Opus, and the launcher refuses a reviewer on another model when the brief names the pull request in
-a form that it reads. The class is the test in the docstring of
+A security lane has the engineer, junior, returns and limits of every other lane. Its class picks
+its reviewers: `script/review_wait` gives a repeat plan review to Claude Sonnet 5.6 and each other
+review to Claude Opus, and the launcher refuses another model when the brief names the pull request
+in a form that it reads. The class is the test in the docstring of
 `script/senior_model`; a lane in doubt is a security lane.
 
 When a listed file or the closed issue shows the class, the agent that routes the lane adds the label
@@ -448,11 +449,11 @@ threads-open row instead of arming it. List the threads with the first query in
 | `check-failed`, and the log shows a flake or an infrastructure failure | the `check-failed` row of "Routing for a senior" |
 | `behind`, `dirty`, `check-failed`, `queue-unmergeable`, `ejected` or `threads-open`, on a pull request Dependabot opened | `behind` or `dirty`: first run `script/dependency_verdict stall` ("Dependency reviews"); when it prints `clear`, run `script/dependency_verdict arm-run`. When that prints anything but `none`, act on its row there. On `none`, when `script/dependency_verdict read` does not print `flagged` or `needs-lane`, comment `@dependabot rebase` on it, and its new head waits for a new review. When `read` prints `flagged`, act on that row, and comment `@dependabot rebase` only once its ruling accepts the head. `check-failed`: run `script/dependency_verdict stall`, `arm-run` and then, on `none`, `read`, as "Dependency reviews" says. When `read` prints `needs-lane`, `flagged` or `none`, act on that row. On `nothing-flagged`, do not arm it: when the log shows that code in this repository fails to compile or fails a test because of the new version, act on the `needs-lane` row; for any other cause, report it to the orchestrator. Any other event: report it to the orchestrator. Never push to it, and never brief an agent to push to it or arm it |
 | `check-failed`, `queue-unmergeable` or `ejected`, and an open `main-red` issue by a trusted author (by the test in "Seating owners") in that repository names the failure in the log: the same check and, where the issue names a section or a test, the same one; or a sweep reads an open pull request recorded `parked: sweep (main red)` that has one of these events, or that `script/stale_lanes` prints with the route `arm` | the exceptions first: a pull request Dependabot opened takes the row above, not this one; a pull request that closes such an issue or whose body says `Part of` it, and one whose log shows another failure too, take their own rows below. While any open `main-red` issue by a trusted author stands in that repository, start nothing, arm nothing, and record `parked: sweep (main red)`. At the first sweep that finds none open, act as follows, and clear the record only once the junior has started or the pull request is armed; when a start is refused, keep the record for the next sweep. When the head already contains the fix, or the pull request is a draft, clear the record at once and route it by its own row. For `check-failed`, start a `junior-engineer` to merge main in, and arm the pull request when its checks are green; for `queue-unmergeable` or `ejected` with green checks on the head, arm it again by the table in "Arming, per repository"; when GitHub reports a conflict, use the `dirty` row. A failure after that takes its own row |
-| `unarmed` or `auto-merge-off`, and the pull request is ready and green, and Dependabot did not open it | report one from a fork to the orchestrator; otherwise arm it, by the table in "Arming, per repository"; with an unresolved review thread, take the threads-open row instead |
+| `unarmed` or `auto-merge-off`, and the pull request is ready and green, and Dependabot did not open it | report one from a fork to the orchestrator; otherwise arm it, by the table in "Arming, per repository"; with an unresolved review thread, take the threads-open row instead; watch runs apply "Armed by the sweep" first |
 | `unarmed` or `auto-merge-off` on a pull request Dependabot opened (`dependabot[bot]`) | "Dependency reviews" below |
 | `behind` or `dirty` with a mechanical cause | the `behind` or `dirty` row of "Routing for a senior" |
-| `check-failed` on a real test, proof or design failure; `queue-unmergeable` or `ejected` with a cause in the code | resume the agent the owner line names where its harness has a way to message it (SendMessage, or `script/opencode_junior continue`); otherwise, or when nobody owns the lane, start a `senior-engineer` with the event in its brief. When `continue` refuses the session because it is over the token ceiling, that agent has ended: start a fresh `senior-engineer` with the event in its brief, and release the owner line in that turn, as for the `new-lane` route (`agents/shepherd.md`, "Stalled lanes"). |
-| `threads-open` | resume the senior the owner line names where its harness has a way to message it (SendMessage, or `script/opencode_junior continue`); otherwise, or when nobody owns the lane, start a `senior-engineer` with the event in its brief. When `continue` refuses the session because it is over the token ceiling, that agent has ended: start a fresh `senior-engineer` with the event in its brief, and release the owner line in that turn, as for the `new-lane` route (`agents/shepherd.md`, "Stalled lanes"). The senior replies on each open thread and resolves each thread whose finding is answered (`agents/senior-engineer.md`, "Review threads"); a shepherd never resolves a thread. When a senior's comment by a trusted author already names every open thread as one with an untrusted author, start no senior: report the pull request to the orchestrator |
+| `check-failed` on a real test, proof or design failure; `queue-unmergeable` or `ejected` with a cause in the code | resume the agent the owner line names where its harness has a way to message it (SendMessage, or `script/opencode_junior continue`); otherwise, or when nobody owns the lane, start a `senior-engineer` whose brief begins with the event. When `continue` refuses the session because it is over the token ceiling, that agent has ended: start a fresh one the same way, and release the owner line in that turn, as for the `new-lane` route (`agents/shepherd.md`, "Stalled lanes"). |
+| `threads-open` | resume the senior the owner line names where its harness has a way to message it (SendMessage, or `script/opencode_junior continue`); otherwise, or when nobody owns the lane, start a `senior-engineer` whose brief begins with the event. When `continue` refuses the session because it is over the token ceiling, do as the row above says. The senior replies on each open thread and resolves each thread whose finding is answered (`agents/senior-engineer.md`, "Review threads"); a shepherd never resolves a thread. When a senior's comment by a trusted author already names every open thread as one with an untrusted author, start no senior: report the pull request to the orchestrator |
 | a draft | read its hold paragraph (`Held on`, `Blocked on:`, `Blocked-by:`, `needs-architect` and its `Ask:` comment); every item it waits on needs a mover. A stalled draft ("The stalled draft") gets an ask, never a lane. A reviewed draft is never held for demand: route it to finish and merge |
 | a decision, an architect fork included | the item carries an ask (`skills/writing/SKILL.md`, "Asking for a ruling"); put one on it when it has none. With `needs-architect`, park it `parked: architect <the ask's URL>`; without, the repository owner reviews it at its next turn, and the row is `parked: sweep (owner ask)`. Never route it to a lane before its ruling |
 | a credential, a bench session or a crates.io step | report to the orchestrator, which takes it to the architect, and park it; never route these to a lane. A bench session runs under `bench-operator` (`agents/bench-operator.md`), with the architect at the desk |
@@ -480,6 +481,7 @@ body, where a returning senior reads it. The labels, asks and waits that forbid 
 the senior reads them, and a copied line would outlive them.
 The brief that `script/orchestrator pass` writes is the one exception: its last line repeats this
 rule, or names the hold label that forbids both ("The junior waiter").
+A senior's brief on an open pull request begins with its event (`script/agent_id`, "THE STEP").
 
 When the Claude subscription's limit is reached, no reviewer runs on Claude and no Sonnet senior.
 A low-risk final review runs: `script/review_wait` runs the first entry of `low-risk-review`
@@ -523,17 +525,18 @@ when the senior ends.
 
 The arm workflow of partsfoundry/crate-workflows (`arm.yml`) labels a Dependabot pull request it
 cannot arm `dependency-review`, and never arms one while the label is on: it disarms it at each
-push. The shepherd moves every Dependabot pull request that is not armed, labelled or not, since a
-repository without the arm workflow, or a pull request whose label is missing or was removed, has
-no other mover that reads the code.
+push. The shepherd moves every unarmed Dependabot pull request, labelled or not: a repository
+without the arm workflow, or one whose label is missing or was removed, has no other mover that
+reads the code.
 
-An update whose every change is ours needs no review ([ruled on
+An update that is all ours needs no review ([ruled on
 crate-workflows#205](https://github.com/partsfoundry/crate-workflows/issues/205)): the arm workflow
-judges that and arms it, and it alone does both. Such an update can still be unarmed for another
-reason, and that reason is what you route. So, from a checkout of nifeos/agent_workflow, after
-`stall` (below) prints `clear`, first run `script/dependency_verdict arm-run <owner>/<repo>#<N>`,
-which reads the arm workflow's own judgment of this head. Act on the first word it prints. Never
-judge from a dependency's name whether it is ours, and never arm on this table:
+judges that and arms it. A dependency review covers only packages its program does not judge as
+ours, and a commit author in our repositories raises no question. When such an update is unarmed,
+route its reason. From a nifeos/agent_workflow checkout, after `stall` (below) prints `clear`, run
+`script/dependency_verdict arm-run <owner>/<repo>#<N>`, the arm workflow's judgment at this head,
+and act on its first word. Never judge whether a package is ours by its name, and never arm on this
+table:
 
 | first word | action |
 |---|---|
@@ -1094,8 +1097,8 @@ ready or an untriaged issue only when the launcher would start its lane
 when it seats. A repository's best startable issue takes the effective Priority from the issues
 behind it, and more issues behind break the tie before waiting time (`script/orchestrator_pass.py`,
 "THE SEATS").
-While the gateway's status that `[pass] new_work_status` names says to start no new work, a pass
-seats only for a red `main` ("NEW WORK" there).
+While the status `[pass] new_work_status` names says start no new work, a pass starts no issue
+and seats only for a red `main` ("NEW WORK" there).
 
 The executive says which work goes first in the directions file, `directions.md` beside the host's
 policy file (`agents/executive.md`, "Dials"). The orchestrator's session looks at it at the start of

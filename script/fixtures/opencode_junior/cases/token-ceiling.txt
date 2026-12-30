@@ -1,9 +1,16 @@
+token ceiling weighted_total counts output at four times input
+token ceiling weighted_total counts a cache read at a fiftieth
+token ceiling weighted_total counts the measured session
+token ceiling weighted_total of 150000000 input is unchanged
+token ceiling weighted_total of nothing is zero
 token ceiling a foreground start is stopped
 token ceiling a stopped run leaves no scratch folder
 token ceiling a child session is counted
 token ceiling a gateway run has the ceiling too
 token ceiling exactly the ceiling is not stopped
 token ceiling an unrelated session is not counted
+token ceiling a cache-read-heavy session is not stopped
+token ceiling a session of the same raw length is stopped
 token ceiling no store is not stopped and says so once
 token ceiling a store without token columns is not stopped and says so once
 token ceiling a waiting run under the ceiling still ends as before

@@ -1,88 +1,130 @@
-"""The step of a pass that starts the first Claude Opus senior of a security issue that has no pull
-request.
+"""The step of a pass that starts the ordinary engineer of the next launchable triaged open issue
+or issues.
 
 `script/orchestrator_pass.py` imports this module in `Round.opus_issues` and calls `opus_issues`; it
-is not a command. The launcher's proof (`issue_refusal` of `script/security_senior.py`, asked again
-at the start) stays the only judge of a start: every test here only withholds one.
+is not a command. The launcher's proof (`issue_start_refusal` of `script/security_senior.py`, asked
+again at the start) stays the only judge of a start: every test here only withholds one.
 
-WHAT IT DOES. At a `claude_seniors` of 0 in `[host]`, or with no slot, start of the day or credit
-left, it reads nothing. It also reads nothing while the subscription refuses, while a probe of this
-pass runs, or while the bound of Claude seniors is full ("THE OPUS SENIORS" and "A REFUSAL BY THE
-SUBSCRIPTION" in `script/orchestrator_sonnets.py`). Else one search gives the open issues of both
-organizations that carry the label `security`, the oldest first, without the repositories of
-`seat_skip`. A hold of the seats does not apply, since it is about seats that failed. Each issue in
-turn is proved, at most `PROOFS` in one pass, and the pass starts at most one. An issue rests
+WHAT IT DOES. It reads the waiting graph (every page, or starts nothing) and sorts its open issues
+by `script/order_of_work.py`: urgent first; then started work high to low; then not-started work
+high to low; an issue that blocks higher work takes its place through the chain of those it blocks;
+an issue with no level counts as medium; and within one place the oldest creation, then the
+lowercased ref decide. Every repository of both organizations is included, `seat_skip` does not
+apply, security issues and private repositories are included, and private security work is skipped
+by `private_reason`. No Claude model is read. Before a real start it claims the issue for this
+fleet (`Round.claim_issue`), and a refused claim starts nothing (`issue-claimed`). One issue rests
 `HAND_OFF_MINUTES` after it was tried or refused by the proof, is left while a senior runs or waits
-on it, and is left while the cap on unfinished pull requests would refuse its lane.
-The proofs of one pass read the issues of a repository, its edges and test 4 of the issues they will
-come to once (`Reads`), so an answer can be as old as the pass; the launcher reads all of it again.
+on it, and is left while the cap on unfinished pull requests would refuse its lane. An issue with
+`ISSUE_RUNS` runs since its ready label was set, none of them `launcher error`, or with
+`START_TRIES` refused starts, is held, and the pass asks on the issue and adds `needs-owner`
+(`script/orchestrator_asks.py`). Setting the ready label anew frees it.
 
-The senior is started as `start <worktree> <brief> --agent senior-engineer --parent none --model
-claude-code/claude-opus-5.6 --detach --issue <issue>`, with the launcher of the checkout that
-`run_root` gives, in it. The brief is `pass-briefs/opus-issue--<owner>--<repo>--<N>.md` and holds no
-text of GitHub. An issue with `ISSUE_RUNS` runs since its label was set, none of them `launcher
-error`, or with `START_TRIES` refused starts, is held, and the pass asks on the issue and adds
-`needs-owner` (`script/orchestrator_asks.py`). Setting the label anew frees it.
+It starts the ordinary engineer (`start <worktree> <brief> --agent senior-engineer --parent none
+--detach --issue <issue>`, with no `--model`) from the checkout that `run_root` gives, in it, and
+writes the brief `pass-briefs/opus-issue--<owner>--<repo>--<N>.md` holding no text of GitHub. It
+starts as many as free slots, the cap on unfinished pull requests, the seats' share of the day's
+starts and credit allow after the lanes under way, reviews and kept slots. Five proofs in one pass
+that end in a refusal or a failed read bound it (`proof-limit`). The proofs of one pass read the
+issues of a repository, its edges and test 4 of the issues they will come to once (`Reads`), so an
+answer can be as old as the pass; the launcher reads all of it again.
 
 THE MEMORY. `opus_issues` of `pass.json` holds per issue, in lower case, `at`, the time of the last
-try or refused proof, and once a proof gave no reason `since`, the time the label was set, with
-`failed`, the refused starts, and `asked`, the cause asked about. A new `since` drops the last two.
-An entry is dropped when the search no longer lists its issue.
+try or refused proof, and once a proof gave no reason `since`, the time the ready label was set,
+with `failed`, the refused starts, and `asked`, the cause asked about. A new `since` drops the last
+two. An entry is dropped when the waiting graph no longer lists its issue.
 
-ITS WORDS. `opus` for a start; `opus-rests`, `opus-held`, `opus-failed`, `opus-owner-cap`,
-`opus-ledger-unread`, `opus-queued`, `opus-timeout`, `claude-rests`, `github-failed`, `asked`,
-`ask-failed`, `ask-label-failed` and `ask-cap`. A dry run prints `would start opus <issue>`, `skip
-opus <issue> <reason>` or `would ask <issue> <cause>`. While new work waits ("NEW WORK" in
-`script/orchestrator_pass.py`), a real pass does not run this step, and a dry run prints `would
-hold back opus <issue>` in place of the start.
+ITS WORDS. `issue` for a start; `issue-rests`, `issue-held`, `issue-failed`, `issue-claimed`,
+`issue-owner-cap`, `issue-ledger-unread`, `issue-queued`, `issue-timeout`, `github-failed`,
+`asked`, `ask-failed`, `ask-label-failed`, `ask-cap`, `issue-started`, `issue-free` and
+`proof-limit`. A dry run prints `would start issue <issue>`, `skip issue <issue> <reason>`, `would
+ask <issue> <cause>` or `would hold back issue <issue>`.
 
-BUGS. Nothing on GitHub shows a start before the senior's draft, so two hosts with a
-`claude_seniors` over 0 can each start a senior on one issue, and the counts of runs and refused
-starts are of one host. Set the key over 0 on one host only. The search shows the first 100 issues.
+BUGS. A fleet claims the issue on GitHub before the start (`script/fleet_claim.py`); a claim lasts
+60 minutes and is not renewed or released, `handover` does not release the old fleet's claims, the
+launcher claims again before admission, and its `claim refused: ` message is not a refused start.
 A lane in a repository of which no session on this host names a directory becomes `opus-elsewhere`
-once it has a draft, until a junior or a senior of it ran here. The class is not read again while
-the senior runs. An issue whose first part merged as `Part of` is refused by test 4 as any other is,
-and a person continues it. A label that no trusted account set, or an issue that the proof refuses
-for another reason that lasts, is shown by a dry run only.
+once it has a draft, until a junior or a senior of it ran here. An issue whose first part merged as
+`Part of` is refused by test 4 as any other is, and a person continues it. A label that no trusted
+account set, or an issue that the proof refuses for another reason that lasts, is shown by a dry
+run only.
 
 Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495: this module,
-`opus_issues`, `ISSUE_RUNS`, `PROOFS`, `START_TRIES`, `SEARCH`, `COMMENTS_QUERY`, `brief_text`,
-`pass-briefs/opus-issue--<owner>--<repo>--<N>.md` and the key `opus_issues` of `pass.json`.
-`Reads`: provisional, minted 2026-12-28 (UTC) by lane/774-app-reads.
+`opus_issues`, `ISSUE_RUNS`, `PROOFS`, `START_TRIES`, `COMMENTS_QUERY`, `brief_text`,
+`pass-briefs/opus-issue--<owner>--<repo>--<N>.md` and the key `opus_issues` of `pass.json`. Those
+names and the Opus spelling are provisional and keep it after nifeos/agent_workflow#943;
+nifeos/agent_workflow#867 must keep or rename them. `blocking_nodes` is a provisional name minted
+by this change (nifeos/agent_workflow#943). `issue-claimed` and `Round.claim_issue` are provisional
+names, minted 2026-12-29 (UTC) in nifeos/agent_workflow#920. `Reads`: provisional, minted
+2026-12-28 (UTC) by lane/774-app-reads.
 """
 
 import contextlib
 import datetime
+import functools
 import json
 import os
-import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import order_of_work  # noqa: E402
 
 # the runs that started since the label was set, with no pull request, after which a pass asks
 ISSUE_RUNS = 2
-# the proofs that one pass runs at most
+# the proofs that end in a refusal or a failed read, at most, in one pass
 PROOFS = 5
 # the refused starts since the label was set after which a pass asks
 START_TRIES = 3
-SEARCH = ('is:issue is:open is:public archived:false label:security org:nifeos '
-          'org:partsfoundry')
 COMMENTS_QUERY = ('query($owner:String!,$name:String!,$number:Int!){'
                   'repository(owner:$owner,name:$name){issue(number:$number){'
                   'comments(last:100){nodes{body author{__typename login}}}}}}')
-API = 'https://api.github.com/repos/'
-REPOSITORY = re.compile(r'[A-Za-z0-9-]+/[A-Za-z0-9._-]+')
+
+
+def blocking_nodes(reference, edges):
+    """The `'nodes'` list of the `blocking` key of `reference` that `cap.waiting_behind` reads
+    (`script/unfinished_cap.py`): the issues that `reference` blocks through native edges, up to
+    three links deep, each with its own `blocking`. It does not repeat an issue in a call."""
+    claimed = {}
+    for blocker, blocked, native in edges:
+        if native:
+            claimed.setdefault(blocker.lower(), []).append(blocked)
+    seen = {reference.lower()}
+
+    def parts(ref):
+        repository, _sep, digits = ref.rpartition('#')
+        return repository, int(digits)
+
+    def build(ref, depth):
+        if depth <= 0:
+            return []
+        found = []
+        for blocked in claimed.get(ref.lower(), ()):
+            key = blocked.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            repository, number = parts(blocked)
+            found.append({
+                'number': number, 'state': 'OPEN',
+                'repository': {'nameWithOwner': repository},
+                'blocking': {'nodes': build(blocked, depth - 1)},
+            })
+        return found
+
+    return build(reference, 3)
 
 
 def brief_text(issue, may_arm):
-    """The brief of the senior of `issue`; `may_arm` is `RETURN_MAY_ARM` of the pass. No text of
+    """The brief of the engineer of `issue`; `may_arm` is `RETURN_MAY_ARM` of the pass. No text of
     GitHub goes into it."""
     repository, _, number = issue.partition('#')
     reference = f'{repository} {number}'
     return '\n'.join((
-        f'Take {issue}, a security issue with no pull request, from the claim to an armed pull '
+        f'Take {issue}, an open issue with no pull request, from the claim to an armed pull '
         'request.',
         f'- Read it with `agents/repo-owner/scripts/inbox.py item {issue}` from a checkout of '
-        'nifeos/agent_workflow. It is `Security: yes`, and the body of your pull request says so '
-        'on a line of its own with the reason.',
+        'nifeos/agent_workflow.',
+        '- If it is security work by the test in script/senior_model, the body of your pull '
+        'request says Security: yes, with the reason, on a line of its own.',
         '- First read the state of each thing its Dependencies or Needs field names. When one is '
         f'still open, record it with `gh issue edit {number} -R {repository} --add-blocked-by '
         '<its URL>`, for a pull request with the URL of the issue that it closes, say so in a '
@@ -114,31 +156,11 @@ def brief_text(issue, may_arm):
     )) + '\n'
 
 
-def read_issues(round_):
-    """`(found, whole)`: `found` is `(repository, number)` of each issue that the search lists,
-    the oldest first, and `whole` is whether they are all that it counts."""
-    answer = json.loads(round_.gh_read(
-        'api', '-X', 'GET', 'search/issues', '-f', 'q=' + SEARCH, '-f', 'sort=created', '-f',
-        'order=asc', '-f', 'per_page=100'))
-    if answer['incomplete_results'] is not False:
-        raise ValueError('the search answer is incomplete')
-    found = []
-    for item in answer['items']:
-        url, number = item['repository_url'], item['number']
-        repository = url.removeprefix(API)
-        if not (url.startswith(API) and REPOSITORY.fullmatch(repository)
-                and type(number) is int and number > 0):
-            raise ValueError('the search answer is malformed')
-        found.append((repository, number))
-    total = answer.get('total_count')
-    return found, type(total) is int and total == len(answer['items'])
-
-
 class Reads:
     """What the proofs of one pass read of a repository, each read once: the `reads` of
-    `issue_refusal` in `script/security_senior.py`. A read that fails is not kept. `together` has
-    per repository the numbers whose test 4 is read in one call, once; when that call fails, and
-    for another number, each is read alone, so that one issue cannot fail the others."""
+    `issue_start_refusal` in `script/security_senior.py`. A read that fails is not kept. `together`
+    has per repository the numbers whose test 4 is read in one call, once; when that call fails,
+    and for another number, each is read alone, so that one issue cannot fail the others."""
 
     def __init__(self, round_, scripts, lists, together):
         self.round_, self.scripts, self.lists, self.together = round_, scripts, lists, together
@@ -170,66 +192,64 @@ class Reads:
 
 
 def opus_issues(round_, passing, sonnets_step, asks, scripts_of, free, limit, allowed):
-    """Start the Claude Opus senior of one security issue with no pull request:
-    `(free, allowed, stop)`, where `stop` ends the pass's new starts. `sonnets_step` is
-    `script/orchestrator_sonnets.py`, `asks` is `script/orchestrator_asks.py` and `scripts_of`
-    gives the repo-owner scripts. `allowed` is only tested, as in `sonnets`.
-
-    Sets `round_.claude_live`, the Claude seniors that run, once the bound was tested. Sets
-    `round_.security_issues` at its last `return`, when no start was tried and the search showed
-    every issue: the `(repository, number)` of each listed issue outside `seat_skip` for which
-    neither the proof of this pass gave a reason nor a senior was found present."""
-    seniors = round_.policy['claude_seniors']
-    if seniors == 0 or not round_.room(free, limit, allowed):
-        return free, allowed, False
+    """Start the ordinary engineer of the next launchable issue(s): `(free, allowed, stop)`, where
+    `stop` ends the pass's new starts. `sonnets_step` is `script/orchestrator_sonnets.py`, `asks`
+    is `script/orchestrator_asks.py` and `scripts_of` gives the repo-owner scripts. `allowed` is
+    only tested, as in `sonnets`."""
     junior = round_.junior
+
+    def finish(round_, free, allowed, stop, started, reason):
+        if started:
+            round_.notes.append(f'issue-started {started}')
+        if free > 0 and reason is not None:
+            round_.notes.append(f'issue-free {free} ({reason})')
+        return free, allowed, stop
+
+    def why_free():
+        if len(round_.memory['starts']) >= limit:
+            return 'daily-limit'
+        if len(round_.memory['starts']) >= passing.seat_limit(limit):
+            return 'seat-daily-limit'
+        if allowed == 0:
+            return f'credit-{round_.word}'
+        return None
+
+    if not round_.room(free, limit, allowed):
+        return free, allowed, False
+    if len(round_.memory['starts']) >= passing.seat_limit(limit):
+        return finish(round_, free, allowed, False, 0, 'seat-daily-limit')
     security = junior.load_beside('security_senior', junior.SECURITY_SENIOR_PATH)
     fallback = junior.load_sonnet_fallback()
     stale = junior.load_beside('stale_lanes', junior.STALE_LANES_PATH)
     stale.load_review_trust = round_.review_trust
-    step = sonnets_step.Step(round_, passing, None, None, None, None, asks)
     try:
-        step.states = passing.session_states(junior)
+        states = passing.session_states(junior)
     except junior.Failure:
-        round_.count('opus-ledger-unread')
-        return free, allowed, True
-    reason = step.refused()
-    if reason is not None:
-        if not any(word == 'claude-rests' for word, _detail in round_.tally):
-            round_.count('claude-rests', reason)
-        return free, allowed, False
-    # the one try of this pass has begun, or the bound is full
-    live = step.live()
-    if (step.probing() and live > 0) or live >= seniors:
-        return free, allowed, False
-    round_.claude_live = live
-    try:
-        found, whole = round_.read(read_issues, round_)
-    except passing.ReadFailed as err:
-        round_.notes.append(f'github-failed {err}')
-        return free, allowed, False
-
-    def skip(issue, why):
-        if round_.dry:
-            print(f'skip opus {issue} {why}')
-
-    skipped = {name.lower() for name in round_.policy['seat_skip']}
-    listed = []
-    for repository, number in found:
-        if repository.lower() in skipped:
-            skip(f'{repository}#{number}', 'seat-skip')
-        else:
-            listed.append((repository, number))
-    # the issues that nothing has shown to wait for no start of this host
-    left = list(listed)
-    names = {f'{repository}#{number}'.lower() for repository, number in found}
-    memory = round_.memory['opus_issues'] = {
-        key: entry for key, entry in round_.memory.get('opus_issues', {}).items() if key in names}
-    rest = datetime.timedelta(minutes=passing.HAND_OFF_MINUTES)
+        round_.count('issue-ledger-unread')
+        return finish(round_, free, allowed, True, 0, 'ledger-unread')
     unowned = sum(1 for row in round_.module.snapshot()['rows']
                   if row.get('owner') == 'none' and round_.module.is_alive(row.get('pid')))
-    scripts = lists = reads = None
-    proofs = 0
+    try:
+        scripts = scripts_of()
+        lists = round_.trust(scripts)
+    except passing.ReadFailed as err:
+        round_.notes.append(f'github-failed {err}')
+        return finish(round_, free, allowed, False, 0, 'github-failed')
+    waiting = round_.waiting_graph(scripts)
+    if round_.waiting_whole is not True:
+        round_.count('issue-search-incomplete')
+        return finish(round_, free, allowed, False, 0, 'search-incomplete')
+    triples = waiting.get('edges') or ()
+    edges = [(blocker, blocked) for blocker, blocked, _native in triples]
+    issues = list(waiting['issues'].values())
+    issues.sort(key=lambda issue: order_of_work.place(
+        order_of_work.issue_item(issue), waiting.get('order') or {}))
+    names = {issue['ref'].lower() for issue in issues}
+    memory = round_.memory['opus_issues'] = {
+        key: entry for key, entry in round_.memory.get('opus_issues', {}).items() if key in names}
+    if not issues:
+        return finish(round_, free, allowed, False, 0, 'no-launchable-issue')
+    rest = datetime.timedelta(minutes=passing.HAND_OFF_MINUTES)
 
     def resting(pair):
         """Whether the issue `pair`, `(repository, number)`, was tried or refused a moment ago."""
@@ -237,11 +257,21 @@ def opus_issues(round_, passing, sonnets_step, asks, scripts_of, free, limit, al
         return (entry is not None
                 and round_.clock() - passing.parse_time(entry['at']) < rest)
 
+    together = {}
+    for issue in [one for one in issues
+                  if not resting((one['repository'], one['number']))][:PROOFS]:
+        together.setdefault(issue['repository'], []).append(issue['number'])
+    reads = Reads(round_, scripts, lists, together)
+
     def settle(key, entry):
         """Keep `entry`, with the time now as its last outcome."""
         entry['at'] = passing.stamp(round_.clock())
         memory[key] = entry
         round_.save()
+
+    def skip(issue_ref, why):
+        if round_.dry:
+            print(f'skip issue {issue_ref} {why}')
 
     def ask(issue, entry, cause):
         """Ask on `issue` about `cause`, unless something withholds it."""
@@ -285,106 +315,167 @@ def opus_issues(round_, passing, sonnets_step, asks, scripts_of, free, limit, al
             print(f'asked {issue} {cause}')
             round_.count('asked', f'{issue} {cause}')
 
-    for repository, number in listed:
-        issue = f'{repository}#{number}'
-        key = issue.lower()
+    start_backlog = bool(round_.policy.get('start_backlog', True))
+    started = 0
+    own_starts = 0
+    free_reason = None
+    start_failed = False
+    proofs = 0
+    for issue in issues:
+        issue_ref = issue['ref']
+        repository = issue['repository']
+        number = issue['number']
+        key = issue_ref.lower()
         entry = memory.get(key)
+        if not round_.room(free, passing.seat_limit(limit), allowed):
+            return finish(round_, free, allowed, False, started, why_free())
         if resting((repository, number)):
-            round_.count('opus-rests', issue)
+            round_.count('issue-rests')
+            skip(issue_ref, 'it rests')
             continue
-        if junior.senior_present(issue, ''):
-            skip(issue, 'a senior runs or waits there')
-            left.remove((repository, number))
+        if not start_backlog and issue.get('status') == 'Backlog':
+            skip(issue_ref, 'it is in Backlog')
             continue
-        if scripts is None:
-            # one admission of the passes' own owner stays for the next sweep
-            if round_.policy['per_owner'] - unowned < 2:
-                round_.count('opus-owner-cap')
-                break
-            try:
-                scripts = scripts_of()
-                lists = round_.trust(scripts)
-            except passing.ReadFailed as err:
-                round_.notes.append(f'github-failed {err}')
-                break
-            together = {}
-            for each, one in [pair for pair in listed if not resting(pair)][:PROOFS]:
-                together.setdefault(each, []).append(one)
-            reads = Reads(round_, scripts, lists, together)
-        if proofs >= PROOFS:
-            break
-        proofs += 1
+        if issue.get('open_sub_issues', 0) > 0:
+            skip(issue_ref, 'it has open sub-issues')
+            continue
+        if not scripts.triage.ready([issue], scripts.settings['labels'], current=round_.clock()):
+            skip(issue_ref, 'it is not ready: it is not triaged, is held, or is claimed')
+            continue
+        if issue.get('accepted', True) is False:
+            skip(issue_ref, 'its author is not trusted and nobody has accepted it')
+            continue
+        if any(blocked.lower() == key for _blocker, blocked in edges):
+            skip(issue_ref, 'another issue blocks it')
+            continue
+        if junior.senior_present(issue_ref, ''):
+            skip(issue_ref, 'a senior runs or waits there')
+            continue
+        for_cap = {**issue, 'blocking': {'nodes': blocking_nodes(issue_ref, triples)}}
+        if not round_.lane_starts(scripts, issue_ref, for_cap, extra=own_starts):
+            round_.count('issue-unfinished')
+            skip(issue_ref, 'the cap on unfinished pull requests')
+            free_reason = 'unfinished-cap'
+            continue
+        if issue.get('private'):
+            reason = junior.private_reason(issue_ref, issue=True, read=round_.gh_read)
+            if reason is not None:
+                skip(issue_ref, reason)
+                settle(key, entry or {})
+                continue
         try:
-            reason, since, ready = round_.read(
-                security.issue_refusal, repository, number, scripts.triage, scripts.deps,
-                scripts.trust, scripts.settings, lists, round_.gh_read, reads)
+            reason, since, _ready = round_.read(
+                functools.partial(security.issue_start_refusal, reads=reads,
+                                  current=round_.clock(), start_backlog=start_backlog),
+                repository, number, scripts.triage, scripts.deps, scripts.trust,
+                scripts.settings, lists, round_.gh_read)
         except passing.ReadFailed as err:
+            round_.count('issue-failed', f'{issue_ref} {err}')
             settle(key, entry or {})
-            round_.count('opus-failed', f'{issue} {err}')
+            proofs += 1
+            if proofs >= PROOFS:
+                return finish(round_, free, allowed, False, started, 'proof-limit')
             continue
         if reason is not None:
-            # not counted: a lane with a draft is refused by test 4 at every proof
-            skip(issue, reason)
-            left.remove((repository, number))
+            skip(issue_ref, reason)
             settle(key, entry or {})
+            proofs += 1
+            if proofs >= PROOFS:
+                return finish(round_, free, allowed, False, started, 'proof-limit')
             continue
         if entry is None or entry.get('since') != since:
             entry = {**({'at': entry['at']} if entry else {}), 'since': since}
         labelled = passing.parse_time(since)
-        runs = sum(1 for state in step.states
+        runs = sum(1 for state in states
                    if state.get('agent') in junior.LANE_ROLES
-                   and state.get('model') == junior.CLAUDE_OPUS
                    and str(state.get('issue')).lower() == key
                    and state.get('exit') != 'launcher error'
-                   and (started := passing.parse_time(state.get('started'))) is not None
-                   and started >= labelled)
+                   and (started_at := passing.parse_time(state.get('started'))) is not None
+                   and labelled is not None and started_at >= labelled)
         if runs >= ISSUE_RUNS:
-            round_.count('opus-held', f'{issue} {ISSUE_RUNS} runs left no pull request')
+            round_.count('issue-held', f'{issue_ref} {ISSUE_RUNS} runs left no pull request')
             settle(key, entry)
-            ask(issue, entry, 'runs')
+            skip(issue_ref, '2 runs left no pull request')
+            ask(issue_ref, entry, 'runs')
             continue
         failed = entry.get('failed')
         if not isinstance(failed, int) or isinstance(failed, bool) or failed < 0:
             failed = 0
         if failed >= START_TRIES:
-            round_.count('opus-held', f'{issue} {START_TRIES} starts were refused')
+            round_.count('issue-held', f'{issue_ref} {START_TRIES} starts were refused')
             settle(key, entry)
-            ask(issue, entry, 'starts')
+            skip(issue_ref, '3 starts were refused')
+            ask(issue_ref, entry, 'starts')
             continue
-        if not round_.lane_starts(scripts, issue, ready):
-            skip(issue, 'the cap on unfinished pull requests')
-            settle(key, entry)
-            continue
-        root = None
+        if round_.policy['per_owner'] - unowned - started < 2:
+            round_.count('issue-owner-cap')
+            return finish(round_, free, allowed, False, started, 'owner-cap')
         if not round_.dry:
+            state = round_.module.snapshot()
+            free = min(free, round_.slots - round_.live(state) - round_.held(state))
+            if not round_.room(free, passing.seat_limit(limit), allowed):
+                return finish(round_, free, allowed, False, started, why_free())
             root = round_.run_root()
             if root is None:
-                return free, allowed, True
+                return finish(round_, free, allowed, True, started, 'worktree-failed')
+            try:
+                claimed, holder = round_.claim_issue(scripts, issue_ref)
+            except passing.ReadFailed as err:
+                round_.count('issue-failed', f'{issue_ref} {err}')
+                settle(key, entry or {})
+                proofs += 1
+                if proofs >= PROOFS:
+                    return finish(round_, free, allowed, False, started, 'proof-limit')
+                continue
+            if not claimed:
+                round_.count('issue-claimed', f'{issue_ref} {holder}')
+                continue
         settle(key, entry)
-        said = 'started'
-        if round_.dry and round_.new_work_waits:
-            # only a dry run gets here then; the start takes no slot and no count
-            print(f'would hold back opus {issue}')
-            return free, allowed, False
         if round_.dry:
+            if round_.new_work_waits:
+                print(f'would hold back issue {issue_ref}')
+                return finish(round_, free, allowed, False, started, 'new-work-held')
             round_.count_start()
-            round_.say(f'opus {issue}')
-        else:
-            name = 'opus-issue--' + issue.replace('/', '--').replace('#', '--') + '.md'
-            brief = round_.write_brief(name, brief_text(issue, passing.RETURN_MAY_ARM))
-            said = round_.begin(['start', root, brief, '--agent', 'senior-engineer', '--parent',
-                                 'none', '--model', junior.CLAUDE_OPUS, '--detach', '--issue',
-                                 issue], round_.count_start(), 'opus', issue, root)
+            round_.say(f'issue {issue_ref}')
+            started += 1
+            free -= 1
+            if allowed is not None:
+                allowed -= 1
+            if not round_.cap().exempt(issue_ref, round_.policy['unfinished_exempt']):
+                own_starts += 1
+            continue
+        name = 'opus-issue--' + issue_ref.replace('/', '--').replace('#', '--') + '.md'
+        brief = round_.write_brief(name, brief_text(issue_ref, passing.RETURN_MAY_ARM))
+        said = round_.begin(['start', root, brief, '--agent', 'senior-engineer', '--parent',
+                             'none', '--detach', '--issue', issue_ref],
+                            round_.count_start(), 'issue', issue_ref, root)
         if said == 'started':
-            return free - 1, allowed, False
-        if said == 'failed':
-            if not asks.passes_by(sonnets_step.start_refusal(round_, 'opus', issue)):
-                entry['failed'] = failed + 1
-                round_.save()
-                if entry['failed'] >= START_TRIES:
-                    ask(issue, entry, 'starts')
-            return free, allowed, False
-        return free, allowed, True
-    if whole:
-        round_.security_issues = left
-    return free, allowed, False
+            started += 1
+            free -= 1
+            if allowed is not None:
+                allowed -= 1
+            if not round_.cap().exempt(issue_ref, round_.policy['unfinished_exempt']):
+                own_starts += 1
+            continue
+        if said == 'queued':
+            return finish(round_, free, allowed, True, started, 'queued')
+        if said == 'timeout':
+            return finish(round_, free, allowed, True, started, 'timeout')
+        message = sonnets_step.start_refusal(round_, 'issue', issue_ref)
+        if not asks.passes_by(message):
+            entry['failed'] = failed + 1
+            round_.save()
+            if entry['failed'] >= START_TRIES:
+                ask(issue_ref, entry, 'starts')
+        start_failed = True
+        continue
+    if free > 0:
+        if free_reason is not None:
+            reason = free_reason
+        elif start_failed:
+            reason = 'start-failed'
+        else:
+            reason = 'no-launchable-issue'
+    else:
+        reason = None
+    return finish(round_, free, allowed, False, started, reason)
