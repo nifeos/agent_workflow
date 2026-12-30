@@ -16038,7 +16038,7 @@ def selftest(junior, module):
                                         said('Ruling: go on.', 8, 20)],
                               timelineItems=[ruled_event_0830], edited=two_hours,
                               draft=False)],
-                   [[row_of('no run of it is known on this host', at='10:00')], []])
+                   [[row_of('this host has no clean worktree of its branch', at='10:00')], []])
 
             expect('needs-architect with no later ruling still holds',
                    (idle_not_due(labels=['needs-architect']),
