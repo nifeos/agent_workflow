@@ -61,7 +61,8 @@ a key added again starts the hours afresh. It
 is written through a temporary file and `os.replace`.
 `pass.log` has one line for each pass, and `chain.log` one for each chain ("THE CHAIN"). The
 folder also holds `findings.json` (0600), written by `agents/repo-owner/scripts/findings.py`, the
-state of the daily wait check. A
+state of the daily wait check, and `security.json` (0600), written by
+`agents/repo-owner/scripts/security_findings.py`, the state of the hourly security check. A
 `pass.json` that cannot be parsed refuses the pass, because
 the count of starts is unknown. A pass that holds the lock and fails writes `<time> pass: failed
 <error>` there and exits 1. The folder `pass-briefs/` (0700) holds one brief for each repository a
@@ -453,6 +454,15 @@ and records its findings in `findings.json` in its folder; the line of the pass 
 repository with an unread finding of the check is seated even when no other work is there, and the
 seat's brief carries `FINDINGS_BRIEF` with the findings; the pass marks them handed when that seat
 starts.
+
+A pass runs the security check of `agents/repo-owner/scripts/security_findings.py` at most once an
+hour before its first start and records its findings in `security.json` in its folder; the line of
+the pass notes `security <n>` when it found any report or close finding, `security-calef <n>` when
+it found a calef finding, `security-unread <n>` when there are new unread pairs, and
+`security-failed (<message>)` when the check cannot run. A repository with an unread `report` or
+`close` finding of the check is seated even when no other work is there, and the seat's brief
+carries `SECURITY_FINDINGS_BRIEF` with the findings; the pass marks them handed when that seat
+starts. Each new `calef` line is written once to `executive-message.md` beside the policy file.
 
 THE ISSUE STATES. After the GitHub floor and before the daily limit and the reviews, every pass
 calls `Round.issue_states`, which runs `script/orchestrator_issue_states.py` (`issue_states`) over
@@ -912,7 +922,11 @@ minted 2026-12-28 (UTC) in nifeos/agent_workflow#819;
 `Round.github_word`, `chain.log` and its words are provisional, minted 2026-12-28 (UTC) by
 lane/772-chain-steps. `FINDINGS_BRIEF`, `findings_for`, `daily_findings`, `findings.json`,
 `findings-unread` and the note `findings` are provisional, minted 2026-12-28 (UTC) by
-lane/852-daily-waits-check; `Round.issue_states`, `script/orchestrator_issue_states.py` with its
+lane/852-daily-waits-check; `SECURITY_FINDINGS_BRIEF`, `Round.security_for`,
+`Round.security_findings`, `security.json`, the notes `security`, `security-calef`,
+`security-unread`, `security-calef-failed` and `security-failed` are provisional, minted
+2026-12-30 (UTC) by lane/1025-security-findings (#1025); `Round.issue_states`,
+`script/orchestrator_issue_states.py` with its
 names, `issue-states.json`, the words `issue-states` and `issue-states-unread`, the note
 `issue-states` and the states and alarm kinds of that module are provisional, minted 2026-12-30
 (UTC) in nifeos/agent_workflow#998; `BLOCKER_SEATS`, `BLOCKER_HOURS`, `BLOCKER_ISSUES`,
@@ -1111,6 +1125,64 @@ FINDINGS_BRIEF = (
     'still true, and does what it waits for depend on this? Fix the wait or comment on the issue.\n'
     'A hold is readable when the issue has a dependency, a `Not before:` date or a `Waits for:`\n'
     'line in its body.\n'
+    '{findings}\n')
+# and the lines that the brief of a seat has for the security check's findings
+SECURITY_FINDINGS_BRIEF = (
+    'The security check found these open reports in this repository. One rule holds for every '
+    'finding,\n'
+    'our own as well as one that somebody else reports: it is private until its fix has merged, '
+    'and no\n'
+    'public branch, issue, pull request or ledger line speaks of it before that. The report itself '
+    'is\n'
+    'the item in the queue, not a copy of it. For a `report` line, work the report itself at its '
+    'link\n'
+    'and give it a level, an order and an agent (a lane). For an advisory in nifeos/nife, follow\n'
+    'nifeos/nife\'s developer-lane skill, "A fix lane for a held finding" (the advisory list is '
+    'the claim\n'
+    'board, and nothing is pushed to nifeos/nife until a person approves the fix); nifeos/nife '
+    'keeps its\n'
+    'own route. In a public repository outside nifeos/nife, the plan, the branch, the code and the\n'
+    'reviews of a report stay in the private copy that GitHub gives its advisory (its temporary '
+    'private\n'
+    'fork) until the fix has merged. A code scanning or Dependabot alert has no advisory of its '
+    'own.\n'
+    'Before any work on one, open a draft advisory in its repository that links the alert, and '
+    'work it in\n'
+    'that advisory\'s private copy (in nifeos/nife, by the developer-lane skill). The draft and '
+    'the alert\n'
+    'are one report: start one lane for the two. If the draft cannot be opened, push nothing, and '
+    'stop\n'
+    'and report what was refused. Ordinary engineers and reviewers do the work, as for any other '
+    'security\n'
+    'work; no principal is involved. GitHub runs no checks in that copy: the engineer runs every '
+    'check\n'
+    'that the repository requires on its own machine, on the exact commit that merges, and '
+    'records the\n'
+    'commands and exits there. After the merge, check `main` at once; a red `main` is urgent as '
+    'always.\n'
+    'Until nifeos/agent_workflow#1037 has merged, the launcher refuses an engineer in that copy: '
+    'start no\n'
+    'other lane for the report, push nothing public, and report the refusal without the text of '
+    'the\n'
+    'report. After it has merged, the first report worked this way is one of low severity, which '
+    'shows\n'
+    'whether the fleet\'s access reaches the copy (create, push, pull request, merge); if it does '
+    'not,\n'
+    'stop and report what was refused. The pull request of #1037 removes these two sentences or '
+    'says that\n'
+    'the trial has passed.\n'
+    'For a `close` line, the fix has merged: check it on `main` and\n'
+    'close the report, or dismiss a false alarm with its reason. A report is handed over again '
+    'each day\n'
+    'while it is open. First find whether an agent already holds it (for nifeos/nife, the claim '
+    'note on\n'
+    'the advisory; outside nifeos/nife, the advisory\'s private copy) and start no second one. '
+    'When its\n'
+    'fix has already merged, treat it as a `close` line. A `calef` line is a secret scanning '
+    'alert: file\n'
+    'no public issue; it goes to calef at once. An `unread` line is a source that could not be '
+    'read; do\n'
+    'not count it as none.\n'
     '{findings}\n')
 # and the lines before the executive's temporary directions, which end such a brief
 SEAT_TEXT_BRIEF = (
@@ -1586,7 +1658,8 @@ class ReadFailed(Exception):
 def seat_scripts(junior):
     """The repo-owner scripts that the seating tests call, and their settings."""
     loaded = {name: junior.load_repo_script(name)
-              for name in ('lease', 'triage', 'deps', 'trust', 'ruling', 'findings')}
+              for name in ('lease', 'triage', 'deps', 'trust', 'ruling', 'findings',
+                           'security_findings')}
     return types.SimpleNamespace(settings=loaded['triage'].config.load(), **loaded)
 
 
@@ -2783,6 +2856,11 @@ class Round:
             state = self.module.snapshot()
             if self.module.gate(state)[0] == self.module.PAUSED:
                 return self.finish('paused')
+        if not self.dry:
+            try:
+                self.security_findings(self.scripts())
+            except ReadFailed as err:
+                self.notes.append(f'security-failed ({err})')
         records = self.junior.hand_offs()
         left = {record.get('session') for record in
                 records + self.junior.hand_offs(self.junior.HAND_OFF_STARTING)
@@ -4201,6 +4279,62 @@ class Round:
         if found:
             self.notes.append(f'findings {len(found)}')
 
+    def security_for(self, repository):
+        """The security check's findings of `repository` that are ready for its owner seat."""
+        return self.scripts().security_findings.pending(
+            folder(self.module), repository, self.clock())
+
+    def security_findings(self, scripts):
+        """Run the hourly security check and record its findings."""
+        if self.dry:
+            return
+        path = folder(self.module)
+        if not scripts.security_findings.due(path, self.clock()):
+            return
+        try:
+            result = self.read(scripts.security_findings.check, scripts.settings,
+                               self.trust(scripts), self.gh_read, self.clock())
+        except ReadFailed as err:
+            self.notes.append(f'security-failed ({err})')
+            return
+        status, previous = scripts.security_findings.read_state(path)
+        previous_unread = set()
+        if status == 'ok':
+            previous_unread = {(entry['repository'].lower(), entry['source'])
+                               for entry in previous['unread']}
+        scripts.security_findings.record(path, result, self.clock())
+        actionable = [item for item in result['findings']
+                      if item.get('status') in ('report', 'close')]
+        calef = [item for item in result['findings'] if item.get('status') == 'calef']
+        new_unread = [entry for entry in result['unread']
+                      if (entry['repository'].lower(), entry['source']) not in previous_unread]
+        if actionable:
+            self.notes.append(f'security {len(actionable)}')
+        if calef:
+            self.notes.append(f'security-calef {len(calef)}')
+        if new_unread:
+            self.notes.append(f'security-unread {len(new_unread)}')
+        messages = scripts.security_findings.calef_unnotified(path)
+        if not messages:
+            return
+        message_path = os.path.join(os.path.dirname(self.module.policy_path()),
+                                    'executive-message.md')
+        at = self.clock().strftime('%Y-%m-%dT%H:%MZ')
+        written = []
+        try:
+            directory = os.path.dirname(message_path)
+            if directory and not os.path.isdir(directory):
+                os.makedirs(directory, mode=0o700, exist_ok=True)
+            with open(message_path, 'a', encoding='utf-8') as handle:
+                for key, text in messages:
+                    handle.write(f'{at} security: {text}\n')
+                    written.append(key)
+        except OSError as err:
+            first = (str(err).splitlines() or [''])[0][:LINE_LIMIT]
+            self.notes.append(f'security-calef-failed ({first})')
+        if written:
+            scripts.security_findings.mark_calef_notified(path, written, self.clock())
+
     def issue_states(self, free, limit, allowed):
         """Give every accepted issue a state and note any alarm (`script/orchestrator_issue_states.py`):
         `(free, allowed, stop)`."""
@@ -4684,7 +4818,8 @@ class Round:
                 elif reason := self.nothing_new(scripts, repository, activity):
                     (self.leave_out if reason == 'cap' else self.drop)(repository, reason)
                     continue
-                elif not any(counts) and not self.findings_for(repository):
+                elif (not any(counts) and not self.findings_for(repository)
+                      and not self.security_for(repository)):
                     self.drop(repository, 'no-work')
                     continue
             times = [at for at in (tried, seat and seat[0]) if at is not None]
@@ -5064,6 +5199,9 @@ class Round:
                 words = line.split()
                 if len(words) > 1 and words[1] in ('owner', 'review'):
                     return words[0], capped
+        security_pending = self.security_for(repository)
+        if security_pending:
+            return f'security {len(security_pending)}', capped
         pending = self.findings_for(repository)
         if pending:
             return f'findings {len(pending)}', capped
@@ -5202,6 +5340,7 @@ class Round:
         used = ' '.join(['seat-text', repository, *(name for name, _text in texts)])
         remainders = [] if repository in self.red else self.remainders.get(repository, [])
         pending = self.findings_for(repository)
+        security_pending = self.security_for(repository)
         if self.dry:
             if repository in self.wanted:
                 for issue, pull_request in self.wanted[repository]:
@@ -5230,6 +5369,9 @@ class Round:
         if pending:
             text += FINDINGS_BRIEF.format(
                 findings='\n'.join(f'- {finding}' for _key, finding in pending))
+        if security_pending:
+            text += SECURITY_FINDINGS_BRIEF.format(
+                findings='\n'.join(f'- {finding}' for _key, finding in security_pending))
         if texts:
             # joined and never formatted, since it may hold braces
             text += SEAT_TEXT_BRIEF + '\n\n'.join(body for _name, body in texts) + '\n'
@@ -5240,6 +5382,10 @@ class Round:
         if pending and outcome in ('started', 'queued'):
             self.scripts().findings.mark_handed(
                 folder(self.module), repository, [key for key, _text in pending], self.clock())
+        if security_pending and outcome in ('started', 'queued'):
+            self.scripts().security_findings.mark_handed(
+                folder(self.module), repository,
+                [key for key, _text in security_pending], self.clock())
         if outcome in ('started', 'queued') and repository in self.wanted:
             for issue, _pull_request in self.wanted[repository]:
                 entry = self.memory.setdefault('blockers', {}).get(issue.lower())
@@ -6020,6 +6166,9 @@ def selftest(junior, module):
             self.waiting = None
             self.findings_due = False
             self.findings_found = []
+            self.security_due = False
+            self.security_found = {'findings': [], 'unread': []}
+            self.security_fails = False
             # the issues whose timeline was read
             self.timelines = []
             # the repositories whose issues were read, and the reads of the lease issue
@@ -6169,6 +6318,32 @@ def selftest(junior, module):
         def findings_mark_handed(self, folder, repository, keys, now):
             return shipped.findings.mark_handed(folder, repository, keys, now)
 
+        def security_due_now(self, _folder, _now):
+            return self.security_due
+
+        def security_check(self, _settings, _trusted, _run, _now):
+            if self.security_fails:
+                raise shipped.security_findings.Failure('security check failed')
+            return copy.deepcopy(self.security_found)
+
+        def security_record(self, folder, result, now):
+            return shipped.security_findings.record(folder, result, now)
+
+        def security_read_state(self, folder):
+            return shipped.security_findings.read_state(folder)
+
+        def security_pending(self, folder, repository, now=None):
+            return shipped.security_findings.pending(folder, repository, now)
+
+        def security_mark_handed(self, folder, repository, keys, now):
+            return shipped.security_findings.mark_handed(folder, repository, keys, now)
+
+        def security_calef_unnotified(self, folder):
+            return shipped.security_findings.calef_unnotified(folder)
+
+        def security_mark_calef_notified(self, folder, keys, now):
+            return shipped.security_findings.mark_calef_notified(folder, keys, now)
+
         def item(self, name, number, run=None):
             self.items.append(f'{name}#{number}')
             return (name, number)
@@ -6253,7 +6428,13 @@ def selftest(junior, module):
                     due=self.findings_due_now, check=self.findings_check,
                     record=self.findings_record, pending=self.findings_pending,
                     mark_handed=self.findings_mark_handed,
-                    WAIT_LINE=shipped.findings.WAIT_LINE))
+                    WAIT_LINE=shipped.findings.WAIT_LINE),
+                security_findings=types.SimpleNamespace(
+                    due=self.security_due_now, check=self.security_check,
+                    record=self.security_record, read_state=self.security_read_state,
+                    pending=self.security_pending, mark_handed=self.security_mark_handed,
+                    calef_unnotified=self.security_calef_unnotified,
+                    mark_calef_notified=self.security_mark_calef_notified))
 
     class Result:
         def __init__(self, code, out, err, commands, gh):
@@ -7586,6 +7767,135 @@ def selftest(junior, module):
                         [line for line in second.lines if line.startswith('seat ')],
                         'no-work 1' in second.parts),
                        ([], [], [], True))
+
+            with scratch():
+                report = {
+                    'key': 'advisories:o/r:GHSA-0000-0000-0001',
+                    'source': 'advisories',
+                    'repository': 'o/r',
+                    'number': 'GHSA-0000-0000-0001',
+                    'severity': 'high',
+                    'link': 'https://github.com/o/r/security/advisories/GHSA-0000-0000-0001',
+                    'created_at': ago(days=1),
+                    'status': 'report',
+                    'text': 'report o/r GHSA-0000-0000-0001 high '
+                            'https://github.com/o/r/security/advisories/GHSA-0000-0000-0001',
+                }
+                world = World('o/r')
+                world.add('o/r', ready=[])
+                world.security_due = True
+                world.security_found = {'findings': [report], 'unread': []}
+                r = once(gh=Allowance(world=world))
+                brief = contents(brief_file('o/r'))
+                expect('pass seats a repository for a security finding',
+                       (seats_of(r), brief, 'security 1' in r.parts,
+                        'no public branch, issue, pull request or ledger line speaks of it '
+                        'before that' in (brief or ''),
+                        shipped.security_findings.pending(folder(module), 'o/r', now)),
+                       (['o/r'],
+                        SEAT_BRIEF.format(repository='o/r') + SECURITY_FINDINGS_BRIEF.format(
+                            findings='- ' + report['text']),
+                        True, True, []))
+                world.security_due = False
+                world.add('o/r', ready=[])
+                at = now + datetime.timedelta(hours=3)
+                before = int((now - at).total_seconds() // 60) + 10
+                ran('8', minutes=before)
+                launch_row('ses_' + 'v' * 26, before)
+                second = once(gh=Allowance(world=world), at=at)
+                expect('pass leaves a handed security finding alone',
+                       (seats_of(second),
+                        [call for call in second.commands.calls if call[2] == 'start'],
+                        [line for line in second.lines if line.startswith('seat ')],
+                        'no-work 1' in second.parts),
+                       ([], [], [], True))
+
+            with scratch() as home:
+                calef = {
+                    'key': 'secret-scanning:o/r:7',
+                    'source': 'secret-scanning',
+                    'repository': 'o/r',
+                    'number': '7',
+                    'severity': 'critical',
+                    'link': 'https://github.com/o/r/security/secret-scanning/7',
+                    'created_at': ago(days=1),
+                    'status': 'calef',
+                    'text': 'calef o/r 7 critical https://github.com/o/r/security/secret-scanning/7',
+                }
+                world = World('o/r')
+                world.add('o/r', ready=[])
+                world.security_due = True
+                world.security_found = {'findings': [calef], 'unread': []}
+                r = once(gh=Allowance(world=world))
+                message_file = os.path.join(home, 'executive-message.md')
+                line = f"{now.strftime('%Y-%m-%dT%H:%MZ')} security: {calef['text']}\n"
+                expect('pass sends a secret scanning alert to calef once',
+                       (contents(message_file), 'security-calef 1' in r.parts, seats_of(r)),
+                       (line, True, []))
+                at = now + datetime.timedelta(hours=3)
+                before = int((now - at).total_seconds() // 60) + 10
+                ran('8', minutes=before)
+                launch_row('ses_' + 'v' * 26, before)
+                second = once(gh=Allowance(world=world), at=at)
+                expect('a later pass writes no second calef line',
+                       (contents(message_file), 'security-calef 1' in second.parts,
+                        seats_of(second)),
+                       (line, True, []))
+
+            with scratch() as home:
+                calef = {
+                    'key': 'secret-scanning:o/r:7',
+                    'source': 'secret-scanning',
+                    'repository': 'o/r',
+                    'number': '7',
+                    'severity': 'critical',
+                    'link': 'https://github.com/o/r/security/secret-scanning/7',
+                    'created_at': ago(days=1),
+                    'status': 'calef',
+                    'text': 'calef o/r 7 critical https://github.com/o/r/security/secret-scanning/7',
+                }
+                state_with(rows=4)
+                world = World('o/r')
+                world.add('o/r', ready=[])
+                world.security_due = True
+                world.security_found = {'findings': [calef], 'unread': []}
+                r = once(gh=Allowance(world=world))
+                message_file = os.path.join(home, 'executive-message.md')
+                line = f"{now.strftime('%Y-%m-%dT%H:%MZ')} security: {calef['text']}\n"
+                expect('a pass with every slot full still sends a calef line',
+                       (contents(message_file), 'security-calef 1' in r.parts,
+                        seats_of(r), r.parts[-1]),
+                       (line, True, [], 'slots-full'))
+
+            with scratch():
+                world = World('o/r')
+                world.add('o/r', ready=[])
+                world.security_due = True
+                world.security_found = {
+                    'findings': [],
+                    'unread': [{'repository': 'o/r', 'source': 'code-scanning'}]}
+                r = once(gh=Allowance(world=world))
+                expect('an unread security source is noted once',
+                       ('security-unread 1' in r.parts, seats_of(r)), (True, []))
+                at = now + datetime.timedelta(hours=3)
+                before = int((now - at).total_seconds() // 60) + 10
+                ran('8', minutes=before)
+                launch_row('ses_' + 'v' * 26, before)
+                second = once(gh=Allowance(world=world), at=at)
+                expect('a later pass does not note the same unread source',
+                       ('security-unread 1' in second.parts,
+                        any(part.startswith('security-unread') for part in second.parts),
+                        seats_of(second)),
+                       (False, False, []))
+
+            with scratch():
+                world = World('o/r')
+                world.add('o/r', ready=[])
+                world.security_due = True
+                world.security_fails = True
+                r = once(gh=Allowance(world=world))
+                expect('a failing security check is noted',
+                       any(part.startswith('security-failed (') for part in r.parts), True)
 
             # -- the seating values and the cap --
 

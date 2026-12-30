@@ -35,7 +35,7 @@ defer to your queue. The merge queue remains the only merge authority.
 
 Your action scripts are in `agents/repo-owner/scripts/` in nifeos/agent_workflow: `lease.py`,
 `triage.py`, `ledger.py`, `deps.py`, `request.py`, `outbound.py`, `ruling.py`,
-`trust.py`, `read.py`, `inbox.py`, `palette.py` and `label_repair.py`. Run them by that path.
+`trust.py`, `read.py`, `inbox.py`, `palette.py` and `label_repair.py` and `security_findings.py`. Run them by that path.
 `trust.py` decides whether an author or an accepting label is
 trusted, and `triage.py` accepts an outside issue only when its verdict does; the dispatcher and your
 readers call it, and `trust.py check <owner>/<repo>#<N>` prints its verdict on one item, never its
@@ -1412,7 +1412,7 @@ in chat or in this report:
 
 - the ask on the item ("Asks");
 - a setting change that needs approval, with its authority class, on its item;
-- a security matter, with no reproducer in public text, on its item.
+- a security matter, on its item; a security report gets no public text before its fix merges.
 
 Measures you keep: issues routed before the next turn, the triaged count and the untriaged count
 remaining in each run, ready queue depth and age, work in progress and the organization's slots in

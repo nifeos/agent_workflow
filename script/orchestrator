@@ -125,7 +125,10 @@ the host's files on every call (`script/orchestrator_silent.py`). After those li
 `finding <days>d <text>` line for each finding of the daily wait check that is still present two
 days after it was first seen (`agents/repo-owner/scripts/findings.py`), and `findings: unread` when
 its state cannot be read, and `findings: last checked <YYYY-MM-DD>` when its state is two days old
-or more. Beside the findings lines it prints the issue states of
+or more. It also prints `security: <n> open, oldest <days>d` for the security findings of
+`agents/repo-owner/scripts/security_findings.py`, with `; <n> sources unread` when a source could
+not be read, and `security: unread` when its state cannot be read. Beside the findings lines it
+prints the issue states of
 `script/orchestrator_issue_states.py` from `issue-states.json`: `issue states working <n> free <n>
 waits-issue <n> waits-person <n> waits-date <n>, read <at>`, then `alarm <key> <kind> <reason>` for
 each alarm in sorted key order, or `issue states: no pass has read them` when no pass has read
@@ -286,6 +289,9 @@ its names; and by lane/387-status-reasons: `script/orchestrator_resume.py` with 
 `load_unstarted`: provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#689.
 `load_silent`: provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#819.
 `load_findings`: provisional, minted 2026-12-28 (UTC) by lane/852-daily-waits-check.
+`load_security_findings`, `SECURITY_PATH`, the line `security: <n> open, oldest <days>d` and the
+line `security: unread`: provisional, minted 2026-12-30 (UTC) by lane/1025-security-findings
+(#1025).
 `load_issue_states` and `ISSUE_STATES_PATH`: provisional, minted 2026-12-30 (UTC) in
 nifeos/agent_workflow#998.
 Provisional, minted 2026-12-28 (UTC) by lane/774-app-reads: `status --refresh` and
@@ -349,6 +355,7 @@ RESUME_PATH = os.path.join(ROOT, 'script', 'orchestrator_resume.py')
 UNSTARTED_PATH = os.path.join(ROOT, 'script', 'orchestrator_unstarted.py')
 SILENT_PATH = os.path.join(ROOT, 'script', 'orchestrator_silent.py')
 FINDINGS_PATH = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'findings.py')
+SECURITY_PATH = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'security_findings.py')
 ISSUE_STATES_PATH = os.path.join(ROOT, 'script', 'orchestrator_issue_states.py')
 STOP_PATH = os.path.join(ROOT, 'script', 'orchestrator_stop.py')
 SHUTDOWN_PATH = os.path.join(ROOT, 'script', 'orchestrator_shutdown.py')
@@ -453,6 +460,14 @@ def load_findings():
     if 'findings' not in _MODULES:
         _MODULES['findings'] = load_file('findings', FINDINGS_PATH)
     return _MODULES['findings']
+
+
+def load_security_findings():
+    """`agents/repo-owner/scripts/security_findings.py` as a module, read once."""
+    if 'security_findings' not in _MODULES:
+        _MODULES['security_findings'] = load_file(
+            'security_findings', SECURITY_PATH)
+    return _MODULES['security_findings']
 
 
 def load_issue_states():
@@ -694,6 +709,8 @@ def command_status(junior, module, count=None, timer=None, refresh=False, shutdo
     for line in load_silent().status_lines(junior, module, state, now):
         print(line)
     for line in load_findings().status_lines(passes.folder(module), now):
+        print(line)
+    for line in load_security_findings().status_lines(passes.folder(module), now):
         print(line)
     for line in load_issue_states().status_lines(passes.folder(module), now):
         print(line)
@@ -2065,6 +2082,58 @@ def selftest_cases():
             expect('status findings',
                    (found_line, no_finding, last_checked, unread),
                    ((0, True), (0, []), (0, True), (0, True)))
+
+        with scratch():
+            passes = load_pass()
+            directory = passes.folder(module)
+            os.makedirs(directory, mode=0o700, exist_ok=True)
+            path = os.path.join(directory, 'security.json')
+            now = datetime.datetime.now(datetime.timezone.utc)
+            at = now.strftime(TIME_FORMAT)
+            first_created = (now - datetime.timedelta(days=2)).strftime(TIME_FORMAT)
+            second_created = (now - datetime.timedelta(days=1)).strftime(TIME_FORMAT)
+
+            def security_status(created_a, created_b, unread=()):
+                with open(path, 'w', encoding='utf-8') as f:
+                    json.dump({
+                        'checked_at': at,
+                        'findings': {
+                            'advisories:o/r:GHSA-1': {
+                                'repository': 'o/r', 'number': 'GHSA-1', 'severity': 'high',
+                                'link': 'https://github.com/o/r/security/advisories/GHSA-1',
+                                'created_at': created_a, 'status': 'report',
+                                'text': 'report o/r GHSA-1 high '
+                                        'https://github.com/o/r/security/advisories/GHSA-1',
+                                'first_seen': at, 'handed': {}},
+                            'advisories:o/r:GHSA-2': {
+                                'repository': 'o/r', 'number': 'GHSA-2', 'severity': 'high',
+                                'link': 'https://github.com/o/r/security/advisories/GHSA-2',
+                                'created_at': created_b, 'status': 'report',
+                                'text': 'report o/r GHSA-2 high '
+                                        'https://github.com/o/r/security/advisories/GHSA-2',
+                                'first_seen': at, 'handed': {}},
+                        },
+                        'unread': list(unread),
+                    }, f)
+                code, out, _err = say('status', count=lambda: 0, **person)
+                return code, out.split('\n')
+
+            code, lines = security_status(first_created, second_created)
+            good = (code, 'security: 2 open, oldest 2d' in lines)
+            code, lines = security_status(
+                first_created, second_created,
+                [{'repository': 'o/r', 'source': 'code-scanning'}])
+            with_unread = (code, 'security: 2 open, oldest 2d; 1 sources unread' in lines)
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write('{')
+            code, out, _err = say('status', count=lambda: 0, **person)
+            malformed = (code, 'security: unread' in out.split('\n'))
+            os.unlink(path)
+            code, out, _err = say('status', count=lambda: 0, **person)
+            no_line = (code, [line for line in out.split('\n') if line.startswith('security:')])
+            expect('status security findings',
+                   (good, with_unread, malformed, no_line),
+                   ((0, True), (0, True), (0, True), (0, [])))
 
         with scratch():
             passes = load_pass()
