@@ -249,6 +249,9 @@ architect's alone").
    `needs-architect` off when not the architect's. When the reason holds, a pass labels it whole,
    or the owner swaps its hold for `needs-architect`, and any `architect-ruled` left is removed so
    it cannot release it. A full ask about
+   a one-way door that a standing ruling decides is posted again as the confirmation below, or
+   withdrawn when a ruling of the architect names the exact change and no hold is on that
+   `ruling.py release` does not take.
 
 The review is of the ask itself, by another role, so one before the ask existed does not count.
 A fresh `pull-request-reviewer` reviews the owner's; its brief begins `ask <its URL>` and says

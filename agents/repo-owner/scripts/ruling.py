@@ -1962,7 +1962,7 @@ def selftest():
 
         rc, out, err, made_calls, made_writes = run_main(['gate', 'o/gatepull#82'])
         cases.append((
-            'gate keeps the label and says what is missing with blocked on a pull request',
+            'gate keeps the label and says what is missing on a pull request',
             (rc, out, made_writes),
             (0, f'o/gatepull#82 kept needs-architect: this item lacks {both_lines}\n',
              left_writes('o/gatepull', 82, both_lines, provisionally))))
