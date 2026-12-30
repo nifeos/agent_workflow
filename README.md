@@ -11,6 +11,8 @@ on those repositories is split between agents reads them as the job descriptions
 
 - `agents/<name>.md`: one role each. A definition is thin: the role, its model, its tools, its hard
   limits, its report and the skills it loads.
+- `agents/tasks/<role>/`: the task files of a definition that is split into a core and one file for
+  each task. The core lists them.
 - `agents/<role>/scripts/`: the action scripts the role owns, one action each, with their templates
   and fixtures. `script/owners.json` registers every action to one script and one owner.
 - `skills/<name>/SKILL.md`: procedures that more than one role follows. `skills/queue/senior.md` is
@@ -40,7 +42,8 @@ old label name, in the same files and under `.opencode/`. The ordinary word for 
 maintains a project passes.
 It holds the size of each agent definition, task file and skill: 16,000 characters, or for a file
 that had more when the rule came its number in `OVER_LIMIT` of `script/lint`, which only falls. A
-change that would take a file over moves text to the file where it is needed, or cuts it.
+core with any one of its task files under `agents/tasks/<role>/` may have 28,000. A change that
+would take a file over moves text to the file where it is needed, or cuts it.
 `script/lint` runs
 `agents/repo-owner/scripts/palette.py check-copy`, which clones partsfoundry/crate-workflows, so a
 full lint reads GitHub once; when the palette cannot be read, lint fails and says that the palette
@@ -218,9 +221,11 @@ lane, whatever its kind, runs on DeepSeek V4.1 Flash 1214 under opencode (`stand
 lane gets the engineer of every other lane, and its plan and final reviews run on Claude Opus.
 A senior lane is still bracketed (#42): the senior writes the specification, the junior carries it
 out, and a fresh senior judges the result, except a small lane that the trial of #768 picks, where
-the senior makes the change itself (`agents/senior-engineer.md`, "Making the change itself"). A
-Flash lane's plan and final reviews and the Sonnet takeover are in `agents/senior-engineer.md` step
-5 and "The bracket". `script/lane_tokens` measures
+the senior makes the change itself (`agents/tasks/senior-engineer/hand-off.md`, "Making the change
+itself"). A Flash lane's plan and final reviews and the Sonnet takeover are in
+`agents/tasks/senior-engineer/specify.md`, step 5, `agents/tasks/senior-engineer/answer-a-review.md`,
+"Review wait and send-back", and `agents/senior-engineer.md`, "The bracket". `script/lane_tokens`
+measures
 the cost; opencode is billed per token through Vercel AI Gateway, and the Claude scales cost too
 much. #42 first routed the senior roles to Claude Opus 5.5 and the junior roles to Flash 1017. The
 Claude Code definitions in `agents/` keep their own models.
@@ -1168,13 +1173,15 @@ wait`. When the junior ends, that agent, or a pass, for an end that nobody took 
 or whose taker started no senior within five,
 claims the end (for an agent, `script/orchestrator take <session>`), releases the junior's owner and
 launches a fresh senior with the waiter's output: the returning senior on `done`, an answering
-senior on `stopped`, `failed` or `refused`. The returning senior judges the diff against the specification,
-runs the code review, and finishes the lane (`agents/senior-engineer.md`, "Return").
+senior on `stopped`, `failed` or `refused`. The returning senior judges the diff against the
+specification, runs the code review, and finishes the lane
+(`agents/tasks/senior-engineer/judge.md`, `agents/tasks/senior-engineer/ready-and-arm.md`).
 
 The trial of #768 lets a senior that runs on DeepSeek V4.1 Flash 1214 make a small change itself,
 without a junior: the specification and its plan review stay as they are, and once the plan is
 approved the senior that returns makes the change itself, edits, commits, gates, push and ready
-included, and starts no junior (`agents/senior-engineer.md`, "Making the change itself"). If the
+included, and starts no junior (`agents/tasks/senior-engineer/hand-off.md`, "Making the change
+itself"). If the
 work grows past 100 changed lines of source or needs a new decision, the lane goes on as a bracketed
 one. Its final review stays with Claude in a session of its own, the pull request is not counted in
 the trial of #762, and its body says that the senior made the change.
@@ -1186,8 +1193,9 @@ specifies, the junior carries the work out and a fresh senior judges, all three 
 Flash 1214.
 
 A Flash lane's plan and final reviews, its review waits and the send-back and Sonnet takeover are
-in `agents/senior-engineer.md` step 5 and "Return"; the `review` route is in
-`skills/queue/SKILL.md` "Routing" and `agents/shepherd.md` "Stalled lanes".
+in `agents/tasks/senior-engineer/specify.md`, step 5, `agents/tasks/senior-engineer/judge.md`, and
+`agents/tasks/senior-engineer/answer-a-review.md`, "Review wait and send-back"; the `review` route is
+in `skills/queue/SKILL.md` "Routing" and `agents/shepherd.md` "Stalled lanes".
 
 The waiter's output is the whole brief. It names the pull request, the worktree, the junior's
 session and model, the commits, the launcher's summary (tokens and cost included), and the junior's
@@ -1883,7 +1891,9 @@ A host follows `stable` only after a person turns it on there with `script/stabl
 `script/stable_worktree off` turns it off again; `script/stable_worktree status` shows the commit
 and each worktree. While it is on, every start follows `stable` wherever the launcher is run from,
 a lane's own worktree of this repository included: the run uses the launcher, the roles, the
-configuration and the rule hook of the promoted commit, from that commit's own worktree. A run that
+configuration and the rule hook of the promoted commit, from that commit's own worktree. The task
+files of a definition are the exception: a session reads them from current main, so a rollback does
+not bring back an older one. A run that
 is going keeps its own commit, and so does the step that a senior's launcher starts at its end ("The
 chain"); the step after it follows `stable` again. While following is off,
 a pass uses the same folder of worktrees for
