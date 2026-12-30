@@ -1119,7 +1119,8 @@ the fleet is paused or the provider is held, and 1 on bad usage or any failure.
 Name: provisional, minted 2026-12-13 (UTC) in nifeos/agent_workflow#37.
 
 BUGS. A clone that a run makes in its scratch folder goes with the run, with any commit that was not
-pushed. A signal sent to the parent alone does not end the parts it started. While a queued start
+pushed. A signal sent only to a `--selftest` with no part named does not end the parts that it
+started. While a queued start
 with its own `--model vercel/…` waits, a hold on the host of `flash_host`
 stops the whole drain, even when every role has moved off `vercel/`.
 The token ceiling is read every `WATCH_SECONDS`, so a run can pass it by what it uses in that

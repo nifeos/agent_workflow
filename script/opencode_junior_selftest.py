@@ -15176,6 +15176,16 @@ def selftest_base(expect):
            (code, sorted(seen), out.getvalue(), err.getvalue()),
            (0, names, f'opencode_junior selftest: {len(names)} cases pass\n', ''))
 
+    globals()['start_selftest_part'] = lambda part: (1, '', 'boom\n')
+    out, err = io.StringIO(), io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = run_whole_selftest()
+    finally:
+        globals()['start_selftest_part'] = real_start
+    expect('selftest parts: the run with no part passes a failure on',
+           (code, out.getvalue(), err.getvalue().count('boom')), (1, '', len(names)))
+
     code, out, err = start_selftest_part('nope')
     expect('selftest parts: a child runs the launcher with the part it is given',
            (code, out, err.startswith("opencode_junior selftest: no part 'nope'")),
@@ -15880,11 +15890,11 @@ def selftest_parts_listed(expect):
            sorted(name + '.txt' for name, _ in SELFTEST_PARTS))
 
 
-# The parts, in the order that the whole self-test runs them. `script/lint` runs each part as a check
-# of its own, by the names of the files in `SELFTEST_CASES`. A new function of cases gets a line
-# here and a file there. Names: `SELFTEST_PARTS`, `SELFTEST_CASES`, `selftest_base`,
-# `selftest_parts_listed`, `selftest_missing` and the names of the parts are provisional, minted
-# 2026-12-28 (UTC) by lane/690-split-launcher-selftest.
+# The parts, in the order that the whole self-test starts them and reports their failures.
+# `script/lint` runs each part as a check of its own, by the names of the files in `SELFTEST_CASES`.
+# A new function of cases gets a line here and a file there. Names: `SELFTEST_PARTS`,
+# `SELFTEST_CASES`, `selftest_base`, `selftest_parts_listed`, `selftest_missing` and the names of
+# the parts are provisional, minted 2026-12-28 (UTC) by lane/690-split-launcher-selftest.
 SELFTEST_CASES = os.path.join(FIXTURES, 'cases')
 SELFTEST_PARTS = (
     ('base', selftest_base),

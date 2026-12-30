@@ -261,5 +261,6 @@ selftest parts: a part with no summary fails
 selftest parts: a part with a summary of no case fails
 selftest parts: a part ended by a signal names its status
 selftest parts: the run with no part starts each part once
+selftest parts: the run with no part passes a failure on
 selftest parts: a child runs the launcher with the part it is given
 selftest parts: a part that runs no case fails
