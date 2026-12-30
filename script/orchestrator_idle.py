@@ -14,10 +14,11 @@ THE RULE. A pull request is due when every line below holds.
 1. The board of `script/orchestrator_sonnets.py` gives it: an open draft of the two organizations,
    not from a fork, by an author that `wait_author_trusted` accepts. The board is read with
    `OPEN_BOARD`, which holds every open pull request; the step judges only its open drafts.
-2. It has no label of `HELD_LABELS` (which holds `parked`), nor `blocked` outside
+2. It has no label of `HELD_LABELS` (which holds `parked`) save `needs-architect` when
+   `fallback.ruled_labeler_hold(node, stale.wait_author_trusted)` is true, nor `blocked` outside
    `SWEEP_SETS_BLOCKED` (whose stale workflow sets it, and lines 7 and 8 decide), and no lane is
    an Opus lane: `make_step` passes `classes` None, so `opus_lane` is false whatever
-   `claude_seniors` is.
+   `claude_seniors` is. `needs-bench` and the other holds still hold.
 3. The last run. A session state names the pull request when its `pull_request` is that one, in
    any case of letters, or when it has none and its `owner` is the one that the owner line names,
    which finds a senior that was started with `--issue`. The newest by `started` of the states of a
@@ -138,9 +139,10 @@ THE REVIEWS. A review is asked for when every line below holds.
 
 1. The node is an open draft, not from a fork, by an author that `stale.wait_author_trusted`
    accepts.
-2. It has none of the labels `needs-architect`, `needs-bench`, `held-by-lane` and
-   `held-for-red-trunk`. `security` does not hold it: `review_wait` gives such a lane a reviewer
-   on Claude Opus.
+2. It has none of the labels `needs-bench`, `held-by-lane` and `held-for-red-trunk`, and
+   `needs-architect` holds unless `fallback.ruled_labeler_hold(node,
+   stale.wait_author_trusted)` is true. `security` does not hold it: `review_wait` gives such a
+   lane a reviewer on Claude Opus.
 3. The owner line is `none`.
 4. `stale.waiting_state(stale.timed_events(node), '')` gives a line that is not answered. The line
    is `plan-review on <target>` or `final-review on <target>`, and the first word of the target,
@@ -235,7 +237,7 @@ STAND_MINUTES = 60
 SUBAGENT_MINUTES = 10
 HELD_LABELS = ('needs-architect', 'needs-bench', 'parked', 'held-by-lane', 'held-for-red-trunk')
 # the labels that hold the review a lane waits for
-REVIEW_HOLDS = ('needs-architect', 'needs-bench', 'held-by-lane', 'held-for-red-trunk')
+REVIEW_HOLDS = ('needs-bench', 'held-by-lane', 'held-for-red-trunk')
 # a wait for a review and its target, read in the case that `stale.review_wait` reads
 REVIEW_WAIT = re.compile(r'(plan|final)-review on (\S+)')
 # the repositories whose stale workflow sets `blocked`; read again on 2026-12-29, when each still
@@ -379,7 +381,10 @@ def idle_lane(node, passing, sonnets, step, age_of, state):
     pull_request = sonnets.pull_request_of(node)
     key = pull_request.lower()
     labels = [label['name'] for label in node['labels']['nodes']]
-    held_labels = [label for label in HELD_LABELS if label in labels]
+    held_labels = [label for label in HELD_LABELS
+                   if label in labels
+                   and not (label == 'needs-architect'
+                            and fallback.ruled_labeler_hold(node, stale.wait_author_trusted))]
     if repository not in SWEEP_SETS_BLOCKED and 'blocked' in labels:
         held_labels.append('blocked')
     if held_labels or sonnets.opus_lane(node, fallback, step.classes):
@@ -524,6 +529,9 @@ def review_due(node, passing, sonnets, step, state, now=False):
     if not any(of_this(stale.waiting_line(text)) for _, text, _ in events):
         return None
     if not stale.wait_author_trusted(node['author']) or stale.edited_comment(node):
+        return None
+    if ('needs-architect' in [label['name'] for label in node['labels']['nodes']]
+            and not fallback.ruled_labeler_hold(node, stale.wait_author_trusted)):
         return None
     line, answered = stale.waiting_state(events, '')
     if answered or not of_this(line):
@@ -939,7 +947,10 @@ def idle(round_, passing, sonnets, report, free, limit, allowed):
                          review, who_of(again.last, junior)
                          if again.last is not None else None, last_touch(current))
             name = 'idle--' + pull_request.replace('/', '--').replace('#', '--') + '.md'
-            path = round_.write_brief(name, text + passing.RETURN_MAY_ARM + '\n')
+            labels = [label['name'] for label in node['labels']['nodes']]
+            last_line = (passing.RETURN_MAY_NOT_ARM.format('needs-architect')
+                         if 'needs-architect' in labels else passing.RETURN_MAY_ARM)
+            path = round_.write_brief(name, text + last_line + '\n')
             round_.memory.setdefault('idle', {}).setdefault(key, []).append(
                 passing.stamp(round_.clock()))
             # `count_start` saves the attempt too, before anything starts

@@ -1311,7 +1311,8 @@ fleet. Helpers for juniors and the role texts follow in #891 and #892.
 ## The orchestrator
 
 The orchestrator is the primary opencode agent `.opencode/agents/orchestrator.md`. It seats
-repository owners and starts sweeps as `skills/queue/SKILL.md` says. Start it from a checkout of
+repository owners and starts sweeps as `skills/queue/SKILL.md` says. The session must run inside
+`tmux`, or no pass can wake it (`script/orchestrator_wake.py`). Start it from a checkout of
 this repository that nothing else works in, since each check for a due sweep moves that checkout to
 the commit the fleet runs:
 
@@ -1534,6 +1535,10 @@ early for slots, notes `no-output <n>` on its line when `n` live runs have given
 hour (`script/orchestrator_silent.py`), from host files only. A pass calls no
 model, except in the small run that asks a held provider, and it waits for no other run. A person
 runs it, or the timer below, once a person has turned that on.
+Before the paused return, a started pass wakes an orchestrator session that has ended its turn
+(`script/orchestrator_wake.py`, the home of its rules, record and notification). The pass line and
+`status` name a program that ended, a second stop within an hour, a line not taken and a held
+pass, and the host is notified when the program ended, the stop is new or the line was not taken.
 Like `pause` and `start`, it is refused inside a session the launcher started. `script/orchestrator
 pass --dry-run` prints what a pass would do, starts nothing and is allowed there.
 `script/orchestrator status` also prints the
@@ -1552,7 +1557,10 @@ line names a native hold (a trusted `Not before:` date, `needs-architect`, `need
 trusted open `Ask:` carrying `Fails the two-way test:`) or a run on this host that holds the pull
 request. After those lines it
 prints one `task <session> <m>m lane=<lane> has given no output` line for each live run with no
-output for an hour, oldest first, computed afresh on each call. Finally it prints `message <line>`
+output for an hour, oldest first, computed afresh on each call. Then it prints the wake lines of
+`script/orchestrator_wake.py`: `wake <session> stopped <time> within an hour of <time>`,
+`wake <session> program ended; not started`, `wake <session> did not take the line of <sent>` and
+`wake <session> held: <reason>`. Finally it prints `message <line>`
 for each non-empty line of `executive-message.md` beside the policy file, in order, or `message
 unread` when that file cannot be read. It also prints a `finding <days>d <text>` line for each
 finding of the daily wait check (`agents/repo-owner/scripts/findings.py`) that is still present two
@@ -2187,7 +2195,8 @@ a pull request with owner `none` that waits for its next senior: one whose revie
 by a review that nobody has taken up, and one that `STOP sonnet-fallback` hands to a Claude Sonnet
 senior. It also lists a pull request with owner `none` whose `WAITING` reason makes it wait on
 itself (its own pull request, on itself, on the orchestrator, the principal or the architect, or the
-orchestrator or the principal on it), whatever its other labels are except `needs-architect`;
+orchestrator or the principal on it), whatever its other labels are except `needs-architect`, save
+on a draft for which `ruled_labeler_hold` of `script/sonnet_fallback.py` is true;
 `needs-bench` and `blocked` do not leave it out.
 One with a comment or review of a trusted author that another account edited is listed for
 the orchestrator, unless it already waits for the architect. Only a pull request by a trusted author
