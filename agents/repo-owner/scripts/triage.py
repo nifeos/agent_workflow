@@ -50,9 +50,10 @@ whatever their order. A malformed line is named on standard error as `triage: #<
 has no valid date: <line>`. The trust gate decides first: an issue that is not accepted is kept
 without its body being read, and carries no warning.
 
-`ready` prints the accepted issues in the order of `by_priority`: the effective Priority first, the
-highest Priority of the issue itself and every open issue behind it through the chain and across
-repositories, then the number of open issues behind it descending, then the number; each as
+`ready` prints the accepted issues in the order of `order_of_work.place`: a red `main`; urgent
+work, started or not, oldest first; started work high to low, oldest first within each level; work
+not started high to low, oldest first within each level; tie by lowercased ref. It leaves out an
+issue in `Backlog` silently when `backlog_gate()` is true. Each line is
 `#<number> <title> [<priority text>]`, where `priority_text` is the issue's own level (urgent,
 high, medium, low) or `no priority`, or for a raised issue its own level and the higher level with
 its source, as `[low, high from <ref>]`; then each untrusted one by number, with neither level nor
@@ -67,8 +68,9 @@ separate issue list is read; otherwise it reads `issues()` and checks acceptance
 waiting graph orders by effective Priority across open issues of the trusted organizations, and an
 issue behind carrying `needs-bench` or `needs-architect`, or a cleanup issue, does not count. When
 that read raises `Failure`, `ready` prints `triage: waiting graph not read` on standard error,
-orders by each issue's own Priority and then its number as before, and keeps exit code 0. When the
-read succeeds, `print_circles` prints `triage: circle <ref> -> <ref> -> <ref>` on standard error
+keeps exit code 0, and still orders by `order_of_work.place` from each issue's own level and
+status. When the read succeeds, `print_circles` prints `triage: circle <ref> -> <ref> -> <ref>` on
+standard error
 for each circle that contains an issue of the repository; a circle ends the walk and is reported.
 `a private repository` stands in place of the ref, in a circle and as the source of a level, when
 the issue it names is private and the repository is public.
@@ -387,11 +389,14 @@ nifeos/agent_workflow#809. `initial_priority`, `set_filed_priority` and the comm
 are provisional names, minted 2026-12-29 (UTC) in nifeos/agent_workflow#822. The argument
 `blockers` of `issues`, `ISSUES_BLOCKERS_QUERY`, and the argument `current` of `apply_ready_label`
 are provisional, minted 2026-12-29 (UTC) by lane/812-pass-reads in nifeos/agent_workflow#812.
+`backlog_gate` is provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#965;
+`_load_orchestrator` is private.
 """
 
 import argparse
 import contextlib
 import datetime
+import importlib.machinery
 import importlib.util
 import io
 import json
@@ -403,7 +408,10 @@ import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                '..', '..', '..', 'script'))
 import config  # noqa: E402
+import order_of_work  # noqa: E402
 import palette  # noqa: E402
 import trust  # noqa: E402
 
@@ -924,17 +932,36 @@ def waiting_behind(repo, number, settings, items, trusted):
     return (needed, [f'{repo}#{issue_number}' for issue_number in sorted(levels[needed])])
 
 
+def _load_orchestrator():
+    """`script/orchestrator.py` loaded by path, with no `__pycache__` left."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        '..', '..', '..', 'script', 'orchestrator.py')
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader = importlib.machinery.SourceFileLoader('orchestrator', path)
+        spec = importlib.util.spec_from_loader('orchestrator', loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = saved
+    return module
+
+
+def backlog_gate(env=None):
+    """True when the pass does not offer issues in `Backlog` (`[pass] start_backlog` false); the
+    gate is off when the policy cannot be read."""
+    try:
+        return not _load_orchestrator().load_policy(env=env, announce=False).get(
+            'start_backlog', True)
+    except Exception:
+        return False
+
+
 def by_priority(issue, waiting=None, repo=None):
-    """A sort key: the effective Priority first, none last, then the count behind, then the
-    number."""
-    entry = ((waiting or {}).get('order') or {}).get(
-        f"{repo}#{issue['number']}".lower()) if repo else None
-    if entry is None:
-        level = priority_for(issue)
-    else:
-        level = entry.get('level')
-    behind = entry.get('behind', 0) if entry else 0
-    return (-LEVELS.index(level) if level else 1, -behind, issue['number'])
+    """A sort key: the one order of work from `order_of_work.place`."""
+    return order_of_work.place(order_of_work.issue_item(issue, repo),
+                               (waiting or {}).get('order') or {})
 
 
 def missing_fields(body, labels=()):
@@ -2098,7 +2125,11 @@ def main(argv):
                     return verdicts[number]
 
                 pool = issues(args.repo)
+            gate = backlog_gate()
             for issue in ready(pool, labels, accepted=accepted_issue, warnings=warnings):
+                if not order_of_work.startable(order_of_work.issue_item(issue, args.repo),
+                                               backlog_gate=gate):
+                    continue
                 kept = accepted if accepted_issue(issue) else refused
                 kept.append(issue)
             for number, line in warnings:
@@ -2426,6 +2457,36 @@ def selftest():
             return str(err)
         return None
 
+    policy_calls = []
+
+    def policy_stand_in(result=None, error=None):
+        class StandIn:
+            def load_policy(self, env=None, announce=True):
+                policy_calls.append((env, announce))
+                if error is not None:
+                    raise error
+                return result
+
+        return lambda: StandIn()
+
+    saved_load = globals()['_load_orchestrator']
+    try:
+        globals()['_load_orchestrator'] = policy_stand_in({'start_backlog': False})
+        gate_on = backlog_gate({'X': '1'})
+        gate_call = policy_calls[-1]
+        globals()['_load_orchestrator'] = policy_stand_in({'start_backlog': True})
+        gate_off = backlog_gate()
+        globals()['_load_orchestrator'] = policy_stand_in({})
+        gate_empty = backlog_gate()
+        globals()['_load_orchestrator'] = policy_stand_in(error=RuntimeError('bad'))
+        gate_error = backlog_gate()
+    finally:
+        globals()['_load_orchestrator'] = saved_load
+    cases.append((
+        'backlog_gate is true only when start_backlog is false',
+        (gate_on, gate_call, gate_off, gate_empty, gate_error),
+        (True, ({'X': '1'}, False), False, False, False)))
+
     with tempfile.TemporaryDirectory() as tmp:
         override_path = os.path.join(tmp, 'override.toml')
         with open(override_path, 'w', encoding='utf-8') as f:
@@ -2516,7 +2577,8 @@ def selftest():
 
         def issue(number, created, body, title=None, author=None, comments=(),
                   label_names=(), assignees=(), priority=None, closed_by=(),
-                  assigned_at=None, updated=None, blocked_by=(), private=False):
+                  assigned_at=None, updated=None, blocked_by=(), private=False,
+                  status=None):
             return {'priority': priority, 'number': number, 'title': title or f'issue {number}',
                     'labels': [{'name': name} for name in label_names],
                     'assignees': [{'login': login} for login in assignees],
@@ -2525,7 +2587,8 @@ def selftest():
                     'body': body, 'comments': list(comments),
                     'blocked_by': list(blocked_by), 'private': private,
                     'author': author or {'login': 'member'},
-                    'closed_by': list(closed_by), 'assignedAt': assigned_at}
+                    'closed_by': list(closed_by), 'assignedAt': assigned_at,
+                    'status': status}
 
         def comment(body, login='member', bot=False, created=None, lastEditedAt=None,
                     editor=None):
@@ -2561,6 +2624,7 @@ def selftest():
                 'issueFieldValues': {'nodes': values},
                 'number': item['number'],
                 'title': item.get('title'),
+                'status': {'name': item['status']} if item.get('status') else None,
                 'createdAt': item.get('createdAt'),
                 'updatedAt': item.get('updatedAt'),
                 'body': item.get('body'),
@@ -3165,6 +3229,32 @@ def selftest():
                 return issue(number, '2026-12-18T00:00:00Z', body, priority=priority,
                              label_names=('triaged',), **given)
 
+            in_progress_issue = issue(60, '2026-12-18T00:00:00Z', '', priority='medium',
+                                      status='In progress')
+            older_todo_issue = issue(61, '2026-12-17T00:00:00Z', '', priority='medium',
+                                     status='Todo')
+            cases.append((
+                'by_priority puts an In progress issue without a pull request before an older Todo',
+                by_priority(in_progress_issue, None, 'o/r')
+                < by_priority(older_todo_issue, None, 'o/r'), True))
+            low_blocker_issue = {**issue(62, '2026-12-18T00:00:00Z', '', priority='low',
+                                         status='Todo'),
+                                 'ref': 'o/r#62', 'repository': 'o/r', 'accepted': True}
+            started_high_issue = {**issue(63, '2026-12-18T00:00:00Z', '', priority='high',
+                                          status='In progress'),
+                                  'ref': 'o/r#63', 'repository': 'o/r', 'accepted': True}
+            order_map, cycles = deps.waiting_order(
+                [low_blocker_issue, started_high_issue], [('o/r#62', 'o/r#63')])
+            whole_graph = {'issues': {}, 'order': order_map, 'cycles': cycles, 'edges': []}
+            high_todo_issue = issue(64, '2026-12-18T00:00:00Z', '', priority='high',
+                                    status='Todo')
+            cases.append((
+                'by_priority raises a low blocker of a started high issue from the whole graph',
+                (by_priority(low_blocker_issue, whole_graph, 'o/r')
+                 < by_priority(high_todo_issue, whole_graph, 'o/r'),
+                 order_map['o/r#62'].get('started'), order_map['o/r#62'].get('level')),
+                (True, True, 'high')))
+
             fake, recorded = fake_inbox(
                 [ready_issue(9, 'urgent', author={'login': 'stranger'}), ready_issue(1),
                  ready_issue(2, 'low'), ready_issue(3, 'medium'), ready_issue(6, 'high'),
@@ -3174,7 +3264,7 @@ def selftest():
             cases.append((
                 'ready is in priority order, untrusted last', out.splitlines(),
                 ['#5 issue 5 [urgent]', '#4 issue 4 [high]', '#6 issue 6 [high]',
-                 '#3 issue 3 [medium]', '#2 issue 2 [low]', '#1 issue 1 [no priority]',
+                 '#1 issue 1 [no priority]', '#3 issue 3 [medium]', '#2 issue 2 [low]',
                  '#8 untrusted intake', '#9 untrusted intake']))
             cases.append((
                 'ready o/r reads ISSUES_QUERY once when the waiting graph succeeds',
@@ -3289,11 +3379,14 @@ def selftest():
                  [(1, 2, 3)])))
             got, read = part_run({n: part(n, 'OPEN') for n in range(1, 42) if n != 3},
                                  [ready_issue(n) for n in range(1, 42)])
+            chunk_one = (1, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 2, 20, 21, 22,
+                         23, 24, 25, 26, 27)
             cases.append((
                 'ready keeps a failed read to its own 20 issues',
-                (got[0], len(got[1]), got[2], tuple(range(21, 41)) in read,
+                (got[0], len(got[1]), got[2], chunk_one in read,
                  sorted(n for n in read if isinstance(n, int) and n > 20)),
-                (0, 41, ['triage: #3: test 4 not read'], True, [41])))
+                (0, 41, ['triage: #3: test 4 not read'], True,
+                 [28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41])))
             cases.append(('ready makes no read for an untrusted issue',
                           part_run({}, [ready_issue(7, author={'login': 'stranger'})]),
                           ((0, ['#7 untrusted intake'], []), [])))
@@ -3335,16 +3428,16 @@ def selftest():
                          issue(14, '2026-12-18T00:00:00Z', 'Blocked-by: #11')]
             fake, recorded = ready_fixture(fixture_b)
             rc, out, err = run_main(['ready', 'o/r'], fake)
-            cases.append(('ready puts the medium issue with more behind it first',
+            cases.append(('ready ignores the count behind in the one order of work',
                           (rc, out.splitlines(), err),
-                          (0, ['#11 issue 11 [medium]', '#10 issue 10 [medium]'], '')))
+                          (0, ['#10 issue 10 [medium]', '#11 issue 11 [medium]'], '')))
 
             fixture_b2 = [ready_issue(15, 'medium'), ready_issue(17, 'medium'),
                           issue(16, '2026-12-18T00:00:00Z', 'Blocked-by: #15'),
                           issue(18, '2026-12-18T00:00:00Z', 'Blocked-by: #17')]
             fake, recorded = ready_fixture(fixture_b2)
             rc, out, err = run_main(['ready', 'o/r'], fake)
-            cases.append(('ready breaks a tie on the count behind by number',
+            cases.append(('ready breaks a tie by ref',
                           (rc, out.splitlines(), err),
                           (0, ['#15 issue 15 [medium]', '#17 issue 17 [medium]'], '')))
 
@@ -3416,6 +3509,24 @@ def selftest():
                 (rc, out.splitlines(), err),
                 (0, ['#50 issue 50 [low, high from a private repository]'], '')))
 
+            backlog_fixture = [ready_issue(70, 'high', status='Backlog'),
+                               ready_issue(71, 'low', status='Todo')]
+            fake, recorded = ready_fixture(backlog_fixture)
+            saved_gate = globals()['backlog_gate']
+            try:
+                globals()['backlog_gate'] = lambda: True
+                rc_on, out_on, err_on = run_main(['ready', 'o/r'], fake)
+                globals()['backlog_gate'] = lambda: False
+                rc_off, out_off, err_off = run_main(['ready', 'o/r'], fake)
+            finally:
+                globals()['backlog_gate'] = saved_gate
+            cases.append((
+                'ready leaves out a Backlog issue when backlog_gate is true',
+                (rc_on, out_on.splitlines(), err_on,
+                 rc_off, out_off.splitlines(), err_off),
+                (0, ['#71 issue 71 [low]'], '',
+                 0, ['#70 issue 70 [high]', '#71 issue 71 [low]'], '')))
+
             blocker_fixture = [
                 issue(10, '2026-12-18T00:00:00Z', '', priority='high'),
                 issue(11, '2026-12-18T00:00:00Z', '', priority='high', assignees=('calef',)),
@@ -3441,7 +3552,7 @@ def selftest():
                 (0, ['#12 issue 12 [medium] 3 behind: claim',
                      '#10 issue 10 [high] 2 behind: not triaged',
                      '#11 issue 11 [high] 2 behind: not triaged',
-                     '#13 issue 13 [low] 2 behind: hold: needs-bench',
+                     '#13 issue 13 [low, medium from o/r#108] 2 behind: hold: needs-bench',
                      '#14 issue 14 [high] 1 behind: deps.py refusals'], '')))
 
             fixture_h = [ready_issue(20, 'medium'),

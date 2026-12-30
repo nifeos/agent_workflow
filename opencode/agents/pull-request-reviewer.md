@@ -389,7 +389,12 @@ question is never brought to a person in chat.
 
 With `dependency` in the brief, review the upstream change that a Dependabot pull request brings in,
 as part 3 of partsfoundry/crate-workflows#205 rules. The question is whether anything in the new
-versions needs the architect. Do steps 1 and 10 of "Method"; in place of steps 2 to 9:
+versions needs the architect. The review covers only packages that `helpers/bot_pull_request.py` of
+partsfoundry/crate-workflows, called by `arm.yml`, does not judge as ours. Run
+`script/dependency_verdict arm-run <o>/<r>#<N>`. On `not-ours` at step 1's head, read the judge log
+of the run it names: a package is ours when its line says `commit <sha> on <repository>'s default
+branch` or `; published by`. Name it in the review and skip steps 2 and 3 for it. Otherwise cover
+all. Do steps 1 and 10 of "Method"; in place of steps 2 to 9:
 
 1. **What changes.** Read the head and base once, `gh api repos/<o>/<r>/pulls/<N> --jq
    '.head.sha, .base.sha'`, and say both; everything below holds for that head. Read the diff at
@@ -438,17 +443,12 @@ versions needs the architect. Do steps 1 and 10 of "Method"; in place of steps 2
      account that is not among the owners now; an account that owns the crate only through a team is
      flagged too, and the review names the team. For an action or a git dependency, a repository
      whose `gh api repos/<o>/<r>` answers with another `full_name` than the one pinned (moved or
-     renamed) is flagged, and so is each commit author in the range who has no commit before the
-     old version under the email the commit gives
-     (`gh api "repos/<o>/<r>/commits?author=<email>&sha=<old>&per_page=1"` is empty). Committers
-     are not checked: a commit merged on the web has the committer `web-flow`. An author with no
-     GitHub login is flagged, by the name and email the commit gives. Exception: in a repository
-     whose `full_name` owner is `nifeos` or `partsfoundry`, a commit whose author has no GitHub
-     login and whose message carries a `Co-Authored-By:` trailer naming the same name and email as
-     the commit author is the project's own agent attribution (documentation standard,
-     "AI attribution"); that author is not flagged by the two checks above. Every check above
-     applies unchanged in a repository whose `full_name` owner is neither `nifeos` nor
-     `partsfoundry`.
+     renamed) is flagged. In a repository of `nifeos` or `partsfoundry`, a commit author raises no
+     question, and a new commit not on the default branch (`compare/<new>...<default>` is neither
+     `ahead` nor `identical`) is flagged. In any other, each commit author in the range is flagged,
+     by name and email, who has no commit before the old version under that email
+     (`gh api "repos/<o>/<r>/commits?author=<email>&sha=<old>&per_page=1"` is empty) or has no
+     GitHub login. Committers are not checked.
    - **Our own crate:** for a crate that step 2 found to be our own, three things are not flagged:
      its publisher and its owners, which `own` has checked; a new `unsafe` block, function or impl
      that carries a safety argument (`// SAFETY:` or a `# Safety` section); and an added binary file
