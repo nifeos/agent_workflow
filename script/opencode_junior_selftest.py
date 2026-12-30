@@ -6652,6 +6652,24 @@ def selftest_steps(expect):
         expect('steps a queued start keeps its own, and one queued without them is not lost',
                fields, [('pick-up', item, 'unstated'), ('repair', item, 'ruling')])
 
+        with open(policy, 'w', encoding='utf-8') as f:
+            f.write('[host]\nslots = 1\nper_owner = 1\ndisk_floor_gb = 0\n\n'
+                    '[remediate]\nprune_command = ""\n')
+        state_path = os.path.join(env['XDG_STATE_HOME'], 'agent_workflow', 'orchestrator.json')
+        os.makedirs(os.path.dirname(state_path), exist_ok=True)
+        with open(state_path, 'w', encoding='utf-8') as f:
+            json.dump({'rows': [{'session': session, 'owner': 'none', 'lane': 'other',
+                                 'started': '2026-01-01T00:00:00Z',
+                                 'heartbeat': '2026-01-01T00:00:00Z', 'pid': os.getpid()}],
+                       'queue': [], 'last_prune': None}, f)
+        code, out, _err = start(prose, '--pull-request', item, '--step', 'repair', '--reason',
+                                'ruling')
+        with open(state_path, encoding='utf-8') as f:
+            queued = json.load(f)['queue'][0]['args']
+        expect('steps a queued start keeps its two options',
+               (code, out, queued.get('step'), queued.get('reason'), rows()),
+               (0, 'orchestrator: queued 1 (slots full 1/1)\n', 'repair', 'ruling', []))
+
 
 def selftest_reasoning(expect):
     """The reasoning lines of `status` (#737): the lines for each role and model, the shapes

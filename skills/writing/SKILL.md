@@ -255,8 +255,8 @@ architect's alone").
    `ruling.py release` does not take.
 
 The review is of the ask itself, by another role, so one before the ask existed does not count.
-A `pull-request-reviewer` reviews it; its brief begins `ask <the ask's URL>` and says what to
-check and where to post.
+A fresh `pull-request-reviewer` reviews the owner's; its brief begins `ask <its URL>` and says
+what to check and where to post.
 
 A crate's review package has its own test, [clearing a
 package](https://github.com/nifeos/record/blob/main/notes/crate-reviews.md#clearing-a-package). A

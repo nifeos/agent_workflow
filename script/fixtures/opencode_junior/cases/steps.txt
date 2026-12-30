@@ -20,3 +20,4 @@ steps a reviewer gets its pull request from the brief
 steps a detached start has them in its record and the ledger
 steps a continue has its own
 steps a queued start keeps its own, and one queued without them is not lost
+steps a queued start keeps its two options
