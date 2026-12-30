@@ -104,12 +104,15 @@ starting. It is the switch for nifeos/agent_workflow#853 part 6 once the open is
 checkout from before the key refuses the whole file (`unknown key`) as with the other pass keys.
 The name is provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#943.
 
-`[budget]` `session_tokens` is the most tokens that one opencode session and every session below
-it may use before the launcher ends the run and refuses to continue it, over all its runs, with
-the sum of input, output, reasoning, cache read and cache write tokens. It is an integer at least 1
-and is 150000000 when absent, from `BUDGET_DEFAULTS`. On one host's store 8 of 3778 launched
-sessions from 2026-12-13 to 2026-12-26 passed it with the sessions below them counted (0.2 percent,
-and 1 counted alone). A launcher from a checkout older than the one that added `[budget]` refuses a
+`[budget]` `session_tokens` is the most weighted input-equivalent tokens that one opencode session
+and every session below it may use before the launcher ends the run and refuses to continue it,
+over all its runs, with the input, output, reasoning, cache read and cache write tokens weighed at
+the fleet model's Token Pass list-price ratios (input and cache write 1, output and reasoning 4,
+cache read 0.02). The default 150000000 is about $22.50 at the fleet model's Token Pass list
+prices. It is an integer at least 1 and is 150000000 when absent, from `BUDGET_DEFAULTS`. On one
+host's store 8 of 3778 launched sessions from 2026-12-13 to 2026-12-26 passed 150000000 as a raw
+sum of the five counts with the sessions below them counted (0.2 percent, and 1 counted alone). A
+launcher from a checkout older than the one that added `[budget]` refuses a
 whole policy file that holds it (`unknown section`), so a person adds it only once every checkout
 on the host that starts runs has this code, and takes it out before one goes back behind it.
 
@@ -126,7 +129,9 @@ Name: provisional, `starts_per_day`, minted 2026-12-22 (UTC) by lane/388-orchest
 `session_tokens`, minted 2026-12-26 (UTC) by lane/375-spend-limits; `call_seconds`, minted
 2026-12-29 (UTC) by lane/763-short-calls; `SHUTDOWN_REASON`,
 `set_shutdown`, `stopped_reason` and the gate key `reason` with its value `shutdown`, minted
-2026-12-29 (UTC) by lane/849-shutdown.
+2026-12-29 (UTC) by lane/849-shutdown; `REVIEW_RANK_DEFAULT`, `REVIEW_RANK_MAX`, `review_rank` and
+`set_review_ranks`, minted 2026-12-29 (UTC) by lane/952-review-queue-rank in
+nifeos/agent_workflow#952.
 
 THE STATE. `default_state_path()` is `$XDG_STATE_HOME/agent_workflow/orchestrator.json`, else
 `~/.local/state/agent_workflow/orchestrator.json`. Every read-modify-write holds an exclusive
@@ -212,7 +217,11 @@ An entry is a dict: `pull_request` (`<owner>/<repo>#<N>`, unique in the list), `
 (absolute), `parent` and `owner` (the agent that asked and its owner string), `model` and `timeout`
 (the start's `--model` and `--timeout`), `brief` (the brief's text, at most `REVIEW_BRIEF_BYTES` in
 UTF-8), `requested` (when this review was last asked for), `queued` (when the pull request first
-entered the list, which sets the order), `accepted` (true once a start that found no slot (the
+entered the list), `rank` (the index of the level of its pull request in `triage.LEVELS`: `low` 0,
+`medium` 1, `high` 2, `urgent` 3, written by a pass before `script/review_wait next`; a missing or
+damaged `rank` is read as `REVIEW_RANK_DEFAULT` (medium); a review's `rank` is higher for a more
+urgent review, unlike a queue entry's `args.rank`, where a lower number gives an earlier deadline),
+`accepted` (true once a start that found no slot (the
 launcher answered `not admitted`) or `add` has put it there), `pid` and `held` (the process that
 runs it and since when, both null while it waits), `failures`, `failed_at` (when it failed),
 `capability` (the capability name chosen for the review), `waiting` (why no model can answer for
@@ -221,13 +230,17 @@ the capability, a non-empty string while the review waits for a model; `model` i
 (`%Y-%m-%dT%H:%M:%SZ`) that a review holds after a GitHub rate-limit refusal or while it waits for
 a model, instead of counting a failure). An entry is held while its `pid` is alive and `held` is
 less than its `timeout` plus `REVIEW_GRACE_SECONDS` ago, the time bound so that a reused pid cannot
-hold it for ever. One that is not held and is accepted waits.
+hold it for ever. One that is not held and is accepted waits. `waiting_reviews` orders the waiting
+entries by `rank`, highest first, and then by the oldest `queued` first; `review_rank` gives an
+entry's `rank`, or `REVIEW_RANK_DEFAULT` when it is missing or damaged.
 `hold_review` takes an entry for a direct run, `return_review` puts it back, `drop_review` removes
 it and `store_review` replaces the model, capability, tried and waiting fields of the entry a pid
-holds. `start_reviews` removes the damaged and the never accepted, counts a failure for a holder
+holds. `set_review_ranks` writes the valid ranks it is given to the matching entries, under the
+lock, once; `return_review` keeps a stored `rank` when its new entry has none. `start_reviews`
+removes the damaged and the never accepted, counts a failure for a holder
 that is gone, and starts the waiting entries without a `waiting` text first and those with one
-after, each group in its present order, while `slots` and `per_owner` allow, counting the live rows
-and what it has started. An entry is removed at `REVIEW_TRIES` failures.
+after, each group in the order `waiting_reviews` gives, while `slots` and `per_owner` allow,
+counting the live rows and what it has started. An entry is removed at `REVIEW_TRIES` failures.
 
 A failed review rests `REVIEW_REST_MINUTES` before its next try (`review_rests`), so that a Claude
 limit or another failure does not use all its tries in minutes. A failure that `script/review_wait`
@@ -357,6 +370,9 @@ REVIEW_BRIEF_BYTES = 20000
 REVIEW_GRACE_SECONDS = 600
 # The failed runs after which a waiting review is removed.
 REVIEW_TRIES = 3
+# A waiting review's rank when it is missing or damaged (medium), and the highest valid rank.
+REVIEW_RANK_DEFAULT = 1
+REVIEW_RANK_MAX = 3
 # How long a failed review rests: three tries then take five hours, the length of the
 # subscription's shorter limit.
 REVIEW_REST_MINUTES = 150
@@ -1214,11 +1230,20 @@ def review_held(entry, alive=is_alive):
     return age.total_seconds() < timeout + REVIEW_GRACE_SECONDS
 
 
+def review_rank(entry):
+    """The entry's rank when it is an integer from 0 to `REVIEW_RANK_MAX`, else
+    `REVIEW_RANK_DEFAULT`."""
+    value = entry.get('rank') if isinstance(entry, dict) else None
+    if _is_int(value) and 0 <= value <= REVIEW_RANK_MAX:
+        return value
+    return REVIEW_RANK_DEFAULT
+
+
 def waiting_reviews(state):
-    """The accepted entries that no process holds, the first queued first."""
+    """The accepted entries that no process holds, highest rank first, then the oldest queued."""
     waiting = [entry for entry in reviews(state)
                if not review_held(entry) and entry.get('accepted') is True]
-    return sorted(waiting, key=lambda entry: str(entry.get('queued')))
+    return sorted(waiting, key=lambda entry: (-review_rank(entry), str(entry.get('queued'))))
 
 
 def review_rests(entry, now=None):
@@ -1297,6 +1322,8 @@ def return_review(pull_request, pid, failed=False, entry=None, path=None, rest_u
             return None
         if entry is not None:
             new = dict(entry, accepted=True)
+            if new.get('rank') is None and 'rank' in held:
+                new['rank'] = held['rank']
             if isinstance(held.get('queued'), str):
                 new['queued'] = held['queued']
             if _is_int(held.get('failures')) and held['failures'] >= 0:
@@ -1324,6 +1351,32 @@ def return_review(pull_request, pid, failed=False, entry=None, path=None, rest_u
             if waiting.get('pull_request') == pull_request:
                 return position
         return None
+
+
+def set_review_ranks(ranks, path=None):
+    """Set each matching entry's `rank` from `ranks`, whose keys are pull requests in lower case,
+    ignoring a value that is not a valid rank; return how many entries changed. Saves once when
+    any entry changed, and writes nothing when none did."""
+    path = default_state_path() if path is None else path
+    with locked(path):
+        state = load_state(path)
+        entries = reviews(state)
+        changed = 0
+        for entry in entries:
+            pull_request = entry.get('pull_request')
+            if not isinstance(pull_request, str):
+                continue
+            value = ranks.get(pull_request.lower())
+            if not _is_int(value) or not 0 <= value <= REVIEW_RANK_MAX:
+                continue
+            if entry.get('rank') == value:
+                continue
+            entry['rank'] = value
+            changed += 1
+        if changed:
+            state['reviews'] = entries
+            save_state(path, state)
+        return changed
 
 
 def store_review(pull_request, pid, entry, path=None):
