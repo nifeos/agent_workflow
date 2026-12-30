@@ -17855,25 +17855,32 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                    [((1, True, True, 'worktree'), ['comment', 'label'], [])] * 2)
 
             text = asks.sonnet_text('security-file', stop_event, False)
-            normal = missing = refused = None
-            for case in ('normal', 'missing', 'refused'):
+            normal = missing = refused = proxied = None
+            for case in ('normal', 'missing', 'refused', 'proxy'):
                 with lanes():
                     gh = Board(lane())
                     if case == 'missing':
                         gh.unlabel_missing = True
                     if case == 'refused':
                         gh.refuse_unlabel = 'boom'
+                    if case == 'proxy':
+                        gh.refuse_unlabel = (
+                            'Get "https://api.github.com/repos/nifeos/nife/issues/5404/labels": '
+                            'proxyconnect tcp: x')
                     r = passing(gh, refused_for('security-file'))
                     if case == 'normal':
                         normal = (r.code, gh.posts == both(text), gh.unexpected)
                     elif case == 'missing':
                         missing = (r.code, gh.posts == both(text)[:3], gh.unexpected)
-                    else:
+                    elif case == 'refused':
                         refused = (r.code, 'architect-ruled not removed: boom' in r.err,
                                    gh.posts == both(text)[:3], gh.unexpected)
+                    else:
+                        proxied = (r.code, 'architect-ruled not removed:' in r.err,
+                                   gh.posts == both(text)[:3], gh.unexpected)
             expect('architect-ruled removed with needs-architect',
-                   (normal, missing, refused),
-                   ((0, True, []), (0, True, []), (1, True, True, [])))
+                   (normal, missing, refused, proxied),
+                   ((0, True, []), (0, True, []), (1, True, True, []), (1, True, True, [])))
 
             class Changed(Board):
                 """A board that changes between its search and the read of one lane."""

@@ -319,6 +319,6 @@ def post(round_, passing, pull_request, text, kind, posted):
             round_.read(round_.gh_read, 'api', '-X', 'DELETE',
                         path + '/labels/architect-ruled')
         except passing.ReadFailed as err:
-            if '404' not in str(err) and 'Not Found' not in str(err):
+            if 'HTTP 404' not in str(err):
                 raise round_.junior.Failure(
                     f'{pull_request}: architect-ruled not removed: {err}')

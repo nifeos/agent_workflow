@@ -110,7 +110,8 @@ the architect whose `Ruling:` line carries a provisional mark (`(provisional)` o
 provisional (<date>)`) is read as the owner's, so the item keeps `needs-architect` until a
 `Ruling:` line without the mark is posted. `pending`, `apply` and rule 10 of
 `script/sonnet_fallback.py` do not read the `Ruling (<who>, <when>):` form, so such an item keeps
-`needs-architect`, and the launcher still refuses it, until a `Ruling:` line is posted.
+`needs-architect`, and the launcher still refuses it, until a `Ruling:` line is posted; while the
+item keeps `needs-architect`, `asks` goes on listing it.
 
 `release` reads what its proof says, not who wrote it. Every agent shares one GitHub login with the
 architect, so it cannot tell his ruling from one that an agent wrote, nor a reviewer's review from
@@ -129,7 +130,8 @@ lane/242-edited-comments (#242): `own_comments` and `LACKS_OWN_WORDS`. Provision
 `labeler_hold`, `clean_review`, `named_ruling`, `release_cases`, and the line forms
 `Covered by a ruling:` and `Not covered by a ruling:`. `OWNER_HOLD` and `ask_hold` are
 provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#808. `ask_label_verdict` is
-provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#948.
+provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#948. `UNDATED_RULED` is provisional,
+minted 2026-12-30 (UTC) in nifeos/agent_workflow#990.
 """
 
 import contextlib
@@ -152,6 +154,7 @@ RULED = 'architect-ruled'
 RULING = re.compile(r'^Ruling:[ \t]*(.+?)[ \t]*$', re.M)
 ASK_RULED = re.compile(
     r'^(?:Ruling:[ \t]*\S|Ruling[ \t]*\([^\n)]*\)[ \t]*:[ \t]*\S|#+[ \t]+Ruling\b)', re.M)
+UNDATED_RULED = re.compile(r'^(?:Ruling:[ \t]*\S|#+[ \t]+Ruling\b)', re.M)
 PROVISIONAL = re.compile(
     r'\(provisional[ \t]*[),;:]|,[ \t]+provisional[ \t]*(?:[(.,;:]|$)', re.I)
 FAILS = re.compile(
@@ -257,7 +260,7 @@ def find_ruling(comments, trusted, since):
     return found
 
 
-def ask_ruled(comments, trusted, since):
+def ask_ruled(comments, trusted, since, pattern=ASK_RULED):
     """True when a trusted member's comment newer than the ask carries a ruling.
 
     A ruling is a `Ruling:` line with text after the colon, or a heading that starts `Ruling`.
@@ -274,7 +277,7 @@ def ask_ruled(comments, trusted, since):
         body = comment.get('body')
         if not isinstance(body, str) or body.startswith('Ask:'):
             continue
-        if ASK_RULED.search(body):
+        if pattern.search(body):
             return True
     return False
 
@@ -516,7 +519,8 @@ def asks(repo, settings):
             else:
                 print(f'{reference} owner no-ask')
             continue
-        if ask_ruled(comments, trusted, ask.get('created_at')):
+        if ask_ruled(comments, trusted, ask.get('created_at'),
+                     UNDATED_RULED if LABEL in labels else ASK_RULED):
             continue
         category = fails_category(ask.get('body'))
         url = item_url(ask, reference)
@@ -1538,6 +1542,22 @@ def selftest():
     listing('o/pulls', HOLD, [62])
     pulls('o/pulls', [61, 62])
 
+    u101 = 'https://github.com/o/datedruled/issues/101#issuecomment-1010'
+    u102 = 'https://github.com/o/datedruled/issues/102#issuecomment-1020'
+    u103 = 'https://github.com/o/datedruled/issues/103#issuecomment-1030'
+    dated_line = 'Ask: which option?\n\nFails the two-way test: money; it costs.'
+    add('o/datedruled', 101, [LABEL], comments=[[
+        comment(1010, '2027-02-03T00:00:00Z', dated_line, url=u101),
+        comment(1011, '2027-02-03T00:01:00Z', 'Ruling (calef, 2027-02-03 UTC): B.')]])
+    add('o/datedruled', 102, [LABEL], comments=[[
+        comment(1020, '2027-02-03T00:00:00Z', dated_line, url=u102),
+        comment(1021, '2027-02-03T00:01:00Z', 'Ruling: B.')]])
+    add('o/datedruled', 103, [HOLD], comments=[[
+        comment(1030, '2027-02-03T00:00:00Z', dated_line, url=u103),
+        comment(1031, '2027-02-03T00:01:00Z', 'Ruling (calef, 2027-02-03 UTC): B.')]])
+    listing('o/datedruled', LABEL, [101, 102])
+    listing('o/datedruled', HOLD, [103])
+
     failing_line = 'Ask: which option?\n\nFails the two-way test: money; it costs.' + second
     plain_line = 'Ask: which option?\n\nNo line.'
 
@@ -1968,6 +1988,12 @@ def selftest():
             (rc, out, made_writes),
             (0, f'o/rulingheading#52 owner {u52}\n'
                 f'o/rulingheading#53 owner {u53}\n', ())))
+
+        rc, out, err, made_calls, made_writes = run_main(['asks', 'o/datedruled'])
+        cases.append((
+            'asks keeps an item that only a dated ruling rules',
+            (rc, out, made_writes),
+            (0, f'o/datedruled#101 architect {u101}\n', ())))
 
         rc, out, err, made_calls, made_writes = run_main(['asks', 'o/pulls'])
         cases.append((
