@@ -92,3 +92,7 @@ silent pass line
 silent pass line opencode
 starts back at the limit
 starts back under a lowered limit
+wake real module wakes a live orchestrator session
+wake step note on the pass line
+wake step on a dry pass writes nothing
+wake step runs before the paused return

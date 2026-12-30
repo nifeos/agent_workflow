@@ -231,6 +231,7 @@ status names a waiting review
 status next sweep
 status prints an older count when a refresh is refused
 status prints executive-message lines
+status prints the wake lines in order
 status prints unread executive-message lines
 status shutdown off without a file
 status shutdown on at line 3
@@ -332,6 +333,90 @@ turn_on write fails leaves no temporary file
 turn_on writes and enables
 unit files keep the runs
 unit folder under HOME when XDG_CONFIG_HOME is relative or unset
+wake accepts a fallback process started no later than time_updated
+wake clears held when not started or the end is recent
+wake clears held when the session works
+wake clears program when the process is alive again
+wake clears unanswered when the session works
+wake default_agent_of reads the configuration
+wake default_agent_of returns None for bad json
+wake does not notify a second time for the same stop
+wake does not notify a second time for the same unanswered line
+wake does not notify again for the same ended program
+wake drops a fallback process started after time_updated
+wake dry run returns would-wake and writes and sends nothing
+wake holds for a shell footer through the real readers
+wake holds for a typed input line
+wake holds for an ambiguous program
+wake holds for an unknown turn
+wake holds for typed text through the real readers
+wake holds when the pane is in a mode
+wake keeps sent after a failed Enter
+wake leaves no sent after a failed literal send
+wake notes a second stop and notifies once
+wake notes an ended program and notifies once
+wake notes an unanswered line and notifies once
+wake notes the unanswered line fifteen minutes after a failed Enter
+wake notifies on the stored socket when the program ends
+wake notify_host needs a socket and a client
+wake notify_host tells each client
+wake pane_env parses TMUX and TMUX_PANE
+wake pane_in_mode arguments
+wake pane_in_mode returns None on failure
+wake pane_in_mode runs display-message
+wake pane_of reads the environment
+wake process_for drops a fallback whose default agent is None
+wake process_for drops a fallback whose default agent is executive
+wake process_for drops a later or unreadable start time
+wake process_for fallback matches --standalone
+wake process_for fallback removes a --session pair
+wake process_for fallback removes an -s pair
+wake process_for matches --session and ignores run
+wake process_for reports two fallback candidates
+wake read_record reads a malformed record as None
+wake reads the older idle session with its running program
+wake record is mode 0600 and reads back
+wake send_wake reports a failed Enter
+wake send_wake sends the fixed line and Enter
+wake send_wake stops on a failed literal send
+wake sends again after the hour and clears stop
+wake sends for an empty composer through the real readers
+wake sends nothing for a recent end
+wake sends nothing for a working session
+wake sends nothing on a second pass of the same end
+wake sends nothing on the next pass after a failed Enter
+wake sends nothing when the record cannot be written
+wake sends nothing while paused
+wake sends on the next pass after a failed literal send
+wake sends once for an idle session fifteen minutes old
+wake session_state falls back to the newest for an unknown record
+wake session_state ignores a kv row outside background jobs
+wake session_state keeps an idle older row with a program
+wake session_state picks the orchestrator row with a program
+wake session_state reads a assistant last message as working
+wake session_state reads a background job that bad recovery as unknown
+wake session_state reads a background job that bad status as unknown
+wake session_state reads a background job that malformed json as unknown
+wake session_state reads a background job that names parent as unknown
+wake session_state reads a background job that names session as unknown
+wake session_state reads a background job that not an object as unknown
+wake session_state reads a damaged store as unread
+wake session_state reads a pending inbox row as working
+wake session_state reads a store with a job table as unknown
+wake session_state reads a store with no orchestrator row as none
+wake session_state reads a store without the columns as unread
+wake session_state reads a user last message as working
+wake session_state reads an absent store as unread
+wake session_state reads an idle last message as ended
+wake session_state reads the newer session with a --session program
+wake session_state uses the newest row without a program or record
+wake session_state uses the recorded session
+wake started_of reads btime and field 22
+wake started_of returns None without proc stat
+wake started_of returns None without the pid stat
+wake stores the pane socket on a working pass
+wake stores the socket from pane_of on a working pass
+wake typed_text reads the composer
 what was interrupted
 word mixed
 word off
