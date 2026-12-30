@@ -39,6 +39,12 @@ A brief whose first line, after any `Agent:` line, is `plan-review <review URL> 
 or `final-review <review URL> <owner>/<repo>#<N>` brings you back to the review its wait named;
 take the lane, as `skills/queue/senior.md` says, before any edit.
 
+When no further review is due and you still cannot hand off or go on, because you wait for an issue
+or a pull request, post a comment whose last line is `WAITING on <owner>/<repo>#<N>`, release the
+owner line (`none`, with the time) and end your turn. Without that line the pass starts you again
+for the review that is already answered. Record the dependency itself as `skills/writing/SKILL.md`
+("Filing an issue") says.
+
 - **`plan-review <review URL> <owner>/<repo>#<N>`.** Read the specification in the pull request body
   and the review at the URL, and answer every finding by editing the specification in place. A
   verdict of `hand off after the blocking items` is a send-back: do as step 5 says (post
