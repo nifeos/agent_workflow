@@ -7790,7 +7790,7 @@ def selftest(junior, module):
                 expect('pass seats a repository for a security finding',
                        (seats_of(r), brief, 'security 1' in r.parts,
                         'no public branch, issue, pull request or ledger line speaks of it '
-                        'before that' in (brief or ''),
+                        'before that' in ' '.join((brief or '').split()),
                         shipped.security_findings.pending(folder(module), 'o/r', now)),
                        (['o/r'],
                         SEAT_BRIEF.format(repository='o/r') + SECURITY_FINDINGS_BRIEF.format(
