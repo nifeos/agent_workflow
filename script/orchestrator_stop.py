@@ -31,13 +31,14 @@ true it is the host's shutdown that asks, and every printed line is flushed. In 
 7. It drops the entries of the runs that finished by themselves.
 8. It prints the line of each entry that is left.
 9. It says what still runs, from the runs going and the process table: exit 0 and that the host can
-   be powered off, else exit 1. It reads the gate again before that answer, and for another mark it
-   says that the fleet was started again, exit 1. With `shutdown` it reads the table once, with no
-   `LAST_READS` retry sleeps: exit 0 and `the process table cannot be read...` when the table is
-   unreadable; exit 1 and the started-again line when the gate changed; exit 0 and `nothing that
-   the launcher started is running; the shutdown goes on` when nothing is left; else the
-   `still running` lines and `the shutdown goes on: <n> still running`, exit 0. Runs that did not
-   end stay in the state's `interrupted` list.
+   be powered off, else exit 1. On the exit-0 branch of a person's stop it prints `HANDOVER_OFFER`
+   before `POWER_OFF`, so `POWER_OFF` stays the last line. It reads the gate again before that
+   answer, and for another mark it says that the fleet was started again, exit 1. With `shutdown`
+   it reads the table once, with no `LAST_READS` retry sleeps: exit 0 and `the process table cannot
+   be read...` when the table is unreadable; exit 1 and the started-again line when the gate
+   changed; exit 0 and `nothing that the launcher started is running; the shutdown goes on` when
+   nothing is left; else the `still running` lines and `the shutdown goes on: <n> still running`,
+   exit 0. Runs that did not end stay in the state's `interrupted` list.
 
 `gate_line(module, state)` is the gate as `status` prints it: `stopped since <time>`, with
 ` (<reason>)` when the closed gate has a reason, else `started` or `<word> since <time>`.
@@ -61,6 +62,8 @@ Name: provisional, minted 2026-12-23 (UTC) by lane/387-stop, with the module, it
 constants, and the state key `interrupted`. `SHUTDOWN_SECONDS`, `gate_line`, the `shutdown`
 parameter of `stop`, `nothing that the launcher started is running; the shutdown goes on` and `the
 shutdown goes on: <n> still running`: provisional, minted 2026-12-29 (UTC) by lane/849-shutdown.
+`HANDOVER_OFFER`: provisional, minted 2026-12-29 (UTC) by lane/918-handover in
+nifeos/agent_workflow#970 and carried by lane/994-handover.
 """
 
 import contextlib
@@ -90,6 +93,8 @@ TIME_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
 UNREADABLE = 'the process table cannot be read; do not power off the host on this answer'
 STARTED_AGAIN = 'the fleet was started again; do not power off the host'
 POWER_OFF = 'nothing that the launcher started is running; the host can be powered off'
+HANDOVER_OFFER = ("hand this fleet's pull requests to another fleet: "
+                  "script/orchestrator handover --to <fleet>")
 
 
 def kill_process(pid, signum):
@@ -374,6 +379,7 @@ def stop(junior, module, going, run_line, grace, table=None, kill=None, clock=ti
         print(STARTED_AGAIN)
         return 1
     if not left:
+        print(HANDOVER_OFFER)
         print(POWER_OFF)
         return 0
     for session, pid in left:
@@ -730,7 +736,16 @@ def selftest(expect, junior, module, going, run_line, say, scratch, person):
                [interrupted(junior, module, {'interrupted': value}, now)
                 for value in ('x', [1], {'session': name('a')})], [[], [], []])
 
-    nothing = [POWER_OFF]
+    nothing = [HANDOVER_OFFER, POWER_OFF]
+    with fleet() as made:
+        code, lines = made.stop()
+        expect("a person's stop offers handover on the line before POWER_OFF",
+               (code, lines[-2:]), (0, [HANDOVER_OFFER, POWER_OFF]))
+    with fleet() as made:
+        code, lines = made.stop(shutdown=True)
+        expect('a shutdown stop does not print HANDOVER_OFFER',
+               (code, HANDOVER_OFFER in lines, lines[-1]),
+               (0, False, 'nothing that the launcher started is running; the shutdown goes on'))
     claude = junior.claude_session_id(name('d'))
     random_uuid = str(uuid.uuid4())
 

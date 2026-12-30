@@ -4,6 +4,7 @@ the timer of the passes on or off.
 
     script/orchestrator pause
     script/orchestrator stop [--now | --grace <minutes>]
+    script/orchestrator handover --to <fleet> [<owner>/<repo>#<N>...]
     script/orchestrator start [--confirm-second]
     script/orchestrator status [--refresh]
     script/orchestrator pass [--dry-run]
@@ -36,7 +37,32 @@ pid=<pid>` line for each process it still sees and `do not power off the host: <
 (exit 1). A keyboard interrupt in the grace period ends nothing and exits 130. When a person starts
 the fleet again while `stop` runs, it prints `the fleet was started again; do not power off the
 host` in place of that last answer and exits 1; after a `start` in the grace period it signals
-nothing. `script/orchestrator_stop.py` says each step.
+nothing. On the exit-0 branch of a person's `stop`, the offer line of `script/orchestrator_stop.py`
+is printed before `POWER_OFF`, so `POWER_OFF` stays the last line. `script/orchestrator_stop.py`
+says each step.
+
+`handover --to <fleet> [<owner>/<repo>#<N>...]` moves the `**Fleet:**` field of the named pull
+requests through `script/pull_request_body fleet`, and with none named selects the local fleet's
+open pull requests in public repositories whose first line starts with `**Lane:**` and whose fleet
+is not already the target. When `--to` names this host's fleet, it takes a named pull request of
+another fleet only while that fleet has had no activity, nor any owner `since`, on any of its open
+pull requests within 120 minutes, and refuses with exit 3 while the fleet is active. It reads only
+the pull requests of trusted authors, and prints `handover: no pull requests selected` when nothing
+is named and none is selected. It is allowed inside a launched session because the shepherd that
+must run it for a pull request of an idle fleet is one (nifeos/agent_workflow#919, not built yet).
+`script/orchestrator_handover.py` says its rules, limits and BUGS: a handover's own body edit counts
+as activity of the target fleet for 120 minutes, so this host cannot take the pull request back with
+`handover` until then even when that fleet never ran, and undo it with `script/pull_request_body
+fleet <ref> --from <fleet> --to <local>`; the board read covers at most `PAGES` pages of 50 open
+pull requests and fails when there are more; only an author `trusted` accepts is read, so another
+author's pull request is never selected, taken or activity; activity is the head commit's
+`committedDate`, the body's `lastEditedAt` or `createdAt`, trusted comments and reviews, and an
+owner `since`; an edit time on a comment or review is not read; a comment or review by any trusted
+author, and an owner `since`, count as activity of the fleet that the pull request names, whoever
+makes them, so #919's release route must run `handover` before its own writes; and private
+repositories are not read (`is:public`): activity there does not keep a fleet active, and a lane
+there is neither selected nor taken. Move it with `script/pull_request_body fleet <ref> --from
+<fleet> --to <local>`.
 
 `shutdown` is what the host's shutdown service runs in its `ExecStop`
 (`script/systemd/agent-workflow-shutdown.service`, installed by `shutdown install`). It asks
@@ -198,7 +224,8 @@ argument list prints the usage on stderr and exits 2, and an `Error` or a `Failu
 scratch `XDG_STATE_HOME`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME` and `AGENT_WORKFLOW_ORCHESTRATOR`,
 with no network, and prints `orchestrator selftest: <n> cases pass`, the cases of
 `script/orchestrator_pass.py`, `script/orchestrator_timer.py`, `script/orchestrator_stop.py`,
-`script/orchestrator_start.py` and `script/orchestrator_shutdown.py` among them.
+`script/orchestrator_start.py`, `script/orchestrator_handover.py` and
+`script/orchestrator_shutdown.py` among them.
 
 BUGS. A launcher from a checkout older than this change does not read the gate, so it starts while
 the fleet is paused. A person who works inside a launched session is refused too, since the launcher
@@ -274,6 +301,12 @@ its `RECENT_MINUTES`, `PAGES`, `ORGS`, `SEARCH_QUERY`, `GH_SECONDS`, `OWNER_PART
 `read_open`, `default_trusted`, `fleet_read`, `local_fleet`, `active_others` and `selftest`;
 `START_PATH`, `load_start`, and the `confirm_second` and `fleet_read` options of `run` and
 `command_start`; the `--confirm-second` option of `start`; and the message wordings above.
+Provisional, minted 2026-12-29 (UTC) by lane/918-handover in nifeos/agent_workflow#970 and carried
+by lane/994-handover: `script/orchestrator_handover.py` with its `ACTIVITY_MINUTES`, `PAGES`,
+`SEARCH`, `FLEET`, `TARGET`, `run_gh`, `read_open`, `newest`, `fleet_idle`, `target_of`,
+`selected`, `default_edit_fleet`, `handover`, `load_beside`, `load_fleet_owner`, `load_stale` and
+`selftest`; `HANDOVER_PATH` and `load_handover`; the `handover` subcommand; and `HANDOVER_OFFER` in
+`script/orchestrator_stop.py` beside `POWER_OFF`.
 """
 
 import contextlib
@@ -314,6 +347,7 @@ FINDINGS_PATH = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'findings.
 STOP_PATH = os.path.join(ROOT, 'script', 'orchestrator_stop.py')
 SHUTDOWN_PATH = os.path.join(ROOT, 'script', 'orchestrator_shutdown.py')
 START_PATH = os.path.join(ROOT, 'script', 'orchestrator_start.py')
+HANDOVER_PATH = os.path.join(ROOT, 'script', 'orchestrator_handover.py')
 GUARD = ("orchestrator: only a person changes the fleet's state; this is a session the launcher "
          "started")
 COMMANDS = ('pause', 'start', 'status', 'pass', 'stop')
@@ -385,6 +419,13 @@ def load_start():
     if 'start' not in _MODULES:
         _MODULES['start'] = load_file('orchestrator_start', START_PATH)
     return _MODULES['start']
+
+
+def load_handover():
+    """`script/orchestrator_handover.py` as a module, read once."""
+    if 'handover' not in _MODULES:
+        _MODULES['handover'] = load_file('orchestrator_handover', HANDOVER_PATH)
+    return _MODULES['handover']
 
 
 def load_unstarted():
@@ -648,13 +689,13 @@ def command_status(junior, module, count=None, timer=None, refresh=False, shutdo
 
 def run(command, env=None, table=None, pid=None, count=None, dry=False, timer=None,
         session=None, grace=None, stop=None, refresh=False, shutdown=None, confirm_second=False,
-        fleet_read=None):
+        fleet_read=None, to_fleet=None, refs=()):
     """Carry out `command`, with the paths read from the environment; its exit code.
 
     `grace` is that of `stop`, in minutes; `stop` holds a case's `table`, `kill`, `clock` and
     `sleep`, and `shutdown` a case's `command`, `folder`, `euid`, `lookup` and the `stop`
     options; `confirm_second` is that of `start` and `fleet_read` is a case's reader of fleet
-    activity."""
+    activity; `to_fleet` and `refs` are those of `handover`."""
     junior, module = modules()
     env = os.environ if env is None else env
     try:
@@ -707,6 +748,13 @@ def run(command, env=None, table=None, pid=None, count=None, dry=False, timer=No
         if command == 'take':
             return load_pass().take(junior, module, session,
                                     caller=env.get('OPENCODE_SESSION_ID') or None)
+        if command == 'handover':
+            use_session_gh(junior)
+            try:
+                return load_handover().handover(to_fleet, refs)
+            except (ValueError, RuntimeError) as err:
+                print(f'orchestrator: {err}', file=sys.stderr)
+                return 1
         print(USAGE, file=sys.stderr)
         return 2
     except junior.Failure as err:
@@ -739,6 +787,12 @@ def main(argv):
         return run('take', session=argv[2])
     if len(argv) == 3 and argv[1] == 'chain':
         return run('chain', session=argv[2])
+    if len(argv) >= 4 and argv[1:3] == ['handover', '--to']:
+        handover = load_handover()
+        targets = argv[4:]
+        if (handover.FLEET.fullmatch(argv[3])
+                and all(handover.TARGET.fullmatch(target) for target in targets)):
+            return run('handover', to_fleet=argv[3], refs=tuple(targets))
     if argv[1:] in (['timer', 'on'], ['timer', 'off']):
         return run(' '.join(argv[1:]))
     if argv[1:] == ['shutdown']:
@@ -1418,6 +1472,53 @@ def selftest_cases():
                 globals()['run'], passes.take = real_run, real_take
             expect('take usage', (codes, asked, err.getvalue().count(USAGE), callers),
                    ([2, 2, 0], [('take', {'session': 'a'})], 2, [session, None]))
+
+        with scratch():
+            real_run, asked = globals()['run'], []
+            globals()['run'] = lambda command, **options: asked.append((command, options)) or 0
+            try:
+                with contextlib.redirect_stderr(io.StringIO()) as err:
+                    codes = [main(['orchestrator', *words]) for words in (
+                        ['handover'], ['handover', '--to'], ['handover', '--to', 'bad fleet'],
+                        ['handover', '--to', 'fleet', 'bad target'],
+                        ['handover', '--to', 'fleet'],
+                        ['handover', '--to', 'fleet', 'o/r#1'])]
+            finally:
+                globals()['run'] = real_run
+            expect('handover usage', (codes, asked, err.getvalue().count(USAGE)),
+                   ([2, 2, 2, 2, 0, 0],
+                    [('handover', {'to_fleet': 'fleet', 'refs': ()}),
+                     ('handover', {'to_fleet': 'fleet', 'refs': ('o/r#1',)})], 4))
+
+        with scratch():
+            real_load, real_path = globals()['load_handover'], os.environ.get('PATH')
+            seen = []
+
+            class Good:
+                @staticmethod
+                def handover(to_fleet, refs):
+                    seen.append((to_fleet, refs))
+                    return 5
+
+            class Bad:
+                @staticmethod
+                def handover(to_fleet, refs):
+                    raise ValueError('bad handover')
+
+            inside = dict(person, env={'OPENCODE_JUNIOR_LAUNCHED': '1'})
+            try:
+                globals()['load_handover'] = lambda: Good
+                ok = say('handover', to_fleet='elsewhere', refs=('o/r#1',), **inside)
+                globals()['load_handover'] = lambda: Bad
+                bad = say('handover', to_fleet='elsewhere', refs=(), **inside)
+            finally:
+                globals()['load_handover'] = real_load
+                if real_path is not None:
+                    os.environ['PATH'] = real_path
+            expect('handover runs inside a launched session and reports an error',
+                   (ok, seen, bad),
+                   ((5, '', ''), [('elsewhere', ('o/r#1',))],
+                    (1, '', 'orchestrator: bad handover\n')))
 
         with scratch():
             allowed = say('pass', dry=True,
@@ -2262,6 +2363,7 @@ def selftest_cases():
     load_timer().selftest(expect)
     load_shutdown().selftest(expect)
     load_start().selftest(expect)
+    load_handover().selftest(expect)
     if failures:
         for failure in failures:
             print(f'orchestrator selftest: {failure}', file=sys.stderr)
