@@ -1,0 +1,7 @@
+detach 1
+detach 2
+wait line
+start line
+sweep state names no target
+sweep line names no target
+sweep wait running
