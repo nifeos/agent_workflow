@@ -19,7 +19,7 @@ The guard does not analyse a program's body: a python heredoc or standard-input 
 ```
 
 Name: provisional, minted 2026-12-29 (UTC) by lane/864-executive-deepseek: `script/executive_guard`,
-`refusal`, `allowed_edit`, `main`, `selftest`, `TRIAL_REVIEW`, the plugin
+`refusal`, `allowed_edit`, `main`, `selftest`, the plugin
 `opencode/plugins/executive_guard/index.ts`, `executive-guard.report`, `executive-guard.log` and the
 `would refuse` line; names added by this lane are provisional too.
 """
@@ -66,7 +66,6 @@ REVIEW = 'the executive does not merge, arm or review a pull request'
 ORCHESTRATOR = 'the executive runs of orchestrator only status or pass --dry-run'
 CHECKS = 'the executive runs no timer or check command, only set'
 TRIAGE = 'the executive runs of triage.py only set-priority, hold and its reads'
-TRIAL_REVIEW = 'the executive runs of trial_review.py only status and score'
 SERVICE = 'the executive changes no service or timer'
 CRONTAB = 'the executive changes no crontab'
 GH_SETTINGS = 'the executive does not change repository settings, secrets or rulesets'
@@ -80,7 +79,7 @@ READ_PROGRAMS = frozenset(('cat', 'head', 'tail', 'less', 'grep', 'egrep', 'fgre
                            'stat', 'diff', 'cmp', 'sha256sum', 'cksum', 'awk'))
 SIX_RUNNERS = frozenset(('python', 'python3', 'sh', 'bash', 'dash', 'uv'))
 SCRIPT_PROGRAMS = frozenset(('opencode_junior', 'executive_checks', 'executive_guard',
-                             'orchestrator', 'orchestrator.py', 'triage.py', 'trial_review.py',
+                             'orchestrator', 'orchestrator.py', 'triage.py',
                              'post_review'))
 GRAPHQL_QUERY_INPUT = re.compile(r"""query["']?=["']?[@$`]""", re.IGNORECASE)
 TMUX_TEXT = re.compile(r"""\btmux\b(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[<>]&|&>|[^;|&\n'"\\])*""", re.DOTALL)
@@ -265,8 +264,6 @@ def peel(program, rest):
         program = 'triage'
     elif program == 'orchestrator.py':
         program = 'orchestrator'
-    elif program == 'trial_review.py':
-        program = 'trial_review'
     return program, rest, unanalysed
 
 
@@ -476,8 +473,6 @@ def program_refusal(program, rest, raw, env, unanalysed):
         return None if rest[:1] == ['set'] else CHECKS
     if program == 'triage':
         return None if rest[:1] and rest[0] in TRIAGE_OK else TRIAGE
-    if program == 'trial_review':
-        return None if rest[:1] in (['status'], ['score']) else TRIAL_REVIEW
     if program == 'systemctl':
         return None if after_leading_options(rest) in SYSTEMCTL_OK else SERVICE
     if program == 'crontab':
@@ -751,9 +746,6 @@ def selftest():
             ('python3 agents/repo-owner/scripts/triage.py hold nifeos/agent_workflow 1 '
              '--label needs-owner'),
             'python3 agents/repo-owner/scripts/triage.py list nifeos/agent_workflow',
-            'script/trial_review.py status',
-            ('python3 script/trial_review.py score nifeos/agent_workflow#1 --claude 1 '
-             '--deepseek 1 --missed 0 --wrong-claude 0 --wrong-deepseek 0'),
         ]
         for command in allowed_shells:
             expect(f'allowed shell: {command!r}', shell(command), None)
@@ -841,9 +833,6 @@ def selftest():
             ('script/executive_checks dial', CHECKS),
             ('script/executive_checks start', CHECKS),
             ('python3 agents/repo-owner/scripts/triage.py migrate --write 1', TRIAGE),
-            ('script/trial_review.py next', TRIAL_REVIEW),
-            ('script/trial_review.py again nifeos/agent_workflow#1', TRIAL_REVIEW),
-            ('python3 script/trial_review.py carry nifeos/agent_workflow#1', TRIAL_REVIEW),
             ("sh -c 'git push'", UNANALYSED),
             ("bash -euo pipefail -c 'git push origin main'", UNANALYSED),
             ("bash -eou pipefail -c 'git push origin main'", UNANALYSED),
