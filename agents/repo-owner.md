@@ -1090,9 +1090,9 @@ An issue is launchable when all six tests hold. The action scripts are in
      pull request's bundle ("Bundles"): ask for neither, and leave the issue until the pull request
      merges or closes.
 
-   A lane pull request is one whose body's first line is the owner line (`skills/queue/senior.md`,
-   "The owner line"). One that only mentions the issue does not refuse it. The docstring of `deps.py`
-   has the whole rule, with the forms of `Part of` that count.
+   A lane pull request's first line is the owner line (`skills/queue/senior.md`, "The owner line"). A
+   mention does not refuse. A fork's or other repository's pull request refuses only by a trusted
+   author, or as a merged `closedBy` of this one. See the `deps.py` docstring.
 
    When only merged lane pull requests refuse an issue, `triage.py ready` ends its line with
    `merged part:` and them. It marks neither the cleanup issue nor an issue that a pull request

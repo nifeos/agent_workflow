@@ -84,10 +84,10 @@ OPEN_BOARD_SEARCH = 'is:pr is:open is:public archived:false org:nifeos org:parts
 DELETE_LABEL_QUERY = 'a9d29a6652cdce610fe40dbf150b794e953b00054c1ec3a78a6620a0828f0735'
 # REFUSALS_QUERY, and the text of refusals_query with its issues replaced, in
 # agents/repo-owner/scripts/deps.py
-REFUSALS_QUERY = '61563188cfa93c074505d3dd45800f4d1f2b39be70b82834a89faffcf3b07097'
+REFUSALS_QUERY = 'af371cadf6fd01fc8bd4834d925637b9bd956a1f2aed02b19d9e96b663ab4839'
 # WAITING_QUERY in agents/repo-owner/scripts/deps.py
 WAITING_QUERY = '1e1810ccbc58625ba59188e798a59e0f1fbf6e844330db684680b8c24b28dbd6'
-REFUSALS_OF_QUERY = '8c6c4f9a2fff29d93f332eff0ac69d94919fd6199aa700032058fdf206b61824'
+REFUSALS_OF_QUERY = '0ed6ba679f251620f311a64c448fd31296f4bc7f7b2e96982a989436e6cbaba1'
 
 # What each query's caller sends beside `query`: its `--paginate` and `--slurp`, and each input
 # with the flag it is passed by.
@@ -295,7 +295,11 @@ def closers(name, repo, number):
         if number not in (int(n) for n in CLOSES.findall(other['body'] or '')):
             continue
         found.append({'state': 'MERGED' if other['state'] == 'MERGED'
-                      else 'OPEN' if other['state'] == 'OPEN' else 'CLOSED'})
+                      else 'OPEN' if other['state'] == 'OPEN' else 'CLOSED',
+                      'number': other['number'],
+                      'isCrossRepository': False,
+                      'repository': {'nameWithOwner': name},
+                      'author': {'__typename': 'User', 'login': other['author']}})
     return found
 
 

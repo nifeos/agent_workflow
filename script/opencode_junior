@@ -4852,14 +4852,17 @@ def refuse_taken_issue(issue):
     try:
         repository, _, digits = issue.rpartition('#')
         triage, deps = load_repo_script('triage'), load_repo_script('deps')
+        settings = triage.config.load()
         found = next((one for one in triage.issues(repository) if one['number'] == int(digits)),
                      None)
         if found is None:
             reason = f'{issue} is not an open issue'
-        elif not triage.ready([found], triage.config.load()['labels']):
+        elif not triage.ready([found], settings['labels']):
             reason = f'{issue} is not ready: it is not triaged, is held, or is claimed'
         else:
-            lines = deps.refusals(repository, int(digits), gh_read)
+            trust = load_repo_script('trust')
+            trusted = trust.load_trust(settings, run=gh_read)
+            lines = deps.refusals(repository, int(digits), gh_read, trusted)
             reason = f"test 4 refuses {issue}: {', '.join(lines)[:200]}" if lines else None
     except Exception as err:
         reason = ' '.join(str(err).split())[:200]
@@ -5685,11 +5688,13 @@ def ledger_repositories(label, run=None):
     return sorted({line.strip() for line in out.splitlines() if line.strip()})
 
 
-def github_clear(repository, number, run=None, deps=None):
+def github_clear(repository, number, run=None, trusted=None, deps=None):
     """True when test 4 of the launchable test holds: `deps.refusals` names nothing that refuses
     the issue. `deps` is that module when the caller has loaded it."""
     deps = deps or load_repo_script('deps')
-    return not deps.refusals(repository, number, run or gh_read)
+    if trusted is None:
+        trusted = deps.trust.load_trust(deps.config.load(), run=run or gh_read)
+    return not deps.refusals(repository, number, run or gh_read, trusted)
 
 
 def launchable_issues(repositories, ready_of, edges_of, trusted, clear, workers=1):
@@ -5759,8 +5764,8 @@ def launchable_count(root=ROOT, skip=()):
         return deps.edges_and_withheld(repo, settings, *shared())
 
     def clear(repo, numbers):
-        return {number for number, found in deps.read_refusals_of(repo, numbers).items()
-                if not found}
+        return {number for number, found in deps.read_refusals_of(
+            repo, numbers, trusted=shared()[0]).items() if not found}
 
     skipped = {name.lower() for name in skip}
     repositories = [name for name in ledger_repositories(settings['labels']['ledger'])

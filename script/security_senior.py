@@ -237,7 +237,7 @@ def work_refusal(repository, number, deps, trust, settings, lists, run, reads=No
     verdict = trust.acceptance(repository, trust.item(repository, number, run=run), lists, run=run)
     if verdict.reason not in (trust.TRUSTED, trust.ACCEPTED):
         return 'its author is not trusted and nobody has accepted it'
-    found = (deps.refusals(repository, number, run) if reads is None
+    found = (deps.refusals(repository, number, run, lists) if reads is None
              else reads.refusals(repository, number))
     if found:
         return f"test 4 refuses it: {', '.join(found)[:200]}"

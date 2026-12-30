@@ -3751,7 +3751,11 @@ sys.exit(1)
                 json.dump({'data': {'repository': {'issue': {
                     'blockedBy': {'nodes': []}, 'timelineItems': {'nodes': []},
                     'closedByPullRequestsReferences': {
-                        'nodes': [{'state': state} for state in closers]}}}}}, f)
+                        'nodes': [{'state': state, 'number': 9,
+                                   'isCrossRepository': False,
+                                   'repository': {'nameWithOwner': 'o/r'},
+                                   'author': {'__typename': 'User', 'login': 'm'}}
+                                  for state in closers]}}}}}, f)
 
         def put_brief():
             with open(brief, 'w') as f:
@@ -8271,6 +8275,7 @@ if args[:2] == ['api', 'graphql']:
                 events = [{'source': {
                     'number': 8, 'state': 'OPEN', 'headRefName': 'lane/x',
                     'body': '**Lane:** `lane/x` \\u00b7 **Owner:** `none`\\n\\nPart of #6',
+                    'isCrossRepository': False,
                     'repository': {'nameWithOwner': 'o/a'}}}]
             return {'blockedBy': {'nodes': []},
                     'closedByPullRequestsReferences': {'nodes': []},
@@ -9152,15 +9157,22 @@ def selftest_orchestrator(expect):
 
             test_four_calls = []
             refusals_query = load_repo_script('deps').REFUSALS_QUERY
+            test_four_trusted = load_repo_script('trust').Trust(
+                members=frozenset({'calef'}), bots=frozenset(),
+                settings=load_repo_script('deps').config.load(env={})['trust'])
 
             def test_four(blocker='CLOSED', closer='CLOSED', lanes=()):
                 """`github_clear` of o/r#7, where `lanes` holds `(branch, state, body)` rows."""
                 reply = json.dumps({'data': {'repository': {'issue': {
                     'blockedBy': {'nodes': [{'state': blocker}]},
-                    'closedByPullRequestsReferences': {'nodes': [{'state': closer}]},
+                    'closedByPullRequestsReferences': {'nodes': [
+                        {'state': closer, 'number': 9, 'isCrossRepository': False,
+                         'repository': {'nameWithOwner': 'o/r'},
+                         'author': {'__typename': 'User', 'login': 'm'}}]},
                     'timelineItems': {'nodes': [{'source': {
                         'number': 9, 'state': state, 'headRefName': branch,
                         'body': f'**Lane:** `{branch}`\n\n{body}',
+                        'isCrossRepository': False,
                         'repository': {'nameWithOwner': 'o/r'}}}
                         for branch, state, body in lanes]}}}}})
 
@@ -9168,7 +9180,7 @@ def selftest_orchestrator(expect):
                     test_four_calls.append(a)
                     return reply
 
-                return github_clear('o/r', 7, run=fake)
+                return github_clear('o/r', 7, run=fake, trusted=test_four_trusted)
 
             expect('orchestrator launchable test 4 reads',
                    (test_four(), test_four(blocker='OPEN'), test_four(closer='MERGED'),
@@ -9183,7 +9195,8 @@ def selftest_orchestrator(expect):
                     'query=' + refusals_query in first_args), (True, True))
             expect('orchestrator launchable test 4 refuses a malformed read',
                    repo_failure_of(
-                       lambda: github_clear('o/r', 7, run=lambda *a: '{"data":{}}')),
+                       lambda: github_clear('o/r', 7, run=lambda *a: '{"data":{}}',
+                                            trusted=test_four_trusted)),
                    'o/r#7: the read of test 4 is malformed')
 
             ledger_calls = []

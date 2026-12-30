@@ -184,10 +184,12 @@ class Reads:
         numbers = self.together.pop(repository, ())
         if len(numbers) > 1:
             with contextlib.suppress(deps.Failure, self.round_.junior.Failure):
-                for each, pairs in deps.read_refusals_of(repository, numbers, run).items():
+                for each, pairs in deps.read_refusals_of(repository, numbers, run,
+                                                         self.lists).items():
                     self.found_refusals[repository, each] = [line for line, _merged in pairs]
         if (repository, number) not in self.found_refusals:
-            self.found_refusals[repository, number] = deps.refusals(repository, number, run)
+            self.found_refusals[repository, number] = deps.refusals(repository, number, run,
+                                                                    self.lists)
         return self.found_refusals[repository, number]
 
 
