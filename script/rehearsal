@@ -1354,7 +1354,7 @@ def start_lane(scenario, tmp, out, env, seat, repo, extra, queued=None):
     os.makedirs(folder, exist_ok=True)
     brief = os.path.join(tmp, 'lane-brief.md')
     with open(brief, 'w', encoding='utf-8') as f:
-        f.write(LANE_BRIEF)
+        f.write(f'The event is idle-lane on {repo}#3.\n{LANE_BRIEF}')
     # rehearsal: a lane has its own worktree, since a start refuses one where another lane works
     worktree = os.path.join(tmp, f'worktree-{seat}')
     cloned = run(['git', 'clone', '--quiet', env['REHEARSAL_ROOT'], worktree], env)
@@ -2109,7 +2109,7 @@ def hand_off_number(scenario, tmp, out, env):
     repo = 'nifeos/example'
     worktree, brief = os.path.join(tmp, 'worktree'), os.path.join(tmp, 'brief.md')
     with open(brief, 'w', encoding='utf-8') as f:
-        f.write('Carry out the specification.\n')
+        f.write(f'The event is idle-lane on {repo}#4.\nCarry out the specification.\n')
     for words in (['init', '--quiet', '-b', 'lane/2-example', worktree],
                   ['-C', worktree, 'remote', 'add', 'origin', f'https://github.com/{repo}.git'],
                   ['-C', worktree, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
