@@ -12,8 +12,9 @@ board of the idle step (`script/orchestrator_idle.py`). A failed, malformed or t
 a failed read of the trust, is noted as `github-failed <message>`; nothing starts, the memory stays
 and the pass goes on. It keeps a draft that is not from a fork, whose author is trusted and whose
 comments carry a trusted `STOP sonnet-fallback`, and drops the entry in `sonnets`
-of `pass.json` of every other pull request. A kept one labelled `needs-architect` or `needs-bench`
-is skipped, and its entry stays.
+of `pass.json` of every other pull request. A kept one labelled `needs-bench` is always skipped,
+and one labelled `needs-architect` is skipped unless a labeler put that on after the trusted ruling
+of the newest trusted `Ask:`; a skipped one's entry stays.
 
 A lane whose newest run of a lane role or a junior printed no event, and was not the first of its
 lane to end so (`silent_twice` of `script/orchestrator_pass.py`), is not taken: it is counted
@@ -132,7 +133,8 @@ of `pass.json` and the words `sonnet`, `sonnet-rests`, `sonnet-held`, `sonnet-el
 provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#689. Provisional, minted 2026-12-28
 (UTC) in nifeos/agent_workflow#820: `SCRATCH`, `Step.clones`, `Step.loose_worktree`,
 `Step.switch_words`, `Step.put_back`, `Step.on_no_branch`, `Step.lane_worktree`, `Step.settle`,
-and the notes `put-back <pull request>` and `would put back <pull request>`.
+and the notes `put-back <pull request>` and `would put back <pull request>`. `Step.review_url`:
+provisional, minted 2026-12-29 (UTC) by lane/950-idle-draft.
 """
 
 import datetime
@@ -156,7 +158,6 @@ SCRATCH = 'pr-review'
 
 BOARD = 'is:pr is:open is:public draft:true archived:false org:nifeos org:partsfoundry'
 OPEN_BOARD = 'is:pr is:open is:public archived:false org:nifeos org:partsfoundry'
-WAITS_ON_A_PERSON = ('needs-architect', 'needs-bench')
 
 
 def pull_request_of(node):
@@ -451,6 +452,15 @@ class Step:
                    and state.get('model') in self.junior.CLAUDE_SENIORS
                    and self.junior.launcher_running(state['session']))
 
+    def review_url(self, node):
+        """The URL of the newest trusted review of `node` that `stale.opens_review` accepts."""
+        reviews = [(one.get(time) or '', one.get('url'))
+                   for field, time in (('comments', 'createdAt'), ('reviews', 'submittedAt'))
+                   for one in node[field]['nodes']
+                   if self.stale.opens_review(one.get('body') or '')
+                   and self.stale.review_author_trusted(one.get('author'))]
+        return max(reviews, key=lambda review: review[0])[1]
+
     def event(self, kind, node):
         """`(event, what)` of a lane that is due: `what` is what its brief is made of."""
         stale = self.stale
@@ -480,12 +490,7 @@ class Step:
             session = junior[1]
             state = self.junior.read_state(self.junior.session_path(session, '.json')) or {}
             return f"junior {session} {state.get('ended')}{ruled}", ('junior', session)
-        reviews = [(one.get(time) or '', one.get('url'))
-                   for field, time in (('comments', 'createdAt'), ('reviews', 'submittedAt'))
-                   for one in node[field]['nodes']
-                   if stale.opens_review(one.get('body') or '')
-                   and stale.review_author_trusted(one.get('author'))]
-        url = max(reviews, key=lambda review: review[0])[1]
+        url = self.review_url(node)
         return f'{word} {url}{ruled}', ('review', f'{word} {url}')
 
     def brief(self, node, what):
@@ -520,7 +525,10 @@ class Step:
                       if self.stale.wait_author_trusted(comment['author'])
                       for line in self.fallback.lines(comment['body'] or '')
                       if re.fullmatch(form, line)]
-        return '\n'.join(lines) + '\n\n' + self.passing.RETURN_MAY_ARM + '\n'
+        labels = [label['name'] for label in node['labels']['nodes']]
+        last = (self.passing.RETURN_MAY_NOT_ARM.format('needs-architect')
+                if 'needs-architect' in labels else self.passing.RETURN_MAY_ARM)
+        return '\n'.join(lines) + '\n\n' + last + '\n'
 
     def ask(self, kind, node, entry, key, event):
         """Ask on the pull request of the lane `node` about the cause `key` on `event`,
@@ -541,9 +549,11 @@ class Step:
         def still_due():
             # the board can be minutes old, and the comment is public
             now = self.fallback.read(pull_request, round_.gh_read)
-            if not (now['state'] == 'OPEN' and now['isDraft'] is True
-                    and not any(label['name'] in WAITS_ON_A_PERSON
-                                for label in now['labels']['nodes'])):
+            labels = [label['name'] for label in now['labels']['nodes']]
+            held = ('needs-bench' in labels or
+                    ('needs-architect' in labels
+                     and not self.fallback.ruled_labeler_hold(now, stale.wait_author_trusted)))
+            if not (now['state'] == 'OPEN' and now['isDraft'] is True and not held):
                 return False
             if kind == 'opus':
                 due = (opus_lane(now, self.fallback, self.classes)
@@ -569,11 +579,14 @@ class Step:
             return
         round_.asks_posted += 1
         text = asks.text_of(kind, key, event, self.classes is not None)
-        if asks.post(round_, self.passing, pull_request, text, kind):
+
+        def posted():
             entry['asked'] = key
             round_.save()
             print(f'asked {pull_request} {key}')
             round_.count('asked', f'{pull_request} {key}')
+
+        asks.post(round_, self.passing, pull_request, text, kind, posted)
 
     def release(self, kind, pull_request, found, entry, new, node, event):
         """Set the owner line of a lane that names its ended junior `found` to `none`, when the
@@ -666,7 +679,9 @@ def sonnets(round_, passing, free, limit, allowed):
             break
         pull_request = pull_request_of(node)
         labels = [label['name'] for label in node['labels']['nodes']]
-        if any(label in labels for label in WAITS_ON_A_PERSON):
+        if ('needs-bench' in labels or
+                ('needs-architect' in labels
+                 and not fallback.ruled_labeler_hold(node, stale.wait_author_trusted))):
             continue
         if kind == 'opus':
             reason = opus_refusal(node, fallback, stale, junior.junior_state)

@@ -36,16 +36,26 @@ In nifeos/agent_workflow and partsfoundry/crate-workflows, a `high` or `medium` 
 issue only when it also shows the harm, and the issue says how (`skills/writing/SKILL.md`, "The
 stopping rules"). One that does not is handled as a `low` one is, here and below, and keeps its
 true severity in its Severity field. The owner may leave it unfixed under stopping rule 3. The
-label and the two fields stay on an issue closed that way, so it is still counted.
+label and the fields stay on an issue closed that way, so it is still counted.
 
 The issue for an escaped defect, in the repository that owns the code, is filed with the
 escaped-defect issue form of nifeos/agent_workflow at its default branch
 (`.github/ISSUE_TEMPLATE/escaped-defect.yml`), in whatever repository the issue is filed, whatever
 form that repository holds; the body is that form's `### <label>` sections, in order. The form
-carries the `escaped-defect` label, the Severity dropdown, the Origin field and the Work form's
-fields. The label applies only on GitHub's new-issue page: from a command line, file with `gh
-issue create --label escaped-defect --body-file <file>`. When the repository has no such label,
-create it first with `agents/repo-owner/scripts/palette.py create <owner>/<repo> escaped-defect`.
+carries the `escaped-defect` label, the Severity dropdown, the Origin field (which names the pull
+request that brought the defect in, or says `unknown` with the reason), the Should have caught
+dropdown and the Work form's fields. The label applies only on GitHub's new-issue page: from a
+command line, file with `gh issue create --label escaped-defect --body-file <file>`. When the
+repository has no such label, create it first with
+`agents/repo-owner/scripts/palette.py create <owner>/<repo> escaped-defect`.
+
+An issue filed through the API skips the form. The repository owner runs `triage.py escaped
+<owner>/<repo>` in the triage step of every turn; it reports each open issue with the label
+`escaped-defect` created on or after 2026-12-31 that lacks Severity, Origin or Should have caught.
+For an `outside author, comment, do not edit` line, the owner does not edit the body; it comments
+the exact text, as "Who files, and who completes" says of a lane. It posts no second comment on
+either line: when a trusted comment already gives the text, or already says that the owner cannot
+fill the field, it leaves the line.
 
 The form asks no Priority. In the same step, set the issue's native `Priority` field with
 `triage.py set-priority <owner>/<repo> <N> --priority <word> --reason "filed as an escaped defect"`:
@@ -118,7 +128,11 @@ A serious defect, in the senior-model trial (nifeos/agent_workflow#168), is a `h
 When the bug lies in how two pull requests meet, name the later one: its review was the one that
 could have seen both. When the bug came in with no pull request, put
 `<owner>/<repo>@<sha7> (no pull request); senior: none` in the Origin field. When blame cannot
-settle it, put `unknown (<why, in one clause>)` in the Origin field.
+settle the pull request, put `unknown (<why, in one clause>)` in the Origin field.
+
+Should have caught is the earliest step that had in front of it what it needed to see the
+defect; `STEPS` in `script/agent_id` names the steps and says what each does. When Origin is
+`unknown`, judge it from the defect alone.
 
 ## Who files, and who completes
 
@@ -127,13 +141,16 @@ settle it, put `unknown (<why, in one clause>)` in the Origin field.
 - A junior engineer files nothing: it names the bug in its report, with the file, the line and the
   evidence, and its senior engineer files it.
 - A pull request reviewer files nothing: its finding marks the defect pre-existing and proposes the
-  Severity and Origin for the form, and the senior engineer who launched it files it.
+  Severity, Origin and Should have caught for the form, and the senior engineer who launched it
+  files it.
 - A lane that fixes an escaped defect that has its own issue reads the issue first. When the label,
-  the Severity field or the Origin field is missing, or its value is not in the shape the form's
-  Origin placeholder and "Finding the origin" give, it adds it or rewrites it before its first
-  commit: the label with `gh issue edit <N> --add-label escaped-defect`, the fields by editing the
-  body from `gh issue view <N> --json body --jq .body`. A fix of a `high` or `medium` defect with
-  no issue opens one first. The fix's pull request body says `Fixes <owner>/<repo>#<N>`.
+  the Severity field, the Origin field or the Should have caught field is missing, or the Origin
+  value is not in the shape the form's Origin placeholder and "Finding the origin" give, it adds it
+  or rewrites it before its first commit: the label with
+  `gh issue edit <N> --add-label escaped-defect`, the fields by editing the body from
+  `gh issue view <N> --json body --jq .body`. A fix of a `high` or `medium` defect with no issue
+  opens one first. The fix's pull request body says `Fixes <owner>/<repo>#<N>`. Should have caught
+  is required only of an issue created on or after 2026-12-31.
 - A lane that fixes a `low` one with no issue of its own, from the cleanup issue or in its open
   pull request, writes its Severity and Origin lines in its pull request body, and completes them
   there when the cleanup line lacks one. It opens no issue for it and does not label the cleanup
@@ -143,9 +160,9 @@ settle it, put `unknown (<why, in one clause>)` in the Origin field.
   `agents/repo-owner/scripts/trust.py check <owner>/<repo>#<N>` prints `accepted` and not
   `trusted author`. The lane never edits its body, because any body edit voids the acceptance. It
   still adds a missing `escaped-defect` label, which is not a body edit. It comments on the issue
-  with the exact text for the form's Severity and Origin fields, asks a member to add them or
-  rewrite the wrong one and then reapply the accepted label, and goes on with the fix without
-  waiting.
+  with the exact text for the form's Severity, Origin and Should have caught fields, asks a member
+  to add them or rewrite the wrong one and then reapply the accepted label, and goes on with the
+  fix without waiting.
 - A lane that fixes a failure of the fleet itself, in nifeos/agent_workflow, adds the scenario that
   would have caught it to `script/rehearsal`, and shows that the scenario fails without the fix.
   When the rehearsal cannot show it, the pull request body says why and proposes the check that the
@@ -154,7 +171,45 @@ settle it, put `unknown (<why, in one clause>)` in the Origin field.
 
 ## Security findings
 
-A bug that breaks a trust boundary or is otherwise a vulnerability is never filed as a public
-issue, labeled or not. It goes through the repository's private security advisory, and its Severity
-and Origin go in the advisory's text. The maintainers count escaped defects
-from the advisories as well as from the label.
+A bug that breaks a trust boundary or is otherwise a vulnerability is never filed with the
+escaped-defect form, labeled or not. It goes through the repository's private security advisory, and
+its Severity and Origin go in the advisory's text. The maintainers count escaped defects from the
+advisories as well as from the label.
+
+Every open security advisory in draft or triage and every open code scanning, Dependabot or secret
+scanning alert is a finding. One rule holds for every finding, our own as well as one that somebody
+else reports: it is private until its fix has merged. No public branch, issue, pull request or
+ledger line speaks of it before that, and this holds for code scanning and Dependabot alerts too.
+A finding still gets a level, an order and an agent: the report itself is the item in the queue, not
+a copy of it. An advisory in nifeos/nife is a held finding until it is published or closed
+(nifeos/record milestone 1003, "Disclosure"); its fix lane follows nifeos/nife's developer-lane
+skill, "A fix lane for a held finding", and nifeos/nife keeps its own route. In a public repository
+outside nifeos/nife, a report is fixed in the private copy GitHub gives its advisory (its temporary
+private fork): the plan, the branch, the code and the reviews stay there until the fix has merged. A
+code scanning or Dependabot alert has no advisory of its own. Before any work on one, open a draft
+advisory in its repository that links the alert, and work it in that advisory's private copy (in
+nifeos/nife, by the developer-lane skill). The draft and the alert are one report: start one lane
+for the two. If the draft cannot be opened, push nothing, and stop and report what was refused.
+Ordinary engineers and reviewers do the work, as for any other security work; no principal is
+involved. GitHub runs no checks in that copy, so the engineer runs every check that the repository
+requires on its own machine, on the exact commit that merges, and records the commands and exits
+there. After the merge, check `main` at once; a red `main` is urgent as always. Until
+nifeos/agent_workflow#1037 has merged, the launcher refuses an engineer in that copy: start no other
+lane for the report, push nothing public, and report the refusal without the text of the report.
+After it has merged, the first report worked this way is one of low severity, which shows whether
+the fleet's access reaches the copy (create, push, pull request, merge); if it does not, stop and
+report what was refused. The pull request of #1037 removes these two sentences or says that the
+trial has passed.
+When the fix has merged, check it on `main` and close
+the report; a false alarm is dismissed with its reason.
+
+A secret scanning alert gets no public issue. It goes to calef at once, because the key must be
+revoked first.
+
+`agents/repo-owner/scripts/security_findings.py` reads every repository of the configured
+organizations for these reports and alerts. It names each repository where a source is off or
+cannot be read, and never counts that as none. Its output names no detail of a finding beyond its
+number, repository, severity and link. A pass runs it at most once an hour, hands each report that
+is the item in the queue and each report ready to close to the repository's owner seat, and writes
+a secret scanning alert to calef at once. `script/orchestrator status` prints how many findings are
+open and the age of the oldest.

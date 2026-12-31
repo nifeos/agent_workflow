@@ -1,0 +1,14 @@
+sonnet 1 a proven pull request starts a senior
+sonnet 12 the exact command
+sonnet 12 the notes above the brief
+sonnet 13 one identity for the session
+sonnet review 1: a plan review runs, with its note
+sonnet review 1: a repeat plan review runs
+sonnet review 1: a repeat plan review of a security lane runs
+sonnet review 2: a security lane is refused
+sonnet review 2: an earlier final review is refused
+sonnet review 2: a final brief is refused
+sonnet review 2: a history that cannot be read is refused
+sonnet review 3: a detached reviewer stays refused
+sonnet review 4: a junior on Sonnet is refused
+sonnet review 5: with no script/review_wait to ask, the start is refused

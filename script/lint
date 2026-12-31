@@ -116,7 +116,7 @@ When `script/hooks/refuse-rule-breaks` exists, it must be executable and pass it
 `script/post_review`, `script/fleet_owner.py`, `script/fleet_claim.py`,
 `script/pull_request_figures`, `script/heavy`,
 `script/short_wait.py`, `script/reproduction`, `script/rework_report`, `script/standard_senior.py`,
-`script/low_risk_review.py`, `script/trial_review.py`, `script/review_wait`, `script/helper`,
+`script/low_risk_review.py`, `script/review_wait`, `script/helper`,
 `script/run_scratch.py`, `script/scratch_sweep`, `script/issue_status`,
 `script/executive_checks` or `script/executive_guard` exists, it must be executable and
 `--selftest` must exit 0, and
@@ -653,21 +653,21 @@ SELFTESTED = (
     "owners", "review_wait", "model_capabilities", "orchestrator", "gh_reads", "stable",
     "stable_worktree", "canary", "close_pull_request", "pull_request_body", "post_review",
     "fleet_owner.py", "fleet_claim.py", "pull_request_figures", "heavy", "helper", "short_wait.py", "reproduction",
-    "rework_report", "standard_senior.py", "low_risk_review.py", "trial_review.py",
+    "rework_report", "standard_senior.py", "low_risk_review.py",
     "scratch_sweep", "run_scratch.py", "issue_status", "executive_checks", "executive_guard",
-    "order_of_work.py")
+    "order_of_work.py", "orchestrator_issue_states.py")
 
 # These are listed modules that run with `python3` and are deliberately not executable. The name
 # `MODULES` is provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#965.
-MODULES = ("order_of_work.py",)
+MODULES = ("order_of_work.py", "orchestrator_issue_states.py")
 
 # The self-tests that take the longest, longest first, each a (name, argument). They start before
 # the others, so that the longest of all does not start last and add its whole time to the run.
 SLOWEST = (("script/orchestrator", "--selftest"),
-           ("script/opencode_junior", "--selftest sonnet-senior"),
-           ("script/opencode_junior", "--selftest hand-off"),
+           ("script/opencode_junior", "--selftest sonnet-senior-6"),
+           ("script/opencode_junior", "--selftest hand-off-10"),
            ("script/canary", "--selftest"),
-           ("script/opencode_junior", "--selftest routes"))
+           ("script/opencode_junior", "--selftest claude-2"))
 # The folder with one list of cases for each part of the self-test of `script/opencode_junior`.
 # Names: `JUNIOR_CASES`, `junior_selftests` and `only_checks` are provisional, minted 2026-12-28
 # (UTC) by lane/690-split-launcher-selftest.
