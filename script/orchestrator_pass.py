@@ -17540,23 +17540,34 @@ def selftest(junior, module, chosen_part):
                 with scratch():
                     world = level_world({3: {'priority': 'High'}})
                     gh = Board(lane(3, comments=[], closes=[3]), world=world)
-                    if kind == 'hand-off':
-                        hand_off(a, 10, pull_request='nifeos/r#3')
-                        r = once(gh=gh)
-                    else:
-                        state = ended('j', minutes=30, pull_request='nifeos/r#3')
-                        gh.open(state)
-                        r = passed(returning(), gh)
+                    board_nodes_calls = []
+                    original = Round.board_nodes
+
+                    def counted(self):
+                        board_nodes_calls.append(1)
+                        return original(self)
+
+                    Round.board_nodes = counted
+                    try:
+                        if kind == 'hand-off':
+                            hand_off(a, 10, pull_request='nifeos/r#3')
+                            r = once(gh=gh)
+                        else:
+                            state = ended('j', minutes=30, pull_request='nifeos/r#3')
+                            gh.open(state)
+                            r = passed(returning(), gh)
+                    finally:
+                        Round.board_nodes = original
                     reads = sum(1 for args in gh.reads
                                 if 'q=' + open_board_text in args)
-                    return (r.code, reads, world.waiting_reads)
+                    return (r.code, reads, world.waiting_reads, len(board_nodes_calls))
 
             # The issue-state step reads the waiting graph once and reuses the one shared board
             # read for both the hand-off and the return.
             if chosen_part == 'reviews':
                 expect('one open pull request reads one shared board and the waiting graph once',
                        [alone('hand-off'), alone('return')],
-                       [(0, 1, 1), (0, 1, 1)])
+                       [(0, 1, 1, 0), (0, 1, 1, 0)])
 
             def review_lines(result, prefix='review '):
                 return [line for line in result.lines if line.startswith(prefix)]
