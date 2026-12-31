@@ -816,8 +816,9 @@ returns `security-plan-review-again` for that same pull request when it would, e
 `review_wait.Failure` is a `Failure` before admission. For a lane role with `args.pull_request`
 and no `--model`, `script/sonnet_fallback.py`'s `read` with `gh_read` and `newest_stop(node,
 stale.wait_author_trusted)` selecting not None gives `('senior-fallback', None)`, else
-`(role, None)`; a read that raises is `Failure(f'the pull request could not be read:
-{collapse(err)}')` before admission, and an untrusted STOP does not select it. Every other role
+`(role, None)`; an empty answer (`pullRequest: null`) is no STOP, an untrusted STOP does not
+select it, and a read that raises is `Failure(f'the pull request could not be read:
+{collapse(err)}')` before admission. Every other role
 returns `(role, None)`. `choose_start(role, args, brief, silent=None)`
 returns `(capability, choice)`: a silent repeat keeps `silent['model']` when it is in `TRAILERS`,
 asks no capability and posts nothing; an explicit `args.model` is kept, with the listed check for
@@ -853,7 +854,8 @@ stored waiting. `WAITING_START_SECONDS = 3600` and `recent_start_waits(now)` rea
 `<session>.waiting` marks from the last hour, one mark for each `(target, agent)` pair, the newest
 for each, oldest first by its `at`, and `run_status` prints after the `refused` line `start wait
 <target> <waiting>`. `clear_start_waits(agent, target)` removes the waiting marks of that target
-and agent when the start is admitted, before `claim_directory`. After admission and
+and agent when a start is admitted, before `claim_directory`, or a continue is admitted, before
+its run. After admission and
 `claim_directory`, directly
 before a foreground run or `detach`, a capability choice (no `--model`, `choice['entry']` not
 None, `args.pull_request` not None and not a reviewer started by `review_wait`) posts
@@ -6182,6 +6184,19 @@ def run_drain(args):
                 orchestrator.release(session, orchestrator.default_state_path())
             except orchestrator.Error as failed:
                 raise Failure(str(failed))
+            if isinstance(err, Failure) \
+                    and str(err).startswith('the pull request could not be read: '):
+                try:
+                    decision = orchestrator.enqueue(orchestrator.default_state_path(),
+                                                    result['request']['args'],
+                                                    result['request']['owner'],
+                                                    result['request']['lane'], str(err))
+                except orchestrator.GateClosed as gate:
+                    raise Refusal(str(gate))
+                except orchestrator.Error as bad:
+                    raise Failure(str(bad))
+                print(f"orchestrator: queued {decision['position']} ({err})")
+                continue
             # A capped or busy entry, or one of a refused senior, is dropped, so that it does not
             # hold the ones behind it.
             if not isinstance(err, (Capped, SeniorRefused, Busy, ClaudeLoginHeld)):
@@ -6989,6 +7004,8 @@ def run_continue(args):
     subject = (stored.get('pull_request') or stored.get('issue') or stored.get('repository')
                or ids.named_item(given) or 'none')
     state_path = orchestrator.default_state_path()
+    wait_target = (stored.get('pull_request') or stored.get('issue')
+                   or stored.get('repository') or args.session)
     if slot is not None:
         senior_owner = owner_of(ids, slot_record['parent'])
         try:
@@ -7001,6 +7018,7 @@ def run_continue(args):
             raise Failure(str(err))
         if not decision['admitted']:
             raise Failure(f"helper not admitted ({decision['reason']}); a helper is never queued")
+        clear_start_waits(role, wait_target)
         try:
             claim_directory(state_path, args.session, args.worktree, True, True, slot=slot)
             agent = agent_of_session(args.session)
@@ -7021,6 +7039,7 @@ def run_continue(args):
             except orchestrator.Error as err:
                 raise Failure(str(err))
             raise
+    clear_start_waits(role, wait_target)
     agent = agent_of_session(args.session)
     if agent is not None:
         write_run(ids, agent, (step, subject, reason))

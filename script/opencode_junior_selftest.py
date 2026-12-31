@@ -11730,10 +11730,10 @@ sys.exit(1)
         reset_outputs()
         write(os.path.join(tmp, 'fail-graphql'), '')
         try:
-            before_states = set(os.listdir(sessions))
+            before_states = {name for name in os.listdir(sessions) if name.endswith('.json')}
             r = run('start', tree, brief_stop, '--parent', 'none', '--agent',
                     'senior-engineer', '--detach', '--pull-request', 'o/r#11')
-            after_states = set(os.listdir(sessions))
+            after_states = {name for name in os.listdir(sessions) if name.endswith('.json')}
         finally:
             os.unlink(os.path.join(tmp, 'fail-graphql'))
         expect('capabilities: a failed read of the STOP refuses the start',
@@ -12268,6 +12268,32 @@ sys.exit(1)
                (r.returncode, r.stderr.split('\n')[0], refused_capture,
                 started.returncode, read_session(listed_session).get('model')),
                (1, refusal, '', 0, FLASH))
+
+        # 32: a queued senior start whose read fails is put back
+        reset_outputs()
+        hold_slot()
+        stop_pr(32)
+        r, _session = start('start', tree,
+                            brief('stop32.md',
+                                  'The event is STOP sonnet-fallback on o/r#32\n'),
+                            '--parent', 'none', '--agent', 'senior-engineer', '--detach',
+                            '--pull-request', 'o/r#32',
+                            AGENT_WORKFLOW_ORCHESTRATOR=one_policy)
+        queue_state = json.loads(read_file(os.path.join(state_home, 'orchestrator.json')))
+        queued_session = queue_state['queue'][0]['args']['session']
+        write(os.path.join(tmp, 'fail-graphql'), '')
+        try:
+            drained = run('drain')
+        finally:
+            os.unlink(os.path.join(tmp, 'fail-graphql'))
+        after = json.loads(read_file(os.path.join(state_home, 'orchestrator.json')))
+        expect('capabilities: a queued senior start whose read fails is put back',
+               (r.returncode, r.stdout.startswith('orchestrator: queued 1'),
+                drained.returncode,
+                drained.stdout.startswith(
+                    'orchestrator: queued 1 (the pull request could not be read: '),
+                [entry['args']['session'] for entry in after.get('queue', [])]),
+               (0, True, 0, True, [queued_session]))
 
 
 def selftest_reap(expect):

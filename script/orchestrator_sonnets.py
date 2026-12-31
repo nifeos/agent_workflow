@@ -836,18 +836,15 @@ def sonnets(round_, passing, free, limit, allowed):
             step.ask(kind, node, entry, 'worktree', event)
             continue
         since = passing.parse_time(entry['since'])
-        if kind == 'opus':
-            model = junior.CLAUDE_OPUS
-        else:
+        if kind != 'opus':
             try:
-                choice = mc.choose('senior-fallback', non_public_work=True)
+                mc.choose('senior-fallback', non_public_work=True)
             except mc.Waiting as waiting:
                 round_.count('sonnet-waits', f'{pull_request} {waiting}')
                 continue
             except mc.Failure as err:
                 round_.count('sonnet-failed', f'{pull_request} {err}')
                 continue
-            model = choice['model']
         runs = sum(1 for state in known
                    if state.get('agent') in junior.LANE_ROLES
                    and state.get('exit') != 'launcher error'
