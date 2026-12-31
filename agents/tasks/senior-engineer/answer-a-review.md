@@ -1,5 +1,16 @@
 ## Review wait and send-back
 
+   An owner with a helper server (`skills/queue/senior.md`, "The owner's session") calls
+   `script/helper review plan` or `review final` and answers the review in its own session: exit 0
+   names the review, which it reads at its URL and answers as below; exit 2 means the reviewer
+   ended and left no review, which it reports and starts no second reviewer for that wait; exit 76
+   means the review still runs, and it runs the same command again at once; exit 4 or 3
+   (`review-queued` or `review-refused`) follows the rules below, which are the safety net for a
+   session without a helper server. On `n = 1` it edits the specification and calls `script/helper
+   review plan` again instead of posting `WAITING plan-review`; on `n = 2` a Flash senior still
+   posts `STOP sonnet-fallback`, releases the owner line and stops; on `n = 3` or more it hands off
+   to a junior as step 6 says, with `script/helper junior`.
+
    A senior whose reviewer start the launcher refuses (Claude Code did not start it, which
    `start` names), or whose `review_wait` prints `review-queued`, which it does when no slot is
    free, or when a Sonnet or Flash run left no review that counts and too little time is left for
@@ -37,7 +48,9 @@
 
 A brief whose first line, after any `Agent:` line, is `plan-review <review URL> <owner>/<repo>#<N>`
 or `final-review <review URL> <owner>/<repo>#<N>` brings you back to the review its wait named;
-take the lane, as `skills/queue/senior.md` says, before any edit.
+take the lane, as `skills/queue/senior.md` says, before any edit. A senior with a helper server gets
+its review result from the `script/helper` call in its own session and goes on as the section above
+says; the return briefs below are the safety net for a bracketed lane without a helper server.
 
 When no further review is due and you still cannot hand off or go on, because you wait for an issue
 or a pull request, first decide whether this pull request can merge a part while it waits. When it

@@ -57,6 +57,19 @@
 5. **Plan and code review.** Two independent reviews cover the work, each gated by its own scope.
    A fresh `pull-request-reviewer` does each, never a fork, and each has one rule: answer every
    finding, or say on the pull request why not, then record the review.
+   An owner with a helper server (`skills/queue/senior.md`, "The owner's session") starts the plan
+   review in its own session with `script/helper review plan <owner>/<repo>#<N> <worktree>` as the
+   last command of its shell call, with no pipe after it. Exit 76 means the review still runs: run
+   exactly the same command again at once, with no other call and no text before it. Exit 0 names
+   the review: answer it in this session. Exit 2 means the reviewer ended and left no review: report
+   it, start no second reviewer for that wait, and end as the definition says for `review-missing`.
+   Exit 4 (`review-queued`) or exit 3 (`review-refused`): post the `WAITING plan-review` line,
+   release the owner line and end, as below. Everything below that starts a reviewer, posts a
+   `WAITING plan-review` line or releases the owner line for a review wait is the safety net for a
+   session without a helper server. After a send-back of `n = 1`, an owner with a
+   helper server edits the specification and calls `script/helper review plan` again in its session
+   instead of posting `WAITING plan-review`; `n = 2` and the rules for `n = 3` or more stay as they
+   are.
    For a Flash lane, or a Sonnet senior that took one over, both reviews are due, whatever the
    scope, unless the work is mechanical (the last paragraph of this step) and is not a security
    lane. Name no `--model`: the model comes from the capability settings (`[models.capabilities]` in the

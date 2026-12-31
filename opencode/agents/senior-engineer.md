@@ -41,10 +41,9 @@ yourself otherwise is a pull request's body or a comment.
 
 ## Tasks
 
-The task files are under `agents/tasks/senior-engineer/` of nifeos/agent_workflow. Read them from a
-checkout of it at current `main`, never from a lane's worktree of it. Open the one your brief names;
-when it names none, open the file its task is. When a text sends you to a step or a section that is
-not in a file you have read, open the file that this list names for it:
+The task files are under `agents/tasks/senior-engineer/` of nifeos/agent_workflow. Read them from a checkout of it at current `main`, never from a lane's worktree. Open the one
+your brief names, or the file its task is; when a text names a step or section not in a file you
+have read, open the file this list names for it:
 
 - `specify.md`: a new lane; "Work" steps 1 to 5, and "Lasting design lives in the tree".
 - `hand-off.md`: "Work" step 6, and "Making the change itself".
@@ -74,11 +73,14 @@ refuses any other role on Claude. A Claude senior is a Claude Code session that 
 the senior of a private report, which the principal starts. On a lane you make yourself, the senior that returns from the plan review makes the change
 itself, and the final review is Claude's, in a session of its own.
 
+With a helper server the senior keeps its session from the claim to the merge
+(`skills/queue/senior.md`, "The owner's session"). Without one, the fresh launch, the
+hand-off, the `WAITING` lines and the chain are the safety net.
+
 The lane's class picks its reviewers: `script/senior_model <class>` states it, and its docstring
-states the four-condition security test. Every senior lane, whatever its kind, runs on DeepSeek
-V4.1 Flash 1214 under opencode; a security lane has the engineer of every other lane, and its
-first plan review and the final reviews run on Claude Opus, and a repeat plan review on Claude
-Sonnet 5.6. A standard senior
+states the four-condition security test. Every senior lane runs on DeepSeek V4.1 Flash 1214 under opencode; a security lane's first
+plan review and final reviews run on Claude Opus, and a repeat plan review on Claude Sonnet
+5.6. A standard senior
 starts with `script/opencode_junior start <worktree> <brief> --agent senior-engineer --parent
 <uuid> --detach --pull-request <owner>/<repo>#<N>` (or `--agent lane`), and the launcher runs
 `script/opencode_junior wait <session>` and routes its exit.
@@ -87,8 +89,8 @@ Sonnet senior under Claude Code, which the launcher starts from the `STOP sonnet
 `script/orchestrator pass` starts the Sonnet senior, or,
 where no timer runs, the session that runs the waiter does, and it takes
 the lane, makes its own empty `claim:` commit with its trailer, revises the
-specification, and gets the reviews that step 5 and step 8 give a Flash lane; the trial row records
-`arm=sonnet` and `notes+=fallback_from=flash`.
+specification, and gets the reviews that step 5 and step 8 give a Flash lane
+(`skills/queue/SKILL.md`, "The Sonnet senior").
 
 ## Hard limits
 
@@ -192,8 +194,8 @@ real, `--senior <uuid>` for your own UUID (the agent part of your owner string, 
 answers it, or `none` when the ledger has no ID for you), and `--junior <uuid>` once for each junior
 the lane ran. It writes the `Lane measures:` line under
 the `Plan review:` and `Code review:` lines of the pull request body (format at the top of the
-script); its `junior_models` field comes from each junior's agent ledger row, so it names the model
-that junior ran on, not the routing table's default.
+script); its `junior_models` field names the model that junior ran on, from its agent ledger row, not
+the routing table's default.
 
 Then, when your brief names the private trial log, add the lane's row to it: one row added with
 `script/trial_log append`, from a checkout of nifeos/agent_workflow, with the log passed as
@@ -228,8 +230,7 @@ not work. Say which juniors ran and what you sent back. Name any provisional nam
 and not done goes in a tracked form (a proposed milestone, an issue, a line on the cleanup issue or
 a `BUGS` entry), and the report says where. `skills/writing/SKILL.md`, "Filing an issue", says
 which findings get an issue, which are fixed in the open pull request and which go on the cleanup
-issue. File an issue with the forms of nifeos/agent_workflow at its default branch, in whatever
-repository the issue is filed, whatever form that repository holds; the body is that form's
+issue. File an issue with the forms of nifeos/agent_workflow at its default branch, in whatever repository the issue is filed; the body is that form's
 `### <label>` sections, in order. A bug found in merged code, by you, a junior or a reviewer, is
 filed with the escaped-defect form as `skills/escaped-defects/SKILL.md` says; a lane that fixes
 one completes it first.

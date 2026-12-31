@@ -673,8 +673,9 @@ received, written by the helper server. A helper junior's end with no event writ
 `helper_of`, `helper_delivered`, `HELPER_OWNER_NOTE` and the helper junior's slot paths are
 provisional, minted 2026-12-30 (UTC) by lane/891-junior-helper.
 
-HELPERS IN A SLOT. With `helpers_per_slot` over 0 in the host's policy (`script/orchestrator.py`),
-`serves_helpers` is true for a detached role of `LANE_ROLES` with no seat: the opencode senior or
+HELPERS IN A SLOT. `helpers_per_slot` is 2 when absent in the host's policy (`script/orchestrator.py`),
+so the fleet runs with helper servers on; a host turns them off with `helpers_per_slot = 0`. Over
+0, `serves_helpers` is true for a detached role of `LANE_ROLES` with no seat: the opencode senior or
 lane, or the Claude Sonnet senior of a `STOP sonnet-fallback` lane; no senior runs on Claude Opus.
 `launch` starts the helper server beside it (`start_helper_server`: `[sys.executable, '-I',
 <script/helper>, 'serve', <session>]` with standard input and output from `/dev/null`, for at most
@@ -683,8 +684,10 @@ a row; a `continue` has no row and gets no server. It swallows every failure and
 stderr, which is `<session>.launcher`, and a senior never fails to start because of it.
 `launcher_notes(..., helper=False)` gives those sessions `HELPER_NOTE` (the `script/helper review`,
 junior, fix and watch calls, their exits and the path of `script/helper`) right before
-`SCRATCH_NOTE`. A detached senior or lane with a helper server gets its `--timeout` as one of
-quiet: each growth of its log moves the deadline to `--timeout` seconds ahead.
+`SCRATCH_NOTE`. That senior keeps its session and its slot from the claim to the merge (README,
+"Bracketed lanes"): it calls `review`, `junior`, `fix` and `watch` in its session and routes each
+watch event itself. Its `--timeout` is one of quiet: each growth of its log moves the deadline to
+`--timeout` seconds ahead.
 `helper_limit` reads
 `helpers_per_slot` as `token_ceiling` reads `session_tokens`. The names `--slot`, `helper_limit`,
 `serves_helpers`, `start_helper_server`, `HELPER_NOTE`, `HELPER_PATH`, the `helper` line and
@@ -1275,7 +1278,7 @@ orchestrator's queue is machine-local and its disk prune runs a policy command, 
 part of what a machine trusts. A `continue` with `--model` records that model in the state file of
 the session, when it has one, and later `continue`s of the session run on it. A helper owner's time
 limit is one of quiet, so a command that writes nothing to its log for `--timeout` seconds ends the
-run. The junior's row is minted before opencode
+run. A watch of the helper server is not counted in `helpers_per_slot`. The junior's row is minted before opencode
 starts, so a junior whose opencode fails to start, or whose detached launcher fails, keeps a row
 with no session behind it. The ledger is the machine's: a junior's senior is in it only when both
 run on the same machine. A read-only role holds no `shell`, so it cannot run a command to reach a
@@ -1562,21 +1565,27 @@ SCRATCH_NOTE = ("Launcher note (script/opencode_junior): TMPDIR is this run's ow
                 'Put a clone or a worktree that must outlive the run, such as the one a lane works '
                 'in, outside it: no run starts and no junior is handed off in a scratch folder.')
 # Name: provisional, minted 2026-12-29 (UTC) by lane/772-slot-is-an-issue.
-HELPER_NOTE = ("Launcher note (script/opencode_junior): this session can get a review without "
-               'ending. This replaces what a note above or your definition says about starting a '
-               'reviewer and about posting WAITING plan-review or WAITING final-review. Take the '
-               'lane first, so that the pull request names your owner string. Then run `{helper} '
-               'review plan <owner>/<repo>#<N> <worktree>`, or `final` in place of `plan`, as the '
-               'last command of its shell call, with no pipe after it. Exit 76 means that the '
-               'review still runs: run exactly the same command again at once, with no other call '
-               'and no text before it. Exit 0 names the review: answer it in this session. Exit 2 '
-               'means that the reviewer ended and left no review: report it. At any other exit, do '
-               'what your definition says. With the same setting you can also have a junior carry '
-               'out a brief with `{helper} junior <owner>/<repo>#<N> <worktree> <brief-file>`, and '
-               'send the same junior a fix with `{helper} fix <owner>/<repo>#<N> <worktree> '
-               '<message-file>`; each returns the junior\'s report, its commits and its list of '
-               'commands, exits 76 while it runs (call it again at once), and leaves the lane\'s '
-               'owner yours.')
+HELPER_NOTE = ("Launcher note (script/opencode_junior): this session has a helper server and "
+               'keeps the lane from the claim to the merge. This replaces what a note above or '
+               'your definition says about ending on a WAITING line, starting a reviewer, or '
+               'handing a junior off. Take the lane first, so that the pull request names your '
+               'owner string. Run each call as the last command of its shell call, with no pipe '
+               'after it; exit 76 means it still runs: run exactly the same command again at once, '
+               'with no other call and no text before it. `{helper} review plan '
+               '<owner>/<repo>#<N> <worktree>` and `final` in place of `plan`: exit 0 names the '
+               'review, answer it in this session; exit 2 means the reviewer ended and left no '
+               'review, report it; at any other exit do what your definition says. `{helper} '
+               'junior <owner>/<repo>#<N> <worktree> <brief-file>` runs a junior, and `{helper} '
+               'fix <owner>/<repo>#<N> <worktree> <message-file>` sends it a message; each '
+               'returns the junior\'s report, its commits and its commands, and leaves the lane\'s '
+               'owner yours. `{helper} watch <owner>/<repo>#<N> <worktree>` runs `script/pr_wait` '
+               'and returns its line and exit status: 0 merged, 2 an event, 1 a failure. Stay in '
+               'this session: answer each result, route each watch event as your definition says, '
+               'call `watch` again while the pull request is not merged, and release the owner '
+               'line and end only when the lane is merged, on a stop, an ask or a wait your '
+               'definition gives for what you cannot do, or on a hold that "Ready and arm" names, '
+               'after which you do not call `watch`. A new senior takes the lane only when the '
+               'session is lost, is over the token ceiling or has to change its model.')
 # Name: provisional, minted 2026-12-30 (UTC) by lane/891-junior-helper.
 HELPER_OWNER_NOTE = ("Launcher note (script/opencode_junior): your own owner string is "
                      'opencode@{host}/{agent}. The lane\'s owner is {owner}, the senior that '

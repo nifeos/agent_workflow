@@ -1,7 +1,15 @@
 9. **Finish.** Confirm the remote head is the commit you reviewed (`git ls-remote` against
    `git rev-parse HEAD`). Reply on each review thread and resolve every thread whose finding is
    answered, as "Review threads" says. Then mark the pull request ready and arm it, as "Ready and
-   arm" says, unless something named there withholds it. Release the lane (owner `none`, with the
+   arm" says, unless something named there withholds it. An owner with a helper server
+   (`skills/queue/senior.md`, "The owner's session") keeps the owner line: it calls `script/helper
+   watch <owner>/<repo>#<N> <worktree>` as the last command of its shell call, with no pipe after
+   it, routes each event the watch returns in this session by "Routing for a senior", as "The
+   owner's session" says. On `merged` it does what a merge leaves (below), releases the lane (owner
+   `none`, with the time) as the last edit to the body, and reports the merge, ending with no
+   `WAITING` line. Exit 76 means the watch still runs: run the same command again at once. The
+   release before the merge and the `WAITING` line below are for a session without a helper server,
+   or one that cannot go on. Release the lane (owner `none`, with the
    time) as the last edit to the body. End with
    `WAITING [<owner>/<repo>:]<run_id>... on <what>`.
 
@@ -148,10 +156,13 @@ ready <N>`, then the row's command, then confirm that the pull request is armed 
 Route a refusal or a failed check by "Routing for a senior" there. Where
 the row waits for the ready run (nifeos/nife):
 
-- under Claude Code, run `script/pr_wait <owner>/<repo>#<N> --timeout 3000` in the background after
+- under Claude Code with no helper server, run `script/pr_wait <owner>/<repo>#<N> --timeout 3000` in the background after
   `gh pr ready <N>`, keep the owner line, and arm when it prints `unarmed`;
-- under opencode nothing wakes you, so you cannot wait. After `gh pr ready <N>`, release the owner
-  line and post a comment whose last line is `WAITING watch <owner>/<repo>#<N>`, and end with that
-  line. Whoever launched you starts the watch run, which arms the pull request.
+- an owner with a helper server keeps the owner line and calls `script/helper watch
+  <owner>/<repo>#<N> <worktree>` after `gh pr ready <N>`; on the `unarmed` event it arms the pull
+  request as the row says and then watches on. An opencode senior without a helper server cannot
+  wait: after `gh pr ready <N>`, release the owner line and post a comment whose last line is
+  `WAITING watch <owner>/<repo>#<N>`, and end with that line; whoever launched you starts the watch
+  run, which arms the pull request.
 
 Nobody arms a pull request that Dependabot opened by this section.
