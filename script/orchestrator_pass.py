@@ -5113,7 +5113,7 @@ class Round:
                 if not self.lane_starts(scripts, reference, issue):
                     continue
                 if not self.read(self.junior.github_clear, repository, issue['number'],
-                                 self.gh_read):
+                                 self.gh_read, self.trust(scripts)):
                     continue
             except ReadFailed as err:
                 self.count('main-red-unread', f'{reference} {err}')
@@ -5452,7 +5452,7 @@ class Round:
             attempts += 1
             try:
                 clear = self.read(self.junior.github_clear, issue['repository'],
-                                  issue['number'], self.gh_read)
+                                  issue['number'], self.gh_read, self.trust(scripts))
             except ReadFailed as err:
                 self.count('unblock-unread', f'{issue["ref"]} {err}')
                 continue
@@ -5572,7 +5572,8 @@ class Round:
                     # the probe's time does not move when a `Blocked-by:` line in text goes
                     entries.pop(reference, None)
                     continue
-                found = self.read(scripts.deps.read_refusals, repository, number, self.gh_read)
+                found = self.read(scripts.deps.read_refusals, repository, number, self.gh_read,
+                                  self.trust(scripts))
                 parts = []
                 if found:
                     parts = scripts.deps.merged_parts(found, self.junior.LEDGER_OWNERS)
@@ -6571,7 +6572,10 @@ def selftest(junior, module, chosen_part):
                     'blockedBy': {'nodes': [{'state': state}
                                             for state in repo['native'].get(number, ())]},
                     'closedByPullRequestsReferences': {
-                        'nodes': [{'state': state}
+                        'nodes': [{'state': state, 'number': 1,
+                                   'isCrossRepository': False,
+                                   'repository': {'nameWithOwner': name},
+                                   'author': {'__typename': 'User', 'login': 'm'}}
                                   for state in repo['closers'].get(number, ())]},
                     'timelineItems': {'nodes': [{'source': pull}
                                                 for pull in repo['parts'].get(number, [])]}}}}})
@@ -6908,13 +6912,13 @@ def selftest(junior, module, chosen_part):
                      'actor': {'login': 'm', 'type': 'User'}, 'app': False}
                     for label in labels]
 
-        def refusals(self, name, number, _run):
+        def refusals(self, name, number, _run, _trusted=None):
             self.test_4.append([number])
             if number in self.repos[name].get('broken', ()):
                 raise shipped.deps.Failure('boom')
             return self.repos[name].get('refused', {}).get(number, [])
 
-        def read_refusals_of(self, name, numbers, _run):
+        def read_refusals_of(self, name, numbers, _run, _trusted=None):
             self.test_4.append(list(numbers))
             if set(numbers) & set(self.repos[name].get('broken', ())):
                 raise shipped.deps.Failure('boom')
@@ -9561,6 +9565,8 @@ def selftest(junior, module, chosen_part):
                 when = (merged or ago(hours=30)) if state == 'MERGED' else None
                 return {'number': number, 'state': state, 'headRefName': 'lane/x',
                         'body': f'**Lane:** `lane/x`\n\nPart of {issue}', 'mergedAt': when,
+                        'isCrossRepository': False,
+                        'author': {'__typename': 'User', 'login': 'm'},
                         'repository': {'nameWithOwner': repo}}
 
             def parted(**fields):
@@ -10373,7 +10379,8 @@ def selftest(junior, module, chosen_part):
                     'o/a', ready=[], assigned={7: {'comments': [], 'assignees': ('m',)}},
                     parts={7: [{'number': 24, 'state': 'OPEN', 'headRefName': 'lane/7-x',
                                 'body': '**Lane:** `lane/7-x`\n\nPart of o/a#7',
-                                'mergedAt': None, 'repository': {'nameWithOwner': 'o/a'}}]})
+                                'mergedAt': None, 'isCrossRepository': False,
+                                'repository': {'nameWithOwner': 'o/a'}}]})
                 expect('pass lapsed claim open lane pull does not seat',
                        second_round(world), ([], ['no-work 1']))
 
@@ -22796,7 +22803,8 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                 untrusted = refused_as('the label security was not set by a trusted account')
                 unset = refused_as('no event shows who set the label security')
                 part_of = {'state': 'OPEN', 'body': '**Lane:** x\n\nPart of #1\n', 'number': 9,
-                           'headRefName': 'x', 'repository': {'nameWithOwner': 'o/r'}}
+                           'headRefName': 'x', 'isCrossRepository': False,
+                           'repository': {'nameWithOwner': 'o/r'}}
                 expect('issue proof: a sound issue', proved(ProofGh()), (None, set_at, 1))
                 expect('issue proof: labelled by a wait bot',
                        proved(ProofGh(events=[event('nifeos-agents[bot]')])), (None, set_at, 1))
