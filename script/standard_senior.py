@@ -196,7 +196,7 @@ def selftest():
                 'labels': [{'name': name} for name in labels]}
 
     def proved(one, verdict='trusted', found=(), edges=(), withheld=(), fails=False):
-        def refusals(_repository, _number, _run):
+        def refusals(_repository, _number, _run, _trusted=None):
             if fails:
                 raise OSError('gh: no')
             return list(found)
