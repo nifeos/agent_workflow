@@ -1088,7 +1088,7 @@ An issue is launchable when all six tests hold. The action scripts are in
    line for each thing that refuses the issue. An exit 1 is a read that failed, and refuses it too.
 
    - `blockedBy`: an open blocker that GitHub records.
-   - `closedBy`: an open pull request that closes it, or a merged pull request that closes it,
+   - `closedBy`: an open pull request that closes it, or a merged one,
      unless the issue was reopened after that merge and is open.
    - `<owner>/<repo>#<M> OPEN` or `<owner>/<repo>#<M> MERGED`: a lane pull request, in any
      repository, whose body says `Part of #<N>` or `Part of <owner>/<repo>#<N>`. The bare form counts
@@ -1100,9 +1100,9 @@ An issue is launchable when all six tests hold. The action scripts are in
      request's bundle ("Bundles"): ask for neither, and leave the issue until the pull request
      merges or closes.
 
-   A lane pull request is one whose body's first line is the owner line (`skills/queue/senior.md`,
-   "The owner line"). One that only mentions the issue does not refuse it. `deps.py`'s docstring has
-   the whole rule and the forms of `Part of` that count.
+   A lane pull request's first line is the owner line (`skills/queue/senior.md`, "The owner line"). A
+   mention does not refuse. A fork's or other repository's pull request refuses only by a trusted
+   author, or as a merged `closedBy` of this one. See the `deps.py` docstring.
 
    When only merged lane pull requests refuse an issue, `triage.py ready` ends its line with
    `merged part:` and them. It marks neither the cleanup issue nor an issue that a pull request
