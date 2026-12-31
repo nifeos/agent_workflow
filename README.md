@@ -2391,7 +2391,9 @@ out. `--repository <owner>/<repo>` reads that repository only.
 A pull request whose lane line names another fleet is skipped unless no open pull request of that
 fleet, by a trusted author, has activity or an owner `since` later than 120 minutes before now
 (`ACTIVITY_MINUTES` of `script/orchestrator_handover.py`); it is then listed `release (fleet idle)`,
-never when armed, in its merge queue or held. With `--repository` no `fleet idle` line is listed.
+never when armed, in its merge queue or held. A ready one whose review threads are unresolved or
+unread is listed `threads-open` or `orchestrator (review threads unread)` instead. With
+`--repository` no `fleet idle` line is listed.
 On that route the shepherd runs `script/orchestrator handover --to <this host's fleet>
 <owner>/<repo>#<N>` before its own writes, and acts on no other pull request of another fleet.
 
@@ -2403,16 +2405,21 @@ its pull request does not exist, or for an owner `none` whose review wait is
 answered, `sonnet` for an owner `none` whose pull request proves a Sonnet senior due, `review` for
 an owner `none` whose newest wait is an unanswered `plan-review` or `final-review` wait,
 `junior-start` for an owner that is the junior of a hand-off waiting on this machine, `arm` for a
-ready pull request nobody armed, `release` for an owner on another host that has gone stale (a live
-one there reads `leave`) or for a pull request of another fleet whose fleet is idle (`fleet idle`),
-and `orchestrator` for everything else, including an owner running for
-longer than `--running-minutes` (default 180), since an end event can be lost. An answered review
-wait prints `answered` before `waiting` and routes `new-lane` when its owner has ended or is
-`none`, unless the pull request is ready to arm, which routes `arm`. The rules are at the top of the
-script.
+ready pull request nobody armed, `threads-open` for a ready pull request with an unresolved review
+thread, `release` for an owner on another host that has gone stale (a live one there reads `leave`)
+or for a pull request of another fleet whose fleet is idle (`fleet idle`), and `orchestrator` for
+everything else, including a ready pull request whose review threads cannot be read (`review
+threads unread`), and an owner running for longer than `--running-minutes` (default 180), since an
+end event can be lost. A ready pull request whose route would arm it (`arm`, or a `release` the
+shepherd arms after releasing) has its review threads read before that route is printed. An
+answered review wait prints `answered` before `waiting` and routes `new-lane` when its owner has
+ended or is `none`, unless the pull request is ready to arm, which routes `arm`. The rules are at
+the top of the script.
 
-It runs one GraphQL search, about 3 points per 50 pull requests, and at most one member-list read
-for each trusted organization, reads the owner state from this machine's files, and changes nothing.
+It runs one GraphQL search, about 3 points per 50 pull requests, one `THREADS_QUERY` GraphQL read
+per ready pull request it would arm (one call per 100 review threads, stopping at the first
+unresolved), and at most one member-list read for each trusted organization, reads the owner state
+from this machine's files, and changes nothing.
 
 ## The ownership table
 

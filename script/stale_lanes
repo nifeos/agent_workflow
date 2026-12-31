@@ -48,9 +48,10 @@ its checks do, in two more cases:
   for a review nobody has answered. Held means a label in `HOLD_LABELS`, or a body line that opens
   `Do not mark this pull request ready`, `Held on` or `Blocked-by:`, or `Blocked on` or `Blocked by`
   and an issue or a pull request, even one inside a fenced code block. Such a pull request is
-  listed whatever its review threads hold: the route is `arm` only when the thread read finds none
-  unresolved, `threads-open` when any is unresolved, and `orchestrator` with cause `review threads
-  unread` when the read fails.
+  listed whatever its review threads hold: when it would be armed (`arm`, or a `release` after
+  which the shepherd arms it), the route is `arm` or `release` only when the thread read finds
+  none unresolved, `threads-open` when any is unresolved, and `orchestrator` with cause `review
+  threads unread` when the read fails.
 
 Armed means a merge-queue entry or a non-null `autoMergeRequest`. One with a remote owner is not
 listed while it can still move: it has a merge-queue entry, or auto-merge is set and a check on the
@@ -125,12 +126,15 @@ matches gives the route and the cause printed in parentheses:
 Eleven routes come before or between the numbered rules:
 
 - before rule 1, a pull request that is ready to arm is `arm`, `ready clean unarmed`, whoever owns
-  it, unless its owner is remote and stale. A pull request that would be `arm` has its review
-  threads read first: any unresolved thread is `threads-open`, `unresolved review thread`, and a
-  failed read is `orchestrator`, `review threads unread`, both instead of `arm`;
+  it, unless its owner is remote and stale. A ready pull request whose route would arm it, `arm`
+  or a `release` after which the shepherd arms it, has its review threads read first: any
+  unresolved thread is `threads-open`, `unresolved review thread`, and a failed read is
+  `orchestrator`, `review threads unread`, both instead of `arm` or `release`;
 - between rules 1 and 2, one whose owner is remote and stale is `release`, `owner remote idle`,
   ready to arm or not: the shepherd releases the owner and arms it in the same turn, unless another
-  account edited a comment;
+  account edited a comment. A ready one has passed the thread read above, and an unresolved thread
+  or a failed read routes `threads-open` or `orchestrator (review threads unread)` instead of
+  `release`;
 - between rules 4 and 5, first, one with such an edited comment is `orchestrator`, `a comment was
   edited by another account`, unless its owner is remote and not stale; it is never `arm`. A member
   deletes the comment, or edits it to vouch for its text;
@@ -224,14 +228,14 @@ It shares one API budget with every agent and script on the account, so:
    that looks ready to arm does, or when one with a remote owner has any comment or review, it also
    makes one member-list read for each trusted organization, once per run.
    The fleet activity that `fleet idle` reads comes from those same nodes, with no further GitHub
-   read. After the routes are chosen, each pull request that would otherwise print `arm` costs one
-   more GraphQL read, `THREADS_QUERY`,
+   read. After the routes are chosen, each ready pull request whose route would arm it (`arm`, or a
+   `release` after which the shepherd arms it) costs one more GraphQL read, `THREADS_QUERY`,
    `repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{isResolved}}}}`,
    one `gh api graphql` call per 100 threads (one connection), stopping at the first unresolved
-   thread; no pull request that would not print `arm` costs one. The search
+   thread; no pull request that would not be armed costs one. The search
    stays with the login under `script/gh_reads.py` because a search is not moved; this repository
    query moves to the `github-reads` token where that program puts it. A failed or malformed thread
-   read routes that pull request `orchestrator (review threads unread)`, never `arm`.
+   read routes that pull request `orchestrator (review threads unread)`, never `arm` or `release`.
 2. It does not poll and does not loop on a timer: it runs once and exits.
 3. It reads the owner state from this machine's files, with no network call, and changes nothing.
 
@@ -250,12 +254,13 @@ sweep's included, keeps a dead one for two hours more. A remote owner whose line
 `since`, or an owner whose state `script/owner_state` cannot read, reads `unknown` and routes to the
 orchestrator. A hold line still holds after its item closes, and prose or an example that opens a
 line with `Held on` holds too, inside a fenced code block as well. Review threads are read only for
-a pull request that would otherwise print `arm`, one `reviewThreads(first:100,after:$after)` page
-at a time and stopping at the first unresolved thread; a pull request that is not ready to arm
-costs no thread read. Only `isResolved` is read, so an outdated thread that is unresolved still
-withholds arming. A failed or malformed thread read prints `orchestrator (review threads unread)`
-instead of `arm`, because the sweep must not arm on a thread list it did not read; that fail-closed
-route is why a failed read never leaves `arm` standing. `mergeStateStatus` can read UNKNOWN while
+a ready pull request whose route would arm it (`arm`, or a `release` after which the shepherd arms
+it), one `reviewThreads(first:100,after:$after)` page at a time and stopping at the first unresolved
+thread; a pull request that is not ready to arm costs no thread read. Only `isResolved` is read, so
+an outdated thread that is unresolved still withholds arming. A failed or malformed thread read
+prints `orchestrator (review threads unread)` instead of `arm` or `release`, because the sweep must
+not arm on a thread list it did not read; that fail-closed route is why a failed read never leaves
+`arm` or a ready `release` standing. `mergeStateStatus` can read UNKNOWN while
 GitHub computes it, and that pull request waits for the next run. The routes
 are only as exact as `script/owner_state` (its BUGS). An owner string in a WAITING reason is read
 only from the reason's last WAITING line. A review with an empty body, such as a reply to an inline
@@ -645,23 +650,31 @@ def route(owner, owner_state, waited, running_minutes, reason=None, answered=Fal
     ready to arm; `sonnet` is true when it waits for a Sonnet senior; `fleet_idle` is true for a
     pull request of another fleet whose fleet is idle, which routes `release` with cause
     `fleet idle` before every other rule. `threads_open` and `threads_unread` are the result of
-    the review-thread read that `collect` makes only for a pull request that would otherwise
-    route `arm`: `threads_open` true when any thread is unresolved, `threads_unread` true when
-    the read failed, and either withholds `arm`.
+    the review-thread read that `collect` makes only for a ready pull request whose route would
+    be `arm` or `release` and which would be armed (`arm` true): `threads_open` true when any
+    thread is unresolved, `threads_unread` true when the read failed, and either withholds that
+    route in favour of `threads-open` or `orchestrator`.
     """
-    state, minutes, here, top_level = owner_state
-    if fleet_idle:
-        return ('release', 'fleet idle')
-    if arm and not stale_remote:
+    def withheld():
         if threads_unread:
             return ('orchestrator', 'review threads unread')
-        if threads_open:
-            return ('threads-open', 'unresolved review thread')
+        return ('threads-open', 'unresolved review thread')
+
+    state, minutes, here, top_level = owner_state
+    if fleet_idle:
+        if arm and (threads_unread or threads_open):
+            return withheld()
+        return ('release', 'fleet idle')
+    if arm and not stale_remote:
+        if threads_unread or threads_open:
+            return withheld()
         return ('arm', 'ready clean unarmed')
     for name, (wstate, wminutes, _, _) in waited:
         if wstate == 'running' and (wminutes is None or wminutes < running_minutes):
             return ('leave', f'waits on {name} running')
     if stale_remote:
+        if arm and (threads_unread or threads_open):
+            return withheld()
         return ('release', 'owner remote idle')
     if state == 'running' and (minutes is None or minutes < running_minutes):
         return ('leave', 'owner running')
@@ -811,8 +824,9 @@ def assess(node, now, minutes, local_host=None, fleet_time=None, foreign=False):
     `fleet_time` is not None and under `REMOTE_MINUTES` old, when it has a merge-queue entry or
     auto-merge, or when `is_held` is true; otherwise its idle time comes from `fleet_time`, or
     `REMOTE_MINUTES` when that is None, it keeps the trusted-author test and the edited-comment
-    and reason rules, without the quiet, arm, Sonnet or owner `none` rules, and its
-    `remote`, `stale_remote`, `arm` and `sonnet` fields are False with `fleet_idle` true.
+    and reason rules, without the quiet, Sonnet or owner `none` rules, and its
+    `remote`, `stale_remote` and `sonnet` fields are False with `fleet_idle` true; its `arm` field
+    is true when it is ready to arm once released.
     """
     if not node.get('number'):
         return None
@@ -845,8 +859,9 @@ def assess(node, now, minutes, local_host=None, fleet_time=None, foreign=False):
         waited = waited_owners(line, owner)
         if names_itself(line, target):
             line, answered = SELF_WAIT, False
+        arm = is_armable(node) and (answered or review_wait(line) is None)
         reason = cut_reason(line)
-        return (target, owner, idle, reason, waited, answered, False, False, False, False, True)
+        return (target, owner, idle, reason, waited, answered, False, False, arm, False, True)
     remote, stale_remote = remote_owner_state(owner, node, commit, now, local_host)
     queued = node.get('mergeQueueEntry') is not None
     moving = checks_running(commit) or node.get('mergeStateStatus') in ('CLEAN', 'UNKNOWN')
@@ -942,8 +957,9 @@ def collect(fetch, now, minutes, states, running_minutes, hand_offs=dict, local_
 
     `threads(target)` returns true when the pull request `target` has an unresolved review thread,
     false when every thread is resolved, and raises when the threads cannot be read; with None
-    every `arm` route is withheld as unread. It is called only for a pull request whose route would
-    otherwise be `arm`, once per such pull request, and a failed read routes it `orchestrator
+    every route that would arm a ready pull request is withheld as unread. It is called only for a
+    ready pull request whose route would otherwise be `arm` or `release` (one the shepherd arms
+    after releasing it), once per such pull request, and a failed read routes it `orchestrator
     (review threads unread)`.
     """
     nodes = []
@@ -1014,7 +1030,7 @@ def collect(fetch, now, minutes, states, running_minutes, hand_offs=dict, local_
                           set_aside=waiting.get((owner, None)), fleet_idle=fleet_idle)
         route_name, cause = route(owner, known.get(owner, unknown), waited_states,
                                   running_minutes, **route_args)
-        if route_name == 'arm':
+        if arm and route_name in ('arm', 'release'):
             threads_open = threads_unread = False
             if threads is None:
                 threads_unread = True
@@ -2155,12 +2171,36 @@ def selftest():
     recent = '2026-12-13T11:30:00Z'
     actions = {'__typename': 'Bot', 'login': 'github-actions'}
 
+    thread_calls = []
+
+    def threads_reader(unresolved=(), fails=False):
+        def read(target):
+            thread_calls.append(target)
+            if fails:
+                raise RuntimeError('no review threads')
+            return target in unresolved
+        return read
+
     label = 'a remote owner idle past 2 hours is released'
     check(49, label, listed(far()), by_remote(150, released))
     check(49, f'{label}, its checks running', listed(far(
         rollup=rollup(check_runs=[('IN_PROGRESS', 1)]))), by_remote(150, released))
     check(49, f'{label}, ready to arm', listed(ready(
         remote_line, committedDate='2026-12-13T09:30:00Z')), by_remote(150, released))
+    check(49, f'{label}, ready to arm with an unresolved review thread', listed(ready(
+        remote_line, committedDate='2026-12-13T09:30:00Z'),
+        threads=threads_reader({target})),
+        by_remote(150, 'threads-open (unresolved review thread)'))
+    check(49, f'{label}, ready to arm with a failed thread read', listed(ready(
+        remote_line, committedDate='2026-12-13T09:30:00Z'),
+        threads=threads_reader(fails=True)),
+        by_remote(150, 'orchestrator (review threads unread)'))
+    check(49, f'{label}, ready to arm with an unresolved thread, direct route', route(
+        'claude-code@patagonia/a1', st('unknown'), [], 180, remote=True, stale_remote=True,
+        arm=True, threads_open=True), ('threads-open', 'unresolved review thread'))
+    check(49, f'{label}, ready to arm with unread threads, direct route', route(
+        'claude-code@patagonia/a1', st('unknown'), [], 180, remote=True, stale_remote=True,
+        arm=True, threads_unread=True), ('orchestrator', 'review threads unread'))
     check(49, f'{label}, since with seconds', listed(far(
         remote_line.replace('09:00Z', '09:00:00Z'))), by_remote(150, released))
     check(49, 'not when it is armed', listed(far(
@@ -2239,6 +2279,24 @@ def selftest():
     check(60, 'fleet idle routes release before arm',
           route('none', st('ended', None), [], 180, arm=True, fleet_idle=True),
           ('release', 'fleet idle'))
+    check(60, 'a ready fleet idle with an unresolved thread routes threads-open',
+          route('none', st('ended', None), [], 180, arm=True, fleet_idle=True,
+                threads_open=True), ('threads-open', 'unresolved review thread'))
+    check(60, 'a ready fleet idle with unread threads routes the orchestrator',
+          route('none', st('ended', None), [], 180, arm=True, fleet_idle=True,
+                threads_unread=True), ('orchestrator', 'review threads unread'))
+    ready_foreign = far(body=foreign_line(), committed='2026-12-13T09:30:00Z',
+                        isDraft=False, mergeStateStatus='CLEAN',
+                        rollup=rollup(check_runs=[('SUCCESS', 3)]))
+    check(60, 'a ready foreign lane of an idle fleet with resolved threads',
+          listed(ready_foreign, threads=threads_reader()),
+          [f'nifeos/nife#1 none idle 150m {fleet_idle}'])
+    check(60, 'a ready foreign lane of an idle fleet with an unresolved thread',
+          listed(ready_foreign, threads=threads_reader({target})),
+          [f'nifeos/nife#1 none idle 150m threads-open (unresolved review thread)'])
+    check(60, 'a ready foreign lane of an idle fleet with a failed thread read',
+          listed(ready_foreign, threads=threads_reader(fails=True)),
+          [f'nifeos/nife#1 none idle 150m orchestrator (review threads unread)'])
 
     check(61, 'a foreign lane whose author is not trusted',
           listed(far(body=foreign_line(), committed='2026-12-13T09:30:00Z', author=stranger)),
@@ -2328,16 +2386,6 @@ def selftest():
     check(54, "the agents App's own is released", listed(far(author=agents_app)),
           by_remote(150, released))
 
-    thread_calls = []
-
-    def threads_reader(unresolved=(), fails=False):
-        def read(target):
-            thread_calls.append(target)
-            if fails:
-                raise RuntimeError('no review threads')
-            return target in unresolved
-        return read
-
     check(62, 'an arm candidate with an unresolved review thread',
           listed(ready(), threads=threads_reader({target})),
           ['nifeos/nife#1 none idle 5m threads-open (unresolved review thread)'])
@@ -2347,8 +2395,9 @@ def selftest():
           listed(ready(), threads=threads_reader(fails=True)),
           ['nifeos/nife#1 none idle 5m orchestrator (review threads unread)'])
     thread_calls.clear()
-    listed(ready(isDraft=True), threads=threads_reader())
-    check(62, 'a non-arm candidate reads no review threads', list(thread_calls), [])
+    lines = listed(far(), threads=threads_reader())
+    check(62, 'a listed non-arm candidate reads no review threads',
+          (lines, list(thread_calls)), (by_remote(150, released), []))
     thread_calls.clear()
     listed(ready(), threads=threads_reader())
     check(62, 'an arm candidate reads its review threads once', list(thread_calls), [target])
@@ -2358,7 +2407,11 @@ def selftest():
 
         def run(cmd, **kw):
             calls.append(cmd)
-            page = pages[min(len(calls) - 1, len(pages) - 1)]
+            after = next((part.partition('=')[2] for part in cmd
+                          if part.startswith('after=')), None)
+            if after not in pages:
+                return subprocess.CompletedProcess(cmd, 1, '', f'gh: unexpected cursor {after}')
+            page = pages[after]
             if page is None:
                 return subprocess.CompletedProcess(cmd, 1, '', 'gh: refused')
             return subprocess.CompletedProcess(
@@ -2370,26 +2423,30 @@ def selftest():
         return {'pageInfo': {'hasNextPage': more, 'endCursor': cursor},
                 'nodes': [{'isResolved': state} for state in states]}
 
-    for label, pages, want, want_calls in (
-            ('only resolved threads', [threads_page([True, True])], False, 1),
+    for label, pages, want, want_calls, want_afters in (
+            ('only resolved threads', {None: threads_page([True, True])}, False, 1, [None]),
             ('an unresolved thread on the second page',
-             [threads_page([True], True, 'c1'),
-              threads_page([True, False])], True, 2),
-            ('a failed read', [None], 'RuntimeError', 1),
-            ('a malformed answer', [threads_page([True], True, None)], 'RuntimeError', 1),
+             {None: threads_page([True], True, 'c1'),
+              'c1': threads_page([True, False])}, True, 2, [None, 'after=c1']),
+            ('a failed read', {None: None}, 'RuntimeError', 1, [None]),
+            ('a malformed answer', {None: threads_page([True], True, None)}, 'RuntimeError', 1,
+             [None]),
             ('a repeated cursor',
-             [threads_page([True], True, 'c1'),
-              threads_page([True], True, 'c1')], 'RuntimeError', 2)):
+             {None: threads_page([True], True, 'c1'),
+              'c1': threads_page([True], True, 'c1')}, 'RuntimeError', 2,
+             [None, 'after=c1'])):
         run, calls = thread_pages(pages)
         with mock.patch.object(subprocess, 'run', run):
             try:
                 got = live_threads(target)
             except RuntimeError:
                 got = 'RuntimeError'
+        afters = [next((part for part in cmd if part.startswith('after=')), None)
+                  for cmd in calls]
         check(63, f'live_threads: {label}',
               (got, len(calls), calls[0][:3], 'query=' + THREADS_QUERY in calls[0],
-               '-F' in calls[0] and 'number=1' in calls[0]),
-              (want, want_calls, ['gh', 'api', 'graphql'], True, True))
+               '-F' in calls[0] and 'number=1' in calls[0], afters),
+              (want, want_calls, ['gh', 'api', 'graphql'], True, True, want_afters))
 
     recent = (datetime.datetime.now(datetime.timezone.utc)
               - datetime.timedelta(minutes=30)).strftime('%Y-%m-%dT%H:%M:%SZ')
