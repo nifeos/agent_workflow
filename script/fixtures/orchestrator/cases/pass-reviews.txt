@@ -75,3 +75,13 @@ issue start waits for held_without_lane
 issue cap: two issues together start only one
 issue proof: one free slot and ten issues read one proof
 sonnet lost slot keeps its memory and is due next pass
+one slot: red main issue before urgent issue
+one slot: urgent issue before high pull request
+one slot: older urgent issue before newer started urgent
+one slot: low pull request before high issue
+one slot: In progress issue before an older Todo
+one slot: Todo issue before Backlog with start_backlog false
+one slot: a blocker takes the place of what waits for it
+one slot: an item that can only wait gives its place
+pass hand-offs go by served issue age
+return pulls go by served issue age

@@ -23053,6 +23053,123 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                 expect('order writes only after the graph and the board', got,
                        [False, False, False, True])
 
+                # -- one-slot cases against Round.run --
+                def one_slot(issues, **policy):
+                    with scratch():
+                        world = issue_world(issues)
+                        issue_policy(world, slots=1, **policy)
+                        r = issue_pass(issue_board(*world.repos['nifeos/s']['ready'],
+                                                   world=world))
+                        return issue_refs(r), [call[2] for call in r.commands.calls]
+
+                expect('one slot: red main issue before urgent issue',
+                       one_slot({1: {'priority': 'Low', 'labels': ('main-red',),
+                                     'createdAt': '2026-11-02T00:00:00Z'},
+                                 2: {'priority': 'Urgent',
+                                     'createdAt': '2026-11-01T00:00:00Z'}}),
+                       (['nifeos/s#1'], ['start']))
+
+                with scratch():
+                    world = issue_world({1: {'priority': 'Urgent'}})
+                    issue_policy(world, slots=1)
+                    state_with(reviews=[
+                        waiting_review(77, owner='p1', level='high',
+                                       queued=ago(minutes=5), requested=ago(minutes=5),
+                                       created='2026-11-01T00:00:00Z')])
+                    r = issue_pass(issue_board(1, world=world))
+                    expect('one slot: urgent issue before high pull request',
+                           (issue_refs(r), [call[2] for call in r.commands.calls]),
+                           (['nifeos/s#1'], ['start']))
+
+                expect('one slot: older urgent issue before newer started urgent',
+                       one_slot({1: {'priority': 'Urgent', 'status': 'Todo',
+                                     'createdAt': '2026-11-01T00:00:00Z'},
+                                 2: {'priority': 'Urgent', 'status': 'In progress',
+                                     'createdAt': '2026-11-02T00:00:00Z'}}),
+                       (['nifeos/s#1'], ['start']))
+
+                with scratch():
+                    world = issue_world({1: {'priority': 'High'}})
+                    issue_policy(world, slots=1)
+                    state_with(reviews=[
+                        waiting_review(77, owner='p1', level='low',
+                                       queued=ago(minutes=5), requested=ago(minutes=5),
+                                       created='2026-11-01T00:00:00Z')])
+                    r = issue_pass(issue_board(1, world=world))
+                    expect('one slot: low pull request before high issue',
+                           (issue_refs(r), [call[2] for call in r.commands.calls]),
+                           ([], ['next']))
+
+                expect('one slot: In progress issue before an older Todo',
+                       one_slot({1: {'priority': 'Medium', 'status': 'Todo',
+                                     'createdAt': '2026-11-01T00:00:00Z'},
+                                 2: {'priority': 'Medium', 'status': 'In progress',
+                                     'createdAt': '2026-11-02T00:00:00Z'}}),
+                       (['nifeos/s#2'], ['start']))
+
+                expect('one slot: Todo issue before Backlog with start_backlog false',
+                       one_slot({1: {'priority': 'High', 'status': 'Backlog',
+                                     'createdAt': '2026-11-01T00:00:00Z'},
+                                 2: {'priority': 'Low', 'status': 'Todo',
+                                     'createdAt': '2026-11-02T00:00:00Z'}},
+                                start_backlog=False),
+                       (['nifeos/s#2'], ['start']))
+
+                with scratch():
+                    world = issue_world({1: {'priority': 'Low', 'status': 'Todo',
+                                             'createdAt': '2026-11-01T00:00:00Z'},
+                                         2: {'priority': 'High', 'status': 'Todo',
+                                             'createdAt': '2026-11-02T00:00:00Z'}})
+                    world.repos['nifeos/s']['edges'] = [('nifeos/s#1', 'nifeos/s#2')]
+                    issue_policy(world, slots=1)
+                    r = issue_pass(issue_board(1, 2, world=world))
+                    expect('one slot: a blocker takes the place of what waits for it',
+                           (issue_refs(r), [call[2] for call in r.commands.calls]),
+                           (['nifeos/s#1'], ['start']))
+
+                with scratch():
+                    world = issue_world({1: {'priority': 'Medium'}})
+                    issue_policy(world, slots=1)
+                    hand_off(a, minutes=10, pull_request='nifeos/r#9')
+                    remember(hand_offs={a: {'at': stamp(now)}})
+                    r = issue_pass(issue_board(1, world=world))
+                    expect('one slot: an item that can only wait gives its place',
+                           (issue_refs(r), [call[2] for call in r.commands.calls]),
+                           (['nifeos/s#1'], ['start']))
+
+                # -- hand-offs and returns by served issue age --
+                with scratch():
+                    set_policy(slots=2, per_owner=4)
+                    world = level_world({
+                        11: {'priority': 'Medium', 'createdAt': '2026-11-01T00:00:00Z'},
+                        12: {'priority': 'Medium', 'createdAt': '2026-11-30T00:00:00Z'}})
+                    gh = Board(lane(3, comments=[], closes=[11]),
+                               lane(4, comments=[], closes=[12]), world=world)
+                    hand_off(b, 20, pull_request='nifeos/r#4')
+                    hand_off(a, 10, pull_request='nifeos/r#3')
+                    r = once(gh=gh)
+                    expect('pass hand-offs go by served issue age',
+                           [call[2:] for call in r.commands.calls
+                            if call[2] == 'junior-start'],
+                           [['junior-start', a, '--chosen'],
+                            ['junior-start', b, '--chosen']])
+
+                with scratch():
+                    set_policy(slots=2)
+                    state_with(rows=1)
+                    older_served = ended('j', minutes=30, pull_request='nifeos/r#3')
+                    newer_served = ended('k', minutes=40, pull_request='nifeos/r#4')
+                    world = level_world({
+                        11: {'priority': 'Medium', 'createdAt': '2026-11-01T00:00:00Z'},
+                        12: {'priority': 'Medium', 'createdAt': '2026-11-30T00:00:00Z'}})
+                    gh = Board(lane(3, owner=older_served['owner'], comments=[], closes=[11]),
+                               lane(4, owner=newer_served['owner'], comments=[], closes=[12]),
+                               world=world)
+                    r = passed(returning(), gh)
+                    expect('return pulls go by served issue age',
+                           [option(call, '--pull-request') for call in seniors(r)],
+                           ['nifeos/r#3'])
+
                 # -- the seats and best_startable --
                 with scratch():
                     round_ = Round(junior, module, None, False, now, None, None, None,
