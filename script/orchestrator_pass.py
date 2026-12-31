@@ -117,8 +117,10 @@ hexadecimal digits and is a directory. Anything else gives none: the pass notes 
 (<message>)`, starts no review, sweep, watch run or seat, and rests nothing for it. The pass
 itself, its hand-offs, its queued starts (a queued seat or sweep included) and the seniors it
 returns use the code of this checkout. After a move that goes on, the state is read again, and a
-fleet paused meanwhile ends the pass (`paused`). Then report a hold on the provider and, when it is
-due, ask the provider again ("THE CREDIT"). End when GitHub's hourly GraphQL or REST allowance is
+fleet paused meanwhile ends the pass (`paused`). Then note a standing Claude Code login hold and
+probe it, ending the pass when the probe answers ("THE CLAUDE LOGIN"). Then report a hold on the
+provider and, when it is due, ask the provider again ("THE CREDIT"). End when GitHub's hourly
+GraphQL or REST allowance is
 under `GITHUB_FLOOR` (`github-low`) or cannot be read (`github-failed`). Then raise or name the red
 main ("THE RED MAIN"), before any limit below. End when no slot is free (`slots-full`). When no
 review, hand-off or queued start waits and every free slot is spoken for, end without another read
@@ -701,6 +703,16 @@ hold adds the line `<time> provider <host> answers`, and that same pass starts w
 prints `would report provider <word>` and `would probe <host>`, does neither and writes nothing. The
 time that a hold covered does not count in the age of an ended junior, so one whose run the refusal
 cut off is returned to after a hold of any length, and one that a pass was done with stays done.
+
+THE CLAUDE LOGIN. A hold that `script/claude_login.py` records for a refused Claude Code login is
+noted on the pass line as `claude-login since=<time>`, and the pass runs
+`script/opencode_junior claude-probe` at once. A dry run prints `would probe claude-login` and runs
+nothing. A probe that answers ends the hold and ends that pass, so the next pass starts the work
+that waited. While the hold still stands after a probe whose standard output holds the line
+`claude-login unknown`, the pass notes `claude-login unknown` and then the probe's last standard
+error line cut to `LINE_LIMIT`. The names `Round.claude_login`, `claude-login since=<time>`,
+`claude-login unknown`, `claude-login answers` and `would probe claude-login` are provisional,
+minted 2026-12-30 (UTC) in nifeos/agent_workflow#1082.
 
 A DRY RUN does not fetch or move its checkout. It takes no lock, runs no `stable_worktree make`,
 `review_wait`, `junior-start`, `drain`, `wait` or `start`, runs no command for the Claude seniors
@@ -3039,6 +3051,8 @@ class Round:
             state = self.module.snapshot()
             if self.module.gate(state)[0] == self.module.PAUSED:
                 return self.finish('paused')
+        if self.claude_login(policy):
+            return self.finish()
         # before every end for slots or the daily limit, so that a hold is reported and asked about
         if self.provider(policy):
             # a probe takes time too
@@ -3234,6 +3248,33 @@ class Round:
         if self.clock() - parse_time(since) < datetime.timedelta(hours=NEW_WORK_HOURS):
             return True
         self.notes.append('cheap-routes-busy-too-long')
+        return False
+
+    def claude_login(self, policy):
+        """Note a standing Claude Code login hold, probe it, and end the pass when the probe
+        answers. Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1082."""
+        login = self.junior.load_claude_login()
+        path = login.path(self.module.default_state_path())
+        record = login.standing(path)
+        if record is None:
+            return False
+        self.notes.append(f"claude-login since={record['since']}")
+        if self.dry:
+            print('would probe claude-login')
+            return False
+        self.allow_interrupt()
+        script = os.path.join(self.checkout, 'script', 'opencode_junior')
+        _code, out, err, _timed_out = self.command(
+            [sys.executable, script, 'claude-probe'], START_SECONDS, STOP_SECONDS)
+        record = login.read(path)
+        if record is not None and record.get('ended_by') == 'answer':
+            self.log(f'{stamp(self.clock())} claude-login answers')
+            return True
+        if login.standing(path) is not None and any(
+                line.strip() == 'claude-login unknown' for line in (out or '').splitlines()):
+            self.notes.append('claude-login unknown')
+            lines = (err or '').splitlines()
+            self.notes.append((lines[-1] if lines else '')[:LINE_LIMIT])
         return False
 
     def provider(self, policy):
@@ -6038,7 +6079,8 @@ def take(junior, module, session, clock=utc_clock, caller=None, seconds=TAKE_SEC
 # Names: `SELFTEST_PARTS`, `chosen_part` and the names of the parts are provisional, minted
 # 2026-12-30 (UTC) by lane/1003-orchestrator-selftest-parts.
 SELFTEST_PARTS = ('start', 'seats', 'second-round', 'sweep', 'returns', 'provider', 'sonnet',
-                  'idle', 'reviews', 'standing', 'blockers', 'asks', 'security-steps', 'new-work')
+                  'claude-login', 'idle', 'reviews', 'standing', 'blockers', 'asks',
+                  'security-steps', 'new-work')
 
 
 def selftest(junior, module, chosen_part):
@@ -15640,6 +15682,126 @@ def selftest(junior, module, chosen_part):
                         r = passing(Board(lane()))
                         got.append((r.code, sonnet_starts_in(r)))
                     expect('sonnet pass.json malformed', got, [(1, [])] * 4)
+
+            # -- the Claude Code login hold --
+
+            claude_login = junior.load_claude_login()
+
+            def claude_login_file():
+                return claude_login.path(module.default_state_path())
+
+            def clear_claude_login():
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(claude_login_file())
+
+            def put_claude_login(minutes=5, **fields):
+                clear_claude_login()
+                claude_login.write(claude_login_file(), {
+                    'since': ago(minutes=minutes), **fields})
+
+            def claude_login_record():
+                return claude_login.read(claude_login_file())
+
+            def probe_answers(_argv):
+                claude_login.mark(claude_login_file(), 'probed', now)
+                if claude_login.standing(claude_login_file()) is not None:
+                    claude_login.end(claude_login_file(), now)
+                return 0, 'claude-login answers\n', '', False
+
+            def probe_fails(_argv):
+                claude_login.mark(claude_login_file(), 'probed', now)
+                record = claude_login.standing(claude_login_file())
+                since = record['since'] if record is not None else '?'
+                return 1, f'claude-login held since {since}\n', '', False
+
+            def probe_unknown(_argv):
+                claude_login.mark(claude_login_file(), 'probed', now)
+                return 1, 'claude-login unknown\n', 'the result failed\n', False
+
+            if chosen_part == 'claude-login':
+                with scratch():
+                    put_claude_login(minutes=5)
+                    commands = Commands({('claude-probe',): probe_fails})
+                    r = passed(commands)
+                    expect('claude-login a hold is printed and the probe runs',
+                           (commands.made(),
+                            f"claude-login since={ago(minutes=5)}" in r.parts),
+                           ([('claude-probe',)], True))
+
+                with scratch():
+                    since = ago(minutes=5)
+                    claude_login.write(claude_login_file(), {'since': since})
+                    commands = Commands({('claude-probe',): probe_fails})
+                    passed(commands)
+                    passed(commands, at=later(1))
+                    record = claude_login_record()
+                    expect('claude-login a failing probe keeps the hold and asks again next pass',
+                           (commands.made(), record.get('since'), 'until' not in record,
+                            'claude-login answers' in (read('pass.log') or '')),
+                           ([('claude-probe',), ('claude-probe',)], since, True, False))
+
+                with scratch():
+                    put_claude_login(minutes=5)
+                    state_with(reviews=[waiting_review(1)])
+                    commands = returning()
+                    commands.answers[('claude-probe',)] = probe_answers
+                    first = passed(commands)
+                    answered = (commands.made(),
+                                claude_login.standing(claude_login_file()),
+                                'claude-login answers' in (read('pass.log') or ''))
+                    second = passed(returning(), at=later(1))
+                    expect('claude-login the waiting reviews start in the pass after the probe '
+                           'answers',
+                           (answered, second.commands.made(), 'review o/r#1' in second.parts),
+                           (([('claude-probe',)], None, True), [('next',)], True))
+
+                with lanes():
+                    put_claude_login(minutes=5)
+                    gh = Board(lane())
+                    commands = Commands({('claude-probe',): probe_fails})
+                    r = passing(gh, commands)
+                    expect('claude-login the sonnet step starts nothing while the hold stands',
+                           (sonnet_starts_in(r),
+                            'claude-rests 1 (Claude Code login is held)' in r.parts),
+                           ([], True))
+
+                with scratch():
+                    put_claude_login(minutes=5)
+                    before = contents(claude_login_file())
+                    commands = Commands()
+                    r = passed(commands, dry=True)
+                    expect('claude-login a dry run writes and probes nothing',
+                           ('would probe claude-login' in r.lines, commands.made(),
+                            contents(claude_login_file()) == before, read('pass.json')),
+                           (True, [], True, None))
+
+                with scratch():
+                    put_claude_login(minutes=5)
+                    commands = Commands({('claude-probe',): probe_unknown})
+                    r = passed(commands)
+                    index = (r.parts.index('claude-login unknown')
+                             if 'claude-login unknown' in r.parts else -1)
+                    expect('claude-login an unknown probe is noted',
+                           (commands.made(), index >= 0,
+                            index >= 0 and index + 1 < len(r.parts)
+                            and r.parts[index + 1] == 'the result failed'),
+                           ([('claude-probe',)], True, True))
+
+                with lanes():
+                    def hold_refused_start(_argv):
+                        return (2, '', 'opencode_junior: Claude Code login is held since '
+                                + ago(minutes=0) + '; script/opencode_junior claude-probe asks it '
+                                'again\n', False)
+
+                    gh = Board(lane())
+                    commands = Commands({('start', tree): hold_refused_start})
+                    r = passing(gh, commands)
+                    entry = entries().get(sonnet_key, {})
+                    expect('claude-login a sonnet start refused by a hold counts no failed start',
+                           (len(sonnet_starts_in(r)),
+                            any(part.startswith('sonnet-failed 1') for part in r.parts),
+                            'failed' in entry, gh.posts, 'asked' in entry),
+                           (1, True, False, [], False))
 
             # -- the idle lanes --
 

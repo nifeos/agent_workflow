@@ -314,6 +314,23 @@ as it stands. Once an hour a pass asks the provider with one very small run; an 
 hold, and so does another value of `flash_host`. `script/opencode_junior probe` asks at once, for
 example after a top-up. A refused probe costs nothing, and an answered one about a tenth of a cent.
 
+### When the Claude Code login is refused
+
+A refusal of the Claude Code login, such as `Failed to authenticate` or `Please run /login`, puts a
+hold in `claude-login.json`, beside the orchestrator's state file (`script/claude_login.py`). While
+it stands, no Claude Code run starts: `start`, `continue`, `drain` and `junior-start` of a Claude
+Code model refuse it with exit 2 and one line that names the hold and says since when, before a
+session, row, queue entry or admission. A foreground reviewer and a detached senior record the hold
+alike when their start is refused for the login, and a `drain` drops a held Claude start and goes
+on with the next queued entry.
+
+Each pass notes the hold as `claude-login since=<time>` on its line, and runs
+`script/opencode_junior claude-probe` at once. The probe is one tiny Haiku `claude -p` with no
+tools (`--tools ''`, one turn, no session persistence); a refused probe costs no tokens, and an
+answered one is one tiny Haiku turn. A probe that is answered ends the hold and ends that pass, and
+the next pass starts the work that waited. When the probe stays unknown, a person reads that line
+with `script/opencode_junior claude-probe`, and removing `claude-login.json` ends the hold by hand.
+
 ### Turning prepaid credit on
 
 Check first:
