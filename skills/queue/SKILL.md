@@ -469,8 +469,9 @@ threads-open row instead of arming it. List the threads with the first query in
 
 A senior marks its pull request ready and arms it by default, once the final review is clean on the
 current head or it needs none (`agents/senior-engineer.md`, "Ready and arm"). So whoever writes a senior's brief, the
-orchestrator and the shepherd included, says nothing about it, and never tells a senior that it may
-not only because no earlier brief said that it may. To withhold it, write `Do not mark this pull
+orchestrator and the shepherd included, gives no permission for it, says how the lane ends in the
+words of `agents/repo-owner.md`, "Delegation", and never tells a senior that it may not only
+because no earlier brief said that it may. To withhold it, write `Do not mark this pull
 request ready and do not arm it: <why>.` with a real reason. The senior copies that line into the
 body, where a returning senior reads it. The labels, asks and waits that forbid it need no line, since
 the senior reads them.
