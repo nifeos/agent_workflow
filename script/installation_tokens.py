@@ -725,7 +725,7 @@ def _parse_flow_mapping(collection, number):
             pos += 1
         if pos >= n:
             raise _WorkflowSyntaxError(number, "a malformed flow mapping")
-        key, pos = _read_flow_token(inner, pos, number, ":")
+        key, pos = _read_flow_token(inner, pos, number, ":,")
         while pos < n and inner[pos] == " ":
             pos += 1
         if pos >= n or inner[pos] != ":":
@@ -1114,9 +1114,10 @@ def _name_refusal(job_id, name):
             return f"job {job_id!r} has a name a pull request can change"
         pieces.append("\x00")
         i = end
-    raw = " ".join("".join(pieces).split()).casefold()
+    raw = "".join("".join(pieces).split()).casefold()
+    raw = re.sub("\x00+", "\x00", raw)
     pattern = ".*".join(re.escape(part) for part in raw.split("\x00"))
-    if re.fullmatch(pattern, "agent review"):
+    if re.fullmatch(pattern, "agentreview"):
         return f"job {job_id!r} has a name a pull request can change"
     return None
 

@@ -2099,10 +2099,19 @@ class _Selftest:
              "job 'a' has a name a pull request can change"),
             ("quoted braces expression", "    name: ${{ 'a}}' && 'agent review' }}",
              "job 'a' has a name a pull request can change"),
+            ("expression between words", "    name: agent ${{ '' }} review",
+             "job 'a' has a name a pull request can change"),
+            ("expression before name", "    name: ${{ '' }} agent review",
+             "job 'a' has a name a pull request can change"),
+            ("expression after name", "    name: agent review ${{ '' }}",
+             "job 'a' has a name a pull request can change"),
         ]:
             if (detail := refused(label, named(line), want=[reason],
                                   branch="main", file=".github/workflows/w.yml")):
                 return detail
+        if (detail := allowed("many expressions", named(
+                "    name: " + "${{ a }}" * 30 + " x"))):
+            return detail
         deeper = one_file(workflow(
             "permissions: {}",
             "jobs:",
@@ -2492,6 +2501,12 @@ class _Selftest:
         parse_more = [
             ("flow missing colon", one_file(workflow(
                 "permissions: {contents read}", "jobs:", "  a:",
+                "    runs-on: ubuntu-latest")), "malformed flow mapping"),
+            ("flow bare key", one_file(workflow(
+                "permissions: {contents, statuses: write}", "jobs:", "  a:",
+                "    runs-on: ubuntu-latest")), "malformed flow mapping"),
+            ("flow bare key in list", one_file(workflow(
+                "permissions: {contents: read, issues, checks: write}", "jobs:", "  a:",
                 "    runs-on: ubuntu-latest")), "malformed flow mapping"),
             ("flow missing value", one_file(workflow(
                 "permissions: {contents:}", "jobs:", "  a:",
