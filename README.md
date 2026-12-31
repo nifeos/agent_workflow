@@ -1513,104 +1513,97 @@ junior's record, or the worktree's `lane.owner` agent when no run is known, else
 with parent `none` keeps one `per_owner` admission for the sweep and counts `idle-owner-cap` when
 fewer than two remain. A `WAITING junior` line whose session state is `ended` holds nothing, while
 `running` and `unknown` still wait. A `parked` label holds it, and so does `needs-owner`. A pass
-puts
-a clean worktree on no branch back on the branch before starting one, and names in `idle-loose` a
-lane it left. Among the hand-offs, the returned juniors, the Claude Sonnet seniors, the idle lanes
+puts a clean worktree on no branch back on the branch before starting one, and names in `idle-loose`
+a lane it left. Among the hand-offs, the returned juniors, the Claude Sonnet seniors, the idle lanes
 and the reviews that the idle step asks for, a pass puts the highest level first and then that
 step's own order; the waiting reviews go by stored rank, highest rank first and then oldest queued,
 with a missing or damaged rank read as medium. A pass sets the rank of each waiting review from its
 pull request's level before `script/review_wait next` when two or more wait, and reads the waiting
 graph and the open board once for their ranks when no other step has; with fewer than two waiting
-reviews it reads nothing for them. The level of a pull request is
-that of the most urgent open issue it closes, is part of or lets go on, or medium when it names none
-or cannot be read. A pass that orders two or more pull requests reads the waiting graph once, and
-the hand-off, return and waiting-review steps also read the open board once. A sweep is due when the previous one
-began an hour ago or longer and none runs or is queued, and it needs one slot. The two free slots
-are for the owner and its first lane. A running owner that has no lane keeps the second one, in
-later passes too, and only new owners are held back by it. Reviews run on the Claude subscription,
-so they start whatever the credit word of the fleet's provider is, save the final review of a
-low-risk pull request, which runs on the first entry of `low-risk-review` that can answer
-(DeepSeek V4.1 Flash 1214 by default): while that provider holds its starts, `script/review_wait`
-skips that entry and runs the next one, or waits. Under `order =
-"earliest-deadline-first"` a hand-off behind an earlier queued deadline waits for a later pass. For
-an ended junior, a pass returns a senior only where a Flash or a Claude Opus engineer specified the
-lane, and it releases the junior's owner first (`script/orchestrator_pass.py`, "THE RETURNS"). It
-starts the Sonnet senior of a lane
-with `STOP sonnet-fallback` on the STOP, after an answered review, after its junior's end and after
-the end of a named wait (`script/orchestrator_sonnets.py`, "THE SONNET SENIORS"). Before it
-starts one, it can put a clean worktree that is on no branch back on the branch of the lane.
-Where only a person or
-another agent can clear what stops the start of a Claude Sonnet senior, it asks on the pull
-request, or on the issue where there is none. It returns a senior for an ended junior while a sweep
-runs too, and one for an idle lane too. The latter leaves the owner line, so a pass starts none
-while a senior that a `subagent` call began in the last 10 minutes has no session state and does not
-count as ended (`script/orchestrator_idle.py`, "THE RULE"), since that senior may not have written
-its owner line yet. An agent that routes
-an ended junior itself runs `script/orchestrator take <session>` first. A pass also puts on the
-review queue a plan or final review that a lane waits for and that nobody queued, and the next pass
-starts it. While the provider refuses calls a pass starts no run on it, reports that once and asks
-again once an hour ("When the provider refuses"). A pass starts a watch run for a ready pull
-request that is green, unheld and unarmed and has stood an hour with no open review thread, review
-wait (answered or not), failed check, fresh shepherd run or queued or hand-off lane, when its owner
-line allows a run: a live local owner, a live remote owner, a stale-unreadable remote owner or an
-unknown local owner gives no target. It arms nothing and reads the threads only before such a
-start; the watch run applies the exceptions of "Armed by the sweep" before it arms: main red, a
-final review that is not clean on the current head, and arming that a body line or a trusted
-comment keeps for someone (`script/orchestrator_idle.py`, "THE READY WATCH TARGETS"). Every pass
-that reads the board writes to `standing.json` on the host the list of standing lanes, with the
-reason (`script/orchestrator_unstarted.py`), and drops from it the lanes that it moved in that
-pass when it finishes, so `script/orchestrator status` stops listing them; a lane whose start
-failed stays listed. After an ended sweep its line has `orchestrator <n>
-(<session>)`, the count of that sweep's `ORCHESTRATOR` lines. After the idle step, whether or not
-starts are stopped, a pass writes the six-hour list to `deadline.json`
-(`script/orchestrator_deadline.py`): each open pull request open at least six hours with its age
-from opening, its missing step from the standing step's reason and who takes it. A run on this host
-holds a row as `task` false, a comment another account edited makes the row a task for a person,
-and a bot's pull request is listed the same way. The first pass after landing writes the list for
-every open pull request that has been open over six hours. A dry run prints `deadline <pull
-request> <age>m <task|waits> <reason>` for each row and writes no file. Every pass, including one that ends
-early for slots, notes `no-output <n>` on its line when `n` live runs have given no output for an
-hour (`script/orchestrator_silent.py`), from host files only. A pass calls no
-model, except in the small run that asks a held provider, and it waits for no other run. A person
-runs it, or the timer below, once a person has turned that on.
-Before the paused return, a started pass wakes an orchestrator session that has ended its turn
+reviews it reads nothing for them. The level of a pull request is that of the most urgent open issue
+it closes, is part of or lets go on, or medium when it names none or cannot be read. A pass that
+orders two or more pull requests reads the waiting graph once, and the hand-off, return and
+waiting-review steps also read the open board once. A sweep is due when the previous one began an
+hour ago or longer and none runs or is queued, and it needs one slot. The two free slots are for the
+owner and its first lane. A running owner that has no lane keeps the second one, in later passes
+too, and only new owners are held back by it. Reviews run on the Claude subscription, so they start
+whatever the credit word of the fleet's provider is, save the final review of a low-risk pull
+request, which runs on the first entry of `low-risk-review` that can answer (DeepSeek V4.1 Flash
+1214 by default): while that provider holds its starts, `script/review_wait` skips that entry and
+runs the next one, or waits. Under `order = "earliest-deadline-first"` a hand-off behind an earlier
+queued deadline waits for a later pass. For an ended junior, a pass returns a senior only where a
+Flash or a Claude Opus engineer specified the lane, and it releases the junior's owner first
+(`script/orchestrator_pass.py`, "THE RETURNS"). It starts the Sonnet senior of a lane with `STOP
+sonnet-fallback` on the STOP, after an answered review, after its junior's end and after the end of
+a named wait (`script/orchestrator_sonnets.py`, "THE SONNET SENIORS"). Before it starts one, it can
+put a clean worktree that is on no branch back on the branch of the lane. Where only a person or
+another agent can clear what stops the start of a Claude Sonnet senior, it asks on the pull request,
+or on the issue where there is none. It returns a senior for an ended junior while a sweep runs too,
+and one for an idle lane too. The latter leaves the owner line, so a pass starts none while a senior
+that a `subagent` call began in the last 10 minutes has no session state and does not count as ended
+(`script/orchestrator_idle.py`, "THE RULE"), since that senior may not have written its owner line
+yet. An agent that routes an ended junior itself runs `script/orchestrator take <session>` first. A
+pass also puts on the review queue a plan or final review that a lane waits for and that nobody
+queued, and the next pass starts it. While the provider refuses calls a pass starts no run on it,
+reports that once and asks again once an hour ("When the provider refuses"). A pass starts a watch
+run for a ready pull request that is green, unheld and unarmed and has stood an hour with no open
+review thread, review wait (answered or not), failed check, fresh shepherd run or queued or hand-off
+lane, when its owner line allows a run: a live local owner, a live remote owner, a stale-unreadable
+remote owner or an unknown local owner gives no target. It arms nothing and reads the threads only
+before such a start; the watch run applies the exceptions of "Armed by the sweep" before it arms:
+main red, a final review that is not clean on the current head, and arming that a body line or a
+trusted comment keeps for someone (`script/orchestrator_idle.py`, "THE READY WATCH TARGETS"). Every
+pass that reads the board writes to `standing.json` on the host the list of standing lanes, with the
+reason (`script/orchestrator_unstarted.py`), and drops from it the lanes that it moved in that pass
+when it finishes, so `script/orchestrator status` stops listing them; a lane whose start failed
+stays listed. After an ended sweep its line has `orchestrator <n> (<session>)`, the count of that
+sweep's `ORCHESTRATOR` lines. After the idle step, whether or not starts are stopped, a pass writes
+the six-hour list to `deadline.json` (`script/orchestrator_deadline.py`): each open pull request
+open at least six hours with its age from opening, its missing step from the standing step's reason
+and who takes it. A run on this host holds a row as `task` false, a comment another account edited
+makes the row a task for a person, and a bot's pull request is listed the same way. The first pass
+after landing writes the list for every open pull request that has been open over six hours. A dry
+run prints `deadline <pull request> <age>m <task|waits> <reason>` for each row and writes no file.
+Every pass, including one that ends early for slots, notes `no-output <n>` on its line when `n` live
+runs have given no output for an hour (`script/orchestrator_silent.py`), from host files only. A
+pass calls no model, except in the small run that asks a held provider, and it waits for no other
+run. A person runs it, or the timer below, once a person has turned that on. Before the paused
+return, a started pass wakes an orchestrator session that has ended its turn
 (`script/orchestrator_wake.py`, the home of its rules, record and notification). The pass line and
-`status` name a program that ended, a second stop within an hour, a line not taken and a held
-pass, and the host is notified when the program ended, the stop is new or the line was not taken.
-Like `pause` and `start`, it is refused inside a session the launcher started. `script/orchestrator
-pass --dry-run` prints what a pass would do, starts nothing and is allowed there.
-`script/orchestrator status` also prints the
-last pass, and `checkout not moved since <time> (<why>)` when passes have noted `not-moved` for more
-than 30 minutes. That line does not say that the checkout is behind main. When the last pass ended
-`on-branch` it prints `checkout on a branch since <time>: no pass starts anything`. When the last
-two passes or more all ended `checkout-changed`, it prints `checkout changed since <time>: <files>;
-no pass starts anything until these are put back`, and the second of them wrote the same to
-`pass.log` as an `ORCHESTRATOR` line. Last it prints the `standing` line of the standing lanes and
-then one `task` or `waits` line for each, oldest first, with its reason. After those it prints the
-`deadline` lines of `deadline.json`: `deadline <n>, oldest <pull request> <m>m, read <at>` or
-`deadline 0, read <at>`, or `deadline: no pass has read the pull requests` or `deadline: unread`,
-and then one `task` or `waits` line for each open pull request over six hours, oldest first, with
-its age from opening, its missing step and its taker (`; <taker> takes it` on a task). A `waits`
-line names a native hold (a trusted `Not before:` date, `needs-architect`, `needs-bench`, or a
-trusted open `Ask:` carrying `Fails the two-way test:`) or a run on this host that holds the pull
-request. After those lines it
-prints one `task <session> <m>m lane=<lane> has given no output` line for each live run with no
-output for an hour, oldest first, computed afresh on each call. Then it prints the wake lines of
-`script/orchestrator_wake.py`: `wake <session> stopped <time> within an hour of <time>`,
-`wake <session> program ended; not started`, `wake <session> did not take the line of <sent>` and
-`wake <session> held: <reason>`. Finally it prints `message <line>`
+`status` name a program that ended, a second stop within an hour, a line not taken and a held pass,
+and the host is notified when the program ended, the stop is new or the line was not taken. Like
+`pause` and `start`, it is refused inside a session the launcher started. `script/orchestrator pass
+--dry-run` prints what a pass would do, starts nothing and is allowed there. `script/orchestrator
+status` also prints the last pass, and `checkout not moved since <time> (<why>)` when passes have
+noted `not-moved` for more than 30 minutes. That line does not say that the checkout is behind main.
+When the last pass ended `on-branch` it prints `checkout on a branch since <time>: no pass starts
+anything`. When the last two passes or more all ended `checkout-changed`, it prints `checkout
+changed since <time>: <files>; no pass starts anything until these are put back`, and the second of
+them wrote the same to `pass.log` as an `ORCHESTRATOR` line. Last it prints the `standing` line of
+the standing lanes and then one `task` or `waits` line for each, oldest first, with its reason.
+After those it prints the `deadline` lines of `deadline.json`: `deadline <n>, oldest <pull request>
+<m>m, read <at>` or `deadline 0, read <at>`, or `deadline: no pass has read the pull requests` or
+`deadline: unread`, and then one `task` or `waits` line for each open pull request over six hours,
+oldest first, with its age from opening, its missing step and its taker (`; <taker> takes it` on a
+task). A `waits` line names a native hold (a trusted `Not before:` date, `needs-architect`,
+`needs-bench`, or a trusted open `Ask:` carrying `Fails the two-way test:`) or a run on this host
+that holds the pull request. After those lines it prints one `task <session> <m>m lane=<lane> has
+given no output` line for each live run with no output for an hour, oldest first, computed afresh on
+each call. Then it prints the wake lines of `script/orchestrator_wake.py`: `wake <session> stopped
+<time> within an hour of <time>`, `wake <session> program ended; not started`, `wake <session> did
+not take the line of <sent>` and `wake <session> held: <reason>`. Finally it prints `message <line>`
 for each non-empty line of `executive-message.md` beside the policy file, in order, or `message
 unread` when that file cannot be read. It also prints a `finding <days>d <text>` line for each
 finding of the daily wait check (`agents/repo-owner/scripts/findings.py`) that is still present two
-days after it was first seen, and `findings: unread` when its state cannot be read, and
-`findings: last checked <YYYY-MM-DD>` when its state is two days old or more. Beside those lines it
-prints the issue states from `issue-states.json`: `issue states working <n> free <n> waits-issue
-<n> waits-person <n> waits-date <n>, read <at>` and one `alarm <key> <kind> <reason>` line per
-alarm, or `issue states: no pass has read them` or `issue states: unread`
+days after it was first seen, and `findings: unread` when its state cannot be read, and `findings:
+last checked <YYYY-MM-DD>` when its state is two days old or more. Beside those lines it prints the
+issue states from `issue-states.json`: `issue states working <n> free <n> waits-issue <n>
+waits-person <n> waits-date <n>, read <at>` and one `alarm <key> <kind> <reason>` line per alarm, or
+`issue states: no pass has read them` or `issue states: unread`
 (`script/orchestrator_issue_states.py`). A pass runs the daily wait check at most once a UTC day,
 records its findings in `findings.json` in the pass folder, and notes `findings <n>` on its line
-when it found any. A pass that passes the GitHub floor reads the open issues, the open
-pull-request board, the comments of person-hold issues and test 4 as the cost paragraph below says;
+when it found any. A pass that passes the GitHub floor reads the open issues, the open pull-request
+board, the comments of person-hold issues and test 4 as the cost paragraph below says;
 `script/orchestrator status` makes no GitHub read for these lines.
 
 It also prints `security: <n> open, oldest <days>d` for the security findings of

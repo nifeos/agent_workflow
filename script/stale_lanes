@@ -2081,6 +2081,8 @@ def selftest():
         check(52, f'{label}: {line}', listed(ready(f'{none_body}\n{line}\n')), [])
     for line in ('Blocked on: nothing', 'Blocked on: the owner marking this ready'):
         check(52, f'no hold: {line!r}', listed(ready(f'{none_body}\n{line}\n')), to_arm)
+    check(52, 'no hold: Blocked-by: none',
+          listed(ready(f'{none_body}\nBlocked-by: none\n')), to_arm)
 
     def ends_at(*ended):
         return lambda item, wait_trusted: (
@@ -2147,6 +2149,28 @@ def selftest():
     check(60, 'a failed read of the real item reader holds the pull request',
           (got, len(lines), lines[0] if lines else ''),
           ([], 1, 'stale_lanes: nifeos/nife#1: nifeos/nife#9: HTTP 502: Bad Gateway'))
+    gh_calls = []
+    def gh_ok(*args):
+        gh_calls.append(args)
+        return json.dumps({'state': 'closed',
+                           'pull_request': {'merged_at': '2026-12-13T11:00:00Z'}})
+    ok_triage = types.SimpleNamespace(
+        trust=types.SimpleNamespace(
+            gh=gh_ok, Failure=real_triage.trust.Failure,
+            author_trusted=real_triage.trust.author_trusted,
+            wait_trust=real_triage.trust.wait_trust),
+        author_login=real_triage.author_login)
+    load_review_trust = lambda: (ok_triage, stand_in_trusted)
+    _review_trust.clear()
+    try:
+        reader = live_item_end()
+        first = listed(ready(blocked_by), reader)
+        second = listed(ready(blocked_by), reader)
+    finally:
+        load_review_trust = saved_review_trust
+        _review_trust.clear()
+    check(60, 'the real item reader caches a merged item across calls',
+          (first, second, len(gh_calls)), (to_arm, to_arm, 1))
     waits = {'comments': {'nodes': [asked]}, 'committedDate': '2026-12-13T11:00:00Z'}
     check(52, 'an unanswered review wait is not armed', listed(ready(**waits)),
           [f'nifeos/nife#1 none idle 60m review (waiting final-review) waiting {final}'])
