@@ -1076,9 +1076,9 @@ An issue is launchable when all six tests hold. The action scripts are in
 `agents/repo-owner/scripts/`.
 
 1. `triage.py ready <owner>/<repo>` lists it: it carries a ready label, no hold label
-   (`labels.holds`, which holds `needs-architect`, `needs-bench`, `needs-owner`, `needs-settings`
-   and `batching` in the shipped configuration), no assignee, and no closed or ignored
-   label, and no `Not before:` line that holds it ("What holds an issue").
+   (`labels.holds`), no assignee, no closed or ignored label, and no `Not before:` line that holds
+   it ("What holds an issue"). Its `### The engineer` field, which that command does not read, is
+   absent, `any` or `none`.
 2. `trust.py check <owner>/<repo>#<N>` prints `trusted author` or `accepted`.
 3. `deps.py graph <owner>/<repo>` prints no edge into it (`<blocker> -> <owner>/<repo>#<N>`): native
    and text edges, with an edge whose blocker is a merged pull request, or an issue that a trusted

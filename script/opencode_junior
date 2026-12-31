@@ -365,7 +365,8 @@ issue on which no lane may start any more (`refuse_taken_issue`): both when it i
 `per_owner`, its state has no `seat_session`, and the end of the seat does not stop it. Names
 `--request`, `requested_by`, `REQUESTED_REASON` and `refuse_taken_issue` are provisional, minted
 2026-12-27 (UTC) in nifeos/agent_workflow#788; `refuse_issue_start` is provisional, minted
-2026-12-29 (UTC) in nifeos/agent_workflow#943.
+2026-12-29 (UTC) in nifeos/agent_workflow#943. `refuse_engineer_ruling` is provisional, minted
+2026-12-31 (UTC) in nifeos/agent_workflow#1127.
 
 `stop <session> --parent <uuid>` ends a run of this launcher for the agent that started it, and
 prints `stopped <session>` when the run has ended. Only the agent that the ledger records as the
@@ -527,8 +528,10 @@ refusal of an ordinary engineer on private security work (`private_reason`, "THE
 and makes no seat lane. A detached start with `--issue` from outside a launcher session is an
 ordinary lane: no seat is asked for, its owner is that of `--parent`, `none` for a root, it may be
 queued, and it has a proof at the start (`refuse_issue_start`) and a guard against a second start
-(`refuse_second_senior`). Inside a launcher session a caller that is no seat is still refused by
-`seat_of_caller`.
+(`refuse_second_senior`). A seat lane and a requested start ask `refuse_engineer_ruling`, which
+refuses an issue whose `### The engineer` field names another engineer or model, or whose
+`Not before:` line holds it, without quoting the ruling. Inside a launcher session a caller that
+is no seat is still refused by `seat_of_caller`.
 
 Inside a launcher session, `start <dir> <brief> --agent senior-engineer|lane --parent <uuid>
 --detach --issue <owner>/<repo>#<N>` starts a seat lane. A repository owner seat may run two starts
@@ -5064,6 +5067,32 @@ def refuse_issue_start(issue):
         raise SeniorRefused(f'senior refused: {reason}')
 
 
+def refuse_engineer_ruling(issue):
+    """Raise SeniorRefused when the ordinary engineer must not start on `issue`: its `### The
+    engineer` field names another engineer or model (`security.engineer_refusal`), or a
+    `Not before:` line holds it (`triage.not_before`). Reads the issues of the repository once,
+    quotes no ruling and checks no author, so its message says only that the ruling refuses. Name:
+    provisional, minted 2026-12-31 (UTC) in nifeos/agent_workflow#1127."""
+    try:
+        repository, _, digits = issue.rpartition('#')
+        number = int(digits)
+        triage = load_repo_script('triage')
+        security = load_beside('security_senior', SECURITY_SENIOR_PATH)
+        found = next((one for one in triage.issues(repository) if one['number'] == number), None)
+        if found is None:
+            reason = f'{issue} is not an open issue'
+        elif security.engineer_refusal(found, triage) is not None:
+            reason = 'its engineer ruling does not allow the ordinary engineer'
+        elif triage.not_before(found.get('body') or '', utc_clock())[0]:
+            reason = f'{issue} is not ready: a Not before line holds it'
+        else:
+            reason = None
+    except Exception as err:
+        reason = ' '.join(str(err).split())[:200]
+    if reason is not None:
+        raise SeniorRefused(f'senior refused: {reason}')
+
+
 def claim_start(issue):
     """Claim `issue` on GitHub for this fleet before the start; SeniorRefused otherwise. Name:
     provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#920."""
@@ -5556,6 +5585,8 @@ def start_run(args, admitted, held):
             held.append(share_issue(issue))
             if proof_issue:
                 refuse_issue_start(issue)
+            if seat_session is not None or requested_by is not None:
+                refuse_engineer_ruling(issue)
     state_path = orchestrator.default_state_path()
     if role in LANE_ROLES and args.pull_request is None:
         refuse_new_lane(orchestrator, issue)

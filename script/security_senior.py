@@ -79,10 +79,12 @@ and the issue as `triage.issues` gives it. The first rule that holds decides:
    labels was not set by a trusted account;
 6. `work_refusal` gives a reason: its author is not trusted and nobody has accepted it, test 4 of
    the launchable test refuses it, another issue blocks it, or its Dependencies field was not read;
-7. otherwise `(None, time, issue)`.
+7. `engineer_refusal` gives a reason: its `### The engineer` field names another engineer or model;
+8. otherwise `(None, time, issue)`.
 
 It catches nothing: the caller turns an exception into a refusal. No reason holds text of the
-issue. There is no `security` label test and no private test here; the launcher's `private_reason`
+issue, save that the reason of rule 7 quotes the ruling of a trusted or accepted author. There is
+no `security` label test and no private test here; the launcher's `private_reason`
 refuses private security work before this is asked.
 
 The label, set on the issue by a trusted account, is the only proof of an issue's class. A line
@@ -123,7 +125,8 @@ Name: provisional, minted 2026-12-23 (UTC) in nifeos/agent_workflow#495, with it
 `SECURITY_LABEL`, `label_time` and `issue_refusal`. `work_refusal`: provisional, minted 2026-12-25
 (UTC) in nifeos/agent_workflow#556. `ADVISORY_FORK`: provisional, minted 2026-12-28 (UTC) in
 nifeos/agent_workflow#861. `ready_time` and `issue_start_refusal`: provisional, minted 2026-12-29
-(UTC) in nifeos/agent_workflow#943.
+(UTC) in nifeos/agent_workflow#943. `engineer_refusal`: provisional, minted 2026-12-31 (UTC) in
+nifeos/agent_workflow#1127.
 """
 
 import re
@@ -229,7 +232,29 @@ def issue_start_refusal(repository, number, triage, deps, trust, settings, lists
     reason = work_refusal(repository, number, deps, trust, settings, lists, run, reads)
     if reason is not None:
         return reason, None, None
+    reason = engineer_refusal(issue, triage)
+    if reason is not None:
+        return reason, None, None
     return None, time, issue
+
+
+def engineer_refusal(issue, triage):
+    """Why the ordinary engineer must not start on `issue`, or None: its `### The engineer` field
+    names another engineer or model. The field is read with `triage.field_text(issue.get('body')
+    or '', ('the engineer', 'engineer'))`, so `### The engineer` and `Engineer:` forms both work. A
+    missing or `_No response_` field gives None, as does text that is `any` or `none` after
+    stripping surrounding whitespace, bold, underscore and backtick marks and a trailing full stop,
+    in any letter case. Any other text gives `its engineer ruling does not allow the ordinary
+    engineer: <text>`, with the text shortened to 200 characters. Name: provisional, minted
+    2026-12-31 (UTC) in nifeos/agent_workflow#1127."""
+    text = triage.field_text(issue.get('body') or '', ('the engineer', 'engineer'))
+    if text is None or text == '_No response_':
+        return None
+    word = text.strip().strip('*_`').strip().rstrip('.').strip().strip('*_`').strip()
+    if word.lower() in ('any', 'none'):
+        return None
+    return ('its engineer ruling does not allow the ordinary engineer: '
+            + ' '.join(text.split())[:200])
 
 
 def work_refusal(repository, number, deps, trust, settings, lists, run, reads=None):

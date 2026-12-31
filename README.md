@@ -1853,7 +1853,9 @@ for its fleet (`script/fleet_claim.py`); a refused claim starts nothing, and a c
 counts `issue-failed`, rests the issue and goes on. A fleet claims the issue on GitHub before the
 start; a claim lasts 60 minutes and is not renewed or released, `handover` does not release the old
 fleet's claims, the launcher claims again before admission, and its `claim refused: ` message is
-not a refused start.
+not a refused start. An issue whose body has a `### The engineer` field naming another engineer or
+model starts no ordinary senior, and a dry run prints the ruling it read; a `Not before:` line
+holds the issue until that day.
 
 The policy may hold `[pass]` with `starts_per_day`, 200 when absent; 0 means that a pass starts
 nothing, and no chain either ("The chain"). It counts only the starts that passes and chains make,

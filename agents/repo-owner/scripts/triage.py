@@ -2421,9 +2421,9 @@ def selftest():
     all_names = [name for name, _ in FIELDS]
     cases += [
         ('work form labels', [e['label'] for e in elements],
-         ['Customer', 'Driver', 'Scope', 'Acceptance', 'Dependencies', 'Details']),
+         ['Customer', 'Driver', 'Scope', 'Acceptance', 'Dependencies', 'The engineer', 'Details']),
         ('work form labels are the field names', [e['label'] for e in elements[:5]], all_names),
-        ('work form required', [e['required'] for e in elements], [True] * 5 + [False]),
+        ('work form required', [e['required'] for e in elements], [True] * 5 + [False, False]),
         ('work form has no Priority element',
          [e['label'] for e in elements if e['label'] == 'Priority'], []),
         ('form body triages', missing_fields(form_body(elements, form_values)), []),

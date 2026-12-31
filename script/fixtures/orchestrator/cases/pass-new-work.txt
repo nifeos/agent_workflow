@@ -16,11 +16,19 @@ issue proof: no label
 issue proof: removed after it was set
 issue proof: removed and set again by an outsider
 issue proof: withheld
+issue start proof: a Not before day ahead refuses
+issue start proof: a Not before day past starts
+issue start proof: a bold any starts
 issue start proof: a label removed then set again at one time
 issue start proof: a sound issue
 issue start proof: a sound issue with the security label
 issue start proof: agent-ready removed leaves the triaged time
 issue start proof: an assignee and hold labels are not ready
+issue start proof: an empty engineer field starts
+issue start proof: an engineer ruling for another engineer refuses
+issue start proof: an engineer ruling is quoted shortened
+issue start proof: an engineer ruling of any starts
+issue start proof: an engineer ruling of none starts
 issue start proof: an issue in Backlog with start_backlog false
 issue start proof: an issue in Backlog with start_backlog true
 issue start proof: an open blocker
