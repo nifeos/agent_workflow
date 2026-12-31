@@ -6,8 +6,15 @@
    the run on Opus (in both cases the review starts without it), posts a comment whose last line is
    `WAITING plan-review on <owner>/<repo>#<N>`
    or `WAITING final-review on <owner>/<repo>#<N>`, releases the owner line (`none`, with the
-   time) and ends its turn, reporting it to whoever launched you. A Claude senior that the launcher
-   started starts no reviewer: it posts the wait, releases the owner line and ends. While the
+   time) and then, unless `review_wait` printed `review-queued`, runs
+   `script/review_wait add <owner>/<repo>#<N> plan|final <worktree> --parent <your uuid>` as its
+   last step, and ends its turn, reporting it to whoever launched you. The line comes first, so
+   that no review is older than the wait that it answers. Run it from a checkout of
+   nifeos/agent_workflow. Exit 4 with `review-queued` means that it worked. At any other exit the
+   senior names the line that `add` printed and ends, since a later pass or the sweep asks for the
+   review. A Claude senior that the
+   launcher started starts no reviewer and does not run `add`, which refuses it: it posts the
+   wait, releases the owner line and ends. While the
    Claude subscription's
    limit is reached, the wait stands, save that for the final review of a low-risk pull request.
    A plan review whose verdict is `hand off after the
@@ -55,7 +62,9 @@ pass starts you again for the review that is already answered.
   more, hand off to a junior as step 6 says when the conditions of step 5 hold, and otherwise put
   the plan on the pull request as an ask, as step 5 says, and end. After `n = 1`, or `n = 2` for any
   other senior, post `WAITING plan-review on <owner>/<repo>#<N>` as the last line of a comment,
-  release the owner line (`none`, with the time) and end your turn. On `hand off as is`, hand off to
+  release the owner line (`none`, with the time) and then, unless you are a Claude senior that the
+  launcher started, run `script/review_wait add <owner>/<repo>#<N> plan <worktree> --parent <your
+  uuid>` as your last step, and end your turn. On `hand off as is`, hand off to
   a junior or make the change yourself, as step 6 says. On `needs the architect`, put the review's question on the pull request
   as an ask (`skills/writing/SKILL.md`, "Asking for a ruling"), release the owner line (`none`, with
   the time) and end reporting the wait: the review came before the ask, so it is not a review of it.

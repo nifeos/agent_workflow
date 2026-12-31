@@ -17327,6 +17327,15 @@ def selftest(junior, module, chosen_part):
                                      1, {sonnet_pr: stamp(now)}))
                 expect('chain review', got, want)
 
+                with lanes(seniors=False):
+                    ended_senior(just_now)
+                    queue_review(None)
+                    code, calls, said_ = chaining(Chained(waiting_lane(waited(just_now, 12, 0))))
+                    expect('chain review already queued',
+                           (code, [call[2] for call in calls], said_),
+                           (0, ['add', 'next'],
+                            [f'review {sonnet_pr}', f'review-asked ({sonnet_pr} final)']))
+
                 other = 'nifeos/r#77'
 
                 def with_other(argv):
