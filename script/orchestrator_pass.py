@@ -23872,6 +23872,16 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                 try:
                     with scratch():
                         world = issue_world({1: {'status': 'Backlog',
+                                                  'priority': 'urgent'}})
+                        issue_policy(world, start_backlog=False)
+                        r = issue_pass(issue_board(1, world=world), dry=True)
+                        expect('issue start: Backlog is not started whatever its level',
+                               (r.code, issue_refs(r),
+                                'skip issue nifeos/s#1 it is in Backlog' in r.lines),
+                               (0, [], True))
+
+                    with scratch():
+                        world = issue_world({1: {'status': 'Backlog',
                                                   'labels': ('main-red',),
                                                   'priority': 'high'}})
                         issue_policy(world, start_backlog=False)

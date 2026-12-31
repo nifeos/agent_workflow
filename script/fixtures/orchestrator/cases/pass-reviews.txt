@@ -71,6 +71,7 @@ best_startable puts In progress before an older Todo
 best_startable puts urgent before high
 best_startable gives a blocker the place of what waits for it
 pass candidates filter Backlog before best_startable
+issue start: Backlog is not started whatever its level
 issue start: a Backlog main-red issue moves and starts
 issue start: a Backlog main-red issue whose move fails is not started
 issue start: unaccepted, held and blocked main-red Backlog is not moved
