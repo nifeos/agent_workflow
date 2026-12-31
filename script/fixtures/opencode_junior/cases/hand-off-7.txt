@@ -1,0 +1,5 @@
+hand-off 24 a seat starts a senior on a pull request, and its hand-off is accepted
+hand-off 25 junior-start starts the junior of a seat's senior
+hand-off 26 the wait brief of a seat's senior names its seat
+hand-off 27 a seat's start on a pull request is held to its repository, agent and role
+hand-off 28 under another role the start is refused, or queued for a shepherd

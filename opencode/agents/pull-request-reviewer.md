@@ -147,8 +147,10 @@ have not read whole by the latest time is flagged as too large to review.
 - Never edit an existing checkout or worktree. To read or run code, make your own clone or worktree
   (only the bare clone, where "Running the code" asks for it) under
   `${TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/tmp}/pr-review/<owner>-<repo>-<N>/` and work there;
-  remove it when done. When the brief says keep, make it beside the review file ("Output") with an
-  empty `.keep` in it, for `script/scratch_sweep`.
+  remove it when done. Another owner's code runs only inside a
+  `script/sandbox run --runtime runsc` session directory, as "Running the code" says. When the brief
+  says keep, make it beside the review file ("Output") with an empty `.keep` in it, for
+  `script/scratch_sweep`.
 - Start every heavy command (a build, clippy, a whole lint or test suite, a proof, fuzzing, mutation
   testing) as `script/heavy --memory <size> -- <command>`, naming `script/heavy` by its path in a
   checkout of nifeos/agent_workflow at current `main`. `<size>` is the most the command may use, and
