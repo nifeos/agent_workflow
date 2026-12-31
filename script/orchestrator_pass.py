@@ -15901,7 +15901,7 @@ def selftest(junior, module, chosen_part):
                     limit(answered=False, arrange=lambda: hand_off(a)),
                     limit(per_owner=1), limit(rows=3),
                 ], [(0, False, []), (1, True, [f'sonnet {seat_session} {sonnet_pr}']),
-                    (0, True, []), (0, True, []),
+                    (0, True, []), (1, True, [f'sonnet {seat_session} {sonnet_pr}']),
                     (0, True, [f'sonnet-owner-cap 1']), (1, True, [f'sonnet {seat_session} '
                                                                 f'{sonnet_pr}'])])
 
