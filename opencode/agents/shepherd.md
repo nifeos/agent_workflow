@@ -207,19 +207,18 @@ session, since `here` means that session. Act on each line by its route:
   cause `fleet idle`, skip to the last sentence: run
   `script/orchestrator handover --to <this host's fleet> <owner>/<repo>#<N>`; on exit 0, set the
   owner to `none` and, unless that sentence applies, route it as unowned with no activity test;
-  else report it. Read
-  the pull request again, its author included ("Work", first bullet). When that still holds, post
-  `Owner stale: <owner> idle since <time>; released`, set the owner line to `none` with the time,
-  and route the pull request in the same turn as one that nobody owns: arm it when it passes the
-  test of the `arm` route, and otherwise use the routing table (`skills/queue/SKILL.md`, "The owner
-  line in a sweep"). When the line ends in `waiting a comment was edited by another account`, release the owner
-  and go no further: arm nothing, start nobody, and report the pull request as the `orchestrator`
-  route says.
-- `arm`: the pull request is ready, CLEAN, not held and not armed, and its author is trusted. Read it
-  again, its review threads included, then arm it by the table of `skills/queue/senior.md` and
-  change no owner
-  line. One with an unresolved thread takes the threads-open row instead (`skills/queue/SKILL.md`,
-  "Routing"). While an open `main-red` issue by a trusted author (by the test in
+  else report it. Read it again, its author included ("Work", first bullet). When that still
+  holds, post `Owner stale: <owner> idle since <time>; released`, set the owner to `none` with the
+  time, and route the pull request in the same turn as one that nobody owns: arm it when it passes
+  the test of the `arm` route (the script read its threads; unresolved or unread is not `release`),
+  and otherwise use the routing table (`skills/queue/SKILL.md`, "The owner line in a sweep"). When
+  the line ends in `waiting a comment was edited by another account`, release the owner and go no
+  further: arm nothing, start nobody, and report it as the `orchestrator` route.
+- `arm`: it is ready, CLEAN, not held and not armed, its author is trusted, and the script found
+  no unresolved review thread. Read it again, then arm it by the table of `skills/queue/senior.md`
+  and change no owner line. One with an unresolved thread prints `threads-open` instead
+  (`skills/queue/SKILL.md`, "Routing").
+  While an open `main-red` issue by a trusted author (by the test in
   `skills/queue/SKILL.md`, "Seating owners") stands in the repository, do two things before you arm.
   One recorded `parked: sweep (main red)` takes the `main-red` row in "Routing" instead. For any
   other, read its newest removal from the merge queue:

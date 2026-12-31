@@ -69,8 +69,7 @@ a review nobody has answered. Seven kinds are not armed by this rule:
 - a ready one from a fork is reported to the orchestrator;
 - a ready one by any other author who is not trusted, such as a workflow's pin bump, routes by
   "Routing";
-- one with an unresolved review thread, which the script does not read, takes the threads-open row in
-  "Routing";
+- one with an unresolved review thread, printed `threads-open` ("Routing");
 - one recorded `parked: sweep (main red)`, or that the merge queue removed for the failure that an
   open `main-red` issue names, while such an issue by a trusted author (by the test in "Seating
   owners") stands in its repository, takes the `main-red` row in "Routing" (`agents/shepherd.md`,
@@ -438,9 +437,11 @@ newer than the start that the output's last line names, since an older one is an
 Read the pull request before acting, because an event can be a moment stale. Each event gets one
 action: the first row that matches it.
 
-An unresolved review thread holds the arming in every repository: route the pull request by the
-threads-open row instead of arming it. List the threads with the first query in
-`agents/senior-engineer.md`, "Review threads"; `mergeStateStatus` does not name them.
+An unresolved thread holds arming everywhere. `script/stale_lanes` reads the threads of a ready
+pull request it would arm, including a `release` the shepherd arms: any unresolved prints
+`threads-open` (provisional), taking that row below; a failed read prints `orchestrator (review
+threads unread)`. List them with the first query in `agents/senior-engineer.md`, "Review threads";
+`mergeStateStatus` misses them.
 
 | event | action |
 |---|---|
