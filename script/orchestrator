@@ -3556,7 +3556,7 @@ def helper_selftest(expect, module, scratch, empty, row):
         expect('helpers_per_slot policy key',
                (value_of(base), value_of(base.replace('[host]\n', '[host]\nhelpers_per_slot = 2\n')),
                 value_of(base.replace('[host]\n', '[host]\nhelpers_per_slot = 0\n'))),
-               (0, 2, 0))
+               (2, 2, 0))
         expect('helpers_per_slot policy key refused',
                [value_of(base.replace('[host]\n', f'[host]\nhelpers_per_slot = {value}\n'))
                 for value in ('-1', 'true', '"5"')],

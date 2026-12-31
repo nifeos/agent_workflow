@@ -27,7 +27,8 @@ the same time in one repository go into one pull request, within the usual size 
 
 ## The senior's page
 
-`skills/queue/senior.md` holds what a senior looks up during a lane: "The owner line", "Arming, per
+`skills/queue/senior.md` holds what a senior looks up during a lane: "The owner line", "The owner's
+session", "Arming, per
 repository", "Armed", "Trusted authors", "Routing for a senior" and "A senior's hand-off". Read it
 with this file, which repeats none of it: a section that this file names in quotes and does not have
 is there.
@@ -168,21 +169,23 @@ An opencode shepherd starts no watcher except on the one pull request its brief 
 leaves each pull request that needs a watch run and that it does not route to another mover in the
 same turn with the row `parked: sweep (no watch run)`, recorded with `script/ownership_table set
 parked <owner>/<repo>#<N> sweep "no watch run"` ("The ownership table"), and ends its report with
-one line for each: `WAITING watch <owner>/<repo>#<N>`. A pull request needs a watch run when no
+one line for each: `WAITING watch <owner>/<repo>#<N>`. An owner with a helper server watches its pull
+request in its own session with `script/helper watch` (`skills/queue/senior.md`, "The owner's
+session"); this watch run is the safety net for a session without one. A pull request needs a watch
+run when no
 live lane or junior owns it, no watcher annotation on its local state row holds by the two tests
 under "The watcher" (an armed pull request renders `queue` before its annotation, so read the
 state row), and either it is armed (`queue`), or it is ready with checks running and
 `script/pr_wait` would report no event on it now (not BEHIND, not DIRTY, no failed check). A
 Dependabot pull request that waits on a command's answer gets no `WAITING watch` line:
 `script/pr_wait` has no new-head event, so the next sweep's `script/dependency_verdict stall` is its
-mover, and its row is `parked: sweep (dependabot command)`, recorded with
-`script/ownership_table set parked <owner>/<repo>#<N> sweep "dependabot command"`. The parked
+mover, and its row is `parked: sweep (dependabot command)`, recorded the same way. The parked
 annotation renders in place of a GitHub-derived `lane <agent id>` mover; an armed pull request still
 renders `queue`. A pull request whose local state row holds a `watcher` annotation that holds by
 both tests keeps it and gets no line. A shepherd gives no `WAITING watch` line for a pull request
 whose local state row holds `parked: sweep (watch queued)` while `script/opencode_junior status`
 prints a `queued` line whose `owner=` is its launcher's owner string (it ends in its parent's UUID,
-or reads `none` when its parent is `none`): a queued request starts a watch run later.
+or `none`): a queued request starts a watch run later.
 
 Whoever launched the shepherd reads its report, and whoever launched a senior reads the same line in
 its last comment (`agents/senior-engineer.md`, "Ready and arm"). For each `WAITING watch
@@ -210,13 +213,11 @@ harness recipe in "The watcher". A start that prints
 `orchestrator: queued <position> (<reason>)` leaves a request that `script/opencode_junior drain`
 starts later, and no command removes it: record that pull request's row `parked: sweep (watch
 queued)` in the local state with `script/ownership_table set parked <owner>/<repo>#<N> sweep "watch
-queued"` and report the printed line and its reason to the architect, or to the orchestrator when
-you are not the orchestrator. A start that exits non-zero or is refused records `parked: sweep
-(start refused)` with the same `set parked` command and reports it to the architect, or to the
-orchestrator when the launcher is not the orchestrator. A launcher that cannot start a watch run,
-because `script/opencode_junior start` is refused (an opencode session with this repository's
-configuration, or any session a launcher started) or because its harness gives each shell call its
-own process namespace and a detached run dies with the call, reports every `WAITING watch` line as a
+queued"` and report the printed line and its reason likewise. A start that exits non-zero or is refused records `parked: sweep
+(start refused)` the same way and reports it likewise. A launcher that cannot start a watch run,
+because `script/opencode_junior start` is refused (an opencode session with this
+configuration, or any session a launcher started) or its harness gives each shell call its own
+process namespace, reports every `WAITING watch` line as a
 step of the principal, which starts the watch runs from a Claude Code session or a shell on the
 host; the rows stay `parked: sweep (no watch run)` until then. Under Claude Code the launcher runs
 `script/opencode_junior wait <session>` in the background for each watch run, and reads its last
@@ -230,13 +231,11 @@ line says why, and the row stays as the sweep left it. While `script/orchestrato
 `timer on`, the orchestrator's session starts none, whatever the waiter rows of "Routing" say.
 
 A watch run holds one launcher slot and one of its requester's `per_owner` admissions until it
-ends; the launcher starts one only with `per_owner` at least 2 and two of its owner's admissions
-free, so one stays for the next sweep or a Flash senior it starts. On a route that gives the
+ends. On a route that gives the
 pull request another mover, it clears the watcher annotation and applies the route, as the watcher
 bullet and the routing table say, and ends; on a route that leaves the row
 `parked: sweep`, it records the row that route gives and ends; when its watcher exits `timeout`,
-it records `parked: sweep (watcher timeout)` with `script/ownership_table set parked
-<owner>/<repo>#<N> sweep "watcher timeout"` and ends, and the next sweep routes the row. In a
+it records `parked: sweep (watcher timeout)` the same way and ends, and the next sweep routes the row. In a
 watch run, a route it cannot launch from its session, as when `script/opencode_junior start` is
 refused, gets a pull request comment naming the route and the row `parked: sweep (<route>)`,
 recorded with the same `set parked` command, where `<route>` is the routing table's event kind
@@ -245,7 +244,10 @@ recorded with the same `set parked` command, where `<route>` is the routing tabl
 ## The junior hand-off
 
 A session that `script/opencode_junior` started cannot start a junior: the launcher refuses it,
-because every process under a launched session ends with that session. Such a senior (or a shepherd,
+because every process under a launched session ends with that session. An owner with a helper server
+runs its junior in its own session with `script/helper junior` (`skills/queue/senior.md`, "The
+owner's session"); this hand-off is the safety net for a session without one. Such a senior (or a
+shepherd,
 for a mechanical cause) mints the junior, takes the lane for it and runs `script/opencode_junior
 hand-off`, which records the start on that host and prints `WAITING junior-start <session> on
 <owner>/<repo>#<N>`. The senior posts that line and ends.
@@ -332,6 +334,8 @@ for a start that a session, a shell or a shepherd makes:
 | `sonnet senior refused: it is not an open draft`, and the pull request is closed or merged | clear its row |
 | any other `sonnet senior refused`, such as private security work, a ready pull request, a list longer than one read shows, 10 starts in 24 hours, or a wait on a junior for which `script/opencode_junior wait <session> --timeout 0` prints `no detached session` | report it to the orchestrator with the reason, and name the principal when the reason ends `the principal starts the senior of a private report`, clear any `parked: sweep (sonnet start)` row, and record none. The `sonnet` route lists the lane again at each sweep while its STOP stands, unless the body was edited after a review that followed the STOP: then record `parked: sweep (sonnet start)` instead of clearing it. Do not start it again for a cause that still holds: name it in the report with that cause |
 | ended with `Claude Code did not start the senior-engineer` | record `parked: sweep (sonnet start)`; the next sweep runs the command again |
+
+The trial row of a Sonnet senior records `arm=sonnet` and `notes+=fallback_from=flash`.
 
 ## Security lanes
 
