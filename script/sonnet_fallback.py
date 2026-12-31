@@ -112,7 +112,8 @@ changes the line or closes the issue again. A new base branch that changes the l
 two pages, but neither the head commit nor the count, is not seen. A renamed file is read under its
 new path alone, so a listed file that a pull request renames to a path that is not listed is not
 seen. A labeler event older than the last 100 labeled events is not seen, so the hold stays. A
-ruling on an item is read from its issue comments alone, not from its reviews.
+ruling on an item is read from its issue comments alone, not from its reviews. A wait line in the
+body takes the time of the last body edit, so an edit after the ruling keeps the lane held.
 
 Name: provisional, minted 2026-12-22 (UTC) in nifeos/agent_workflow#418, with its functions `read`,
 `lines` and `refusal`. `newest_stop` and `stop_refusal`: provisional, minted 2026-12-23 (UTC) by
