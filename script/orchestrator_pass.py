@@ -1898,7 +1898,7 @@ def red_probe_query(names):
             f'mainred:issues(states:OPEN,labels:{json.dumps([MAIN_RED_LABEL])},'
             f'first:{MAIN_RED_ISSUES},orderBy:{{field:CREATED_AT,direction:DESC}})'
             '{nodes{number createdAt body author{__typename login} assignees{totalCount} '
-            'labels(first:100){nodes{name}}}}')
+            'labels(first:100){nodes{name}}}}}')
     return 'query{' + ' '.join(parts) + '}'
 
 
