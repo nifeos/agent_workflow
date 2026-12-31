@@ -35,12 +35,15 @@ refused because every slot is taken is carried to merge, and a repo-owner seat q
 review starts only after it; `dead-owner`, in which a seat is killed while its lane runs: its lease
 refuses another owner while it is live, the lane, which a killed launcher cannot stop
 (`script/opencode_junior`, BUGS), still merges, and the next seat takes the lease over once it is
-stale and finishes the work; `provider-refuses`, in which a seat whose provider refuses its first
-call because the month is used up ends as refused and leaves a hold on the host
+stale and finishes the work; `provider-refuses`, in which a dry pass with one start a day starts
+the issue and stops at the daily limit before the sweep and the seating tests, a seat whose
+provider refuses its first call because the month is used up ends as refused and leaves a hold on
+the host
 (nifeos/agent_workflow#429), a pass would report it and starts nothing, a second start is refused
 with everything left as it was, an hour later a pass would ask the provider, and a probe that is
 answered ends the hold; `local-fault`, in which three seats end with an error that is not the
-provider's and a pass still starts work; it fails when that error counts as a refusal; and
+provider's and a dry pass still starts the issue before the sweep; it fails when that error counts
+as a refusal; and
 `host-restarts`, in which a seat and its lane are killed while the start of a second seat is queued:
 both runs stay listed as dead, and the next `drain` takes their slots back and starts the queued
 seat. `host-restarts` fails when an interrupted run is counted as going, is not listed or keeps its
@@ -1767,9 +1770,10 @@ def provider_refuses(scenario, tmp, out, env):
         return parts[0].split(' ', 2)[-1]
 
     would, parts = dry_pass(scenario, out, env, 'step-1-pass')
-    scenario.expect('step 1: a pass would start the sweep',
+    scenario.expect('step 1: a pass would start the issue and stop at the daily limit before '
+                    'the sweep',
                     (would, started(parts), 'credit unproven' in parts),
-                    (['would sweep'], 'pass: started 1', True))
+                    (['would start issue nifeos/example#2'], 'pass: started 1', True))
 
     month = ('Your Vercel Token Pass credits are used up until your next billing cycle.')
     refusal = {'FAKE_OPENCODE_ERROR': f'provider.auth {month}',
@@ -1861,9 +1865,10 @@ def provider_refuses(scenario, tmp, out, env):
                     (0, 'provider token-pass answers', ['provider token-pass no hold']))
 
     would, parts = dry_pass(scenario, out, env, 'step-8-pass')
-    scenario.expect('step 8: a pass would start the sweep',
+    scenario.expect('step 8: a pass would start the issue and stop at the daily limit before '
+                    'the sweep',
                     (would, started(parts), 'credit answers' in parts),
-                    (['would sweep'], 'pass: started 1', True))
+                    (['would start issue nifeos/example#2'], 'pass: started 1', True))
 
     state = load_json(env['REHEARSAL_GITHUB'])
     scenario.expect('step 9: refused is empty', state['refused'], [])
@@ -1893,11 +1898,12 @@ def local_fault(scenario, tmp, out, env):
         wait_released(scenario, out, env, [repo])
 
     would, parts = dry_pass(scenario, out, env, 'step-2-pass')
-    scenario.expect('step 2: a pass still starts work',
+    scenario.expect('step 2: a pass still starts the issue before the sweep',
                     (would, parts[0].endswith('pass: started 1'), 'credit unproven' in parts,
                      parts[-1], 'credit-refused' in parts,
                      [part for part in parts if part.startswith('refused by')]),
-                    (['would sweep'], True, True, 'credit-unproven', False, []))
+                    (['would start issue nifeos/example#2'], True, True, 'credit-unproven', False,
+                     []))
 
     state = load_json(env['REHEARSAL_GITHUB'])
     scenario.expect('step 3: refused is empty', state['refused'], [])
@@ -2280,8 +2286,8 @@ SCENARIOS = {
     'stable-followed': (stable_followed, POLICY.format(slots=5), followed_state),
     'reviewer-refused': (reviewer_refused, POLICY.format(slots=2), followed_state),
     'dead-owner': (dead_owner, POLICY.format(slots=2), one_example_state),
-    # one start a day, so that the dry pass that sweeps stops before the seating tests, which the
-    # stand-in for GitHub does not answer
+    # one start a day, so that the dry pass stops at the daily limit after the issue start, before
+    # the sweep and the seating tests, which the stand-in for GitHub does not answer
     'provider-refuses': (provider_refuses,
                          POLICY.format(slots=3) + '\n[pass]\nstarts_per_day = 1\n',
                          one_example_state),
