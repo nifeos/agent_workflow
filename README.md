@@ -763,6 +763,11 @@ configuration is local to your machine,
 shaped like `script/installation_token.example.toml`; `script/installation_token apps` prints the
 permissions each App must hold.
 
+A writing role's mint (a row whose `permissions` hold `contents: write`) runs the workflow check
+first: it reads the workflow files on every branch of the repository and refuses while a branch
+could report `agent review` without a review (`script/installation_tokens.py`, THE WORKFLOW CHECK).
+Roles without `contents` write are not checked.
+
 The `github-reads` row belongs to a program, not to an agent, and holds `read` alone.
 `script/session_path/gh` is a `gh` that sends the reads named by `script/gh_reads.py` with that
 row's token, so that they spend the `agents` App's hourly allowance, and everything else with the
