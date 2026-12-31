@@ -5447,7 +5447,7 @@ def selftest_provider_fixtures():
                           now() - datetime.timedelta(seconds=ago))
 
             def started(*more):
-                return ('start', tmp, brief, '--parent', 'none', *more)
+                return ('start', tmp, brief, '--parent', 'none', '--chosen', *more)
 
             def refused(r, ran):
                 return (r.returncode, ran, 'no start on token-pass: ' in r.stderr
@@ -5594,7 +5594,7 @@ def selftest_provider_fixtures():
                 stand_in(**({'FAKE_OPENCODE_SILENT': '1'} if silent else {}))
                 store(None if rows is None else rows(session), tables)
                 args = parse(['start', tmp, brief, '--session', session, '--timeout',
-                              str(seconds)])[1]
+                              str(seconds), '--chosen'])[1]
                 began = time.monotonic()
                 code, out = inside(lambda: run_start(args))
                 taken = time.monotonic() - began
@@ -5777,7 +5777,8 @@ def selftest_provider_3(expect):
 
         def on_gateway(**values):
             f.stand_in(**values)
-            args = parse(['start', f.tmp, f.brief, '--parent', 'none', '--model', gateway])[1]
+            args = parse(['start', f.tmp, f.brief, '--parent', 'none', '--model', gateway,
+                          '--chosen'])[1]
             return f.inside(lambda: run_start(args))
 
         f.clear()
@@ -6064,7 +6065,7 @@ def selftest_token_ceiling(expect):
                 else:
                     build_store(rows(session), messages(session), columns)
                 args = parse(['start', tmp, brief, '--session', session, '--timeout',
-                              str(seconds)])[1]
+                              str(seconds), '--chosen'])[1]
                 began = time.monotonic()
                 code, out, err = capture(lambda: run_start(args))
                 taken = time.monotonic() - began
