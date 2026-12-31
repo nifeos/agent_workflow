@@ -50,8 +50,10 @@ pass starts you again for the review that is already answered.
 - **`plan-review <review URL> <owner>/<repo>#<N>`.** Read the specification in the pull request body
   and the review at the URL, and answer every finding by editing the specification in place. When
   the review has findings, post a comment whose first line is `Plan answers: <review URL>` (on a
-  send-back, the `Plan send-back <n>: <review URL>` comment carries the lines, and no `Plan
-  answers:` comment is needed), with one line `- Finding <N>: <the answer>` for each finding; each
+  send-back, the `Plan send-back <n>: <review URL>` comment carries the lines instead, when the
+  senior that posts it has answered the findings; a senior that takes the lane over after
+  `STOP sonnet-fallback` posts `Plan answers:` for that review), with one line
+  `- Finding <N>: <the answer>` for each finding; each
   answer begins with the change, as `Fixed in <sha>` or `specification: <the new text in backticks>`
   as it now stands, or begins `Declined:`. A verdict of `hand off after the blocking items` is a
   send-back: do as step 5 says (post
