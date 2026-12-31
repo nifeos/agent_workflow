@@ -13301,9 +13301,10 @@ def selftest(junior, module, chosen_part):
                     first, second = ended('j', minutes=30), ended('k', 40, other_pr)
                     gh = Pulls(first, second)
                     r = passed(returning(), gh)
-                    expect('return oldest end first',
-                           ([call[-1] for call in seniors(r)], len(gh.queries())),
-                           ([other_pr, pr], 1))
+                    expect('return pulls go by the one order',
+                           ([option(call, '--pull-request') for call in seniors(r)],
+                            len(gh.queries())),
+                           ([pr, other_pr], 1))
 
                 got = []
                 for owner in ('opencode@h/someone', 'none'):
@@ -13530,7 +13531,7 @@ def selftest(junior, module, chosen_part):
                 with scratch():
                     state = ended()
                     gh = Pulls(state)
-                    hand_off(a)
+                    hand_off(a, pull_request='nifeos/r#1')
 
                     def lose_then_start_it(argv):
                         lose_ledger()
@@ -13539,9 +13540,11 @@ def selftest(junior, module, chosen_part):
                     commands = returning()
                     commands.answers[('junior-start', a)] = lose_then_start_it
                     r = passed(commands, gh)
-                    expect('return ledger unreadable',
-                           (r.code, commands.made(), parts_of(r), gh.queries()),
-                           (0, [('junior-start', a)], ['return-ledger-unread 1'], []))
+                    expect('return after a hand-off loses the ledger',
+                           (r.code, commands.made(), parts_of(r), len(gh.queries())),
+                           (0, [('junior-start', a), ('wait', sid('j')),
+                                ('start', worktree_of())],
+                            [f'return {seat_session} {pr}'], 1))
 
                 got = []
                 for fields in ({'state': 'MERGED'}, {'state': 'CLOSED'}):
@@ -14240,12 +14243,11 @@ def selftest(junior, module, chosen_part):
                             found['ended'] = ago(minutes=200)
                     remember(returns={sid('j'): record(first, 'started'),
                                       sid('k'): record(second)})
-                    hand_off(a)
+                    hand_off(a, pull_request='nifeos/r#1')
                     if label == 'slot':
-                        state_with(rows=4)
+                        state_with(rows=3)
                     if label == 'daily limit':
                         set_policy(limit=1)
-                        remember(starts=[ago(hours=1)])
                     gh = Pulls(first, second, third)
                     for found in (first, second):
                         gh.open(found, body=body_of('none', minute(minutes=61)))
