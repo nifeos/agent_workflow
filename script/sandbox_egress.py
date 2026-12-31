@@ -1492,6 +1492,9 @@ def _case_hello(directory):
         (raw(prefix + b"\x00\x00\x02\x00\x2f\x01\x00\x00\x02\x00\x00"), (False, None)),
         (raw(prefix + b"\x00\x00\x02\x00\x2f\x01\x00\x00\x05\x00\x0a\x00\x10\x00"), (False, None)),
         (_client_hello("github.com", extensions=extension(0, b"\x00\x01\x00")), (False, None)),
+        (_client_hello("x", extensions=extension(0, b"\x00\x0e\x00\x00\x0agithub.com")),
+         (False, None)),
+        (raw(hello[9:] + b"\x00"), (False, None)),
         (b"early", (False, None)),
         (b"", (True, None)),
     ]
