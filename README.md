@@ -1284,10 +1284,10 @@ Some work stays on Claude:
   (`bare-session`). The other design work of a standard lane runs on DeepSeek V4.1 Flash 1214 under
   opencode.
 
-The partsfoundry organization steward is `organization-steward`, launched as a primary role from
-the private `partsfoundry/org-policy` checkout. It reads that repository's policy, runs the
-inventory through the read-only steward app, and reports drift or proposed changes. This role is
-not a lane and does not review or merge code.
+The organization steward for `partsfoundry` and `nifeos` is `organization-steward`, launched as a
+primary role from the private `partsfoundry/org-policy` checkout. It reads that repository's
+policy, runs the inventory through the read-only steward app, and reports drift or proposed
+changes. This role is not a lane and does not review or merge code.
 
 Research gathering is off Claude: `research-gatherer` runs on DeepSeek V4.1 Flash 1214, and a
 senior or the technical writer hands it a question and the sources to read with

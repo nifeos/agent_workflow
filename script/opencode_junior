@@ -855,12 +855,12 @@ row there is refused, never given another role's model.
 (`vercel/deepseek/deepseek-v4.1-flash-1214`, nifeos/agent_workflow#621): `junior-engineer`,
 `research-gatherer`, `shepherd`, `technical-writer` and `organization-steward` for implementation,
 gates, CI fixes, conflict merges, pin bumps, mechanical sweeps, research gathering, routing, prose
-and the partsfoundry organization steward, and `senior-engineer`, `lane`, `pull-request-reviewer`
-and `repo-owner` for design, specification, judging finished work, a review that is neither a plan
-nor a final review, and the ownership of a repository. A senior lane is bracketed: a senior writes
-the specification, a junior carries it out and a fresh senior judges the result. The exception is a
-small change that a DeepSeek senior makes itself in the trial of nifeos/agent_workflow#768
-(`agents/senior-engineer.md`, "Making the change itself").
+and the organization steward for partsfoundry and nifeos, and `senior-engineer`, `lane`,
+`pull-request-reviewer` and `repo-owner` for design, specification, judging finished work, a review
+that is neither a plan nor a final review, and the ownership of a repository. A senior lane is
+bracketed: a senior writes the specification, a junior carries it out and a fresh senior judges the
+result. The exception is a small change that a DeepSeek senior makes itself in the trial of
+nifeos/agent_workflow#768 (`agents/senior-engineer.md`, "Making the change itself").
 
 `ROUTES` names no Claude model. Work that runs on Claude runs under Claude Code, and its start names
 the model with `--model`. The class of a lane (`script/senior_model`) picks its reviewers: every
