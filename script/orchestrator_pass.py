@@ -708,11 +708,11 @@ THE CLAUDE LOGIN. A hold that `script/claude_login.py` records for a refused Cla
 noted on the pass line as `claude-login since=<time>`, and the pass runs
 `script/opencode_junior claude-probe` at once. A dry run prints `would probe claude-login` and runs
 nothing. A probe that answers ends the hold and ends that pass, so the next pass starts the work
-that waited. While the hold still stands after a probe whose standard output holds the line
-`claude-login unknown`, the pass notes `claude-login unknown` and then the probe's last standard
-error line cut to `LINE_LIMIT`. The names `Round.claude_login`, `claude-login since=<time>`,
-`claude-login unknown`, `claude-login answers` and `would probe claude-login` are provisional,
-minted 2026-12-30 (UTC) in nifeos/agent_workflow#1082.
+that waited. While the hold still stands after a probe whose standard output has no line that
+begins `claude-login held`, the pass notes `claude-login unknown` and then the probe's last
+standard error line cut to `LINE_LIMIT`. The names `Round.claude_login`,
+`claude-login since=<time>`, `claude-login unknown`, `claude-login answers` and
+`would probe claude-login` are provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1082.
 
 A DRY RUN does not fetch or move its checkout. It takes no lock, runs no `stable_worktree make`,
 `review_wait`, `junior-start`, `drain`, `wait` or `start`, runs no command for the Claude seniors
@@ -3270,8 +3270,8 @@ class Round:
         if record is not None and record.get('ended_by') == 'answer':
             self.log(f'{stamp(self.clock())} claude-login answers')
             return True
-        if login.standing(path) is not None and any(
-                line.strip() == 'claude-login unknown' for line in (out or '').splitlines()):
+        if login.standing(path) is not None and not any(
+                line.startswith('claude-login held') for line in (out or '').splitlines()):
             self.notes.append('claude-login unknown')
             lines = (err or '').splitlines()
             self.notes.append((lines[-1] if lines else '')[:LINE_LIMIT])
@@ -15718,6 +15718,10 @@ def selftest(junior, module, chosen_part):
                 claude_login.mark(claude_login_file(), 'probed', now)
                 return 1, 'claude-login unknown\n', 'the result failed\n', False
 
+            def probe_dies(_argv):
+                claude_login.mark(claude_login_file(), 'probed', now)
+                return 1, '', 'the probe died\n', False
+
             if chosen_part == 'claude-login':
                 with scratch():
                     put_claude_login(minutes=5)
@@ -15786,6 +15790,19 @@ def selftest(junior, module, chosen_part):
                             index >= 0 and index + 1 < len(r.parts)
                             and r.parts[index + 1] == 'the result failed'),
                            ([('claude-probe',)], True, True))
+
+                with scratch():
+                    put_claude_login(minutes=5)
+                    commands = Commands({('claude-probe',): probe_dies})
+                    r = passed(commands)
+                    index = (r.parts.index('claude-login unknown')
+                             if 'claude-login unknown' in r.parts else -1)
+                    expect('claude-login a probe that dies without a word is noted',
+                           (commands.made(), index >= 0,
+                            index >= 0 and index + 1 < len(r.parts)
+                            and r.parts[index + 1] == 'the probe died',
+                            claude_login.standing(claude_login_file()) is not None),
+                           ([('claude-probe',)], True, True, True))
 
                 with lanes():
                     def hold_refused_start(_argv):
