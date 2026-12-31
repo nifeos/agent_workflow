@@ -54,9 +54,13 @@ standing quiet: comment, review, edit of the body and head commit each
 standing quotes nothing
 standing reads
 standing ready
+standing ruling wait: body ruling on a sonnet lane
+standing ruling wait: body ruling three hours
 standing ruling wait: closed with no ruling
 standing ruling wait: four items
 standing ruling wait: no owner line
+standing ruling wait: no owner line three hours
+standing ruling wait: no owner line two hours
 standing ruling wait: read fails
 standing ruling wait: ruling landed
 standing steps: a draft whose body holds a step names it before idle_lane gives another reason

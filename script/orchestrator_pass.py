@@ -18887,6 +18887,39 @@ def selftest(junior, module, chosen_part):
                                  item_comments={'nifeos/r#2': []}),
                        [row_of('it waits for a ruling on `nifeos/r#2`', at='09:00')])
 
+                ruling, unedited = ruling_comment(), edit_record()
+                no_owner = '**Lane:** `lane/x`\n\nSecurity: no\n'
+                expect('standing ruling wait: no owner line two hours',
+                       listed_of(edited='2026-12-01T10:00:00Z', replace=no_owner,
+                                 comments=[said('WAITING ruling on nifeos/r#2', 10, 0)],
+                                 item_comments={'nifeos/r#2': [ruling]},
+                                 item_edits={'C_1': unedited}),
+                       [row_of('its body has no owner line', at='10:00')])
+
+                expect('standing ruling wait: no owner line three hours',
+                       listed_of(edited='2026-12-01T09:00:00Z', replace=no_owner,
+                                 comments=[said('WAITING ruling on nifeos/r#2', 9, 0)],
+                                 item_comments={'nifeos/r#2': [ruling]},
+                                 item_edits={'C_1': unedited}),
+                       [row_of('its body has no owner line', at='09:00')])
+
+                expect('standing ruling wait: body ruling three hours',
+                       listed_of(edited='2026-12-01T09:00:00Z',
+                                 body='\nBlocked on: ruling on nifeos/r#2\n',
+                                 comments=[said('WAITING ruling on nifeos/r#2', 9, 0)],
+                                 item_comments={'nifeos/r#2': [ruling]},
+                                 item_edits={'C_1': unedited}),
+                       [row_of('a line of its body holds it', at='09:00')])
+
+                expect('standing ruling wait: body ruling on a sonnet lane',
+                       listed_of(edited='2026-12-01T09:00:00Z',
+                                 body='\nBlocked on: ruling on nifeos/r#2\n',
+                                 comments=[said(stopped_line, 8, 0),
+                                           said('WAITING ruling on nifeos/r#2', 9, 0)],
+                                 item_comments={'nifeos/r#2': [ruling]},
+                                 item_edits={'C_1': unedited}),
+                       [row_of('its `WAITING` line still stands', at='09:00')])
+
                 # -- standing other host --
                 expect('standing other host',
                        listed_of(owner=f'claude-code@{other_host}/y', edited=two_hours), [])
