@@ -12206,7 +12206,7 @@ def selftest(junior, module, chosen_part):
                             memory()['starts']),
                            ([watch_argv(1), watch_argv(2)], f'watch {pr(1)}\n', f'watch {pr(2)}\n',
                             0o600, said,
-                            ['issue-free 14 (no-launchable-issue)', 'standing 0',
+                            ['issue-free 16 (no-launchable-issue)', 'standing 0',
                              'idle-skipped 1 (none-due)'],
                             [stamp(now)] * 2))
                     runner('x', 1, ago(minutes=40))
