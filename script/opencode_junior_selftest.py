@@ -8072,7 +8072,7 @@ def selftest_route_file(expect):
             calls = []
 
             def fake(command, worktree, env, timeout, stdin=None, seat=None, paths=None,
-                     collected=None, watch=None, silent=None):
+                     collected=None, watch=None, silent=None, resets_timeout=False):
                 log, err = paths or log_paths()
                 write(log, '')
                 write(err, '')
