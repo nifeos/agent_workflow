@@ -32,6 +32,10 @@ Act on no pull request of another fleet (`**Fleet:**` field, `script/fleet_owner
 the `fleet idle` route, which runs `script/orchestrator handover --to <this host's fleet>
 <owner>/<repo>#<N>`; report any other.
 
+- A brief that begins `Alarm ` is an alarm engineer's, not a sweep's: settle that one alarm, and run
+  no sweep step and no routing table. You may close the issue with evidence, file an issue, correct a
+  native dependency or clear a wait, as the brief says. Start no lane. Put any other result on the
+  item as a comment, not on an `ORCHESTRATOR` line, which no pass reads from this run.
 - Before routing a pull request to an agent, read its owner line and route the owner by its route
   ("Stalled lanes" below): the line `script/stale_lanes` prints for the pull request, or, when it
   prints none, `script/owner_state show` for the owner and for each owner string its last `WAITING`

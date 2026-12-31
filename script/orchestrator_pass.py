@@ -352,16 +352,18 @@ THE SWEEP. The hourly sweep of `skills/queue/SKILL.md` ("The hourly sweep") star
 starts and before the seats, when a slot is free, the day has a start left, the credit word allows
 one and a sweep is due. It needs one slot, and may take the one kept for a seat's lane. The previous
 sweep is the newest opencode `shepherd` launch row of the agent ledger whose session state names no
-`pull_request`. A sweep is due unless, by the first that holds: a `shepherd` start without a pull
-request is queued (`sweep-queued`); the previous sweep still runs (`sweep-runs`); its start does not
-parse or is over a minute in the future (`sweep-unread`); it began under `SWEEP_MINUTES` ago
-(`sweep-later`); or a pass tried to start one under `REST_MINUTES` ago (`sweep-rests`), since a
-start that fails leaves no ledger row. The pass writes the brief `sweep the board` to
-`pass-briefs/sweep.md`, runs `start --agent shepherd --detach` with the launcher of the checkout
-that `run_root` gives, in it, and prints `sweep <session>`. The line of the pass counts why none
-started, except `sweep-later`, for which a dry run prints nothing either. A start that does not
-answer with a session ends the pass. A ledger that cannot be read at this step counts
-`sweep-ledger-unread` and ends the pass too, with what it had started.
+`pull_request`, whose reason is not `alarm`, and whose handle is not the recorded `engineer`
+session of an alarm in `issue-states.json`; an alarm engineer is not a sweep. A sweep is due
+unless, by the first that holds: a `shepherd` start without a pull request is queued
+(`sweep-queued`), save one whose brief basename begins `alarm--`; the previous sweep still runs
+(`sweep-runs`); its start does not parse or is over a minute in the future (`sweep-unread`); it
+began under `SWEEP_MINUTES` ago (`sweep-later`); or a pass tried to start one under `REST_MINUTES`
+ago (`sweep-rests`), since a start that fails leaves no ledger row. The pass writes the brief
+`sweep the board` to `pass-briefs/sweep.md`, runs `start --agent shepherd --detach` with the
+launcher of the checkout that `run_root` gives, in it, and prints `sweep <session>`. The line of
+the pass counts why none started, except `sweep-later`, for which a dry run prints nothing either.
+A start that does not answer with a session ends the pass. A ledger that cannot be read at this
+step counts `sweep-ledger-unread` and ends the pass too, with what it had started.
 
 THE WATCH RUNS. A pull request whose lane line names another fleet is skipped and counted
 `other-fleet <n>`; a fleet check without a body (a watch target) uses the pass's one read of the
@@ -567,14 +569,20 @@ and `not-triaged` do not settle. The module's docstring states the rule: every a
 the target set gets the first state that holds among `working`, `waits-issue`, `waits-person`,
 `waits-date` and `free`; an issue with none gives one alarm of kind `merged-part`, `refused`,
 `bad-date`, `hold-unwritten`, `claimed`, `closed-label`, `not-triaged` or `no-state`, a circle of
-wait edges gives a `circle` alarm, and a free issue a day old while a slot was free gives a
+wait edges gives a `circle` alarm, a wait of one open pull request on another in the same
+repository gives a `shared-files` alarm, and a free issue a day old while a slot was free gives a
 `free-waiting` alarm. It writes `issue-states.json` in the pass folder (0600, a 0700 folder),
-merging alarms and the unbroken `free_since` runs with the previous file. The line of the pass
-notes `issue-states <n> alarms` when `n > 0`, and a failed read notes `issue-states-unread
-(<message>)` once, writes no file and returns `(free, allowed, False)`. `script/orchestrator status`
-prints the counts and each alarm from that file and makes no GitHub read. On a dry run the module
-makes the same reads and writes no file. In this part no engineer is started for an alarm and
-`stop` is always False; the alarm engineer start is Part 2 (nifeos/agent_workflow#1007).
+merging alarms and the unbroken `free_since` runs with the previous file, and records `second`,
+`tried`, `engineer` and `filed`. The line of the pass notes `issue-states <n> alarms` when
+`n > 0`, and a failed read notes `issue-states-unread (<message>)` once, writes no file and
+returns `(free, allowed, False)`. `script/orchestrator status` prints the counts and each alarm
+from that file and makes no GitHub read. On a dry run the module makes the same reads and writes
+no file. The early call returns `(free, allowed, False)`; after the watch runs and before the
+issue starts, `Round.start_alarms` runs the alarm engineer step, which reads no GitHub and starts
+only from the saved state, or the computed state of a dry run, when the issue-state read
+succeeded. It starts one `shepherd` for each eligible alarm and records `filed` when a second
+alarm gets its engineer; a queued or timed-out alarm start ends the pass's starts. An alarm run is
+not a sweep for `previous_sweep`, `sweep_word` and the status line.
 
 A red main lifts a rest. An open issue with the label `main-red`, by an author that
 `trust.author_trusted` accepts, says that main is red in its repository. It is due when it has none
@@ -1109,7 +1117,11 @@ lane/852-daily-waits-check; `SECURITY_FINDINGS_BRIEF`, `Round.security_for`,
 `script/orchestrator_issue_states.py` with its
 names, `issue-states.json`, the words `issue-states` and `issue-states-unread`, the note
 `issue-states` and the states and alarm kinds of that module are provisional, minted 2026-12-30
-(UTC) in nifeos/agent_workflow#998; `BLOCKER_SEATS`, `BLOCKER_HOURS`, `BLOCKER_ISSUES`,
+(UTC) in nifeos/agent_workflow#998; `Round.start_alarms`, `Round.issue_states_unread`,
+`Round.issue_states_computed`, `pass-briefs/alarm--<slug>.md`, the reason `alarm` and the words
+`alarm-failed`, `alarm-queued`, `alarm-timeout`, `alarm-rests`, `alarm-owner-cap` and `would start
+alarm` are provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1007; `BLOCKER_SEATS`,
+`BLOCKER_HOURS`, `BLOCKER_ISSUES`,
 `BLOCKER_BRIEF`, `Round.waited_for`, `Round.unblocking`, `Round.wanted`, the key `blockers` of
 `pass.json`, the word `unblock-unread` and the note `unblocks` are provisional, minted 2026-12-28
 (UTC) in [#843](https://github.com/nifeos/agent_workflow/issues/843). `Round.open_board`,
@@ -2386,18 +2398,33 @@ def main_red_body(repository, run):
 
 # ---- the sweep ---------------------------------------------------------------------------------
 
-def previous_sweep(junior):
+def previous_sweep(junior, folder):
     """`(row, state)` of the newest sweep, or None when none has run.
 
     `row` is the newest opencode `shepherd` launch row of the agent ledger whose session state
-    names no `pull_request`, as the command of "The hourly sweep" finds it. An unreadable ledger
-    raises `junior.Failure`, since reading it as empty would start a sweep at every pass.
+    names no `pull_request`, whose reason is not `alarm`, and whose handle is not the recorded
+    `engineer` session of an alarm in `issue-states.json` of `folder`, as the command of "The
+    hourly sweep" finds it. An alarm engineer is not a sweep. An unreadable ledger raises
+    `junior.Failure`, since reading it as empty would start a sweep at every pass.
     """
     ids = junior.load_agent_id()
     try:
         rows = ids.read_rows(ids.default_ledger())
     except OSError as err:
         raise junior.Failure(f'cannot read the agent ledger: {err}')
+    engineers = set()
+    try:
+        with open(os.path.join(folder, 'issue-states.json'), encoding='utf-8') as handle:
+            issue_state = json.load(handle)
+    except (OSError, ValueError):
+        issue_state = None
+    if isinstance(issue_state, dict) and isinstance(issue_state.get('alarms'), list):
+        for alarm in issue_state['alarms']:
+            if not isinstance(alarm, dict):
+                continue
+            engineer = alarm.get('engineer')
+            if isinstance(engineer, dict) and isinstance(engineer.get('session'), str):
+                engineers.add(engineer['session'])
     for row in reversed(rows):
         if (row.get('row') != 'launch' or row.get('agent_type') != junior.SWEEP_ROLE
                 or row.get('harness') != 'opencode'):
@@ -2406,8 +2433,11 @@ def previous_sweep(junior):
         if not isinstance(handle, str) or not re.fullmatch(junior.ANY_SESSION_FORM, handle):
             continue
         state = junior.read_state(junior.session_path(handle, '.json')) or {}
-        if not state.get('pull_request'):
-            return row, state
+        if state.get('pull_request'):
+            continue
+        if state.get('reason') == 'alarm' or handle in engineers:
+            continue
+        return row, state
     return None
 
 
@@ -2421,13 +2451,16 @@ def sweep_runs(junior, module, state, previous):
             or junior.launcher_running(session))
 
 
-def sweep_word(junior, module, state, memory, now):
+def sweep_word(junior, module, state, memory, now, folder):
     """None when a sweep is due, else why not. `state` is the orchestrator's state and `memory`
-    that of `pass.json`."""
-    previous = previous_sweep(junior)
+    that of `pass.json`. A queued alarm engineer is not a sweep."""
+    previous = previous_sweep(junior, folder)
     for entry in state['queue']:
         args = entry.get('args') or {}
         if args.get('agent') == junior.SWEEP_ROLE and not args.get('pull_request'):
+            brief = args.get('brief')
+            if isinstance(brief, str) and os.path.basename(brief).startswith('alarm--'):
+                continue
             return 'sweep-queued'
     if previous is not None:
         row = previous[0]
@@ -2501,14 +2534,14 @@ def open_review_threads(pull_request, gh_read):
         after = cursor
 
 
-def watch_targets(junior, state, memory, now, ready=()):
+def watch_targets(junior, state, memory, now, folder, ready=()):
     """`(targets, refused, over, held)`: the pull requests that need a watch run, in order and
     each once, the number of refused lines, the number of lines over `WATCH_LIMIT`, and the pull
     requests that `WATCH_RUNS` holds. `ready` names the ready watch targets, in board order. It
     reads only local files; `state` is the orchestrator's
     state and `memory` that of `pass.json`. An unreadable ledger raises `junior.Failure`, as in
-    `previous_sweep`."""
-    previous = previous_sweep(junior)
+    `previous_sweep`; an alarm engineer is not a sweep."""
+    previous = previous_sweep(junior, folder)
     began = None
     if previous is not None:
         began = parse_time(previous[0].get('start'))
@@ -3021,6 +3054,9 @@ class Round:
         self.security_lanes = False
         self.security_issues = None
         self.claude_live = 0
+        # whether the early issue-state read failed, and the state it computed in a dry run
+        self.issue_states_unread = False
+        self.issue_states_computed = None
 
     # -- pass.json and pass.log --
 
@@ -3320,7 +3356,8 @@ class Round:
         if free <= 0:
             return self.end(records, 'slots-full', free)
         # read before anything starts, so that an unreadable ledger fails the pass here
-        due = sweep_word(self.junior, self.module, state, self.memory, self.clock()) is None
+        due = sweep_word(self.junior, self.module, state, self.memory, self.clock(),
+                         folder(self.module)) is None
         ends = ended_juniors(self.junior, self.module, state, self.memory, self.clock())
         if (not reviews and not records and not state['queue'] and not ends
                 and free - self.held(state) < 1 and not due):
@@ -3368,6 +3405,9 @@ class Round:
             free, allowed, stopped = self.watches(free, limit, allowed)
             if stopped:
                 return self.finish()
+        free, allowed, stopped = self.start_alarms(free, limit, allowed)
+        if stopped:
+            return self.finish()
         # only when a new lane could still start, so that no other pass asks
         self.new_work_waits = self.room(free, limit, allowed) and self.new_work_held()
         if self.dry or not self.new_work_waits:
@@ -4535,7 +4575,7 @@ class Round:
         """Note once how many `ORCHESTRATOR` lines the report of an ended sweep holds. A ledger that
         cannot be read leaves them to a later pass."""
         try:
-            previous = previous_sweep(self.junior)
+            previous = previous_sweep(self.junior, folder(self.module))
         except self.junior.Failure:
             return
         if previous is None:
@@ -4557,7 +4597,7 @@ class Round:
             return free, allowed, False
         try:
             word = sweep_word(self.junior, self.module, self.module.snapshot(), self.memory,
-                              self.clock())
+                              self.clock(), folder(self.module))
         except self.junior.Failure:
             self.count('sweep-ledger-unread')
             return free, allowed, True
@@ -4595,7 +4635,7 @@ class Round:
         try:
             targets, refused, over, held = watch_targets(
                 self.junior, self.module.snapshot(), self.memory, self.clock(),
-                ready=self.ready_watches or ())
+                folder(self.module), ready=self.ready_watches or ())
         except self.junior.Failure:
             self.count('watch-ledger-unread')
             return free, allowed, True
@@ -5088,11 +5128,18 @@ class Round:
         try:
             scripts = self.scripts()
         except ReadFailed as err:
+            self.issue_states_unread = True
             if not any(note.startswith('issue-states-unread') for note in self.notes):
                 message = (str(err).splitlines() or [type(err).__name__])[0]
                 self.notes.append(f'issue-states-unread ({message})')
             return free, allowed, False
         return step.issue_states(self, self.passing_names(), scripts, free, limit, allowed)
+
+    def start_alarms(self, free, limit, allowed):
+        """Start one engineer for each eligible alarm (`script/orchestrator_issue_states.py`):
+        `(free, allowed, stop)`."""
+        step = self.load_step('orchestrator_issue_states')
+        return step.start_alarms(self, self.passing_names(), free, limit, allowed)
 
     def cap(self):
         """script/unfinished_cap.py, loaded once in a pass."""
@@ -12408,12 +12455,12 @@ def selftest(junior, module, chosen_part):
                     command_line = [sys.executable, *words[1:3], ids.default_ledger(),
                                     os.path.dirname(junior.session_path(old, '.json'))]
                     said = subprocess.run(command_line, capture_output=True, text=True).stdout
-                    found = previous_sweep(junior)
+                    found = previous_sweep(junior, folder(module))
                     expect('sweep row as the skill finds it',
                            (found and found[0]['handle'], said and json.loads(said)['handle']),
                            (newer, newer))
                     launch_row('not-a-session', 1)
-                    found = previous_sweep(junior)
+                    found = previous_sweep(junior, folder(module))
                     expect('sweep row as the skill finds it: a handle that is no session',
                            found and found[0]['handle'], newer)
 
@@ -12918,10 +12965,10 @@ def selftest(junior, module, chosen_part):
                     source('a', asks(1))
                     real_previous = previous_sweep
 
-                    def lost_for_the_watches(launcher):
+                    def lost_for_the_watches(launcher, folder_path):
                         if sys._getframe(1).f_code.co_name == 'watch_targets':
                             raise junior.Failure('lost')
-                        return real_previous(launcher)
+                        return real_previous(launcher, folder_path)
 
                     globals()['previous_sweep'] = lost_for_the_watches
                     try:
@@ -12931,6 +12978,249 @@ def selftest(junior, module, chosen_part):
                     expect('watch ledger lost',
                            (r.code, 'watch-ledger-unread 1' in r.parts, r.commands.calls),
                            (0, True, []))
+
+            # -- the alarm engineers --
+
+            issue_states_step = junior.load_beside(
+                'orchestrator_issue_states',
+                os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                             'orchestrator_issue_states.py'))
+
+            def zero_counts():
+                return {word: 0 for word in
+                        ('working', 'free', 'waits-issue', 'waits-person', 'waits-date')}
+
+            def issue_state_file(alarms=(), kinds=None, free_since=None, at=None):
+                os.makedirs(folder(module), exist_ok=True)
+                state = {'at': stamp(now) if at is None else at, 'counts': zero_counts(),
+                         'alarms': list(alarms), 'kinds': dict(kinds or {}),
+                         'free_since': dict(free_since or {})}
+                with open(os.path.join(folder(module), 'issue-states.json'), 'w',
+                          encoding='utf-8') as f:
+                    json.dump(state, f)
+                return state
+
+            def alarm_entry(key='free-waiting:o/r#1', kind='free-waiting', issue='o/r#1',
+                            refs=(), reason='a slot was free and no pass took it', **extra):
+                entry = {'key': key, 'kind': kind, 'issue': issue, 'refs': list(refs),
+                         'reason': reason, 'first_seen': stamp(now)}
+                entry.update(extra)
+                return entry
+
+            def alarm_starts(result):
+                return [call for call in result.commands.calls
+                        if (len(call) > 4 and call[2] == 'start'
+                            and isinstance(call[4], str)
+                            and os.path.basename(call[4]).startswith('alarm--'))]
+
+            def alarm_start_argv(brief_path):
+                return [sys.executable, script, 'start', detached, brief_path, '--agent',
+                        'shepherd', '--parent', 'none', '--detach']
+
+            if chosen_part == 'start':
+                with scratch():
+                    set_policy(slots=1, per_owner=16, start_backlog=False)
+                    world = World().add('o/r', ready=[1], fields={1: {'status': 'Todo'}})
+                    issue_state_file(free_since={'o/r#1': ago(hours=25)})
+                    r = once(gh=Allowance(world=world))
+                    saved_state = json.loads(read('issue-states.json'))
+                    saved_alarm = next((alarm for alarm in saved_state['alarms']
+                                        if alarm['key'] == 'free-waiting:o/r#1'), None)
+                    brief_path = os.path.join(folder(module), 'pass-briefs',
+                                              'alarm--free-waiting-o-r-1.md')
+                    expect('pass alarm start',
+                           (r.code, alarm_starts(r), alarm_start_argv(brief_path),
+                            contents(brief_path),
+                            saved_alarm and saved_alarm.get('engineer'),
+                            saved_alarm and saved_alarm.get('tried'),
+                            f'alarm {seat_session} free-waiting:o/r#1' in r.lines,
+                            f'alarm {seat_session} free-waiting:o/r#1' in r.parts),
+                           (0, [alarm_start_argv(brief_path)], alarm_start_argv(brief_path),
+                            issue_states_step.brief_text(saved_alarm)
+                            if saved_alarm else None,
+                            {'session': seat_session, 'at': stamp(now)}, stamp(now), True,
+                            True))
+
+                with scratch():
+                    set_policy(slots=1, per_owner=16, start_backlog=False)
+                    world = World().add('o/r', ready=[1], fields={1: {'status': 'Todo'}})
+                    issue_state_file(free_since={'o/r#1': ago(hours=25)})
+                    gh = Allowance(world=world)
+                    r1 = once(gh=gh)
+                    hand_off(a)
+                    r2 = once(gh=gh)
+                    r3 = once(gh=gh)
+                    expect('pass alarm starts one engineer and not a second',
+                           (len(alarm_starts(r1)), len(alarm_starts(r2)),
+                            len(alarm_starts(r3)),
+                            len(alarm_starts(r1)) + len(alarm_starts(r2))
+                            + len(alarm_starts(r3)),
+                            'alarm-rests 1 (free-waiting:o/r#1)' in r3.parts),
+                           (1, 0, 0, 1, True))
+
+                with scratch():
+                    set_policy(slots=1, per_owner=16, start_backlog=False)
+                    world = World().add('o/r', ready=[1], fields={1: {'status': 'Todo'}})
+                    world.waiting_fails = 'boom'
+                    issue_state_file(alarms=[alarm_entry(
+                        key='refused:o/r#2', kind='refused', issue='o/r#2',
+                        reason='test 4 refuses it: closedBy')])
+                    path = os.path.join(folder(module), 'issue-states.json')
+                    before = open(path, 'rb').read()
+                    r = once(gh=Allowance(world=world))
+                    expect('pass alarm failed graph read leaves the state and starts none',
+                           (r.code, 'issue-states-unread (boom)' in r.parts,
+                            alarm_starts(r), open(path, 'rb').read() == before),
+                           (0, True, [], True))
+
+                with scratch():
+                    set_policy(slots=2, per_owner=2, start_backlog=False)
+                    world = World().add('o/r', ready=[1], fields={1: {'status': 'Todo'}})
+                    only_row(row('none'))
+                    issue_state_file(free_since={'o/r#1': ago(hours=25)})
+                    r = once(gh=Allowance(world=world))
+                    expect('pass alarm owner cap',
+                           (r.code, 'alarm-owner-cap 1' in r.parts, alarm_starts(r)),
+                           (0, True, []))
+
+                with scratch():
+                    set_policy(slots=1, per_owner=16, start_backlog=False)
+                    world = World().add('o/r', ready=[1], fields={1: {'status': 'Todo'}})
+                    issue_state_file(free_since={'o/r#1': ago(hours=25)})
+                    state_with()
+                    module.snapshot()
+                    before = folder_bytes()
+                    r = once(gh=Allowance(world=world), dry=True)
+                    brief_path = os.path.join(folder(module), 'pass-briefs',
+                                              'alarm--free-waiting-o-r-1.md')
+                    expect('pass alarm dry run',
+                           (r.code, 'would start alarm free-waiting:o/r#1' in r.lines,
+                            r.commands.calls, os.path.exists(brief_path),
+                            folder_bytes() == before),
+                           (0, True, [], False, True))
+
+                with scratch():
+                    set_policy(slots=1, per_owner=16, start_backlog=False)
+                    world = World().add('o/r', ready=[1], fields={1: {'status': 'Todo'}})
+                    issue_state_file(free_since={'o/r#1': ago(hours=25)})
+                    r = once(Commands({('start', detached): refuse('nope')}),
+                             Allowance(world=world))
+                    saved_state = json.loads(read('issue-states.json'))
+                    saved_alarm = next(alarm for alarm in saved_state['alarms']
+                                       if alarm['key'] == 'free-waiting:o/r#1')
+                    expect('pass alarm failed start',
+                           (r.code, 'alarm-failed 1 (free-waiting:o/r#1 nope)' in r.parts,
+                            saved_alarm.get('tried'), saved_alarm.get('engineer')),
+                           (0, True, stamp(now), None))
+
+                with scratch():
+                    set_policy(slots=1, per_owner=16, start_backlog=False)
+                    world = World().add('o/r', ready=[1], fields={1: {'status': 'Todo'}})
+                    issue_state_file(free_since={'o/r#1': ago(hours=25)})
+                    r = once(Commands({('start', detached): lambda _argv: (
+                        0, QUEUED_PREFIX + '1 (slots)\n', '', False)}),
+                             Allowance(world=world))
+                    saved_state = json.loads(read('issue-states.json'))
+                    saved_alarm = next(alarm for alarm in saved_state['alarms']
+                                       if alarm['key'] == 'free-waiting:o/r#1')
+                    expect('pass alarm queued start',
+                           (r.code,
+                            'alarm-queued 1 (free-waiting:o/r#1 1 (slots))' in r.parts,
+                            saved_alarm.get('engineer'), saved_alarm.get('tried'),
+                            len(r.commands.calls)),
+                           (0, True, {'queued': stamp(now)}, stamp(now), 1))
+
+                with scratch():
+                    set_policy(slots=1, per_owner=16, start_backlog=False)
+                    world = World().add('o/r', ready=[1], fields={1: {'status': 'Todo'}})
+                    issue_state_file(free_since={'o/r#1': ago(hours=25)})
+                    r = once(Commands({('start', detached): lambda _argv: (-2, '', '', True)}),
+                             Allowance(world=world))
+                    saved_state = json.loads(read('issue-states.json'))
+                    saved_alarm = next(alarm for alarm in saved_state['alarms']
+                                       if alarm['key'] == 'free-waiting:o/r#1')
+                    expect('pass alarm timeout',
+                           (r.code, 'alarm-timeout 1 (free-waiting:o/r#1)' in r.parts,
+                            saved_alarm.get('tried'), saved_alarm.get('engineer'),
+                            len(r.commands.calls)),
+                           (0, True, stamp(now), None, 1))
+
+                with scratch():
+                    set_policy(slots=1, per_owner=16, start_backlog=False)
+                    world = World().add('o/r', ready=[1], fields={1: {'status': 'Todo'}})
+                    issue_state_file(
+                        alarms=[alarm_entry(engineer={'session': 'ses_x', 'at': stamp(now)})],
+                        free_since={'o/r#1': ago(hours=25)})
+                    r = once(gh=Allowance(world=world))
+                    expect('pass alarm rests',
+                           (r.code, 'alarm-rests 1 (free-waiting:o/r#1)' in r.parts,
+                            alarm_starts(r)),
+                           (0, True, []))
+
+            if chosen_part == 'sweep':
+                with scratch(swept=None):
+                    session = 'ses_' + 'k' * 26
+                    launch_row(session, 10)
+                    junior.write_state(junior.session_path(session, '.json'),
+                                       {'session': session, 'status': 'running',
+                                        'reason': 'alarm', 'started': ago(minutes=10)})
+                    issue_state_file(alarms=[alarm_entry(
+                        key='refused:o/r#2', kind='refused', issue='o/r#2',
+                        reason='test 4 refuses it: closedBy',
+                        engineer={'session': session, 'at': ago(minutes=10)})])
+                    state_with()
+                    found = previous_sweep(junior, folder(module))
+                    word = sweep_word(junior, module, module.snapshot(), {'sweep': {}}, now,
+                                      folder(module))
+                    dry = once(dry=True)
+                    expect('sweep ignores a running alarm engineer',
+                           (found, word, 'would sweep' in dry.lines),
+                           (None, None, True))
+
+                with scratch(swept=None):
+                    entry = queued_entry()
+                    entry['args'].update(agent='shepherd', pull_request=None,
+                                         brief='/x/pass-briefs/alarm--refused-o-r-2.md')
+                    state_with(queue=[entry])
+                    word = sweep_word(junior, module, module.snapshot(), {'sweep': {}}, now,
+                                      folder(module))
+                    dry = once(dry=True)
+                    plain = queued_entry()
+                    plain['args'].update(agent='shepherd', pull_request=None,
+                                         brief='/x/pass-briefs/sweep.md')
+                    state_with(queue=[plain])
+                    word_plain = sweep_word(junior, module, module.snapshot(), {'sweep': {}},
+                                            now, folder(module))
+                    expect('sweep ignores a queued alarm run',
+                           (word, 'would sweep' in dry.lines, word_plain),
+                           (None, True, 'sweep-queued'))
+
+                with scratch(swept=None):
+                    session = 'ses_' + 'm' * 26
+                    launch_row(session, 10)
+                    junior.write_state(junior.session_path(session, '.json'),
+                                       {'session': session, 'status': 'ended',
+                                        'reason': 'alarm'})
+                    issue_state_file(alarms=[alarm_entry(
+                        key='refused:o/r#2', kind='refused', issue='o/r#2',
+                        reason='test 4 refuses it: closedBy',
+                        engineer={'queued': ago(minutes=10)})])
+                    expect('sweep ignores a drained alarm engineer',
+                           previous_sweep(junior, folder(module)), None)
+
+                with scratch(swept=None):
+                    session = 'ses_' + 'n' * 26
+                    launch_row(session, 10)
+                    junior.write_state(junior.session_path(session, '.json'),
+                                       {'session': session, 'status': 'ended',
+                                        'pull_request': None, 'subject': 'o/r#2'})
+                    issue_state_file(alarms=[alarm_entry(
+                        key='refused:o/r#2', kind='refused', issue='o/r#2',
+                        reason='test 4 refuses it: closedBy')])
+                    found = previous_sweep(junior, folder(module))
+                    expect('sweep counts a sweep whose subject is not none',
+                           (found and found[0].get('handle'), found and found[1].get('subject')),
+                           (session, 'o/r#2'))
 
             # -- the holds --
 
@@ -23506,7 +23796,7 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                     world = issue_world([1, 2, 3, 4, 5, 6],
                                         refused={n: ['blocked by open pull request']
                                                  for n in range(1, 7)})
-                    issue_policy(world, slots=1)
+                    issue_policy(world, slots=1, per_owner=1)
                     r = issue_pass(issue_board(world=world))
                     # The issue-state step reads test 4 for the six candidates before the issue step
                     # reads it once for issue #1, so the count is one more than before.
