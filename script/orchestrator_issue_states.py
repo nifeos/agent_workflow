@@ -65,10 +65,12 @@ existing `free-waiting` alarm whose issue stays free stays with its `first_seen`
 whatever the slots.
 
 A second alarm of a kind records the workflow defect: `merge_state` sets `second` true for the
-first new key of a kind whose count is at least 1, that has no `filed`, and that has no pending
-`second` alarm without an `engineer`, and false for later new keys of that kind in the same call.
-`kinds[<kind>]['key']` keeps the earlier alarm's key for a second alarm, and `kinds[<kind>]['filed']`
-records the UTC stamp at which a `second` alarm got its engineer. The state file in the pass
+first new key of a kind whose count is at least 1, that has no `filed`, that has no pending
+`second` alarm without an `engineer`, and whose key is not the kind's stored `key` (the kind's
+first key returning), and false for later new keys of that kind in the same call. A cleared alarm
+that returns is a new alarm and gets a new engineer. `kinds[<kind>]['key']` keeps the earlier
+alarm's key for a second alarm, and `kinds[<kind>]['filed']` records the UTC stamp at which a
+`second` alarm got its engineer. The state file in the pass
 folder holds: `at` (UTC stamp), `counts` (`working`, `free`, `waits-issue`, `waits-person`,
 `waits-date`), `alarms` (sorted by key, each `key`, `kind`, `issue` or null, `refs`, `reason`,
 `first_seen`, and optional `second`, `tried` and `engineer`), `kinds` (per kind `{'count', 'last',
@@ -110,13 +112,14 @@ be private, and the filed defect's text is not checked. A wait of one open pull 
 in the same repository is taken as shared files because the data does not say why. An alarm with
 an engineer never starts another, a failed issue-state read starts no alarm engineer, and no pass
 reads an alarm engineer's report, so an unsettled alarm stays listed by `status` with no new
-engineer. A continued alarm engineer has the reason `continued`, so `previous_sweep` and the
-command of the queue skill take it for a sweep, unless it is still the recorded `engineer` session
-of a listed alarm (`previous_sweep` only).
+engineer. A cleared alarm that returns is a new alarm and gets a new engineer, even while the
+earlier one still runs. A continued alarm engineer has the reason `continued`, so `previous_sweep`
+and the command of the queue skill take it for a sweep, unless it is still the recorded `engineer`
+session of a listed alarm (`previous_sweep` only).
 
 Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#998.
 Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1007: `ALARM_REST_MINUTES`,
-`alarm_held`, `eligible_alarms`, `start_alarms`, `brief_text`, `SHARED_FILES`,
+`alarm_held`, `eligible_alarms`, `start_alarms`, `_ordered_alarms`, `brief_text`, `SHARED_FILES`,
 `shared_file_alarms`, the alarm fields `second`, `tried`, `engineer` and `filed`, the words
 `alarm-failed`, `alarm-queued`, `alarm-timeout`, `alarm-rests`, `alarm-owner-cap` and `would
 start alarm`.
@@ -520,6 +523,13 @@ def shared_file_alarms(pr_waits, pr_refs, display, now):
     return sorted(alarms, key=lambda alarm: alarm['key'])
 
 
+def _ordered_alarms(alarms):
+    """The dict alarms of `alarms` in `(first_seen, key)` order."""
+    return sorted(
+        (alarm for alarm in (alarms or ()) if isinstance(alarm, dict)),
+        key=lambda alarm: (str(alarm.get('first_seen') or ''), str(alarm.get('key') or '')))
+
+
 def alarm_held(alarm, now):
     """Whether `alarm` must not start another engineer now: it has an engineer, or its last
     failed or timed-out start is under `ALARM_REST_MINUTES` old."""
@@ -533,10 +543,7 @@ def alarm_held(alarm, now):
 def eligible_alarms(alarms, now):
     """The dict alarms of `alarms` that `alarm_held` does not hold, in `(first_seen, key)`
     order."""
-    ordered = sorted(
-        (alarm for alarm in (alarms or ()) if isinstance(alarm, dict)),
-        key=lambda alarm: (str(alarm.get('first_seen') or ''), str(alarm.get('key') or '')))
-    for alarm in ordered:
+    for alarm in _ordered_alarms(alarms):
         if not alarm_held(alarm, now):
             yield alarm
 
@@ -564,8 +571,8 @@ def brief_text(alarm, earlier=None):
                   'circle so that the next pass sees the true order, or name the wait that '
                   'holds it.')
     elif kind == FREE_WAITING:
-        settle = ('Settle this free issue: start it, name why no pass takes it, or name the '
-                  'wait on it.')
+        settle = ('Settle this free issue: name on the issue the wait that holds it, or why no '
+                  'pass takes it.')
     elif kind == SHARED_FILES:
         settle = ('Settle this wait: read why it was written. Clear it only when shared files '
                   'are its only reason, since shared files stop neither the code nor the '
@@ -657,7 +664,8 @@ def merge_state(previous, issue_alarms, circle_alarms, free_refs, free, free_rea
         kind = alarm['kind']
         entry = dict(kinds.get(kind) or {'count': 0, 'last': stamp(now), 'key': key})
         before = int(entry.get('count', 0))
-        alarm['second'] = before >= 1 and 'filed' not in entry and kind not in pending
+        alarm['second'] = (before >= 1 and 'filed' not in entry and kind not in pending
+                           and key != entry.get('key'))
         if alarm['second']:
             pending.add(kind)
         entry['count'] = before + 1
@@ -799,10 +807,7 @@ def start_alarms(round_, passing, free, limit, allowed):
         and round_.module.is_alive(row.get('pid')))
     number = 0
     starts_left = limit - len((round_.memory or {}).get('starts') or [])
-    ordered = sorted(
-        (alarm for alarm in (state.get('alarms') or ()) if isinstance(alarm, dict)),
-        key=lambda alarm: (str(alarm.get('first_seen') or ''), str(alarm.get('key') or '')))
-    for alarm in ordered:
+    for alarm in _ordered_alarms(state.get('alarms') or ()):
         held = alarm_held(alarm, now)
         if free <= 0 or starts_left <= 0 or allowed == 0:
             break
@@ -2144,7 +2149,8 @@ def selftest():
             'Settle this circle: correct the native dependencies of the issues in the circle so '
             'that the next pass sees the true order, or name the wait that holds it.',
             'The issue is o/r#1.',
-            'Settle this free issue: start it, name why no pass takes it, or name the wait on it.',
+            'Settle this free issue: name on the issue the wait that holds it, or why no pass '
+            'takes it.',
             'Pull request o/r#1 waits for o/r#2, o/r#3; it may wait only because the pull '
             'requests change the same files.',
             'Settle this wait: read why it was written. Clear it only when shared files are its '
@@ -2231,6 +2237,24 @@ def selftest():
            (by11d['refused:o/r#2']['second'], by11d['refused:o/r#1'].get('second'),
             by11d['refused:o/r#1'].get('engineer'), kinds11d[REFUSED]['count']),
            (False, True, None, 2))
+    returned_a, kinds_a, _since_a = merge_state(
+        None, [alarm_dict('refused:o/r#1', issue='o/r#1')], [], [], 0, None, now)
+    returned_a[0]['engineer'] = {'session': 'ses_old', 'at': stamp(now)}
+    returned_b, kinds_b, _since_b = merge_state(
+        {'alarms': returned_a, 'kinds': kinds_a, 'free_since': {}}, [], [], [], 0, None, now)
+    returned_c, kinds_c, _since_c = merge_state(
+        {'alarms': returned_b, 'kinds': kinds_b, 'free_since': {}},
+        [alarm_dict('refused:o/r#1', issue='o/r#1')], [], [], 0, None, now)
+    returned_d, kinds_d, _since_d = merge_state(
+        {'alarms': returned_c, 'kinds': kinds_c, 'free_since': {}},
+        [alarm_dict('refused:o/r#1', issue='o/r#1'),
+         alarm_dict('refused:o/r#2', issue='o/r#2')], [], [], 0, None, now)
+    by_d = {alarm['key']: alarm for alarm in returned_d}
+    expect('case 11: a cleared alarm that returns is new and its kind gives a later key second',
+           (returned_c[0].get('second'), returned_c[0].get('engineer'),
+            kinds_c[REFUSED]['count'], kinds_c[REFUSED]['key'],
+            by_d['refused:o/r#2']['second']),
+           (False, None, 2, 'refused:o/r#1', True))
 
     same_waits = {'o/r#10': {'o/r#11'}}
     same_refs = {'o/r#10', 'o/r#11'}
@@ -2472,6 +2496,25 @@ def selftest():
                 len(round3.begins)),
                ((2, 5, False), [('alarm-owner-cap', '')], 0,
                 (1, 4, False), [('alarm-owner-cap', '')], 1))
+
+    with tempfile.TemporaryDirectory() as temp:
+        passing11 = FakePassing(temp)
+        write_alarm_state11(temp, [alarm_dict('refused:o/r#2', issue='o/r#2'),
+                                   alarm_dict('refused:o/r#3', issue='o/r#3')])
+        round_ = FakeRound(temp, passing11, {'issues': {}, 'edges': []}, [],
+                           starts=[stamp(now)])
+        result = start_alarms(round_, passing11, 2, 2, 5)
+        expect('case 11: one start left starts one alarm',
+               (len(round_.begins), result), (1, (1, 4, False)))
+
+    with tempfile.TemporaryDirectory() as temp:
+        passing11 = FakePassing(temp)
+        write_alarm_state11(temp, [alarm_dict('refused:o/r#2', issue='o/r#2'),
+                                   alarm_dict('refused:o/r#3', issue='o/r#3')])
+        round_ = FakeRound(temp, passing11, {'issues': {}, 'edges': []}, [])
+        result = start_alarms(round_, passing11, 2, 10, 1)
+        expect('case 11: allowed one starts one alarm',
+               (len(round_.begins), result), (1, (1, 0, False)))
 
     with tempfile.TemporaryDirectory() as temp:
         passing11 = FakePassing(temp)
