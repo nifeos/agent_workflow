@@ -72,6 +72,10 @@ THE RULE. A pull request is due when every line below holds.
     the asks, names it in any case of letters ("THE REVIEWS"). This is silent, and it is asked
     before line 10.
 
+Just before a start, lines 1 to 9 are asked again on a fresh read of that one pull request, which
+must be open and wait for the same items. A failed read starts nothing and the pass counts
+`idle-lane-unread <pull request>`.
+
 The parent of the start is the ledger agent of a senior, the parent of a junior's record, or the
 agent after the last `/` of the worktree's `lane.owner` when the ledger has it (`owner_agent`) and
 no run is known, else `none`. A start whose parent is `none` keeps one `per_owner` admission for
@@ -195,7 +199,7 @@ worktree of the branch can each queue the review. A wait for a ruling, a tag, a 
 not read. Two hosts with a worktree of the branch can each start a senior, and the second stops at
 the owner line; a comment by anybody restarts the quiet hour; a lane that waits for a review and
 whose worktree is on no branch is left to the sweep; SWEEP_SETS_BLOCKED is as old as its last
-edit.
+edit. The head commit's date is the board's, since the single read does not give it.
 
 Name: provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#544: this module,
 `IDLE_RETURNS`, `names`, `last_senior`, `idle_lane`, `brief`, `idle`,
@@ -207,6 +211,7 @@ provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#544. `SUBAGENT_MIN
 `fresh_subagent`, the word `idle-skipped` and its reasons `no-room`, `no-ended-senior`, `subagent`
 and `none-due`: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544. The word
 `idle-wait-unread`: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544.
+`idle-lane-unread`: provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#855.
 `ended_subagents`: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544. `newest_run`,
 `last_touch` and the reasons that `idle_lane` returns: provisional, minted 2026-12-26 (UTC) in
 nifeos/agent_workflow#544. `ask_now` and `make_step`: provisional, minted 2026-12-28 (UTC) by
@@ -833,8 +838,7 @@ def idle(round_, passing, sonnets, report, free, limit, allowed):
                 sorted(reviews, key=lambda one: one[2]), ready)
 
     try:
-        nodes = sonnets.read_board(round_, passing, stale, sonnets.OPEN_BOARD)
-        round_.board = nodes
+        nodes = round_.open_board(sonnets, stale)
         open_here = {sonnets.pull_request_of(node).lower() for node in nodes}
         drafts = [node for node in nodes if node['isDraft'] is True]
         due, reviews, ready = round_.read(judge, nodes)
@@ -923,7 +927,19 @@ def idle(round_, passing, sonnets, report, free, limit, allowed):
         if parent == 'none' and round_.policy['per_owner'] - unowned - number < 2:
             round_.count('idle-owner-cap', pull_request)
             continue
-        if loose and not step.settle(worktree, repository, node):
+        try:
+            current = round_.read(
+                lambda: dict(node, **step.fallback.read(pull_request, round_.gh_read)))
+        except passing.ReadFailed as err:
+            round_.count('idle-lane-unread', f'{pull_request} {err}')
+            said = True
+            continue
+        again = (idle_lane(current, passing, sonnets, step, age_of, round_.module.snapshot())
+                 if current['state'] == 'OPEN' else None)
+        if current['state'] != 'OPEN' or not isinstance(again, tuple) or again.items != items \
+                or (again.review is None) != (review is None):
+            continue
+        if loose and not step.settle(worktree, repository, current):
             round_.count('idle-loose', pull_request)
             continue
         if round_.dry:
@@ -931,8 +947,9 @@ def idle(round_, passing, sonnets, report, free, limit, allowed):
             print(f'would return idle {pull_request}')
             round_.started.append(f'would return idle {pull_request}')
         else:
-            text = brief(pull_request, last, stale.parse_owner(node['body']), items, review,
-                         who_of(last, junior) if last is not None else None, last_touch(node))
+            text = brief(pull_request, again.last, stale.parse_owner(current['body']), items,
+                         review, who_of(again.last, junior)
+                         if again.last is not None else None, last_touch(current))
             name = 'idle--' + pull_request.replace('/', '--').replace('#', '--') + '.md'
             labels = [label['name'] for label in node['labels']['nodes']]
             last_line = (passing.RETURN_MAY_NOT_ARM.format('needs-architect')

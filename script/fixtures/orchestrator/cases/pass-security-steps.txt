@@ -1,5 +1,4 @@
 ask texts of lanes unchanged
-idle loose worktree changed before the switch
 idle loose worktree dry run
 idle loose worktree left
 idle loose worktree put back
