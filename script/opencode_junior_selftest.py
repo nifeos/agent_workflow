@@ -12459,6 +12459,39 @@ def selftest_claude_login(expect):
                 login.standing(login_path)),
                (0, True, True, None))
 
+        clear()
+        os.makedirs(login_path)
+        r = f.launcher(*f.start, FAKE_CLAUDE_OUT=auth_failure)
+        os.rmdir(login_path)
+        expect('claude login: a refused start whose hold cannot be written still fails',
+               (r.returncode,
+                'opencode_junior: Claude Code did not start the reviewer: Failed to authenticate'
+                in r.stderr.splitlines(),
+                any(line.startswith('opencode_junior: Claude login hold not kept:')
+                    for line in r.stderr.splitlines())),
+               (1, True, True))
+
+        clear()
+        r = f.launcher('claude-probe', FAKE_CLAUDE_OUT=auth_failure)
+        expect('claude login: a probe refused with no hold standing prints failed',
+               (r.returncode, r.stdout.splitlines(), record()),
+               (1, ['claude-login failed'], None))
+
+        clear()
+        r = f.launcher('claude-probe', FAKE_CLAUDE_OUT='not json', FAKE_CLAUDE_CODE='1',
+                       FAKE_CLAUDE_RUN='echo first line >&2; echo last line >&2')
+        expect('claude login: an unknown probe with no result object prints the last stderr line',
+               (r.returncode, r.stdout.splitlines(), r.stderr.splitlines()),
+               (1, ['claude-login unknown'], ['last line']))
+
+        clear()
+        missing = os.path.join(f.tmp, 'missing-claude')
+        r = f.launcher('claude-probe', CLAUDE_BIN=missing, FAKE_CLAUDE_OUT=good_result)
+        expect('claude login: a probe whose binary cannot run prints the exception',
+               (r.returncode, r.stdout.splitlines(), len(r.stderr.splitlines()),
+                missing in r.stderr, 'No such file or directory' in r.stderr),
+               (1, ['claude-login unknown'], 1, True, True))
+
 
 # Names: selftest_sonnet_senior_fixtures, selftest_sonnet_senior_1 to
 # selftest_sonnet_senior_10 and the parts sonnet-senior-1 to sonnet-senior-10 are

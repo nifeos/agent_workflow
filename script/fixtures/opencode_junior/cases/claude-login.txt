@@ -10,3 +10,7 @@ claude login: a drain drops a held Claude start and starts the next entry
 claude login: a failed probe result that is not a refusal keeps the hold
 claude login: a please-run-login refusal keeps the hold
 claude login: a usage-limit result ends the hold
+claude login: a refused start whose hold cannot be written still fails
+claude login: a probe refused with no hold standing prints failed
+claude login: an unknown probe with no result object prints the last stderr line
+claude login: a probe whose binary cannot run prints the exception

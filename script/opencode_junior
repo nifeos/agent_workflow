@@ -721,7 +721,8 @@ A login refusal records the hold for a foreground reviewer and a detached senior
 probe costs no tokens, and an answered one is one tiny Haiku turn. It prints `claude-login answers`
 and exits 0, or `claude-login held since <time>` or `claude-login unknown` and exits 1; an answer
 ends a standing hold. The names `CLAUDE_LOGIN_PATH`, `load_claude_login`, `ClaudeLoginHeld`,
-`refuse_claude_login`, `CLAUDE_PROBE_MODEL`, `CLAUDE_PROBE_PROMPT`, `CLAUDE_PROBE_SECONDS`,
+`refuse_claude_login`, `note_claude_login`, `CLAUDE_PROBE_MODEL`, `CLAUDE_PROBE_PROMPT`,
+`CLAUDE_PROBE_SECONDS`,
 `run_claude_probe`, `claude-probe`, `claude-login.json`, `claude-login` and `selftest_claude_login`
 are provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1082.
 
@@ -2791,6 +2792,18 @@ def refuse_claude_login(orchestrator):
         raise ClaudeLoginHeld(login.hold_refusal(record))
 
 
+def note_claude_login(message, session):
+    """Record the Claude Code login hold when `message` is a login refusal; a hold that cannot be
+    written prints one line and never masks the refusal.
+    Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1082."""
+    try:
+        login = load_claude_login()
+        if login.is_login_refusal(message):
+            login.note(login.path(load_orchestrator().default_state_path()), session, utc_clock())
+    except Exception as hold_error:
+        print(f'opencode_junior: Claude login hold not kept: {hold_error}', file=sys.stderr)
+
+
 def refuse_over_ceiling(session, ceiling):
     """Raise Failure when the tokens of `session` are over `ceiling`; None refuses nothing.
     Name: provisional, minted 2026-12-26 (UTC) by lane/375-spend-limits."""
@@ -4079,14 +4092,7 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout, memory=N
         signum = None
     if obj is None and code != 0 and not timed_out and signum is None and not over:
         message = f'{NOT_STARTED}{who}: ' + collapse(last_line(err) or f'exit {code}')
-        try:
-            login = load_claude_login()
-            if login.is_login_refusal(message):
-                login.note(login.path(load_orchestrator().default_state_path()), session,
-                           utc_clock())
-        except Exception as hold_error:
-            print(f'opencode_junior: Claude login hold not kept: {hold_error}',
-                  file=sys.stderr)
+        note_claude_login(message, session)
         failure = Failure(message)
         if any(event.get('type') in ('assistant', 'user') for event in read_events(log)):
             failure.worked = True
@@ -4094,14 +4100,7 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout, memory=N
     if not declined and not claude_started(obj):
         message = f'{NOT_STARTED}{who}: ' + collapse(
             obj.get('result') or last_line(err) or f'exit {code}')
-        try:
-            login = load_claude_login()
-            if login.is_login_refusal(message):
-                login.note(login.path(load_orchestrator().default_state_path()), session,
-                           utc_clock())
-        except Exception as hold_error:
-            print(f'opencode_junior: Claude login hold not kept: {hold_error}',
-                  file=sys.stderr)
+        note_claude_login(message, session)
         raise Failure(message)
     if signum is not None:
         exit_code = 128 + signum
