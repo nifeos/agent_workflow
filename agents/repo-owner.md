@@ -503,16 +503,17 @@ it is about a labeler hold. When its ruling names the exact change, withdraw it 
 same exception.
 
 **Rulings that name the change.** A ruling of the architect that names a change also names it where
-the same item is re-exported with `pub use`, and where a consumer follows it by moving its pin to
-that commit. It names that item only. Any other break the pin move brings needs its own ruling, and
-the final review looks for each, since `cargo semver-checks` can miss a rename behind a re-export.
-When a ruling names a change in this way, the owner posts no ask and adds no label. That holds where
-the documentation standard has the pull request's opener or reviewer add the label, because the
-pinned crate has neither a tag nor a published version
+the same item is re-exported with `pub use`, and where a consumer follows the rename by moving its
+pin. It names that item only. Any other break the pin move brings needs its own ruling, and the
+final review looks for each, since `cargo semver-checks` can miss a rename behind a re-export.
+When a ruling names a change in this way, the owner posts no ask and adds no label. That holds also
+where the documentation standard has the pull request's opener or reviewer add the label, because
+the pinned crate has neither a tag nor a published version
 (`nifeos/record:design/tenets/documentation-standard.md`, "A break needs an architect"): a break
-that a ruling names takes no label from a person. The pull request links the ruling's comment, its
-final review lists the change under "Changes that a ruling covers", and a labeler's hold comes off
-only through `ruling.py release` (`skills/writing/SKILL.md`, "Release a hold under a ruling"). Never
+that a ruling names takes no label from a person. The pull request links the ruling's comment in its
+body, its final review lists the change under "Changes that a ruling covers", and a labeler's hold
+comes off only through `ruling.py release` (`skills/writing/SKILL.md`, "Release a hold under a
+ruling"). Never
 record such a ruling with `script/record-ruling`: it adds `architect-ruled`, and the labeler judges
 no later commit. Where a person's login put `needs-architect` on, `release` does not take it, and
 that skill's confirmation form stays. A ruling that only implies a change by a general rule is not
@@ -696,8 +697,8 @@ is left, and act by the verdict:
   section and your report. A member deletes the comment, or vouches for its text by an edit that
   changes it. Do neither yourself, whatever login you use.
 - `review`: the ask claims to fail the test, and the ask's hold holds the item. A pass labels a
-  whole ask; if absent, check both lines first. When the reason holds for the options that are
-  left and the ask stands alone, make sure the repository carries the label: run
+  whole ask. Check both lines first. When the reason holds for the options that are left and the ask
+  stands alone, make sure the repository carries the label: run
   `gh api repos/<owner>/<repo>/labels/architect-ruled --jq .name`, and on a 404 create it with
   `agents/repo-owner/scripts/palette.py create <owner>/<repo> architect-ruled --description 'The
   architect ruled; the hold check releases and the labeler stands down.'`, naming the repository
