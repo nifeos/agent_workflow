@@ -22793,6 +22793,491 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                         return ''.join(json.dumps(one) + '\n' for one in [len(events), *events])
                     raise AssertionError(f'the proof made an unknown call: {args}')
 
+            if chosen_part == 'reviews':
+                # -- the allowed count of run_candidates --
+                def plain_item(ref, level='medium', kind='hand-off'):
+                    return {'ref': ref, 'status': 'Todo' if kind != 'review' else None,
+                            'level': level, 'created': '', 'red': False,
+                            'started': kind in ('review', 'sonnet'),
+                            'open_pull_request': kind in ('review', 'sonnet')}
+
+                def allowance_case(specs, allowed):
+                    round_ = Round(junior, module, None, False, now, None, None, None,
+                                   None, None)
+                    round_.policy = {'start_backlog': True}
+                    round_.memory = {'starts': []}
+                    started = []
+
+                    def made(kind):
+                        def start(free):
+                            started.append(kind)
+                            return 'started'
+                        return start
+
+                    cands = [candidate(plain_item(ref, level, kind), made(kind), None, kind)
+                             for kind, ref, level in specs]
+                    free, left, stopped = round_.run_candidates(
+                        cands, len(cands) + 1, 10, allowed)
+                    return started, free, left, stopped
+
+                expect('run candidates allowed zero starts only a review',
+                       allowance_case([('review', 'o/r#1', 'urgent'),
+                                       ('hand-off', 'o/r#2', 'medium'),
+                                       ('return', 'o/r#3', 'low')], 0),
+                       (['review'], 3, 0, False))
+                expect('run candidates sonnet leaves allowed',
+                       allowance_case([('sonnet', 'o/r#1', 'urgent'),
+                                       ('hand-off', 'o/r#2', 'medium')], 1),
+                       (['sonnet', 'hand-off'], 1, 0, False))
+                expect('run candidates allowed hand-off before sonnet',
+                       allowance_case([('hand-off', 'o/r#1', 'urgent'),
+                                       ('sonnet', 'o/r#2', 'medium')], 1),
+                       (['hand-off'], 2, 0, False))
+
+                # -- the per_owner cap of reviews and the waiting-text partition --
+                with scratch():
+                    set_policy(slots=2, per_owner=1)
+                    state_with(reviews=[
+                        waiting_review(1, owner='p', level='urgent',
+                                       queued=ago(minutes=5), requested=ago(minutes=5),
+                                       created='2026-11-01T00:00:00Z'),
+                        waiting_review(2, owner='p', level='urgent',
+                                       queued=ago(minutes=10), requested=ago(minutes=10),
+                                       created='2026-11-01T00:00:00Z'),
+                    ])
+                    hand_off(a, minutes=10, pull_request='o/r#3')
+                    r = once(gh=Board(world=level_world()))
+                    expect('pass reviews per_owner gives the second slot to the next item',
+                           (r.code, r.commands.made(), len(memory()['starts'])),
+                           (0, [('next', 'o/r#1'), ('junior-start', a)], 2))
+
+                with scratch():
+                    set_policy(slots=2, per_owner=4)
+                    state_with(reviews=[
+                        waiting_review(1, owner='p1', level='urgent',
+                                       waiting='no entry for code-review can answer: x',
+                                       queued=ago(minutes=5), requested=ago(minutes=5),
+                                       created='2026-11-01T00:00:00Z'),
+                        waiting_review(2, owner='p2', level='medium',
+                                       queued=ago(minutes=10), requested=ago(minutes=10),
+                                       created='2026-11-02T00:00:00Z'),
+                    ])
+                    r = once(gh=Board(world=level_world()))
+                    expect('pass review waiting text waits for the one without',
+                           (r.code, r.commands.made(), len(memory()['starts'])),
+                           (0, [('next', 'o/r#2'), ('next', 'o/r#1')], 2))
+
+                # -- no settings file and an old settings file --
+                with scratch():
+                    os.unlink(os.environ['AGENT_WORKFLOW_ORCHESTRATOR'])
+                    os.environ.pop('AGENT_WORKFLOW_ORCHESTRATOR', None)
+                    state_with(reviews=[
+                        waiting_review(1, owner='p1', level='medium',
+                                       queued=ago(minutes=10), requested=ago(minutes=10)),
+                        waiting_review(2, owner='p2', level='urgent',
+                                       queued=ago(minutes=5), requested=ago(minutes=5)),
+                    ])
+                    r = once(gh=Board(world=level_world()))
+                    expect('no settings file uses the one order',
+                           (r.code, r.commands.made(), len(memory()['starts'])),
+                           (0, [('next', 'o/r#2'), ('next', 'o/r#1')], 2))
+
+                with scratch():
+                    with open(os.environ['AGENT_WORKFLOW_ORCHESTRATOR'], 'w',
+                              encoding='utf-8') as f:
+                        f.write('[queue]\norder = "earliest-deadline-first"\n'
+                                'minutes_per_rank = 30\n')
+                    r = once(gh=Board(world=level_world()))
+                    expect('old queue settings still run a pass',
+                           (r.code,
+                            'orchestrator: ignoring [queue] order and minutes_per_rank; the '
+                            'order of work is fixed (skills/queue/order-of-work.md)' in r.err),
+                           (0, True))
+
+                with lanes(seniors=False):
+                    idle_senior(minutes=35)
+                    state_with(rows=3)
+                    hand_off(a, minutes=10, pull_request='nifeos/r#9')
+                    world = level_world({13: {'priority': 'Low'}})
+                    r = passing(
+                        Board(waiting_lane(waited(), closes=[13]), world=world),
+                        Commands({('add', sonnet_pr): lambda _argv: (4, '', '', False)}))
+                    expect('idle review due is asked when no slot starts the lane',
+                           (r.code, len(asks_in(r)), len(idle_starts_in(r))),
+                           (0, 1, 0))
+
+                with lanes(per_owner=4, claude_seniors=1):
+                    state_with(rows=3, reviews=[
+                        waiting_review(77, owner='p1', level='urgent',
+                                       queued=ago(minutes=5), requested=ago(minutes=5),
+                                       created='2026-11-01T00:00:00Z')])
+                    expect('sonnet no slot leaves security_lanes false',
+                           lanes_word(Board(lane(), world=level_world())), False)
+
+                # -- pull_item without a node and fewer than two items --
+                with scratch():
+                    round_ = Round(junior, module, None, False, now,
+                                   Board(world=level_world()), None, None, None,
+                                   level_world().scripts)
+                    one = round_.pull_item(pull_request='o/r#3')
+                    few = round_.ordered_by_work(['o/r#3'], lambda ref: (
+                        (_ for _ in ()).throw(AssertionError('read one item'))))
+                    expect('pull item without a node is medium and reads nothing',
+                           (one.get('level'), one.get('created'), few),
+                           (None, '', ['o/r#3']))
+
+                # -- the queue candidate is next_index --
+                with scratch():
+                    set_policy(slots=2, per_owner=1)
+                    capped = queued_entry('o', 'x', minutes=5)
+                    capped.update(level='urgent', status='Todo', created=ago(minutes=5),
+                                  started=False)
+                    next_one = queued_entry('p', 'm', minutes=2)
+                    next_one.update(level='medium', status='Todo', created=ago(minutes=2),
+                                    started=False)
+                    state_with(rows=1, queue=[capped, next_one])
+                    state = module.snapshot()
+                    state['rows'][0]['owner'] = 'o'
+                    module.save_state(module.default_state_path(), state)
+                    r = once(gh=Board(world=level_world()))
+                    queue = module.snapshot()['queue']
+                    expect('pass queue candidate starts next_index',
+                           (r.code, r.lines[:-1], [entry.get('lane') for entry in queue]),
+                           (0, ['queued ses_00000000000000000000000000 m'], ['x']))
+
+                # -- the pass-chosen start through the real admit --
+                with scratch():
+                    world = issue_world({1: {'priority': 'urgent'}})
+                    issue_policy(world, slots=1)
+                    queued = queued_entry('p', 'm', minutes=5)
+                    state_with(queue=[queued])
+
+                    def admitted(argv):
+                        issue_ref = option(argv, '--issue')
+                        result = module.admit(
+                            module.load_policy(announce=False),
+                            module.default_state_path(),
+                            {'issue': issue_ref, 'detach': True}, sid('q'), 'none',
+                            issue_ref, os.getpid(), measure=lambda _path: 1000.0,
+                            out=io.StringIO(), behind_queue='--chosen' not in argv)
+                        if not result['admitted']:
+                            return (0, f"orchestrator: queued {result['position']} "
+                                       f"({result['reason']})\n", '', False)
+                        return 0, f'session {sid("q")}\n', '', False
+
+                    r = issue_pass(issue_board(1, world=world),
+                                   commands=Commands({('start', detached): admitted}))
+                    starts = issue_starts_in(r)
+                    expect('pass chosen start admits ahead of the queue',
+                           (r.code, issue_refs(r), starts[0][-1] if starts else None,
+                            len(module.snapshot()['queue'])),
+                           (0, ['nifeos/s#1'], '--chosen', 1))
+
+                # -- order.json and order_lines --
+                with scratch():
+                    fields = {n: {'priority': 'Medium',
+                                  'createdAt': f'2026-11-{n:02d}T00:00:00Z'}
+                              for n in range(1, 13)}
+                    world = issue_world(fields, untrusted=(13,))
+                    repo = world.repos['nifeos/s']
+                    repo['fields'][13] = {'status': 'Todo', 'createdAt': '2026-10-01T00:00:00Z'}
+                    repo['fields'][14] = {'status': 'Todo', 'createdAt': '2026-10-02T00:00:00Z',
+                                          'assignees': ('m',)}
+                    repo['fields'][15] = {'status': 'Todo', 'createdAt': '2026-10-03T00:00:00Z',
+                                          'labels': ('needs-bench',)}
+                    repo['fields'][16] = {'status': 'Todo', 'createdAt': '2026-10-04T00:00:00Z',
+                                          'labels': ('needs-architect',)}
+                    repo['fields'][17] = {'status': 'Todo', 'createdAt': '2026-10-05T00:00:00Z',
+                                          'title': shipped.triage.CLEANUP_TITLE}
+                    repo['ready'].extend(range(13, 18))
+                    issue_policy(world, slots=1)
+                    r = issue_pass(issue_board(*range(1, 18), world=world))
+                    path = os.path.join(folder(module), ORDER_NAME)
+                    with open(path, encoding='utf-8') as f:
+                        data = json.load(f)
+                    lines = order_lines(folder(module))
+                    expect('order.json lists the first ten launchable issues',
+                           (r.code, data.get('at'),
+                            [item['ref'] for item in data.get('items', [])],
+                            data['items'][0] if data.get('items') else None,
+                            lines[0], len(lines), lines[1] if len(lines) > 1 else None),
+                           (0, stamp(now),
+                            [f'nifeos/s#{n}' for n in range(1, 11)],
+                            {'ref': 'nifeos/s#1', 'status': 'Todo', 'level': 'medium',
+                             'reason': 'not started medium'},
+                            f'order at {stamp(now)}', 11,
+                            'order 1 nifeos/s#1 status=Todo level=medium '
+                            'reason=not started medium'))
+
+                with scratch():
+                    os.makedirs(folder(module), exist_ok=True)
+                    missing = order_lines(folder(module))
+                    path = os.path.join(folder(module), ORDER_NAME)
+                    with open(path, 'w', encoding='utf-8') as f:
+                        f.write('{')
+                    unread = order_lines(folder(module))
+                    with open(path, 'w', encoding='utf-8') as f:
+                        json.dump({'at': stamp(now), 'items': [
+                            {'ref': 'o/r#1', 'status': 'Todo', 'level': 'medium',
+                             'reason': 'not started medium'}]}, f)
+                    good = order_lines(folder(module))
+                    expect('order lines read missing unread and good',
+                           (missing, unread, good),
+                           (['order: no pass has read the order'], ['order: unread'],
+                            [f'order at {stamp(now)}',
+                             'order 1 o/r#1 status=Todo level=medium '
+                             'reason=not started medium']))
+
+                got = []
+                with scratch():
+                    set_policy(slots=4)
+                    state_with(rows=4)
+                    once(gh=Board(world=level_world()))
+                    got.append(os.path.exists(os.path.join(folder(module), ORDER_NAME)))
+                with scratch():
+                    world = issue_world([1])
+                    world.waiting_fails = 'boom'
+                    issue_policy(world, slots=4)
+                    issue_pass(issue_board(1, world=world))
+                    got.append(os.path.exists(os.path.join(folder(module), ORDER_NAME)))
+                with scratch():
+                    world = issue_world([1])
+                    issue_policy(world, slots=4)
+                    issue_pass(answered_board(failing)(world=world))
+                    got.append(os.path.exists(os.path.join(folder(module), ORDER_NAME)))
+                with scratch():
+                    world = issue_world([1])
+                    issue_policy(world, slots=4)
+                    issue_pass(issue_board(1, world=world))
+                    got.append(os.path.exists(os.path.join(folder(module), ORDER_NAME)))
+                expect('order writes only after the graph and the board', got,
+                       [False, False, False, True])
+
+                # -- the seats and best_startable --
+                with scratch():
+                    round_ = Round(junior, module, None, False, now, None, None, None,
+                                   None, None)
+                    order = round_.order_module()
+                    issues = {
+                        'o/r#1': {'ref': 'o/r#1', 'repository': 'o/r', 'number': 1,
+                                  'accepted': True, 'priority': 'medium',
+                                  'status': 'In progress',
+                                  'createdAt': '2026-11-02T00:00:00Z'},
+                        'o/r#2': {'ref': 'o/r#2', 'repository': 'o/r', 'number': 2,
+                                  'accepted': True, 'priority': 'medium', 'status': 'Todo',
+                                  'createdAt': '2026-11-01T00:00:00Z'},
+                    }
+                    discovered = order.places(list(issues.values()), [])
+                    waiting = {'issues': issues, 'order': discovered}
+                    startable = [(None, 1, 'medium'), (None, 2, 'medium')]
+                    got_in_progress = round_.best_startable(startable, waiting, 'o/r')
+                    first_place = order.place(order.issue_item(issues['o/r#1'], 'o/r'),
+                                              discovered)
+                    second_place = order.place(order.issue_item(issues['o/r#2'], 'o/r'),
+                                               discovered)
+                    expect('best_startable puts In progress before an older Todo',
+                           (got_in_progress, first_place, first_place < second_place),
+                           (first_place, first_place, True))
+
+                    urgent_issues = {
+                        'o/r#1': {'ref': 'o/r#1', 'repository': 'o/r', 'number': 1,
+                                  'accepted': True, 'priority': 'high', 'status': 'Todo',
+                                  'createdAt': '2026-11-01T00:00:00Z'},
+                        'o/r#2': {'ref': 'o/r#2', 'repository': 'o/r', 'number': 2,
+                                  'accepted': True, 'priority': 'urgent', 'status': 'Todo',
+                                  'createdAt': '2026-11-02T00:00:00Z'},
+                    }
+                    urgent_order = order.places(list(urgent_issues.values()), [])
+                    urgent_waiting = {'issues': urgent_issues, 'order': urgent_order}
+                    urgent = round_.best_startable(
+                        [(None, 1, 'high'), (None, 2, 'urgent')], urgent_waiting, 'o/r')
+                    urgent_place = order.place(
+                        order.issue_item(urgent_issues['o/r#2'], 'o/r'), urgent_order)
+                    high_place = order.place(
+                        order.issue_item(urgent_issues['o/r#1'], 'o/r'), urgent_order)
+                    expect('best_startable puts urgent before high',
+                           (urgent, urgent_place, urgent_place < high_place),
+                           (urgent_place, urgent_place, True))
+
+                    blocker_issues = {
+                        'o/r#1': {'ref': 'o/r#1', 'repository': 'o/r', 'number': 1,
+                                  'accepted': True, 'priority': 'low', 'status': 'Todo',
+                                  'createdAt': '2026-11-01T00:00:00Z'},
+                        'o/r#2': {'ref': 'o/r#2', 'repository': 'o/r', 'number': 2,
+                                  'accepted': True, 'priority': 'high',
+                                  'status': 'In progress',
+                                  'createdAt': '2026-11-02T00:00:00Z'},
+                    }
+                    blocker_order = order.places(list(blocker_issues.values()),
+                                                 [('o/r#1', 'o/r#2')])
+                    blocker_waiting = {'issues': blocker_issues, 'order': blocker_order}
+                    blocker = round_.best_startable(
+                        [(None, 1, 'low'), (None, 2, 'high')], blocker_waiting, 'o/r')
+                    want_blocker = order.place(order.issue_item(blocker_issues['o/r#1'],
+                                                                'o/r'),
+                                               blocker_order)
+                    other_blocker = order.place(
+                        order.issue_item(blocker_issues['o/r#2'], 'o/r'), blocker_order)
+                    expect('best_startable gives a blocker the place of what waits for it',
+                           (blocker, want_blocker, want_blocker < other_blocker,
+                            blocker_order['o/r#1'].get('level')),
+                           (want_blocker, want_blocker, True, 'high'))
+
+                with scratch():
+                    world = World()
+                    world.add('o/a', ready=[1], fields={1: {
+                        'status': 'Backlog', 'priority': 'Urgent',
+                        'createdAt': '2026-11-01T00:00:00Z',
+                        'created': '2026-11-01T00:00:00Z'}})
+                    world.add('o/b', ready=[2], fields={2: {
+                        'status': 'Todo', 'priority': 'Low',
+                        'createdAt': '2026-11-02T00:00:00Z',
+                        'created': '2026-11-02T00:00:00Z'}})
+                    r = seat_pass(world, start_backlog=False)
+                    expect('pass candidates filter Backlog before best_startable',
+                           seated_in(r), ['o/b', 'o/a'])
+
+                # -- the Backlog gate of the issue step --
+                real_issue_status = Round.issue_status
+
+                def with_move(result, records):
+                    Round.issue_status = lambda self: types.SimpleNamespace(
+                        backlog_to_todo=lambda issue_ref, run=None: (
+                            records.append(issue_ref) or result))
+                    return records
+
+                try:
+                    with scratch():
+                        world = issue_world({1: {'status': 'Backlog',
+                                                  'labels': ('main-red',),
+                                                  'priority': 'high'}})
+                        issue_policy(world, start_backlog=False)
+                        records = []
+                        with_move(True, records)
+                        r = issue_pass(issue_board(1, world=world))
+                        expect('issue start: a Backlog main-red issue moves and starts',
+                               (r.code, issue_refs(r), records,
+                                'backlog-to-todo nifeos/s#1' in r.parts),
+                               (0, ['nifeos/s#1'], ['nifeos/s#1'], True))
+
+                    with scratch():
+                        world = issue_world({1: {'status': 'Backlog',
+                                                  'labels': ('main-red',),
+                                                  'priority': 'high'}})
+                        issue_policy(world, start_backlog=False)
+                        records = []
+                        with_move(False, records)
+                        r = issue_pass(issue_board(1, world=world))
+                        expect('issue start: a Backlog main-red issue whose move fails is not '
+                               'started',
+                               (r.code, issue_refs(r), records,
+                                'status-failed 1 (nifeos/s#1)' in r.parts),
+                               (0, [], ['nifeos/s#1'], True))
+
+                    got = []
+                    for name, world in (
+                            ('unaccepted', issue_world(
+                                {1: {'status': 'Backlog', 'labels': ('main-red',),
+                                     'priority': 'high'}}, untrusted=(1,))),
+                            ('held', issue_world(
+                                {1: {'status': 'Backlog',
+                                     'labels': ('main-red', 'needs-bench'),
+                                     'priority': 'high'}})),
+                            ('blocked', None)):
+                        if world is None:
+                            world = issue_world({
+                                1: {'status': 'Backlog', 'labels': ('main-red',),
+                                    'priority': 'high'},
+                                2: {'status': 'Todo', 'open_sub_issues': 1,
+                                    'priority': 'low'}})
+                            world.repos['nifeos/s']['edges'] = [('nifeos/s#2', 'nifeos/s#1')]
+                        with scratch():
+                            issue_policy(world, start_backlog=False)
+                            records = []
+                            with_move(True, records)
+                            r = issue_pass(issue_board(*world.repos['nifeos/s']['ready'],
+                                                       world=world))
+                            got.append((name, issue_refs(r), records,
+                                        any('backlog-to-todo' in part for part in r.parts)))
+                    expect('issue start: unaccepted, held and blocked main-red Backlog is not moved',
+                           got, [('unaccepted', [], [], False), ('held', [], [], False),
+                                 ('blocked', [], [], False)])
+
+                    with scratch():
+                        world = issue_world({1: {'status': 'Backlog',
+                                                  'labels': ('main-red',),
+                                                  'priority': 'high'}})
+                        issue_policy(world, start_backlog=False)
+                        records = []
+                        with_move(True, records)
+                        r = issue_pass(issue_board(1, world=world), dry=True)
+                        lines = [line for line in r.lines if line.startswith('would ') or
+                                 line.startswith('skip issue')]
+                        expect('issue start: dry run does not move a Backlog main-red issue',
+                               (r.code, records, lines),
+                               (0, [],
+                                ['would move nifeos/s#1 to Todo',
+                                 'would start issue nifeos/s#1']))
+                finally:
+                    Round.issue_status = real_issue_status
+
+                # -- the collection cases --
+                with scratch():
+                    set_policy(slots=2, per_owner=2)
+                    state_with(rows=1)
+                    state = module.snapshot()
+                    state['rows'][0]['owner'] = 'repo-owner:o/r'
+                    state['rows'][0]['session'] = None
+                    module.save_state(module.default_state_path(), state)
+                    world = issue_world([1])
+                    issue_policy(world, slots=2)
+                    r = issue_pass(issue_board(1, world=world))
+                    seat_refs = issue_refs(r)
+                with scratch():
+                    set_policy(slots=2, per_owner=2)
+                    state_with(rows=1)
+                    world = issue_world([1])
+                    issue_policy(world, slots=2)
+                    r = issue_pass(issue_board(1, world=world))
+                    plain_refs = issue_refs(r)
+                expect('issue start waits for held_without_lane',
+                       (seat_refs, plain_refs), ([], ['nifeos/s#1']))
+
+                with scratch():
+                    world = issue_world([1, 2])
+                    issue_policy(world, slots=4, per_owner=2)
+                    r = issue_pass(issue_board(1, 2, world=world))
+                    expect('issue cap: two issues together start only one',
+                           (r.code, issue_refs(r), 'issue-owner-cap 1' in r.parts),
+                           (0, ['nifeos/s#1'], True))
+
+                with scratch():
+                    world = issue_world({n: {'status': 'Todo'} for n in range(1, 11)})
+                    issue_policy(world, slots=1)
+                    r = issue_pass(issue_board(*range(1, 11), world=world))
+                    expect('issue proof: one free slot and ten issues read one proof',
+                           (r.code, issue_refs(r), len(world.test_4),
+                            world.test_4[-1] if world.test_4 else None),
+                           (0, ['nifeos/s#1'], 2, [1, 10, 2, 3, 4]))
+
+                # -- a due Sonnet lane that loses the only slot --
+                with lanes(per_owner=4):
+                    seed = {'event': 'old', 'since': ago(hours=1), 'at': ago(hours=1)}
+                    remember(sonnets={'nifeos/r#3': dict(seed)})
+                    state_with(rows=3, reviews=[
+                        waiting_review(77, owner='p1', level='urgent',
+                                       queued=ago(minutes=20), requested=ago(minutes=20),
+                                       created='2026-11-01T00:00:00Z')])
+                    first = passing(Board(lane(), world=level_world()))
+                    entry_first = (memory()['sonnets'].get('nifeos/r#3'))
+                    state_with(rows=0)
+                    second = passing(Board(lane(), world=level_world()), at=later(61))
+                    expect('sonnet lost slot keeps its memory and is due next pass',
+                           (first.code, len(sonnet_starts_in(first)), entry_first,
+                            len(sonnet_starts_in(second))),
+                           (0, 0, seed, 1))
+
+
             def proved(gh, withheld=None):
                 real = proof_triage.gh, proof_deps.gh, proof_deps.edges_and_withheld
                 proof_triage.gh = proof_deps.gh = gh
@@ -23339,6 +23824,7 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                        (([review_ask], [f'review-asked 1 ({sonnet_pr} plan)']),
                         (junior.CLAUDE_OPUS, 'it carries the security label'),
                         (junior.CLAUDE_OPUS, 'it carries the security label')))
+
         finally:
             junior.resolve_models = resolve
             signal.signal(signal.SIGINT, interrupt)
