@@ -991,9 +991,10 @@ start it again depends on the harness:
   change a file in a call of its own, and put it back only after the last result.
 
 Under either harness a run of `script/opencode_junior` ends after 7200 seconds unless `--timeout`
-says otherwise, and the command ends with it. A detached senior or lane with a helper server gets
-that limit as one of quiet: each growth of its log moves the deadline to `--timeout` seconds ahead,
-so a run that goes on working is not ended; the token ceiling still holds.
+says otherwise, and the command ends with it. A detached opencode senior or lane with a helper
+server gets that limit as one of quiet: each growth of its log moves the deadline to `--timeout`
+seconds ahead, so a run that goes on working is not ended; the token ceiling still holds. A Claude
+Code run keeps the wall-clock limit, since it has no token ceiling.
 
 It needs a systemd user manager that can limit memory. Without one it exits 69 and starts nothing,
 and heavy commands then run one at a time on that host.
@@ -1381,10 +1382,11 @@ is not counted in `helpers_per_slot`.
 A senior with a helper server keeps its session and its slot from the claim to the merge: it calls
 `review`, `junior`, `fix` and `watch` in its session, answers each result there, and does not hand
 off or end on a `WAITING` line while it can call (`skills/queue/senior.md`, "The owner's session").
-Its time limit is one of quiet: each growth of its log moves the deadline to `--timeout` seconds
-ahead (below, "Heavy commands"); the token ceiling stays. The hand-off, the wait lines and the
-chain are the safety net for a session without a helper server, and for one that is lost, is over
-the token ceiling or has to change its model.
+An opencode owner's time limit is one of quiet: each growth of its log moves the deadline to
+`--timeout` seconds ahead (above, "Heavy commands"); the token ceiling stays. A Claude Sonnet owner
+keeps the wall-clock limit, since Claude Code runs have no token ceiling (#1124). The hand-off, the
+wait lines and the chain are the safety net for a session without a helper server, and for one that
+is lost, is over the token ceiling or has to change its model.
 
 The setting is 2 when absent, from `CAP_DEFAULTS` in `script/orchestrator.py`, so the fleet runs
 with helper servers; turn it off on a host by setting `helpers_per_slot = 0` in `[host]` of its

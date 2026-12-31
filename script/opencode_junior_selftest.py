@@ -17719,6 +17719,40 @@ def selftest_helpers(expect):
                 os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = saved_policy23
             expect('helper 23 a policy without helpers_per_slot has helpers on',
                    (default_limit, default_serves), (2, True))
+
+            # 24: a Claude Sonnet senior with a helper server keeps the wall-clock limit.
+            claude_wrapper = os.path.join(tmp, 'claude-helper-wrapper.py')
+            with open(claude_wrapper, 'w', encoding='utf-8') as f:
+                f.write('import importlib.machinery, importlib.util, os, sys\n'
+                        'sys.dont_write_bytecode = True\n'
+                        f'path = {script!r}\n'
+                        "loader = importlib.machinery.SourceFileLoader('opencode_junior', path)\n"
+                        "spec = importlib.util.spec_from_loader('opencode_junior', loader)\n"
+                        'module = importlib.util.module_from_spec(spec)\n'
+                        'loader.exec_module(module)\n'
+                        'module.refuse_sonnet_start = lambda lane, session: os.open(os.devnull, '
+                        'os.O_RDONLY)\n'
+                        "sys.exit(module.main(['opencode_junior', *sys.argv[1:]]))\n")
+            group('k', policies['one'], gh_plain_dir)
+            claude_done = os.path.join(tmp, 'claude-done')
+            claude_run = ("for i in $(seq 13); do echo line; sleep 0.2; done; touch "
+                          + q(claude_done))
+            claude_start = subprocess.run(
+                [sys.executable, claude_wrapper, 'start', worktree, brief, '--agent',
+                 'senior-engineer', '--parent', 'none', '--detach', '--pull-request', 'o/r#1',
+                 '--timeout', '1', '--model', 'claude-code/claude-sonnet-5.6'],
+                env=dict(os.environ, FAKE_CLAUDE_RUN=claude_run),
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+            claude_session = session_of_text(claude_start.stdout)
+            watch(claude_session)
+            claude_wait = run('wait', claude_session, '--timeout', '30') \
+                if claude_session else None
+            claude_state = read_state(session_path(claude_session, '.json')) \
+                if claude_session else {}
+            expect('helper 24 a Claude Sonnet senior keeps the wall-clock limit',
+                   (claude_start.returncode, claude_wait.returncode if claude_wait else 1,
+                    (claude_state or {}).get('exit'), os.path.exists(claude_done)),
+                   (0, 0, 1, False))
     finally:
         for proc in procs:
             if proc.poll() is None:
