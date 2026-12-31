@@ -1,0 +1,10 @@
+provider a hold refuses start
+provider a hold refuses detached start
+provider a hold refuses continue
+provider a hold refuses drain
+provider a hold refuses junior-start
+provider a wrong key holds the host
+provider a wrong key is not told as a used-up month
+provider no prepaid credit holds the host
+provider a file cut short holds nothing
+flash_host_of names the setting only while a role is on vercel

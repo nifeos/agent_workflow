@@ -1,0 +1,12 @@
+provider probe is refused in a lane session
+provider a refused probe leaves the hold
+provider an answered probe ends the hold
+provider a start after the hold
+provider status with no hold
+provider a refused attached continue holds the host
+provider a refused detached continue holds the host
+provider a probe with neither an answer nor a refusal
+provider the probe names FLASH when its role has another route
+provider a gateway role that is refused holds nothing and keeps the setting
+provider a gateway role starts while token-pass is held
+provider a gateway role goes on while token-pass is held
