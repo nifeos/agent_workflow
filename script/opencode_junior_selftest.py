@@ -4170,6 +4170,19 @@ if len(args) == 2 and args[0] == 'api' and re.fullmatch(r'repos/[^/]+/[^/]+', ar
     print(json.dumps({'private': False}))
     sys.exit(0)
 joined = ' '.join(args)
+if len(args) >= 2 and args[:2] == ['api', 'graphql'] and 'pullRequest' in joined:
+    print(json.dumps({'data': {'repository': {'pullRequest': {
+        'state': 'OPEN', 'isDraft': True, 'isCrossRepository': False,
+        'body': '**Lane:** x\\n', 'lastEditedAt': None,
+        'createdAt': '2026-01-01T00:00:00Z',
+        'author': {'__typename': 'User', 'login': 'member'},
+        'labels': {'totalCount': 0, 'nodes': []},
+        'files': {'totalCount': 0, 'nodes': [],
+                  'pageInfo': {'hasNextPage': False, 'endCursor': None}},
+        'closingIssuesReferences': {'totalCount': 0, 'nodes': []},
+        'comments': {'nodes': []}, 'reviews': {'nodes': []},
+        'headRefOid': '0' * 40, 'changedFiles': 0}}}}))
+    sys.exit(0)
 if 'issues(first' in joined:
     with open('@ISSUES@') as f:
         sys.stdout.write(f.read())
@@ -4519,6 +4532,7 @@ def selftest_shepherd_seniors(expect):
             f.write(f'#!/bin/sh\n'
                     f'if [ "$1" = api ]; then\n'
                     f'  case "$2" in\n'
+                    f'    graphql) cat {q(mark("pull.json"))}; exit 0;;\n'
                     f'    repos/*/issues/*) ;;\n'
                     f'    repos/*/*) printf \'%s\\n\' \'{{"private": false}}\'; exit 0;;\n'
                     f'  esac\n'
@@ -4529,6 +4543,18 @@ def selftest_shepherd_seniors(expect):
         env['PATH'] = bindir + os.pathsep + env['PATH']
         with open(mark('answer.json'), 'w') as f:
             json.dump({'state': 'OPEN', 'body': '**Owner:** `none`\n'}, f)
+        with open(mark('pull.json'), 'w') as f:
+            json.dump({'data': {'repository': {'pullRequest': {
+                'state': 'OPEN', 'isDraft': True, 'isCrossRepository': False,
+                'body': '', 'lastEditedAt': None,
+                'createdAt': '2026-01-01T00:00:00Z',
+                'author': {'__typename': 'User', 'login': 'member'},
+                'labels': {'totalCount': 0, 'nodes': []},
+                'files': {'totalCount': 0, 'nodes': [],
+                          'pageInfo': {'hasNextPage': False, 'endCursor': None}},
+                'closingIssuesReferences': {'totalCount': 0, 'nodes': []},
+                'comments': {'nodes': []}, 'reviews': {'nodes': []},
+                'headRefOid': '0' * 40, 'changedFiles': 0}}}}, f)
         def tree_at(path):
             for words in (['init', '-q', '-b', 'lane/x', path],
                           ['-C', path, '-c', 'user.name=t', '-c', 'user.email=t@example.com',
@@ -8260,6 +8286,7 @@ def selftest_route_file(expect):
                   '#!/bin/sh\n'
                   'if [ "$1" = api ]; then\n'
                   '  case "$2" in\n'
+                  '    graphql) printf \'%s\\n\' \'{"data":{"repository":{"pullRequest":{"state":"OPEN","isDraft":true,"isCrossRepository":false,"body":"Security: no\\n","lastEditedAt":null,"createdAt":"2026-01-01T00:00:00Z","author":{"__typename":"User","login":"member"},"labels":{"totalCount":0,"nodes":[]},"files":{"totalCount":0,"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}},"closingIssuesReferences":{"totalCount":0,"nodes":[]},"comments":{"nodes":[]},"reviews":{"nodes":[]},"headRefOid":"0000000000000000000000000000000000000000","changedFiles":0}}}}\'; exit 0;;\n'
                   '    repos/*/issues/*) ;;\n'
                   '    repos/*/*) printf \'%s\\n\' \'{"private": false}\'; exit 0;;\n'
                   '  esac\n'
@@ -10808,6 +10835,20 @@ def selftest_orchestrator(expect):
                                 r'repos/[^/]+/[^/]+/issues/[0-9]+/comments', words[3])
                             and words[4] == '-f' and words[5].startswith('body=')):
                         return '{}'
+                    if words[:2] == ('api', 'graphql') and any(
+                            word.startswith('query=') and 'pullRequest' in word
+                            for word in words):
+                        return json.dumps({'data': {'repository': {'pullRequest': {
+                            'state': 'OPEN', 'isDraft': True, 'isCrossRepository': False,
+                            'body': '**Lane:** x\n', 'lastEditedAt': None,
+                            'createdAt': '2026-01-01T00:00:00Z',
+                            'author': {'__typename': 'User', 'login': 'm'},
+                            'labels': {'totalCount': 0, 'nodes': []},
+                            'files': {'totalCount': 0, 'nodes': [],
+                                      'pageInfo': {'hasNextPage': False, 'endCursor': None}},
+                            'closingIssuesReferences': {'totalCount': 0, 'nodes': []},
+                            'comments': {'nodes': []}, 'reviews': {'nodes': []},
+                            'headRefOid': '0' * 40, 'changedFiles': 0}}}})
                     if fail is not None and fail in ' '.join(words):
                         raise Failure(reason)
                     if (len(words) == 4 and words[:3] == ('api', '--paginate', '--slurp')
@@ -15411,6 +15452,8 @@ def selftest_sonnet_senior_9(expect):
 
         # security 7: an unreadable repository is refused, and names no principal
         unread = 'it cannot be shown to be public or ordinary work: gh: no'
+        unread_pr = (1, 'opencode_junior: the pull request could not be read: gh: no', None)
+        f.put(351, f.pull())
         open(os.path.join(f.tmp, 'gh-fails'), 'w').close()
         answers = []
         for count in (0, 1):
@@ -15430,8 +15473,8 @@ def selftest_sonnet_senior_9(expect):
         both = answers + more
         expect('security 7 an unreadable repository is refused',
                (both, any('principal' in line for _code, line, _exit in both)),
-               ([f.flash_refused(unread), f.sonnet_refused(unread),
-                 f.flash_refused(unread), f.sonnet_refused(unread),
+               ([unread_pr, f.sonnet_refused(unread),
+                 unread_pr, f.sonnet_refused(unread),
                  f.flash_refused(bad_private), f.sonnet_refused(bad_private),
                  f.flash_refused(bad_private), f.sonnet_refused(bad_private)], False))
 
@@ -17544,6 +17587,19 @@ def selftest_helpers(expect):
                         "if args[:2] == ['api', 'repos/o/r']:\n"
                         "    print(json.dumps({'private': False}))\n"
                         '    sys.exit(0)\n'
+                        "if args[:2] == ['api', 'graphql']:\n"
+                        "    print(json.dumps({'data': {'repository': {'pullRequest': {\n"
+                        "        'state': 'OPEN', 'isDraft': True, 'isCrossRepository': False,\n"
+                        "        'body': '', 'lastEditedAt': None,\n"
+                        "        'createdAt': '2026-01-01T00:00:00Z',\n"
+                        "        'author': {'__typename': 'User', 'login': 'member'},\n"
+                        "        'labels': {'totalCount': 0, 'nodes': []},\n"
+                        "        'files': {'totalCount': 0, 'nodes': [],\n"
+                        "                  'pageInfo': {'hasNextPage': False, 'endCursor': None}},\n"
+                        "        'closingIssuesReferences': {'totalCount': 0, 'nodes': []},\n"
+                        "        'comments': {'nodes': []}, 'reviews': {'nodes': []},\n"
+                        "        'headRefOid': '0' * 40, 'changedFiles': 0}}}}))\n"
+                        '    sys.exit(0)\n'
                         "if args[:2] == ['search', 'issues']:\n"
                         '    sys.exit(0)\n'
                         "sys.stderr.write('gh: no answer\\n')\n"
@@ -17560,6 +17616,19 @@ def selftest_helpers(expect):
                         f'ANSWER = {answer_file!r}\n'
                         "if args[:2] == ['api', 'repos/o/r']:\n"
                         "    print(json.dumps({'private': False}))\n"
+                        '    sys.exit(0)\n'
+                        "if args[:2] == ['api', 'graphql']:\n"
+                        "    print(json.dumps({'data': {'repository': {'pullRequest': {\n"
+                        "        'state': 'OPEN', 'isDraft': True, 'isCrossRepository': False,\n"
+                        "        'body': '', 'lastEditedAt': None,\n"
+                        "        'createdAt': '2026-01-01T00:00:00Z',\n"
+                        "        'author': {'__typename': 'User', 'login': 'member'},\n"
+                        "        'labels': {'totalCount': 0, 'nodes': []},\n"
+                        "        'files': {'totalCount': 0, 'nodes': [],\n"
+                        "                  'pageInfo': {'hasNextPage': False, 'endCursor': None}},\n"
+                        "        'closingIssuesReferences': {'totalCount': 0, 'nodes': []},\n"
+                        "        'comments': {'nodes': []}, 'reviews': {'nodes': []},\n"
+                        "        'headRefOid': '0' * 40, 'changedFiles': 0}}}}))\n"
                         '    sys.exit(0)\n'
                         "if args[:2] == ['pr', 'view'] and '-R' in args \\\n"
                         "        and args[args.index('-R') + 1] == 'o/r' \\\n"
