@@ -963,9 +963,9 @@ def _case_failures(directory):
     proxy = EgressProxy(os.path.join(directory, "refusing.sock"), GITHUB_HOSTS,
                         os.path.join(directory, "refusing.log"))
     refused = []
-    proxy._log = lambda *args, **kwargs: refused.append(args)
+    proxy._log = lambda *args, **kwargs: refused.append((args, kwargs))
     proxy._handle(_RefusingConnection(_connect_head("github.com:443")))
-    _expect(refused == [("CONNECT", "github.com:443", "refused tls name")],
+    _expect(refused == [(("CONNECT", "github.com:443", "refused tls name"), {"refused": True})],
             f"a client that could not be answered logged {refused}")
 
     # An OSError out of the handler ends the serving thread and forgets its client.
