@@ -118,20 +118,20 @@ if args[:2] == ['api', 'graphql']:
         print(json.dumps({'data': {'repository': repository}}))
     elif 'issues(first: 100' in query:
         write_state()
-        node = {'number': 7, 'title': 't',
-                'labels': {'nodes': [{'name': name} for name in labels]},
-                'assignees': {'nodes': [{'login': login} for login in assignees]},
-                'createdAt': '2026-11-30T10:00:00Z',
-                'updatedAt': '2026-11-30T10:00:00Z',
-                'status': {'name': status},
-                'subIssues': {'totalCount': len(sub_issues),
-                              'nodes': [{'state': state} for state in sub_issues]},
-                'body': body, 'comments': {'nodes': []},
-                'closedByPullRequestsReferences': {'nodes': []},
-                'timelineItems': {'nodes': []},
-                'issueFieldValues': {'nodes': []},
-                'author': {'__typename': 'User', 'login': author}}
-        nodes = [node] if proof.get('listed', True) else []
+        nodes = [{'number': number, 'title': 't',
+                  'labels': {'nodes': [{'name': name} for name in labels]},
+                  'assignees': {'nodes': [{'login': login} for login in assignees]},
+                  'createdAt': '2026-11-30T10:00:00Z',
+                  'updatedAt': '2026-11-30T10:00:00Z',
+                  'status': {'name': status},
+                  'subIssues': {'totalCount': len(sub_issues),
+                                'nodes': [{'state': state} for state in sub_issues]},
+                  'body': body, 'comments': {'nodes': []},
+                  'closedByPullRequestsReferences': {'nodes': []},
+                  'timelineItems': {'nodes': []},
+                  'issueFieldValues': {'nodes': []},
+                  'author': {'__typename': 'User', 'login': author}}
+                 for number in range(1, 30)] if proof.get('listed', True) else []
         print(json.dumps([{'data': {'repository': {'issues': {'nodes': nodes}}}}]))
     elif 'issue(number:$number)' in query and 'closedByPullRequestsReferences' in query:
         print(json.dumps({'data': {'repository': {'issue': {
@@ -9013,6 +9013,13 @@ def selftest_orchestrator(expect):
         def run(command, *rest, **kwargs):
             if command[:3] == ['gh', 'api', '--paginate']:
                 return subprocess.CompletedProcess(command, 0, 'member\n', '')
+            if (command[:4] == ['gh', 'api', 'graphql', '--paginate']
+                    and 'issues(first: 100' in ' '.join(command)):
+                nodes = [{'number': number, 'body': '', 'labels': {'nodes': []}}
+                         for number in range(1, 30)]
+                return subprocess.CompletedProcess(
+                    command, 0,
+                    json.dumps([{'data': {'repository': {'issues': {'nodes': nodes}}}}]), '')
             return real_run(command, *rest, **kwargs)
 
         out, err = io.StringIO(), io.StringIO()
