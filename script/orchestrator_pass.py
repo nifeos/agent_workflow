@@ -162,7 +162,9 @@ nobody asked for ("THE REVIEWS" there), and the line of the pass then counts `re
 `review-ask-held`, `review-ask-parked` or `review-ask-failed`.
 
 THE ASK LABELS. The pass labels an open item whose newest trusted `Ask:` is a whole one-way ask
-and lacks `needs-architect`. It reads `ASK_PAGES` pages of `ASK_QUERY` for open issues and pull
+and lacks `needs-architect`. A pull request whose lane line names another fleet is skipped and
+counted `other-fleet <n>`; an issue is not checked, since it has no fleet. It reads `ASK_PAGES`
+pages of `ASK_QUERY` for open issues and pull
 requests of the trusted organizations whose comments hold `Ask:`, each item's newest 100 comments;
 a search with more than `ASK_PAGES` pages is noted `github-failed` and labels nothing. A whole ask
 is one that claims a category of the two-way test and has both the `Fails the two-way test:` and
@@ -919,7 +921,8 @@ took the label off, and when the ruling was posted by an App login (`agents/repo
 BUGS); to take the label off for good, rule the ask or withdraw it. GitHub search reads at most
 1000 open items and each item's newest 100 comments, so an item whose ask is older is missed; a
 label write that fails is counted and retried by the next pass; a search read that fails or answers
-malformed is noted `github-failed`.
+malformed is noted `github-failed`. An ask on a held pull request of an idle fleet stays unlabelled
+until a handover, since a held one is never listed `fleet idle`.
 A failed `schedule` or `workflow_dispatch` run is not red. A workflow with no run among the newest
 `MAIN_RED_PAGE` (30) push runs of a repository is not seen, and a removed or renamed workflow whose
 last run failed stays red until that run leaves those 30. The repository list is cached for an hour,
@@ -2355,7 +2358,7 @@ ASK_QUERY = (
     '... on Issue{number repository{nameWithOwner} labels(first:100){nodes{name}} '
     'comments(last:100){nodes{body createdAt url author{__typename login} '
     'lastEditedAt editor{__typename login}}}} '
-    '... on PullRequest{number repository{nameWithOwner} labels(first:100){nodes{name}} '
+    '... on PullRequest{number body repository{nameWithOwner} labels(first:100){nodes{name}} '
     'comments(last:100){nodes{body createdAt url author{__typename login} '
     'lastEditedAt editor{__typename login}}}}}}}')
 
@@ -3342,6 +3345,8 @@ class Round:
                 repository = node.get('repository')
                 labels = node.get('labels')
                 comments = node.get('comments')
+                if 'body' in node and not isinstance(node['body'], str):
+                    raise ValueError('the ask search answer is malformed')
                 if (type(number) is not int or number < 1
                         or not isinstance(repository, dict)
                         or not isinstance(repository.get('nameWithOwner'), str)
@@ -3400,6 +3405,8 @@ class Round:
             repository = node['repository']['nameWithOwner']
             number = node['number']
             ref = f'{repository}#{number}'
+            if 'body' in node and self.fleet_skip(ref, node['body']):
+                continue
             label_names = [label['name'] for label in node['labels']['nodes']]
             if scripts.ruling.LABEL in label_names:
                 continue
@@ -21466,6 +21473,35 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                                     'ask-labelled 1 (nifeos/s#5)' in r.parts))
                 expect('ask without label gets needs-architect', got,
                        [(0, [('label', 'nifeos/s#5', 'needs-architect')], True)] * 3)
+
+                local_fleet = load_fleet_owner().local_fleet()
+                with scratch():
+                    gh = Board(world=ask_world())
+                    gh.ask_nodes = [dict(
+                        ask_node(), body='**Lane:** `lane/x` · **Fleet:** `elsewhere` · '
+                                         '**Owner:** `none` since 2026-12-01T09:00Z\n')]
+                    r = once(gh=gh)
+                    expect('ask on a pull request of another fleet is left alone',
+                           (r.code, gh.posts, 'other-fleet 1' in r.parts), (0, [], True))
+
+                with scratch():
+                    gh = Board(world=ask_world())
+                    gh.ask_nodes = [dict(
+                        ask_node(), body=f'**Lane:** `lane/x` · **Fleet:** `{local_fleet}` · '
+                                         '**Owner:** `none` since 2026-12-01T09:00Z\n')]
+                    r = once(gh=gh)
+                    expect('ask on a pull request of this fleet is labelled',
+                           (r.code, gh.posts, 'ask-labelled 1 (nifeos/s#5)' in r.parts),
+                           (0, [('label', 'nifeos/s#5', 'needs-architect')], True))
+
+                with scratch():
+                    gh = Board(world=ask_world())
+                    gh.ask_nodes = [dict(ask_node(), body=5)]
+                    r = passed(None, gh)
+                    expect('ask search with a body that is not a string',
+                           (r.code, gh.posts,
+                            'github-failed the ask search answer is malformed' in r.parts),
+                           (0, [], True))
 
                 with scratch():
                     set_policy(slots=1)
