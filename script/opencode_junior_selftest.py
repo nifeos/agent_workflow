@@ -53,6 +53,32 @@ events = proof.get('events', [{'event': 'labeled',
                                'app': False}])
 query = next((arg[len('query='):] for arg in args if arg.startswith('query=')), '')
 
+def status_calls_path():
+    return os.path.join(here, 'status-calls.json')
+
+def load_status_calls():
+    try:
+        with open(status_calls_path()) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+def save_status_calls(calls):
+    with open(status_calls_path(), 'w') as f:
+        json.dump(calls, f)
+
+def arg_params():
+    params = {}
+    index = 0
+    while index < len(args):
+        if args[index] in ('-f', '-F') and index + 1 < len(args):
+            key, _, value = args[index + 1].partition('=')
+            params[key] = value
+            index += 2
+        else:
+            index += 1
+    return params
+
 def write_state():
     target = proof.get('write_state')
     if not isinstance(target, dict):
@@ -112,6 +138,36 @@ if args[:2] == ['api', 'graphql']:
             'blockedBy': {'nodes': []},
             'closedByPullRequestsReferences': {'nodes': []},
             'timelineItems': {'nodes': []}}}}}))
+    elif 'planningStatuses' in query:
+        params = arg_params()
+        ref = '%s/%s#%s' % (params.get('owner', ''), params.get('name', ''),
+                            params.get('number', ''))
+        calls = load_status_calls()
+        calls.append({'kind': 'ISSUE_QUERY', 'ref': ref, 'issue': 'I7'})
+        save_status_calls(calls)
+        print(json.dumps({'data': {'repository': {
+            'planningStatuses': {'nodes': [
+                {'id': 'S_BACKLOG', 'name': 'Backlog'},
+                {'id': 'S_TODO', 'name': 'Todo'},
+                {'id': 'S_PROGRESS', 'name': 'In progress'},
+                {'id': 'S_REVIEW', 'name': 'In review'}]},
+            'issue': {
+                'id': 'I7', 'state': 'OPEN', 'title': 't',
+                'status': {'id': 'S_BACKLOG', 'name': 'Backlog'},
+                'viewerCanSetStatus': True,
+                'labels': {'nodes': []}}}}}))
+    elif 'setIssueStatus' in query:
+        params = arg_params()
+        issue = params.get('issue')
+        status = params.get('status')
+        calls = load_status_calls()
+        ref = next((entry.get('ref') for entry in calls
+                    if entry.get('kind') == 'ISSUE_QUERY'
+                    and entry.get('issue') == issue), None)
+        calls.append({'kind': 'SET_MUTATION', 'ref': ref, 'issue': issue,
+                      'status': status})
+        save_status_calls(calls)
+        print(json.dumps({'data': {'setIssueStatus': {'issue': {'id': issue}}}}))
     else:
         print(json.dumps({'data': {'repository': {'pullRequest': {
             'state': 'OPEN', 'isDraft': True, 'isCrossRepository': False,
@@ -1407,10 +1463,10 @@ def selftest_seat_lanes_fixtures():
                 except FileNotFoundError:
                     return set()
 
-            def ordinary_start():
+            def ordinary_start(**extra):
                 return run('start', tmp, brief, '--agent', 'senior-engineer',
                            '--parent', 'none', '--detach', '--issue', 'o/r#7',
-                           FAKE_OPENCODE_SAY='done')
+                           FAKE_OPENCODE_SAY='done', **extra)
 
             orchestrator = load_orchestrator()
             queue_state = orchestrator.default_state_path()
@@ -1589,6 +1645,32 @@ def selftest_seat_lanes_2(expect):
         expect('seat lane 8 --issue outside a seat is an ordinary lane',
                (r.returncode, bool(ordinary), ordinary_state is not None
                 and ordinary_state.get('seat_session') is None),
+               (0, True, True))
+
+        calls_path = os.path.join(f.gh_bin, 'status-calls.json')
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(calls_path)
+        r = f.ordinary_start(AGENT_WORKFLOW_ISSUE_STATUS='on')
+        marked = session_of_text(r.stdout)
+        f.watched.append(marked)
+        if marked:
+            f.run('wait', marked, '--timeout', '30')
+            give_up = time.monotonic() + 30
+            while launcher_running(marked) and time.monotonic() < give_up:
+                time.sleep(0.05)
+        try:
+            with open(calls_path, encoding='utf-8') as stream:
+                status_calls = json.load(stream)
+        except (OSError, ValueError):
+            status_calls = []
+        expect('seat lane 8 a start on an issue notes its status change',
+               (r.returncode,
+                any(entry.get('kind') == 'ISSUE_QUERY'
+                    and entry.get('ref') == 'o/r#7' for entry in status_calls),
+                any(entry.get('kind') == 'SET_MUTATION'
+                    and entry.get('ref') == 'o/r#7'
+                    and entry.get('status') == 'S_PROGRESS'
+                    for entry in status_calls)),
                (0, True, True))
 
         with open(f.policy, encoding='utf-8') as stream:
@@ -12573,6 +12655,12 @@ if args[:3] == ['api', '--paginate', '--slurp']:
             found = json.load(f)
     print(json.dumps([found]))
     sys.exit(0)
+if args[:2] == ['api', 'graphql'] and any(word.startswith('ids[]=') for word in args):
+    with open(os.path.join(ROOT, 'item-edits.json')) as f:
+        edits = json.load(f)
+    ids = [word.removeprefix('ids[]=') for word in args if word.startswith('ids[]=')]
+    print(json.dumps([edits[one] for one in ids if one in edits]))
+    sys.exit(0)
 if args[:2] == ['api', '--paginate']:
     if os.path.exists(os.path.join(ROOT, 'gh-fails')):
         sys.exit('gh: no')
@@ -13360,6 +13448,42 @@ def selftest_sonnet_senior_2(expect):
         expect('sonnet 6 a stale or answered STOP', after,
                ['it waits on plan-review o/r#2', f'it waits on junior {busy_junior}', None,
                 None, None, f'it waits on junior-start {no_junior} on o/r#2'])
+
+        ruling_comment = {'user': f.member, 'created_at': '2026-01-01T03:00:00Z',
+                          'body': 'Ruling: go on.', 'node_id': 'C_1'}
+        ruling_edit = {'id': 'C_1', 'body': 'Ruling: go on.', 'lastEditedAt': None,
+                       'author': {'__typename': 'User', 'login': 'member'}, 'editor': None}
+        comments_file = os.path.join(f.tmp, 'rest-2-comments?per_page=100.json')
+        edits_file = os.path.join(f.tmp, 'item-edits.json')
+        with open(comments_file, 'w') as stream:
+            json.dump([ruling_comment], stream)
+        with open(edits_file, 'w') as stream:
+            json.dump({'C_1': ruling_edit}, stream)
+        ruling_pull = f.pull(comments=[f.said(1, f.stop),
+                                       f.said(2, 'WAITING ruling on nifeos/r#2')])
+        ruling_after = [f.proof(ruling_pull)]
+        with open(comments_file, 'w') as stream:
+            json.dump([], stream)
+        ruling_after.append(f.proof(ruling_pull))
+        with open(comments_file, 'w') as stream:
+            json.dump([ruling_comment], stream)
+        with open(edits_file, 'w') as stream:
+            json.dump({'C_1': dict(ruling_edit, lastEditedAt='2026-01-01T04:00:00Z',
+                                   editor={'__typename': 'User', 'login': 'stranger'})}, stream)
+        ruling_after.append(f.proof(ruling_pull))
+        ruling_after.append(f.proof(f.pull(comments=[f.said(1, f.stop),
+                                                     f.said(2, 'WAITING o/r#2')])))
+        with open(os.path.join(f.tmp, 'repos-nifeos-r-issues-3.json'), 'w') as stream:
+            json.dump({'state': 'closed', 'closed_at': '2026-01-01T02:00:00Z',
+                       'pull_request': {'merged_at': '2026-01-01T02:00:00Z'}}, stream)
+        ruling_after.append(f.proof(f.pull(comments=[
+            f.said(1, f.stop), f.said(2, 'WAITING o/r#2 on nifeos/r#3')])))
+        f.forget('rest-2-comments?per_page=100.json', 'item-edits.json',
+                 'repos-nifeos-r-issues-3.json')
+        expect('sonnet 6 a ruling wait and a self wait', ruling_after,
+               [None, 'it waits on ruling on nifeos/r#2',
+                'it waits on ruling on nifeos/r#2',
+                'a WAITING line waits on its own pull request', None])
 
 
 def selftest_sonnet_senior_3(expect):
@@ -15145,7 +15269,8 @@ def selftest(part):
     names = ('AGENT_WORKFLOW_LEDGER', 'OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
              'XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME',
              'AGENT_WORKFLOW_ORCHESTRATOR', 'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG',
-             'OPENCODE_BIN', 'INSTALLATION_TOKEN_CONFIG', 'OPENCODE_CONFIG', 'OPENCODE_DB')
+             'OPENCODE_BIN', 'INSTALLATION_TOKEN_CONFIG', 'OPENCODE_CONFIG', 'OPENCODE_DB',
+             'AGENT_WORKFLOW_ISSUE_STATUS')
     saved = {name: os.environ.get(name) for name in names}
     with tempfile.TemporaryDirectory() as home:
         policy = os.path.join(home, 'orchestrator.toml')
@@ -15169,6 +15294,7 @@ def selftest(part):
         # A session's `gh` mints a token where a configuration is found, and a caller may export
         # one: name a missing file, so a stand-in session's `gh` falls back to the stand-in.
         os.environ['INSTALLATION_TOKEN_CONFIG'] = os.path.join(home, 'no-installation-tokens.toml')
+        os.environ['AGENT_WORKFLOW_ISSUE_STATUS'] = 'off'
         globals()['run_scope'] = lambda _memory, _session: ([], None)
         try:
             return selftest_cases(part)
@@ -16300,6 +16426,49 @@ def selftest_base(expect):
         globals()['selftest_missing'] = real_missing
     expect('selftest parts: a part that runs no case fails',
            (code, 'empty: ran no case' in err.getvalue()), (1, True))
+
+    saved_status_env = os.environ.get('AGENT_WORKFLOW_ISSUE_STATUS')
+    real_status_loader = globals()['load_issue_status']
+    status_calls = []
+
+    class FakeStatus:
+        @staticmethod
+        def first_work(ref):
+            status_calls.append(ref)
+
+    def broken_status_loader():
+        raise Failure('no issue status')
+
+    class RecordingStatus:
+        @staticmethod
+        def first_work(ref):
+            status_calls.append(ref)
+
+    try:
+        os.environ.pop('AGENT_WORKFLOW_ISSUE_STATUS', None)
+        globals()['load_issue_status'] = lambda: FakeStatus
+        status_calls.clear()
+        note_issue_status('o/r#7')
+        noted = list(status_calls)
+        globals()['load_issue_status'] = broken_status_loader
+        try:
+            note_issue_status('o/r#7')
+            swallowed = True
+        except Exception:
+            swallowed = False
+        os.environ['AGENT_WORKFLOW_ISSUE_STATUS'] = 'off'
+        globals()['load_issue_status'] = lambda: RecordingStatus
+        status_calls.clear()
+        note_issue_status('o/r#7')
+        off_calls = list(status_calls)
+        expect('issue status noted on a start', (noted, swallowed, off_calls),
+               (['o/r#7'], True, []))
+    finally:
+        globals()['load_issue_status'] = real_status_loader
+        if saved_status_env is None:
+            os.environ.pop('AGENT_WORKFLOW_ISSUE_STATUS', None)
+        else:
+            os.environ['AGENT_WORKFLOW_ISSUE_STATUS'] = saved_status_env
 
     selftest_parts_listed(expect)
 

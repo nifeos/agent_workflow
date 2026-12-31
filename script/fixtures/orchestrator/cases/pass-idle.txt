@@ -24,6 +24,10 @@ idle other fleet
 idle other fleet review wait
 idle over all starts
 idle reads nothing
+idle ruling wait
+idle ruling wait brief
+idle ruling wait unread
+idle self wait
 idle senior again
 idle skipped
 idle stands an hour

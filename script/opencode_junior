@@ -1184,7 +1184,14 @@ and what a start, a queued start and a `continue` record.
 Exit 0 on success, 2 when `wait` times out, `continue` cannot find the session under the worktree,
 the fleet is paused or the provider is held, and 1 on bad usage or any failure.
 
+A start of a lane on an issue (`--issue` without `--pull-request`) records the issue's first
+work through `script/issue_status.first_work` after the directory claim and before the junior is
+minted, so an issue that has no pull request yet is `In progress`; any failure is swallowed.
+`AGENT_WORKFLOW_ISSUE_STATUS=off` turns this caller off and loads nothing.
+
 Name: provisional, minted 2026-12-13 (UTC) in nifeos/agent_workflow#37.
+Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#980: `ISSUE_STATUS_PATH`,
+`load_issue_status`, `note_issue_status` and `AGENT_WORKFLOW_ISSUE_STATUS`.
 
 BUGS. A clone that a run makes in its scratch folder goes with the run, with any commit that was not
 pushed. A signal sent only to a `--selftest` with no part named does not end the parts that it
@@ -1471,6 +1478,7 @@ AGENT_ID_PATH = os.path.join(ROOT, 'script', 'agent_id')
 # lane/690-split-launcher-selftest.
 SELFTEST_PATH = os.path.join(ROOT, 'script', 'opencode_junior_selftest.py')
 ORCHESTRATOR_PATH = os.path.join(ROOT, 'script', 'orchestrator.py')
+ISSUE_STATUS_PATH = os.path.join(ROOT, 'script', 'issue_status')
 ORCHESTRATOR_STOP_PATH = os.path.join(ROOT, 'script', 'orchestrator_stop.py')
 UNFINISHED_CAP_PATH = os.path.join(ROOT, 'script', 'unfinished_cap.py')
 STABLE_WORKTREE_PATH = os.path.join(ROOT, 'script', 'stable_worktree')
@@ -4627,6 +4635,22 @@ def load_repo_config(path=REPO_CONFIG_LOADER):
     return module
 
 
+def load_issue_status():
+    """`script/issue_status` as a module, without a `__pycache__` in the checkout."""
+    return load_beside('issue_status', ISSUE_STATUS_PATH)
+
+
+def note_issue_status(issue):
+    """Note an issue's first work through `script/issue_status.first_work`; any exception is
+    swallowed, and `AGENT_WORKFLOW_ISSUE_STATUS=off` turns it off and loads nothing."""
+    if os.environ.get('AGENT_WORKFLOW_ISSUE_STATUS') == 'off':
+        return
+    try:
+        load_issue_status().first_work(issue)
+    except Exception:
+        pass
+
+
 def load_repo_script(name, root=ROOT):
     """agents/repo-owner/scripts/<name>.py as module `repo_owner_<name>`, with no `__pycache__`."""
     path = os.path.join(root, 'agents', 'repo-owner', 'scripts', name + '.py')
@@ -5588,6 +5612,8 @@ def start_run(args, admitted, held):
         except orchestrator.Error as err:
             raise Failure(str(err))
         raise
+    if issue is not None and args.pull_request is None:
+        note_issue_status(issue)
     if not args.session:
         agent = mint_junior(ids, session, parent, model, role)
     write_run(ids, agent, fields)
