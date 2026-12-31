@@ -314,6 +314,23 @@ as it stands. Once an hour a pass asks the provider with one very small run; an 
 hold, and so does another value of `flash_host`. `script/opencode_junior probe` asks at once, for
 example after a top-up. A refused probe costs nothing, and an answered one about a tenth of a cent.
 
+### When the Claude Code login is refused
+
+A refusal of the Claude Code login, such as `Failed to authenticate` or `Please run /login`, puts a
+hold in `claude-login.json`, beside the orchestrator's state file (`script/claude_login.py`). While
+it stands, no Claude Code run starts: `start`, `drain` and `junior-start` of a Claude Code model
+refuse it with exit 2 and one line that names the hold and says since when, before a session, row,
+queue entry or admission. A foreground reviewer and a detached senior record the hold
+alike when their start is refused for the login, and a `drain` drops a held Claude start and goes
+on with the next queued entry.
+
+Each pass notes the hold as `claude-login since=<time>` on its line, and runs
+`script/opencode_junior claude-probe` at once. The probe is one tiny Haiku `claude -p` with no
+tools (`--tools ''`, one turn, no session persistence); a refused probe costs no tokens, and an
+answered one is one tiny Haiku turn. A probe that is answered ends the hold and ends that pass, and
+the next pass starts the work that waited. When the probe stays unknown, a person reads that line
+with `script/opencode_junior claude-probe`, and removing `claude-login.json` ends the hold by hand.
+
 ### Turning prepaid credit on
 
 Check first:
@@ -1668,10 +1685,12 @@ does to a pass, and every pass adds one line to `pass.log`, beside the orchestra
 
 An idle pass costs the allowance read (1 REST request), the repository lists of both organizations
 when the hour-old cache is gone (2 REST requests), and one run-list read for each repository checked,
-stopping after 3 failed reads in a row; for each full 50 repositories with a ledger it also costs 4
-GraphQL points and about 1 for a small remainder, and once an hour 1 search request; at a pass every
-5 minutes the allowance read is 288 a day, the repository lists 2 an hour, and the run-list reads are
-60 a pass and 720 an hour at 60 repositories, plus 288 times those GraphQL points. A red repository
+stopping after 3 failed reads in a row; for each probe batch of up to 20 repositories with a ledger
+it also costs one App-token query and one login query, 4 GraphQL points for the login on a full
+batch of 20 (at most 6) and 1 to 4 for a smaller last batch, and once an hour 1 search request; at
+a pass every 5 minutes the allowance read is 288 a day, the repository lists 2 an hour, and the
+run-list reads are 60 a pass and 720 an hour at 60 repositories, plus 288 times those GraphQL
+points. A red repository
 costs one more REST request for its open `main-red` issues, plus 2 requests for the trusted author
 lists in the pass, and filing one costs 5 requests: 1 label create (passed over when the label
 exists), 1 issue create, 1 GraphQL read of the native Priority field, 1 GraphQL mutation to set it
@@ -1708,7 +1727,9 @@ request over six hours old also makes the 2 member-list requests, and one REST r
 item that such a pull request names and that is not on the board. It also makes one REST request
 for each item that a lane waits for, once in a pass: for an idle lane that is otherwise due, and
 for a lane of a Claude senior whose wait names items. An item that is an open pull request of the
-board is not read and holds the lane. It also
+board is not read and holds the lane. For a wait for a ruling it reads the comments of each item
+instead, one request for each 100, and one GraphQL request for each 100 of them that hold a ruling,
+also when the item is on the board. It also
 costs one `git fetch`, and, where following `stable` is on, one more GraphQL request to read the
 record. A pass that has a new junior end to read costs one GraphQL point more. When GitHub does not
 know one of those pull requests, it costs one more for each. The full check of a repository runs at
@@ -1855,8 +1876,15 @@ the policy file, to the brief of each owner that it seats. The text lifts no hol
 GitHub's [About issue statuses](https://docs.github.com/en/issues/tracking-your-work-with-issues/learning-about-issues/about-issue-statuses)
 defines what each issue status means. `script/issue_status` records what GitHub cannot see: a pull
 request opened with `gh pr create` in a session gives `In progress` to its `Part of` issues and, in
-a private repository, to the closing issues of another repository, and work given up with nothing
-merged goes back to `Todo`.
+a private repository, to the closing issues of another repository; a lane that claims an issue and
+has no pull request yet is `In progress` from when `script/opencode_junior` starts it, and the
+launcher records it through `script/issue_status.first_work`; and work given up with nothing merged
+goes back to `Backlog` when the hook had moved it from `Backlog`, else `Todo`.
+
+A pass runs `script/issue_status check` once a UTC day to compare each open issue's status with its
+pull requests, correct what is certain and name the rest, and `script/orchestrator status` prints
+its last result. `AGENT_WORKFLOW_ISSUE_STATUS=off` turns off the pass's check and the claimed-lane
+caller, and not the `check` command.
 
 ### The token ceiling
 
@@ -2150,21 +2178,55 @@ script/stable show
 ## Lane measures
 
 The senior engineer records each lane before its report (`agents/senior-engineer.md`, "Report"): the
-junior stops by cause, each review's findings and how many were real, the senior's own UUID
-("Agent IDs"), and each junior it ran by UUID.
-`script/lane_measures record` writes that as the `Lane measures:` line of the pull request body,
-beside the plan review and code review lines. It reads each junior's harness and model from the
-agent ledger, so `junior_models` names the model the junior ran on, or `unknown` when the ledger
-cannot say, never the routing table's default. The format is at the top of `script/lane_measures`.
+junior stops by cause, the senior's own UUID ("Agent IDs"), and each junior it ran by UUID.
+`script/lane_measures record` reads the pull request from GitHub and writes the `Lane measures:`
+line of its body, beside the plan review and code review lines:
+
+```
+script/lane_measures record <owner>/<repo>#<N> --junior-stops <none|cause,...> \
+    --senior <uuid> [--junior <uuid>]... [--ledger PATH] [--dry-run]
+```
+
+`record` counts each review's useful findings by severity from the reviews and the answers, and it
+no longer takes the four count flags. A finding is useful only when its answer names a change:
+`Fixed in <sha>` for a commit in the pull request that changes a file, where the SHA is 7 to 40
+hexadecimal characters not followed by a letter or a digit, backticked or not, or `specification:
+<text in backticks>` whose text now stands in the specification. A `Declined:` answer, and any
+other answer, counts as not useful. Answers are read from inline replies on a thread whose first
+comment begins `<Severity> (finding <N>):`, or from an issue comment whose first line is `Finding
+answers: <review URL>`, `Plan answers: <review URL>` or `Plan send-back <n>: <review URL>`, with
+one `- Finding <N>: <the answer>` line per finding. A thread with no counted reply gives no inline
+answer, so when no thread of a finding has one, the answer comment applies. `record` reads each
+junior's harness and model from
+the agent ledger, so `junior_models` names the model the junior ran on, or `unknown` when the
+ledger cannot say, never the routing table's default. `--dry-run` reads the pull request from
+GitHub and prints the line without writing anything. The line format is at the top of
+`script/lane_measures`:
+
+    Lane measures: junior_stops=<none|cause,...> junior_models=<m>[,<m>...] plan_blocking=<u/f> plan_should_fix=<u/f> plan_nit=<u/f> plan_question=<u/f> code_blocking=<u/f> code_should_fix=<u/f> code_nit=<u/f> code_question=<u/f> senior=<agent>
+
+The earlier form `plan_findings`, `plan_real`, `code_findings` and `code_real` is still read.
 
 The orchestrator runs `script/lane_measures summary` each week and brings its paragraph and table to
-the architect. It reads that line from each body, with what GitHub shows about the closed pull
-requests of nifeos and partsfoundry: pushes before green, failed runs, draft-to-merge time,
-follow-ups and reverts. When the body has no line, it reads the newest comment by the pull request's
-author, so a lane whose body becomes its merge message is still counted.
+the architect. Its paragraph and table call the review counts `useful` rather than `real`. It reads
+that line from each body, with what GitHub shows about the closed pull requests of nifeos and
+partsfoundry: pushes before green, failed runs, draft-to-merge time, follow-ups and reverts. When the
+body has no line, it reads the newest comment by the pull request's author, so a lane whose body
+becomes its merge message is still counted.
 
 The cost is one GraphQL query per 25 pull requests, about 11 points each, and one search per day of
 the range.
+
+The limits are in `BUGS` of `script/lane_measures`: a `specification:` answer counts only while its
+quoted text stands in the body when `record` runs, and `record` does not check that the text is
+new; a finding whose answer does not follow the forms above, or a declined finding, is not useful;
+an edit above the `## Specification` line is not counted; a finding or answer by an untrusted
+author is ignored; an edit that only removes text counts only when the answer quotes what now
+stands around the removal; a reply on a thread whose first comment does not begin
+`<Severity> (finding <N>):` is not read; findings answered before these forms were required count
+as not useful; a commit named in an answer must be in the pull request and change at least one
+file; and two review items of one kind with the same findings (for example a review posted twice at
+the same head) count each copy's findings.
 
 ## Rework report
 
@@ -2684,13 +2746,16 @@ Limits:
 "Asking for a ruling"). When the label is added in this repository,
 `.github/workflows/needs-architect-gate.yml` runs `agents/repo-owner/scripts/ruling.py gate` on the
 item. It keeps the label when the newest `Ask:` by someone who can write to the repository carries a
-valid `Fails the two-way test:` line and a valid `Standing rulings:` line, and otherwise replaces it
-with `needs-owner` on an issue and `blocked` on a pull request, and says so in a comment. It also
-replaces the label while an account that is neither
-the author nor a person who can write to the repository was the last to edit a comment by someone
-who can write. In both cases it removes an `architect-ruled` left from an earlier ruling.
-`ruling.py asks <owner>/<repo>` lists the asks that wait on the repository's owner, and the labelled
-items whose reason the owner audits.
+valid `Fails the two-way test:` line and a valid `Standing rulings:` line; otherwise it leaves the
+label on and says in a comment which line is missing, so the author or the owner can repair the
+ask. The owner takes the label off when the question is not the architect's. While an account that
+is neither the author nor a person who can write to the repository was the last to edit a comment by
+someone who can write, it replaces the label with `needs-owner` on an issue and `blocked` on a pull
+request, and says so in a comment. In every case it removes an `architect-ruled` left from an earlier
+ruling. `ruling.py asks <owner>/<repo>` lists the asks that wait on the repository's owner, and the
+labelled items whose reason the owner audits. A pass labels a whole ask at once
+(`script/orchestrator_pass.py`, "THE ASK LABELS"); the owner audits it under the `architect`
+verdict, at its next turn, and files no escaped defect for a label that went on with its ask or by a pass.
 
 ## Dependency reviews
 

@@ -537,9 +537,10 @@ ESCAPED_FIELDS = (
     ('Should have caught', ('should have caught',)),
 )
 ESCAPED_CHECK_SINCE = '2026-12-31T00:00:00Z'
-# The value of `viewerCanSetFields` is not used. The word `viewer` keeps this read on the login's
-# token (`WHO_ASKS` in `script/gh_reads.py`): a token that cannot see the Priority field gets an
-# answer without it and no error, which reads as unset.
+# The value of `viewerCanSetFields` is not used. The word `viewer` and the native `Priority` field
+# through `issueFieldValues` keep this read on the login's token (`WHO_ASKS` in
+# `script/gh_reads.py`): a token that cannot see the Priority field gets an answer without it and
+# no error, which reads as unset.
 ISSUES_QUERY = '''query($owner: String!, $name: String!, $endCursor: String) {
   repository(owner: $owner, name: $name) {
     issues(first: 100, after: $endCursor, states: OPEN,
@@ -581,7 +582,8 @@ ISSUES_BLOCKERS_QUERY = ISSUES_QUERY.replace(
     '        blockedBy(first: 100) { nodes { state url } }\n'
     '        timelineItems(last: 1, itemTypes: [ASSIGNED_EVENT]) {')
 # The value of `viewerCanSetFields` is read: without it the writes are not tried. The word `viewer`
-# also keeps this read on the login's token (`script/gh_reads.py`), as for `ISSUES_QUERY`.
+# and the native `Priority` field through `issueFieldValues` also keep this read on the login's
+# token (`script/gh_reads.py`), as for `ISSUES_QUERY`.
 NATIVE_QUERY = '''query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     owner {

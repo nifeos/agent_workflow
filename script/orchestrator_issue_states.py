@@ -846,7 +846,7 @@ def issue_states(round_, passing, scripts, free, limit, allowed):
             numbers = sorted(by_repository[repository])
             try:
                 found = round_.read(scripts.deps.read_refusals_of, repository, numbers,
-                                    round_.gh_read)
+                                    round_.gh_read, trusted)
             except passing.ReadFailed as err:
                 _note_unread(round_, err)
                 return free, allowed, False

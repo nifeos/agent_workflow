@@ -3,7 +3,6 @@
 
     script/lane_measures summary [--since YYYY-MM-DD] [--until YYYY-MM-DD]
     script/lane_measures record <owner>/<repo>#<N> --junior-stops STOPS
-                         --plan-findings V --plan-real V --code-findings V --code-real V
                          --senior UUID [--junior UUID]... [--ledger PATH] [--dry-run]
     script/lane_measures check [FILE]
     script/lane_measures --selftest
@@ -13,9 +12,10 @@
 over 31 days is refused), reads each one's `Lane measures:` line from its body, else from its newest
 comment by the pull request's author, and prints one paragraph and a Markdown table of five rows
 (plan review, no plan review, lane without measures, not a lane, all). Per pull request it counts
-pushes before green, failed runs, draft-to-merge hours, follow-ups and reverts. The orchestrator
-brings the output to the architect each week. A body whose line is malformed counts as having no
-measures, and one line on stderr names the pull request and the problem.
+pushes before green, failed runs, draft-to-merge hours, follow-ups and reverts. Its paragraph and
+table call the review finding counts `useful` rather than `real`. The orchestrator brings the
+output to the architect each week. A body whose line is malformed counts as having no measures, and
+one line on stderr names the pull request and the problem.
 
 The comment is a fallback, read under four rules. The body wins: a comment is read only when the
 body's header run holds no `Lane measures: ` line at all, so a malformed line in the body still
@@ -28,8 +28,19 @@ skipped silently. The newest qualifying comment wins, so a lane that records aga
 replaces the old line. `check` and `record` read the body alone.
 
 `record` writes one lane's measures line into the body of the pull request it names. It reads the
-body, places the line (see the format below), and writes the body back with `gh pr edit`; recording
-again replaces the line. `--dry-run` validates the line and prints it without any network call.
+pull request from GitHub (its body, reviews, review comments, issue comments and commits), counts
+each review's useful findings by severity from the answers, places the line (see the format below),
+and writes the body back with `gh pr edit`; recording again replaces the line. A finding is useful
+only when its answer names a change: `Fixed in <sha>` for a commit in the pull request that changes
+a file, where the SHA is 7 to 40 hexadecimal characters not followed by a letter or a digit,
+backticked or not, or `specification: <backticked text>` whose whitespace-normalized text now
+stands in the specification. A `Declined:` answer, and any other answer, counts as not useful.
+Answers are read from inline replies on a thread whose first comment begins
+`<Severity> (finding <N>):`, or from an issue comment whose first line is `Finding answers:
+<review URL>`, `Plan answers: <review URL>` or `Plan send-back <n>: <review URL>`, with one
+`- Finding <N>: <the answer>` line per finding. A thread with no counted reply gives no inline
+answer, so when no thread of a finding has one, the answer comment applies.
+`--dry-run` reads the pull request from GitHub and prints the line without writing anything.
 `--junior UUID` names each junior the lane ran, once; `record` reads that agent's `harness` and
 `model` from the machine's agent ledger (`--ledger` overrides its path) and writes them into
 `junior_models`, never the routing table's default.
@@ -47,9 +58,10 @@ Exit 0 on success. Exit 1 on bad usage or any failure, with one line per problem
 
 THE FORMAT. The measures are one line of the pull request body:
 
-    Lane measures: junior_stops=<none|cause,...> junior_models=<m>[,<m>...] plan_findings=<v> plan_real=<v> code_findings=<v> code_real=<v> senior=<agent>
+    Lane measures: junior_stops=<none|cause,...> junior_models=<m>[,<m>...] plan_blocking=<u/f> plan_should_fix=<u/f> plan_nit=<u/f> plan_question=<u/f> code_blocking=<u/f> code_should_fix=<u/f> code_nit=<u/f> code_question=<u/f> senior=<agent>
 
-with the fields in this order, separated by single spaces.
+with the fields in this order, separated by single spaces. The earlier form
+`... plan_findings=<v> plan_real=<v> code_findings=<v> code_real=<v> ...` is still read.
 
 - `<stops>` is `none`, or one cause per stop joined by commas, each one of `specification-gap`,
   `wrong-code`, `environment`, `other`. A cause may repeat; order is free.
@@ -59,8 +71,9 @@ with the fields in this order, separated by single spaces.
   them; `none` never mixes with an entry. `record` takes each junior's model from the agent
   ledger, so a lane whose model cannot be determined says `unknown` rather than a default. A line
   recorded before this field existed has no `junior_models`, and is still read.
-- `<v>` is a decimal integer `0` or more, or `-` when that review was not required. A review's
-  `findings` and `real` are both `-` or both integers, and `real` is at most `findings`.
+- `<u/f>` is two decimal integers `0` or more with `u` at most `f`, or `-` when that review was not
+  required. All four severities of a review are `-`, or all four are `<u/f>`; a mix is a problem. A
+  review required with no findings is `0/0` in all four.
 - `<agent>` is the senior engineer's UUID in its machine's agent ledger (README, "Agent IDs"), a
   lowercase UUIDv7, or `none` when the ledger has no ID for the senior. `record` always writes it,
   from `--senior`. A line recorded before the field existed ends at `code_real`; it is still read,
@@ -81,7 +94,12 @@ so the measures line sits beside them. `record` replaces the header run's measur
 inserts the line after its last `Plan review:` or `Code review:` line, else before its first line.
 
 Name: provisional, minted 2026-12-13 (UTC) by lane/lane-measures (#29); `junior_models` added
-2026-12-16 (UTC) by lane/39-lane-model (#39).
+2026-12-16 (UTC) by lane/39-lane-model (#39). `SEVERITIES`, `SEVERITY_LABELS`, `FINDING_HEADING`,
+`INLINE_FINDING`, `ANSWER_LINE`, `specification_text`, `PLAN_HEADERS`, `CODE_HEADER`,
+`trusted_review_author`, `fetch_record_data`, `count_findings`, `answer_change`, `findings_of`,
+`review_kind`, `review_not_required`, and the line fields `plan_blocking`, `plan_should_fix`,
+`plan_nit`, `plan_question`, `code_blocking`, `code_should_fix`, `code_nit`, `code_question` are
+provisional names, minted 2026-12-30 (UTC) by lane/907-review-finding-value.
 
 # THE API CONTRACT
 
@@ -92,7 +110,9 @@ It shares one API budget with every agent and script on the account, so:
    (184 pull requests on 2026-12-12) stays under that. A day over 1000 is named on stderr.
 2. It does not poll and does not loop on a timer. It runs once and exits, and prints the queries it
    ran and their cost on stderr.
-3. It changes nothing, except that `record` changes only the body of the pull request it names.
+3. `record` reads the pull request from GitHub (its body, reviews, review comments, issue comments
+   and commits, and the files of a commit it names) and changes only the body of the pull request
+   it names; `--dry-run` writes nothing.
 
 BUGS. `record` reads and rewrites the whole body, so an edit made to the body between its read and
 its write is lost; run it when nobody else is editing the body. The record pull requests #34 and #36
@@ -103,7 +123,16 @@ Private repositories are left out. A revert made without a pull request is not s
 fails a draft on purpose, so in nife every draft head is red: pushes before green counts draft
 pushes, and failed runs count the draft refusals. A re-run of a failed suite replaces it in place and
 is not counted again. Follow-ups and reverts count only those already made when the summary runs.
-The search returns at most 1000 pull requests a day.
+The search returns at most 1000 pull requests a day. A `specification:` answer counts only while
+its quoted text stands in the body when `record` runs, and `record` does not check that the text is
+new. A finding whose answer does not follow those forms, or a declined finding, is not useful. An
+edit above the `## Specification` line is not counted. A finding or answer by an untrusted author
+is ignored. An edit that only removes text counts only when the answer quotes what now stands
+around the removal. A reply on a thread whose first comment does not begin
+`<Severity> (finding <N>):` is not read. Findings answered before these forms were required count
+as not useful. A commit named in an answer must be in the pull request and change at least one
+file. Two review items of one kind with the same findings (for example a review posted twice at the
+same head) count each copy's findings.
 """
 
 import argparse
@@ -128,15 +157,36 @@ CAUSES = ('specification-gap', 'wrong-code', 'environment', 'other')
 FAILED_CONCLUSIONS = {'FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE', 'ACTION_REQUIRED'}
 ROWS = ('plan review', 'no plan review', 'lane, no measures', 'not a lane', 'all')
 HEADER = ('group', 'merged', 'closed', 'pushes before green', 'failed runs', 'draft to merge',
-          'follow-ups', 'reverts', 'junior stops', 'plan real/found', 'code real/found')
+          'follow-ups', 'reverts', 'junior stops', 'plan useful/found', 'code useful/found')
 MAX_DAYS = 31
 UUID_FORM = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}')
 AGENT_ID_PATH = os.path.join(ROOT, 'script', 'agent_id')
+STALE_LANES_PATH = os.path.join(ROOT, 'script', 'stale_lanes')
 
+SEVERITIES = ('blocking', 'should_fix', 'nit', 'question')
+SEVERITY_LABELS = {'Blocking': 'blocking', 'Should fix': 'should_fix', 'Nit': 'nit',
+                   'Question': 'question'}
+PLAN_HEADERS = ('# Plan review of', '# Plan re-review of')
+CODE_HEADER = '# Review of'
+FINDING_HEADING = re.compile(
+    r'###\s+(\d+)\.\s+\*{0,2}(Blocking|Should fix|Nit|Question)\*{0,2}[^:]*:')
+INLINE_FINDING = re.compile(
+    r'\*{0,2}(blocking|should fix|nit|question)\*{0,2}[^(:\n]*\(finding (\d+)\)',
+    re.IGNORECASE)
+ANSWER_LINE = re.compile(r'^\s*[-*]\s*Finding\s+(\d+)\b[^:]*:\s*(.*)$')
+
+MEASURES_START = (r'Lane measures: junior_stops=(?P<stops>\S+?)'
+                  r'(?: junior_models=(?P<models>\S+))?')
 MEASURES_LINE = re.compile(
-    r'Lane measures: junior_stops=(?P<stops>\S+?)'
-    r'(?: junior_models=(?P<models>\S+))?'
-    r' plan_findings=(?P<plan_findings>\S+) plan_real=(?P<plan_real>\S+)'
+    MEASURES_START
+    + r' plan_blocking=(?P<plan_blocking>\S+) plan_should_fix=(?P<plan_should_fix>\S+)'
+    r' plan_nit=(?P<plan_nit>\S+) plan_question=(?P<plan_question>\S+)'
+    r' code_blocking=(?P<code_blocking>\S+) code_should_fix=(?P<code_should_fix>\S+)'
+    r' code_nit=(?P<code_nit>\S+) code_question=(?P<code_question>\S+)'
+    r'(?: senior=(?P<senior>\S+))?')
+LEGACY_MEASURES_LINE = re.compile(
+    MEASURES_START
+    + r' plan_findings=(?P<plan_findings>\S+) plan_real=(?P<plan_real>\S+)'
     r' code_findings=(?P<code_findings>\S+) code_real=(?P<code_real>\S+)'
     r'(?: senior=(?P<senior>\S+))?')
 MODEL_FORM = re.compile(r'(?:opencode|claude-code):[^\s,]+')
@@ -152,11 +202,6 @@ SEARCH_QUERY = '''query($q:String!,$after:String){
    timelineItems(itemTypes:[CROSS_REFERENCED_EVENT],last:100){nodes{... on CrossReferencedEvent{source{__typename ... on PullRequest{repository{nameWithOwner} number title createdAt}}}}}
  }}}}'''
 
-BODY_QUERY = (
-    'query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name)'
-    '{pullRequest(number:$n){body}}}')
-
-
 def parse_target(text):
     m = re.fullmatch(r'([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)#([0-9]+)', text)
     if not m:
@@ -169,14 +214,19 @@ def parse_target(text):
 def parse_measures(line):
     """`(measures, problems)` for one line without its ending; `measures` is None on problems."""
     m = MEASURES_LINE.fullmatch(line)
-    if not m:
-        return None, ['the line is not `Lane measures: junior_stops=<stops> '
-                      'junior_models=<m>[,<m>...] plan_findings=<v> plan_real=<v> '
-                      'code_findings=<v> code_real=<v> senior=<agent>` in that order']
+    legacy = False
+    if m is None:
+        m = LEGACY_MEASURES_LINE.fullmatch(line)
+        legacy = True
+    if m is None:
+        return None, ['the line is neither `Lane measures: junior_stops=<stops> '
+                      'junior_models=<m>[,<m>...] plan_blocking=<u/f> plan_should_fix=<u/f> '
+                      'plan_nit=<u/f> plan_question=<u/f> code_blocking=<u/f> '
+                      'code_should_fix=<u/f> code_nit=<u/f> code_question=<u/f> senior=<agent>` '
+                      'nor the earlier form `... plan_findings=<v> plan_real=<v> '
+                      'code_findings=<v> code_real=<v> ...`, in that order']
     stops = m.group('stops')
     model_text = m.group('models')
-    reviews = (m.group('plan_findings'), m.group('plan_real'),
-               m.group('code_findings'), m.group('code_real'))
     senior = m.group('senior')
     problems = []
     causes = [] if stops == 'none' else stops.split(',')
@@ -194,23 +244,59 @@ def parse_measures(line):
                 problems.append(f'junior model {value!r} is neither opencode:<provider>/<model>, '
                                 f'claude-code:<model> nor {UNKNOWN_MODEL}')
     values = {}
-    for label, (found, real) in (('plan', reviews[0:2]), ('code', reviews[2:4])):
-        numbers = [re.fullmatch(r'[0-9]+', v) is not None for v in (found, real)]
-        if (found == '-') != (real == '-') or not all(
-                n or v == '-' for n, v in zip(numbers, (found, real))):
-            problems.append(f'{label} findings and real must both be `-` or both decimal integers')
-        elif found != '-' and int(real) > int(found):
-            problems.append(f'{label}_real {real} exceeds {label}_findings {found}')
-        values[label] = (None if found == '-' else int(found) if numbers[0] else None,
-                         None if real == '-' else int(real) if numbers[1] else None)
+    if legacy:
+        for label in ('plan', 'code'):
+            found, real = m.group(f'{label}_findings'), m.group(f'{label}_real')
+            numbers = [re.fullmatch(r'[0-9]+', v) is not None for v in (found, real)]
+            if (found == '-') != (real == '-') or not all(
+                    n or v == '-' for n, v in zip(numbers, (found, real))):
+                problems.append(f'{label} findings and real must both be `-` or both decimal '
+                                'integers')
+                values[label] = None
+            elif found == '-':
+                values[label] = None
+            elif int(real) > int(found):
+                problems.append(f'{label}_real {real} exceeds {label}_findings {found}')
+                values[label] = None
+            else:
+                values[label] = {'useful': int(real), 'findings': int(found),
+                                 'severities': None}
+    else:
+        for label in ('plan', 'code'):
+            severities = {}
+            dashes = 0
+            for severity in SEVERITIES:
+                text = m.group(f'{label}_{severity}')
+                if text == '-':
+                    dashes += 1
+                    continue
+                mm = re.fullmatch(r'([0-9]+)/([0-9]+)', text)
+                if not mm:
+                    problems.append(f'{label}_{severity} {text!r} is neither <useful>/<findings> '
+                                    'nor -')
+                    continue
+                useful, found = int(mm.group(1)), int(mm.group(2))
+                if useful > found:
+                    problems.append(f'{label}_{severity} {text} has more useful than findings')
+                    continue
+                severities[severity] = [useful, found]
+            if dashes == len(SEVERITIES):
+                values[label] = None
+            elif dashes:
+                problems.append(f'{label} review mixes - and a count')
+                values[label] = None
+            elif len(severities) == len(SEVERITIES):
+                values[label] = {'useful': sum(v[0] for v in severities.values()),
+                                 'findings': sum(v[1] for v in severities.values()),
+                                 'severities': severities}
+            else:
+                values[label] = None
     if senior is not None and senior != 'none' and not UUID_FORM.fullmatch(senior):
         problems.append(f'senior {senior!r} is neither a lowercase UUIDv7 nor none')
     if problems:
         return None, problems
-    return {'stops': causes, 'junior_models': models,
-            'plan_findings': values['plan'][0], 'plan_real': values['plan'][1],
-            'code_findings': values['code'][0], 'code_real': values['code'][1],
-            'senior': senior}, []
+    return {'stops': causes, 'junior_models': models, 'senior': senior,
+            'plan': values['plan'], 'code': values['code'], 'legacy': legacy}, []
 
 
 def texts_of(body):
@@ -280,12 +366,18 @@ def measures_of_comment(comments, author):
     return None
 
 
-def build_line(stops, plan_findings, plan_real, code_findings, code_real, senior,
-               junior_models=()):
+def build_line(stops, plan, code, senior, junior_models=()):
     models = ','.join(junior_models) if junior_models else 'none'
+    fields = []
+    for label, review in (('plan', plan), ('code', code)):
+        for severity in SEVERITIES:
+            if review is None:
+                fields.append(f'{label}_{severity}=-')
+            else:
+                useful, found = review[severity]
+                fields.append(f'{label}_{severity}={useful}/{found}')
     return (f'{MEASURES_PREFIX}junior_stops={stops} junior_models={models} '
-            f'plan_findings={plan_findings} plan_real={plan_real} '
-            f'code_findings={code_findings} code_real={code_real} senior={senior}')
+            + ' '.join(fields) + f' senior={senior}')
 
 
 def place_measures(body, line):
@@ -357,7 +449,7 @@ def measure(node):
 
 def row_of(pr):
     measures = pr['measures']
-    if measures and measures['plan_findings'] is not None:
+    if measures and measures['plan'] is not None:
         return 'plan review'
     if measures:
         return 'no plan review'
@@ -369,10 +461,11 @@ def median(values, fmt):
 
 
 def ratio(records, field):
-    have = [r for r in records if r[f'{field}_findings'] is not None]
+    have = [r for r in records if r[field] is not None]
     if not have:
         return '-'
-    return f'{sum(r[f"{field}_real"] for r in have)}/{sum(r[f"{field}_findings"] for r in have)}'
+    return (f'{sum(r[field]["useful"] for r in have)}/'
+            f'{sum(r[field]["findings"] for r in have)}')
 
 
 def table_row(name, prs):
@@ -420,8 +513,8 @@ def summarize(fetch, since, until):
     reverted = sorted(p['key'] for p in prs if p['reverts'])
     reverts = sum(p['reverts'] for p in prs)
 
-    def total(field):
-        return sum(r[field] for r in recorded if r[field] is not None)
+    def total(field, key):
+        return sum(r[field][key] for r in recorded if r[field] is not None)
 
     paragraph = (
         f'From {since} to {until} (UTC), {len(prs)} pull requests closed in nifeos and '
@@ -429,9 +522,9 @@ def summarize(fetch, since, until):
         f'closed unmerged. Lanes: {len(lanes)}, of which {len(recorded)} have a Lane measures line. '
         f'Junior stops: {sum(causes.values())} (specification gap {causes["specification-gap"]}, '
         f'wrong code {causes["wrong-code"]}, environment {causes["environment"]}, '
-        f'other {causes["other"]}). Plan review findings: {total("plan_findings")}, real '
-        f'{total("plan_real")}. Code review findings: {total("code_findings")}, real '
-        f'{total("code_real")}. Follow-ups: {sum(p["followups"] for p in prs)}. '
+        f'other {causes["other"]}). Plan review findings: {total("plan", "findings")}, useful '
+        f'{total("plan", "useful")}. Code review findings: {total("code", "findings")}, useful '
+        f'{total("code", "useful")}. Follow-ups: {sum(p["followups"] for p in prs)}. '
         f'Reverts: {reverts}' + (f' ({", ".join(reverted)})' if reverts else '') + '.')
     rows = [table_row(name, [p for p in prs if name == 'all' or row_of(p) == name])
             for name in ROWS]
@@ -491,33 +584,260 @@ def junior_model_values(uuids, records):
     return values
 
 
+# ---- record: trust, the pull request data and the answers ------------------------------------
+
+_STALE_LANES = None
+
+
+def stale_lanes_module():
+    """`script/stale_lanes` as a module, loaded once, without writing `__pycache__`."""
+    global _STALE_LANES
+    if _STALE_LANES is None:
+        saved = sys.dont_write_bytecode
+        sys.dont_write_bytecode = True
+        try:
+            loader = importlib.machinery.SourceFileLoader('stale_lanes', STALE_LANES_PATH)
+            spec = importlib.util.spec_from_loader('stale_lanes', loader)
+            module = importlib.util.module_from_spec(spec)
+            loader.exec_module(module)
+        except Exception as err:
+            raise RuntimeError(f'the review trust could not be loaded: {err}')
+        finally:
+            sys.dont_write_bytecode = saved
+        _STALE_LANES = module
+    return _STALE_LANES
+
+
+def trusted_review_author(author, answer=False):
+    """True when `author` counts: a review author by `review_author_trusted`, and an answer
+    author by `review_author_trusted` or `wait_author_trusted` when `answer` is True."""
+    module = stale_lanes_module()
+    if module.review_author_trusted(author):
+        return True
+    return bool(answer and module.wait_author_trusted(author))
+
+
+def gh_api_json(path, paginate=False):
+    """The JSON `gh api` returns for `path`, raising `RuntimeError` on failure."""
+    cmd = ['gh', 'api']
+    if paginate:
+        cmd += ['--paginate', '--slurp']
+    cmd.append(path)
+    out = subprocess.run(cmd, capture_output=True, text=True)
+    if out.returncode != 0:
+        raise RuntimeError(f'gh api {path} failed: {out.stderr.strip() or out.stdout.strip()}')
+    try:
+        return json.loads(out.stdout)
+    except ValueError as err:
+        raise RuntimeError(f'gh api {path}: {err}')
+
+
+def fetch_record_data(owner, name, number):
+    """`(data, changed)` for the pull request: its body, reviews, comments, commits and files."""
+    base = f'repos/{owner}/{name}'
+
+    def pages(path):
+        data = gh_api_json(path, paginate=True)
+        return [item for page in data for item in page]
+
+    pull = gh_api_json(f'{base}/pulls/{number}')
+    reviews = pages(f'{base}/pulls/{number}/reviews')
+    comments = pages(f'{base}/issues/{number}/comments')
+    review_comments = pages(f'{base}/pulls/{number}/comments')
+    commits = [c['sha'] for c in pages(f'{base}/pulls/{number}/commits')]
+    cache = {}
+
+    def changed(sha):
+        if sha not in cache:
+            info = gh_api_json(f'{base}/commits/{sha}')
+            cache[sha] = bool(info.get('files'))
+        return cache[sha]
+
+    data = {'body': pull.get('body') or '', 'reviews': reviews,
+            'review_comments': review_comments, 'comments': comments, 'commits': commits}
+    return data, changed
+
+
+def review_kind(item):
+    """`plan`, `code` or None, read from the first three lines of a review item's body."""
+    for line in texts_of(item.get('body') or '')[:3]:
+        stripped = line.lstrip()
+        if stripped.startswith(PLAN_HEADERS):
+            return 'plan'
+        if stripped.startswith(CODE_HEADER):
+            return 'code'
+    return None
+
+
+def findings_of(body):
+    """The `(number, severity)` findings of a review body, skipping fenced blocks."""
+    findings = []
+    fence = None
+    in_findings = False
+    for line in texts_of(body):
+        stripped = line.lstrip()
+        if fence is not None:
+            closing = line.strip()
+            if closing and set(closing) == {fence[0]} and len(closing) >= fence[1]:
+                fence = None
+            continue
+        m = re.match(r'(`{3,}|~{3,})', stripped)
+        if m:
+            fence = (m.group(1)[0], len(m.group(1)))
+            continue
+        if line.startswith('## '):
+            in_findings = line.startswith('## Findings')
+            continue
+        if in_findings:
+            m = FINDING_HEADING.match(line)
+            if m:
+                findings.append((int(m.group(1)), SEVERITY_LABELS[m.group(2)]))
+    return findings
+
+
+def specification_text(body):
+    """Every line of `body` after the first `## Specification` line, or an empty string."""
+    lines = texts_of(body)
+    try:
+        index = lines.index('## Specification')
+    except ValueError:
+        return ''
+    return '\n'.join(lines[index + 1:])
+
+
+def answer_change(answer, body, commits, changed):
+    """True when the answer names a commit that changed a file or specification text now present."""
+    text = answer.lstrip()
+    m = re.match(
+        r'^fixed in\s+(?:`([0-9a-fA-F]{7,40})`|([0-9a-fA-F]{7,40})(?![0-9A-Za-z]))',
+        text, re.IGNORECASE)
+    if m:
+        prefix = (m.group(1) or m.group(2)).lower()
+        for full in commits:
+            if full.lower().startswith(prefix):
+                return bool(changed(full))
+        return False
+    if text.startswith('specification: '):
+        rest = text[len('specification: '):]
+        m = re.match(r'(`+)(.*?)\1(?![`])', rest, re.DOTALL)
+        if not m:
+            return False
+        quoted = m.group(2)
+        if sum(1 for ch in quoted if not ch.isspace()) < 12:
+            return False
+        normalized = ' '.join(quoted.split())
+        return bool(normalized) and normalized in ' '.join(specification_text(body).split())
+    return False
+
+
+def review_not_required(body, kind):
+    """True when the body's header run says the review of `kind` is not required."""
+    run = header_run(texts_of(body))
+    if run is None:
+        return False
+    prefix = 'Plan review: not required' if kind == 'plan' else 'Code review: not required'
+    lines = texts_of(body)
+    return any(line.startswith(prefix) for line in lines[run[0]:run[1]])
+
+
+def count_findings(data, trusted, changed):
+    """`(plan, code)`: each None or `{severity: [useful, findings]}` over the pull request."""
+    body = data.get('body') or ''
+    review_items = list(data.get('reviews') or []) + list(data.get('comments') or [])
+    review_comments = list(data.get('review_comments') or [])
+    commits = list(data.get('commits') or [])
+
+    by_id = {c.get('id'): c for c in review_comments}
+    roots = {}
+    for comment in review_comments:
+        current = comment
+        seen = set()
+        while (current.get('in_reply_to_id') is not None
+               and current.get('in_reply_to_id') in by_id
+               and current.get('id') not in seen):
+            seen.add(current.get('id'))
+            current = by_id[current['in_reply_to_id']]
+        roots.setdefault(current.get('id'), []).append(comment)
+
+    inline_threads = {}
+    for root_id, thread in roots.items():
+        root = by_id.get(root_id) or {}
+        m = INLINE_FINDING.match(root.get('body') or '')
+        if not m:
+            continue
+        review_id = root.get('pull_request_review_id')
+        number = int(m.group(2))
+        replies = [c for c in thread if c.get('id') != root_id]
+        replies.sort(key=lambda c: c.get('created_at') or '')
+        answer = ''
+        for reply in reversed(replies):
+            if trusted(reply.get('user'), answer=True):
+                answer = reply.get('body') or ''
+                break
+        if answer:
+            inline_threads.setdefault((review_id, number), []).append(answer)
+
+    answer_comments = {}
+    for item in data.get('comments') or []:
+        if not trusted(item.get('user'), answer=True):
+            continue
+        lines = texts_of(item.get('body') or '')
+        if not lines:
+            continue
+        first = lines[0].strip()
+        url = None
+        for prefix in ('Finding answers: ', 'Plan answers: '):
+            if first.startswith(prefix):
+                url = first[len(prefix):].strip()
+                break
+        if url is None:
+            mm = re.fullmatch(r'Plan send-back [0-9]+: (\S+)', first)
+            if mm:
+                url = mm.group(1)
+        if url is None:
+            continue
+        entries = {}
+        for line in lines[1:]:
+            mm = ANSWER_LINE.match(line)
+            if mm:
+                entries[int(mm.group(1))] = mm.group(2)
+        created = item.get('created_at') or ''
+        existing = answer_comments.setdefault(url, {})
+        for number, text in entries.items():
+            if number not in existing or created >= existing[number][0]:
+                existing[number] = (created, text)
+
+    results = {}
+    for kind in ('plan', 'code'):
+        if review_not_required(body, kind):
+            results[kind] = None
+            continue
+        counts = {severity: [0, 0] for severity in SEVERITIES}
+        for item in review_items:
+            if review_kind(item) != kind:
+                continue
+            if not trusted(item.get('user')):
+                continue
+            url = item.get('html_url') or ''
+            for number, severity in findings_of(item.get('body') or ''):
+                counts[severity][1] += 1
+                threads = inline_threads.get((item.get('id'), number))
+                if threads is not None:
+                    answers = threads
+                else:
+                    entry = (answer_comments.get(url) or {}).get(number)
+                    answers = [entry[1]] if entry else []
+                if any(answer_change(answer, body, commits, changed) for answer in answers):
+                    counts[severity][0] += 1
+        results[kind] = counts
+    return results['plan'], results['code']
+
+
 # ---- record: the pull request body -----------------------------------------------------------
 
-def graphql(query, variables):
-    body = json.dumps({'query': query, 'variables': variables})
-    out = subprocess.run(['gh', 'api', 'graphql', '--input', '-'], input=body,
-                         capture_output=True, text=True)
-    if out.returncode != 0:
-        raise RuntimeError(out.stderr.strip() or out.stdout.strip())
-    reply = json.loads(out.stdout)
-    if reply.get('errors'):
-        raise RuntimeError(json.dumps(reply['errors']))
-    return reply['data']
-
-
-def record_body(owner, name, number, line):
+def record_body(owner, name, number, body, line):
     """Place `line` in the body of the pull request; returns an exit code."""
     target = f'{owner}/{name}#{number}'
-    try:
-        data = graphql(BODY_QUERY, {'owner': owner, 'name': name, 'n': number})
-    except (RuntimeError, ValueError) as err:
-        print(f'lane_measures: {target}: the lookup failed: {err}', file=sys.stderr)
-        return 1
-    pull_request = ((data or {}).get('repository') or {}).get('pullRequest')
-    if not pull_request:
-        print(f'lane_measures: {target} is not a pull request', file=sys.stderr)
-        return 1
-    body = pull_request.get('body') or ''
     new_body, problem = place_measures(body, line)
     if problem:
         print(f'lane_measures: {target}: {problem}', file=sys.stderr)
@@ -554,10 +874,6 @@ def make_parser():
     record = sub.add_parser('record', add_help=False)
     record.add_argument('target')
     record.add_argument('--junior-stops', required=True)
-    record.add_argument('--plan-findings', required=True)
-    record.add_argument('--plan-real', required=True)
-    record.add_argument('--code-findings', required=True)
-    record.add_argument('--code-real', required=True)
     record.add_argument('--senior', required=True)
     record.add_argument('--junior', action='append', default=[])
     record.add_argument('--ledger')
@@ -611,17 +927,22 @@ def run_record(args):
             print(f'lane_measures: cannot read the agent ledger {ledger}: {err}', file=sys.stderr)
             return 1
         models = junior_model_values(args.junior, records)
-    line = build_line(args.junior_stops, args.plan_findings, args.plan_real,
-                      args.code_findings, args.code_real, args.senior, models)
-    measures, problems = parse_measures(line)
+    _, problems = parse_measures(build_line(args.junior_stops, None, None, args.senior, models))
     if problems:
         for p in problems:
             print(f'lane_measures: {p}', file=sys.stderr)
         return 1
+    try:
+        data, changed = fetch_record_data(owner, name, number)
+        plan, code = count_findings(data, trusted_review_author, changed)
+    except RuntimeError as err:
+        print(f'lane_measures: {owner}/{name}#{number}: {err}', file=sys.stderr)
+        return 1
+    line = build_line(args.junior_stops, plan, code, args.senior, models)
     if args.dry_run:
         print(line)
         return 0
-    return record_body(owner, name, number, line)
+    return record_body(owner, name, number, data.get('body') or '', line)
 
 
 def run_check(args):
@@ -674,9 +995,15 @@ def main(argv):
 SENIOR = '0190abcd-0000-7000-8000-00000000000f'
 JUNIOR = '0190abcd-0000-7000-8000-0000000000a1'
 OTHER_JUNIOR = '0190abcd-0000-7000-8000-0000000000a2'
+PLAN_FIELDS = 'plan_blocking=1/1 plan_should_fix=1/1 plan_nit=0/1 plan_question=0/0'
+PLAN_DASHES = 'plan_blocking=- plan_should_fix=- plan_nit=- plan_question=-'
+CODE_DASHES = 'code_blocking=- code_should_fix=- code_nit=- code_question=-'
+PLAN_COUNTS = {'blocking': [1, 1], 'should_fix': [1, 1], 'nit': [0, 1], 'question': [0, 0]}
 EXAMPLE = ('Lane measures: junior_stops=specification-gap,environment junior_models=none '
-           'plan_findings=3 plan_real=2 code_findings=- code_real=- senior=' + SENIOR)
+           + PLAN_FIELDS + ' ' + CODE_DASHES + ' senior=' + SENIOR)
 OLDER = EXAMPLE[:EXAMPLE.index(' senior=')]
+OLD_EXAMPLE = ('Lane measures: junior_stops=specification-gap,environment junior_models=none '
+               'plan_findings=3 plan_real=2 code_findings=- code_real=- senior=' + SENIOR)
 LEGACY = ('Lane measures: junior_stops=none plan_findings=3 plan_real=2 '
           'code_findings=- code_real=-')
 
@@ -699,16 +1026,20 @@ def selftest():
     ex = EXAMPLE
     parse_cases = [
         ('the example line', ex, 0),
-        ('all reviews -', ex.replace('plan_findings=3 plan_real=2', 'plan_findings=- plan_real=-'),
-         0),
+        ('all reviews -', ex.replace(PLAN_FIELDS, PLAN_DASHES), 0),
         ('junior_stops=none', ex.replace('specification-gap,environment', 'none'), 0),
-        ('plan_real above plan_findings', ex.replace('plan_real=2', 'plan_real=4'), 1),
-        ('plan_findings - with plan_real 3',
-         ex.replace('plan_findings=3 plan_real=2', 'plan_findings=- plan_real=3'), 1),
+        ('useful above findings', ex.replace('plan_blocking=1/1', 'plan_blocking=2/1'), 1),
+        ('a mix of - and a count', ex.replace('plan_blocking=1/1', 'plan_blocking=-'), 1),
+        ('a missing severity field', ex.replace(' plan_question=0/0', ''), 1),
         ('cause typo', ex.replace('environment', 'typo'), 1),
-        ('plan_real before plan_findings',
-         ex.replace('plan_findings=3 plan_real=2', 'plan_real=2 plan_findings=3'), 1),
         ('an older line, with no senior', OLDER, 0),
+        ('an old-form line still read', OLD_EXAMPLE, 0),
+        ('old-form plan_real above plan_findings',
+         OLD_EXAMPLE.replace('plan_real=2', 'plan_real=4'), 1),
+        ('old-form plan_findings - with plan_real 3',
+         OLD_EXAMPLE.replace('plan_findings=3 plan_real=2', 'plan_findings=- plan_real=3'), 1),
+        ('old-form plan_real before plan_findings',
+         OLD_EXAMPLE.replace('plan_findings=3 plan_real=2', 'plan_real=2 plan_findings=3'), 1),
         ('a recorded opencode junior model',
          ex.replace('junior_models=none',
                     'junior_models=opencode:openrouter/deepseek/deepseek-v4.1-flash-1017'), 0),
@@ -740,12 +1071,31 @@ def selftest():
            (parse_measures(ex)[0] or {}).get('junior_models'), [])
     expect('parse_measures: a legacy line has no junior models',
            (parse_measures(LEGACY)[0] or {}).get('junior_models'), [])
-    expect('build_line', build_line('specification-gap,environment', '3', '2', '-', '-', SENIOR),
+    expect('parse_measures: the new line is not legacy',
+           (parse_measures(ex)[0] or {}).get('legacy'), False)
+    expect('parse_measures: the old line is legacy',
+           (parse_measures(OLD_EXAMPLE)[0] or {}).get('legacy'), True)
+    expect('parse_measures: the new plan counts',
+           (parse_measures(ex)[0] or {}).get('plan'),
+           {'useful': 2, 'findings': 3, 'severities': PLAN_COUNTS})
+    expect('parse_measures: the new code review is None',
+           (parse_measures(ex)[0] or {}).get('code'), None)
+    expect('parse_measures: the old plan counts',
+           (parse_measures(OLD_EXAMPLE)[0] or {}).get('plan'),
+           {'useful': 2, 'findings': 3, 'severities': None})
+    expect('parse_measures: the old code review is None',
+           (parse_measures(OLD_EXAMPLE)[0] or {}).get('code'), None)
+    expect('build_line', build_line('specification-gap,environment', PLAN_COUNTS, None, SENIOR),
            EXAMPLE)
     expect('build_line: with a junior model',
-           build_line('none', '-', '-', '-', '-', SENIOR, ['claude-code:sonnet']),
-           'Lane measures: junior_stops=none junior_models=claude-code:sonnet plan_findings=- '
-           'plan_real=- code_findings=- code_real=- senior=' + SENIOR)
+           build_line('none', None, None, SENIOR, ['claude-code:sonnet']),
+           'Lane measures: junior_stops=none junior_models=claude-code:sonnet '
+           + PLAN_DASHES + ' ' + CODE_DASHES + ' senior=' + SENIOR)
+    expect('build_line: both reviews with counts',
+           build_line('none', PLAN_COUNTS, PLAN_COUNTS, SENIOR),
+           'Lane measures: junior_stops=none junior_models=none ' + PLAN_FIELDS + ' '
+           'code_blocking=1/1 code_should_fix=1/1 code_nit=0/1 code_question=0/0 senior='
+           + SENIOR)
 
     # ---- the three model cases: recorded, absent, and against the routing table ---------------
     records = {
@@ -766,6 +1116,235 @@ def selftest():
     expect('junior_model_values: a repeated junior counts once',
            junior_model_values([JUNIOR, JUNIOR], records),
            ['opencode:openrouter/deepseek/deepseek-v4.1-flash-1017'])
+
+    # ---- count_findings: the useful finding count from reviews and answers --------------------
+
+    SHA_A = '1' * 40
+    SHA_B = '2' * 40
+    URL = 'https://github.com/o/r/pull/1#pullrequestreview-1'
+    QUOTE = 'The quoted text stands below a later heading.'
+    SPEC_BODY = ('**Lane:** `lane/x`\n\n## Specification\n\nPlan review: pending.\n'
+                 'Code review: pending.\n\n## Later notes\n\n' + QUOTE + '\n')
+    CODE_TWO = ('# Review of https://github.com/o/r/pull/1\n\n## Findings\n\n'
+                '### 1. Blocking: first claim\n\n### 2. Should fix: second claim\n')
+    PLAN_ONE = ('# Plan review of https://github.com/o/r/pull/1\n\n## Findings\n\n'
+                '### 1. Blocking: plan claim\n')
+
+    def user(login):
+        return {'login': login, 'type': 'User'}
+
+    def review(body, rid=1, login='calef', url=URL):
+        return {'id': rid, 'body': body, 'user': user(login), 'html_url': url,
+                'submitted_at': '2026-12-30T00:00:00Z'}
+
+    def issue_comment(body, cid=10, login='calef', created='2026-12-30T00:00:01Z'):
+        return {'id': cid, 'body': body, 'user': user(login),
+                'html_url': f'https://github.com/o/r/pull/1#issuecomment-{cid}',
+                'created_at': created}
+
+    def inline(cid, body, rid, reply_to=None, login='calef',
+               created='2026-12-30T00:00:01Z'):
+        return {'id': cid, 'body': body, 'user': user(login), 'pull_request_review_id': rid,
+                'in_reply_to_id': reply_to, 'created_at': created}
+
+    def code_data(reviews, review_comments=(), comments=(), commits=(SHA_A,), body=SPEC_BODY):
+        return {'body': body, 'reviews': list(reviews),
+                'review_comments': list(review_comments), 'comments': list(comments),
+                'commits': list(commits)}
+
+    def counted(data, trusted=None, changed=None):
+        trusted = trusted or (lambda author, answer=False: True)
+        changed = changed or (lambda sha: sha == SHA_A)
+        return count_findings(data, trusted, changed)
+
+    data = code_data([review(CODE_TWO)],
+                     [inline(101, 'Blocking (finding 1): first', 1),
+                      inline(102, 'Should fix (finding 2): second', 1),
+                      inline(103, 'Fixed in ' + SHA_A[:7], 1, reply_to=101),
+                      inline(104, 'Declined: not wanted', 1, reply_to=102)])
+    plan, code = counted(data)
+    expect('count_findings: two findings, one fixed and one declined', code,
+           {'blocking': [1, 1], 'should_fix': [0, 1], 'nit': [0, 0], 'question': [0, 0]})
+    expect('count_findings: no plan review is 0/0', plan,
+           {'blocking': [0, 0], 'should_fix': [0, 0], 'nit': [0, 0], 'question': [0, 0]})
+
+    for label, answer in (
+            ('a 6-character prefix is not useful', 'Fixed in ' + SHA_A[:6]),
+            ('a prefix followed by a letter is not useful',
+             'Fixed in ' + SHA_A[:7] + 'z')):
+        data = code_data([review(CODE_TWO)],
+                         [inline(101, 'Blocking (finding 1): first', 1),
+                          inline(103, answer, 1, reply_to=101)])
+        _, code = counted(data)
+        expect(f'count_findings: {label}', code['blocking'], [0, 1])
+
+    data = code_data([review(CODE_TWO)],
+                     [inline(101, 'Blocking (finding 1): first', 1),
+                      inline(103, 'Fixed in `' + SHA_A[:7] + '`', 1, reply_to=101)])
+    _, code = counted(data)
+    expect('count_findings: a backticked 7-character prefix is useful',
+           code['blocking'], [1, 1])
+
+    data = code_data(
+        [review(CODE_TWO)],
+        [inline(101, 'Blocking (finding 1): first', 1)],
+        [issue_comment('Finding answers: ' + URL + '\n- Finding 1: Fixed in ' + SHA_A[:7])])
+    _, code = counted(data)
+    expect('count_findings: a thread with no reply does not hide an answer comment',
+           code['blocking'], [1, 1])
+
+    data = code_data([review(CODE_TWO)],
+                     [inline(101, 'Blocking (finding 1): first', 1),
+                      inline(103, 'No change needed.', 1, reply_to=101)])
+    _, code = counted(data)
+    expect('count_findings: answered without a change', code['blocking'], [0, 1])
+
+    for label, answer in (
+            ('declined with quoted text',
+             'Declined: the specification already says `' + QUOTE + '`'),
+            ('declined with a commit', 'Declined: ' + SHA_A[:7] + ' already does this')):
+        data = code_data([review(CODE_TWO)],
+                         [inline(101, 'Blocking (finding 1): first', 1),
+                          inline(103, answer, 1, reply_to=101)])
+        _, code = counted(data)
+        expect(f'count_findings: {label}', code['blocking'], [0, 1])
+
+    data = code_data([review(CODE_TWO)],
+                     [inline(101, 'Blocking (finding 1): first', 1),
+                      inline(102, 'Blocking (finding 1): other', 1),
+                      inline(103, 'No change needed.', 1, reply_to=101),
+                      inline(104, 'Fixed in ' + SHA_A[:7], 1, reply_to=102)])
+    _, code = counted(data)
+    expect('count_findings: several threads, any answer names a change',
+           code['blocking'], [1, 1])
+
+    data = code_data([review(CODE_TWO)],
+                     [inline(101, 'Blocking (finding 1): first', 1),
+                      inline(103, 'Fixed in ' + SHA_B[:7], 1, reply_to=101)],
+                     commits=(SHA_A, SHA_B))
+    _, code = counted(data, changed=lambda sha: sha == SHA_A)
+    expect('count_findings: a commit that changed no file is not useful',
+           code['blocking'], [0, 1])
+
+    for label, header in (('Plan send-back', 'Plan send-back 1: ' + URL),
+                          ('Plan answers', 'Plan answers: ' + URL)):
+        data = code_data([review(PLAN_ONE, url=URL)],
+                         comments=[issue_comment(
+                             header + '\n- Finding 1: specification: `' + QUOTE + '`')])
+        plan, _ = counted(data)
+        expect(f'count_findings: {label} quoting text below a later heading',
+               plan['blocking'], [1, 1])
+
+    data = code_data([review(PLAN_ONE, url=URL)],
+                     comments=[issue_comment(
+                         'Plan answers: ' + URL + '\n- Finding 1: No change needed.')])
+    plan, _ = counted(data)
+    expect('count_findings: plan answer with no edit', plan['blocking'], [0, 1])
+
+    data = code_data([review(PLAN_ONE, url=URL)],
+                     comments=[issue_comment(
+                         'Plan answers: ' + URL + '\n- Finding 1: specification: '
+                         '`text that is nowhere in the specification`')])
+    plan, _ = counted(data)
+    expect('count_findings: specification text not in the body', plan['blocking'], [0, 1])
+
+    older = issue_comment('Plan answers: ' + URL + '\n- Finding 1: No change needed.',
+                          cid=10, created='2026-12-30T00:00:01Z')
+    newer = issue_comment('Plan answers: ' + URL + '\n- Finding 1: specification: `'
+                          + QUOTE + '`', cid=11, created='2026-12-30T00:00:02Z')
+    data = code_data([review(PLAN_ONE, url=URL)], comments=[older, newer])
+    plan, _ = counted(data)
+    expect('count_findings: the newest answer comment wins', plan['blocking'], [1, 1])
+
+    data = code_data([review(CODE_TWO, login='stranger')],
+                     [inline(101, 'Blocking (finding 1): first', 1),
+                      inline(103, 'Fixed in ' + SHA_A[:7], 1, reply_to=101)])
+    _, code = counted(
+        data, trusted=lambda author, answer=False: (author or {}).get('login') != 'stranger')
+    expect('count_findings: a review by an untrusted author is ignored',
+           code['blocking'], [0, 0])
+
+    data = code_data([review(CODE_TWO)],
+                     [inline(101, 'Blocking (finding 1): first', 1),
+                      inline(103, 'Fixed in ' + SHA_A[:7], 1, reply_to=101,
+                             login='stranger')])
+    _, code = counted(
+        data, trusted=lambda author, answer=False: (author or {}).get('login') != 'stranger')
+    expect('count_findings: an answer by an untrusted author is ignored',
+           code['blocking'], [0, 1])
+
+    data = code_data([review(PLAN_ONE, url=URL)],
+                     comments=[issue_comment(
+                         'Plan answers: ' + URL + '\n- Finding 1: specification: `'
+                         + QUOTE + '`', login='stranger')])
+    plan, _ = counted(
+        data, trusted=lambda author, answer=False: (author or {}).get('login') != 'stranger')
+    expect('count_findings: an untrusted answer comment is ignored',
+           plan['blocking'], [0, 1])
+
+    stale = stale_lanes_module()
+    saved_review_trust = stale.review_author_trusted
+    saved_wait_trust = stale.wait_author_trusted
+    bot = {'login': 'nifeos-agents[bot]', 'type': 'Bot'}
+    try:
+        stale.review_author_trusted = (
+            lambda author: bool(author) and author.get('login') == 'calef')
+        stale.wait_author_trusted = (
+            lambda author: bool(author) and author.get('login') in (
+                'nifeos-agents[bot]', 'calef'))
+        expect('trusted_review_author: a review by the bot is not trusted',
+               trusted_review_author(bot) is True, False)
+        expect('trusted_review_author: an answer by the bot is trusted',
+               trusted_review_author(bot, answer=True) is True, True)
+        data = code_data([review(CODE_TWO, login='nifeos-agents[bot]')],
+                         [inline(101, 'Blocking (finding 1): first', 1),
+                          inline(103, 'Fixed in ' + SHA_A[:7], 1, reply_to=101)])
+        _, code = counted(data, trusted=trusted_review_author)
+        expect('count_findings: a review by the bot is ignored', code['blocking'], [0, 0])
+        data = code_data([review(CODE_TWO, login='calef')],
+                         [inline(101, 'Blocking (finding 1): first', 1),
+                          inline(103, 'Fixed in ' + SHA_A[:7], 1, reply_to=101,
+                                 login='nifeos-agents[bot]')])
+        _, code = counted(data, trusted=trusted_review_author)
+        expect('count_findings: an answer by the bot is counted', code['blocking'], [1, 1])
+    finally:
+        stale.review_author_trusted = saved_review_trust
+        stale.wait_author_trusted = saved_wait_trust
+
+    not_required = ('**Lane:** `lane/x`\n\n## Specification\n\n'
+                    'Plan review: not required (mechanical).\nCode review: pending.\n')
+    data = code_data([review(PLAN_ONE, url=URL)], body=not_required)
+    plan, _ = counted(data)
+    expect('count_findings: Plan review not required gives None', plan, None)
+
+    data = code_data([review(CODE_TWO)],
+                     [inline(101, 'Blocking (finding 1): first', 1)])
+    _, code = counted(data)
+    expect('count_findings: a finding with no answer is not useful',
+           code['blocking'], [0, 1])
+
+    data = code_data([review(CODE_TWO)])
+    _, code = counted(data)
+    expect('count_findings: a finding with no answer comment', code['blocking'], [0, 1])
+
+    PRE = ('# Review of https://github.com/o/r/pull/1\n\n## Findings\n\n'
+           '### 5. Should fix, pre-existing: old claim\n')
+    data = code_data([review(PRE)],
+                     [inline(101, 'Should fix, pre-existing (finding 5): old claim', 1),
+                      inline(102, 'Fixed in ' + SHA_A[:7], 1, reply_to=101)])
+    _, code = counted(data)
+    expect('count_findings: Should fix, pre-existing is should_fix',
+           code['should_fix'], [1, 1])
+
+    FENCED = ('# Review of https://github.com/o/r/pull/1\n\n## Findings\n\n'
+              '```\n## Not a heading\n### 9. Blocking: inside a fence\n```\n\n'
+              '### 1. Blocking: after the fence\n')
+    data = code_data([review(FENCED)],
+                     [inline(101, 'Blocking (finding 1): after', 1),
+                      inline(102, 'Fixed in ' + SHA_A[:7], 1, reply_to=101)])
+    _, code = counted(data)
+    expect('count_findings: a fenced ## line does not end the findings',
+           code['blocking'], [1, 1])
 
     spec = '## Specification\n\n'
     of_cases = [
@@ -904,53 +1483,75 @@ def selftest():
             else:
                 expect('check: no line on stderr', errors.getvalue(),
                        'lane_measures: no Lane measures line under ## Specification\n')
-    flags = ['--junior-stops', 'none', '--plan-findings', '-', '--plan-real', '-',
-             '--code-findings', '-', '--code-real', '-', '--dry-run']
-    for label, extra in (('record refuses no --senior', []),
-                         ('record refuses a senior that is not a UUID', ['--senior', 'x'])):
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            code = main(['lane_measures', 'record', 'o/r#1'] + flags + extra)
-        expect(label, code, 1)
-    out = io.StringIO()
-    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-        code = main(['lane_measures', 'record', 'o/r#1'] + flags + ['--senior', SENIOR])
-    expect('record --dry-run prints the line', (code, out.getvalue()),
-           (0, 'Lane measures: junior_stops=none junior_models=none plan_findings=- plan_real=- '
-               'code_findings=- code_real=- senior=' + SENIOR + '\n'))
+    record_data = code_data(
+        [review(PLAN_ONE, rid=1, url=URL),
+         review(CODE_TWO, rid=2, url='https://github.com/o/r/pull/1#pullrequestreview-2')],
+        review_comments=[
+            inline(201, 'Blocking (finding 1): first', 2),
+            inline(202, 'Should fix (finding 2): second', 2),
+            inline(203, 'Fixed in ' + SHA_A[:7], 2, reply_to=201),
+            inline(204, 'Declined: not wanted', 2, reply_to=202)],
+        comments=[issue_comment(
+            'Plan answers: ' + URL + '\n- Finding 1: specification: `' + QUOTE + '`',
+            cid=301)])
+    RECORD_COUNTS = ('plan_blocking=1/1 plan_should_fix=0/0 plan_nit=0/0 plan_question=0/0 '
+                     'code_blocking=1/1 code_should_fix=0/1 code_nit=0/0 code_question=0/0')
+    saved_fetch = globals()['fetch_record_data']
+    saved_trust = globals()['trusted_review_author']
+    try:
+        globals()['fetch_record_data'] = (
+            lambda owner, name, number: (record_data, lambda sha: sha == SHA_A))
+        globals()['trusted_review_author'] = lambda author, answer=False: True
+        flags = ['--junior-stops', 'none', '--dry-run']
+        for label, extra in (('record refuses no --senior', []),
+                             ('record refuses a senior that is not a UUID', ['--senior', 'x'])):
+            with contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                code = main(['lane_measures', 'record', 'o/r#1'] + flags + extra)
+            expect(label, code, 1)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = main(['lane_measures', 'record', 'o/r#1'] + flags + ['--senior', SENIOR])
+        expect('record --dry-run prints the line', (code, out.getvalue()),
+               (0, 'Lane measures: junior_stops=none junior_models=none ' + RECORD_COUNTS
+                   + ' senior=' + SENIOR + '\n'))
 
-    with tempfile.TemporaryDirectory() as tmp:
-        ledger = os.path.join(tmp, 'agents.jsonl')
-        rows = [
-            {'row': 'launch', 'agent': JUNIOR, 'parent': SENIOR, 'harness': 'opencode',
-             'handle': 'ses_a', 'model': 'openrouter/deepseek/deepseek-v4.1-flash-1017',
-             'agent_type': 'junior-engineer', 'host': 'h', 'start': '2026-12-16T00:00:00Z',
-             'tool_use_id': None},
-            {'row': 'launch', 'agent': OTHER_JUNIOR, 'parent': SENIOR, 'harness': 'claude-code',
-             'handle': None, 'model': 'sonnet', 'agent_type': 'junior-engineer', 'host': 'h',
-             'start': '2026-12-16T00:00:01Z', 'tool_use_id': 't'},
-        ]
-        with open(ledger, 'w') as f:
-            for row in rows:
-                f.write(json.dumps(row) + '\n')
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            code = main(['lane_measures', 'record', 'o/r#1'] + flags
-                        + ['--senior', SENIOR, '--junior', JUNIOR, '--junior', OTHER_JUNIOR,
-                           '--ledger', ledger])
-        expect('record reads each junior model from the ledger', (code, out.getvalue()),
-               (0, 'Lane measures: junior_stops=none junior_models='
-                   'opencode:openrouter/deepseek/deepseek-v4.1-flash-1017,claude-code:sonnet '
-                   'plan_findings=- plan_real=- code_findings=- code_real=- senior=' + SENIOR
-                   + '\n'))
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            code = main(['lane_measures', 'record', 'o/r#1'] + flags
-                        + ['--senior', SENIOR, '--junior',
-                           '0190abcd-0000-7000-8000-0000000000ff', '--ledger', ledger])
-        expect('record says unknown for a junior the ledger does not hold',
-               (code, out.getvalue()),
-               (0, 'Lane measures: junior_stops=none junior_models=unknown plan_findings=- '
-                   'plan_real=- code_findings=- code_real=- senior=' + SENIOR + '\n'))
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = os.path.join(tmp, 'agents.jsonl')
+            rows = [
+                {'row': 'launch', 'agent': JUNIOR, 'parent': SENIOR, 'harness': 'opencode',
+                 'handle': 'ses_a', 'model': 'openrouter/deepseek/deepseek-v4.1-flash-1017',
+                 'agent_type': 'junior-engineer', 'host': 'h', 'start': '2026-12-16T00:00:00Z',
+                 'tool_use_id': None},
+                {'row': 'launch', 'agent': OTHER_JUNIOR, 'parent': SENIOR,
+                 'harness': 'claude-code', 'handle': None, 'model': 'sonnet',
+                 'agent_type': 'junior-engineer', 'host': 'h',
+                 'start': '2026-12-16T00:00:01Z', 'tool_use_id': 't'},
+            ]
+            with open(ledger, 'w') as f:
+                for row in rows:
+                    f.write(json.dumps(row) + '\n')
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                code = main(['lane_measures', 'record', 'o/r#1'] + flags
+                            + ['--senior', SENIOR, '--junior', JUNIOR, '--junior', OTHER_JUNIOR,
+                               '--ledger', ledger])
+            expect('record reads each junior model from the ledger', (code, out.getvalue()),
+                   (0, 'Lane measures: junior_stops=none junior_models='
+                       'opencode:openrouter/deepseek/deepseek-v4.1-flash-1017,'
+                       'claude-code:sonnet ' + RECORD_COUNTS + ' senior=' + SENIOR + '\n'))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                code = main(['lane_measures', 'record', 'o/r#1'] + flags
+                            + ['--senior', SENIOR, '--junior',
+                               '0190abcd-0000-7000-8000-0000000000ff', '--ledger', ledger])
+            expect('record says unknown for a junior the ledger does not hold',
+                   (code, out.getvalue()),
+                   (0, 'Lane measures: junior_stops=none junior_models=unknown '
+                       + RECORD_COUNTS + ' senior=' + SENIOR + '\n'))
+    finally:
+        globals()['fetch_record_data'] = saved_fetch
+        globals()['trusted_review_author'] = saved_trust
     if failures:
         for f in failures:
             print(f'lane_measures selftest: {f}', file=sys.stderr)
