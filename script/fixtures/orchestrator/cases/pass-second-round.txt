@@ -137,3 +137,4 @@ policy starts_per_day refused
 startable since
 startable since Not before
 startable since none
+pass ready pages ask the login with the same cursor

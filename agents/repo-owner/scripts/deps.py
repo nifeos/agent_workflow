@@ -142,6 +142,9 @@ repository. `items` takes an optional `listed` pair `(issues, pulls)` already in
 optional `open_refs` set; for each accepted issue and each `OPEN` node of its native `blockedBy`
 links, the normalized target is added to that set, while the item keeps every non-empty target in
 `blocked_by`, whatever the node's state.
+`edges_and_withheld`, `graph` and `deps.py graph` seed the state of every open item of the
+repository and every open native blocker from the list, so they make no REST read for an open
+blocker; closed and unknown targets still read `target_state`.
 
 Exit 2 on bad usage, 1 when GitHub fails or `check` finds a problem. `--dry-run` on a command
 other than `migrate` is bad usage, exit 2.
@@ -445,10 +448,15 @@ def edges_and_withheld(repo, settings=None, trusted=None, reads=None):
         trusted = trust.load_trust(settings, run=gh)
     if reads is None:
         reads = trust.ReadBudget(trusted)
-    all_items = items(repo, settings, trusted, reads)
+    open_refs = set()
+    all_items = items(repo, settings, trusted, reads, open_refs=open_refs)
+    open_refs.update(item['ref'] for item in all_items)
+    open_keys = {ref.lower() for ref in open_refs}
     cache = {}
 
     def state(ref):
+        if ref.lower() in open_keys:
+            return {'kind': 'issue', 'state': 'open'}
         if ref not in cache:
             cache[ref] = target_state(ref, trusted)
         return cache[ref]
@@ -1107,11 +1115,16 @@ def main(argv):
             print('\n'.join(found) if found else f'{args.repo} clear')
             return 0
         trusted = trust.load_trust(settings, run=gh)
-        all_items = items(args.repo, settings, trusted)
+        open_refs = set()
+        all_items = items(args.repo, settings, trusted, open_refs=open_refs)
+        open_refs.update(item['ref'] for item in all_items)
+        open_keys = {ref.lower() for ref in open_refs}
         withheld = [item['ref'] for item in all_items if not item['accepted']]
         cache = {}
 
         def state(ref):
+            if ref.lower() in open_keys:
+                return {'kind': 'issue', 'state': 'open'}
             if ref not in cache:
                 cache[ref] = target_state(ref, trusted)
             return cache[ref]
@@ -1407,6 +1420,46 @@ def selftest_body():
         lambda: items('o/r', settings, trusted, trust.ReadBudget(trusted),
                       open_refs=open_refs)))
 
+    open_calls = []
+
+    def open_blocker_gh(*args, input_text=None):
+        if args[:2] == ('api', '--paginate'):
+            return 'calef\n'
+        if args[:2] == ('issue', 'list'):
+            return json.dumps([issue(1, 'Blocked-by: #3'),
+                               issue(2, blocked_by=[('o/r#3', 'OPEN')]), issue(3)])
+        if args[:2] == ('pr', 'list'):
+            return '[]'
+        open_calls.append(args)
+        raise Failure(f'unexpected gh call: {args}')
+
+    open_blocker_edges = safe(lambda: with_gh(
+        open_blocker_gh, lambda: edges_and_withheld(
+            'o/r', settings, trusted, trust.ReadBudget(trusted))))
+    open_blocker_main = run_main(['graph', 'o/r'], open_blocker_gh)
+    closed_calls = []
+
+    def closed_blocker_gh(*args, input_text=None):
+        if args[:2] == ('api', '--paginate'):
+            return 'calef\n'
+        if args[:2] == ('issue', 'list'):
+            return json.dumps([issue(1, 'Blocked-by: #3'),
+                               issue(2, blocked_by=[('o/r#3', 'CLOSED')])])
+        if args[:2] == ('pr', 'list'):
+            return '[]'
+        if args[:1] == ('api',) and args[1].startswith('repos/o/r/issues/'):
+            closed_calls.append(args)
+            return closed_reply('calef')
+        raise Failure(f'unexpected gh call: {args}')
+
+    closed_blocker_edges = safe(lambda: with_gh(
+        closed_blocker_gh, lambda: edges_and_withheld(
+            'o/r', settings, trusted, trust.ReadBudget(trusted))))
+    closed_edges_reads = [call[1] for call in closed_calls]
+    closed_calls.clear()
+    closed_check = run_main(['check', 'o/r'], closed_blocker_gh)
+    closed_check_reads = [call[1] for call in closed_calls]
+
     cases = [
         ('normalize hash', normalize('#4', 'o/r'), 'o/r#4'),
         ('normalize full', normalize('o/r#5', 'x/y'), 'o/r#5'),
@@ -1498,6 +1551,16 @@ def selftest_body():
          (two_blockers, sorted(open_refs)),
          ([{'ref': 'o/r#2', 'number': 2, 'kind': 'issue', 'accepted': True, 'body': '',
             'blocked_by': ['o/r#3', 'o/r#4']}], ['o/r#3'])),
+        ('deps open blockers need no REST read',
+         (open_blocker_edges, open_calls, open_blocker_main),
+         (([('o/r#3', 'o/r#1'), ('o/r#3', 'o/r#2')], []), [],
+          (0, ['o/r#3 -> o/r#1', 'o/r#3 -> o/r#2'], []))),
+        ('deps a closed blocker reads REST and clears the edge',
+         (closed_blocker_edges, closed_edges_reads, closed_check_reads, closed_check),
+         (([], []), ['repos/o/r/issues/3'], ['repos/o/r/issues/3'],
+          (0, ['cleared: o/r#3 -> o/r#1 (completed 2026-12-21T00:01:02Z)',
+               'cleared: o/r#3 -> o/r#2 (completed 2026-12-21T00:01:02Z)',
+               'deps: 0 edges, no dangling target in o/r'], []))),
         ('shipped config equals defaults', settings, config.DEFAULTS),
         ('shipped decision-maker', settings['governance']['decision_maker'], 'calef'),
         ('resolved config keeps prior values', without_ignore, prior_values),

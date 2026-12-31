@@ -781,6 +781,11 @@ configuration is local to your machine,
 shaped like `script/installation_token.example.toml`; `script/installation_token apps` prints the
 permissions each App must hold.
 
+A writing role's mint (a row whose `permissions` hold `contents: write`) runs the workflow check
+first: it reads the workflow files on every branch of the repository and refuses while a branch
+could report `agent review` without a review (`script/installation_tokens.py`, THE WORKFLOW CHECK).
+Roles without `contents` write are not checked.
+
 The `github-reads` row belongs to a program, not to an agent, and holds `read` alone.
 `script/session_path/gh` is a `gh` that sends the reads named by `script/gh_reads.py` with that
 row's token, so that they spend the `agents` App's hourly allowance, and everything else with the
@@ -1520,7 +1525,8 @@ parent that the ledger lacks is held (`script/orchestrator_idle.py`, "THE RULE";
 `script/sonnet_fallback.py`, "WHAT ENDS A WAIT"), the hourly sweep when it is due, the watch runs
 that an ended sweep, shepherd or senior asks for, or that a ready pull request quiet for an hour
 needs,
-the starts of the ordinary engineers of the next launchable issues ("The issue starts"),
+the alarm engineers that the issue states name, the starts of the ordinary engineers of the next
+launchable issues ("The issue starts"),
 and then a repository owner in each repository that passes the seating tests of
 `skills/queue/SKILL.md`, while two slots are free for each. An idle lane's senior starts ten
 minutes after a senior that ended within 24 hours or a junior that ended without a result, and
@@ -1538,7 +1544,8 @@ the pass, and writes the first ten items of the order to `order.json` in the pas
 `script/orchestrator status` to print. The level of a pull request is
 that of the most urgent open issue it closes, is part of or lets go on, or medium when it names none
 or cannot be read. A sweep is due when the previous one
-began an hour ago or longer and none runs or is queued, and it needs one slot. The two free slots
+began an hour ago or longer and none runs or is queued, and it needs one slot. An alarm engineer's
+run is not a sweep. The two free slots
 are for the owner and its first lane. A running owner that has no lane keeps the second one, in
 later passes too, and only new owners are held back by it. Reviews run on the Claude subscription,
 so they start whatever the credit word of the fleet's provider is, save the final review of a
@@ -1619,7 +1626,8 @@ days after it was first seen, and `findings: unread` when its state cannot be re
 prints the issue states from `issue-states.json`: `issue states working <n> free <n> waits-issue
 <n> waits-person <n> waits-date <n>, read <at>` and one `alarm <key> <kind> <reason>` line per
 alarm, or `issue states: no pass has read them` or `issue states: unread`
-(`script/orchestrator_issue_states.py`). A pass runs the daily wait check at most once a UTC day,
+(`script/orchestrator_issue_states.py`). `script/orchestrator status` passes the pass folder so
+an alarm engineer is not taken for the next sweep. A pass runs the daily wait check at most once a UTC day,
 records its findings in `findings.json` in the pass folder, and notes `findings <n>` on its line
 when it found any. A pass that passes the GitHub floor reads the open issues, the open
 pull-request board, the comments of person-hold issues and test 4 as the cost paragraph below says;
@@ -1640,10 +1648,13 @@ to `executive-message.md` beside the policy file.
 A pass also computes a state for every accepted issue and every open issue an accepted issue or an
 open pull request waits for, from the waiting graph and the open pull-request board it already
 reads: `working`, `waits-issue`, `waits-person`, `waits-date` and `free`, and gives an alarm for
-each issue with none (a state-6 issue), for each circle of wait edges, and for each free issue that
-has been free for a day while a slot was free (`script/orchestrator_issue_states.py`, "THE RULE").
-`script/orchestrator status` prints the counts and each alarm as `issue states ...` and `alarm ...`
-lines.
+each issue with none (a state-6 issue), for each circle of wait edges, for each wait of one open
+pull request on another in the same repository (a `shared-files` alarm), and for each free issue
+that has been free for a day while a slot was free (`script/orchestrator_issue_states.py`, "THE
+RULE"). It records `second`, `tried`, `engineer` and `filed`, and a pass starts one alarm engineer
+for each eligible alarm, counting `alarm-failed`, `alarm-queued`, `alarm-timeout`, `alarm-rests`
+and `alarm-owner-cap`. `script/orchestrator status` prints the counts and each alarm as `issue
+states ...` and `alarm ...` lines.
 
 A pass that leaves work waiting with no slot free keeps the slots that this work needs: for 10
 minutes the launcher refuses new work those slots, so that a new lane does not take one before the
@@ -1678,10 +1689,12 @@ does to a pass, and every pass adds one line to `pass.log`, beside the orchestra
 
 An idle pass costs the allowance read (1 REST request), the repository lists of both organizations
 when the hour-old cache is gone (2 REST requests), and one run-list read for each repository checked,
-stopping after 3 failed reads in a row; for each full 50 repositories with a ledger it also costs 4
-GraphQL points and about 1 for a small remainder, and once an hour 1 search request; at a pass every
-5 minutes the allowance read is 288 a day, the repository lists 2 an hour, and the run-list reads are
-60 a pass and 720 an hour at 60 repositories, plus 288 times those GraphQL points. A red repository
+stopping after 3 failed reads in a row; for each probe batch of up to 20 repositories with a ledger
+it also costs one App-token query and one login query, 4 GraphQL points for the login on a full
+batch of 20 (at most 6) and 1 to 4 for a smaller last batch, and once an hour 1 search request; at
+a pass every 5 minutes the allowance read is 288 a day, the repository lists 2 an hour, and the
+run-list reads are 60 a pass and 720 an hour at 60 repositories, plus 288 times those GraphQL
+points. A red repository
 costs one more REST request for its open `main-red` issues, plus 2 requests for the trusted author
 lists in the pass, and filing one costs 5 requests: 1 label create (passed over when the label
 exists), 1 issue create, 1 GraphQL read of the native Priority field, 1 GraphQL mutation to set it
@@ -1718,7 +1731,9 @@ request over six hours old also makes the 2 member-list requests, and one REST r
 item that such a pull request names and that is not on the board. It also makes one REST request
 for each item that a lane waits for, once in a pass: for an idle lane that is otherwise due, and
 for a lane of a Claude senior whose wait names items. An item that is an open pull request of the
-board is not read and holds the lane. It also
+board is not read and holds the lane. For a wait for a ruling it reads the comments of each item
+instead, one request for each 100, and one GraphQL request for each 100 of them that hold a ruling,
+also when the item is on the board. It also
 costs one `git fetch`, and, where following `stable` is on, one more GraphQL request to read the
 record. A pass that has a new junior end to read costs one GraphQL point more. When GitHub does not
 know one of those pull requests, it costs one more for each. The full check of a repository runs at

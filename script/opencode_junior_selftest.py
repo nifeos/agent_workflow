@@ -12554,6 +12554,12 @@ if args[:3] == ['api', '--paginate', '--slurp']:
             found = json.load(f)
     print(json.dumps([found]))
     sys.exit(0)
+if args[:2] == ['api', 'graphql'] and any(word.startswith('ids[]=') for word in args):
+    with open(os.path.join(ROOT, 'item-edits.json')) as f:
+        edits = json.load(f)
+    ids = [word.removeprefix('ids[]=') for word in args if word.startswith('ids[]=')]
+    print(json.dumps([edits[one] for one in ids if one in edits]))
+    sys.exit(0)
 if args[:2] == ['api', '--paginate']:
     if os.path.exists(os.path.join(ROOT, 'gh-fails')):
         sys.exit('gh: no')
@@ -13340,6 +13346,42 @@ def selftest_sonnet_senior_2(expect):
         expect('sonnet 6 a stale or answered STOP', after,
                ['it waits on plan-review o/r#2', f'it waits on junior {busy_junior}', None,
                 None, None, f'it waits on junior-start {no_junior} on o/r#2'])
+
+        ruling_comment = {'user': f.member, 'created_at': '2026-01-01T03:00:00Z',
+                          'body': 'Ruling: go on.', 'node_id': 'C_1'}
+        ruling_edit = {'id': 'C_1', 'body': 'Ruling: go on.', 'lastEditedAt': None,
+                       'author': {'__typename': 'User', 'login': 'member'}, 'editor': None}
+        comments_file = os.path.join(f.tmp, 'rest-2-comments?per_page=100.json')
+        edits_file = os.path.join(f.tmp, 'item-edits.json')
+        with open(comments_file, 'w') as stream:
+            json.dump([ruling_comment], stream)
+        with open(edits_file, 'w') as stream:
+            json.dump({'C_1': ruling_edit}, stream)
+        ruling_pull = f.pull(comments=[f.said(1, f.stop),
+                                       f.said(2, 'WAITING ruling on nifeos/r#2')])
+        ruling_after = [f.proof(ruling_pull)]
+        with open(comments_file, 'w') as stream:
+            json.dump([], stream)
+        ruling_after.append(f.proof(ruling_pull))
+        with open(comments_file, 'w') as stream:
+            json.dump([ruling_comment], stream)
+        with open(edits_file, 'w') as stream:
+            json.dump({'C_1': dict(ruling_edit, lastEditedAt='2026-01-01T04:00:00Z',
+                                   editor={'__typename': 'User', 'login': 'stranger'})}, stream)
+        ruling_after.append(f.proof(ruling_pull))
+        ruling_after.append(f.proof(f.pull(comments=[f.said(1, f.stop),
+                                                     f.said(2, 'WAITING o/r#2')])))
+        with open(os.path.join(f.tmp, 'repos-nifeos-r-issues-3.json'), 'w') as stream:
+            json.dump({'state': 'closed', 'closed_at': '2026-01-01T02:00:00Z',
+                       'pull_request': {'merged_at': '2026-01-01T02:00:00Z'}}, stream)
+        ruling_after.append(f.proof(f.pull(comments=[
+            f.said(1, f.stop), f.said(2, 'WAITING o/r#2 on nifeos/r#3')])))
+        f.forget('rest-2-comments?per_page=100.json', 'item-edits.json',
+                 'repos-nifeos-r-issues-3.json')
+        expect('sonnet 6 a ruling wait and a self wait', ruling_after,
+               [None, 'it waits on ruling on nifeos/r#2',
+                'it waits on ruling on nifeos/r#2',
+                'a WAITING line waits on its own pull request', None])
 
 
 def selftest_sonnet_senior_3(expect):

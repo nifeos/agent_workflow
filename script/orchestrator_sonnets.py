@@ -41,7 +41,9 @@ An event is the STOP, the answering review or the junior's end, with ` ruled <ti
 trusted author's comment or review later than the STOP rules on an ask, by the test of
 `stop_refusal`; `<time>` is that of the newest. So a ruling is a new event. The event of the end of
 a named wait is `wait `, the items with one space between two, one space and the time at which the
-newest ended, then the ruling as above. The entry of a lane
+newest ended, then the ruling as above. A ruling wait's `what` kind is `ruling`, its detail
+`(watched, held)`, and its brief says the ruling landed and names any body item that ended. The
+entry of a lane
 holds `event`, `since`, the time it was first seen, and `at`, the time of the last outcome. A new
 event starts at once; the same one rests `HAND_OFF_MINUTES` after each try (`sonnet-rests`).
 
@@ -82,7 +84,8 @@ prints `would ask <pull request> <cause>`. The Opus lane's ask text, its causes 
 words stay with the left-over Opus senior for nifeos/agent_workflow#867.
 
 AN ITEM OF A WAIT. `read_board` puts a reader of items on each node, which reads an item once in a
-pass (`Round.item_end`). An item that cannot be read leaves its lane not due, and the pass counts
+pass (`Round.item_end`). A ruling wait reads one item's comments once in a pass through the same
+reader. An item that cannot be read leaves its lane not due, and the pass counts
 `claude-wait-unread <pull request>` once for each such lane. It does not hold ordinary work. The
 reader serves the list of `script/orchestrator_unstarted.py` too, at any `claude_seniors`, where a
 lane whose items ended is listed as `it waits for a Claude Sonnet senior`.
@@ -171,11 +174,12 @@ def pull_request_of(node):
     return f"{node['repository']['nameWithOwner']}#{node['number']}"
 
 
-def board_item_end(round_, passing, pull_request, item, wait_trusted):
-    """`Round.item_end` for the node of `pull_request` on the board. An item that cannot be read
-    gives None, so that the lane is not due, and the lane is counted once in a pass."""
+def board_item_end(round_, passing, pull_request, item, wait_trusted, ruling=False):
+    """`Round.item_end` for the node of `pull_request` on the board, or with `ruling` the newest
+    trusted ruling on `item`. An item that cannot be read gives None, so that the lane is not due,
+    and the lane is counted once in a pass."""
     try:
-        return round_.item_end(item, wait_trusted)
+        return round_.item_end(item, wait_trusted, ruling)
     except passing.ReadFailed:
         if ('claude-wait-unread', pull_request) not in round_.tally:
             round_.count('claude-wait-unread', pull_request)
@@ -497,9 +501,18 @@ class Step:
             junior = self.fallback.JUNIOR_WAIT.fullmatch(line)
             if junior is None:
                 key = pull_request_of(node).lower()
-                items, end = self.fallback.ended_wait(line, node, key.partition('#')[0], key,
-                                                      stale, stale.wait_author_trusted)
-                return f"wait {' '.join(items)} {self.passing.stamp(end)}{ruled}", ('wait', items)
+                repository = key.partition('#')[0]
+                ruling = self.fallback.is_ruling_wait(line, repository)
+                line_time = (self.fallback.wait_time(later, line, body, body_time, stale)
+                             if ruling else None)
+                items, end = self.fallback.ended_wait(line, node, repository, key, stale,
+                                                      stale.wait_author_trusted, line_time)
+                what = ('wait', items)
+                if ruling:
+                    watched = self.fallback.named_items(line, repository, key, stale)
+                    held = self.fallback.body_items(node['body'], repository, key, stale)
+                    what = ('ruling', (watched, held))
+                return f"wait {' '.join(items)} {self.passing.stamp(end)}{ruled}", what
             session = junior[1]
             state = self.junior.read_state(self.junior.session_path(session, '.json')) or {}
             return f"junior {session} {state.get('ended')}{ruled}", ('junior', session)
@@ -517,6 +530,21 @@ class Step:
                                      [label['name'] for label in node['labels']['nodes']])
         if kind == 'review':
             lines = [f'{detail} {pull_request}']
+        elif kind == 'ruling':
+            watched, held = detail
+            first = (f'The event is the end of a wait on {pull_request}: each of '
+                     f"{', '.join(watched)} has a newer trusted ruling.")
+            if held:
+                first += f" Its body waited for {', '.join(held)}, and each has ended."
+            lines = [first, '']
+            if held:
+                lines += [f'Take each `Blocked on:` or `Blocked-by:` line that names only '
+                          f"{', '.join(held)} out of the body.", '']
+            lines += [
+                'Take the lane as `skills/queue/senior.md` says, read the specification, the '
+                'comments and the branch, and go on from where it stands. End with the lane '
+                'finished, handed off, or on a `WAITING` or `Ask:` line that names what it '
+                'waits on.']
         elif kind == 'wait':
             lines = [f'The event is the end of a wait on {pull_request}: each of '
                      f"{', '.join(detail)} has merged or closed.",

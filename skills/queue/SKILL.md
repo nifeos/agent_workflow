@@ -51,10 +51,10 @@ it to the orchestrator" and the orchestrator is the one that acts on it, it keep
 the step. Its own reports go to the architect. A step of the principal goes in the same report,
 named as the principal's, since an opencode session cannot message a Claude Code one.
 
-A `WAITING` line does not wait on a role that no step has answer it (`agents/senior-engineer.md`,
-"Work", step 9): the step goes in the report, or on the item as an `Ask:`. A line that does name a
-role names one of these three. "Maintainer" is the ordinary word for a person who maintains a
-project, in text for outside readers, and names no role.
+A `WAITING` line on items names them only (a wait for a ruling: `ruling on` them); the next step
+goes in the lines above it. None names a role that no step has answer it.
+A line that does name a role names one of these three. "Maintainer" is the ordinary word for a
+person who maintains a project, in text for outside readers, and names no role.
 
 ## Armed by the sweep
 
@@ -822,7 +822,8 @@ whose brief says `sweep the board`. A `watch` run is the other kind of shepherd 
 run"). Both start detached; a watch run names its pull request with `--pull-request
 <owner>/<repo>#<N>` and its brief says `watch <owner>/<repo>#<N>`, and a sweep names none. Anything
 else the orchestrator has for a sweep (an arm, a route) goes into that brief, so every shepherd
-session the orchestrator starts without `--pull-request` is a sweep.
+session the orchestrator starts without `--pull-request` is a sweep, save an alarm engineer's,
+whose brief begins `Alarm `: it settles that alarm and runs no sweep checklist.
 
 A sweep is due one hour after the previous sweep began. The orchestrator checks at that time, or,
 when it is not acting then, the next time it acts. Each check is one cycle, and begins with step 0
@@ -832,14 +833,11 @@ it starts the next sweep. When the previous sweep is still running, that slot is
 the next check falls one hour later. Two records on its host answer both questions:
 
 - The previous sweep began at the `start` of the newest opencode `shepherd` launch row in the
-  host's agent ledger whose session state names no `pull_request` (README, "Agent IDs"; the ledger
-  path is in `script/agent_id`'s docstring, and a detached session's state file is
-  `<cache>/agent_workflow/opencode/sessions/<session>.json`, from `script/opencode_junior`'s
-  docstring, where `<cache>` is `$XDG_CACHE_HOME` or `~/.cache`). A watch run's state names its pull
-  request; a sweep's state names none. The ledger appends rows in launch order, so
-  read it from the newest row back and take the first launch row with a `handle`, `agent_type`
-  `shepherd`, `harness` `opencode` and no `pull_request` in its session state; its `handle` is the
-  sweep's session:
+  host's agent ledger whose session state names no `pull_request` and no `reason` `alarm` (README,
+  "Agent IDs"; the ledger path is in `script/agent_id`'s docstring, and a detached session's state
+  file is `<cache>/agent_workflow/opencode/sessions/<session>.json`, from `script/opencode_junior`'s
+  docstring, where `<cache>` is `$XDG_CACHE_HOME` or `~/.cache`). The ledger appends rows in
+  launch order, so the `handle` of the row this prints is the sweep's session:
 
   ```
   python3 -c 'import json,os,sys
@@ -858,7 +856,8 @@ the next check falls one hour later. Two records on its host answer both questio
                                               str(row.get("handle")) + ".json")))
       except (OSError, ValueError):
           state = {}
-      if not (isinstance(state, dict) and state.get("pull_request")):
+      if not (isinstance(state, dict) and (state.get("pull_request")
+              or state.get("reason") == "alarm")):
           print(json.dumps(row))
           break' <ledger path> <sessions directory>
   ```
