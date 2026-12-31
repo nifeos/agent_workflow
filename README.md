@@ -1344,11 +1344,10 @@ that the senior received before it ended with exit 0, which it has already judge
 is continued or a seat's lane has no server, and neither has a foreground start. `status` lists a
 junior helper as a helper with `agent=junior-engineer`, and it counts against `helpers_per_slot`.
 
-The setting is 0 when absent, so no server starts and nothing changes until a person sets it. Turn
-it off by setting it back to 0, or by removing the key. A checkout older than the key refuses the
-whole policy file (`unknown key`), so every checkout of the host needs this code before a person
-sets it. After that a person may set it to 2 on one host as a trial; #892 turns it on for the
-fleet. The role texts follow in #892.
+The setting is 2 when absent, from `CAP_DEFAULTS` in `script/orchestrator.py`, so the fleet runs
+with helper servers; turn it off on a host by setting `helpers_per_slot = 0` in `[host]` of its
+policy file. A checkout older than the key refuses the whole policy file (`unknown key`), so every
+checkout of the host needs this code before a person sets it.
 
 ## The orchestrator
 

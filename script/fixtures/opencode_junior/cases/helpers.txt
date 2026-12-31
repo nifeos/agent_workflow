@@ -24,3 +24,4 @@ helper 20 a continue --slot for a junior refuses what it cannot admit
 helper 21 a helper junior continued without --slot takes its own owner
 helper 22 a helper owner's time limit is one of quiet
 helper 22 a helper owner that goes quiet ends at its time limit
+helper 23 a policy without helpers_per_slot has helpers on

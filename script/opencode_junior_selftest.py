@@ -17309,6 +17309,22 @@ def selftest_helpers(expect):
                     (silent_state or {}).get('exit'),
                     'exit timeout' in ((silent_state or {}).get('summary') or '')),
                    (0, 0, 'timeout', True))
+
+            # 23: a policy without helpers_per_slot has helpers on.
+            default_policy = os.path.join(tmp, 'default-helpers-policy.toml')
+            with open(default_policy, 'w', encoding='utf-8') as f:
+                f.write('[host]\nslots = 4\nper_owner = 4\ndisk_floor_gb = 0\n'
+                        'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n\n'
+                        '[queue]\norder = "oldest-waiting-first"\n')
+            saved_policy23 = os.environ.get('AGENT_WORKFLOW_ORCHESTRATOR')
+            os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = default_policy
+            try:
+                default_limit = helper_limit(load_orchestrator())
+                default_serves = serves_helpers(orchestrator, 'senior-engineer', True, None)
+            finally:
+                os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = saved_policy23
+            expect('helper 23 a policy without helpers_per_slot has helpers on',
+                   (default_limit, default_serves), (2, True))
     finally:
         for proc in procs:
             if proc.poll() is None:
