@@ -1690,10 +1690,12 @@ does to a pass, and every pass adds one line to `pass.log`, beside the orchestra
 
 An idle pass costs the allowance read (1 REST request), the repository lists of both organizations
 when the hour-old cache is gone (2 REST requests), and one run-list read for each repository checked,
-stopping after 3 failed reads in a row; for each full 50 repositories with a ledger it also costs 4
-GraphQL points and about 1 for a small remainder, and once an hour 1 search request; at a pass every
-5 minutes the allowance read is 288 a day, the repository lists 2 an hour, and the run-list reads are
-60 a pass and 720 an hour at 60 repositories, plus 288 times those GraphQL points. A red repository
+stopping after 3 failed reads in a row; for each probe batch of up to 20 repositories with a ledger
+it also costs one App-token query and one login query, 4 GraphQL points for the login on a full
+batch of 20 (at most 6) and 1 to 4 for a smaller last batch, and once an hour 1 search request; at
+a pass every 5 minutes the allowance read is 288 a day, the repository lists 2 an hour, and the
+run-list reads are 60 a pass and 720 an hour at 60 repositories, plus 288 times those GraphQL
+points. A red repository
 costs one more REST request for its open `main-red` issues, plus 2 requests for the trusted author
 lists in the pass, and filing one costs 5 requests: 1 label create (passed over when the label
 exists), 1 issue create, 1 GraphQL read of the native Priority field, 1 GraphQL mutation to set it
@@ -1730,7 +1732,9 @@ request over six hours old also makes the 2 member-list requests, and one REST r
 item that such a pull request names and that is not on the board. It also makes one REST request
 for each item that a lane waits for, once in a pass: for an idle lane that is otherwise due, and
 for a lane of a Claude senior whose wait names items. An item that is an open pull request of the
-board is not read and holds the lane. It also
+board is not read and holds the lane. For a wait for a ruling it reads the comments of each item
+instead, one request for each 100, and one GraphQL request for each 100 of them that hold a ruling,
+also when the item is on the board. It also
 costs one `git fetch`, and, where following `stable` is on, one more GraphQL request to read the
 record. A pass that has a new junior end to read costs one GraphQL point more. When GitHub does not
 know one of those pull requests, it costs one more for each. The full check of a repository runs at
