@@ -59,6 +59,9 @@ old queue settings still run a pass
 idle review due is asked when no slot starts the lane
 sonnet no slot leaves security_lanes false
 pull item without a node is medium and reads nothing
+failed board read: two hand-offs cause no second board read
+hand-off without pull_request is skipped as bad-record
+dry pass with one review and one queued request starts nothing
 pass queue candidate starts next_index
 pass chosen start admits ahead of the queue
 order.json lists the first ten launchable issues

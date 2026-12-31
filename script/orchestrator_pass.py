@@ -23488,6 +23488,50 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                            (one.get('level'), one.get('created'), few),
                            (None, '', ['o/r#3']))
 
+                with scratch(swept=120):
+                    refused_answer()
+                    set_policy(slots=8, per_owner=4)
+                    gh = FailingBoard(world=level_world())
+                    state_with(reviews=[waiting_review(1)])
+                    hand_off(a, 20, pull_request='nifeos/r#5')
+                    hand_off(b, 10, pull_request='nifeos/r#6')
+                    r = once(gh=gh)
+                    expect('failed board read: two hand-offs cause no second board read',
+                           (r.code, gh.failed, gh.open_board_calls),
+                           (0, 1, 1))
+
+                with scratch():
+                    hand_off(a, pull_request=None)
+                    r = once()
+                    expect('hand-off without pull_request is skipped as bad-record',
+                           (r.code, r.skips()),
+                           (0, [f'skip {a} bad-record']))
+
+                with scratch():
+                    set_policy(slots=4)
+                    state_with(reviews=[waiting_review(1)],
+                               queue=[queued_entry('p', 'm')])
+                    module.snapshot()
+
+                    def files():
+                        found = {}
+                        for name in sorted(os.listdir(folder(module))):
+                            with open(os.path.join(folder(module), name), 'rb') as f:
+                                found[name] = f.read()
+                        return found
+
+                    before = files()
+                    r = once(gh=Board(world=level_world()), dry=True)
+                    expect('dry pass with one review and one queued request starts nothing',
+                           (r.code, r.commands.calls, r.commands.spawned,
+                            [line for line in r.lines if line.startswith('would start')],
+                            [part for part in r.parts
+                             if part in ('review o/r#1', 'queued p m')],
+                            files() == before),
+                           (0, [], [],
+                            ['would start review o/r#1', 'would start queued p m'],
+                            ['review o/r#1', 'queued p m'], True))
+
                 # -- the queue candidate is next_index --
                 with scratch():
                     set_policy(slots=2, per_owner=1)
