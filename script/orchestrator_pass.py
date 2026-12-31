@@ -22633,7 +22633,7 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                             args[0] == shipped.settings,
                             args[1] == shipped.trust.Trust(
                                 members=frozenset(('m',)),
-                                bots=frozenset(('filer[bot]',)),
+                                bots=frozenset(('filer[bot]', 'nife-smelter[bot]')),
                                 settings=shipped.settings['trust']),
                             kwargs.get('graph') is graph,
                             kwargs.get('now') == now,
