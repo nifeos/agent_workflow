@@ -2943,13 +2943,56 @@ def selftest():
                       (76, (0, 'merged o/r#1 abc\n', ''), (0, 'merged o/r#1 abc\n', ''), 2))
             finally:
                 world.close()
+
+            # 22: a watch with a bad pull request form is refused with the usage.
+            world = World(box, scripts)
+            try:
+                code, out, err = world.call(action='watch', kind='watch', pull_request='bad')
+                check(failures, 'helper 22 a watch with a bad pull request form prints the usage',
+                      (code, out, err.strip() == USAGE), (1, '', True))
+            finally:
+                world.close()
+
+            # 23: a watch that cannot open its out file leaves no record.
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.start_server()
+                os.makedirs(os.path.join(world.helpers, '1.out'))
+                code, out, err = world.call(action='watch', kind='watch', pull_request='o/r#1')
+                records = world.records()
+                os.rmdir(os.path.join(world.helpers, '1.out'))
+                check(failures, 'helper 23 a watch that cannot open its out file leaves no record',
+                      (code, out, err.startswith('helper: the watch could not start: '), records,
+                       len(world.watches())),
+                      (3, '', True, [], 0))
+            finally:
+                world.close()
+
+            # 24: a watch that cannot open its err file leaves no record.
+            world = World(box, scripts)
+            try:
+                world.hold_lock()
+                world.write_state()
+                world.start_server()
+                os.makedirs(os.path.join(world.helpers, '1.err'))
+                code, out, err = world.call(action='watch', kind='watch', pull_request='o/r#1')
+                records = world.records()
+                os.rmdir(os.path.join(world.helpers, '1.err'))
+                check(failures, 'helper 24 a watch that cannot open its err file leaves no record',
+                      (code, out, err.startswith('helper: the watch could not start: '), records,
+                       len(world.watches())),
+                      (3, '', True, [], 0))
+            finally:
+                world.close()
         finally:
             pass
     if failures:
         for failure in failures:
             print(f'helper selftest: {failure}', file=sys.stderr)
         return 1
-    print('helper selftest: 21 cases pass')
+    print('helper selftest: 24 cases pass')
     return 0
 
 
