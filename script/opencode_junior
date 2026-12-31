@@ -770,7 +770,10 @@ continue uses its state's pull request, issue or repository and then the same or
 within `START_HOURS` of now, and whose `exit` is `launcher error` or `refused_start` is not None.
 It calls `model_capabilities.choose`; on `Waiting` with `only_lasting` true and `tried` non-empty
 it calls `choose` once more with `tried=()`; when it still raises `Waiting`, it raises
-`WaitForModel` carrying the `Waiting` and its message.
+`WaitForModel` carrying the `Waiting` and its message. `run_continue` builds the arguments of a
+reviewer (`REVIEW_ROLE`) from its state's `pull_request`, `issue` and `repository` and the
+message, and calls `check_review_listed` on the model it will run before the run, whether
+`--model`, the kept model or `choose_start` chose it.
 
 `WaitForModel` exits 2 with `opencode_junior: <waiting>`. A start determines its session before
 `choose_start` (`args.session`, else `admitted['session']`, else `mint_session()`) and, on
@@ -6612,6 +6615,7 @@ def run_continue(args):
     recorded = row_model if state is None else state.get('model')
     kept = recorded if recorded in TRAILERS else None
     given = None
+    stored = state or {}
     if args.model is None and kept is not None:
         model = kept
     elif args.model is not None:
@@ -6619,10 +6623,9 @@ def run_continue(args):
     else:
         given = read_text(args.message, 'message')
         choice_args = types.SimpleNamespace(**vars(args))
-        stored_state = state or {}
-        choice_args.pull_request = stored_state.get('pull_request')
-        choice_args.issue = stored_state.get('issue')
-        choice_args.repository = stored_state.get('repository')
+        choice_args.pull_request = stored.get('pull_request')
+        choice_args.issue = stored.get('issue')
+        choice_args.repository = stored.get('repository')
         try:
             _capability, choice = choose_start(role, choice_args, given)
         except WaitForModel as err:
@@ -6637,6 +6640,15 @@ def run_continue(args):
     refuse_continue_claude(row_model)
     if args.model is not None:
         trailer(args.model)
+    if role == REVIEW_ROLE:
+        if given is None:
+            given = read_text(args.message, 'message')
+        review_args = types.SimpleNamespace(**vars(args))
+        review_args.pull_request = stored.get('pull_request')
+        review_args.issue = stored.get('issue')
+        review_args.repository = stored.get('repository')
+        capability, _why = start_capability(role, review_args, given)
+        check_review_listed(capability, model, start_non_public(role, review_args, given), given)
     orchestrator = load_orchestrator()
     host, override = flash_override(orchestrator, model)
     ceiling = token_ceiling(orchestrator)
@@ -6673,7 +6685,6 @@ def run_continue(args):
         print(f'opencode_junior: {args.session} ran on {recorded}, which has no trailer row here; '
               f'it goes on with {model}', file=sys.stderr)
     run_args = ['--session', args.session, *model_args(model), '--', message]
-    stored = state or {}
     step, reason = ids.launch_step(role, given, continued=True)
     subject = (stored.get('pull_request') or stored.get('issue') or stored.get('repository')
                or ids.named_item(given) or 'none')

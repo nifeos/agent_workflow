@@ -28,3 +28,4 @@ capabilities: a continue that waits writes its waiting mark and refuses
 capabilities: a queued start whose waiting is not the provider's is dropped
 capabilities: drain refuses when the release or the queue fails
 capabilities: a reviewer silent repeat still checks its listed model
+capabilities: a continue checks its reviewer model is listed

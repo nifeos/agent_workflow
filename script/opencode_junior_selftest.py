@@ -11913,6 +11913,37 @@ sys.exit(1)
                (err is None, read_session(review_session)['model'], model_word(at)),
                (True, FLASH, FLASH))
 
+        # 31: a continue checks its reviewer model is listed
+        reset_outputs()
+        write_pr(31, labels={'totalCount': 1, 'nodes': [{'name': 'security'}]})
+        review_brief31 = brief('plan31.md', 'plan https://github.com/o/r/pull/31\n')
+        review_session = 'ses_' + secrets.token_hex(13)
+        ids.mint(env['AGENT_WORKFLOW_LEDGER'], None, 'opencode', handle=review_session,
+                 model=FLASH, agent_type=REVIEW_ROLE)
+        write_session(review_session, worktree=os.path.realpath(tree),
+                      pull_request='o/r#31', model=FLASH, runs=1, status='ended', exit=0,
+                      started=utc_now(), agent=REVIEW_ROLE)
+        r = run('continue', tree, review_session, review_brief31, '--model', FLASH)
+        refused_capture = read_tmp('capture.args')
+        refusal = ('opencode_junior: a review on '
+                   f'{FLASH} is refused: {FLASH} is not listed for security-review')
+        listed_session = 'ses_' + secrets.token_hex(13)
+        ids.mint(env['AGENT_WORKFLOW_LEDGER'], None, 'opencode', handle=listed_session,
+                 model=FLASH, agent_type=REVIEW_ROLE)
+        write_session(listed_session, worktree=os.path.realpath(tree),
+                      pull_request='o/r#31', model=FLASH, runs=1, status='ended', exit=0,
+                      started=utc_now(), agent=REVIEW_ROLE)
+        cfg_listed = config('review-listed.toml',
+                            '[[models.capabilities.security-review]]\n'
+                            f'model = "{FLASH}"\nnon_public = true\n')
+        started = run('continue', tree, listed_session, review_brief31, '--detach',
+                      '--model', FLASH, REPO_OWNER_CONFIG=cfg_listed)
+        run('wait', listed_session, '--timeout', '30', REPO_OWNER_CONFIG=cfg_listed)
+        expect('capabilities: a continue checks its reviewer model is listed',
+               (r.returncode, r.stderr.split('\n')[0], refused_capture,
+                started.returncode, read_session(listed_session).get('model')),
+               (1, refusal, '', 0, FLASH))
+
 
 def selftest_reap(expect):
     """`reap_orphans` in process, and a run whose command leaves an orphan that exits at once: the
