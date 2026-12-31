@@ -4,7 +4,7 @@
     script/opencode_junior mint --parent <uuid|none>
     script/opencode_junior start <worktree> <brief-file> (--parent <uuid|none> | --session ID)
                                  [--agent ROLE] [--model PROVIDER/MODEL] [--title TITLE]
-                                 [--timeout SECONDS] [--line] [--slot SESSION]
+                                 [--timeout SECONDS] [--line] [--slot SESSION] [--resume UUID]
                                  [--pull-request OWNER/REPO#N | --issue OWNER/REPO#N]
                                                 (foreground, --agent senior-engineer|lane only)
                                  [--detach (--pull-request OWNER/REPO#N | --repository OWNER/REPO |
@@ -586,7 +586,8 @@ start with `--pull-request` make no claim. The seat claim in the pass and the la
 (#983). The names `FLEET_CLAIM_PATH`, `FLEET_OWNER_PATH` and `claim_start` are provisional, minted
 2026-12-29 (UTC) in nifeos/agent_workflow#920.
 
-`start <dir> <brief> --agent pull-request-reviewer --parent <uuid> [--model M]` is another start
+`start <dir> <brief> --agent pull-request-reviewer --parent <uuid> [--model M] [--resume UUID]` is
+another start
 allowed inside a launcher session (nifeos/agent_workflow#294): a lane's senior starts its plan or
 final reviewer in the foreground and waits for it. The launcher allows it only when its nearest
 launcher ancestor started a `senior-engineer`, `lane` or `shepherd` (`run --standalone --agent <role> --format
@@ -623,8 +624,9 @@ Sonnet senior is below ("THE SONNET SENIOR"). A Claude Code start runs this
 checkout's `agents/<role>.md` through `--agents`, the prompt on standard input, `--permission-mode
 dontAsk` and `--allowedTools` set to that definition's tools, so it gains nothing the definition
 does not list and needs nothing installed in the home directory; it skips the OpenRouter credit
-read and the reserve, `--detach` is refused with a reviewer, and a Claude Code session is never
-continued.
+read and the reserve, and `--detach` is refused with a reviewer. `continue` refuses a Claude Code
+session, and a reviewer's Claude Code session id is `claude_session_id(session)`, so
+`start --resume` can resume it.
 It also gets `--settings '{"switchModelsOnFlag": false}'`, so a request the model flags ends the
 run as an error instead of quietly on a model nobody named: a declined run's message opens
 `Result: declined by claude-code/claude-opus-5.6; fallback claude-code/claude-opus-5.5`, the line
@@ -637,6 +639,17 @@ This launcher still starts no session
 through `script/sandbox` and mints no role token for any role; a reviewer gets what every launched
 session gets. Every session it starts finds `script/session_path/gh` before the real `gh`: it sends
 the reads that `script/gh_reads.py` names with a read-only App token, and the rest with the login.
+
+RESUMING A REVIEWER. `start --resume <uuid>` runs a foreground `pull-request-reviewer` on a Claude
+Code model on the Claude Code session `<uuid>` of an earlier reviewer. `claude_project_name` gives
+the Claude Code project folder names of the worktree, `~/.claude/projects/<project>/<uuid>.jsonl`,
+and `claude_transcript` says whether the transcript is a regular file there. `refuse_resume` reads
+the ledger row of the launcher session that `session_of_claude` turns `<uuid>` into: it must be a
+`pull-request-reviewer` row on the same model, and the transcript must be on this host for the
+worktree. Any other start is refused with `--resume needs a foreground pull-request-reviewer start
+on a Claude Code model`, a bad UUID with `bad --resume <value>`, and a failed check with `cannot
+resume Claude Code session <uuid>: ...`. The names `claude_project_name`, `claude_transcript` and
+`refuse_resume` are provisional, minted 2026-12-30 (UTC) by lane/767-repeat-review-session.
 
 A start or a continue may name `--slot <session>` (nifeos/agent_workflow#890): for a reviewer's
 `start`, role `pull-request-reviewer`, in the foreground, with no `--session`; for a helper
@@ -1360,11 +1373,11 @@ settings in `opencode/opencode.json` are global to every role run with this conf
 and when opencode's own model table gives a window not larger than the buffer, opencode falls back
 to its default threshold.
 A Claude Code run writes an empty `.commands` file or none, since it is not opencode and its result
-object holds no command log; its session id (`--session-id`) is not one Claude Code can resume
-through `continue`, so a Claude Code session is never continued; Claude Code's own hook mints a
-second ledger row for a reviewer's session, beside the launcher's, so the two disagree about its
-identity; and the never-started test reads `num_turns` and `total_cost_usd` as Claude Code 2.1.354
-writes them.
+object holds no command log; `continue` refuses a Claude Code session, and a reviewer's Claude Code
+session id is `claude_session_id(session)`, so `start --resume` can resume it; Claude Code's own
+hook mints a second ledger row for a reviewer's session, beside the launcher's, so the two disagree
+about its identity; and the never-started test reads `num_turns` and `total_cost_usd` as Claude Code
+2.1.354 writes them.
 The cap on unfinished pull requests does not check a `--pull-request` that is closed or does not
 exist: that would need a read on the road that must work when GitHub cannot be read. It does not
 check a role outside `LANE_ROLES` that claims a new issue, nor a lane that Claude Code or an
@@ -2019,8 +2032,8 @@ def refuse_flash_review(brief, pull_request=None):
 
 
 def refuse_continue_claude(model):
-    """Refuse to continue a Claude Code model, or a session that ran one: its session id is not one
-    Claude Code can resume."""
+    """Refuse to continue a Claude Code model, or a session that ran one: only `start --resume`
+    resumes a Claude Code session, and only a reviewer's."""
     if model in CLAUDE_CODE_MODELS:
         raise Failure('a Claude Code session is not continued; start a new one')
 
@@ -3194,6 +3207,43 @@ def session_of_claude(value):
     return 'ses_' + d[0:12] + d[13:16] + d[17:28]
 
 
+def claude_project_name(worktree):
+    """The Claude Code project folder names of `worktree`: the realpath, and the abspath when it is
+    different, with every character outside `[A-Za-z0-9]` replaced by `-`. Name: provisional,
+    minted 2026-12-30 (UTC) by lane/767-repeat-review-session."""
+    paths = [os.path.realpath(worktree)]
+    absolute = os.path.abspath(worktree)
+    if absolute != paths[0]:
+        paths.append(absolute)
+    return [re.sub(r'[^A-Za-z0-9]', '-', path) for path in paths]
+
+
+def claude_transcript(uuid_value, worktree):
+    """Whether `~/.claude/projects/<project>/<uuid>.jsonl` is a regular file for a project folder
+    name of `worktree`. Name: provisional, minted 2026-12-30 (UTC) by lane/767-repeat-review-session."""
+    projects = os.path.join(os.path.expanduser('~'), '.claude', 'projects')
+    for name in claude_project_name(worktree):
+        if os.path.isfile(os.path.join(projects, name, uuid_value + '.jsonl')):
+            return True
+    return False
+
+
+def refuse_resume(ids, resume, worktree, model):
+    """Refuse `start --resume <uuid>` unless the ledger row of the launcher session that the UUID
+    names is a `pull-request-reviewer` on `model` and its transcript is on this host for `worktree`.
+    Name: provisional, minted 2026-12-30 (UTC) by lane/767-repeat-review-session."""
+    if resume is None:
+        return
+    old = session_of_claude(resume)
+    record = ledger_record(ids, old)
+    if record is None or record.get('agent_type') != REVIEW_ROLE or record.get('model') != model:
+        raise Failure(f'cannot resume Claude Code session {resume}: it is not a '
+                      f'pull-request-reviewer session on {model}')
+    if not claude_transcript(resume, worktree):
+        raise Failure(f'cannot resume Claude Code session {resume}: its transcript is not on this '
+                      f'host for {worktree}')
+
+
 def ledger_record(ids, session, records=None):
     """The agent ledger record of `session`: the row with that handle, else the row of the Claude
     Code session that `claude_session_id` makes of it. `records` is the folded ledger, read here
@@ -4072,7 +4122,7 @@ def claude_declined(obj):
             and obj.get('stop_reason') == 'refusal')
 
 
-def run_claude(binary, worktree, session, model, role, prompt, timeout, memory=None):
+def run_claude(binary, worktree, session, model, role, prompt, timeout, memory=None, resume=None):
     """Run one Claude Code session, a reviewer or a Claude senior, and return what `run_junior`
     returns: `(text, exit code, code)`.
 
@@ -4080,22 +4130,23 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout, memory=N
     the home directory. Claude Code reads the user's settings alone and no MCP server but its
     built-in ones, and is given the `project_instructions` of the folder in a file, since with those
     settings it reads none itself. The prompt goes to an unnamed temporary file on standard input,
-    so it is in no argument list. A senior's `--session-id` is `claude_session_id(session)`, a
-    reviewer's a random UUID; `claude_tools` gives the tools. A run Claude Code ended before its
-    first turn is a refused start, since it wrote no review: `script/review_wait` then prints
-    `review-refused` and the wait stands. An exit 0 whose output has no standing result object
-    (`claude_log`) is a run without a review, not a refused start. A run the model declined exits 1,
-    and its message opens with the model and, for a reviewer, the fallback `CLAUDE_FALLBACKS` gives
-    it. A signal is never a refused start, since a run killed after it posted a review must reach
-    `review_wait`'s read of the pull request."""
+    so it is in no argument list. A senior and a reviewer both use `claude_session_id(session)` as
+    their `--session-id`, and `--resume` continues that UUID; `claude_tools` gives the tools. A run
+    Claude Code ended before its first turn is a refused start, since it wrote no review:
+    `script/review_wait` then prints `review-refused` and the wait stands. An exit 0 whose output
+    has no standing result object (`claude_log`) is a run without a review, not a refused start. A
+    run the model declined exits 1, and its message opens with the model and, for a reviewer, the
+    fallback `CLAUDE_FALLBACKS` gives it. A signal is never a refused start, since a run killed
+    after it posted a review must reach `review_wait`'s read of the pull request."""
     source = read_text(os.path.join(ROOT, 'agents', role + '.md'), 'definition')
     description_lines, body = split_source(source)
     tools = claude_tools(role, source)
     agents = {role: {'description': ' '.join(line.strip() for line in description_lines),
                      'prompt': body, 'tools': tools}}
-    claude_id = claude_session_id(session) if claude_senior(model, role) else str(uuid.uuid4())
+    claude_id = resume if resume is not None else claude_session_id(session)
     who = 'reviewer' if role == REVIEW_ROLE else role
-    command = [binary, '-p', '--agent', role, '--session-id', claude_id,
+    session_words = ['--resume', claude_id] if resume is not None else ['--session-id', claude_id]
+    command = [binary, '-p', '--agent', role, *session_words,
                '--agents', json.dumps(agents),
                '--model', CLAUDE_CODE_MODELS[model],
                '--output-format', 'stream-json', '--verbose',
@@ -4140,17 +4191,24 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout, memory=N
     else:
         signum = None
     if obj is None and code != 0 and not timed_out and signum is None and not over:
-        message = f'{NOT_STARTED}{who}: ' + collapse(last_line(err) or f'exit {code}')
+        detail = collapse(last_line(err) or f'exit {code}')
+        message = (f'cannot resume Claude Code session {claude_id}: {detail}'
+                   if resume is not None else f'{NOT_STARTED}{who}: {detail}')
         note_claude_login(message, session)
         failure = Failure(message)
         if any(event.get('type') in ('assistant', 'user') for event in read_events(log)):
             failure.worked = True
         raise failure
     if not declined and not claude_started(obj):
-        message = f'{NOT_STARTED}{who}: ' + collapse(
-            obj.get('result') or last_line(err) or f'exit {code}')
+        detail = collapse(obj.get('result') or last_line(err) or f'exit {code}')
+        message = (f'cannot resume Claude Code session {claude_id}: {detail}'
+                   if resume is not None else f'{NOT_STARTED}{who}: {detail}')
         note_claude_login(message, session)
-        raise Failure(message)
+        failure = Failure(message)
+        if resume is not None and any(event.get('type') in ('assistant', 'user')
+                                      for event in read_events(log)):
+            failure.worked = True
+        raise failure
     if signum is not None:
         exit_code = 128 + signum
     elif obj is None or timed_out or obj.get('is_error'):
@@ -5473,6 +5531,7 @@ def start_run(args, admitted, held):
     brief = read_text(args.brief, 'brief')
     ids = load_agent_id()
     slot = getattr(args, 'slot', None)
+    resume = getattr(args, 'resume', None)
     if slot is not None:
         slot_agent = agent_of_session(slot)
         if getattr(args, 'parent', None) != slot_agent:
@@ -5512,11 +5571,13 @@ def start_run(args, admitted, held):
     if model in CLAUDE_CODE_MODELS:
         refuse_claude_login(orchestrator)
     if model == CLAUDE_SONNET and role == REVIEW_ROLE:
-        refuse_sonnet_review(brief)
+        refuse_sonnet_review(brief.split('\n\nLauncher note (script/review_wait): ', 1)[0]
+                             if resume is not None else brief)
     if role == REVIEW_ROLE and model not in CLAUDE_CODE_MODELS:
         refuse_flash_review(brief, getattr(args, 'pull_request', None))
     if args.detach and model in CLAUDE_CODE_MODELS and role == REVIEW_ROLE:
         raise Failure('a Claude Code reviewer runs in the foreground; drop --detach')
+    refuse_resume(ids, resume, args.worktree, model)
     binary = find_claude() if model in CLAUDE_CODE_MODELS else find_binary()
     line = trailer(model)
     if model in CLAUDE_CODE_MODELS:
@@ -5676,7 +5737,7 @@ def start_run(args, admitted, held):
                     if model in CLAUDE_CODE_MODELS:
                         text, exit_code, code = run_claude(binary, args.worktree, session, model,
                                                            role, prompt, args.timeout,
-                                                           memory=memory)
+                                                           memory=memory, resume=resume)
                     else:
                         text, exit_code, code = run_junior(binary, args.worktree, run_args,
                                                            args.timeout, role, override=override,
@@ -5730,7 +5791,7 @@ def start_run(args, admitted, held):
     def work():
         if model in CLAUDE_CODE_MODELS:
             return run_claude(binary, args.worktree, session, model, role, prompt, args.timeout,
-                              memory=memory)
+                              memory=memory, resume=resume)
         return run_junior(binary, args.worktree, run_args, args.timeout, role, override=override,
                           host=flash, ceiling=ceiling, memory=memory, seconds=seconds,
                           resets_timeout=helper)
@@ -7832,6 +7893,7 @@ def parse(argv):
         step = None
         reason = None
         line = False
+        resume = None
 
     if not argv:
         raise Failure('a subcommand is needed')
@@ -7845,7 +7907,8 @@ def parse(argv):
         raise Failure(f'unknown subcommand {command!r}')
     flags = {'start': ('--model', '--title', '--timeout', '--session', '--detach',
                        '--pull-request', '--parent', '--agent', '--repository', '--rank',
-                       '--issue', '--slot', '--line', '--request', '--step', '--reason'),
+                       '--issue', '--slot', '--line', '--request', '--step', '--reason',
+                       '--resume'),
              'continue': ('--model', '--timeout', '--detach', '--line', '--slot',
                           '--pull-request'),
              'wait': ('--timeout', '--line'),
@@ -7898,6 +7961,13 @@ def parse(argv):
             i += 1
     if ns.line and ns.detach:
         raise Failure('--line needs a foreground run')
+    if ns.resume is not None:
+        if (command != 'start' or ns.agent != REVIEW_ROLE or ns.detach
+                or ns.session is not None or ns.model not in CLAUDE_CODE_MODELS):
+            raise Failure('--resume needs a foreground pull-request-reviewer start on a Claude '
+                          'Code model')
+        if not re.fullmatch(CLAUDE_SESSION_FORM, ns.resume):
+            raise Failure(f'bad --resume {ns.resume!r}')
     if ns.timeout is None:
         ns.timeout = DEFAULT_WAIT if command == 'wait' else DEFAULT_TIMEOUT
     if len(values) != len(positional[command]):
