@@ -950,7 +950,8 @@ def check(settings, trusted=None, run=None, now=None, dry=False, graph=None, act
 
     for repo_name, entries in by_repo.items():
         found = deps_module.read_refusals_of(
-            repo_name, [number for _key, number in entries], run=refusal_run)
+            repo_name, [number for _key, number in entries], run=refusal_run,
+            trusted=trusted)
         for key, number in entries:
             refusal_pairs[key] = list(found.get(number, ()))
 
@@ -1405,14 +1406,14 @@ def _deps_module(pairs=None, error=None, calls=None, refusals_of=None, refusals_
                  refusals_calls=None):
     module = types.ModuleType('issue_status_selftest_deps')
 
-    def read_refusals(repo, number, run=None):
+    def read_refusals(repo, number, run=None, trusted=None):
         if calls is not None:
             calls.append((repo, number))
         if error is not None:
             raise error
         return [] if pairs is None else list(pairs)
 
-    def read_refusals_of(repo, numbers, run=None):
+    def read_refusals_of(repo, numbers, run=None, trusted=None):
         if refusals_calls is not None:
             refusals_calls.append((repo, list(numbers)))
         if refusals_error is not None:
