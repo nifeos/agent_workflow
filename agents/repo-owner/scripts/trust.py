@@ -228,8 +228,8 @@ def author_trusted(login, trust):
 
 
 def closer_trusted(login, repository, trust):
-    """Whether the account that closed an issue of `repository` is trusted to have closed it. It is
-    for that account and for nothing else.
+    """Whether the account that closed an issue of `repository` is trusted to have closed it, and
+    whether a pull request of `repository` counts in test 4 of `deps.py`.
 
     A member or a login of `wait_bots` counts in any repository: the fleet's own sessions close
     issues through that App. A login of `bots` counts only in the trusted organizations, because
