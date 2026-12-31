@@ -206,11 +206,11 @@ session, since `here` means that session. Act on each line by its route:
   line in a sweep"). When the line ends in `waiting a comment was edited by another account`, release the owner
   and go no further: arm nothing, start nobody, and report the pull request as the `orchestrator`
   route says.
-- `arm`: the pull request is ready, CLEAN, not held and not armed, and its author is trusted. Read it
-  again, its review threads included, then arm it by the table of `skills/queue/senior.md` and
-  change no owner
-  line. One with an unresolved thread takes the threads-open row instead (`skills/queue/SKILL.md`,
-  "Routing"). While an open `main-red` issue by a trusted author (by the test in
+- `arm`: it is ready, CLEAN, not held and not armed, its author is trusted, and the script reads
+  its review threads with none unresolved. Read it again, then arm it by the table of
+  `skills/queue/senior.md` and change no owner line. One with an unresolved thread prints
+  `threads-open` instead; take the threads-open row (`skills/queue/SKILL.md`, "Routing").
+  While an open `main-red` issue by a trusted author (by the test in
   `skills/queue/SKILL.md`, "Seating owners") stands in the repository, do two things before you arm.
   One recorded `parked: sweep (main red)` takes the `main-red` row in "Routing" instead. For any
   other, read its newest removal from the merge queue:
