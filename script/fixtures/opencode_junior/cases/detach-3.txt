@@ -1,0 +1,4 @@
+detach 6
+detach 6a status row carries dir=
+detach 7
+detach 8

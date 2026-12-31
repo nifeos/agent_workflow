@@ -25,9 +25,9 @@ included. A repository of instructions, policy or drafts is never low-risk, and 
 states a contract is never low-risk. In doubt it is not low-risk: the ruling of
 nifeos/agent_workflow#750 sends an uncertain pull request to Claude Opus.
 
-THE SIMPLE CODE CHANGE. The class of nifeos/agent_workflow#762, for a trial in which DeepSeek
-reviews code beside Claude. The files are a simple code change when all of these hold, and in doubt
-they are not:
+THE SIMPLE CODE CHANGE. The class of nifeos/agent_workflow#762, whose trial has ended. Only
+`script/review_wait simple` asks for it, and no program runs that. The files are a simple code
+change when all of these hold, and in doubt they are not:
 
 - each file is source, a test, a document, a `Cargo.toml`, a `Cargo.lock`, or a file that THE
   CLASS allows, a pin included;

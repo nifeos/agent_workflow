@@ -93,10 +93,10 @@ none.
 `read_refusals` gives the same lines as `(line, merged_at)` pairs, `merged_at` being the `mergedAt`
 of a merged lane pull request and None otherwise; `merged_parts` lists those pull requests when they
 are all that refuses the issue and each is in a repository of a trusted organization, else nothing.
-The umbrella rule: the issue that carries what is left is recorded as a blocker of the old one, so
-an open blocker, not prose, drops the old issue. `read_refusals_of` gives the same pairs for a list
-of numbers as a dict from each number to its pairs, 20 in one call; a call that raises `Failure` is
-cut in halves down to single reads, and a failed read raises, so no number is missing from the dict.
+An open blocker, not prose, drops an old issue that stays open. `read_refusals_of` gives the same
+pairs for a list of numbers as a dict from each number to its pairs, 20 in one call; a call that
+raises `Failure` is cut in halves down to single reads, and a failed read raises, so no number is
+missing from the dict.
 A group of 20 whose every call fails costs five calls, one after the other, before it raises.
 Name: `read_refusals_of`, `read_refusals_slice`, `refusals_from`, `refusals_query`,
 `REFUSALS_FIELDS` and `REFUSALS_TOGETHER` are provisional, minted 2026-12-26 (UTC) in

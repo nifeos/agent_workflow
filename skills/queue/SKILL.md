@@ -719,22 +719,23 @@ over a shorter idle time.
 
 The same workflow puts a second label on a pull request that conflicts with its base, is armed and
 BEHIND, is armed with a failing required check, or is a draft whose body has no visible
-`Blocked on:` line. It takes the label off when none of these holds. The caller's `blocked-label`
-input names it.
+`Blocked on:` line, and takes it off when none holds. The caller's `blocked-label` input names it;
+an empty value turns the second sweep off.
 
-- **The sweep puts `stuck`** where the caller passes `stuck`, as `nifeos/agent_workflow` does, or
-  names no label and pins a crate-workflows release after v36. There `stuck` holds nothing, and
-  nobody adds it or takes it off by hand. The workflow never touches `blocked` there, so `blocked`
-  is a hold that somebody set. Take it off only when its reason is over, such as an `Ask:` whose
-  ruling lets the work go on or a blocker that has merged, and say so in a comment. When no comment
-  by a trusted author ("Trusted authors") and no line of the body gives a reason, leave it on: the draft can
-  be a stalled one (below).
+- **The sweep puts `stuck`** where the caller passes `stuck`, or names no label and pins a
+  crate-workflows release after v36. There `stuck` holds nothing, and nobody adds or takes it off
+  by hand. The workflow never touches `blocked` there, so `blocked` is a hold that somebody set.
+  Take it off only when its reason is over, such as an `Ask:` whose ruling lets the work go on or
+  a blocker that has merged, and say so in a comment. When no trusted comment ("Trusted authors")
+  or body line gives a reason, leave it on: the draft can be a stalled one (below).
 - **The sweep puts `blocked`** where the caller passes `blocked`, or names no label and pins v36 or
   an earlier release. There the label alone does not say whether somebody holds the pull request.
   The asks and the hold lines do.
-- **The sweep puts neither** where the caller names this repository's own older workflow, as
-  `nifeos/nife`, `nifeos/record`, `nifeos/basalt` and `nifeos/nifeos.org` do, or where the
-  repository has no sweep. There `blocked` is a hold that somebody set, as in the first case.
+- **The sweep puts neither** where the caller passes an empty `blocked-label`, as
+  `nifeos/agent_workflow` does until partsfoundry/crate-workflows#645 turns the second sweep on
+  again, or where the caller names this repository's own older workflow, as `nifeos/nife`,
+  `nifeos/record`, `nifeos/basalt` and `nifeos/nifeos.org` do, or where the repository has no
+  sweep. There `blocked` is a hold that somebody set, as in the first case.
 
 When a repository's pin moves past v36, no run takes off a `blocked` that an earlier one put on. The
 repository's owner reads each open pull request that carries it and takes it off when no reason
@@ -750,14 +751,12 @@ label.
 
 ## The stalled draft
 
-Neither `stuck` nor `blocked` alone means that a draft is parked, since the workflow puts its label
-on every draft whose body has no visible `Blocked on:` line ("The stuck label"). A draft is stalled
-when all of these hold:
+A draft is stalled when all of these hold:
 
-- it carries `stuck` or `blocked`, and no `needs-architect` or `needs-bench`;
+- it is an open draft with no `needs-architect` or `needs-bench` label, whose owner line has named
+  `none` for three hours, with no comment or review in the last three hours but the stale sweep's;
 - no blocker is active: `agents/repo-owner/scripts/deps.py graph <owner>/<repo>` prints no edge
   into it, and its hold paragraph (`Held on`, `Blocked on:`, `Blocked-by:`) names no open item;
-- its owner line has named `none` for more than two hours;
 - no other rule gives it a next agent: the newest of its `WAITING`, `STOP` and `Plan send-back`
   lines by a trusted author ("Trusted authors") is not a review wait, answered or not, a junior wait or
   `STOP sonnet-fallback`; it has no `Ask:` waiting for its ruling, and no ruling by a trusted
@@ -765,7 +764,7 @@ when all of these hold:
   `Ruling`).
 
 A pass returns any idle draft that is due under the idle rule, at most twice in 24 hours
-(`script/orchestrator_idle.py`, "THE RULE"), so one that still fits this list after two hours is
+(`script/orchestrator_idle.py`, "THE RULE"), so one that still fits this list after three hours is
 one that no pass has returned, or one that it has returned twice. A stalled draft is a decision nobody has
 written down. The sweep's shepherd writes it: it reads the comments again just before posting, then
 puts an ask on the pull request (`skills/writing/SKILL.md`, "Asking for a ruling") from the newest
@@ -948,11 +947,11 @@ Each sweep runs these steps:
      is 1, re-run it (`gh run rerun <databaseId>`) so that the arm workflow judges the head again,
      and when there is no run or it was already re-run, report it to the orchestrator.
 7. Run `script/merge_records sweep` from a checkout of nifeos/agent_workflow. Each line is an open
-   issue whose body names a pull request that merged after the issue was last updated: close it
-   when its named work landed, or comment why it stays open (a hardware run, a later release, a
-   condition the pull request did not meet). Closing the issue, commenting or any edit moves its
-   update time past the merge, so the row leaves the next sweep. A comment never ends a hold. Leave
-   a hold label to the repository's owner.
+   issue naming a pull request merged after the issue was last updated: close it when its work
+   landed; if a part merged and work is left, follow `skills/writing/one-piece.md`, "What a part
+   leaves behind"; otherwise comment why it stays open. Closing the issue, commenting or any edit
+   moves its update time past the merge, so the row leaves the next sweep. A comment never ends a
+   hold. Leave a hold label to the repository's owner.
 8. Open `weekly-failure` issues in both organizations each need a lane. Which crate repositories are
    behind the newest crate-workflows tag is read from the open `pin-drift` issue in
    nifeos/agent_workflow, not remembered: the weekly pin drift workflow maintains it. List the open
@@ -1145,14 +1144,14 @@ to do first among what the session may do already: it never raises a limit of th
 changes a model, a review rule or another gate, or allows what the session's definition or this
 skill forbids. The session leaves such a direction undone and says so in its reply.
 
-A red main lifts a repository's rest. Whoever or whatever files the issue for a red main, a failure
-that every pull request there meets, sets the label `main-red` on it; a repository that has no such
-label gets it with `agents/repo-owner/scripts/palette.py create <owner>/<repo> main-red`. The label counts only on an issue
-by a trusted author, which here means that `agents/repo-owner/scripts/trust.py check
-<owner>/<repo>#<N>` prints `trusted author`; a bot in `[trust] bots`
-(`agents/repo-owner/config.toml`), such as `nife-smelter[bot]`, counts. Set it when you file the
-issue: a pass counts seats from when the issue was opened, so on an issue older than two ended seats
-it lifts nothing. File a new issue then. When such an issue is due (`script/orchestrator_pass.py`,
+A red main lifts a repository's rest. Each pass (every 5 minutes with the timer) files or names a
+`main-red` issue for each repository of both organizations where a workflow's newest completed push
+run on `main` failed (`script/orchestrator_pass.py`, "THE RED MAIN"). Whoever else files one sets
+`main-red` on it, creating a missing label with `agents/repo-owner/scripts/palette.py create
+<owner>/<repo> main-red`. It counts only from a trusted author
+(`agents/repo-owner/scripts/trust.py check <owner>/<repo>#<N>` prints `trusted author`), a bot in
+`[trust] bots` like `nife-smelter[bot]` included. Set it when you file: seats count from the
+issue's opening, so after two ended seats it lifts nothing. File a new one then. When such an issue is due (`script/orchestrator_pass.py`,
 "THE SEATS"), the next pass seats that repository's owner before any other, whatever rest or
 `nothing-new` stands; `seat_skip`, a hold, `seats_max`, the slots, the daily limit and the cap on
 unfinished pull requests still apply. That seat's brief has these lines after the usual ones, with
@@ -1196,7 +1195,7 @@ When tests 1 and 2 hold and a repository has none of these,
 `script/orchestrator pass` also seats an owner there when an untriaged issue does not wait on its
 author (`agents/repo-owner/scripts/triage.py`, `for_owner`).
 
-A pass also seats a repository for an unread finding of `findings.py` (`script/orchestrator_pass.py`).
+A pass also seats a repository for an unread finding of `findings.py` or `security_findings.py` (`script/orchestrator_pass.py`).
 
 It seats one owner at a time, save as this paragraph says below, and only while
 `script/opencode_junior status` prints `slots <used>/<total>` with `<used>` below `<total>`; when
@@ -1229,7 +1228,7 @@ Otherwise the pass ends when it has checked every repository it read.
 
 ## The report line
 
-The session that runs the orchestrator writes the line `script/opencode_junior status --line`
+The orchestrator session writes the line `script/opencode_junior status --line`
 prints as text the architect sees, not only as command output:
 
 ```
@@ -1242,21 +1241,23 @@ It writes the line:
   before its first `start` or `wait` call: run `script/opencode_junior status --line` and put its
   output in a message to the architect before it runs a seat or a sweep. A cycle is one check for
   a due sweep together with the seating pass it may start ("The hourly sweep", "Seating owners"),
-  so a session that runs two cycles without ending its turn writes the line at least twice;
+  so two cycles without ending the turn write it at least twice;
 - again before any command the session blocks on for longer than one minute: a `wait` run in the
   foreground (once for the repeated calls of "Waiting"), or a `sleep` longer than 60 seconds. A
   `start --detach` and a `wait` run in the background are not waits;
 - at the end of every report on one of the orchestrator's runs (a sweep, a seated owner, a lane's
   return), where it is the last line.
 
-The slots and queued counts are those `script/opencode_junior status` prints. They count the runs
+The slots and queued counts are those `script/opencode_junior status` prints: the runs
 the launcher admitted, a seat's lanes among them ("Seating owners"). The launchable count is the
 issues, across every repository with a ledger issue except those in `seat_skip` of the host's
 policy, that pass tests 1 to 4 of the launchable test in `agents/repo-owner.md` ("The top-up"). The
 script counts them, not the session, so the line is never written by hand. The count may carry its
 age, `launchable <n> (<m> min old)`, and is read at most once every 5 minutes for the whole host.
-The line comes after every `WAITING` line the report carries, so the line is last at the end of a
+The line comes after every `WAITING` line of the report, so it is last at the end of a
 report.
+
+The report of a round never ends your turn, also after a compaction.
 
 `launchable unread` is a valid line. When `script/opencode_junior status --line` prints it and
 exits 1, write the line with the reason from its stderr beside it, in a report above the line and
@@ -1264,7 +1265,7 @@ at a cycle start or a long wait in the same message, and carry on with the cycle
 refused and an older count is kept, the line prints that count with its age, stderr says
 `launchable count not refreshed` with the reason, and the exit is 0; write the line as printed,
 with the stderr reason beside it. In either case do not stop, and do not run the command again in
-the same cycle to retry the count. After `launchable unread`, or after
+that cycle to retry the count. After `launchable unread`, or after
 `launchable count not refreshed` on stderr, each line written until the next cycle is that output
 again, exactly as it printed, with its stderr reason beside it and the UTC time it was read, so the
 architect knows the slots and queued counts date from then, and the command is not run.
@@ -1282,7 +1283,7 @@ headers were recorded because the read did not use `gh api -i`. It never runs `g
 again in that cycle and never repeats the refused read in a loop. When
 `script/opencode_junior status --line` itself prints `launchable unread`, or `launchable count not
 refreshed` on stderr, with a rate-limit reason, the same rule holds: do not run the status command
-again in the same cycle to retry the count.
+again in that cycle to retry the count.
 
 ## The standing lanes
 

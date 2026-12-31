@@ -171,7 +171,45 @@ defect; `STEPS` in `script/agent_id` names the steps and says what each does. Wh
 
 ## Security findings
 
-A bug that breaks a trust boundary or is otherwise a vulnerability is never filed as a public
-issue, labeled or not. It goes through the repository's private security advisory, and its Severity
-and Origin go in the advisory's text. The maintainers count escaped defects
-from the advisories as well as from the label.
+A bug that breaks a trust boundary or is otherwise a vulnerability is never filed with the
+escaped-defect form, labeled or not. It goes through the repository's private security advisory, and
+its Severity and Origin go in the advisory's text. The maintainers count escaped defects from the
+advisories as well as from the label.
+
+Every open security advisory in draft or triage and every open code scanning, Dependabot or secret
+scanning alert is a finding. One rule holds for every finding, our own as well as one that somebody
+else reports: it is private until its fix has merged. No public branch, issue, pull request or
+ledger line speaks of it before that, and this holds for code scanning and Dependabot alerts too.
+A finding still gets a level, an order and an agent: the report itself is the item in the queue, not
+a copy of it. An advisory in nifeos/nife is a held finding until it is published or closed
+(nifeos/record milestone 1003, "Disclosure"); its fix lane follows nifeos/nife's developer-lane
+skill, "A fix lane for a held finding", and nifeos/nife keeps its own route. In a public repository
+outside nifeos/nife, a report is fixed in the private copy GitHub gives its advisory (its temporary
+private fork): the plan, the branch, the code and the reviews stay there until the fix has merged. A
+code scanning or Dependabot alert has no advisory of its own. Before any work on one, open a draft
+advisory in its repository that links the alert, and work it in that advisory's private copy (in
+nifeos/nife, by the developer-lane skill). The draft and the alert are one report: start one lane
+for the two. If the draft cannot be opened, push nothing, and stop and report what was refused.
+Ordinary engineers and reviewers do the work, as for any other security work; no principal is
+involved. GitHub runs no checks in that copy, so the engineer runs every check that the repository
+requires on its own machine, on the exact commit that merges, and records the commands and exits
+there. After the merge, check `main` at once; a red `main` is urgent as always. Until
+nifeos/agent_workflow#1037 has merged, the launcher refuses an engineer in that copy: start no other
+lane for the report, push nothing public, and report the refusal without the text of the report.
+After it has merged, the first report worked this way is one of low severity, which shows whether
+the fleet's access reaches the copy (create, push, pull request, merge); if it does not, stop and
+report what was refused. The pull request of #1037 removes these two sentences or says that the
+trial has passed.
+When the fix has merged, check it on `main` and close
+the report; a false alarm is dismissed with its reason.
+
+A secret scanning alert gets no public issue. It goes to calef at once, because the key must be
+revoked first.
+
+`agents/repo-owner/scripts/security_findings.py` reads every repository of the configured
+organizations for these reports and alerts. It names each repository where a source is off or
+cannot be read, and never counts that as none. Its output names no detail of a finding beyond its
+number, repository, severity and link. A pass runs it at most once an hour, hands each report that
+is the item in the queue and each report ready to close to the repository's owner seat, and writes
+a secret scanning alert to calef at once. `script/orchestrator status` prints how many findings are
+open and the age of the oldest.

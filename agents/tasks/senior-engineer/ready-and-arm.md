@@ -5,6 +5,10 @@
    time) as the last edit to the body. End with
    `WAITING [<owner>/<repo>:]<run_id>... on <what>`.
 
+   Before the lane ends, when the pull request carries a part of its issue all the same, do what
+   `skills/writing/one-piece.md`, "What a part leaves behind", says, and name the new issues in
+   the body.
+
    A `WAITING` line never makes the pull request wait on itself, or on a role that no step has
    answer it: no step ends such a wait. The waits this definition dictates (`plan-review`,
    `final-review`, `junior`, `junior-start` and `watch`) are not that.

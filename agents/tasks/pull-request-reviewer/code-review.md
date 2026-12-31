@@ -35,7 +35,10 @@
    will need coordination.
 9. **Process.** Check the PR against the repository's own rules: commit hygiene, required issue
    discussion, labels such as `needs-architect`, the PR template, attribution rules, and the
-   standards below.
+   standards below. Check the body's closing lines against `skills/writing/one-piece.md`, "Its
+   pull request closes it": when a `Closes` line is missing for an issue the pull request carries
+   whole, or a `Part of` line names no issue for the rest, or the last open sub-issue's pull
+   request does not say `Closes` for the parent, make it a Blocking finding and ask for it.
 
 ## nifeos and partsfoundry standards
 

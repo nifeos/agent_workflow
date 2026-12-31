@@ -69,7 +69,7 @@ could not be read. CI runs it on every pull request, and a pull request merges o
 `script/heavy --selftest`, `script/short_wait.py --selftest`, `script/reproduction --selftest`,
 `script/rework_report --selftest`,
 `script/scratch_sweep --selftest`, `script/run_scratch.py --selftest`,
-`script/low_risk_review.py --selftest`, `script/trial_review.py --selftest`,
+`script/low_risk_review.py --selftest`,
 `script/executive_checks --selftest`, `script/executive_guard --selftest`,
 `script/issue_status --selftest`, `script/orchestrator_issue_states.py --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
@@ -78,6 +78,10 @@ the others: `script/opencode_junior --selftest <part>`. The parts are in
 `script/opencode_junior_selftest.py`, and `script/fixtures/opencode_junior/cases/<part>.txt` lists the
 cases that a part must run. With no part named, `--selftest` runs them all at the same time, and a
 named part runs alone.
+The self-test of `script/orchestrator` runs the same way: `script/orchestrator --selftest <part>`,
+with its parts in `script/orchestrator` and `script/orchestrator_pass.py`, and
+`script/fixtures/orchestrator/cases/<part>.txt` lists the cases that a part must run. With no part
+named, `--selftest` runs up to four at a time, and a named part runs alone.
 While editing, `script/lint --only <script>...` runs the text checks and the self-tests of the named
 scripts alone: name each script with a self-test that you changed, or that loads or runs a file that
 you changed. A file with no self-test of its own, such as `script/orchestrator_pass.py`, is refused:
@@ -804,6 +808,8 @@ Measured by https://github.com/calef/agent-workflow-permission-canary/actions/ru
 | `other-comment-edit` | allowed | allowed | allowed | allowed | allowed | allowed | refused (permission) | allowed | allowed | allowed | refused (permission) | refused (permission) |
 | `auto-merge` | refused (permission) | allowed | allowed | allowed | allowed | allowed | refused (permission) | allowed | refused (permission) | allowed | allowed | refused (permission) |
 
+The `bench-operator` column was measured before its row lost `pull_requests` write (#1064); `pull-request-comment` and `pull-request-review` have not been measured again for it.
+
 ### Known gaps
 
 - `label-create`: every row holding `issues` write or `pull_requests` write creates a label.
@@ -863,6 +869,8 @@ Measured on 2026-12-19 (UTC) from nifeos/agent_workflow@`48901b87b56d` with run 
 | `user-read` | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) |
 | `hooks-read` | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) |
 | `variables-read` | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) |
+
+The `bench-operator` column was measured before its row lost `pull_requests` write (#1064); `pull-request-comment` and `pull-request-review` have not been measured again for it.
 
 Every grant GitHub reported held `metadata: read`.
 
@@ -1186,8 +1194,8 @@ approved the senior that returns makes the change itself, edits, commits, gates,
 included, and starts no junior (`agents/tasks/senior-engineer/hand-off.md`, "Making the change
 itself"). If the
 work grows past 100 changed lines of source or needs a new decision, the lane goes on as a bracketed
-one. Its final review stays with Claude in a session of its own, the pull request is not counted in
-the trial of #762, and its body says that the senior made the change.
+one. Its final review stays with Claude in a session of its own, and its body says that the senior
+made the change.
 
 The three phases run on the model in "Model routing" above, and `agents/senior-engineer.md` ("The
 bracket") states the same table. `script/opencode_junior check` reads that table and fails when it
@@ -1311,7 +1319,8 @@ fleet. Helpers for juniors and the role texts follow in #891 and #892.
 ## The orchestrator
 
 The orchestrator is the primary opencode agent `.opencode/agents/orchestrator.md`. It seats
-repository owners and starts sweeps as `skills/queue/SKILL.md` says. Start it from a checkout of
+repository owners and starts sweeps as `skills/queue/SKILL.md` says. The session must run inside
+`tmux`, or no pass can wake it (`script/orchestrator_wake.py`). Start it from a checkout of
 this repository that nothing else works in, since each check for a due sweep moves that checkout to
 the commit the fleet runs:
 
@@ -1462,8 +1471,7 @@ names another fleet is held when no run is known, and an ended junior whose ledg
 parent that the ledger lacks is held (`script/orchestrator_idle.py`, "THE RULE";
 `script/sonnet_fallback.py`, "WHAT ENDS A WAIT"), the hourly sweep when it is due, the watch runs
 that an ended sweep, shepherd or senior asks for, or that a ready pull request quiet for an hour
-needs, the
-trial review that is due ("The trial reviews"),
+needs,
 the starts of the ordinary engineers of the next launchable issues ("The issue starts"),
 and then a repository owner in each repository that passes the seating tests of
 `skills/queue/SKILL.md`, while two slots are free for each. An idle lane's senior starts ten
@@ -1528,6 +1536,10 @@ early for slots, notes `no-output <n>` on its line when `n` live runs have given
 hour (`script/orchestrator_silent.py`), from host files only. A pass calls no
 model, except in the small run that asks a held provider, and it waits for no other run. A person
 runs it, or the timer below, once a person has turned that on.
+Before the paused return, a started pass wakes an orchestrator session that has ended its turn
+(`script/orchestrator_wake.py`, the home of its rules, record and notification). The pass line and
+`status` name a program that ended, a second stop within an hour, a line not taken and a held
+pass, and the host is notified when the program ended, the stop is new or the line was not taken.
 Like `pause` and `start`, it is refused inside a session the launcher started. `script/orchestrator
 pass --dry-run` prints what a pass would do, starts nothing and is allowed there.
 `script/orchestrator status` also prints the
@@ -1539,7 +1551,10 @@ no pass starts anything until these are put back`, and the second of them wrote 
 `pass.log` as an `ORCHESTRATOR` line. Last it prints the `standing` line of the standing lanes and
 then one `task` or `waits` line for each, oldest first, with its reason. After those lines it
 prints one `task <session> <m>m lane=<lane> has given no output` line for each live run with no
-output for an hour, oldest first, computed afresh on each call. Finally it prints `message <line>`
+output for an hour, oldest first, computed afresh on each call. Then it prints the wake lines of
+`script/orchestrator_wake.py`: `wake <session> stopped <time> within an hour of <time>`,
+`wake <session> program ended; not started`, `wake <session> did not take the line of <sent>` and
+`wake <session> held: <reason>`. Finally it prints `message <line>`
 for each non-empty line of `executive-message.md` beside the policy file, in order, or `message
 unread` when that file cannot be read. It also prints a `finding <days>d <text>` line for each
 finding of the daily wait check (`agents/repo-owner/scripts/findings.py`) that is still present two
@@ -1553,6 +1568,18 @@ records its findings in `findings.json` in the pass folder, and notes `findings 
 when it found any. A pass that passes the GitHub floor reads the open issues, the open
 pull-request board, the comments of person-hold issues and test 4 as the cost paragraph below says;
 `script/orchestrator status` makes no GitHub read for these lines.
+
+It also prints `security: <n> open, oldest <days>d` for the security findings of
+`agents/repo-owner/scripts/security_findings.py`, with `; <n> sources unread` when a source could
+not be read, and `security: unread` when its state cannot be read. When the state is more than 3
+hours old, the line ends with `; last checked <checked_at>`. A pass runs that check at most
+once an hour, records its findings in `security.json` in the pass folder, and notes `security <n>`,
+`security-calef <n>` or `security-unread <n>` on its line. A repository with an unread `report` or
+`close` finding is seated even when no other work is there, and the seat's brief carries
+`SECURITY_FINDINGS_BRIEF` with the findings; one rule holds for every finding, our own as well as
+one that somebody else reports: it is private until its fix has merged, and no public branch,
+issue, pull request or ledger line speaks of it before that. Each new `calef` line is written once
+to `executive-message.md` beside the policy file.
 
 A pass also computes a state for every accepted issue and every open issue an accepted issue or an
 open pull request waits for, from the waiting graph and the open pull-request board it already
@@ -1573,6 +1600,16 @@ the seniors for ended juniors, and `new_work_status` does not hold it. The line 
 `kept <n>` then. With passes every 5 minutes the slots stay kept while the work waits, and where no
 pass runs they are free again after 10 minutes (`script/orchestrator_pass.py`, "THE KEPT SLOTS").
 
+A pass raises or names a red `main` after the GitHub allowance check and before any limit that ends
+it for slots, the daily limit or the credit word, so with the 5-minute timer it files an issue
+within 15 minutes of a failed run. A repository's `main` is red when, for some workflow, the newest
+completed `push` run on `main` that ran failed. The check reads the newest completed push run of
+each workflow on `main` of every repository of both organizations that is not archived, disabled or
+without issues (`script/orchestrator_pass.py`, "THE RED MAIN"). When a repository is red it names
+the newest open `main-red` issue by a trusted author on its line and files nothing; with no such
+issue it creates the label where missing, files the issue with the Work form's fields and the label
+`main-red`, and sets its Priority `urgent` in the same step.
+
 A pass ends without a start when the fleet is paused, when the checkout that holds the launcher is
 on a branch that `script/stable_worktree move` does not detach, when it moved the checkout, when its
 checkout has changes or could not be moved, when no slot is free, when the daily limit is used up,
@@ -1583,9 +1620,16 @@ and the line of the pass then names the run and the error.
 `script/orchestrator_pass.py` states each limit and what each refusal of `junior-start` and `drain`
 does to a pass, and every pass adds one line to `pass.log`, beside the orchestrator's state file.
 
-An idle pass costs 1 REST request and, for each full 50 repositories with a ledger, 4 GraphQL points
-and about 1 for a small remainder, and once an hour 1 search request; at a pass every 5 minutes that
-is 288 REST requests a day and 288 times those GraphQL points. A pass with a free slot also reads
+An idle pass costs the allowance read (1 REST request), the repository lists of both organizations
+when the hour-old cache is gone (2 REST requests), and one run-list read for each repository checked,
+stopping after 3 failed reads in a row; for each full 50 repositories with a ledger it also costs 4
+GraphQL points and about 1 for a small remainder, and once an hour 1 search request; at a pass every
+5 minutes the allowance read is 288 a day, the repository lists 2 an hour, and the run-list reads are
+60 a pass and 720 an hour at 60 repositories, plus 288 times those GraphQL points. A red repository
+costs one more REST request for its open `main-red` issues, plus 2 requests for the trusted author
+lists in the pass, and filing one costs 5 requests: 1 label create (passed over when the label
+exists), 1 issue create, 1 GraphQL read of the native Priority field, 1 GraphQL mutation to set it
+and 1 issue comment. A pass with a free slot also reads
 the trust lists, the whole waiting graph and the proofs of the issues it starts. In every pass that
 passes the GitHub floor, including a pass at the daily limit, the Sonnet seniors, the idle lanes, the
 reviews, the standing lanes, the ready watch targets and the issue-state step share one read of the
@@ -1901,7 +1945,7 @@ A pass starts, within the limits above: the plan and final reviews that wait for
 whose hand-offs wait; the senior that follows a junior; the starts that the launcher queued; the
 hourly sweep; the Claude Sonnet senior of a lane after a second send-back, which
 `script/opencode_junior` starts when the pull request proves it due; the watch runs that an ended
-sweep, shepherd or senior asks for; the trial review that is due; and a repository owner in each
+sweep, shepherd or senior asks for; and a repository owner in each
 repository that has work. It does not start: the senior that answers a review, other than the
 Sonnet senior above and a senior whose lane was left with no line, which a repository owner's turn
 or the next sweep starts; a run that a reboot or a signal cut short (nifeos/agent_workflow#387); and
@@ -2156,37 +2200,6 @@ the row's `notes` (`senior_tokens=<n>`, `provider=<openrouter|vercel>` for a Fla
 input-equivalent figures when a weight changes.
 The rule and its assumptions are at the top of `script/trial_cost`.
 
-## The trial reviews
-
-`script/trial_review.py` runs the trial of nifeos/agent_workflow#762: DeepSeek V4.1 Flash 1214 at
-reasoning effort `max` reviews simple code changes at the commit that Claude's first final review
-read, and neither sees the other's review. Claude's verdict stands. `script/review_wait` notes each
-pair, a pass runs one trial review at a time, and each is posted on #762 beside the link to
-Claude's. The top of the script says what is taken, when a run is thrown away and what ends the
-trial.
-
-The host needs the model in its two files ("A gateway of the host"): `deepseek-v4.1-flash-max` under
-`models` of `opencode.json`, and in `repo-owner.toml`:
-
-```toml
-[models.trailers."gateway/deepseek-v4.1-flash-max"]
-name = "DeepSeek V4.1 Flash"
-address = "noreply@deepseek.com"
-snapshot = "1214"
-```
-
-Name it under no role: only the trial uses it. Until both are there, the line of a pass has
-`trial-waits` with what is missing. `script/trial_review.py status` lists the pairs and says how the
-trial stands. The executive reads both reviews of a posted pair and gives its numbers, outside every
-launched session:
-
-```sh
-script/trial_review.py score <owner>/<repo>#<N> --claude 1 --deepseek 0 --missed 1 --wrong-claude 0 --wrong-deepseek 2
-```
-
-`status` then prints `trial pass` or `trial fail` once the pairs are enough. A pair that is `held`
-had three runs thrown away; `script/trial_review.py again <owner>/<repo>#<N>` gives it three more.
-
 ## Stalled lanes
 
 `script/stale_lanes` lists the open pull requests in nifeos and partsfoundry whose lane looks
@@ -2200,7 +2213,8 @@ a pull request with owner `none` that waits for its next senior: one whose revie
 by a review that nobody has taken up, and one that `STOP sonnet-fallback` hands to a Claude Sonnet
 senior. It also lists a pull request with owner `none` whose `WAITING` reason makes it wait on
 itself (its own pull request, on itself, on the orchestrator, the principal or the architect, or the
-orchestrator or the principal on it), whatever its other labels are except `needs-architect`;
+orchestrator or the principal on it), whatever its other labels are except `needs-architect`, save
+on a draft for which `ruled_labeler_hold` of `script/sonnet_fallback.py` is true;
 `needs-bench` and `blocked` do not leave it out.
 One with a comment or review of a trusted author that another account edited is listed for
 the orchestrator, unless it already waits for the architect. Only a pull request by a trusted author
@@ -2544,8 +2558,9 @@ It runs `actions/stale` on a hosted runner with the built-in `GITHUB_TOKEN`, and
 as a push (actions/stale#1378, open), and its saved state can skip an idle pull request for good.
 One step after it corrects both directions, and `helpers/stale_pull_requests.py` in crate-workflows
 decides, so the rules have a selftest there. A second label, which the caller names with
-`blocked-label` (`stuck` by default after v36 and `blocked` up to it; this repository passes
-`stuck`), marks the shapes that stall a merge candidate without looking idle: a conflicted branch, a
+`blocked-label` (`stuck` by default after v36 and `blocked` up to it; this repository passes the
+empty value, which turns the second sweep off until partsfoundry/crate-workflows#645 turns it on
+again), marks the shapes that stall a merge candidate without looking idle: a conflicted branch, a
 BEHIND branch while armed, an armed branch whose required check fails, and a draft whose body
 carries no visible `Blocked on:` line. The same run opens one issue while the runner pool is starved
 and closes it once the pool runs again.
@@ -2563,8 +2578,9 @@ documents them.
 
 agent_workflow calls it every hour from `.github/workflows/schedule-stale-pull-requests.yml`, which
 is the caller stub that crate-workflows' `scaffold/caller-workflows/` generates, with this
-repository's message, `idle-hours: 24`, `exempt-labels: needs-bench` and `blocked-label: stuck`
-added. So the workflow never touches `blocked` here, where that label is always a hold. A crate
+repository's message, `idle-hours: 24`, `exempt-labels: needs-bench` and an empty `blocked-label`
+added. The empty value turns the second sweep off until partsfoundry/crate-workflows#645 turns it
+on again, so the workflow never touches `blocked` here, where that label is always a hold. A crate
 repository takes the same stub at its next adoption of the template. Any other repository adds the
 file with the reference pinned to a full commit of crate-workflows, as GitHub requires of a
 cross-repository `uses:`:

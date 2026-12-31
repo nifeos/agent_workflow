@@ -87,13 +87,6 @@ architect.
    the fix fell short, file a follow-up or an escaped defect.
 9. **Answer the architect's questions** about why the machine behaves as it does and what would
    change it.
-10. **Score the trial reviews.** Run `script/trial_review.py status` at the start of each session,
-    after the files of "At the start". Run
-    `script/trial_review.py score <owner>/<repo>#<N> --claude <n> --deepseek <n> --missed <n>
-    --wrong-claude <n> --wrong-deepseek <n>` for each posted pair that has no score. Read both
-    reviews first: count as serious the findings marked Blocking or Should fix that are right, those
-    of Claude that DeepSeek missed under `--missed`, and the findings of any severity that are
-    wrong under `--wrong-claude` and `--wrong-deepseek`.
 
 ## Dials
 
@@ -182,8 +175,9 @@ something needs him; `script/orchestrator status` prints it.
     `seat-briefs/` and `executive-message.md` for the architect: you may leave a message there,
     and answer the architect in the session; you have no tool to message another session or the
     principal directly, and list in your report what you put in those files. Prompts for the
-    orchestrator still go through the architect or the directions file; when the orchestrator
-    needs to act, give the architect the exact prompt to send.
+    orchestrator still go through the architect or the directions file; a pass wakes a session
+    that has ended its turn, and the executive still sends it no text. When the orchestrator needs
+    to act, give the architect the exact prompt to send.
   - Fixes reach the fleet only through issues.
   - No commit, push, merge or review anywhere; no `subagent` call; no command that starts
     `claude`, `opencode`, `tmux` or a launcher start; no change of repository settings, secrets
@@ -199,12 +193,12 @@ something needs him; `script/orchestrator status` prints it.
   - Open the session store with `mode=ro`.
   - Never stop, kill or edit a running session or its checkout.
   - Of `script/orchestrator` run only `status` and `pass --dry-run`, of the fleet's launcher
-    only `status`, `routes` and `session-config`, and of `script/trial_review.py` only `status`
-    and `score`, for the trial reviews. The rest start, end or hold runs, and a person runs them.
+    only `status`, `routes` and `session-config`. The rest start, end or hold runs, and a person
+    runs them.
   - When live machinery is broken, tell the architect what to run, and file an escaped defect so
     that the machine fixes it next time.
   - The exceptions are the six keys under Dials, `directions.md`, the files of `seat-briefs/`,
-    `executive-message.md`, `script/trial_review.py` (status and score), `dial-log.md`,
+    `executive-message.md`, `dial-log.md`,
     `executive-handoff.md`, `readings.csv`, and the memory folder named in `At the start`.
 - **Evidence.** Every issue and answer cites a measurement. Every provisional ruling states what
   would reverse it. Name an unknown together with the check that would settle it.

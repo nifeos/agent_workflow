@@ -25,6 +25,11 @@
     "owner": "repo-owner",
     "description": "Report circles and waits that need an owner across both organizations, and keep their findings."
   },
+  "security_findings": {
+    "script": "agents/repo-owner/scripts/security_findings.py",
+    "owner": "repo-owner",
+    "description": "Report open security reports and alerts across both organizations, and keep their findings."
+  },
   "request": {
     "script": "agents/repo-owner/scripts/request.py",
     "owner": "repo-owner",
@@ -289,11 +294,6 @@
     "script": "script/low_risk_review.py",
     "owner": "senior-engineer",
     "description": "Say whether the files of a pull request are only documents, issue forms or pins of ours, or a simple code change."
-  },
-  "trial_review": {
-    "script": "script/trial_review.py",
-    "owner": "executive",
-    "description": "Have DeepSeek review simple code changes beside Claude, post the pairs and keep their score."
   },
   "starting_context": {
     "script": "script/starting_context",

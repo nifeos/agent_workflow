@@ -12,6 +12,7 @@
     triage.py inbox <owner>/<repo> [--dry-run] triage the inbox within the configured budget
     triage.py missing <owner>/<repo>           incomplete trusted issues for the owner to fill
     triage.py claimed <owner>/<repo>           assigned issues whose standing claim has lapsed
+    triage.py pieces <owner>/<repo>            open issues that break the one-piece rule
     triage.py escaped <owner>/<repo>           open escaped defects lacking a required field
     triage.py migrate <owner>/<repo> --dry-run | --write <count>
                                                fill in the Priority and type of triaged issues
@@ -109,7 +110,8 @@ than one page loses none of them. `ready` and `blockers` take their issues from 
 with each issue's native `blockedBy` node states and URLs, which `ledger.py` reads; without
 `blockers` it sends `ISSUES_QUERY`. Each issue carries its native status name (`status`, or None
 when unset) and the count of its open sub-issues (`open_sub_issues`), adding one when
-`subIssues.totalCount` is more than the nodes read, since an unread remainder counts as open.
+`subIssues.totalCount` is more than the nodes read, since an unread remainder counts as open. It
+also carries the count of all its sub-issues (`sub_issue_count`).
 
 A fleet-agent issue is one whose author is a role App, `github-actions[bot]` in a repository of a
 trusted organization, or the host account naming its agent ID or whose oldest trusted
@@ -304,6 +306,21 @@ body. It reads open issues oldest first, accepts several repositories in order, 
 changes nothing, and exits 0, or 2 with usage when no repository is given or an argument starts
 with `-`. A level only in the native field is ignored.
 
+`pieces` (`triage.py pieces <owner>/<repo>`) prints `#<number> <title>: <reasons>` for each
+accepted open issue that breaks the one-piece rule (`skills/writing/one-piece.md`), oldest
+first, and changes nothing. The reasons, joined by `; `, are `acceptance asks for a measurement
+after its merge` when the issue's body has no `Waits for:` line and its Acceptance field holds a
+phrase that asks for something after the merge (`after the merge`, `after <number>`, `once
+merged`, `posted here` and the like) and a measurement word (`count`, `how many`, `number of`,
+`median`, `percent`, `%`, `sample`, `reported` and the like), and `scope says the work needs
+several pull requests and the issue has no sub-issues` when the Scope field (or `What`) matches `PLANNED`
+(planned wording such as `each` ... `in its own pull request`, or `needs several pull requests`; a scope that only cites pull
+requests is not named) and `sub_issue_count` is 0. `reported here` and `measured here` are
+both such a phrase and such a word, so each counts alone. An issue that is not accepted prints
+`#<number> untrusted intake` and its body is not read. It skips an issue whose title is
+`CLEANUP_TITLE` or begins `Checklist:`, and one carrying a configured closed, ignored or ledger
+label. It reads every open issue oldest first and changes nothing.
+
 A triage-only run is an owner run whose brief's first line after any `Agent:` line is `triage-only
 <owner>/<repo>`. It does steps 1, 2 and 4 of the start of every turn, and not steps 3, 5, 6 and 7:
 it takes the seat, delegates nothing, launches no lane, runs the triage step within the configured
@@ -401,7 +418,9 @@ are provisional names, minted 2026-12-29 (UTC) in nifeos/agent_workflow#822. The
 `blockers` of `issues`, `ISSUES_BLOCKERS_QUERY`, and the argument `current` of `apply_ready_label`
 are provisional, minted 2026-12-29 (UTC) by lane/812-pass-reads in nifeos/agent_workflow#812.
 `backlog_gate` is provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#965;
-`_load_orchestrator` is private.
+`_load_orchestrator` is private. The command `pieces`, the constants `AFTER_MERGE`, `MEASUREMENT`
+and `PLANNED`, the functions `acceptance_after_merge`, `pieces_reasons` and `pieces`, and the field
+`sub_issue_count` are provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1028.
 """
 
 import argparse
@@ -461,6 +480,21 @@ CLAIM_FIELD = re.compile(r' ([a-z]+)=([^ ]+)')
 NO_RESPONSE = '_No response_'
 CLEANUP_TITLE = 'Cleanup: small findings'
 NOT_BEFORE_LINE = re.compile(r'^Not before:\s*([0-9]{4}-[0-9]{2}-[0-9]{2});\s*\S.*$')
+AFTER_MERGE = re.compile(
+    r'\b(?:after (?:the |its |this |it )?(?:merge|merges|last part lands|last part|last one|[0-9]+)'
+    r'|once (?:merged|it merges|this merges|this lands)'
+    r'|when (?:it|this) (?:merges|lands)'
+    r'|posted here|linked here|reported here|measured here)\b',
+    re.IGNORECASE)
+MEASUREMENT = re.compile(
+    r'\b(?:count|counts|number of|how many|how often|median|average|mean|percent|percentage'
+    r'|rate|sample|share|fraction|measured|reported)\b|%',
+    re.IGNORECASE)
+PLANNED = re.compile(
+    r'\beach\s+(?:as\s+)?(?:(?:a|an)\s+|its\s+own\s+)pull\s+request\b'
+    r'|\b(?:in|as)\s+its\s+own\s+pull\s+request\b'
+    r'|\bneeds\s+(?:several|two|three|four|five|six)\s+pull\s+requests\b',
+    re.IGNORECASE)
 REVISIT_DAYS = 14
 REVISIT_LIMIT = 3
 PRIORITIES = ('low', 'medium', 'high')
@@ -653,6 +687,7 @@ def _issue_from_node(node):
                      and isinstance(status.get('name'), str) else None)
     sub_issues = node.get('subIssues')
     open_sub_issues = 0
+    sub_issue_count = 0
     if (isinstance(sub_issues, dict) and isinstance(sub_issues.get('nodes'), list)
             and type(sub_issues.get('totalCount')) is int):
         sub_nodes = sub_issues['nodes']
@@ -660,6 +695,7 @@ def _issue_from_node(node):
                               if isinstance(sub, dict) and sub.get('state') == 'OPEN')
         if sub_issues['totalCount'] > len(sub_nodes):
             open_sub_issues += 1
+        sub_issue_count = sub_issues['totalCount']
     return {
         'number': node['number'],
         'title': node.get('title'),
@@ -669,6 +705,7 @@ def _issue_from_node(node):
         'updatedAt': node.get('updatedAt'),
         'status': mapped_status,
         'open_sub_issues': open_sub_issues,
+        'sub_issue_count': sub_issue_count,
         'body': node.get('body'),
         'comments': [
             {'author': ({'login': author_login(comment['author'])}
@@ -1963,6 +2000,51 @@ def claimed(repo, settings):
     return 0
 
 
+def acceptance_after_merge(body):
+    """True when the Acceptance field asks for a measurement after the issue's merge."""
+    if re.search(r'^Waits for: ', body or '', re.MULTILINE):
+        return False
+    acceptance = field_text(body or '', ('acceptance',)) or ''
+    return bool(AFTER_MERGE.search(acceptance) and MEASUREMENT.search(acceptance))
+
+
+def pieces_reasons(issue):
+    """The one-piece reasons an issue breaks, in order: acceptance after the merge, then
+    scope."""
+    reasons = []
+    body = issue.get('body') or ''
+    if acceptance_after_merge(body):
+        reasons.append('acceptance asks for a measurement after its merge')
+    scope = field_text(body, ('scope', 'what')) or ''
+    if PLANNED.search(scope) and not issue.get('sub_issue_count', 0):
+        reasons.append(
+            'scope says the work needs several pull requests and the issue has no sub-issues')
+    return reasons
+
+
+def pieces(repo, settings):
+    """Print the accepted open issues that break the one-piece rule, oldest first, and
+    change nothing."""
+    labels = settings['labels']
+    trusted = trust.load_trust(settings, run=gh)
+    ignored = set(labels.get('ignore', ()))
+    closed = set(labels.get('closed', ()))
+    for issue in issues(repo):
+        title = issue.get('title') or ''
+        if title == CLEANUP_TITLE or title.startswith('Checklist:'):
+            continue
+        found = names(issue)
+        if found & ignored or found & closed or labels['ledger'] in found:
+            continue
+        if not issue_accepted(repo, issue, trusted):
+            print(f"#{issue['number']} untrusted intake")
+            continue
+        reasons = pieces_reasons(issue)
+        if reasons:
+            print(f"#{issue['number']} {issue['title']}: {'; '.join(reasons)}")
+    return 0
+
+
 def stale(repos, settings):
     labels = settings['labels']
     age_hours = settings['triage']['age_hours']
@@ -2073,8 +2155,8 @@ def main(argv):
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument('command',
                         choices=('list', 'ready', 'blockers', 'revisit', 'label', 'security',
-                                 'hold', 'release', 'inbox', 'missing', 'claimed', 'escaped',
-                                 'migrate', 'set-priority'))
+                                 'hold', 'release', 'inbox', 'missing', 'claimed', 'pieces',
+                                 'escaped', 'migrate', 'set-priority'))
     parser.add_argument('repo')
     parser.add_argument('number', nargs='?', type=int)
     parser.add_argument('--label')
@@ -2087,7 +2169,8 @@ def main(argv):
     except SystemExit:
         print(usage, file=sys.stderr)
         return 2
-    if args.command in ('inbox', 'missing', 'blockers', 'claimed', 'revisit', 'escaped') and (
+    if args.command in ('inbox', 'missing', 'blockers', 'claimed', 'pieces', 'revisit',
+                        'escaped') and (
             args.number is not None or args.label is not None):
         print(usage, file=sys.stderr)
         return 2
@@ -2124,6 +2207,8 @@ def main(argv):
             return missing(args.repo, settings)
         if args.command == 'claimed':
             return claimed(args.repo, settings)
+        if args.command == 'pieces':
+            return pieces(args.repo, settings)
         if args.command == 'revisit':
             return revisit(args.repo, settings)
         if args.command == 'migrate':
@@ -2355,6 +2440,74 @@ def selftest():
         ('field lines still triage',
          missing_fields('**Customer:** a user\nDriver: the scheduler\n**What:** triage\n'
                         'Acceptance: the label\nNeeds: none\n**Priority:** high\n'), []),
+    ]
+    cases += [
+        ('acceptance_after_merge: after merge count',
+         acceptance_after_merge(
+             '### Acceptance\n\nAfter the merge, the count of merged lanes is posted here.\n'),
+         True),
+        ('acceptance_after_merge: plain acceptance',
+         acceptance_after_merge('### Acceptance\n\nThe self-tests pass.\n'), False),
+        ('acceptance_after_merge: after merge with no measurement',
+         acceptance_after_merge('### Acceptance\n\nAfter the merge, the command exits 0.\n'),
+         False),
+        ('acceptance_after_merge: count with no after merge',
+         acceptance_after_merge('### Acceptance\n\nThe count of lines does not grow.\n'),
+         False),
+        ('acceptance_after_merge: after a number and a median',
+         acceptance_after_merge(
+             '### Acceptance\n\nAfter 30 short reviews, the median time is posted on #630.\n'),
+         True),
+        ('acceptance_after_merge: sample alone',
+         acceptance_after_merge('### Acceptance\n\nThe sample is posted.\n'), False),
+        ('acceptance_after_merge: linked here alone',
+         acceptance_after_merge('### Acceptance\n\nThe trial output is linked here.\n'),
+         False),
+        ('acceptance_after_merge: Waits for line holds it',
+         acceptance_after_merge(
+             '### Acceptance\n\nAfter the merge, the count of merged lanes is posted here.\n\n'
+             'Waits for: the merge; the owner looks again then\n'),
+         False),
+        ('pieces_reasons: planned scope with no sub-issues',
+         pieces_reasons({'body': '### Scope\n\nEach part lands in its own pull request.\n',
+                         'sub_issue_count': 0}),
+         ['scope says the work needs several pull requests and the issue has no sub-issues']),
+        ('pieces_reasons: planned scope with sub-issues',
+         pieces_reasons({'body': '### Scope\n\nEach part lands in its own pull request.\n',
+                         'sub_issue_count': 2}),
+         []),
+        ('pieces_reasons: scope citing pull requests',
+         pieces_reasons({'body': '### Scope\n\nSee https://github.com/o/r/pull/11 and '
+                         'https://github.com/o/r/pull/12.\n',
+                         'sub_issue_count': 0}),
+         []),
+        ('pieces_reasons: ordinary scope',
+         pieces_reasons({'body': '### Scope\n\nadd the check\n', 'sub_issue_count': 0}),
+         []),
+        ('pieces_reasons: scope says needs several pull requests',
+         pieces_reasons({'body': '### Scope\n\nThis needs several pull requests.\n',
+                         'sub_issue_count': 0}),
+         ['scope says the work needs several pull requests and the issue has no sub-issues']),
+        ('pieces_reasons: What field with planned wording',
+         pieces_reasons({'body': '**What:** Each part lands in its own pull request.\n',
+                         'sub_issue_count': 0}),
+         ['scope says the work needs several pull requests and the issue has no sub-issues']),
+        ('pieces_reasons: each a pull request',
+         pieces_reasons({'body': '### Scope\n\nThe three parts, each a pull request.\n',
+                         'sub_issue_count': 0}),
+         ['scope says the work needs several pull requests and the issue has no sub-issues']),
+        ('acceptance_after_merge: once merged count',
+         acceptance_after_merge(
+             '### Acceptance\n\nOnce merged, the count of runs is posted.\n'),
+         True),
+        ('acceptance_after_merge: when this lands median',
+         acceptance_after_merge(
+             '### Acceptance\n\nWhen this lands, the median is known.\n'),
+         True),
+        ('acceptance_after_merge: reported here',
+         acceptance_after_merge('### Acceptance\n\nThe total is reported here.\n'), True),
+        ('acceptance_after_merge: measured here',
+         acceptance_after_merge('### Acceptance\n\nThe time is measured here.\n'), True),
     ]
     escaped_elements = form_fields(ESCAPED_FORM)
     escaped_values = {
@@ -2665,7 +2818,7 @@ def selftest():
         def issue(number, created, body, title=None, author=None, comments=(),
                   label_names=(), assignees=(), priority=None, closed_by=(),
                   assigned_at=None, updated=None, blocked_by=(), private=False,
-                  status=None):
+                  status=None, sub_issue_count=0):
             return {'priority': priority, 'number': number, 'title': title or f'issue {number}',
                     'labels': [{'name': name} for name in label_names],
                     'assignees': [{'login': login} for login in assignees],
@@ -2675,7 +2828,7 @@ def selftest():
                     'blocked_by': list(blocked_by), 'private': private,
                     'author': author or {'login': 'member'},
                     'closed_by': list(closed_by), 'assignedAt': assigned_at,
-                    'status': status}
+                    'status': status, 'sub_issue_count': sub_issue_count}
 
         def comment(body, login='member', bot=False, created=None, lastEditedAt=None,
                     editor=None):
@@ -2720,6 +2873,9 @@ def selftest():
                 'comments': {'nodes': comment_nodes},
                 'closedByPullRequestsReferences': {
                     'nodes': [{'state': state} for state in item.get('closed_by', ())]},
+                'subIssues': {
+                    'totalCount': item.get('sub_issue_count', 0),
+                    'nodes': [{'state': 'OPEN'}] * item.get('open_sub_issues', 0)},
                 'timelineItems': {
                     'nodes': ([{'createdAt': item.get('assignedAt')}]
                               if item.get('assignedAt') is not None else [])},
@@ -3847,6 +4003,63 @@ def selftest():
                     [(code, 'triage.py claimed <owner>/<repo>' in error)
                      for code, _, error in bad_claimed],
                     [(2, True), (2, True)]))
+                pieces_body_after = ('### Scope\n\nadd the check\n\n### Acceptance\n\n'
+                                     'After the merge, the count of merged lanes is posted '
+                                     'here.\n')
+                pieces_body_scope = ('### Scope\n\nEach part lands in its own pull request.\n\n'
+                                     '### Acceptance\n\nThe self-tests pass.\n')
+                pieces_body_plain = ('### Scope\n\nadd the check\n\n### Acceptance\n\n'
+                                     'The self-tests pass.\n')
+                pieces_fixture = [
+                    issue(61, '2026-12-01T00:00:00Z', pieces_body_after),
+                    issue(62, '2026-12-01T00:00:01Z', pieces_body_scope),
+                    issue(63, '2026-12-01T00:00:02Z', pieces_body_plain),
+                    issue(64, '2026-12-01T00:00:03Z', pieces_body_scope,
+                          sub_issue_count=2),
+                    issue(65, '2026-12-01T00:00:04Z', pieces_body_after,
+                          author={'login': 'stranger'}),
+                    issue(66, '2026-12-01T00:00:05Z', pieces_body_after,
+                          label_names=('wontfix',)),
+                    issue(67, '2026-12-01T00:00:06Z',
+                          '### Scope\n\nEach part lands in its own pull request.\n\n'
+                          '### Acceptance\n\nAfter the merge, the count of merged lanes is '
+                          'posted here.\n'),
+                    issue(68, '2026-12-01T00:00:07Z',
+                          '### Scope\n\nSee https://github.com/o/r/pull/11 and '
+                          'https://github.com/o/r/pull/12.\n\n'
+                          '### Acceptance\n\nThe self-tests pass.\n'),
+                    issue(69, '2026-12-01T00:00:08Z', pieces_body_after,
+                          title=CLEANUP_TITLE),
+                    issue(70, '2026-12-01T00:00:09Z', pieces_body_after,
+                          title='Checklist: one change per repository'),
+                ]
+                fake, recorded = fake_inbox(pieces_fixture)
+                rc, out, err = run_main(['pieces', 'o/r'], fake)
+                cases.append((
+                    'pieces names issues that break the one-piece rule',
+                    (rc, out.splitlines(), err),
+                    (0,
+                     ['#61 issue 61: acceptance asks for a measurement after its merge',
+                      '#62 issue 62: scope says the work needs several pull requests and the '
+                      'issue has no sub-issues',
+                      '#65 untrusted intake',
+                      '#67 issue 67: acceptance asks for a measurement after its merge; '
+                      'scope says the work needs several pull requests and the issue has no '
+                      'sub-issues'],
+                     '')))
+                cases.append((
+                    'pieces changes nothing',
+                    [call for call in recorded
+                     if call[:2] in (('issue', 'edit'), ('issue', 'comment'),
+                                     ('label', 'create'))],
+                    []))
+                bad_pieces, _ = fake_inbox([])
+                pieces_usage = [
+                    run_main(argv, bad_pieces)[0]
+                    for argv in (['pieces', 'o/r', '1'],
+                                 ['pieces', 'o/r', '--label', 'blocked'],
+                                 ['pieces', 'o/r', '--dry-run'])]
+                cases.append(('pieces bad usage exits 2', pieces_usage, [2, 2, 2]))
                 rc, out, err = claimed_run(
                     [issue(13, '2026-12-01T00:00:00Z', '', assignees=('calef',),
                            comments=[comment(claim_pull_a, login='stranger')])],
@@ -4203,6 +4416,7 @@ def selftest():
                   'updatedAt': '2026-12-19T00:00:00Z',
                   'status': None,
                   'open_sub_issues': 0,
+                  'sub_issue_count': 0,
                   'body': 'body text',
                   'comments': [{'author': {'login': 'member'},
                                 'body': 'Triage: missing Priority.',
