@@ -715,17 +715,23 @@ def selftest_scratch(expect):
                 os.environ[name] = value
 
 
-def selftest_detach(expect):
-    """Detached runs against fake_opencode: done, stopped, a SIGTERM, a dead launcher continued, and
-    the refusals. Each numbered step is one case."""
+# Names: selftest_detach_fixtures, selftest_detach_1 to selftest_detach_7 and the parts detach-1
+# to detach-7 are provisional, minted 2026-12-30 (UTC) by
+# lane/1049-seat-lanes-claude-provider-detach.
+@contextlib.contextmanager
+def selftest_detach_fixtures():
+    """The fixtures of the detach cases: a temporary directory, a brief and a message, the env, and
+    helpers that run the launcher against fake_opencode."""
     fake = STAND_IN
     script = os.path.abspath(__file__)
     S = 'ses_' + 'b' * 26
     T = 'ses_' + 'c' * 26
     U = 'ses_' + 'd' * 26
     previous_cache = os.environ.get('XDG_CACHE_HOME')
+
     try:
         with tempfile.TemporaryDirectory() as tmp:
+
             os.environ['XDG_CACHE_HOME'] = tmp
             brief = os.path.join(tmp, 'brief.md')
             with open(brief, 'w') as f:
@@ -754,419 +760,49 @@ def selftest_detach(expect):
                 return subprocess.run([script, *args], env=step_env, stdin=subprocess.DEVNULL,
                                       capture_output=True, text=True, timeout=60)
 
-            try:
-                say = 'Outcome: done\\nAll gates pass.'
-                r = run('start', tmp, brief, '--session', S, '--detach', '--pull-request',
-                        'o/r#1', FAKE_OPENCODE_SAY=say)
-                expect('detach 1', (r.returncode, r.stdout),
-                       (0, f'session {S}\nstate {tmp}/agent_workflow/opencode/sessions/'
-                           f'{S}.json\n'))
-
-                r = run('wait', S, '--timeout', '30')
-                lines = r.stdout.split('\n')
-                expect('detach 2', (r.returncode, lines[0], 'Branch: unknown' in lines,
-                                    'Commits: unknown..unknown' in lines),
-                       (0, f'junior {S} done o/r#1', True, True))
-
-                state = read_state(session_path(S, '.json'))
-                r = run('wait', S, '--timeout', '30', '--line')
-                expect('wait line', (r.returncode, r.stdout), (0, line_report(state)))
-
-                expected = line_report({
-                    'session': '<s>', 'status': 'ended', 'exit': 0,
-                    'summary': 'head\n\nOutcome: done\nAll gates pass.\n',
-                    'agent': AGENT, 'pull_request': None, 'repository': None})
-                r = run('start', tmp, brief, '--parent', 'none', '--line',
-                        FAKE_OPENCODE_SAY=say)
-                expect('start line', (r.returncode,
-                                      re.sub(r'^(\S+) \S+ ', r'\1 <s> ', r.stdout, count=1)),
-                       (0, expected))
-
-                sweep_start = ('start', tmp, brief, '--parent', 'none', '--agent', SWEEP_ROLE,
-                               '--detach')
-                r = run(*sweep_start, FAKE_OPENCODE_SAY='Result: swept')
-                swept = session_of_text(r.stdout)
-                r2 = run('wait', swept or 'ses_bad', '--timeout', '30')
-                state = read_state(session_path(swept, '.json')) if swept else None
-                state = state or {}
-                expect('sweep state names no target',
-                       (r.returncode, state.get('agent'),
-                        [state.get(key, 'absent')
-                         for key in ('pull_request', 'repository', 'issue')],
-                        r2.returncode, r2.stdout.split('\n')[0]),
-                       (0, SWEEP_ROLE, [None, None, None], 0, f'sweep {swept} succeeded'))
-                r = run('wait', swept or 'ses_bad', '--timeout', '30', '--line')
-                expect('sweep line names no target', (r.returncode, r.stdout),
-                       (0, f'shepherd {swept} ended - exit=0 \u00b7 swept\n'))
-
-                sweep_pid_file = os.path.join(tmp, 'sweep.pid')
-                r = run(*sweep_start, FAKE_OPENCODE_PID_FILE=sweep_pid_file)
-                running = session_of_text(r.stdout)
-                try:
-                    r2 = run('wait', running or 'ses_bad', '--timeout', '0')
-                    expect('sweep wait running', (r.returncode, r2.returncode, r2.stdout),
-                           (0, 2, f'sweep {running} running\n'))
-                finally:
-                    # the launcher is this case's own; SIGTERM makes it end its stand-in too
-                    if running and launcher_running(running):
-                        for _ in range(200):
-                            if os.path.exists(sweep_pid_file):
-                                break
-                            time.sleep(0.05)
-                        state = read_state(session_path(running, '.json'))
-                        with contextlib.suppress(ProcessLookupError, PermissionError):
-                            os.kill(state['launcher_pid'], signal.SIGTERM)
-                        run('wait', running, '--timeout', '30')
-
-                wrong = os.path.join(tmp, 'wrong-directory')
-                os.makedirs(wrong, exist_ok=True)
-                before_runs = read_state(session_path(S, '.json'))['runs']
-                r = run('continue', wrong, S, message, FAKE_OPENCODE_EXPORT='1',
-                        FAKE_OPENCODE_EXPORT_DIRECTORY=os.path.realpath(tmp))
-                expect('detach 2a continue from the wrong directory is refused',
-                       (r.returncode, r.stderr,
-                        read_state(session_path(S, '.json'))['runs']),
-                       (2, f'opencode_junior: no session {S} in {wrong}; its row records '
-                           f'dir={os.path.realpath(tmp)}\n', before_runs))
-                absent = 'ses_' + '6' * 26
-                r = run('continue', wrong, absent, message, FAKE_OPENCODE_EXPORT='1',
-                        FAKE_OPENCODE_EXPORT_DIRECTORY=os.path.realpath(tmp))
-                expect('detach 2b continue with no row says so',
-                       (r.returncode, r.stderr),
-                       (2, f'opencode_junior: no session {absent} in {wrong}; no row exists for '
-                           f'the session\n'))
-
-                state = read_state(session_path(S, '.json'))
-                expect('detach 3', (state['runs'], state['status'], state['exit'],
-                                    state['worktree'], state['owner']),
-                       (1, 'ended', 0, os.path.realpath(tmp),
-                        f'opencode@{local_host()}/{agent_s}'))
-
-                r = run('start', tmp, brief, '--session', S, '--detach', '--pull-request',
-                        'o/r#1', FAKE_OPENCODE_SAY=say)
-                expect('detach 4', (r.returncode, r.stderr.startswith(
-                    f'opencode_junior: session {S} already has a state file')), (1, True))
-
-                r = run('continue', tmp, S, message, '--detach', FAKE_OPENCODE_EXPORT='1',
-                        FAKE_OPENCODE_SAY='Outcome: stopped\\nWhy.')
-                r2 = run('wait', S, '--timeout', '30')
-                state = read_state(session_path(S, '.json'))
-                expect('detach 5', (r.returncode, r2.returncode, r2.stdout.split('\n')[0],
-                                    state['runs']),
-                       (0, 0, f'junior {S} stopped o/r#1', 2))
-
-                r = run('start', tmp, brief, '--session', T, '--detach', '--pull-request',
-                        'o/r#2', FAKE_OPENCODE_EXPORT='1', FAKE_OPENCODE_PID_FILE=pid_file)
-                r2 = run('wait', T, '--timeout', '0')
-                expect('detach 6', (r.returncode, r2.returncode, r2.stdout),
-                       (0, 2, f'junior {T} running o/r#2\n'))
-                r = run('status')
-                t_rows = [line for line in r.stdout.split('\n')
-                          if line.startswith(f'row {T} ')]
-                expect('detach 6a status row carries dir=',
-                       (r.returncode, len(t_rows),
-                        t_rows[0].endswith(f'dir={os.path.realpath(tmp)}') if t_rows else None),
-                       (0, 1, True))
-
-                r = run('continue', tmp, T, message, '--detach', FAKE_OPENCODE_EXPORT='1')
-                expect('detach 7', (r.returncode, r.stderr.startswith(
-                    f'opencode_junior: session {T} is still running')), (1, True))
-
-                for _ in range(200):
-                    if os.path.exists(pid_file):
-                        with open(pid_file) as f:
-                            if f.read():
-                                break
-                    time.sleep(0.05)
-                state = read_state(session_path(T, '.json'))
-                os.kill(state['launcher_pid'], signal.SIGTERM)
-                r = run('wait', T, '--timeout', '30')
-                with open(pid_file) as f:
-                    pid = int(f.read())
-                expect('detach 8', (r.returncode, r.stdout.split('\n')[0],
-                                    'exit signal SIGTERM' in r.stdout.split('\n'), gone(pid)),
-                       (0, f'junior {T} failed o/r#2', True, True))
-
-                p = subprocess.Popen(['true'])
-                p.wait()
-                write_state(session_path(U, '.json'),
-                            {'session': U, 'owner': 'opencode@h/' + U,
-                             'worktree': os.path.realpath(tmp), 'branch': '',
-                             'pull_request': 'o/r#3', 'model': FLASH, 'base': '',
-                             'runs': 1,
-                             'status': 'running', 'launcher_pid': p.pid,
-                             'started': '2026-12-13T00:00:00Z', 'ended': None, 'exit': None,
-                             'summary': None})
-                with open(session_path(U, '.json'), 'rb') as f:
-                    before = f.read()
-                r = run('wait', U, '--timeout', '0')
-                with open(session_path(U, '.json'), 'rb') as f:
-                    after = f.read()
-                lines = r.stdout.split('\n')
-                expect('detach 9', (r.returncode, lines[0],
-                                    f'Junior: session {U}, owner opencode@h/{U}, '
-                                    f'model {FLASH}, run 1, '
-                                    'exit launcher gone' in lines, before == after),
-                       (0, f'junior {U} failed o/r#3', True, True))
-
-                r = run('continue', tmp, U, message, '--detach', FAKE_OPENCODE_EXPORT='1',
-                        FAKE_OPENCODE_SAY='Outcome: done')
-                r2 = run('wait', U, '--timeout', '30')
-                state = read_state(session_path(U, '.json'))
-                expect('detach 10', (r.returncode, r2.stdout.split('\n')[0], state['runs'],
-                                     state['model']),
-                       (0, f'junior {U} done o/r#3', 2, FLASH))
-
-                r = run('continue', tmp, U, message, '--detach', FAKE_OPENCODE_EXPORT='1',
-                        FAKE_OPENCODE_EXPORT_NOTIME='1', FAKE_OPENCODE_SAY='Outcome: done')
-                r2 = run('wait', U, '--timeout', '30')
-                state = read_state(session_path(U, '.json'))
-                expect('detach 11', (r.returncode, r2.stdout.split('\n')[0], state['runs']),
-                       (0, f'junior {U} done o/r#3', 3))
-
-                def continued_model(*words):
-                    """Run a detached continue of U to its end; its exit code and the word after
-                    `--model` in the arguments opencode was run with, else None."""
-                    args_file = os.path.join(tmp, 'U.args')
-                    done = os.path.join(tmp, 'U.done')
-                    for path in (args_file, done):
-                        with contextlib.suppress(FileNotFoundError):
-                            os.remove(path)
-                    r = run('continue', tmp, U, message, '--detach', *words,
-                            FAKE_OPENCODE_EXPORT='1', FAKE_OPENCODE_SAY='Outcome: done',
-                            FAKE_OPENCODE_RUN=(f'ps -ww -o args= -p $PPID > '
-                                               f'{shlex.quote(args_file)}; '
-                                               f'touch {shlex.quote(done)}'),
-                            FAKE_OPENCODE_RUN_DONE=done)
-                    run('wait', U, '--timeout', '30')
-                    args = []
+            def continued_model(*words):
+                """Run a detached continue of U to its end; its exit code and the word after
+                `--model` in the arguments opencode was run with, else None."""
+                args_file = os.path.join(tmp, 'U.args')
+                done = os.path.join(tmp, 'U.done')
+                for path in (args_file, done):
                     with contextlib.suppress(FileNotFoundError):
-                        with open(args_file) as f:
-                            args = f.read().split()
-                    if '--' in args:
-                        args = args[:args.index('--')]
-                    word = args[args.index('--model') + 1] if '--model' in args else None
-                    return r.returncode, word
+                        os.remove(path)
+                r = run('continue', tmp, U, message, '--detach', *words,
+                        FAKE_OPENCODE_EXPORT='1', FAKE_OPENCODE_SAY='Outcome: done',
+                        FAKE_OPENCODE_RUN=(f'ps -ww -o args= -p $PPID > '
+                                           f'{shlex.quote(args_file)}; '
+                                           f'touch {shlex.quote(done)}'),
+                        FAKE_OPENCODE_RUN_DONE=done)
+                run('wait', U, '--timeout', '30')
+                args = []
+                with contextlib.suppress(FileNotFoundError):
+                    with open(args_file) as f:
+                        args = f.read().split()
+                if '--' in args:
+                    args = args[:args.index('--')]
+                word = args[args.index('--model') + 1] if '--model' in args else None
+                return r.returncode, word
 
-                other = 'openrouter/deepseek/deepseek-v4.1-flash-1017'
+            def set_model(model):
+                state = read_state(session_path(U, '.json'))
+                state['model'] = model
+                write_state(session_path(U, '.json'), state)
 
-                def set_model(model):
-                    state = read_state(session_path(U, '.json'))
-                    state['model'] = model
-                    write_state(session_path(U, '.json'), state)
-
-                set_model(other)
-                code, word = continued_model('--model', FLASH)
-                expect('detach 11a a continue passes a --model equal to the route',
-                       (code, word, read_state(session_path(U, '.json'))['model']),
-                       (0, FLASH, FLASH))
-                expect('detach 11b a continue without --model passes the session\'s model',
-                       continued_model(), (0, FLASH))
-                set_model(other)
-                code, word = continued_model()
-                expect('detach 11c a continue without --model keeps a model that is not the route',
-                       (code, word, read_state(session_path(U, '.json'))['model']),
-                       (0, other, other))
-
-                r = run('wait', 'ses_' + '0' * 26)
-                expect('detach 12', (r.returncode, r.stderr.startswith(
-                    'opencode_junior: no detached session')), (1, True))
-
-                mixed = 'ses_4f3a2b1c0d9eAbCdEfGhIjKlMn'
-                r = run('wait', mixed, '--timeout', '0')
-                expect('detach 12a a mixed-case session id reaches the state-file check',
-                       (r.returncode, r.stderr.startswith(
-                           f'opencode_junior: no detached session {mixed}\n')), (1, True))
-                for label, bad in (
-                        ('detach 12b a malformed character is refused as bad session',
-                         'ses_' + '0' * 25 + '-'),
-                        ('detach 12c a wrong-length id is refused as bad session', 'ses_bad')):
-                    r = run('wait', bad, '--timeout', '0')
-                    expect(label, (r.returncode, r.stderr.startswith(
-                        f'opencode_junior: bad session {bad!r}\n')), (1, True))
-
-                r = run('start', tmp, brief, '--detach', '--pull-request', 'o/r#4',
-                        '--session', 'ses_bad')
-                expect('detach 13', (r.returncode, r.stderr.startswith(
-                    "opencode_junior: bad --session 'ses_bad'")), (1, True))
-                r = run('start', tmp, brief, '--detach', '--pull-request', 'o/r#4',
-                        '--session', 'ses_' + 'e' * 26)
-                expect('detach 14', (r.returncode, r.stderr.startswith(
-                    'opencode_junior: no opencode agent for session ses_' + 'e' * 26)), (1, True))
-
-                rows_before = len(ids.read_rows(ledger))
-                r = run('start', tmp, brief, '--detach', '--pull-request', 'o/r#5',
-                        '--parent', agent_s, OPENCODE_JUNIOR_LAUNCHED='1',
-                        FAKE_OPENCODE_SAY='Outcome: done')
-                expect('detach 15', (r.returncode, r.stderr.startswith(
-                    'opencode_junior: --detach is refused inside a lane session: the detached '
-                    'launcher dies with this tool call; launch the child from the session that '
-                    'started this one'),
-                    len(ids.read_rows(ledger)) - rows_before), (1, True, 0))
-
-                state_s = read_state(session_path(S, '.json'))
-                r = run('continue', tmp, S, message, '--detach', OPENCODE_JUNIOR_LAUNCHED='1',
-                        FAKE_OPENCODE_EXPORT='1', FAKE_OPENCODE_SAY='Outcome: done')
-                after_s = read_state(session_path(S, '.json'))
-                expect('detach 16', (r.returncode, r.stderr.startswith(
-                    'opencode_junior: --detach is refused inside a lane session:'),
-                    after_s['runs']), (1, True, state_s['runs']))
-
-                def first(path):
-                    """The first line of `path`, or '' when it is missing or empty."""
-                    try:
-                        with open(path) as f:
-                            return f.readline().rstrip('\n')
-                    except FileNotFoundError:
-                        return ''
-
-                q = shlex.quote
-                unset = (f'env -u OPENCODE_JUNIOR_LAUNCHED -u OPENCODE_SESSION_ID '
-                         f'OPENCODE_BIN={q(os.path.join(tmp, "absent", "opencode"))} {q(script)}')
-                nested_start = f'{unset} start {q(tmp)} {q(brief)} --session ses_{"f" * 26}'
-                nested_continue = f'{unset} continue {q(tmp)} {S} {q(message)} --detach'
-                refused_start = ('opencode_junior: start is refused inside a lane session: a '
-                                 'session the launcher started cannot start another')
-                nest = {name: os.path.join(tmp, f'nest.{name}')
-                        for name in ('marker', 'e1', 'c1', 'e2', 'c2', 'done')}
-                command = (f'echo "marker=${{OPENCODE_JUNIOR_LAUNCHED-unset}}" '
-                           f'> {q(nest["marker"])}; '
-                           f'{nested_start} 2> {q(nest["e1"])}; echo $? > {q(nest["c1"])}; '
-                           f'{nested_continue} 2> {q(nest["e2"])}; echo $? > {q(nest["c2"])}; '
-                           f'touch {q(nest["done"])}')
-                r = run('start', tmp, brief, '--parent', 'none',
-                        FAKE_OPENCODE_SAY='Outcome: done', FAKE_OPENCODE_RUN=command,
-                        FAKE_OPENCODE_RUN_DONE=nest['done'])
-                expect('nest 1 a start with both variables unset under a launcher is refused',
-                       (r.returncode, first(nest['marker']), first(nest['c1']),
-                        first(nest['e1'])),
-                       (0, 'marker=1', '1', refused_start))
-                expect('nest 2 a continue --detach with both variables unset under a launcher '
-                       'is refused', (first(nest['c2']), first(nest['e2'])),
-                       ('1', 'opencode_junior: --detach is refused inside a lane session: the '
-                             'detached launcher dies with this tool call; launch the child from '
-                             'the session that started this one'))
-                orphan = {name: os.path.join(tmp, f'orphan.{name}')
-                          for name in ('e', 'c', 'done')}
-                command = (f'( sleep 1; {nested_start} 2> {q(orphan["e"])}; '
-                           f'echo $? > {q(orphan["c"])}; touch {q(orphan["done"])} ) '
-                           f'> /dev/null 2>&1 &')
-                r = run('start', tmp, brief, '--parent', 'none',
-                        FAKE_OPENCODE_SAY='Outcome: done', FAKE_OPENCODE_RUN=command,
-                        FAKE_OPENCODE_RUN_DONE=orphan['done'])
-                expect('nest 3 an orphaned start under a launcher on Linux is refused',
-                       (r.returncode, first(orphan['c']), first(orphan['e'])),
-                       (0, '1', refused_start))
-
-                fakebin = os.path.join(tmp, 'fakebin')
-                os.makedirs(fakebin, exist_ok=True)
-                with open(os.path.join(fakebin, 'ps'), 'w') as f:
-                    f.write('''#!/bin/sh
-p=$PPID
-pp=$(/bin/ps -o ppid= -p "$p" | tr -d ' ')
-echo "    1     0 /sbin/init"
-echo "$pp     1 sh"
-echo "$p $pp python3 x"
-''')
-                os.chmod(os.path.join(fakebin, 'ps'), 0o755)
-                pythonpath = os.path.join(tmp, 'pythonpath')
-                os.makedirs(pythonpath, exist_ok=True)
-                with open(os.path.join(pythonpath, 'sitecustomize.py'), 'w') as f:
-                    f.write('''import os
-import subprocess
-real = subprocess.run
-def run(args, *rest, **options):
-    if args and os.path.basename(str(args[0])) == 'ps':
-        out = (f'    1     0 /sbin/init\\n{os.getppid()}     1 sh\\n'
-               f'{os.getpid()} {os.getppid()} python3 x\\n')
-        return subprocess.CompletedProcess(args, 0, out, '')
-    return real(args, *rest, **options)
-subprocess.run = run
-''')
-                forge = {name: os.path.join(tmp, f'forge.{name}')
-                         for name in ('c4', 'e4', 'c5', 'e5', 'c6', 'e6', 'done')}
-                forged_ps = (f'env -u OPENCODE_JUNIOR_LAUNCHED -u OPENCODE_SESSION_ID '
-                             f'PATH={q(fakebin)}:$PATH '
-                             f'OPENCODE_BIN={q(os.path.join(tmp, "absent", "opencode"))} '
-                             f'{q(script)} start {q(tmp)} {q(brief)} --session ses_{"f" * 26}')
-                sitecustomize = (f'env -u OPENCODE_JUNIOR_LAUNCHED -u OPENCODE_SESSION_ID '
-                                 f'PYTHONPATH={q(pythonpath)} '
-                                 f'OPENCODE_BIN={q(os.path.join(tmp, "absent", "opencode"))} '
-                                 f'{q(script)} start {q(tmp)} {q(brief)} --session '
-                                 f'ses_{"f" * 26}')
-                tree = os.path.join(tmp, 'tree')
-                os.makedirs(os.path.join(tree, 'script'), exist_ok=True)
-                for name in os.listdir(os.path.join(ROOT, 'script')):
-                    if name != 'fixtures':
-                        os.symlink(os.path.join(ROOT, 'script', name),
-                                   os.path.join(tree, 'script', name))
-                os.symlink(os.path.join(ROOT, 'opencode'), os.path.join(tree, 'opencode'))
-                os.symlink(os.path.join(ROOT, 'agents'), os.path.join(tree, 'agents'))
-                stand_in_tree = os.path.join(tree, 'script', 'fixtures', 'opencode_junior')
-                os.makedirs(stand_in_tree, exist_ok=True)
-                os.symlink(os.path.join(tmp, 'absent', 'opencode'),
-                           os.path.join(stand_in_tree, 'fake_opencode'))
-                tree_start = (f'env -u OPENCODE_JUNIOR_LAUNCHED -u OPENCODE_SESSION_ID '
-                              f'OPENCODE_BIN={q(os.path.join(stand_in_tree, "fake_opencode"))} '
-                              f'{q(os.path.join(tree, "script", "opencode_junior"))} start '
-                              f'{q(tmp)} {q(brief)} --session ses_{"f" * 26}')
-                command = (f'{forged_ps} 2> {q(forge["e4"])}; echo $? > {q(forge["c4"])}; '
-                           f'{sitecustomize} 2> {q(forge["e5"])}; echo $? > {q(forge["c5"])}; '
-                           f'{tree_start} 2> {q(forge["e6"])}; echo $? > {q(forge["c6"])}; '
-                           f'touch {q(forge["done"])}')
-                r = run('start', tmp, brief, '--parent', 'none',
-                        FAKE_OPENCODE_SAY='Outcome: done', FAKE_OPENCODE_RUN=command,
-                        FAKE_OPENCODE_RUN_DONE=forge['done'])
-                expect('nest 4 a start with a forged ps first on PATH is refused',
-                       (r.returncode, first(forge['c4']), first(forge['e4'])),
-                       (0, '1', refused_start))
-                expect('nest 5 a start with a sitecustomize on PYTHONPATH is refused',
-                       (first(forge['c5']), first(forge['e5'])), ('1', refused_start))
-                expect('nest 6 a start through a tree of symbolic links to the checkout is '
-                       'refused', (first(forge['c6']), first(forge['e6'])),
-                       ('1', refused_start))
-
-                refused_error = 'provider.invalid-request no endpoint'
-                refused_env = dict(FAKE_OPENCODE_ERROR=refused_error,
-                                   FAKE_OPENCODE_EXPORT='1',
-                                   FAKE_OPENCODE_EXPORT_UNUSED='1')
-                r = run('start', tmp, brief, '--parent', 'none', '--detach',
-                        '--pull-request', 'o/r#9', **refused_env)
-                refused_session = session_of_text(r.stdout)
-                waited = run('wait', refused_session or 'ses_bad', '--timeout', '30')
-                mark = (read_state(session_path(refused_session, REFUSED_MARK))
-                        if refused_session else None)
-                expect('detach refused',
-                       (r.returncode, waited.returncode, waited.stdout.split('\n')[0],
-                        mark and mark.get('message')),
-                       (0, 0, f'junior {refused_session} refused o/r#9',
-                        'provider.invalid-request: no endpoint'))
-                line_run = run('start', tmp, brief, '--parent', 'none', '--line', **refused_env)
-                first_line = line_run.stdout.splitlines()[0] if line_run.stdout.splitlines() else ''
-                line_session = first_line.split()[1] if len(first_line.split()) > 1 else None
-                expect('start refused line',
-                       (line_run.returncode,
-                        re.sub(r'^(\S+) \S+ ', r'\1 <s> ', first_line, count=1)),
-                       (1, 'junior-engineer <s> refused - exit=1 · error '
-                           'provider.invalid-request: no endpoint'))
-                again = run('continue', tmp, line_session or 'ses_bad', message, '--line',
-                            **refused_env)
-                second_line = (again.stdout.splitlines()[0]
-                               if again.stdout.splitlines() else '')
-                expect('continue refused line',
-                       (again.returncode,
-                        second_line.split()[2] if len(second_line.split()) > 2 else None),
-                       (1, 'failed'))
-                V = 'ses_abcdef0123456789abcdef0123'
-                ids.mint(ledger, None, 'opencode', handle=V, model=FLASH, agent_type=AGENT)
-                normal = run('start', tmp, brief, '--session', V, '--line', **refused_env)
-                blocked_tmp = session_path(V, REFUSED_MARK) + '.tmp'
-                os.makedirs(blocked_tmp, exist_ok=True)
-                blocked = run('start', tmp, brief, '--session', V, '--line', **refused_env)
-                expect('refused mark unwritable',
-                       (blocked.returncode, blocked.stdout, blocked.stderr,
-                        os.path.isdir(blocked_tmp)),
-                       (normal.returncode, normal.stdout, normal.stderr, True))
+            def first(path):
+                """The first line of `path`, or '' when it is missing or empty."""
+                try:
+                    with open(path) as f:
+                        return f.readline().rstrip('\n')
+                except FileNotFoundError:
+                    return ''
+            try:
+                yield types.SimpleNamespace(
+                    fake=fake, script=script, S=S, T=T, U=U, tmp=tmp, brief=brief,
+                    message=message, env=env, pid_file=pid_file, ids=ids, ledger=ledger,
+                    agent_s=agent_s, run=run, continued_model=continued_model,
+                    set_model=set_model, first=first,
+                )
             finally:
                 for session in (S, T, U):
                     state = read_state(session_path(session, '.json'))
@@ -1186,18 +822,434 @@ subprocess.run = run
             os.environ['XDG_CACHE_HOME'] = previous_cache
 
 
-def selftest_seat_lanes(expect):
-    """A repo-owner seat that starts seat lanes: both counted, concurrent, bounded by per_owner,
-    never queued, held to the seat's repository and agent, and stopped when the seat ends or times
-    out; `--issue` outside a seat as an ordinary lane, refused inside a seat lane, and the proof
-    and guard at the start of an ordinary issue lane. Each numbered case is one `expect`."""
+def selftest_detach_1(expect):
+    """A detached start, its wait, its line and a sweep."""
+    with selftest_detach_fixtures() as f:
+        say = 'Outcome: done\\nAll gates pass.'
+        r = f.run('start', f.tmp, f.brief, '--session', f.S, '--detach', '--pull-request',
+                'o/r#1', FAKE_OPENCODE_SAY=say)
+        expect('detach 1', (r.returncode, r.stdout),
+               (0, f'session {f.S}\nstate {f.tmp}/agent_workflow/opencode/sessions/'
+                   f'{f.S}.json\n'))
+
+        r = f.run('wait', f.S, '--timeout', '30')
+        lines = r.stdout.split('\n')
+        expect('detach 2', (r.returncode, lines[0], 'Branch: unknown' in lines,
+                            'Commits: unknown..unknown' in lines),
+               (0, f'junior {f.S} done o/r#1', True, True))
+
+        state = read_state(session_path(f.S, '.json'))
+        r = f.run('wait', f.S, '--timeout', '30', '--line')
+        expect('wait line', (r.returncode, r.stdout), (0, line_report(state)))
+
+        expected = line_report({
+            'session': '<s>', 'status': 'ended', 'exit': 0,
+            'summary': 'head\n\nOutcome: done\nAll gates pass.\n',
+            'agent': AGENT, 'pull_request': None, 'repository': None})
+        r = f.run('start', f.tmp, f.brief, '--parent', 'none', '--line',
+                FAKE_OPENCODE_SAY=say)
+        expect('start line', (r.returncode,
+                              re.sub(r'^(\S+) \S+ ', r'\1 <s> ', r.stdout, count=1)),
+               (0, expected))
+
+        sweep_start = ('start', f.tmp, f.brief, '--parent', 'none', '--agent', SWEEP_ROLE,
+                       '--detach')
+        r = f.run(*sweep_start, FAKE_OPENCODE_SAY='Result: swept')
+        swept = session_of_text(r.stdout)
+        r2 = f.run('wait', swept or 'ses_bad', '--timeout', '30')
+        state = read_state(session_path(swept, '.json')) if swept else None
+        state = state or {}
+        expect('sweep state names no target',
+               (r.returncode, state.get('agent'),
+                [state.get(key, 'absent')
+                 for key in ('pull_request', 'repository', 'issue')],
+                r2.returncode, r2.stdout.split('\n')[0]),
+               (0, SWEEP_ROLE, [None, None, None], 0, f'sweep {swept} succeeded'))
+        r = f.run('wait', swept or 'ses_bad', '--timeout', '30', '--line')
+        expect('sweep line names no target', (r.returncode, r.stdout),
+               (0, f'shepherd {swept} ended - exit=0 \u00b7 swept\n'))
+
+        sweep_pid_file = os.path.join(f.tmp, 'sweep.pid')
+        r = f.run(*sweep_start, FAKE_OPENCODE_PID_FILE=sweep_pid_file)
+        running = session_of_text(r.stdout)
+        try:
+            r2 = f.run('wait', running or 'ses_bad', '--timeout', '0')
+            expect('sweep wait running', (r.returncode, r2.returncode, r2.stdout),
+                   (0, 2, f'sweep {running} running\n'))
+        finally:
+            # the launcher is this case's own; SIGTERM makes it end its stand-in too
+            if running and launcher_running(running):
+                for _ in range(200):
+                    if os.path.exists(sweep_pid_file):
+                        break
+                    time.sleep(0.05)
+                state = read_state(session_path(running, '.json'))
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.kill(state['launcher_pid'], signal.SIGTERM)
+                f.run('wait', running, '--timeout', '30')
+
+
+def selftest_detach_2(expect):
+    """Continues of a session from the wrong directory and a started state."""
+    with selftest_detach_fixtures() as f:
+        say = 'Outcome: done\nAll gates pass.'
+        f.run('start', f.tmp, f.brief, '--session', f.S, '--detach', '--pull-request',
+              'o/r#1', FAKE_OPENCODE_SAY=say)
+        f.run('wait', f.S, '--timeout', '30')
+        wrong = os.path.join(f.tmp, 'wrong-directory')
+        os.makedirs(wrong, exist_ok=True)
+        before_runs = read_state(session_path(f.S, '.json'))['runs']
+        r = f.run('continue', wrong, f.S, f.message, FAKE_OPENCODE_EXPORT='1',
+                FAKE_OPENCODE_EXPORT_DIRECTORY=os.path.realpath(f.tmp))
+        expect('detach 2a continue from the wrong directory is refused',
+               (r.returncode, r.stderr,
+                read_state(session_path(f.S, '.json'))['runs']),
+               (2, f'opencode_junior: no session {f.S} in {wrong}; its row records '
+                   f'dir={os.path.realpath(f.tmp)}\n', before_runs))
+        absent = 'ses_' + '6' * 26
+        r = f.run('continue', wrong, absent, f.message, FAKE_OPENCODE_EXPORT='1',
+                FAKE_OPENCODE_EXPORT_DIRECTORY=os.path.realpath(f.tmp))
+        expect('detach 2b continue with no row says so',
+               (r.returncode, r.stderr),
+               (2, f'opencode_junior: no session {absent} in {wrong}; no row exists for '
+                   f'the session\n'))
+
+        state = read_state(session_path(f.S, '.json'))
+        expect('detach 3', (state['runs'], state['status'], state['exit'],
+                            state['worktree'], state['owner']),
+               (1, 'ended', 0, os.path.realpath(f.tmp),
+                f'opencode@{local_host()}/{f.agent_s}'))
+
+        r = f.run('start', f.tmp, f.brief, '--session', f.S, '--detach', '--pull-request',
+                'o/r#1', FAKE_OPENCODE_SAY=say)
+        expect('detach 4', (r.returncode, r.stderr.startswith(
+            f'opencode_junior: session {f.S} already has a state file')), (1, True))
+
+        r = f.run('continue', f.tmp, f.S, f.message, '--detach', FAKE_OPENCODE_EXPORT='1',
+                FAKE_OPENCODE_SAY='Outcome: stopped\\nWhy.')
+        r2 = f.run('wait', f.S, '--timeout', '30')
+        state = read_state(session_path(f.S, '.json'))
+        expect('detach 5', (r.returncode, r2.returncode, r2.stdout.split('\n')[0],
+                            state['runs']),
+               (0, 0, f'junior {f.S} stopped o/r#1', 2))
+
+
+def selftest_detach_3(expect):
+    """A second session, its status row, a refused continue and a SIGTERM."""
+    with selftest_detach_fixtures() as f:
+        r = f.run('start', f.tmp, f.brief, '--session', f.T, '--detach', '--pull-request',
+                'o/r#2', FAKE_OPENCODE_EXPORT='1', FAKE_OPENCODE_PID_FILE=f.pid_file)
+        r2 = f.run('wait', f.T, '--timeout', '0')
+        expect('detach 6', (r.returncode, r2.returncode, r2.stdout),
+               (0, 2, f'junior {f.T} running o/r#2\n'))
+        r = f.run('status')
+        t_rows = [line for line in r.stdout.split('\n')
+                  if line.startswith(f'row {f.T} ')]
+        expect('detach 6a status row carries dir=',
+               (r.returncode, len(t_rows),
+                t_rows[0].endswith(f'dir={os.path.realpath(f.tmp)}') if t_rows else None),
+               (0, 1, True))
+
+        r = f.run('continue', f.tmp, f.T, f.message, '--detach', FAKE_OPENCODE_EXPORT='1')
+        expect('detach 7', (r.returncode, r.stderr.startswith(
+            f'opencode_junior: session {f.T} is still running')), (1, True))
+
+        for _ in range(200):
+            if os.path.exists(f.pid_file):
+                with open(f.pid_file) as stream:
+                    if stream.read():
+                        break
+            time.sleep(0.05)
+        state = read_state(session_path(f.T, '.json'))
+        os.kill(state['launcher_pid'], signal.SIGTERM)
+        r = f.run('wait', f.T, '--timeout', '30')
+        with open(f.pid_file) as stream:
+            pid = int(stream.read())
+        expect('detach 8', (r.returncode, r.stdout.split('\n')[0],
+                            'exit signal SIGTERM' in r.stdout.split('\n'), gone(pid)),
+               (0, f'junior {f.T} failed o/r#2', True, True))
+
+
+def selftest_detach_4(expect):
+    """A dead launcher continued, its model kept and the detach 11 cases."""
+    with selftest_detach_fixtures() as f:
+        p = subprocess.Popen(['true'])
+        p.wait()
+        write_state(session_path(f.U, '.json'),
+                    {'session': f.U, 'owner': 'opencode@h/' + f.U,
+                     'worktree': os.path.realpath(f.tmp), 'branch': '',
+                     'pull_request': 'o/r#3', 'model': FLASH, 'base': '',
+                     'runs': 1,
+                     'status': 'running', 'launcher_pid': p.pid,
+                     'started': '2026-12-13T00:00:00Z', 'ended': None, 'exit': None,
+                     'summary': None})
+        with open(session_path(f.U, '.json'), 'rb') as stream:
+            before = stream.read()
+        r = f.run('wait', f.U, '--timeout', '0')
+        with open(session_path(f.U, '.json'), 'rb') as stream:
+            after = stream.read()
+        lines = r.stdout.split('\n')
+        expect('detach 9', (r.returncode, lines[0],
+                            f'Junior: session {f.U}, owner opencode@h/{f.U}, '
+                            f'model {FLASH}, run 1, '
+                            'exit launcher gone' in lines, before == after),
+               (0, f'junior {f.U} failed o/r#3', True, True))
+
+        r = f.run('continue', f.tmp, f.U, f.message, '--detach', FAKE_OPENCODE_EXPORT='1',
+                FAKE_OPENCODE_SAY='Outcome: done')
+        r2 = f.run('wait', f.U, '--timeout', '30')
+        state = read_state(session_path(f.U, '.json'))
+        expect('detach 10', (r.returncode, r2.stdout.split('\n')[0], state['runs'],
+                             state['model']),
+               (0, f'junior {f.U} done o/r#3', 2, FLASH))
+
+        r = f.run('continue', f.tmp, f.U, f.message, '--detach', FAKE_OPENCODE_EXPORT='1',
+                FAKE_OPENCODE_EXPORT_NOTIME='1', FAKE_OPENCODE_SAY='Outcome: done')
+        r2 = f.run('wait', f.U, '--timeout', '30')
+        state = read_state(session_path(f.U, '.json'))
+        expect('detach 11', (r.returncode, r2.stdout.split('\n')[0], state['runs']),
+               (0, f'junior {f.U} done o/r#3', 3))
+
+        other = 'openrouter/deepseek/deepseek-v4.1-flash-1017'
+
+        f.set_model(other)
+        code, word = f.continued_model('--model', FLASH)
+        expect('detach 11a a continue passes a --model equal to the route',
+               (code, word, read_state(session_path(f.U, '.json'))['model']),
+               (0, FLASH, FLASH))
+        expect('detach 11b a continue without --model passes the session\'s model',
+               f.continued_model(), (0, FLASH))
+        f.set_model(other)
+        code, word = f.continued_model()
+        expect('detach 11c a continue without --model keeps a model that is not the route',
+               (code, word, read_state(session_path(f.U, '.json'))['model']),
+               (0, other, other))
+
+
+def selftest_detach_5(expect):
+    """Wait refusals and the refusal of --detach inside a lane session."""
+    with selftest_detach_fixtures() as f:
+        say = 'Outcome: done\nAll gates pass.'
+        f.run('start', f.tmp, f.brief, '--session', f.S, '--detach', '--pull-request',
+              'o/r#1', FAKE_OPENCODE_SAY=say)
+        f.run('wait', f.S, '--timeout', '30')
+        r = f.run('wait', 'ses_' + '0' * 26)
+        expect('detach 12', (r.returncode, r.stderr.startswith(
+            'opencode_junior: no detached session')), (1, True))
+
+        mixed = 'ses_4f3a2b1c0d9eAbCdEfGhIjKlMn'
+        r = f.run('wait', mixed, '--timeout', '0')
+        expect('detach 12a a mixed-case session id reaches the state-file check',
+               (r.returncode, r.stderr.startswith(
+                   f'opencode_junior: no detached session {mixed}\n')), (1, True))
+        for label, bad in (
+                ('detach 12b a malformed character is refused as bad session',
+                 'ses_' + '0' * 25 + '-'),
+                ('detach 12c a wrong-length id is refused as bad session', 'ses_bad')):
+            r = f.run('wait', bad, '--timeout', '0')
+            expect(label, (r.returncode, r.stderr.startswith(
+                f'opencode_junior: bad session {bad!r}\n')), (1, True))
+
+        r = f.run('start', f.tmp, f.brief, '--detach', '--pull-request', 'o/r#4',
+                '--session', 'ses_bad')
+        expect('detach 13', (r.returncode, r.stderr.startswith(
+            "opencode_junior: bad --session 'ses_bad'")), (1, True))
+        r = f.run('start', f.tmp, f.brief, '--detach', '--pull-request', 'o/r#4',
+                '--session', 'ses_' + 'e' * 26)
+        expect('detach 14', (r.returncode, r.stderr.startswith(
+            'opencode_junior: no opencode agent for session ses_' + 'e' * 26)), (1, True))
+
+        rows_before = len(f.ids.read_rows(f.ledger))
+        r = f.run('start', f.tmp, f.brief, '--detach', '--pull-request', 'o/r#5',
+                '--parent', f.agent_s, OPENCODE_JUNIOR_LAUNCHED='1',
+                FAKE_OPENCODE_SAY='Outcome: done')
+        expect('detach 15', (r.returncode, r.stderr.startswith(
+            'opencode_junior: --detach is refused inside a lane session: the detached '
+            'launcher dies with this tool call; launch the child from the session that '
+            'started this one'),
+            len(f.ids.read_rows(f.ledger)) - rows_before), (1, True, 0))
+
+        state_s = read_state(session_path(f.S, '.json'))
+        r = f.run('continue', f.tmp, f.S, f.message, '--detach', OPENCODE_JUNIOR_LAUNCHED='1',
+                FAKE_OPENCODE_EXPORT='1', FAKE_OPENCODE_SAY='Outcome: done')
+        after_s = read_state(session_path(f.S, '.json'))
+        expect('detach 16', (r.returncode, r.stderr.startswith(
+            'opencode_junior: --detach is refused inside a lane session:'),
+            after_s['runs']), (1, True, state_s['runs']))
+
+
+def selftest_detach_6(expect):
+    """Nested starts refused, including an orphan, a forged ps and a link tree."""
+    with selftest_detach_fixtures() as f:
+        q = shlex.quote
+        unset = (f'env -u OPENCODE_JUNIOR_LAUNCHED -u OPENCODE_SESSION_ID '
+                 f'OPENCODE_BIN={q(os.path.join(f.tmp, "absent", "opencode"))} {q(f.script)}')
+        nested_start = f'{unset} start {q(f.tmp)} {q(f.brief)} --session ses_{"f" * 26}'
+        nested_continue = f'{unset} continue {q(f.tmp)} {f.S} {q(f.message)} --detach'
+        refused_start = ('opencode_junior: start is refused inside a lane session: a '
+                         'session the launcher started cannot start another')
+        nest = {name: os.path.join(f.tmp, f'nest.{name}')
+                for name in ('marker', 'e1', 'c1', 'e2', 'c2', 'done')}
+        command = (f'echo "marker=${{OPENCODE_JUNIOR_LAUNCHED-unset}}" '
+                   f'> {q(nest["marker"])}; '
+                   f'{nested_start} 2> {q(nest["e1"])}; echo $? > {q(nest["c1"])}; '
+                   f'{nested_continue} 2> {q(nest["e2"])}; echo $? > {q(nest["c2"])}; '
+                   f'touch {q(nest["done"])}')
+        r = f.run('start', f.tmp, f.brief, '--parent', 'none',
+                FAKE_OPENCODE_SAY='Outcome: done', FAKE_OPENCODE_RUN=command,
+                FAKE_OPENCODE_RUN_DONE=nest['done'])
+        expect('nest 1 a start with both variables unset under a launcher is refused',
+               (r.returncode, f.first(nest['marker']), f.first(nest['c1']),
+                f.first(nest['e1'])),
+               (0, 'marker=1', '1', refused_start))
+        expect('nest 2 a continue --detach with both variables unset under a launcher '
+               'is refused', (f.first(nest['c2']), f.first(nest['e2'])),
+               ('1', 'opencode_junior: --detach is refused inside a lane session: the '
+                     'detached launcher dies with this tool call; launch the child from '
+                     'the session that started this one'))
+        orphan = {name: os.path.join(f.tmp, f'orphan.{name}')
+                  for name in ('e', 'c', 'done')}
+        command = (f'( sleep 1; {nested_start} 2> {q(orphan["e"])}; '
+                   f'echo $? > {q(orphan["c"])}; touch {q(orphan["done"])} ) '
+                   f'> /dev/null 2>&1 &')
+        r = f.run('start', f.tmp, f.brief, '--parent', 'none',
+                FAKE_OPENCODE_SAY='Outcome: done', FAKE_OPENCODE_RUN=command,
+                FAKE_OPENCODE_RUN_DONE=orphan['done'])
+        expect('nest 3 an orphaned start under a launcher on Linux is refused',
+               (r.returncode, f.first(orphan['c']), f.first(orphan['e'])),
+               (0, '1', refused_start))
+
+        fakebin = os.path.join(f.tmp, 'fakebin')
+        os.makedirs(fakebin, exist_ok=True)
+        with open(os.path.join(fakebin, 'ps'), 'w') as stream:
+            stream.write('''#!/bin/sh
+p=$PPID
+pp=$(/bin/ps -o ppid= -p "$p" | tr -d ' ')
+echo "    1     0 /sbin/init"
+echo "$pp     1 sh"
+echo "$p $pp python3 x"
+''')
+        os.chmod(os.path.join(fakebin, 'ps'), 0o755)
+        pythonpath = os.path.join(f.tmp, 'pythonpath')
+        os.makedirs(pythonpath, exist_ok=True)
+        with open(os.path.join(pythonpath, 'sitecustomize.py'), 'w') as stream:
+            stream.write('''import os
+import subprocess
+real = subprocess.run
+def run(args, *rest, **options):
+    if args and os.path.basename(str(args[0])) == 'ps':
+        out = (f'    1     0 /sbin/init\\n{os.getppid()}     1 sh\\n'
+               f'{os.getpid()} {os.getppid()} python3 x\\n')
+        return subprocess.CompletedProcess(args, 0, out, '')
+    return real(args, *rest, **options)
+subprocess.run = run
+''')
+        forge = {name: os.path.join(f.tmp, f'forge.{name}')
+                 for name in ('c4', 'e4', 'c5', 'e5', 'c6', 'e6', 'done')}
+        forged_ps = (f'env -u OPENCODE_JUNIOR_LAUNCHED -u OPENCODE_SESSION_ID '
+                     f'PATH={q(fakebin)}:$PATH '
+                     f'OPENCODE_BIN={q(os.path.join(f.tmp, "absent", "opencode"))} '
+                     f'{q(f.script)} start {q(f.tmp)} {q(f.brief)} --session ses_{"f" * 26}')
+        sitecustomize = (f'env -u OPENCODE_JUNIOR_LAUNCHED -u OPENCODE_SESSION_ID '
+                         f'PYTHONPATH={q(pythonpath)} '
+                         f'OPENCODE_BIN={q(os.path.join(f.tmp, "absent", "opencode"))} '
+                         f'{q(f.script)} start {q(f.tmp)} {q(f.brief)} --session '
+                         f'ses_{"f" * 26}')
+        tree = os.path.join(f.tmp, 'tree')
+        os.makedirs(os.path.join(tree, 'script'), exist_ok=True)
+        for name in os.listdir(os.path.join(ROOT, 'script')):
+            if name != 'fixtures':
+                os.symlink(os.path.join(ROOT, 'script', name),
+                           os.path.join(tree, 'script', name))
+        os.symlink(os.path.join(ROOT, 'opencode'), os.path.join(tree, 'opencode'))
+        os.symlink(os.path.join(ROOT, 'agents'), os.path.join(tree, 'agents'))
+        stand_in_tree = os.path.join(tree, 'script', 'fixtures', 'opencode_junior')
+        os.makedirs(stand_in_tree, exist_ok=True)
+        os.symlink(os.path.join(f.tmp, 'absent', 'opencode'),
+                   os.path.join(stand_in_tree, 'fake_opencode'))
+        tree_start = (f'env -u OPENCODE_JUNIOR_LAUNCHED -u OPENCODE_SESSION_ID '
+                      f'OPENCODE_BIN={q(os.path.join(stand_in_tree, "fake_opencode"))} '
+                      f'{q(os.path.join(tree, "script", "opencode_junior"))} start '
+                      f'{q(f.tmp)} {q(f.brief)} --session ses_{"f" * 26}')
+        command = (f'{forged_ps} 2> {q(forge["e4"])}; echo $? > {q(forge["c4"])}; '
+                   f'{sitecustomize} 2> {q(forge["e5"])}; echo $? > {q(forge["c5"])}; '
+                   f'{tree_start} 2> {q(forge["e6"])}; echo $? > {q(forge["c6"])}; '
+                   f'touch {q(forge["done"])}')
+        r = f.run('start', f.tmp, f.brief, '--parent', 'none',
+                FAKE_OPENCODE_SAY='Outcome: done', FAKE_OPENCODE_RUN=command,
+                FAKE_OPENCODE_RUN_DONE=forge['done'])
+        expect('nest 4 a start with a forged ps first on PATH is refused',
+               (r.returncode, f.first(forge['c4']), f.first(forge['e4'])),
+               (0, '1', refused_start))
+        expect('nest 5 a start with a sitecustomize on PYTHONPATH is refused',
+               (f.first(forge['c5']), f.first(forge['e5'])), ('1', refused_start))
+        expect('nest 6 a start through a tree of symbolic links to the checkout is '
+               'refused', (f.first(forge['c6']), f.first(forge['e6'])),
+               ('1', refused_start))
+
+
+def selftest_detach_7(expect):
+    """Refused starts, their line reports and an unwritable refused mark."""
+    with selftest_detach_fixtures() as f:
+        refused_error = 'provider.invalid-request no endpoint'
+        refused_env = dict(FAKE_OPENCODE_ERROR=refused_error,
+                           FAKE_OPENCODE_EXPORT='1',
+                           FAKE_OPENCODE_EXPORT_UNUSED='1')
+        r = f.run('start', f.tmp, f.brief, '--parent', 'none', '--detach',
+                '--pull-request', 'o/r#9', **refused_env)
+        refused_session = session_of_text(r.stdout)
+        waited = f.run('wait', refused_session or 'ses_bad', '--timeout', '30')
+        mark = (read_state(session_path(refused_session, REFUSED_MARK))
+                if refused_session else None)
+        expect('detach refused',
+               (r.returncode, waited.returncode, waited.stdout.split('\n')[0],
+                mark and mark.get('message')),
+               (0, 0, f'junior {refused_session} refused o/r#9',
+                'provider.invalid-request: no endpoint'))
+        line_run = f.run('start', f.tmp, f.brief, '--parent', 'none', '--line', **refused_env)
+        first_line = line_run.stdout.splitlines()[0] if line_run.stdout.splitlines() else ''
+        line_session = first_line.split()[1] if len(first_line.split()) > 1 else None
+        expect('start refused line',
+               (line_run.returncode,
+                re.sub(r'^(\S+) \S+ ', r'\1 <s> ', first_line, count=1)),
+               (1, 'junior-engineer <s> refused - exit=1 · error '
+                   'provider.invalid-request: no endpoint'))
+        again = f.run('continue', f.tmp, line_session or 'ses_bad', f.message, '--line',
+                    **refused_env)
+        second_line = (again.stdout.splitlines()[0]
+                       if again.stdout.splitlines() else '')
+        expect('continue refused line',
+               (again.returncode,
+                second_line.split()[2] if len(second_line.split()) > 2 else None),
+               (1, 'failed'))
+        V = 'ses_abcdef0123456789abcdef0123'
+        f.ids.mint(f.ledger, None, 'opencode', handle=V, model=FLASH, agent_type=AGENT)
+        normal = f.run('start', f.tmp, f.brief, '--session', V, '--line', **refused_env)
+        blocked_tmp = session_path(V, REFUSED_MARK) + '.tmp'
+        os.makedirs(blocked_tmp, exist_ok=True)
+        blocked = f.run('start', f.tmp, f.brief, '--session', V, '--line', **refused_env)
+        expect('refused mark unwritable',
+               (blocked.returncode, blocked.stdout, blocked.stderr,
+                os.path.isdir(blocked_tmp)),
+               (normal.returncode, normal.stdout, normal.stderr, True))
+
+
+# Names: selftest_seat_lanes_fixtures, selftest_seat_lanes_1 to selftest_seat_lanes_5 and the
+# parts seat-lanes-1 to seat-lanes-5 are provisional, minted 2026-12-30 (UTC) by
+# lane/1049-seat-lanes-claude-provider-detach.
+@contextlib.contextmanager
+def selftest_seat_lanes_fixtures():
+    """The fixtures of the seat-lanes cases: a temporary directory, a seat policy, a gh stand-in and
+    helpers that run the launcher."""
     script = os.path.abspath(__file__)
     agent_id = os.path.join(os.path.dirname(script), 'agent_id')
     q = shlex.quote
     names = ('XDG_CACHE_HOME', 'XDG_STATE_HOME', 'AGENT_WORKFLOW_ORCHESTRATOR')
     previous = {name: os.environ.get(name) for name in names}
+
     try:
         with tempfile.TemporaryDirectory() as tmp:
+
             os.environ['XDG_CACHE_HOME'] = tmp
             brief = os.path.join(tmp, 'brief.md')
             with open(brief, 'w') as f:
@@ -1335,534 +1387,101 @@ def selftest_seat_lanes(expect):
                 lane_start('o/other#1', '"$SEAT"', 'other'),
                 lane_start('o/r#10', other, 'parent'),
                 f'touch {q(done)}'])
+
+            refusal = ('opencode_junior: --issue starts a seat lane, which only a '
+                       'repo-owner seat may start')
+            proof_path = os.path.join(gh_bin, 'proof.json')
+
+            def set_proof(**changes):
+                with open(proof_path, 'w', encoding='utf-8') as f:
+                    json.dump(changes, f)
+
+            def clear_proof():
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(proof_path)
+
+            def state_files():
+                directory = os.path.dirname(session_path('x', '.json'))
+                try:
+                    return {name for name in os.listdir(directory) if name.endswith('.json')}
+                except FileNotFoundError:
+                    return set()
+
+            def ordinary_start():
+                return run('start', tmp, brief, '--agent', 'senior-engineer',
+                           '--parent', 'none', '--detach', '--issue', 'o/r#7',
+                           FAKE_OPENCODE_SAY='done')
+
+            orchestrator = load_orchestrator()
+            queue_state = orchestrator.default_state_path()
+
+            def issue_request(session):
+                return {'worktree': os.path.abspath(tmp),
+                        'brief': os.path.abspath(brief),
+                        'model': None, 'title': None, 'timeout': DEFAULT_TIMEOUT,
+                        'session': session, 'detach': True, 'pull_request': None,
+                        'parent': 'none', 'agent': 'senior-engineer',
+                        'repository': None, 'rank': None, 'line': False,
+                        'issue': 'o/r#7', 'swept_by': None, 'requested_by': None}
+
+            def enqueue_issue(session):
+                orchestrator.enqueue(queue_state, issue_request(session), 'none', 'o/r#7',
+                                     'test')
+
+            def start_issue():
+                r = ordinary_start()
+                session = session_of_text(r.stdout)
+                watched.append(session)
+                if session:
+                    run('wait', session, '--timeout', '30')
+                    give_up = time.monotonic() + 30
+                    while launcher_running(session) and time.monotonic() < give_up:
+                        time.sleep(0.05)
+                return r, session
+
+            def parse_message(*argv):
+                try:
+                    parse(['start', tmp, brief, '--agent', 'senior-engineer', '--parent',
+                           'x', *argv])
+                except Failure as err:
+                    return str(err)
+                return None
+
+            def parse_message_for(agent, *argv):
+                try:
+                    parse(['start', tmp, brief, '--agent', agent, '--parent', 'x', *argv])
+                except Failure as err:
+                    return str(err)
+                return None
+
+            def caller_message(child_words, state_path):
+                table = {500: (1, ['python3', 'x/opencode_junior', 'start', 'a', 'b']),
+                         600: (500, child_words)}
+                try:
+                    seat_of_caller('o/r#7', other, table=table, pid=600,
+                                   state_path=state_path)
+                except Failure as err:
+                    return f'opencode_junior: {err}'
+                return None
             try:
-                r = run('start', tmp, brief, '--agent', 'repo-owner', '--repository', 'o/r',
-                        '--parent', 'none', '--detach', FAKE_OPENCODE_SAY='done',
-                        FAKE_OPENCODE_RUN=f'sh {q(seat)}', FAKE_OPENCODE_RUN_DONE=done)
-                seat_session = session_of_text(r.stdout)
-                watched.append(seat_session)
-                rw = run('wait', seat_session, '--timeout', '60')
-                seat_uuid = first('seat')
-                lanes = {n: session_of_text(text(f's{n}.out')) for n in (7, 8)}
-                watched.extend(lanes.values())
-                lane_waits = {n: run('wait', session, '--timeout', '30') if session else None
-                              for n, session in lanes.items()}
-                final = run('status')
-                owner = f'opencode@{host}/{seat_uuid}'
-                lane_rows = {n: [line for line in text('status1').split('\n')
-                                 if line.startswith(f'row {lanes[n]} ')
-                                 and f' owner={owner} lane=o/r#{n} ' in line]
-                             for n in (7, 8)}
-
-                expect('seat lane 1 before any lane the seat alone is counted',
-                       first('status0'), 'slots 1/4')
-                expect('seat lane 2 the second lane starts while the first still runs',
-                       (first('s7.code'), first('s8.code'), bool(lanes[7] and lanes[8]),
-                        first('w7.code'), first('w7.out')),
-                       ('0', '0', True, '2', f'lane {lanes[7]} running o/r#7'))
-                expect('seat lane 3 both lanes are rows owned by the seat',
-                       (first('status1'), [len(rows) for rows in lane_rows.values()]),
-                       ('slots 3/4', [1, 1]))
-                expect('seat lane 4 a third lane is refused at per_owner and not queued',
-                       (first('s9.code'), first('s9.err'), first('status2'),
-                        'queue 0' in text('status2').split('\n')),
-                       ('1', f'opencode_junior: not admitted (per_owner cap 2/2 for {owner}); '
-                             f'a seat lane is never queued', 'slots 3/4', True))
-                admitted_claim = claims().get('o/r#9', [])
-                expect('claim issue: a start refused at admission still claimed',
-                       (len(admitted_claim),
-                        bool(admitted_claim) and (
-                            f'<!-- fleet-claim: kind=issue target=o/r#9 fleet={fleet} -->'
-                            in admitted_claim[0].get('body', '')),
-                        admitted_claim[0].get('user') if admitted_claim else None),
-                       (1, True, {'login': 'member', 'type': 'User'}))
-                expect('seat lane 5 another repository is refused',
-                       (first('other.code'), first('other.err')),
-                       ('1', "opencode_junior: --issue o/other#1 is not this seat's "
-                             'repository o/r'))
-                expect('seat lane 6 another parent is refused',
-                       (first('parent.code'), first('parent.err')),
-                       ('1', f"opencode_junior: a seat lane needs --parent {seat_uuid}, the "
-                             f"seat's own agent"))
-                lane_lines = {}
-                for n, w in lane_waits.items():
-                    lines = w.stdout.split('\n') if w else ['']
-                    lane_lines[n] = (w.returncode if w else None, lines[0],
-                                     any(line.startswith(f'Lane: session {lanes[n]},')
-                                         and 'exit signal SIGTERM' in line for line in lines))
-                pids = [launcher_of(session) for session in lanes.values()]
-                expect('seat lane 7 the seat ends and stops both lanes',
-                       (rw.returncode, rw.stdout.split('\n')[0], lane_lines,
-                        final.stdout.split('\n')[0],
-                        [alive(pid) for pid in pids if isinstance(pid, int)]),
-                       (0, f'repo-owner {seat_session} succeeded o/r',
-                        {7: (0, f'lane {lanes[7]} failed o/r#7', True),
-                         8: (0, f'lane {lanes[8]} failed o/r#8', True)}, 'slots 0/4',
-                        [False, False]))
-
-                refusal = ('opencode_junior: --issue starts a seat lane, which only a '
-                           'repo-owner seat may start')
-                proof_path = os.path.join(gh_bin, 'proof.json')
-
-                def set_proof(**changes):
-                    with open(proof_path, 'w', encoding='utf-8') as f:
-                        json.dump(changes, f)
-
-                def clear_proof():
-                    with contextlib.suppress(FileNotFoundError):
-                        os.unlink(proof_path)
-
-                def state_files():
-                    directory = os.path.dirname(session_path('x', '.json'))
-                    try:
-                        return {name for name in os.listdir(directory) if name.endswith('.json')}
-                    except FileNotFoundError:
-                        return set()
-
-                def ordinary_start():
-                    return run('start', tmp, brief, '--agent', 'senior-engineer',
-                               '--parent', 'none', '--detach', '--issue', 'o/r#7',
-                               FAKE_OPENCODE_SAY='done')
-
-                r = ordinary_start()
-                ordinary = session_of_text(r.stdout)
-                watched.append(ordinary)
-                if ordinary:
-                    run('wait', ordinary, '--timeout', '30')
-                    give_up = time.monotonic() + 30
-                    while launcher_running(ordinary) and time.monotonic() < give_up:
-                        time.sleep(0.05)
-                ordinary_state = (read_state(session_path(ordinary, '.json'))
-                                  if ordinary else None)
-                expect('seat lane 8 --issue outside a seat is an ordinary lane',
-                       (r.returncode, bool(ordinary), ordinary_state is not None
-                        and ordinary_state.get('seat_session') is None),
-                       (0, True, True))
-
-                with open(policy, encoding='utf-8') as f:
-                    previous_policy = f.read()
-                with open(policy, 'w', encoding='utf-8') as f:
-                    f.write(previous_policy + '\n[pass]\nstart_backlog = false\n')
-                set_proof(status='Backlog')
-                r = ordinary_start()
-                backlog_refused = (r.returncode, r.stderr.split('\n')[0])
-                with open(policy, 'w', encoding='utf-8') as f:
-                    f.write(previous_policy)
-                set_proof(status='Backlog')
-                r = ordinary_start()
-                backlog = session_of_text(r.stdout)
-                watched.append(backlog)
-                if backlog:
-                    run('wait', backlog, '--timeout', '30')
-                    give_up = time.monotonic() + 30
-                    while launcher_running(backlog) and time.monotonic() < give_up:
-                        time.sleep(0.05)
-                backlog_state = (read_state(session_path(backlog, '.json'))
-                                 if backlog else None)
-                clear_proof()
-                with open(policy, 'w', encoding='utf-8') as f:
-                    f.write(previous_policy)
-                expect('launcher issue start: start_backlog false refuses a Backlog issue',
-                       (backlog_refused, r.returncode, bool(backlog),
-                        backlog_state is not None and backlog_state.get('issue') == 'o/r#7'),
-                       ((2, 'opencode_junior: senior refused: it is in Backlog'), 0, True, True))
-
-                set_proof(listed=False)
-                before = state_files()
-                r = ordinary_start()
-                clear_proof()
-                expect('launcher issue start: the proof refuses at the start',
-                       (r.returncode, r.stderr.split('\n')[0], state_files() == before,
-                        session_of_text(r.stdout)),
-                       (2, 'opencode_junior: senior refused: it is not an open issue',
-                        True, None))
-
-                set_proof(events=[{'event': 'labeled'}])
-                before = state_files()
-                r = ordinary_start()
-                clear_proof()
-                expect('launcher issue start: a proof that cannot be read refuses',
-                       (r.returncode, r.stderr.split('\n')[0], state_files() == before,
-                        session_of_text(r.stdout)),
-                       (2, 'opencode_junior: senior refused: o/r#7: a timeline event is malformed',
-                        True, None))
-
-                other_session = 'ses_' + 'b' * 26
-                sessions_dir = os.path.dirname(session_path('x', '.json'))
-                os.makedirs(sessions_dir, exist_ok=True)
-                state_disk = session_path(other_session, '.json')
-                lock_disk = session_path(other_session, '.lock')
-                running = {'session': other_session, 'owner': f'opencode@{host}/{other}',
-                           'agent': 'senior-engineer', 'issue': 'o/r#7',
-                           'pull_request': None, 'status': 'running'}
-                second = ('opencode_junior: senior refused: a senior already runs or waits on '
-                          'o/r#7')
-                with open(state_disk, 'w', encoding='utf-8') as f:
-                    json.dump(running, f)
-                lock_fd = os.open(lock_disk, os.O_RDWR | os.O_CREAT, 0o600)
-                fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                try:
-                    r_state = ordinary_start()
-                finally:
-                    fcntl.flock(lock_fd, fcntl.LOCK_UN)
-                    os.close(lock_fd)
-                    os.unlink(state_disk)
-                    os.unlink(lock_disk)
-                orchestrator = load_orchestrator()
-                queue_state = orchestrator.default_state_path()
-                with orchestrator.locked(queue_state):
-                    saved_queue_state = orchestrator.load_state(queue_state)
-                    queued_entry = {'args': {'session': other_session,
-                                             'agent': 'senior-engineer',
-                                             'issue': 'o/r#7', 'pull_request': None},
-                                    'owner': 'o', 'lane': 'o/r#7', 'reason': 'test',
-                                    'position': 1}
-                    orchestrator.save_state(
-                        queue_state, dict(saved_queue_state,
-                                          queue=[*saved_queue_state['queue'], queued_entry]))
-                try:
-                    r_queued = ordinary_start()
-                finally:
-                    orchestrator.save_state(queue_state, saved_queue_state)
-                seat_blocked_done = os.path.join(tmp, 'seat-blocked.done')
-                blocked_seat = write_script('blocked-seat.sh', [
-                    seat_line, lane_start('o/r#7', '"$SEAT"', 'blocked'),
-                    f'touch {q(seat_blocked_done)}'])
-                with open(state_disk, 'w', encoding='utf-8') as f:
-                    json.dump(running, f)
-                lock_fd = os.open(lock_disk, os.O_RDWR | os.O_CREAT, 0o600)
-                fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                try:
-                    r_blocked = run('start', tmp, brief, '--agent', 'repo-owner',
-                                    '--repository', 'o/r', '--parent', 'none', '--detach',
-                                    FAKE_OPENCODE_SAY='done',
-                                    FAKE_OPENCODE_RUN=f'sh {q(blocked_seat)}',
-                                    FAKE_OPENCODE_RUN_DONE=seat_blocked_done)
-                    blocked_seat_session = session_of_text(r_blocked.stdout)
-                    watched.append(blocked_seat_session)
-                    if blocked_seat_session:
-                        run('wait', blocked_seat_session, '--timeout', '60')
-                finally:
-                    fcntl.flock(lock_fd, fcntl.LOCK_UN)
-                    os.close(lock_fd)
-                    os.unlink(state_disk)
-                    os.unlink(lock_disk)
-                expect('launcher issue start: a second start is refused',
-                       (r_state.returncode, r_state.stderr.split('\n')[0],
-                        r_queued.returncode, r_queued.stderr.split('\n')[0],
-                        first('blocked.code'), first('blocked.err')),
-                       (2, second, 2, second, '2', second))
-
-                write_running = {'path': state_disk, 'state': running}
-                set_proof(write_state=write_running)
-                lock_fd = os.open(lock_disk, os.O_RDWR | os.O_CREAT, 0o600)
-                fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                try:
-                    r_appears = ordinary_start()
-                finally:
-                    clear_proof()
-                    fcntl.flock(lock_fd, fcntl.LOCK_UN)
-                    os.close(lock_fd)
-                    with contextlib.suppress(FileNotFoundError):
-                        os.unlink(state_disk)
-                    with contextlib.suppress(FileNotFoundError):
-                        os.unlink(lock_disk)
-                expect('launcher issue start: a state that appears during the proof refuses',
-                       (r_appears.returncode, r_appears.stderr.split('\n')[0]),
-                       (2, second))
-
-                def issue_request(session):
-                    return {'worktree': os.path.abspath(tmp),
-                            'brief': os.path.abspath(brief),
-                            'model': None, 'title': None, 'timeout': DEFAULT_TIMEOUT,
-                            'session': session, 'detach': True, 'pull_request': None,
-                            'parent': 'none', 'agent': 'senior-engineer',
-                            'repository': None, 'rank': None, 'line': False,
-                            'issue': 'o/r#7', 'swept_by': None, 'requested_by': None}
-
-                def enqueue_issue(session):
-                    orchestrator.enqueue(queue_state, issue_request(session), 'none', 'o/r#7',
-                                         'test')
-
-                refused_drain_session = 'ses_' + 'c' * 26
-                sound_drain_session = 'ses_' + 'd' * 26
-                set_proof(listed=False)
-                before = state_files()
-                enqueue_issue(refused_drain_session)
-                r_refused = run('drain', FAKE_OPENCODE_SAY='done')
-                clear_proof()
-                refused_output = (r_refused.returncode,
-                                  'opencode_junior: dropped the queued start of o/r#7: '
-                                  'senior refused: it is not an open issue' in r_refused.stderr,
-                                  state_files() == before,
-                                  orchestrator.snapshot(queue_state)['queue'] == [],
-                                  session_of_text(r_refused.stdout))
-                enqueue_issue(sound_drain_session)
-                r_sound = run('drain', FAKE_OPENCODE_SAY='done')
-                started = session_of_text(r_sound.stdout)
-                watched.append(started)
-                if started:
-                    run('wait', started, '--timeout', '30')
-                    give_up = time.monotonic() + 30
-                    while launcher_running(started) and time.monotonic() < give_up:
-                        time.sleep(0.05)
-                sound_state = read_state(session_path(started, '.json')) if started else None
-                expect('launcher issue start: drain asks the proof again',
-                       (refused_output, r_sound.returncode, started == sound_drain_session,
-                        sound_state is not None and sound_state.get('issue') == 'o/r#7'
-                        and sound_state.get('seat_session') is None),
-                       ((0, True, True, True, None), 0, True, True))
-
-                def start_issue():
-                    r = ordinary_start()
-                    session = session_of_text(r.stdout)
-                    watched.append(session)
-                    if session:
-                        run('wait', session, '--timeout', '30')
-                        give_up = time.monotonic() + 30
-                        while launcher_running(session) and time.monotonic() < give_up:
-                            time.sleep(0.05)
-                    return r, session
-
-                clear_claims()
-                r, session = start_issue()
-                comments7 = claims().get('o/r#7', [])
-                expect('claim issue',
-                       (r.returncode, bool(session), len(comments7),
-                        bool(comments7) and (
-                            f'<!-- fleet-claim: kind=issue target=o/r#7 fleet={fleet} -->'
-                            in comments7[0].get('body', '')),
-                        comments7[0].get('user') if comments7 else None),
-                       (0, True, 1, True, {'login': 'member', 'type': 'User'}))
-
-                clear_claims()
-                put_claims({'o/r#7': [claim_comment('o/r#7', fleet, 30)]})
-                r, session = start_issue()
-                expect('claim issue: own live claim posts nothing',
-                       (r.returncode, bool(session), len(claims().get('o/r#7', []))),
-                       (0, True, 1))
-
-                clear_claims()
-                put_claims({'o/r#7': [claim_comment('o/r#7', 'other', 30)]})
-                before_states = state_files()
-                before_rows = len(ids.read_rows(ledger))
-                before_claims = claims()
-                r = ordinary_start()
-                expect('claim issue: another fleet refuses',
-                       (r.returncode, r.stderr.split('\n')[0], session_of_text(r.stdout),
-                        state_files() == before_states, len(ids.read_rows(ledger)) - before_rows,
-                        claims() == before_claims),
-                       (2, 'opencode_junior: claim refused: issue o/r#7 is claimed by other',
-                        None, True, 0, True))
-
-                clear_claims()
-                put_claims({'o/r#7': [claim_comment('o/r#7', 'other', 61)]})
-                r, session = start_issue()
-                expect('claim issue: stale claim is ignored',
-                       (r.returncode, bool(session), len(claims().get('o/r#7', []))),
-                       (0, True, 2))
-
-                clear_claims()
-                fail_path = os.path.join(gh_bin, 'gh-fails')
-                with open(fail_path, 'w'):
-                    pass
-                before_states = state_files()
-                try:
-                    r = ordinary_start()
-                finally:
-                    with contextlib.suppress(FileNotFoundError):
-                        os.unlink(fail_path)
-                expect('claim read failure refuses',
-                       (r.returncode,
-                        r.stderr.split('\n')[0].startswith(
-                            'opencode_junior: claim refused: issue o/r#7: '),
-                        session_of_text(r.stdout), state_files() == before_states),
-                       (2, True, None, True))
-
-                junior_done = os.path.join(tmp, 'junior.done')
-                forged_home = os.path.join(tmp, 'forged')
-                previous_home = os.environ.get('XDG_STATE_HOME')
-                os.environ['XDG_STATE_HOME'] = forged_home
-                forged_path = load_orchestrator().default_state_path()
-                os.environ['XDG_STATE_HOME'] = previous_home
-                forger = write_script('forge.py', [
-                    'import json, os, sys',
-                    "launcher = json.load(open(sys.argv[1]))['launcher_pid']",
-                    "now = sys.argv[3]",
-                    "row = {'session': sys.argv[4], 'owner': 'repo-owner:o/r', 'lane': 'o/r',",
-                    "       'pid': launcher, 'started': now, 'heartbeat': now}",
-                    'os.makedirs(os.path.dirname(sys.argv[2]), exist_ok=True)',
-                    "json.dump({'rows': [row], 'queue': [], 'last_prune': None},",
-                    "          open(sys.argv[2], 'w'))"])
-                junior_state = session_path('SESSIONID', '.json').replace(
-                    'SESSIONID', '$FAKE_OPENCODE_SESSION')
-                junior = write_script('junior.sh', [
-                    f'JUNIOR=$({q(agent_id)} show "$FAKE_OPENCODE_SESSION" | '
-                    "awk '$1==\"agent\"{print $2; exit}')",
-                    f'python3 -I {q(forger)} "{junior_state}" {q(forged_path)} {q(utc_now())} '
-                    '"$FAKE_OPENCODE_SESSION"',
-                    lane_start('o/r#7', '"$JUNIOR"', 'forged',
-                               f'{unset} XDG_STATE_HOME={q(forged_home)}'),
-                    lane_start('o/r#7', 'none', 'junior'), f'touch {q(junior_done)}'])
-                r = run('start', tmp, brief, '--parent', 'none', '--detach', '--pull-request',
-                        'o/r#3', FAKE_OPENCODE_SAY='done', FAKE_OPENCODE_RUN=f'sh {q(junior)}',
-                        FAKE_OPENCODE_RUN_DONE=junior_done)
-                junior_session = session_of_text(r.stdout)
-                watched.append(junior_session)
-                if junior_session:
-                    run('wait', junior_session, '--timeout', '30')
-                expect('seat lane 9 --issue under a launcher that is not a seat is refused',
-                       (first('junior.code'), first('junior.err')), ('1', refusal))
-                watched.append(session_of_text(text('forged.out')))
-                expect('seat lane 15 a forged orchestrator state does not make a junior a seat',
-                       (first('forged.code'), first('forged.err')), ('1', refusal))
-
-                def parse_message(*argv):
-                    try:
-                        parse(['start', tmp, brief, '--agent', 'senior-engineer', '--parent',
-                               'x', *argv])
-                    except Failure as err:
-                        return str(err)
-                    return None
-
-                def parse_message_for(agent, *argv):
-                    try:
-                        parse(['start', tmp, brief, '--agent', agent, '--parent', 'x', *argv])
-                    except Failure as err:
-                        return str(err)
-                    return None
-
-                expect('seat lane 10 the parser refuses a malformed seat lane start',
-                       (parse_message('--issue', 'o/r#7'),
-                        parse_message_for('junior-engineer', '--issue', 'o/r#7', '--detach'),
-                        parse_message('--issue', 'o/r#7', '--pull-request', 'o/r#1'),
-                        parse_message('--issue', 'bad')),
-                       (None, '--issue needs --agent senior-engineer or --agent lane',
-                        '--issue names a seat lane; drop --pull-request, --repository and '
-                        '--session', "bad --issue 'bad'"))
-
-                timeout_done = os.path.join(tmp, 'timeout.done')
-                timeout_seat = write_script('timeout.sh', [
-                    seat_line, lane_start('o/t#1', '"$SEAT"', 't1', unset),
-                    f'touch {q(timeout_done)}'])
-                r = run('start', tmp, brief, '--agent', 'repo-owner', '--repository', 'o/t',
-                        '--parent', 'none', '--detach', '--timeout', '5',
-                        FAKE_OPENCODE_PID_FILE=os.path.join(out, 'timeout.pid'),
-                        FAKE_OPENCODE_RUN=f'sh {q(timeout_seat)}',
-                        FAKE_OPENCODE_RUN_DONE=timeout_done)
-                timeout_session = session_of_text(r.stdout)
-                watched.append(timeout_session)
-                rw = run('wait', timeout_session, '--timeout', '60') if timeout_session else None
-                t_lane = session_of_text(text('t1.out'))
-                watched.append(t_lane)
-                lw = run('wait', t_lane, '--timeout', '30') if t_lane else None
-                after = run('status')
-                expect('seat lane 11 a seat that times out stops its lane',
-                       (rw.stdout.split('\n')[0] if rw else None,
-                        any(line.startswith('Lane: ') and 'exit signal SIGTERM' in line
-                            for line in (lw.stdout.split('\n') if lw else [])),
-                        any(f'row {t_lane} ' in line for line in after.stdout.split('\n'))),
-                       (f'repo-owner {timeout_session} failed o/t', True, False))
-
-                expect('seat lane 12 a seat lane cannot start a lane',
-                       (first('nested.code'), first('nested.err')), ('1', refusal))
-
-                gone_state = os.path.join(tmp, 'gone-state.json')
-                orchestrator = load_orchestrator()
-                orchestrator.save_state(gone_state, {
-                    'rows': [{'session': 'ses_' + 'e' * 26, 'owner': 'repo-owner:o/r',
-                              'lane': 'o/r', 'pid': 500, 'started': utc_now(),
-                              'heartbeat': utc_now()}],
-                    'queue': [], 'last_prune': None})
-                def caller_message(child_words, state_path):
-                    table = {500: (1, ['python3', 'x/opencode_junior', 'start', 'a', 'b']),
-                             600: (500, child_words)}
-                    try:
-                        seat_of_caller('o/r#7', other, table=table, pid=600,
-                                       state_path=state_path)
-                    except Failure as err:
-                        return f'opencode_junior: {err}'
-                    return None
-
-                gone = 'ses_' + 'e' * 26
-                expect('seat lane 13 a seat that is gone is refused',
-                       caller_message(['opencode', 'run', '--standalone', '--agent', 'repo-owner',
-                                       '--format', 'json', '--session', gone], gone_state),
-                       refusal)
-                held = 'ses_' + 'f' * 26
-                held_state = os.path.join(tmp, 'held-state.json')
-                orchestrator.save_state(held_state, {
-                    'rows': [{'session': held, 'owner': 'repo-owner:o/r', 'lane': 'o/r',
-                              'pid': 500, 'started': utc_now(), 'heartbeat': utc_now()}],
-                    'queue': [], 'last_prune': None})
-                fd = take_lock(session_path(held, '.lock'))
-                try:
-                    message = caller_message(['opencode', 'run', '--standalone', '--agent',
-                                              'senior-engineer', '--format', 'json',
-                                              '--session', held], held_state)
-                    other_seat = 'ses_' + 'd' * 26
-                    other_message = caller_message(
-                        ['opencode', 'run', '--standalone', '--agent', 'repo-owner', '--format',
-                         'json', '--session', other_seat], held_state)
-                    placed = ['opencode', 'run', '--standalone', '--agent', 'senior-engineer',
-                              '--format', 'json', '--session', held, '--title',
-                              '--agent repo-owner --session ' + held]
-                    shell = ['sh', '-c', '--agent repo-owner --session ' + held]
-                    split = placed[:9] + ['--agent', 'repo-owner', '--session', held]
-                    split_shell = ['sh', '-c', '--agent', 'repo-owner', '--session', held]
-                    misplaced = tuple(caller_message(words, held_state)
-                                      for words in (placed, shell, split, split_shell))
-                finally:
-                    os.close(fd)
-                expect('seat lane 14 a launcher child that is not a seat is refused', message,
-                       refusal)
-                expect('seat lane 17 a row of another session is refused', other_message, refusal)
-                expect('seat lane 18 a seat\'s words out of place are refused', misplaced,
-                       (refusal,) * 4)
-
-                signal_done = os.path.join(tmp, 'signal.done')
-                signal_seat = write_script('signal.sh', [
-                    seat_line, pr_lane_start('o/s#2', '"$SEAT"', 'sg2', unset),
-                    lane_start('o/s#1', '"$SEAT"', 'sg1', unset),
-                    f'touch {q(signal_done)}'])
-                r = run('start', tmp, brief, '--agent', 'repo-owner', '--repository', 'o/s',
-                        '--parent', 'none', '--detach',
-                        FAKE_OPENCODE_PID_FILE=os.path.join(out, 'signal.pid'),
-                        FAKE_OPENCODE_RUN=f'sh {q(signal_seat)}',
-                        FAKE_OPENCODE_RUN_DONE=signal_done)
-                signal_session = session_of_text(r.stdout)
-                watched.append(signal_session)
-                s_lane = None
-                give_up = time.monotonic() + 30
-                while time.monotonic() < give_up:
-                    s_lane = session_of_text(text('sg1.out'))
-                    if s_lane:
-                        break
-                    time.sleep(0.1)
-                watched.append(s_lane)
-                s_pr_lane = session_of_text(text('sg2.out'))
-                watched.append(s_pr_lane)
-                seat_pid = launcher_of(signal_session)
-                if seat_pid:
-                    os.kill(seat_pid, signal.SIGTERM)
-                rw = run('wait', signal_session, '--timeout', '60') if signal_session else None
-                lw = run('wait', s_lane, '--timeout', '30') if s_lane else None
-                pr_wait = (run('wait', s_pr_lane, '--timeout', '30')
-                           if s_pr_lane else None)
-                after = run('status')
-                expect('seat lane 16 a seat stopped by SIGTERM stops its lane',
-                       (rw.stdout.split('\n')[0] if rw else None,
-                        any(line.startswith('Lane: ') and 'exit signal SIGTERM' in line
-                            for line in (lw.stdout.split('\n') if lw else [])),
-                        any(f'row {s_lane} ' in line for line in after.stdout.split('\n'))),
-                       (f'repo-owner {signal_session} failed o/s', True, False))
-                expect('seat lane 19 a seat stopped by SIGTERM stops its lane on a pull request',
-                       (pr_wait.stdout.split('\n')[0] if pr_wait else None,
-                        any('exit signal SIGTERM' in line
-                            for line in (pr_wait.stdout.split('\n') if pr_wait else [])),
-                        any(line.startswith(f'row {s_pr_lane} ')
-                            for line in after.stdout.split('\n'))),
-                       (f'senior-engineer {s_pr_lane} failed o/s#2', True, False))
+                yield types.SimpleNamespace(
+                    script=script, agent_id=agent_id, q=q, tmp=tmp, brief=brief, policy=policy,
+                    env=env, gh_bin=gh_bin, ids=ids, ledger=ledger, other=other, out=out,
+                    host=host, watched=watched, fleet_claim=fleet_claim, fleet=fleet,
+                    claims=claims, put_claims=put_claims, clear_claims=clear_claims,
+                    stamp_of=stamp_of, claim_comment=claim_comment, run=run, text=text,
+                    first=first, launcher_of=launcher_of, mark=mark, unset=unset, nested=nested,
+                    lane_start=lane_start, pr_lane_start=pr_lane_start, status=status, who=who,
+                    seat_line=seat_line, write_script=write_script, done=done,
+                    lane7_done=lane7_done, lane7=lane7, own_run=own_run, session7=session7,
+                    wait_call=wait_call, wait7=wait7, seat=seat, refusal=refusal,
+                    proof_path=proof_path, set_proof=set_proof, clear_proof=clear_proof,
+                    state_files=state_files, ordinary_start=ordinary_start,
+                    orchestrator=orchestrator, queue_state=queue_state,
+                    issue_request=issue_request, enqueue_issue=enqueue_issue,
+                    start_issue=start_issue, parse_message=parse_message,
+                    parse_message_for=parse_message_for, caller_message=caller_message,
+                )
             finally:
                 for session in watched:
                     pid = launcher_of(session)
@@ -1882,6 +1501,477 @@ def selftest_seat_lanes(expect):
                 os.environ.pop(name, None)
             else:
                 os.environ[name] = value
+
+
+def selftest_seat_lanes_1(expect):
+    """A repo-owner seat that starts, counts and stops its seat lanes."""
+    with selftest_seat_lanes_fixtures() as f:
+        r = f.run('start', f.tmp, f.brief, '--agent', 'repo-owner', '--repository', 'o/r',
+                '--parent', 'none', '--detach', FAKE_OPENCODE_SAY='done',
+                FAKE_OPENCODE_RUN=f'sh {f.q(f.seat)}', FAKE_OPENCODE_RUN_DONE=f.done)
+        seat_session = session_of_text(r.stdout)
+        f.watched.append(seat_session)
+        rw = f.run('wait', seat_session, '--timeout', '60')
+        seat_uuid = f.first('seat')
+        lanes = {n: session_of_text(f.text(f's{n}.out')) for n in (7, 8)}
+        f.watched.extend(lanes.values())
+        lane_waits = {n: f.run('wait', session, '--timeout', '30') if session else None
+                      for n, session in lanes.items()}
+        final = f.run('status')
+        owner = f'opencode@{f.host}/{seat_uuid}'
+        lane_rows = {n: [line for line in f.text('status1').split('\n')
+                         if line.startswith(f'row {lanes[n]} ')
+                         and f' owner={owner} lane=o/r#{n} ' in line]
+                     for n in (7, 8)}
+
+        expect('seat lane 1 before any lane the seat alone is counted',
+               f.first('status0'), 'slots 1/4')
+        expect('seat lane 2 the second lane starts while the first still runs',
+               (f.first('s7.code'), f.first('s8.code'), bool(lanes[7] and lanes[8]),
+                f.first('w7.code'), f.first('w7.out')),
+               ('0', '0', True, '2', f'lane {lanes[7]} running o/r#7'))
+        expect('seat lane 3 both lanes are rows owned by the seat',
+               (f.first('status1'), [len(rows) for rows in lane_rows.values()]),
+               ('slots 3/4', [1, 1]))
+        expect('seat lane 4 a third lane is refused at per_owner and not queued',
+               (f.first('s9.code'), f.first('s9.err'), f.first('status2'),
+                'queue 0' in f.text('status2').split('\n')),
+               ('1', f'opencode_junior: not admitted (per_owner cap 2/2 for {owner}); '
+                     f'a seat lane is never queued', 'slots 3/4', True))
+        admitted_claim = f.claims().get('o/r#9', [])
+        expect('claim issue: a start refused at admission still claimed',
+               (len(admitted_claim),
+                bool(admitted_claim) and (
+                    f'<!-- fleet-claim: kind=issue target=o/r#9 fleet={f.fleet} -->'
+                    in admitted_claim[0].get('body', '')),
+                admitted_claim[0].get('user') if admitted_claim else None),
+               (1, True, {'login': 'member', 'type': 'User'}))
+        expect('seat lane 5 another repository is refused',
+               (f.first('other.code'), f.first('other.err')),
+               ('1', "opencode_junior: --issue o/other#1 is not this seat's "
+                     'repository o/r'))
+        expect('seat lane 6 another parent is refused',
+               (f.first('parent.code'), f.first('parent.err')),
+               ('1', f"opencode_junior: a seat lane needs --parent {seat_uuid}, the "
+                     f"seat's own agent"))
+        lane_lines = {}
+        for n, w in lane_waits.items():
+            lines = w.stdout.split('\n') if w else ['']
+            lane_lines[n] = (w.returncode if w else None, lines[0],
+                             any(line.startswith(f'Lane: session {lanes[n]},')
+                                 and 'exit signal SIGTERM' in line for line in lines))
+        pids = [f.launcher_of(session) for session in lanes.values()]
+        expect('seat lane 7 the seat ends and stops both lanes',
+               (rw.returncode, rw.stdout.split('\n')[0], lane_lines,
+                final.stdout.split('\n')[0],
+                [alive(pid) for pid in pids if isinstance(pid, int)]),
+               (0, f'repo-owner {seat_session} succeeded o/r',
+                {7: (0, f'lane {lanes[7]} failed o/r#7', True),
+                 8: (0, f'lane {lanes[8]} failed o/r#8', True)}, 'slots 0/4',
+                [False, False]))
+        expect('seat lane 12 a seat lane cannot start a lane',
+               (f.first('nested.code'), f.first('nested.err')), ('1', f.refusal))
+
+
+def selftest_seat_lanes_2(expect):
+    """An ordinary issue lane, the proof at the start and start_backlog."""
+    with selftest_seat_lanes_fixtures() as f:
+        r = f.ordinary_start()
+        ordinary = session_of_text(r.stdout)
+        f.watched.append(ordinary)
+        if ordinary:
+            f.run('wait', ordinary, '--timeout', '30')
+            give_up = time.monotonic() + 30
+            while launcher_running(ordinary) and time.monotonic() < give_up:
+                time.sleep(0.05)
+        ordinary_state = (read_state(session_path(ordinary, '.json'))
+                          if ordinary else None)
+        expect('seat lane 8 --issue outside a seat is an ordinary lane',
+               (r.returncode, bool(ordinary), ordinary_state is not None
+                and ordinary_state.get('seat_session') is None),
+               (0, True, True))
+
+        with open(f.policy, encoding='utf-8') as stream:
+            previous_policy = stream.read()
+        with open(f.policy, 'w', encoding='utf-8') as stream:
+            stream.write(previous_policy + '\n[pass]\nstart_backlog = false\n')
+        f.set_proof(status='Backlog')
+        r = f.ordinary_start()
+        backlog_refused = (r.returncode, r.stderr.split('\n')[0])
+        with open(f.policy, 'w', encoding='utf-8') as stream:
+            stream.write(previous_policy)
+        f.set_proof(status='Backlog')
+        r = f.ordinary_start()
+        backlog = session_of_text(r.stdout)
+        f.watched.append(backlog)
+        if backlog:
+            f.run('wait', backlog, '--timeout', '30')
+            give_up = time.monotonic() + 30
+            while launcher_running(backlog) and time.monotonic() < give_up:
+                time.sleep(0.05)
+        backlog_state = (read_state(session_path(backlog, '.json'))
+                         if backlog else None)
+        f.clear_proof()
+        with open(f.policy, 'w', encoding='utf-8') as stream:
+            stream.write(previous_policy)
+        expect('launcher issue start: start_backlog false refuses a Backlog issue',
+               (backlog_refused, r.returncode, bool(backlog),
+                backlog_state is not None and backlog_state.get('issue') == 'o/r#7'),
+               ((2, 'opencode_junior: senior refused: it is in Backlog'), 0, True, True))
+
+        f.set_proof(listed=False)
+        before = f.state_files()
+        r = f.ordinary_start()
+        f.clear_proof()
+        expect('launcher issue start: the proof refuses at the start',
+               (r.returncode, r.stderr.split('\n')[0], f.state_files() == before,
+                session_of_text(r.stdout)),
+               (2, 'opencode_junior: senior refused: it is not an open issue',
+                True, None))
+
+        f.set_proof(events=[{'event': 'labeled'}])
+        before = f.state_files()
+        r = f.ordinary_start()
+        f.clear_proof()
+        expect('launcher issue start: a proof that cannot be read refuses',
+               (r.returncode, r.stderr.split('\n')[0], f.state_files() == before,
+                session_of_text(r.stdout)),
+               (2, 'opencode_junior: senior refused: o/r#7: a timeline event is malformed',
+                True, None))
+
+
+def selftest_seat_lanes_3(expect):
+    """A second start refused, a state appearing during the proof, and drain."""
+    with selftest_seat_lanes_fixtures() as f:
+        other_session = 'ses_' + 'b' * 26
+        sessions_dir = os.path.dirname(session_path('x', '.json'))
+        os.makedirs(sessions_dir, exist_ok=True)
+        state_disk = session_path(other_session, '.json')
+        lock_disk = session_path(other_session, '.lock')
+        running = {'session': other_session, 'owner': f'opencode@{f.host}/{f.other}',
+                   'agent': 'senior-engineer', 'issue': 'o/r#7',
+                   'pull_request': None, 'status': 'running'}
+        second = ('opencode_junior: senior refused: a senior already runs or waits on '
+                  'o/r#7')
+        with open(state_disk, 'w', encoding='utf-8') as stream:
+            json.dump(running, stream)
+        lock_fd = os.open(lock_disk, os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            r_state = f.ordinary_start()
+        finally:
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            os.close(lock_fd)
+            os.unlink(state_disk)
+            os.unlink(lock_disk)
+        with f.orchestrator.locked(f.queue_state):
+            saved_queue_state = f.orchestrator.load_state(f.queue_state)
+            queued_entry = {'args': {'session': other_session,
+                                     'agent': 'senior-engineer',
+                                     'issue': 'o/r#7', 'pull_request': None},
+                            'owner': 'o', 'lane': 'o/r#7', 'reason': 'test',
+                            'position': 1}
+            f.orchestrator.save_state(
+                f.queue_state, dict(saved_queue_state,
+                                  queue=[*saved_queue_state['queue'], queued_entry]))
+        try:
+            r_queued = f.ordinary_start()
+        finally:
+            f.orchestrator.save_state(f.queue_state, saved_queue_state)
+        seat_blocked_done = os.path.join(f.tmp, 'seat-blocked.done')
+        blocked_seat = f.write_script('blocked-seat.sh', [
+            f.seat_line, f.lane_start('o/r#7', '"$SEAT"', 'blocked'),
+            f'touch {f.q(seat_blocked_done)}'])
+        with open(state_disk, 'w', encoding='utf-8') as stream:
+            json.dump(running, stream)
+        lock_fd = os.open(lock_disk, os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            r_blocked = f.run('start', f.tmp, f.brief, '--agent', 'repo-owner',
+                            '--repository', 'o/r', '--parent', 'none', '--detach',
+                            FAKE_OPENCODE_SAY='done',
+                            FAKE_OPENCODE_RUN=f'sh {f.q(blocked_seat)}',
+                            FAKE_OPENCODE_RUN_DONE=seat_blocked_done)
+            blocked_seat_session = session_of_text(r_blocked.stdout)
+            f.watched.append(blocked_seat_session)
+            if blocked_seat_session:
+                f.run('wait', blocked_seat_session, '--timeout', '60')
+        finally:
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            os.close(lock_fd)
+            os.unlink(state_disk)
+            os.unlink(lock_disk)
+        expect('launcher issue start: a second start is refused',
+               (r_state.returncode, r_state.stderr.split('\n')[0],
+                r_queued.returncode, r_queued.stderr.split('\n')[0],
+                f.first('blocked.code'), f.first('blocked.err')),
+               (2, second, 2, second, '2', second))
+
+        write_running = {'path': state_disk, 'state': running}
+        f.set_proof(write_state=write_running)
+        lock_fd = os.open(lock_disk, os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            r_appears = f.ordinary_start()
+        finally:
+            f.clear_proof()
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            os.close(lock_fd)
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(state_disk)
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(lock_disk)
+        expect('launcher issue start: a state that appears during the proof refuses',
+               (r_appears.returncode, r_appears.stderr.split('\n')[0]),
+               (2, second))
+
+
+        refused_drain_session = 'ses_' + 'c' * 26
+        sound_drain_session = 'ses_' + 'd' * 26
+        f.set_proof(listed=False)
+        before = f.state_files()
+        f.enqueue_issue(refused_drain_session)
+        r_refused = f.run('drain', FAKE_OPENCODE_SAY='done')
+        f.clear_proof()
+        refused_output = (r_refused.returncode,
+                          'opencode_junior: dropped the queued start of o/r#7: '
+                          'senior refused: it is not an open issue' in r_refused.stderr,
+                          f.state_files() == before,
+                          f.orchestrator.snapshot(f.queue_state)['queue'] == [],
+                          session_of_text(r_refused.stdout))
+        f.enqueue_issue(sound_drain_session)
+        r_sound = f.run('drain', FAKE_OPENCODE_SAY='done')
+        started = session_of_text(r_sound.stdout)
+        f.watched.append(started)
+        if started:
+            f.run('wait', started, '--timeout', '30')
+            give_up = time.monotonic() + 30
+            while launcher_running(started) and time.monotonic() < give_up:
+                time.sleep(0.05)
+        sound_state = read_state(session_path(started, '.json')) if started else None
+        expect('launcher issue start: drain asks the proof again',
+               (refused_output, r_sound.returncode, started == sound_drain_session,
+                sound_state is not None and sound_state.get('issue') == 'o/r#7'
+                and sound_state.get('seat_session') is None),
+               ((0, True, True, True, None), 0, True, True))
+
+
+def selftest_seat_lanes_4(expect):
+    """Fleet claims at the start of an issue lane, and a forged seat state."""
+    with selftest_seat_lanes_fixtures() as f:
+        f.clear_claims()
+        r, session = f.start_issue()
+        comments7 = f.claims().get('o/r#7', [])
+        expect('claim issue',
+               (r.returncode, bool(session), len(comments7),
+                bool(comments7) and (
+                    f'<!-- fleet-claim: kind=issue target=o/r#7 fleet={f.fleet} -->'
+                    in comments7[0].get('body', '')),
+                comments7[0].get('user') if comments7 else None),
+               (0, True, 1, True, {'login': 'member', 'type': 'User'}))
+
+        f.clear_claims()
+        f.put_claims({'o/r#7': [f.claim_comment('o/r#7', f.fleet, 30)]})
+        r, session = f.start_issue()
+        expect('claim issue: own live claim posts nothing',
+               (r.returncode, bool(session), len(f.claims().get('o/r#7', []))),
+               (0, True, 1))
+
+        f.clear_claims()
+        f.put_claims({'o/r#7': [f.claim_comment('o/r#7', 'other', 30)]})
+        before_states = f.state_files()
+        before_rows = len(f.ids.read_rows(f.ledger))
+        before_claims = f.claims()
+        r = f.ordinary_start()
+        expect('claim issue: another fleet refuses',
+               (r.returncode, r.stderr.split('\n')[0], session_of_text(r.stdout),
+                f.state_files() == before_states, len(f.ids.read_rows(f.ledger)) - before_rows,
+                f.claims() == before_claims),
+               (2, 'opencode_junior: claim refused: issue o/r#7 is claimed by other',
+                None, True, 0, True))
+
+        f.clear_claims()
+        f.put_claims({'o/r#7': [f.claim_comment('o/r#7', 'other', 61)]})
+        r, session = f.start_issue()
+        expect('claim issue: stale claim is ignored',
+               (r.returncode, bool(session), len(f.claims().get('o/r#7', []))),
+               (0, True, 2))
+
+        f.clear_claims()
+        fail_path = os.path.join(f.gh_bin, 'gh-fails')
+        with open(fail_path, 'w'):
+            pass
+        before_states = f.state_files()
+        try:
+            r = f.ordinary_start()
+        finally:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(fail_path)
+        expect('claim read failure refuses',
+               (r.returncode,
+                r.stderr.split('\n')[0].startswith(
+                    'opencode_junior: claim refused: issue o/r#7: '),
+                session_of_text(r.stdout), f.state_files() == before_states),
+               (2, True, None, True))
+
+        junior_done = os.path.join(f.tmp, 'junior.done')
+        forged_home = os.path.join(f.tmp, 'forged')
+        previous_home = os.environ.get('XDG_STATE_HOME')
+        os.environ['XDG_STATE_HOME'] = forged_home
+        forged_path = load_orchestrator().default_state_path()
+        os.environ['XDG_STATE_HOME'] = previous_home
+        forger = f.write_script('forge.py', [
+            'import json, os, sys',
+            "launcher = json.load(open(sys.argv[1]))['launcher_pid']",
+            "now = sys.argv[3]",
+            "row = {'session': sys.argv[4], 'owner': 'repo-owner:o/r', 'lane': 'o/r',",
+            "       'pid': launcher, 'started': now, 'heartbeat': now}",
+            'os.makedirs(os.path.dirname(sys.argv[2]), exist_ok=True)',
+            "json.dump({'rows': [row], 'queue': [], 'last_prune': None},",
+            "          open(sys.argv[2], 'w'))"])
+        junior_state = session_path('SESSIONID', '.json').replace(
+            'SESSIONID', '$FAKE_OPENCODE_SESSION')
+        junior = f.write_script('junior.sh', [
+            f'JUNIOR=$({f.q(f.agent_id)} show "$FAKE_OPENCODE_SESSION" | '
+            "awk '$1==\"agent\"{print $2; exit}')",
+            f'python3 -I {f.q(forger)} "{junior_state}" {f.q(forged_path)} {f.q(utc_now())} '
+            '"$FAKE_OPENCODE_SESSION"',
+            f.lane_start('o/r#7', '"$JUNIOR"', 'forged',
+                       f'{f.unset} XDG_STATE_HOME={f.q(forged_home)}'),
+            f.lane_start('o/r#7', 'none', 'junior'), f'touch {f.q(junior_done)}'])
+        r = f.run('start', f.tmp, f.brief, '--parent', 'none', '--detach', '--pull-request',
+                'o/r#3', FAKE_OPENCODE_SAY='done', FAKE_OPENCODE_RUN=f'sh {f.q(junior)}',
+                FAKE_OPENCODE_RUN_DONE=junior_done)
+        junior_session = session_of_text(r.stdout)
+        f.watched.append(junior_session)
+        if junior_session:
+            f.run('wait', junior_session, '--timeout', '30')
+        expect('seat lane 9 --issue under a launcher that is not a seat is refused',
+               (f.first('junior.code'), f.first('junior.err')), ('1', f.refusal))
+        f.watched.append(session_of_text(f.text('forged.out')))
+        expect('seat lane 15 a forged orchestrator state does not make a junior a seat',
+               (f.first('forged.code'), f.first('forged.err')), ('1', f.refusal))
+
+
+def selftest_seat_lanes_5(expect):
+    """The parser, a timed-out seat, a gone seat, a signal and out-of-place words."""
+    with selftest_seat_lanes_fixtures() as f:
+        expect('seat lane 10 the parser refuses a malformed seat lane start',
+               (f.parse_message('--issue', 'o/r#7'),
+                f.parse_message_for('junior-engineer', '--issue', 'o/r#7', '--detach'),
+                f.parse_message('--issue', 'o/r#7', '--pull-request', 'o/r#1'),
+                f.parse_message('--issue', 'bad')),
+               (None, '--issue needs --agent senior-engineer or --agent lane',
+                '--issue names a seat lane; drop --pull-request, --repository and '
+                '--session', "bad --issue 'bad'"))
+
+        timeout_done = os.path.join(f.tmp, 'timeout.done')
+        timeout_seat = f.write_script('timeout.sh', [
+            f.seat_line, f.lane_start('o/t#1', '"$SEAT"', 't1', f.unset),
+            f'touch {f.q(timeout_done)}'])
+        r = f.run('start', f.tmp, f.brief, '--agent', 'repo-owner', '--repository', 'o/t',
+                '--parent', 'none', '--detach', '--timeout', '5',
+                FAKE_OPENCODE_PID_FILE=os.path.join(f.out, 'timeout.pid'),
+                FAKE_OPENCODE_RUN=f'sh {f.q(timeout_seat)}',
+                FAKE_OPENCODE_RUN_DONE=timeout_done)
+        timeout_session = session_of_text(r.stdout)
+        f.watched.append(timeout_session)
+        rw = f.run('wait', timeout_session, '--timeout', '60') if timeout_session else None
+        t_lane = session_of_text(f.text('t1.out'))
+        f.watched.append(t_lane)
+        lw = f.run('wait', t_lane, '--timeout', '30') if t_lane else None
+        after = f.run('status')
+        expect('seat lane 11 a seat that times out stops its lane',
+               (rw.stdout.split('\n')[0] if rw else None,
+                any(line.startswith('Lane: ') and 'exit signal SIGTERM' in line
+                    for line in (lw.stdout.split('\n') if lw else [])),
+                any(f'row {t_lane} ' in line for line in after.stdout.split('\n'))),
+               (f'repo-owner {timeout_session} failed o/t', True, False))
+        gone_state = os.path.join(f.tmp, 'gone-state.json')
+        f.orchestrator.save_state(gone_state, {
+            'rows': [{'session': 'ses_' + 'e' * 26, 'owner': 'repo-owner:o/r',
+                      'lane': 'o/r', 'pid': 500, 'started': utc_now(),
+                      'heartbeat': utc_now()}],
+            'queue': [], 'last_prune': None})
+
+        gone = 'ses_' + 'e' * 26
+        expect('seat lane 13 a seat that is gone is refused',
+               f.caller_message(['opencode', 'run', '--standalone', '--agent', 'repo-owner',
+                               '--format', 'json', '--session', gone], gone_state),
+               f.refusal)
+        held = 'ses_' + 'f' * 26
+        held_state = os.path.join(f.tmp, 'held-state.json')
+        f.orchestrator.save_state(held_state, {
+            'rows': [{'session': held, 'owner': 'repo-owner:o/r', 'lane': 'o/r',
+                      'pid': 500, 'started': utc_now(), 'heartbeat': utc_now()}],
+            'queue': [], 'last_prune': None})
+        fd = take_lock(session_path(held, '.lock'))
+        try:
+            message = f.caller_message(['opencode', 'run', '--standalone', '--agent',
+                                      'senior-engineer', '--format', 'json',
+                                      '--session', held], held_state)
+            other_seat = 'ses_' + 'd' * 26
+            other_message = f.caller_message(
+                ['opencode', 'run', '--standalone', '--agent', 'repo-owner', '--format',
+                 'json', '--session', other_seat], held_state)
+            placed = ['opencode', 'run', '--standalone', '--agent', 'senior-engineer',
+                      '--format', 'json', '--session', held, '--title',
+                      '--agent repo-owner --session ' + held]
+            shell = ['sh', '-c', '--agent repo-owner --session ' + held]
+            split = placed[:9] + ['--agent', 'repo-owner', '--session', held]
+            split_shell = ['sh', '-c', '--agent', 'repo-owner', '--session', held]
+            misplaced = tuple(f.caller_message(words, held_state)
+                              for words in (placed, shell, split, split_shell))
+        finally:
+            os.close(fd)
+        expect('seat lane 14 a launcher child that is not a seat is refused', message,
+               f.refusal)
+        expect('seat lane 17 a row of another session is refused', other_message, f.refusal)
+        expect('seat lane 18 a seat\'s words out of place are refused', misplaced,
+               (f.refusal,) * 4)
+        signal_done = os.path.join(f.tmp, 'signal.done')
+        signal_seat = f.write_script('signal.sh', [
+            f.seat_line, f.pr_lane_start('o/s#2', '"$SEAT"', 'sg2', f.unset),
+            f.lane_start('o/s#1', '"$SEAT"', 'sg1', f.unset),
+            f'touch {f.q(signal_done)}'])
+        r = f.run('start', f.tmp, f.brief, '--agent', 'repo-owner', '--repository', 'o/s',
+                '--parent', 'none', '--detach',
+                FAKE_OPENCODE_PID_FILE=os.path.join(f.out, 'signal.pid'),
+                FAKE_OPENCODE_RUN=f'sh {f.q(signal_seat)}',
+                FAKE_OPENCODE_RUN_DONE=signal_done)
+        signal_session = session_of_text(r.stdout)
+        f.watched.append(signal_session)
+        s_lane = None
+        give_up = time.monotonic() + 30
+        while time.monotonic() < give_up:
+            s_lane = session_of_text(f.text('sg1.out'))
+            if s_lane:
+                break
+            time.sleep(0.1)
+        f.watched.append(s_lane)
+        s_pr_lane = session_of_text(f.text('sg2.out'))
+        f.watched.append(s_pr_lane)
+        seat_pid = f.launcher_of(signal_session)
+        if seat_pid:
+            os.kill(seat_pid, signal.SIGTERM)
+        rw = f.run('wait', signal_session, '--timeout', '60') if signal_session else None
+        lw = f.run('wait', s_lane, '--timeout', '30') if s_lane else None
+        pr_wait = (f.run('wait', s_pr_lane, '--timeout', '30')
+                   if s_pr_lane else None)
+        after = f.run('status')
+        expect('seat lane 16 a seat stopped by SIGTERM stops its lane',
+               (rw.stdout.split('\n')[0] if rw else None,
+                any(line.startswith('Lane: ') and 'exit signal SIGTERM' in line
+                    for line in (lw.stdout.split('\n') if lw else [])),
+                any(f'row {s_lane} ' in line for line in after.stdout.split('\n'))),
+               (f'repo-owner {signal_session} failed o/s', True, False))
+        expect('seat lane 19 a seat stopped by SIGTERM stops its lane on a pull request',
+               (pr_wait.stdout.split('\n')[0] if pr_wait else None,
+                any('exit signal SIGTERM' in line
+                    for line in (pr_wait.stdout.split('\n') if pr_wait else [])),
+                any(line.startswith(f'row {s_pr_lane} ')
+                    for line in after.stdout.split('\n'))),
+               (f'senior-engineer {s_pr_lane} failed o/s#2', True, False))
 
 
 def selftest_nested_reviewers(expect):
@@ -3989,7 +4079,11 @@ sys.exit(1)
                 json.dump({'data': {'repository': {'issue': {
                     'blockedBy': {'nodes': []}, 'timelineItems': {'nodes': []},
                     'closedByPullRequestsReferences': {
-                        'nodes': [{'state': state} for state in closers]}}}}}, f)
+                        'nodes': [{'state': state, 'number': 9,
+                                   'isCrossRepository': False,
+                                   'repository': {'nameWithOwner': 'o/r'},
+                                   'author': {'__typename': 'User', 'login': 'm'}}
+                                  for state in closers]}}}}}, f)
 
         def put_brief():
             with open(brief, 'w') as f:
@@ -5257,9 +5351,13 @@ def selftest_flash_host(expect):
                      agents={'orchestrator': {'model': 'gateway/m'}}), [route, settings]))
 
 
-def selftest_provider(expect):
-    """The hold while the provider refuses calls (#429) over fake_opencode, a store that each case
-    writes, and stand-ins for `gh` and `claude`. No model, no network."""
+# Names: selftest_provider_fixtures, selftest_provider_1 to selftest_provider_5 and the parts
+# provider-1 to provider-5 are provisional, minted 2026-12-30 (UTC) by
+# lane/1049-seat-lanes-claude-provider-detach.
+@contextlib.contextmanager
+def selftest_provider_fixtures():
+    """The fixtures of the provider cases: a temporary directory, a policy, stand-ins for gh and
+    claude, a detached session, a queued start and a hand-off."""
     script = os.path.abspath(__file__)
     month = ('provider.auth Your Vercel Token Pass credits are used up until your next billing '
              'cycle.')
@@ -5268,22 +5366,14 @@ def selftest_provider(expect):
     window = 'Your Vercel Token Pass 5-hour limit is used up. Try again later.'
     hold = load_provider_hold()
 
-    expect('provider the words of a refusal',
-           [hold.refusal(*error.partition(' ')[::2]) for error in (month, bad_key, funds)]
-           + [hold.refusal('provider.rate-limit', window)],
-           ['month-used', 'key-refused', 'no-credit', 'window-used'])
-    expect('provider errors that make no hold',
-           [hold.refusal(kind, message) for kind, message in (
-               ('provider.rate-limit', 'Too many requests'),
-               ('provider.invalid-request', window), ('provider.transport', window),
-               (None, window), ('provider.auth', None))], [None] * 5)
-
     saved = dict(os.environ)
     names = ('WATCH_SECONDS', 'WAIT_SLICE', 'run_child')
     real = {name: globals()[name] for name in names}
     trailers = dict(TRAILERS)
+
     try:
         with tempfile.TemporaryDirectory() as tmp:
+
             tmp = os.path.realpath(tmp)
 
             def write(name, text, mode=None):
@@ -5382,7 +5472,6 @@ def selftest_provider(expect):
             def state_host():
                 return (read_state(session_path(detached, '.json')) or {}).get('host')
 
-            expect('provider a detached start writes its host', state_host(), 'token-pass')
             set_policy(slots=1)
             state = orchestrator.load_state(state_file)
             state['rows'] = [{'session': 'ses_full', 'owner': 'alice', 'lane': 'lane-a',
@@ -5421,108 +5510,9 @@ def selftest_provider(expect):
                         found[path] = f.read()
                 return found
 
-            r, ran = run(*started(), error=month)
-            first = session_of_text(r.stdout)
-            expect('provider the used-up month holds the host',
-                   (r.returncode, ran, record().get('word'), record().get('session') == first,
-                    record().get('host')), (1, False, 'month-used', True, 'token-pass'))
+            hold_r, hold_ran = run(*started(), error=month)
+            first = session_of_text(hold_r.stdout)
             before = contents()
-            expect('provider the cases have a queued start and a hand-off',
-                   ('orchestrator: queued 1' in queued.stdout,
-                    len(orchestrator.load_state(state_file)['queue']),
-                    os.path.exists(session_path(junior, HAND_OFF))), (True, 1, True))
-            for label, words in (
-                    ('start', started()),
-                    ('detached start', started('--detach', '--pull-request', 'o/r#1')),
-                    ('continue', ('continue', tmp, detached, brief)),
-                    ('drain', ('drain',)),
-                    ('junior-start', ('junior-start', junior))):
-                r, ran = run(*words)
-                expect(f'provider a hold refuses {label}',
-                       (refused(r, ran), contents() == before), ((2, False, True), True))
-            r, _ran = run('status')
-            expect('provider status shows the hold',
-                   f"provider token-pass held month-used since={record()['since']} probed=never "
-                   f'session={first}' in r.stdout.split('\n'), True)
-            r, _ran = run(*started('--agent', REVIEW_ROLE, '--model', CLAUDE_OPUS))
-            expect('provider a Claude Code reviewer starts', (r.returncode, r.stderr), (0, ''))
-
-            set_policy('deepinfra')
-            r, ran = run(*started())
-            expect('provider another flash_host starts', (r.returncode, ran), (0, True))
-            expect('provider an answer of another host ends no hold',
-                   (record().get('host'), record().get('ended_by')), ('token-pass', None))
-            run('continue', tmp, detached, brief, '--detach')
-            run('wait', detached, '--timeout', '60')
-            expect('provider a detached continue writes its host', state_host(), 'deepinfra')
-            set_policy()
-
-            r, _ran = run('probe', OPENCODE_JUNIOR_LAUNCHED='1')
-            expect('provider probe is refused in a lane session',
-                   (r.returncode, 'probe is refused inside a lane session' in r.stderr,
-                    'probed' in record()), (1, True, False))
-            since = record()['since']
-            r, _ran = run('probe', error=month)
-            expect('provider a refused probe leaves the hold',
-                   (r.returncode, r.stdout, record().get('since'), 'probed' in record(),
-                    'until' in record()),
-                   (1, f'provider token-pass held month-used since {since}\n', since, True, False))
-            time.sleep(1)
-            r, _ran = run('probe')
-            expect('provider an answered probe ends the hold',
-                   (r.returncode, r.stdout, record().get('ended_by')),
-                   (0, 'provider token-pass answers\n', 'answer'))
-            r, ran = run(*started())
-            expect('provider a start after the hold', (r.returncode, ran), (0, True))
-            r, _ran = run('status')
-            expect('provider status with no hold',
-                   'provider token-pass no hold' in r.stdout.split('\n'), True)
-            for label, more in (('attached', ()), ('detached', ('--detach',))):
-                clear()
-                run('continue', tmp, detached, brief, *more, error=month)
-                if more:
-                    run('wait', detached, '--timeout', '60')
-                expect(f'provider a refused {label} continue holds the host',
-                       (record().get('word'), record().get('session') == detached),
-                       ('month-used', True))
-            clear()
-            r, _ran = run('probe', error='provider.transport reset')
-            expect('provider a probe with neither an answer nor a refusal',
-                   (r.returncode, r.stdout, record()),
-                   (1, 'provider token-pass unknown\n', {}))
-
-            clear()
-            r, _ran = run(*started(), error=bad_key)
-            output = r.stdout + r.stderr
-            expect('provider a wrong key holds the host', (r.returncode, record().get('word')),
-                   (1, 'key-refused'))
-            for words in (started(), ('status',), ('probe',)):
-                r, _ran = run(*words, error=bad_key)
-                output += r.stdout + r.stderr
-            expect('provider a wrong key is not told as a used-up month',
-                   ('month' in output, 'used up' in output), (False, False))
-            clear()
-            r, _ran = run(*started(), error=funds)
-            word = record().get('word')
-            r, ran = run(*started())
-            expect('provider no prepaid credit holds the host',
-                   (word, refused(r, ran)), ('no-credit', (2, False, True)))
-            write(os.path.relpath(record_file, tmp), '{"host": "token-pass", "wo')
-            r, ran = run(*started())
-            expect('provider a file cut short holds nothing', (r.returncode, ran), (0, True))
-
-            every = tuple(BUILTIN_ROUTES)
-            all_but_one = tuple(role for role in every if role != 'shepherd')
-            got = [flash_host_of(dict.fromkeys(every, 'gateway/test'), 'token-pass'),
-                   flash_host_of({**dict.fromkeys(every, 'gateway/test'), 'shepherd': 'vercel/x'},
-                                 'token-pass'),
-                   flash_host_of(resolve_models(env={})[0], 'token-pass')]
-            expect('flash_host_of names the setting only while a role is on vercel',
-                   got, [None, 'token-pass', 'token-pass'])
-
-            # -- `drain` under a hold: each with one queued start --
-            with open(state_file, 'rb') as f:
-                before_cases = f.read()
 
             def drained_over(gateway, *model):
                 """`drain` of one queued start under a hold, with the roles of `gateway` on a
@@ -5554,24 +5544,6 @@ def selftest_provider(expect):
                 with open(state_file, 'rb') as f:
                     same = f.read() == before
                 return r, ran, len(orchestrator.load_state(state_file)['queue']), same
-
-            r, ran, left, _same = drained_over(every)
-            expect('provider drain starts a queued start when every role moved',
-                   (r.returncode, ran, left), (0, True, 0))
-            for label, gateway, model in (
-                    ('one role is left', all_but_one, ()),
-                    ('a queued start names a Vercel model', every, ('--model', FLASH)),
-                    ('the routes are the shipped ones', None, ())):
-                r, ran, left, same = drained_over(gateway, *model)
-                expect(f'provider a hold refuses drain while {label}',
-                       (refused(r, ran), left, same), ((2, False, True), 1, True))
-            with open(state_file, 'wb') as f:
-                f.write(before_cases)
-            clear()
-            set_policy()
-
-            # ---- the run that waits, in this process, so that the watch can be quick
-            globals().update(WATCH_SECONDS=0.1, WAIT_SLICE=0.1)
 
             def stand_in(**values):
                 os.environ.clear()
@@ -5640,152 +5612,311 @@ def selftest_provider(expect):
                            for each in orchestrator.load_state(state_file)['rows'])
                 return code, out, record().get('word'), free, taken
 
-            line = f'error provider.rate-limit: {window}'
-            for label, rows, silent in (
-                    ('the session', lambda s: [(s, None, 60000, row())], False),
-                    ('a child of the session',
-                     lambda s: [('ses_child', s, 60000, row())], False),
-                    ('a run that printed no event', lambda s: [(s, None, 60000, row())], True)):
-                code, out, word, free, taken = waiting(rows, 60, silent)
-                expect(f'provider a run that waits is ended: {label}',
-                       (code, line in out.split('\n'), word, free, taken < 30),
-                       (1, True, 'window-used', True, True))
-            for label, rows, tables in (
-                    ('a child row made before the run',
-                     lambda s: [('ses_old', s, -60000, row())], True),
-                    ('a retry whose time has passed',
-                     lambda s: [(s, None, 60000, row(at=-1000))], True),
-                    ('a retry 5 minutes ahead',
-                     lambda s: [(s, None, 60000, row(at=300000))], True),
-                    ('another message',
-                     lambda s: [(s, None, 60000, row(message='Too many requests'))], True),
-                    ('no retry', lambda s: [(s, None, 60000, row(retry=False))], True),
-                    ('a child on a gateway of the host',
-                     lambda s: [('ses_gate', s, 60000, row(provider='gateway'))], True),
-                    ('a retry time too large to compare',
-                     lambda s: [(s, None, 60000, row(at=10**400))], True),
-                    ('no table', lambda s: [], False),
-                    ('no store', None, True)):
-                code, out, word, free, _taken = waiting(rows, 1.5, tables=tables)
-                expect(f'provider a run is not ended: {label}',
-                       (code, 'exit timeout' in out.split('\n'), word, free),
-                       (1, True, None, True))
-            globals().update(WATCH_SECONDS=real['WATCH_SECONDS'], WAIT_SLICE=real['WAIT_SLICE'])
-
-            # ---- how a run ends
             def junior_run(host='token-pass'):
                 session = mint_session()
                 return inside(lambda: run_junior(STAND_IN, tmp, ['--session', session], 60,
                                                  host=host)[1])[0]
-
-            held()
-            kept = record()
-            stand_in(FAKE_OPENCODE_ERROR=month)
-            code = junior_run('deepinfra')
-            expect('provider a refusal of a host no longer set leaves the hold of the one set',
-                   (code, record() == kept), (1, True))
-
-            events = write('events.jsonl', ''.join(json.dumps(event) + '\n' for event in (
-                {'type': 'error', 'timestamp': 1000, 'error': {
-                    'type': 'provider.auth', 'message': 'Invalid API key'}},
-                {'type': 'text', 'part': {'text': 'done'}})))
-            messages = write('messages.json', json.dumps([
-                {'type': 'user', 'time': {'created': 900}},
-                {'type': 'assistant', 'finish': 'stop', 'time': {'created': 2000}},
-                {'type': 'idle', 'outcome': 'succeeded'}]))
-            stand_in(FAKE_OPENCODE_EVENTS=events, FAKE_OPENCODE_EXPORT='1',
-                     FAKE_OPENCODE_EXPORT_MESSAGES=messages)
-            clear()
-            code = junior_run()
-            expect('provider a recovered run notes no hold', (code, record()), (0, {}))
-            held()
-            code = junior_run()
-            expect('provider a recovered run ends a hold from before it',
-                   (code, record().get('ended_by')), (0, 'answer'))
-
-            held(ago=0)
-            settle_hold('token-pass', 0, [], 'ses_old', 0)
-            expect('provider a run that began before a hold does not end it',
-                   record().get('ended_by'), None)
-
-            auth = {'type': 'error',
-                    'error': {'type': 'provider.auth', 'message': 'Invalid API key'}}
-            answered = write('answered.jsonl', ''.join(json.dumps(event) + '\n' for event in (
-                auth, {'type': 'step_finish', 'part': {}},
-                {'type': 'text', 'part': {'text': 'cut'}})))
-            stand_in(FAKE_OPENCODE_EVENTS=answered)
-            clear()
-            code = junior_run()
-            expect('provider an error that was answered makes no hold', (code, record()), (1, {}))
-            for kind in ('step_finish', 'text', 'tool_use'):
-                clear()
-                settle_hold('token-pass', 1, [auth, {'type': kind}], 'ses_x', 0)
-                expect(f'provider an error followed by {kind} makes no hold', record(), {})
-
-            clear()
-            settle_hold('token-pass', 1, [auth, {'type': 'error', 'error': {
-                'type': 'provider.quota', 'message': 'Insufficient funds.'}}], 'ses_x', 0)
-            expect('provider the last of two errors decides the word', record().get('word'),
-                   'no-credit')
-
-            # ---- the probe asks the host of `flash_host`, whatever route its role has
-            held()
-            stand_in(FAKE_OPENCODE_SAY='done', FAKE_OPENCODE_EXPORT='1')
-            commands = []
-
-            def noted(command, *more, **kwargs):
-                commands.append(command)
-                return real['run_child'](command, *more, **kwargs)
-
-            routed = ROUTES[PROBE_ROLE]
-            TRAILERS['gateway/probe-1214'] = {'name': 'Test', 'address': 'noreply@example.com'}
-            ROUTES[PROBE_ROLE] = 'gateway/probe-1214'
-            globals()['run_child'] = noted
-            try:
-                inside(lambda: run_probe(parse(['probe'])[1]))
-            finally:
-                ROUTES[PROBE_ROLE] = routed
-                globals()['run_child'] = real['run_child']
-            expect('provider the probe names FLASH when its role has another route',
-                   ([FLASH in command for command in commands], record().get('ended_by')),
-                   ([True], 'answer'))
-
-            # ---- a role on the host's gateway
-            gateway = 'gateway/test-1214'
-            TRAILERS[gateway] = {'name': 'Test', 'address': 'noreply@example.com'}
-            contents_given = []
-            run_child_of_old = real['run_child']
-
-            def spy(command, worktree, given, *more, **kwargs):
-                contents_given.append(given.get('OPENCODE_CONFIG_CONTENT'))
-                return run_child_of_old(command, worktree, given, *more, **kwargs)
-
-            globals()['run_child'] = spy
-
-            def on_gateway(**values):
-                stand_in(**values)
-                args = parse(['start', tmp, brief, '--parent', 'none', '--model', gateway])[1]
-                return inside(lambda: run_start(args))
-
-            clear()
-            set_policy('deepinfra')
-            code, out = on_gateway(FAKE_OPENCODE_ERROR=month)
-            expect('provider a gateway role that is refused holds nothing and keeps the setting',
-                   (code, record(), contents_given), (1, {}, [host_override('deepinfra')]))
-            set_policy()
-            held()
-            code, out = on_gateway(FAKE_OPENCODE_SAY='done', FAKE_OPENCODE_EXPORT='1')
-            session = session_of_text(out)
-            expect('provider a gateway role starts while token-pass is held', code, 0)
-            args = parse(['continue', tmp, session, brief])[1]
-            code, out = inside(lambda: run_continue(args))
-            expect('provider a gateway role goes on while token-pass is held', code, 0)
+            yield types.SimpleNamespace(
+                script=script, month=month, bad_key=bad_key, funds=funds, window=window,
+                hold=hold, saved=saved, names=names, real=real, trailers=trailers, tmp=tmp,
+                brief=brief, seen=seen, policy=policy, bindir=bindir, answer=answer,
+                claude=claude, env=env, said=said, write=write, set_policy=set_policy, run=run,
+                orchestrator=orchestrator, state_file=state_file, record_file=record_file,
+                ids=ids, ledger=ledger, record=record, clear=clear, now=now, held=held,
+                started=started, refused=refused, detached=detached, state_host=state_host,
+                queued=queued, tree=tree, senior=senior, junior=junior, over=over, under=under,
+                owner=owner, contents=contents, hold_r=hold_r, hold_ran=hold_ran, first=first,
+                before=before, stand_in=stand_in, inside=inside, row=row, store=store,
+                counts=counts, waiting=waiting, drained_over=drained_over, junior_run=junior_run,
+            )
     finally:
         globals().update(real)
         TRAILERS.clear()
         TRAILERS.update(trailers)
         os.environ.clear()
         os.environ.update(saved)
+
+
+def selftest_provider_1(expect):
+    """The words of a refusal, a hold, a status, a reviewer and another host."""
+    with selftest_provider_fixtures() as f:
+        expect('provider the words of a refusal',
+               [f.hold.refusal(*error.partition(' ')[::2]) for error in (f.month, f.bad_key, f.funds)]
+               + [f.hold.refusal('provider.rate-limit', f.window)],
+               ['month-used', 'key-refused', 'no-credit', 'window-used'])
+        expect('provider errors that make no hold',
+               [f.hold.refusal(kind, message) for kind, message in (
+                   ('provider.rate-limit', 'Too many requests'),
+                   ('provider.invalid-request', f.window), ('provider.transport', f.window),
+                   (None, f.window), ('provider.auth', None))], [None] * 5)
+        expect('provider a detached start writes its host', f.state_host(), 'token-pass')
+        expect('provider the used-up month holds the host',
+               (f.hold_r.returncode, f.hold_ran, f.record().get('word'), f.record().get('session') == f.first,
+                f.record().get('host')), (1, False, 'month-used', True, 'token-pass'))
+        expect('provider the cases have a queued start and a hand-off',
+               ('orchestrator: queued 1' in f.queued.stdout,
+                len(f.orchestrator.load_state(f.state_file)['queue']),
+                os.path.exists(session_path(f.junior, HAND_OFF))), (True, 1, True))
+        r, _ran = f.run('status')
+        expect('provider status shows the hold',
+               f"provider token-pass held month-used since={f.record()['since']} probed=never "
+               f'session={f.first}' in r.stdout.split('\n'), True)
+        r, _ran = f.run(*f.started('--agent', REVIEW_ROLE, '--model', CLAUDE_OPUS))
+        expect('provider a Claude Code reviewer starts', (r.returncode, r.stderr), (0, ''))
+        f.set_policy('deepinfra')
+        r, ran = f.run(*f.started())
+        expect('provider another flash_host starts', (r.returncode, ran), (0, True))
+        expect('provider an answer of another host ends no hold',
+               (f.record().get('host'), f.record().get('ended_by')), ('token-pass', None))
+        f.run('continue', f.tmp, f.detached, f.brief, '--detach')
+        f.run('wait', f.detached, '--timeout', '60')
+        expect('provider a detached continue writes its host', f.state_host(), 'deepinfra')
+        f.set_policy()
+
+
+def selftest_provider_2(expect):
+    """A hold refuses each command, the key and credit words, and flash_host_of."""
+    with selftest_provider_fixtures() as f:
+        before = f.contents()
+        for label, words in (
+                ('start', f.started()),
+                ('detached start', f.started('--detach', '--pull-request', 'o/r#1')),
+                ('continue', ('continue', f.tmp, f.detached, f.brief)),
+                ('drain', ('drain',)),
+                ('junior-start', ('junior-start', f.junior))):
+            r, ran = f.run(*words)
+            expect(f'provider a hold refuses {label}',
+                   (f.refused(r, ran), f.contents() == before), ((2, False, True), True))
+        f.clear()
+        r, _ran = f.run(*f.started(), error=f.bad_key)
+        output = r.stdout + r.stderr
+        expect('provider a wrong key holds the host', (r.returncode, f.record().get('word')),
+               (1, 'key-refused'))
+        for words in (f.started(), ('status',), ('probe',)):
+            r, _ran = f.run(*words, error=f.bad_key)
+            output += r.stdout + r.stderr
+        expect('provider a wrong key is not told as a used-up month',
+               ('month' in output, 'used up' in output), (False, False))
+        f.clear()
+        r, _ran = f.run(*f.started(), error=f.funds)
+        word = f.record().get('word')
+        r, ran = f.run(*f.started())
+        expect('provider no prepaid credit holds the host',
+               (word, f.refused(r, ran)), ('no-credit', (2, False, True)))
+        f.write(os.path.relpath(f.record_file, f.tmp), '{"host": "token-pass", "wo')
+        r, ran = f.run(*f.started())
+        expect('provider a file cut short holds nothing', (r.returncode, ran), (0, True))
+        every = tuple(BUILTIN_ROUTES)
+        all_but_one = tuple(role for role in every if role != 'shepherd')
+        got = [flash_host_of(dict.fromkeys(every, 'gateway/test'), 'token-pass'),
+               flash_host_of({**dict.fromkeys(every, 'gateway/test'), 'shepherd': 'vercel/x'},
+                             'token-pass'),
+               flash_host_of(resolve_models(env={})[0], 'token-pass')]
+        expect('flash_host_of names the setting only while a role is on vercel',
+               got, [None, 'token-pass', 'token-pass'])
+
+
+def selftest_provider_3(expect):
+    """A probe, the gateway role on the host and the probe role route."""
+    with selftest_provider_fixtures() as f:
+        r, _ran = f.run('probe', OPENCODE_JUNIOR_LAUNCHED='1')
+        expect('provider probe is refused in a lane session',
+               (r.returncode, 'probe is refused inside a lane session' in r.stderr,
+                'probed' in f.record()), (1, True, False))
+        since = f.record()['since']
+        r, _ran = f.run('probe', error=f.month)
+        expect('provider a refused probe leaves the hold',
+               (r.returncode, r.stdout, f.record().get('since'), 'probed' in f.record(),
+                'until' in f.record()),
+               (1, f'provider token-pass held month-used since {since}\n', since, True, False))
+        time.sleep(1)
+        r, _ran = f.run('probe')
+        expect('provider an answered probe ends the hold',
+               (r.returncode, r.stdout, f.record().get('ended_by')),
+               (0, 'provider token-pass answers\n', 'answer'))
+        r, ran = f.run(*f.started())
+        expect('provider a start after the hold', (r.returncode, ran), (0, True))
+        r, _ran = f.run('status')
+        expect('provider status with no hold',
+               'provider token-pass no hold' in r.stdout.split('\n'), True)
+        for label, more in (('attached', ()), ('detached', ('--detach',))):
+            f.clear()
+            f.run('continue', f.tmp, f.detached, f.brief, *more, error=f.month)
+            if more:
+                f.run('wait', f.detached, '--timeout', '60')
+            expect(f'provider a refused {label} continue holds the host',
+                   (f.record().get('word'), f.record().get('session') == f.detached),
+                   ('month-used', True))
+        f.clear()
+        r, _ran = f.run('probe', error='provider.transport reset')
+        expect('provider a probe with neither an answer nor a refusal',
+               (r.returncode, r.stdout, f.record()),
+               (1, 'provider token-pass unknown\n', {}))
+        # ---- the probe asks the host of `flash_host`, whatever route its role has
+        f.held()
+        f.stand_in(FAKE_OPENCODE_SAY='done', FAKE_OPENCODE_EXPORT='1')
+        commands = []
+
+        def noted(command, *more, **kwargs):
+            commands.append(command)
+            return f.real['run_child'](command, *more, **kwargs)
+
+        routed = ROUTES[PROBE_ROLE]
+        TRAILERS['gateway/probe-1214'] = {'name': 'Test', 'address': 'noreply@example.com'}
+        ROUTES[PROBE_ROLE] = 'gateway/probe-1214'
+        globals()['run_child'] = noted
+        try:
+            f.inside(lambda: run_probe(parse(['probe'])[1]))
+        finally:
+            ROUTES[PROBE_ROLE] = routed
+            globals()['run_child'] = f.real['run_child']
+        expect('provider the probe names FLASH when its role has another route',
+               ([FLASH in command for command in commands], f.record().get('ended_by')),
+               ([True], 'answer'))
+        # ---- a role on the host's gateway
+        gateway = 'gateway/test-1214'
+        TRAILERS[gateway] = {'name': 'Test', 'address': 'noreply@example.com'}
+        contents_given = []
+        run_child_of_old = f.real['run_child']
+
+        def spy(command, worktree, given, *more, **kwargs):
+            contents_given.append(given.get('OPENCODE_CONFIG_CONTENT'))
+            return run_child_of_old(command, worktree, given, *more, **kwargs)
+
+        globals()['run_child'] = spy
+
+        def on_gateway(**values):
+            f.stand_in(**values)
+            args = parse(['start', f.tmp, f.brief, '--parent', 'none', '--model', gateway])[1]
+            return f.inside(lambda: run_start(args))
+
+        f.clear()
+        f.set_policy('deepinfra')
+        code, out = on_gateway(FAKE_OPENCODE_ERROR=f.month)
+        expect('provider a gateway role that is refused holds nothing and keeps the setting',
+               (code, f.record(), contents_given), (1, {}, [host_override('deepinfra')]))
+        f.set_policy()
+        f.held()
+        code, out = on_gateway(FAKE_OPENCODE_SAY='done', FAKE_OPENCODE_EXPORT='1')
+        session = session_of_text(out)
+        expect('provider a gateway role starts while token-pass is held', code, 0)
+        args = parse(['continue', f.tmp, session, f.brief])[1]
+        code, out = f.inside(lambda: run_continue(args))
+        expect('provider a gateway role goes on while token-pass is held', code, 0)
+
+
+def selftest_provider_4(expect):
+    """Drain under a hold, and how a run ends and settles the hold."""
+    with selftest_provider_fixtures() as f:
+        every = tuple(BUILTIN_ROUTES)
+        all_but_one = tuple(role for role in every if role != 'shepherd')
+        # -- `drain` under a hold: each with one queued start --
+        with open(f.state_file, 'rb') as stream:
+            before_cases = stream.read()
+
+        r, ran, left, _same = f.drained_over(every)
+        expect('provider drain starts a queued start when every role moved',
+               (r.returncode, ran, left), (0, True, 0))
+        for label, gateway, model in (
+                ('one role is left', all_but_one, ()),
+                ('a queued start names a Vercel model', every, ('--model', FLASH)),
+                ('the routes are the shipped ones', None, ())):
+            r, ran, left, same = f.drained_over(gateway, *model)
+            expect(f'provider a hold refuses drain while {label}',
+                   (f.refused(r, ran), left, same), ((2, False, True), 1, True))
+        with open(f.state_file, 'wb') as stream:
+            stream.write(before_cases)
+        f.clear()
+        f.set_policy()
+        # ---- how a run ends
+        f.held()
+        kept = f.record()
+        f.stand_in(FAKE_OPENCODE_ERROR=f.month)
+        code = f.junior_run('deepinfra')
+        expect('provider a refusal of a host no longer set leaves the hold of the one set',
+               (code, f.record() == kept), (1, True))
+
+        events = f.write('events.jsonl', ''.join(json.dumps(event) + '\n' for event in (
+            {'type': 'error', 'timestamp': 1000, 'error': {
+                'type': 'provider.auth', 'message': 'Invalid API key'}},
+            {'type': 'text', 'part': {'text': 'done'}})))
+        messages = f.write('messages.json', json.dumps([
+            {'type': 'user', 'time': {'created': 900}},
+            {'type': 'assistant', 'finish': 'stop', 'time': {'created': 2000}},
+            {'type': 'idle', 'outcome': 'succeeded'}]))
+        f.stand_in(FAKE_OPENCODE_EVENTS=events, FAKE_OPENCODE_EXPORT='1',
+                 FAKE_OPENCODE_EXPORT_MESSAGES=messages)
+        f.clear()
+        code = f.junior_run()
+        expect('provider a recovered run notes no hold', (code, f.record()), (0, {}))
+        f.held()
+        code = f.junior_run()
+        expect('provider a recovered run ends a hold from before it',
+               (code, f.record().get('ended_by')), (0, 'answer'))
+
+        f.held(ago=0)
+        settle_hold('token-pass', 0, [], 'ses_old', 0)
+        expect('provider a run that began before a hold does not end it',
+               f.record().get('ended_by'), None)
+
+        auth = {'type': 'error',
+                'error': {'type': 'provider.auth', 'message': 'Invalid API key'}}
+        answered = f.write('answered.jsonl', ''.join(json.dumps(event) + '\n' for event in (
+            auth, {'type': 'step_finish', 'part': {}},
+            {'type': 'text', 'part': {'text': 'cut'}})))
+        f.stand_in(FAKE_OPENCODE_EVENTS=answered)
+        f.clear()
+        code = f.junior_run()
+        expect('provider an error that was answered makes no hold', (code, f.record()), (1, {}))
+        for kind in ('step_finish', 'text', 'tool_use'):
+            f.clear()
+            settle_hold('token-pass', 1, [auth, {'type': kind}], 'ses_x', 0)
+            expect(f'provider an error followed by {kind} makes no hold', f.record(), {})
+
+        f.clear()
+        settle_hold('token-pass', 1, [auth, {'type': 'error', 'error': {
+            'type': 'provider.quota', 'message': 'Insufficient funds.'}}], 'ses_x', 0)
+        expect('provider the last of two errors decides the word', f.record().get('word'),
+               'no-credit')
+
+
+def selftest_provider_5(expect):
+    """A run that waits is ended, and a run that is not ended."""
+    with selftest_provider_fixtures() as f:
+        # ---- the run that waits, in this process, so that the watch can be quick
+        globals().update(WATCH_SECONDS=0.1, WAIT_SLICE=0.1)
+
+        line = f'error provider.rate-limit: {f.window}'
+        for label, rows, silent in (
+                ('the session', lambda s: [(s, None, 60000, f.row())], False),
+                ('a child of the session',
+                 lambda s: [('ses_child', s, 60000, f.row())], False),
+                ('a run that printed no event', lambda s: [(s, None, 60000, f.row())], True)):
+            code, out, word, free, taken = f.waiting(rows, 60, silent)
+            expect(f'provider a run that waits is ended: {label}',
+                   (code, line in out.split('\n'), word, free, taken < 30),
+                   (1, True, 'window-used', True, True))
+        for label, rows, tables in (
+                ('a child row made before the run',
+                 lambda s: [('ses_old', s, -60000, f.row())], True),
+                ('a retry whose time has passed',
+                 lambda s: [(s, None, 60000, f.row(at=-1000))], True),
+                ('a retry 5 minutes ahead',
+                 lambda s: [(s, None, 60000, f.row(at=300000))], True),
+                ('another message',
+                 lambda s: [(s, None, 60000, f.row(message='Too many requests'))], True),
+                ('no retry', lambda s: [(s, None, 60000, f.row(retry=False))], True),
+                ('a child on a gateway of the host',
+                 lambda s: [('ses_gate', s, 60000, f.row(provider='gateway'))], True),
+                ('a retry time too large to compare',
+                 lambda s: [(s, None, 60000, f.row(at=10**400))], True),
+                ('no table', lambda s: [], False),
+                ('no store', None, True)):
+            code, out, word, free, _taken = f.waiting(rows, 1.5, tables=tables)
+            expect(f'provider a run is not ended: {label}',
+                   (code, 'exit timeout' in out.split('\n'), word, free),
+                   (1, True, None, True))
+        globals().update(WATCH_SECONDS=f.real['WATCH_SECONDS'], WAIT_SLICE=f.real['WAIT_SLICE'])
 
 
 def selftest_token_ceiling(expect):
@@ -8605,6 +8736,7 @@ if args[:2] == ['api', 'graphql']:
                 events = [{'source': {
                     'number': 8, 'state': 'OPEN', 'headRefName': 'lane/x',
                     'body': '**Lane:** `lane/x` \\u00b7 **Owner:** `none`\\n\\nPart of #6',
+                    'isCrossRepository': False,
                     'repository': {'nameWithOwner': 'o/a'}}}]
             return {'blockedBy': {'nodes': []},
                     'closedByPullRequestsReferences': {'nodes': []},
@@ -9486,15 +9618,22 @@ def selftest_orchestrator(expect):
 
             test_four_calls = []
             refusals_query = load_repo_script('deps').REFUSALS_QUERY
+            test_four_trusted = load_repo_script('trust').Trust(
+                members=frozenset({'calef'}), bots=frozenset(),
+                settings=load_repo_script('deps').config.load(env={})['trust'])
 
             def test_four(blocker='CLOSED', closer='CLOSED', lanes=()):
                 """`github_clear` of o/r#7, where `lanes` holds `(branch, state, body)` rows."""
                 reply = json.dumps({'data': {'repository': {'issue': {
                     'blockedBy': {'nodes': [{'state': blocker}]},
-                    'closedByPullRequestsReferences': {'nodes': [{'state': closer}]},
+                    'closedByPullRequestsReferences': {'nodes': [
+                        {'state': closer, 'number': 9, 'isCrossRepository': False,
+                         'repository': {'nameWithOwner': 'o/r'},
+                         'author': {'__typename': 'User', 'login': 'm'}}]},
                     'timelineItems': {'nodes': [{'source': {
                         'number': 9, 'state': state, 'headRefName': branch,
                         'body': f'**Lane:** `{branch}`\n\n{body}',
+                        'isCrossRepository': False,
                         'repository': {'nameWithOwner': 'o/r'}}}
                         for branch, state, body in lanes]}}}}})
 
@@ -9502,7 +9641,7 @@ def selftest_orchestrator(expect):
                     test_four_calls.append(a)
                     return reply
 
-                return github_clear('o/r', 7, run=fake)
+                return github_clear('o/r', 7, run=fake, trusted=test_four_trusted)
 
             expect('orchestrator launchable test 4 reads',
                    (test_four(), test_four(blocker='OPEN'), test_four(closer='MERGED'),
@@ -9517,7 +9656,8 @@ def selftest_orchestrator(expect):
                     'query=' + refusals_query in first_args), (True, True))
             expect('orchestrator launchable test 4 refuses a malformed read',
                    repo_failure_of(
-                       lambda: github_clear('o/r', 7, run=lambda *a: '{"data":{}}')),
+                       lambda: github_clear('o/r', 7, run=lambda *a: '{"data":{}}',
+                                            trusted=test_four_trusted)),
                    'o/r#7: the read of test 4 is malformed')
 
             ledger_calls = []
@@ -11469,10 +11609,13 @@ def selftest_signals(expect):
                 os.environ['XDG_CACHE_HOME'] = cache
 
 
-def selftest_claude(expect):
-    """A Claude Code reviewer the launcher starts (#376): the exact command and its environment,
-    the result line and exit it reports, a refused start and its mark, its slot, its skipped credit
-    reserve and its refusals. Each case is one `expect`, whose label names it."""
+# Names: selftest_claude_fixtures, selftest_claude_1 to selftest_claude_5 and the parts claude-1
+# to claude-5 are provisional, minted 2026-12-30 (UTC) by
+# lane/1049-seat-lanes-claude-provider-detach.
+@contextlib.contextmanager
+def selftest_claude_fixtures():
+    """The fixtures of the claude cases: a temporary directory, a policy, a fake claude, the wanted
+    arguments and helpers for the usage record."""
     names = ('XDG_CACHE_HOME', 'XDG_STATE_HOME', 'AGENT_WORKFLOW_ORCHESTRATOR',
              'AGENT_WORKFLOW_LEDGER', 'CLAUDE_BIN', 'FAKE_CLAUDE_ARGS', 'FAKE_CLAUDE_STDIN',
              'FAKE_CLAUDE_ENV', 'FAKE_CLAUDE_RUN', 'FAKE_CLAUDE_OUT', 'FAKE_CLAUDE_CODE')
@@ -11504,6 +11647,7 @@ def selftest_claude(expect):
 
     try:
         with tempfile.TemporaryDirectory() as tmp:
+
             os.environ['XDG_CACHE_HOME'] = os.path.join(tmp, 'cache')
             os.environ['XDG_STATE_HOME'] = os.path.join(tmp, 'state')
             os.environ['AGENT_WORKFLOW_LEDGER'] = os.path.join(tmp, 'agents.jsonl')
@@ -11590,89 +11734,6 @@ def selftest_claude(expect):
                       '--allowedTools', ', '.join(tools).replace(', ', ',')]
             marked = [w if w is not None else '<uuid>' for w in wanted]
 
-            r = launcher(*start, FAKE_CLAUDE_OUT=result())
-            got = text('args').splitlines()
-            exact = list(got)
-            session_value = got[wanted.index('<uuid>')] if len(got) > wanted.index('<uuid>') \
-                else ''
-            if len(got) == len(wanted):
-                exact[wanted.index('<uuid>')] = '<uuid>'
-            try:
-                uuid.UUID(session_value)
-                session_is_uuid = True
-            except ValueError:
-                session_is_uuid = False
-            stdin_text = text('stdin')
-            expect('claude reviewer is started',
-                   (r.returncode, exact, session_is_uuid,
-                    stdin_text.endswith('\n' + trailer_note(
-                        'Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>')
-                        + '\n' + SCRATCH_NOTE + '\n\nfinal o/r#1'),
-                    'your own owner string' in stdin_text,
-                    any('final o/r#1' in word for word in got),
-                    any('dangerously' in word or 'bypass' in word for word in got)),
-                   (0, marked, True, True, False, False, False))
-
-            # Opus 5.5 stays startable by name: a review `script/review_wait` starts once more on
-            # the fallback names it, gets its own trailer, and its header names the model that ran.
-            r = launcher(*fallback_start, FAKE_CLAUDE_OUT=result(modelUsage={'claude-opus-5-5': {}}))
-            got = text('args').splitlines()
-            stdin_text = text('stdin')
-            expect('claude fallback is started by name',
-                   (r.returncode,
-                    got[got.index('--model') + 1] if '--model' in got else None,
-                    stdin_text.endswith('\n' + trailer_note(
-                        'Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>')
-                        + '\n' + SCRATCH_NOTE + '\n\nfinal o/r#1'),
-                    'model claude-opus-5-5' in r.stdout.splitlines()),
-                   (0, 'claude-opus-5-5', True, True))
-
-            r = launcher(*start, FAKE_CLAUDE_OUT=result(), CLAUDECODE='1', OPENCODE='1',
-                         OPENCODE_SESSION_ID='ses_' + 'b' * 26, ANTHROPIC_API_KEY='sk-x',
-                         ANTHROPIC_AUTH_TOKEN='token',
-                         ANTHROPIC_BASE_URL='https://elsewhere.example',
-                         CLAUDE_CODE_ENTRYPOINT='cli',
-                         CLAUDE_CODE_OAUTH_TOKEN='oauth-token')
-            carried = {line.split('=', 1)[0] for line in text('env').splitlines() if '=' in line}
-            expect('claude environment',
-                   (sorted(carried & {'CLAUDECODE', 'OPENCODE', 'OPENCODE_SESSION_ID',
-                                      'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN',
-                                      'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_ENTRYPOINT'}),
-                    env_value('env', 'OPENCODE_JUNIOR_LAUNCHED'),
-                    env_value('env', 'CLAUDE_CODE_OAUTH_TOKEN')),
-                   ([], '1', 'oauth-token'))
-
-            r = launcher(*start, '--line', FAKE_CLAUDE_OUT=result())
-            first = r.stdout.splitlines()[0] if r.stdout.splitlines() else ''
-            expect('claude result line',
-                   (r.returncode, bool(load_review_wait().RESULT.match(first))), (0, True))
-
-            r = launcher(*start, '--line', FAKE_CLAUDE_OUT=result(
-                is_error=True, subtype='error_during_execution', num_turns=9,
-                total_cost_usd=0.5, result='the review failed after nine turns'))
-            first = r.stdout.splitlines()[0] if r.stdout.splitlines() else ''
-            expect('claude error after work',
-                   (r.returncode, 'exit=1' in first,
-                    'Claude Code did not start' in r.stderr), (1, True, False))
-
-            # A declined run exits 1 and names the fallback a second run may use; a decline by the
-            # fallback names no further one.
-            declined = result(is_error=True, subtype='error_during_execution',
-                              stop_reason='refusal', num_turns=1, total_cost_usd=0,
-                              result='I cannot help with that.')
-            r = launcher(*start, '--line', FAKE_CLAUDE_OUT=declined)
-            first = r.stdout.splitlines()[0] if r.stdout.splitlines() else ''
-            fallback_run = launcher(*fallback_start, '--line', FAKE_CLAUDE_OUT=declined)
-            second = (fallback_run.stdout.splitlines()[0]
-                      if fallback_run.stdout.splitlines() else '')
-            expect('claude declined',
-                   (r.returncode,
-                    first.endswith(' · declined by claude-code/claude-opus-5.6; fallback '
-                                   'claude-code/claude-opus-5.5'),
-                    fallback_run.returncode,
-                    second.endswith(' · declined by claude-code/claude-opus-5.5')),
-                   (1, True, 1, True))
-
             def refused_marks():
                 directory = os.path.dirname(session_path('x', REFUSED_MARK))
                 try:
@@ -11688,35 +11749,6 @@ def selftest_claude(expect):
                 directory = os.path.dirname(session_path('x', REFUSED_MARK))
                 return read_state(os.path.join(directory, found[0]))
 
-            never = {'type': 'result', 'subtype': 'error', 'is_error': True,
-                     'num_turns': 1, 'result': 'Not started.'}
-            before = refused_marks()
-            r = launcher(*start, FAKE_CLAUDE_OUT=json.dumps(never))
-            mark = new_mark(before)
-            expect('claude never started',
-                   (r.returncode, 'pull-request-reviewer ' not in r.stdout,
-                    'opencode_junior: Claude Code did not start the reviewer:' in r.stderr,
-                    mark is not None and mark.get('agent') == REVIEW_ROLE
-                    and mark.get('message') == 'Claude Code did not start the reviewer: Not '
-                                              'started.'),
-                   (1, True, True, True))
-            before = refused_marks()
-            r = launcher(*start, FAKE_CLAUDE_CODE='1')
-            mark = new_mark(before)
-            expect('claude never started without output',
-                   (r.returncode, r.stdout.strip() == '',
-                    'Claude Code did not start the reviewer: exit 1' in r.stderr,
-                    mark is not None and mark.get('agent') == REVIEW_ROLE
-                    and mark.get('message') == 'Claude Code did not start the reviewer: exit 1'),
-                   (1, True, True, True))
-            # An exit 0 with no result object is a run without a review, not a refused start.
-            r = launcher(*start)
-            expect('claude exit 0 without a result object',
-                   (r.returncode, 'error no result object' in r.stdout.splitlines(),
-                    'Claude Code did not start' in r.stderr),
-                   (1, True, False))
-            after_refused = status()
-
             def line(kind, **fields):
                 return json.dumps({'type': kind, **fields})
 
@@ -11729,157 +11761,11 @@ def selftest_claude(expect):
                 return [row for row in run.stdout.splitlines()
                         if not row.startswith(('session ', 'log '))]
 
-            one = launcher(*start, FAKE_CLAUDE_OUT=result())
-            many = launcher(*start, FAKE_CLAUDE_OUT=stream(result()))
-            expect('claude stream reads as one object',
-                   (many.returncode, header(many)), (one.returncode, header(one)))
-
             good = result(result='Reviewed.')
-            partial = (1, 'error no result object')
-            fine = (0, 'Reviewed.')
+
             did_not = 'opencode_junior: Claude Code did not start the reviewer: '
-            kill, sleep = 'kill -9 $PPID', 'sleep 30'
-            failed = result(is_error=True, subtype='error_during_execution', result=None)
+
             refused = result(is_error=True, num_turns=1, total_cost_usd=0, result='usage limit')
-            declined_stream = result(is_error=True, stop_reason='refusal', result='No.')
-            # (label, stream, exit of Claude Code, what it does after the stream,
-            #  (exit, the text of the result line, or else stderr))
-            rows = [
-                ('the last result decides',
-                 stream(result(is_error=True, result='first'), good), 0, None, fine),
-                ('blank and foreign lines before a result',
-                 stream('', '[1]', 'no json', good), 0, None, fine),
-                ('cut in the result line', stream(good[:40]), 0, None, partial),
-                ('cut before the result', stream(), 0, None, partial),
-                ('an assistant line after a result',
-                 stream(good, line('assistant', parent_tool_use_id=None)), 0, None, partial),
-                ('a user line after a result', stream(good, line('user')), 0, None, partial),
-                ('half a line after a result',
-                 stream(good, line('assistant')[:9]), 0, None, partial),
-                ('system and event after a result',
-                 stream(good, line('system'), line('rate_limit_event')), 0, None, fine),
-                ('an unknown type after a result', stream(good, line('new')), 0, None, fine),
-                ('a subagent line after a result',
-                 stream(good, line('assistant', parent_tool_use_id='toolu_1')), 0, None, fine),
-                ('a quoted result and event',
-                 stream(good, line('system', text=result(result='quoted') + line(
-                     'rate_limit_event'))), 0, None, fine),
-                ('a quoted result and event in an assistant line',
-                 stream(line('assistant', text=result(result='quoted') + line(
-                     'rate_limit_event'))), 0, None, partial),
-                ('killed', stream(), 0, kill, (137, 'log')),
-                ('killed after a result', stream(good), 0, kill, (137, 'Reviewed.')),
-                ('timed out', stream(), 0, sleep, (1, 'log')),
-                ('timed out after a result', stream(good), 0, sleep, (1, 'Reviewed.')),
-                ('declined', stream(declined_stream), 0, None,
-                 (1, 'declined by claude-code/claude-opus-5.6; fallback '
-                     'claude-code/claude-opus-5.5')),
-                ('the limit before the first turn', stream(refused, limit='rejected'), 1, None,
-                 (1, did_not + 'usage limit')),
-                ('the limit with no result', stream(limit='rejected'), 1,
-                 'echo "usage limit reached" >&2', (1, did_not + 'usage limit reached')),
-                ('the limit after some turns', stream(failed, limit='rejected'), 1, None,
-                 (1, 'error error_during_execution')),
-                ('cut off with a code', stream(), 3, None, (1, did_not + 'exit 3')),
-            ]
-            for label, output, exited, then, wanted_end in rows:
-                extra = {'FAKE_CLAUDE_CODE': str(exited), 'FAKE_CLAUDE_OUT': output}
-                if then in (kill, sleep):
-                    # printed before the run is ended
-                    extra = {'FAKE_CLAUDE_STREAM': output,
-                             'FAKE_CLAUDE_RUN': f'printf "%s\\n" "$FAKE_CLAUDE_STREAM"; {then}'}
-                elif then:
-                    extra['FAKE_CLAUDE_RUN'] = then
-                limit = ['--timeout', '3'] if then == sleep else []
-                r = launcher(*start, '--line', *limit, **extra)
-                first = r.stdout.split('\n')[0]
-                said = first.split(' \u00b7 ')[-1] if first else r.stderr.split('\n')[0]
-                expect('claude stream: ' + label,
-                       (r.returncode, 'log' if said.startswith('log ') else said,
-                        not first or f'exit={r.returncode} ' in first),
-                       (*wanted_end, True))
-
-            mask = os.umask(0o002)
-            try:
-                r = launcher(*start, FAKE_CLAUDE_OUT=stream(good))
-            finally:
-                os.umask(mask)
-            log = next((row[4:] for row in r.stdout.splitlines() if row.startswith('log ')), '')
-            expect('claude log and err are private',
-                   [os.stat(path).st_mode & 0o777 if os.path.exists(path) else None
-                    for path in (log, log.removesuffix('.jsonl') + '.err')], [0o600, 0o600])
-
-            slow = dict(env)
-            slow.update(FAKE_CLAUDE_ARGS=out_path('slow_args'),
-                        FAKE_CLAUDE_STDIN=out_path('slow_stdin'),
-                        FAKE_CLAUDE_ENV=out_path('slow_env'),
-                        FAKE_CLAUDE_OUT=result(), FAKE_CLAUDE_RUN='sleep 3')
-            proc = subprocess.Popen([script, *start], env=slow, stdin=subprocess.DEVNULL,
-                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            during = ''
-            for _ in range(120):
-                during = status()
-                if 'slots 1/4' in during:
-                    break
-                time.sleep(0.05)
-            proc.communicate(timeout=120)
-            expect('claude reviewer holds a slot',
-                   ('slots 1/4' in during, 'slots 0/4' in after_refused,
-                    'slots 0/4' in status()), (True, True, True))
-
-            os.environ.update(CLAUDE_BIN=fake, FAKE_CLAUDE_ARGS=out_path('args'),
-                              FAKE_CLAUDE_STDIN=out_path('stdin'),
-                              FAKE_CLAUDE_ENV=out_path('env'), FAKE_CLAUDE_OUT=result())
-            orchestrator = load_orchestrator()
-            real_loader = globals()['load_orchestrator']
-
-            def forbid(*_args, **_kwargs):
-                raise AssertionError('the credit read ran for a Claude Code start')
-
-            orchestrator.credit_state = forbid
-            globals()['load_orchestrator'] = lambda: orchestrator
-            refusal = None
-            code = None
-            try:
-                args = type('ClaudeStart', (), {})()
-                args.worktree = tmp
-                args.brief = brief
-                args.model = CLAUDE_OPUS
-                args.agent = 'pull-request-reviewer'
-                args.parent = 'none'
-                args.session = None
-                args.detach = False
-                args.timeout = 60
-                args.title = None
-                args.line = False
-                args.pull_request = None
-                args.repository = None
-                args.issue = None
-                args.seat_session = None
-                args.reviewer_of = None
-                args.rank = None
-                with contextlib.redirect_stdout(io.StringIO()):
-                    code = run_start(args)
-            except Failure as err:
-                refusal = str(err)
-            except AssertionError as err:
-                refusal = str(err)
-            finally:
-                globals()['load_orchestrator'] = real_loader
-            expect('claude reviewer skips the credit reserve', (code, refusal), (0, None))
-            for name in ('CLAUDE_BIN', 'FAKE_CLAUDE_ARGS', 'FAKE_CLAUDE_STDIN',
-                         'FAKE_CLAUDE_ENV', 'FAKE_CLAUDE_OUT'):
-                os.environ.pop(name, None)
-
-            r = launcher(*start, FAKE_CLAUDE_OUT=result())
-            expect('claude cost is not summed',
-                   any(line.startswith('cost ') for line in r.stdout.splitlines()), False)
-
-            r = launcher(*start, '--line', FAKE_CLAUDE_RUN='kill -9 $PPID')
-            first = r.stdout.splitlines()[0] if r.stdout.splitlines() else ''
-            expect('claude killed after work',
-                   (r.returncode, 'exit=137' in first,
-                    'Claude Code did not start' in r.stderr), (137, True, False))
 
             ids = load_agent_id()
             ledger = ids.default_ledger()
@@ -11889,51 +11775,13 @@ def selftest_claude(expect):
             claude_session = 'ses_' + 'c' * 26
             ids.mint(ledger, None, 'opencode', handle=claude_session, model=CLAUDE_OPUS,
                      agent_type=REVIEW_ROLE)
+
             module = load_orchestrator()
 
             def empty_state():
                 state = module.snapshot(module.default_state_path())
                 return (len(state['rows']), len(state['queue']))
 
-            refusals = [
-                ('opus through OpenRouter',
-                 launcher('start', tmp, brief, '--model',
-                          'openrouter/anthropic/claude-opus-5.5', '--parent', 'none'),
-                 'Claude runs only under Claude Code; start a reviewer with --model '
-                 'claude-code/claude-opus-5.6'),
-                ('sonnet through OpenRouter',
-                 launcher('start', tmp, brief, '--model',
-                          'openrouter/anthropic/claude-sonnet-5.5', '--parent', 'none'),
-                 'Claude runs only under Claude Code; start a reviewer with --model '
-                 'claude-code/claude-opus-5.6'),
-                ('opus through Vercel',
-                 launcher('start', tmp, brief, '--model',
-                          'vercel/anthropic/claude-opus-5.6', '--parent', 'none'),
-                 'Claude runs only under Claude Code; start a reviewer with --model '
-                 'claude-code/claude-opus-5.6'),
-                ('a Claude senior',
-                 launcher('start', tmp, brief, '--agent', 'senior-engineer', '--model',
-                          CLAUDE_OPUS, '--parent', 'none'),
-                 'only a pull-request-reviewer runs on Claude Opus through this launcher; '
-                 'start a senior on the default model'),
-                ('a Claude junior',
-                 launcher('start', tmp, brief, '--model', CLAUDE_OPUS, '--parent', 'none'),
-                 'only a pull-request-reviewer runs on Claude Opus through this launcher; '
-                 'start a senior on the default model'),
-                ('a detached Claude reviewer',
-                 launcher('start', tmp, brief, '--agent', 'pull-request-reviewer', '--model',
-                          CLAUDE_OPUS, '--parent', 'none', '--detach', '--pull-request',
-                          'o/r#1'),
-                 'a Claude Code reviewer runs in the foreground; drop --detach'),
-                ('continue on OpenRouter',
-                 launcher('continue', tmp, openrouter_session, message, '--model',
-                          'openrouter/anthropic/claude-opus-5.5'),
-                 'Claude runs only under Claude Code; start a reviewer with --model '
-                 'claude-code/claude-opus-5.6'),
-                ('continue a Claude Code session',
-                 launcher('continue', tmp, claude_session, message),
-                 'a Claude Code session is not continued; start a new one'),
-            ]
             def clean(run):
                 return [row for row in run.stderr.splitlines() if row]
 
@@ -11967,19 +11815,6 @@ def selftest_claude(expect):
             def before(minutes):
                 return moment - datetime.timedelta(minutes=minutes)
 
-            events = os.path.join(tmp, 'events.jsonl')
-            quoted = line('assistant', message=event(limited(status='rejected')))
-            with open(events, 'w', encoding='utf-8') as f:
-                f.write('\n'.join((event(limited(week=0.1)), event(limited(week=0.2)),
-                                   event(None), quoted, result())) + '\n')
-            found, limit = claude_log(events)
-            expect('claude log gives the last event',
-                   (limit, found == claude_result(events), found['type']),
-                   (limited(week=0.2), True, 'result'))
-            expect('claude record is whole',
-                   claude_reading(limited(overageStatus='x'), moment),
-                   {'read': utc_stamp(moment), 'status': 'allowed', 'week': 0.4})
-
             def week_of(**fields):
                 return claude_reading(limited(**fields), moment)['week']
 
@@ -11992,38 +11827,6 @@ def selftest_claude(expect):
             def others(*entries, **more):
                 return {'others': {f'id{n}': one for n, one in enumerate(entries)}, **more}
 
-            included = 'seven_day_overage_included'
-            weeks = [
-                ('a second weekly window',
-                 week_of(windows=windows(**{included: {'utilization': 0.95}})), 0.95),
-                ('true in the second window',
-                 week_of(windows=windows(**{included: {'utilization': True}})), None),
-                ('the second window alone',
-                 week_of(windows={included: {'utilization': 0.95}}), None),
-                ('no unifiedWindows',
-                 claude_reading({'status': 'allowed', 'usageScopes': {'others': {}}},
-                                moment)['week'], None),
-                ('an entry of others', week_of(scopes=others(entry(0.9))), 0.9),
-                ('claimed', week_of(scopes={'others': {}, 'claimed': entry(0.9)}), 0.9),
-                ('at_limit counts as 1', week_of(scopes=others(entry(0.5, True))), 1),
-                ('at_limit over 1', week_of(scopes=others(entry(1.2, True))), 1.2),
-                ('an empty others', week_of(scopes={'others': {}}), 0.4),
-                ('claimed is null', week_of(scopes={'others': {}, 'claimed': None}), 0.4),
-                ('no usageScopes',
-                 claude_reading({'status': 'allowed', 'unifiedWindows': windows()},
-                                moment)['week'], None),
-                ('usageScopes is a list', week_of(scopes=[]), None),
-                ('usageScopes without others', week_of(scopes={'claimed': entry(0.1)}), None),
-                ('an entry without utilization',
-                 week_of(scopes=others({'at_limit': False})), None),
-                ('at_limit is a string', week_of(scopes=others(entry(0.1, 'no'))), None),
-                *((f'week {value!r}', week_of(week=value), None)
-                  for value in (True, '0.5', float('nan'), -1)),
-            ]
-            expect('claude week: all weekly limits count',
-                   [(label, got) for label, got, _want in weeks],
-                   [(label, want) for label, _got, want in weeks])
-
             def record(minutes, week, status='allowed'):
                 return {'read': utc_stamp(before(minutes)), 'status': status, 'week': week}
 
@@ -12033,104 +11836,485 @@ def selftest_claude(expect):
                 keep_claude_reading(limited(**fields), before(minutes))
                 return json.loads(stored())
 
-            put(record(10, 0.81))
-            untouched = stored()
-            keep_claude_reading(limited(status='new'), moment)
-            keep_claude_reading(None, moment)
-            expect('claude record stays without a reading', stored(), untouched)
-
-            expect('claude overlapping runs keep the higher reading',
-                   [kept(record(10, 0.81), week=0.5), kept(record(10, 0.81), week=0.85),
-                    kept(record(10, 0.5, 'rejected'), week=0.4, status='allowed_warning'),
-                    kept(record(10, 0.4, 'allowed_warning'), week=0.5, status='rejected')],
-                   [record(10, 0.81), record(10, 0.85), record(10, 0.5, 'rejected'),
-                    record(10, 0.5, 'rejected')])
-            expect('claude record in the future or not JSON is replaced',
-                   [kept(record(-60, 0.81), week=0.5), kept('{', week=0.5)],
-                   [record(120, 0.5)] * 2)
-            expect('claude later run replaces the record',
-                   kept(record(10, 0.81, 'rejected'), minutes=5, week=0.2), record(5, 0.2))
-            put(None)
-            keep_claude_reading(limited(week=0.85), moment)
-            keep_claude_reading(limited(week=0.5), moment.replace(microsecond=500000))
-            expect('claude runs of one second overlap', json.loads(stored()), record(0, 0.85))
-            no_week = {'status': 'allowed'}
-            put(record(10, None))
-            keep_claude_reading(limited(week=0.5), before(120))
-            first_null = json.loads(stored())
-            put(record(10, 0.5))
-            keep_claude_reading(no_week, before(120))
-            expect('claude overlapping runs keep a null week',
-                   [first_null, json.loads(stored())], [record(10, None)] * 2)
-            expect('claude stored record that is not valid is replaced',
-                   [kept([], week=0.5), kept(record(10, True), week=0.5),
-                    kept(record(10, 0.9, 'new'), week=0.5)],
-                   [record(120, 0.5)] * 3)
-
             def no_orchestrator():
                 raise Failure('cannot load it')
-
-            put(None)
-            real_loader = globals()['load_orchestrator']
-            globals()['load_orchestrator'] = no_orchestrator
-            said = io.StringIO()
-            try:
-                with contextlib.redirect_stderr(said):
-                    keep_claude_reading(limited(), moment)
-                raised = False
-            except Failure:
-                raised = True
-            finally:
-                globals()['load_orchestrator'] = real_loader
-            expect('claude record with no orchestrator',
-                   (raised, said.getvalue(), stored()),
-                   (False, 'opencode_junior: Claude usage not kept: cannot load it\n', None))
-
-            whole = stream(good, limit='allowed').replace(
-                line('rate_limit_event', rate_limit_info={'status': 'allowed'}),
-                event(limited()))
-            began_file = out_path('began')
-            r = launcher(*start, FAKE_CLAUDE_STREAM=whole, FAKE_CLAUDE_RUN=(
-                f'date -u +%Y-%m-%dT%H:%M:%SZ > {shlex.quote(began_file)}; '
-                'printf "%s\\n" "$FAKE_CLAUDE_STREAM"; sleep 2'))
-            got = json.loads(stored() or b'{}')
-            began = text('began').strip()
-            expect('claude record has the start of the run',
-                   (r.returncode, sorted(got), got.get('week'),
-                    bool(got) and parse_utc(got['read']) <= parse_utc(began)),
-                   (0, ['read', 'status', 'week'], 0.4, True))
-
-            put(None)
-            r = launcher(*start, FAKE_CLAUDE_CODE='1',
-                         FAKE_CLAUDE_OUT=stream(refused, limit='rejected'))
-            got = json.loads(stored() or b'{}')
-            expect('claude refused run keeps its reading',
-                   (r.returncode, did_not + 'usage limit' in r.stderr, got.get('status')),
-                   (1, True, 'rejected'))
-
-            put(None)
-            sound = launcher(*start, FAKE_CLAUDE_OUT=whole)
-            put(None)
-            os.mkdir(week_path)
-            faulted = launcher(*start, FAKE_CLAUDE_OUT=whole)
-            os.rmdir(week_path)
-            extra_lines = [row for row in clean(faulted) if row not in clean(sound)]
-            expect('claude record that cannot be written changes nothing',
-                   (faulted.returncode, header(faulted), len(extra_lines),
-                    all(row.startswith('opencode_junior: Claude usage not kept: ')
-                        for row in extra_lines)),
-                   (sound.returncode, header(sound), 1, True))
-
-            expect('claude refusals',
-                   [(label, r.returncode, message in r.stderr, empty_state())
-                    for label, r, message in refusals],
-                   [(label, 1, True, (0, 0)) for label, _r, _m in refusals])
+            yield types.SimpleNamespace(
+                names=names, previous=previous, script=script, load_review_wait=load_review_wait,
+                result=result, tmp=tmp, policy=policy, brief=brief, message=message, out=out,
+                fake=fake, env=env, out_path=out_path, text=text, env_value=env_value,
+                launcher=launcher, status=status, start=start, fallback_start=fallback_start,
+                wanted=wanted, marked=marked, refused_marks=refused_marks, new_mark=new_mark,
+                line=line, stream=stream, header=header, good=good, did_not=did_not,
+                refused=refused, ids=ids, ledger=ledger, openrouter_session=openrouter_session,
+                claude_session=claude_session, module=module, empty_state=empty_state,
+                clean=clean, week_path=week_path, stored=stored, put=put, limited=limited,
+                event=event, moment=moment, before=before, week_of=week_of, windows=windows,
+                entry=entry, others=others, record=record, kept=kept,
+                no_orchestrator=no_orchestrator,
+            )
     finally:
         for name, value in previous.items():
             if value is None:
                 os.environ.pop(name, None)
             else:
                 os.environ[name] = value
+
+
+def selftest_claude_1(expect):
+    """The Claude reviewer start, its fallback, environment and result lines."""
+    with selftest_claude_fixtures() as f:
+        r = f.launcher(*f.start, FAKE_CLAUDE_OUT=f.result())
+        got = f.text('args').splitlines()
+        exact = list(got)
+        session_value = got[f.wanted.index('<uuid>')] if len(got) > f.wanted.index('<uuid>') \
+            else ''
+        if len(got) == len(f.wanted):
+            exact[f.wanted.index('<uuid>')] = '<uuid>'
+        try:
+            uuid.UUID(session_value)
+            session_is_uuid = True
+        except ValueError:
+            session_is_uuid = False
+        stdin_text = f.text('stdin')
+        expect('claude reviewer is started',
+               (r.returncode, exact, session_is_uuid,
+                stdin_text.endswith('\n' + trailer_note(
+                    'Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>')
+                    + '\n' + SCRATCH_NOTE + '\n\nfinal o/r#1'),
+                'your own owner string' in stdin_text,
+                any('final o/r#1' in word for word in got),
+                any('dangerously' in word or 'bypass' in word for word in got)),
+               (0, f.marked, True, True, False, False, False))
+
+        # Opus 5.5 stays startable by name: a review `script/review_wait` starts once more on
+        # the fallback names it, gets its own trailer, and its header names the model that ran.
+        r = f.launcher(*f.fallback_start, FAKE_CLAUDE_OUT=f.result(modelUsage={'claude-opus-5-5': {}}))
+        got = f.text('args').splitlines()
+        stdin_text = f.text('stdin')
+        expect('claude fallback is started by name',
+               (r.returncode,
+                got[got.index('--model') + 1] if '--model' in got else None,
+                stdin_text.endswith('\n' + trailer_note(
+                    'Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>')
+                    + '\n' + SCRATCH_NOTE + '\n\nfinal o/r#1'),
+                'model claude-opus-5-5' in r.stdout.splitlines()),
+               (0, 'claude-opus-5-5', True, True))
+
+        r = f.launcher(*f.start, FAKE_CLAUDE_OUT=f.result(), CLAUDECODE='1', OPENCODE='1',
+                     OPENCODE_SESSION_ID='ses_' + 'b' * 26, ANTHROPIC_API_KEY='sk-x',
+                     ANTHROPIC_AUTH_TOKEN='token',
+                     ANTHROPIC_BASE_URL='https://elsewhere.example',
+                     CLAUDE_CODE_ENTRYPOINT='cli',
+                     CLAUDE_CODE_OAUTH_TOKEN='oauth-token')
+        carried = {line.split('=', 1)[0] for line in f.text('env').splitlines() if '=' in line}
+        expect('claude environment',
+               (sorted(carried & {'CLAUDECODE', 'OPENCODE', 'OPENCODE_SESSION_ID',
+                                  'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN',
+                                  'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_ENTRYPOINT'}),
+                f.env_value('env', 'OPENCODE_JUNIOR_LAUNCHED'),
+                f.env_value('env', 'CLAUDE_CODE_OAUTH_TOKEN')),
+               ([], '1', 'oauth-token'))
+
+        r = f.launcher(*f.start, '--line', FAKE_CLAUDE_OUT=f.result())
+        first = r.stdout.splitlines()[0] if r.stdout.splitlines() else ''
+        expect('claude result line',
+               (r.returncode, bool(f.load_review_wait().RESULT.match(first))), (0, True))
+
+        r = f.launcher(*f.start, '--line', FAKE_CLAUDE_OUT=f.result(
+            is_error=True, subtype='error_during_execution', num_turns=9,
+            total_cost_usd=0.5, result='the review failed after nine turns'))
+        first = r.stdout.splitlines()[0] if r.stdout.splitlines() else ''
+        expect('claude error after work',
+               (r.returncode, 'exit=1' in first,
+                'Claude Code did not start' in r.stderr), (1, True, False))
+
+        # A declined run exits 1 and names the fallback a second run may use; a decline by the
+        # fallback names no further one.
+        declined = f.result(is_error=True, subtype='error_during_execution',
+                          stop_reason='refusal', num_turns=1, total_cost_usd=0,
+                          result='I cannot help with that.')
+        r = f.launcher(*f.start, '--line', FAKE_CLAUDE_OUT=declined)
+        first = r.stdout.splitlines()[0] if r.stdout.splitlines() else ''
+        fallback_run = f.launcher(*f.fallback_start, '--line', FAKE_CLAUDE_OUT=declined)
+        second = (fallback_run.stdout.splitlines()[0]
+                  if fallback_run.stdout.splitlines() else '')
+        expect('claude declined',
+               (r.returncode,
+                first.endswith(' · declined by claude-code/claude-opus-5.6; fallback '
+                               'claude-code/claude-opus-5.5'),
+                fallback_run.returncode,
+                second.endswith(' · declined by claude-code/claude-opus-5.5')),
+               (1, True, 1, True))
+
+        never = {'type': 'result', 'subtype': 'error', 'is_error': True,
+                 'num_turns': 1, 'result': 'Not started.'}
+        before = f.refused_marks()
+        r = f.launcher(*f.start, FAKE_CLAUDE_OUT=json.dumps(never))
+        mark = f.new_mark(before)
+        expect('claude never started',
+               (r.returncode, 'pull-request-reviewer ' not in r.stdout,
+                'opencode_junior: Claude Code did not start the reviewer:' in r.stderr,
+                mark is not None and mark.get('agent') == REVIEW_ROLE
+                and mark.get('message') == 'Claude Code did not start the reviewer: Not '
+                                          'started.'),
+               (1, True, True, True))
+        before = f.refused_marks()
+        r = f.launcher(*f.start, FAKE_CLAUDE_CODE='1')
+        mark = f.new_mark(before)
+        expect('claude never started without output',
+               (r.returncode, r.stdout.strip() == '',
+                'Claude Code did not start the reviewer: exit 1' in r.stderr,
+                mark is not None and mark.get('agent') == REVIEW_ROLE
+                and mark.get('message') == 'Claude Code did not start the reviewer: exit 1'),
+               (1, True, True, True))
+        # An exit 0 with no result object is a run without a review, not a refused start.
+        r = f.launcher(*f.start)
+        expect('claude exit 0 without a result object',
+               (r.returncode, 'error no result object' in r.stdout.splitlines(),
+                'Claude Code did not start' in r.stderr),
+               (1, True, False))
+
+
+def selftest_claude_2(expect):
+    """The Claude stream cases and the private log and err."""
+    with selftest_claude_fixtures() as f:
+        one = f.launcher(*f.start, FAKE_CLAUDE_OUT=f.result())
+        many = f.launcher(*f.start, FAKE_CLAUDE_OUT=f.stream(f.result()))
+        expect('claude stream reads as one object',
+               (many.returncode, f.header(many)), (one.returncode, f.header(one)))
+
+        partial = (1, 'error no result object')
+        fine = (0, 'Reviewed.')
+        kill, sleep = 'kill -9 $PPID', 'sleep 30'
+        failed = f.result(is_error=True, subtype='error_during_execution', result=None)
+        declined_stream = f.result(is_error=True, stop_reason='refusal', result='No.')
+        # (label, stream, exit of Claude Code, what it does after the stream,
+        #  (exit, the text of the result line, or else stderr))
+        rows = [
+            ('the last result decides',
+             f.stream(f.result(is_error=True, result='first'), f.good), 0, None, fine),
+            ('blank and foreign lines before a result',
+             f.stream('', '[1]', 'no json', f.good), 0, None, fine),
+            ('cut in the result line', f.stream(f.good[:40]), 0, None, partial),
+            ('cut before the result', f.stream(), 0, None, partial),
+            ('an assistant line after a result',
+             f.stream(f.good, f.line('assistant', parent_tool_use_id=None)), 0, None, partial),
+            ('a user line after a result', f.stream(f.good, f.line('user')), 0, None, partial),
+            ('half a line after a result',
+             f.stream(f.good, f.line('assistant')[:9]), 0, None, partial),
+            ('system and event after a result',
+             f.stream(f.good, f.line('system'), f.line('rate_limit_event')), 0, None, fine),
+            ('an unknown type after a result', f.stream(f.good, f.line('new')), 0, None, fine),
+            ('a subagent line after a result',
+             f.stream(f.good, f.line('assistant', parent_tool_use_id='toolu_1')), 0, None, fine),
+            ('a quoted result and event',
+             f.stream(f.good, f.line('system', text=f.result(result='quoted') + f.line(
+                 'rate_limit_event'))), 0, None, fine),
+            ('a quoted result and event in an assistant line',
+             f.stream(f.line('assistant', text=f.result(result='quoted') + f.line(
+                 'rate_limit_event'))), 0, None, partial),
+            ('killed', f.stream(), 0, kill, (137, 'log')),
+            ('killed after a result', f.stream(f.good), 0, kill, (137, 'Reviewed.')),
+            ('timed out', f.stream(), 0, sleep, (1, 'log')),
+            ('timed out after a result', f.stream(f.good), 0, sleep, (1, 'Reviewed.')),
+            ('declined', f.stream(declined_stream), 0, None,
+             (1, 'declined by claude-code/claude-opus-5.6; fallback '
+                 'claude-code/claude-opus-5.5')),
+            ('the limit before the first turn', f.stream(f.refused, limit='rejected'), 1, None,
+             (1, f.did_not + 'usage limit')),
+            ('the limit with no result', f.stream(limit='rejected'), 1,
+             'echo "usage limit reached" >&2', (1, f.did_not + 'usage limit reached')),
+            ('the limit after some turns', f.stream(failed, limit='rejected'), 1, None,
+             (1, 'error error_during_execution')),
+            ('cut off with a code', f.stream(), 3, None, (1, f.did_not + 'exit 3')),
+        ]
+        for label, output, exited, then, wanted_end in rows:
+            extra = {'FAKE_CLAUDE_CODE': str(exited), 'FAKE_CLAUDE_OUT': output}
+            if then in (kill, sleep):
+                # printed before the run is ended
+                extra = {'FAKE_CLAUDE_STREAM': output,
+                         'FAKE_CLAUDE_RUN': f'printf "%s\\n" "$FAKE_CLAUDE_STREAM"; {then}'}
+            elif then:
+                extra['FAKE_CLAUDE_RUN'] = then
+            limit = ['--timeout', '3'] if then == sleep else []
+            r = f.launcher(*f.start, '--line', *limit, **extra)
+            first = r.stdout.split('\n')[0]
+            said = first.split(' \u00b7 ')[-1] if first else r.stderr.split('\n')[0]
+            expect('claude stream: ' + label,
+                   (r.returncode, 'log' if said.startswith('log ') else said,
+                    not first or f'exit={r.returncode} ' in first),
+                   (*wanted_end, True))
+
+        mask = os.umask(0o002)
+        try:
+            r = f.launcher(*f.start, FAKE_CLAUDE_OUT=f.stream(f.good))
+        finally:
+            os.umask(mask)
+        log = next((row[4:] for row in r.stdout.splitlines() if row.startswith('log ')), '')
+        expect('claude log and err are private',
+               [os.stat(path).st_mode & 0o777 if os.path.exists(path) else None
+                for path in (log, log.removesuffix('.jsonl') + '.err')], [0o600, 0o600])
+
+
+def selftest_claude_3(expect):
+    """The Claude reviewer slot, credit reserve, cost and a killed run."""
+    with selftest_claude_fixtures() as f:
+        f.launcher(*f.start, FAKE_CLAUDE_CODE='1')
+        after_refused = f.status()
+        slow = dict(f.env)
+        slow.update(FAKE_CLAUDE_ARGS=f.out_path('slow_args'),
+                    FAKE_CLAUDE_STDIN=f.out_path('slow_stdin'),
+                    FAKE_CLAUDE_ENV=f.out_path('slow_env'),
+                    FAKE_CLAUDE_OUT=f.result(), FAKE_CLAUDE_RUN='sleep 3')
+        proc = subprocess.Popen([f.script, *f.start], env=slow, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        during = ''
+        for _ in range(120):
+            during = f.status()
+            if 'slots 1/4' in during:
+                break
+            time.sleep(0.05)
+        proc.communicate(timeout=120)
+        expect('claude reviewer holds a slot',
+               ('slots 1/4' in during, 'slots 0/4' in after_refused,
+                'slots 0/4' in f.status()), (True, True, True))
+
+        os.environ.update(CLAUDE_BIN=f.fake, FAKE_CLAUDE_ARGS=f.out_path('args'),
+                          FAKE_CLAUDE_STDIN=f.out_path('stdin'),
+                          FAKE_CLAUDE_ENV=f.out_path('env'), FAKE_CLAUDE_OUT=f.result())
+        orchestrator = load_orchestrator()
+        real_loader = globals()['load_orchestrator']
+
+        def forbid(*_args, **_kwargs):
+            raise AssertionError('the credit read ran for a Claude Code start')
+
+        orchestrator.credit_state = forbid
+        globals()['load_orchestrator'] = lambda: orchestrator
+        refusal = None
+        code = None
+        try:
+            args = type('ClaudeStart', (), {})()
+            args.worktree = f.tmp
+            args.brief = f.brief
+            args.model = CLAUDE_OPUS
+            args.agent = 'pull-request-reviewer'
+            args.parent = 'none'
+            args.session = None
+            args.detach = False
+            args.timeout = 60
+            args.title = None
+            args.line = False
+            args.pull_request = None
+            args.repository = None
+            args.issue = None
+            args.seat_session = None
+            args.reviewer_of = None
+            args.rank = None
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = run_start(args)
+        except Failure as err:
+            refusal = str(err)
+        except AssertionError as err:
+            refusal = str(err)
+        finally:
+            globals()['load_orchestrator'] = real_loader
+        expect('claude reviewer skips the credit reserve', (code, refusal), (0, None))
+        for name in ('CLAUDE_BIN', 'FAKE_CLAUDE_ARGS', 'FAKE_CLAUDE_STDIN',
+                     'FAKE_CLAUDE_ENV', 'FAKE_CLAUDE_OUT'):
+            os.environ.pop(name, None)
+
+        r = f.launcher(*f.start, FAKE_CLAUDE_OUT=f.result())
+        expect('claude cost is not summed',
+               any(line.startswith('cost ') for line in r.stdout.splitlines()), False)
+
+        r = f.launcher(*f.start, '--line', FAKE_CLAUDE_RUN='kill -9 $PPID')
+        first = r.stdout.splitlines()[0] if r.stdout.splitlines() else ''
+        expect('claude killed after work',
+               (r.returncode, 'exit=137' in first,
+                'Claude Code did not start' in r.stderr), (137, True, False))
+
+
+def selftest_claude_4(expect):
+    """The Claude usage log, record, weekly limits and record file."""
+    with selftest_claude_fixtures() as f:
+        os.makedirs(os.path.dirname(f.week_path), exist_ok=True)
+        events = os.path.join(f.tmp, 'events.jsonl')
+        quoted = f.line('assistant', message=f.event(f.limited(status='rejected')))
+        with open(events, 'w', encoding='utf-8') as stream:
+            stream.write('\n'.join((f.event(f.limited(week=0.1)), f.event(f.limited(week=0.2)),
+                               f.event(None), quoted, f.result())) + '\n')
+        found, limit = claude_log(events)
+        expect('claude log gives the last event',
+               (limit, found == claude_result(events), found['type']),
+               (f.limited(week=0.2), True, 'result'))
+        expect('claude record is whole',
+               claude_reading(f.limited(overageStatus='x'), f.moment),
+               {'read': utc_stamp(f.moment), 'status': 'allowed', 'week': 0.4})
+
+        included = 'seven_day_overage_included'
+        weeks = [
+            ('a second weekly window',
+             f.week_of(windows=f.windows(**{included: {'utilization': 0.95}})), 0.95),
+            ('true in the second window',
+             f.week_of(windows=f.windows(**{included: {'utilization': True}})), None),
+            ('the second window alone',
+             f.week_of(windows={included: {'utilization': 0.95}}), None),
+            ('no unifiedWindows',
+             claude_reading({'status': 'allowed', 'usageScopes': {'others': {}}},
+                            f.moment)['week'], None),
+            ('an entry of others', f.week_of(scopes=f.others(f.entry(0.9))), 0.9),
+            ('claimed', f.week_of(scopes={'others': {}, 'claimed': f.entry(0.9)}), 0.9),
+            ('at_limit counts as 1', f.week_of(scopes=f.others(f.entry(0.5, True))), 1),
+            ('at_limit over 1', f.week_of(scopes=f.others(f.entry(1.2, True))), 1.2),
+            ('an empty others', f.week_of(scopes={'others': {}}), 0.4),
+            ('claimed is null', f.week_of(scopes={'others': {}, 'claimed': None}), 0.4),
+            ('no usageScopes',
+             claude_reading({'status': 'allowed', 'unifiedWindows': f.windows()},
+                            f.moment)['week'], None),
+            ('usageScopes is a list', f.week_of(scopes=[]), None),
+            ('usageScopes without others', f.week_of(scopes={'claimed': f.entry(0.1)}), None),
+            ('an entry without utilization',
+             f.week_of(scopes=f.others({'at_limit': False})), None),
+            ('at_limit is a string', f.week_of(scopes=f.others(f.entry(0.1, 'no'))), None),
+            *((f'week {value!r}', f.week_of(week=value), None)
+              for value in (True, '0.5', float('nan'), -1)),
+        ]
+        expect('claude week: all weekly limits count',
+               [(label, got) for label, got, _want in weeks],
+               [(label, want) for label, _got, want in weeks])
+
+        f.put(f.record(10, 0.81))
+        untouched = f.stored()
+        keep_claude_reading(f.limited(status='new'), f.moment)
+        keep_claude_reading(None, f.moment)
+        expect('claude record stays without a reading', f.stored(), untouched)
+
+        expect('claude overlapping runs keep the higher reading',
+               [f.kept(f.record(10, 0.81), week=0.5), f.kept(f.record(10, 0.81), week=0.85),
+                f.kept(f.record(10, 0.5, 'rejected'), week=0.4, status='allowed_warning'),
+                f.kept(f.record(10, 0.4, 'allowed_warning'), week=0.5, status='rejected')],
+               [f.record(10, 0.81), f.record(10, 0.85), f.record(10, 0.5, 'rejected'),
+                f.record(10, 0.5, 'rejected')])
+        expect('claude record in the future or not JSON is replaced',
+               [f.kept(f.record(-60, 0.81), week=0.5), f.kept('{', week=0.5)],
+               [f.record(120, 0.5)] * 2)
+        expect('claude later run replaces the record',
+               f.kept(f.record(10, 0.81, 'rejected'), minutes=5, week=0.2), f.record(5, 0.2))
+        f.put(None)
+        keep_claude_reading(f.limited(week=0.85), f.moment)
+        keep_claude_reading(f.limited(week=0.5), f.moment.replace(microsecond=500000))
+        expect('claude runs of one second overlap', json.loads(f.stored()), f.record(0, 0.85))
+        no_week = {'status': 'allowed'}
+        f.put(f.record(10, None))
+        keep_claude_reading(f.limited(week=0.5), f.before(120))
+        first_null = json.loads(f.stored())
+        f.put(f.record(10, 0.5))
+        keep_claude_reading(no_week, f.before(120))
+        expect('claude overlapping runs keep a null week',
+               [first_null, json.loads(f.stored())], [f.record(10, None)] * 2)
+        expect('claude stored record that is not valid is replaced',
+               [f.kept([], week=0.5), f.kept(f.record(10, True), week=0.5),
+                f.kept(f.record(10, 0.9, 'new'), week=0.5)],
+               [f.record(120, 0.5)] * 3)
+
+        f.put(None)
+        real_loader = globals()['load_orchestrator']
+        globals()['load_orchestrator'] = f.no_orchestrator
+        said = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(said):
+                keep_claude_reading(f.limited(), f.moment)
+            raised = False
+        except Failure:
+            raised = True
+        finally:
+            globals()['load_orchestrator'] = real_loader
+        expect('claude record with no orchestrator',
+               (raised, said.getvalue(), f.stored()),
+               (False, 'opencode_junior: Claude usage not kept: cannot load it\n', None))
+
+        whole = f.stream(f.good, limit='allowed').replace(
+            f.line('rate_limit_event', rate_limit_info={'status': 'allowed'}),
+            f.event(f.limited()))
+        began_file = f.out_path('began')
+        r = f.launcher(*f.start, FAKE_CLAUDE_STREAM=whole, FAKE_CLAUDE_RUN=(
+            f'date -u +%Y-%m-%dT%H:%M:%SZ > {shlex.quote(began_file)}; '
+            'printf "%s\\n" "$FAKE_CLAUDE_STREAM"; sleep 2'))
+        got = json.loads(f.stored() or b'{}')
+        began = f.text('began').strip()
+        expect('claude record has the start of the run',
+               (r.returncode, sorted(got), got.get('week'),
+                bool(got) and parse_utc(got['read']) <= parse_utc(began)),
+               (0, ['read', 'status', 'week'], 0.4, True))
+
+        f.put(None)
+        r = f.launcher(*f.start, FAKE_CLAUDE_CODE='1',
+                     FAKE_CLAUDE_OUT=f.stream(f.refused, limit='rejected'))
+        got = json.loads(f.stored() or b'{}')
+        expect('claude refused run keeps its reading',
+               (r.returncode, f.did_not + 'usage limit' in r.stderr, got.get('status')),
+               (1, True, 'rejected'))
+
+        f.put(None)
+        sound = f.launcher(*f.start, FAKE_CLAUDE_OUT=whole)
+        f.put(None)
+        os.mkdir(f.week_path)
+        faulted = f.launcher(*f.start, FAKE_CLAUDE_OUT=whole)
+        os.rmdir(f.week_path)
+        extra_lines = [row for row in f.clean(faulted) if row not in f.clean(sound)]
+        expect('claude record that cannot be written changes nothing',
+               (faulted.returncode, f.header(faulted), len(extra_lines),
+                all(row.startswith('opencode_junior: Claude usage not kept: ')
+                    for row in extra_lines)),
+               (sound.returncode, f.header(sound), 1, True))
+
+
+def selftest_claude_5(expect):
+    """The Claude refusals of start and continue."""
+    with selftest_claude_fixtures() as f:
+        refusals = [
+            ('opus through OpenRouter',
+             f.launcher('start', f.tmp, f.brief, '--model',
+                      'openrouter/anthropic/claude-opus-5.5', '--parent', 'none'),
+             'Claude runs only under Claude Code; start a reviewer with --model '
+             'claude-code/claude-opus-5.6'),
+            ('sonnet through OpenRouter',
+             f.launcher('start', f.tmp, f.brief, '--model',
+                      'openrouter/anthropic/claude-sonnet-5.5', '--parent', 'none'),
+             'Claude runs only under Claude Code; start a reviewer with --model '
+             'claude-code/claude-opus-5.6'),
+            ('opus through Vercel',
+             f.launcher('start', f.tmp, f.brief, '--model',
+                      'vercel/anthropic/claude-opus-5.6', '--parent', 'none'),
+             'Claude runs only under Claude Code; start a reviewer with --model '
+             'claude-code/claude-opus-5.6'),
+            ('a Claude senior',
+             f.launcher('start', f.tmp, f.brief, '--agent', 'senior-engineer', '--model',
+                      CLAUDE_OPUS, '--parent', 'none'),
+             'only a pull-request-reviewer runs on Claude Opus through this launcher; '
+             'start a senior on the default model'),
+            ('a Claude junior',
+             f.launcher('start', f.tmp, f.brief, '--model', CLAUDE_OPUS, '--parent', 'none'),
+             'only a pull-request-reviewer runs on Claude Opus through this launcher; '
+             'start a senior on the default model'),
+            ('a detached Claude reviewer',
+             f.launcher('start', f.tmp, f.brief, '--agent', 'pull-request-reviewer', '--model',
+                      CLAUDE_OPUS, '--parent', 'none', '--detach', '--pull-request',
+                      'o/r#1'),
+             'a Claude Code reviewer runs in the foreground; drop --detach'),
+            ('continue on OpenRouter',
+             f.launcher('continue', f.tmp, f.openrouter_session, f.message, '--model',
+                      'openrouter/anthropic/claude-opus-5.5'),
+             'Claude runs only under Claude Code; start a reviewer with --model '
+             'claude-code/claude-opus-5.6'),
+            ('continue a Claude Code session',
+             f.launcher('continue', f.tmp, f.claude_session, f.message),
+             'a Claude Code session is not continued; start a new one'),
+        ]
+        expect('claude refusals',
+               [(label, r.returncode, message in r.stderr, f.empty_state())
+                for label, r, message in refusals],
+               [(label, 1, True, (0, 0)) for label, _r, _m in refusals])
 
 
 # Names: selftest_sonnet_senior_fixtures, selftest_sonnet_senior_1 to
@@ -16128,7 +16312,7 @@ def selftest_helpers(expect):
             detached = run('start', worktree, review_brief, '--agent', 'pull-request-reviewer',
                            '--parent', senior_agent, '--model', CLAUDE_OPUS, '--slot', senior,
                            '--detach')
-            wrong_role = run('start', worktree, review_brief, '--agent', 'junior-engineer',
+            wrong_role = run('start', worktree, review_brief, '--agent', 'senior-engineer',
                              '--parent', senior_agent, '--model', FLASH, '--slot', senior)
             wrong_parent = run('start', worktree, review_brief, '--agent',
                                'pull-request-reviewer', '--parent', 'none', '--model',
@@ -16153,6 +16337,70 @@ def selftest_helpers(expect):
                        'that slot',
                     1, 'opencode_junior: --slot needs a foreground start of a '
                        'pull-request-reviewer'))
+
+            other_session = 'ses_' + 'b' * 26
+            junior_slot_inside = run(
+                'start', worktree, brief, '--agent', 'junior-engineer', '--parent', senior_agent,
+                '--slot', senior, '--detach', '--pull-request', 'o/r#1',
+                OPENCODE_JUNIOR_LAUNCHED='1')
+            junior_slot_no_detach = run(
+                'start', worktree, brief, '--agent', 'junior-engineer', '--parent', senior_agent,
+                '--slot', senior, '--pull-request', 'o/r#1')
+            junior_slot_no_parent = run(
+                'start', worktree, brief, '--agent', 'junior-engineer', '--slot', senior,
+                '--detach', '--pull-request', 'o/r#1')
+            junior_slot_no_pr = run(
+                'start', worktree, brief, '--agent', 'junior-engineer', '--parent', senior_agent,
+                '--slot', senior, '--detach')
+            junior_slot_session = run(
+                'start', worktree, brief, '--agent', 'junior-engineer', '--parent', senior_agent,
+                '--slot', senior, '--detach', '--pull-request', 'o/r#1', '--session',
+                other_session)
+            junior_slot_model = run(
+                'start', worktree, brief, '--agent', 'junior-engineer', '--parent', senior_agent,
+                '--slot', senior, '--detach', '--pull-request', 'o/r#1', '--model', FLASH)
+            continue_slot_no_detach = run(
+                'continue', worktree, other_session, brief, '--slot', senior, '--pull-request',
+                'o/r#1')
+            continue_slot_no_pr = run(
+                'continue', worktree, other_session, brief, '--slot', senior, '--detach')
+            continue_slot_model = run(
+                'continue', worktree, other_session, brief, '--slot', senior, '--detach',
+                '--pull-request', 'o/r#1', '--model', FLASH)
+            continue_pr_no_slot = run(
+                'continue', worktree, other_session, brief, '--detach', '--pull-request',
+                'o/r#1')
+            junior_slot_refusal = ('opencode_junior: --slot for a junior needs --detach, '
+                                   '--parent and --pull-request, and no --session or --model')
+            continue_slot_refusal = ('opencode_junior: --slot for a junior fix needs --detach '
+                                     'and --pull-request, and no --model')
+            expect('helper 15 --slot for a junior is refused inside a session, without --detach, '
+                   '--parent or --pull-request, with --session or --model, and on a continue '
+                   'without --detach or --pull-request or with --model, and --pull-request on a '
+                   'continue needs --slot',
+                   (junior_slot_inside.returncode, junior_slot_inside.stderr.split('\n')[0],
+                    junior_slot_no_detach.returncode,
+                    junior_slot_no_detach.stderr.split('\n')[0],
+                    junior_slot_no_parent.returncode,
+                    junior_slot_no_parent.stderr.split('\n')[0],
+                    junior_slot_no_pr.returncode, junior_slot_no_pr.stderr.split('\n')[0],
+                    junior_slot_session.returncode,
+                    junior_slot_session.stderr.split('\n')[0],
+                    junior_slot_model.returncode, junior_slot_model.stderr.split('\n')[0],
+                    continue_slot_no_detach.returncode,
+                    continue_slot_no_detach.stderr.split('\n')[0],
+                    continue_slot_no_pr.returncode, continue_slot_no_pr.stderr.split('\n')[0],
+                    continue_slot_model.returncode,
+                    continue_slot_model.stderr.split('\n')[0],
+                    continue_pr_no_slot.returncode,
+                    continue_pr_no_slot.stderr.split('\n')[0]),
+                   (1, 'opencode_junior: --slot is for the helper server of a slot, outside '
+                       'every session',
+                    1, junior_slot_refusal, 1, junior_slot_refusal, 1, junior_slot_refusal,
+                    1, junior_slot_refusal, 1, junior_slot_refusal,
+                    1, continue_slot_refusal, 1, continue_slot_refusal,
+                    1, continue_slot_refusal, 1,
+                    'opencode_junior: --pull-request on a continue needs --slot'))
 
             release_one = os.path.join(tmp, 'release-one')
             claude_one = os.path.join(tmp, 'claude-one.pid')
@@ -16220,6 +16468,86 @@ def selftest_helpers(expect):
             until(lambda: not helpers_now())
             expect('helper 8 the helper ended and released its row',
                    (code, len(helpers_now()), len(snapshot()['rows'])), (0, 0, 1))
+
+            release_j16 = os.path.join(tmp, 'release-j16')
+            prompt_j16 = os.path.join(tmp, 'prompt-j16')
+            start_j16 = run(
+                'start', worktree, brief, '--agent', 'junior-engineer', '--parent', senior_agent,
+                '--slot', senior, '--detach', '--pull-request', 'o/r#1',
+                FAKE_OPENCODE_RUN=(f'printf %s "$FAKE_OPENCODE_PROMPT" > {q(prompt_j16)}; '
+                                   f'while [ ! -e {q(release_j16)} ]; do sleep 0.05; done'),
+                FAKE_OPENCODE_RUN_DONE=release_j16, FAKE_OPENCODE_SAY='Outcome: done')
+            junior16 = session_of_text(start_j16.stdout)
+            watch(junior16)
+            held_j16 = bool(junior16) and until(
+                lambda: any(row.get('session') == junior16 and row.get('slot') == senior
+                            for row in helpers_now()))
+            until(lambda: os.path.exists(prompt_j16))
+            prompt16 = read(prompt_j16)
+            state16 = read_state(session_path(junior16, '.json')) if junior16 else {}
+            agent16 = agent_of_session(junior16) if junior16 else None
+            status16 = run('status')
+            helper16_lines = [line for line in status16.stdout.splitlines()
+                              if line.startswith('helper ')]
+            second_j16 = run(
+                'start', worktree, brief, '--agent', 'junior-engineer', '--parent', senior_agent,
+                '--slot', senior, '--detach', '--pull-request', 'o/r#1')
+            with open(release_j16, 'w', encoding='utf-8'):
+                pass
+            if junior16:
+                run('wait', junior16, '--timeout', '30')
+            until(lambda: not helpers_now())
+            expect('helper 16 a junior helper starts in its senior\'s slot, under the senior\'s '
+                   'owner, and a second helper is refused',
+                   (start_j16.returncode,
+                    bool(junior16) and start_j16.stdout.startswith(f'session {junior16}\n'),
+                    held_j16, len(helper16_lines),
+                    bool(helper16_lines) and helper16_lines[0].startswith(
+                        f'helper {junior16} slot={senior} '),
+                    bool(helper16_lines) and ' agent=junior-engineer ' in helper16_lines[0],
+                    (state16 or {}).get('owner'), (state16 or {}).get('helper_of'),
+                    bool(agent16) and HELPER_OWNER_NOTE.format(
+                        host=local_host(), agent=agent16, owner=senior_owner) in prompt16,
+                    f"The lane's owner is {senior_owner}" in prompt16,
+                    all(row.get('session') != junior16 for row in snapshot()['rows']),
+                    second_j16.returncode, second_j16.stderr.split('\n')[0],
+                    len(snapshot()['queue'])),
+                   (0, True, True, 1, True, True, senior_owner, senior, True, True, True,
+                    1, f'opencode_junior: helper not admitted (helpers full 1/1 for {senior}); '
+                       'a helper is never queued', 0))
+
+            fast_launcher = os.path.join(tmp, 'fast-launcher.py')
+            with open(fast_launcher, 'w', encoding='utf-8') as f:
+                f.write('import importlib.machinery, importlib.util, sys\n'
+                        'sys.dont_write_bytecode = True\n'
+                        f'path = {script!r}\n'
+                        "loader = importlib.machinery.SourceFileLoader('opencode_junior', path)\n"
+                        "spec = importlib.util.spec_from_loader('opencode_junior', loader)\n"
+                        'module = importlib.util.module_from_spec(spec)\n'
+                        'loader.exec_module(module)\n'
+                        'module.FIRST_EVENT_SECONDS = 0\n'
+                        'module.WATCH_SECONDS = 0.1\n'
+                        'module.WAIT_SLICE = 0.1\n'
+                        "sys.exit(module.main(['opencode_junior', *sys.argv[1:]]))\n")
+            j18_env = dict(os.environ, FAKE_OPENCODE_SILENT='1')
+            j18 = subprocess.run(
+                [sys.executable, fast_launcher, 'start', worktree, brief, '--agent',
+                 'junior-engineer', '--parent', senior_agent, '--slot', senior, '--detach',
+                 '--pull-request', 'o/r#1'],
+                env=j18_env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                timeout=120)
+            junior18 = session_of_text(j18.stdout)
+            watch(junior18)
+            done_j18 = bool(junior18) and until(
+                lambda: isinstance(read_state(session_path(junior18, '.json')), dict)
+                and read_state(session_path(junior18, '.json')).get('status') == 'ended', 20)
+            state18 = read_state(session_path(junior18, '.json')) if junior18 else {}
+            hand_offs18 = hand_offs()
+            until(lambda: not helpers_now(), 10)
+            expect('helper 18 a helper junior that ends with no event leaves no hand-off',
+                   (j18.returncode, done_j18, (state18 or {}).get('exit'), hand_offs18,
+                    bool(junior18) and os.path.exists(session_path(junior18, '.json'))),
+                   (0, True, 'stopped: no event', [], True))
 
             with open(release, 'w', encoding='utf-8'):
                 pass
@@ -16583,6 +16911,381 @@ def selftest_helpers(expect):
                    (server_error.getvalue(), status_failure, stop_failure),
                    ('opencode_junior: helper server did not start: no helper\n',
                     'live rows broken', 'live rows broken'))
+
+            # 17: a helper junior writes in its senior's worktree, a second junior there is
+            # refused, and a continue --slot is admitted and checks the reserve.
+            group('d', policies['two'], gh_plain_dir)
+            other_tree = os.path.join(tmp, 'other-worktree')
+            os.makedirs(other_tree, exist_ok=True)
+            release_s17 = os.path.join(tmp, 'release-s17')
+            start_s17 = run(
+                'start', worktree, brief, '--agent', 'senior-engineer', '--parent', 'none',
+                '--detach', '--pull-request', 'o/r#1',
+                FAKE_OPENCODE_RUN=f'while [ ! -e {q(release_s17)} ]; do sleep 0.05; done',
+                FAKE_OPENCODE_RUN_DONE=release_s17, FAKE_OPENCODE_SAY='Outcome: done')
+            senior17 = session_of_text(start_s17.stdout)
+            watch(senior17)
+            until(lambda: any(row.get('session') == senior17 for row in snapshot()['rows']))
+            senior17_agent = agent_of_session(senior17) if senior17 else None
+            senior17_owner = (read_state(session_path(senior17, '.json')) or {}).get('owner') \
+                if senior17 else None
+            release_o17 = os.path.join(tmp, 'release-o17')
+            start_o17 = run(
+                'start', other_tree, brief, '--agent', 'senior-engineer', '--parent', 'none',
+                '--detach', '--pull-request', 'o/r#2',
+                FAKE_OPENCODE_RUN=f'while [ ! -e {q(release_o17)} ]; do sleep 0.05; done',
+                FAKE_OPENCODE_RUN_DONE=release_o17, FAKE_OPENCODE_SAY='Outcome: done')
+            other17 = session_of_text(start_o17.stdout)
+            watch(other17)
+            until(lambda: any(row.get('session') == other17 for row in snapshot()['rows']))
+            other17_agent = agent_of_session(other17) if other17 else None
+            release_j17 = os.path.join(tmp, 'release-j17')
+            start_j17 = run(
+                'start', worktree, brief, '--agent', 'junior-engineer', '--parent',
+                senior17_agent, '--slot', senior17, '--detach', '--pull-request', 'o/r#1',
+                FAKE_OPENCODE_RUN=f'while [ ! -e {q(release_j17)} ]; do sleep 0.05; done',
+                FAKE_OPENCODE_RUN_DONE=release_j17, FAKE_OPENCODE_SAY='Outcome: done')
+            junior17 = session_of_text(start_j17.stdout)
+            watch(junior17)
+            held_j17 = bool(junior17) and until(
+                lambda: any(row.get('session') == junior17 and row.get('slot') == senior17
+                            for row in helpers_now()))
+            plain17 = run('start', worktree, brief, '--agent', 'junior-engineer', '--parent',
+                          'none', '--detach', '--pull-request', 'o/r#1')
+            other_helper17 = run(
+                'start', worktree, brief, '--agent', 'junior-engineer', '--parent',
+                other17_agent, '--slot', other17, '--detach', '--pull-request', 'o/r#1')
+            with open(release_j17, 'w', encoding='utf-8'):
+                pass
+            if junior17:
+                run('wait', junior17, '--timeout', '30')
+            until(lambda: not launcher_running(junior17) and not helpers_now(), 15)
+            cont17_release = os.path.join(tmp, 'release-cont17')
+            cont17 = run(
+                'continue', worktree, junior17, brief, '--detach', '--slot', senior17,
+                '--pull-request', 'o/r#1', FAKE_OPENCODE_EXPORT='1',
+                FAKE_OPENCODE_EXPORT_DIRECTORY=worktree,
+                FAKE_OPENCODE_RUN=(f'while [ ! -e {q(cont17_release)} ]; do sleep 0.05; done'),
+                FAKE_OPENCODE_RUN_DONE=cont17_release, FAKE_OPENCODE_SAY='Outcome: done')
+            held_cont17 = bool(junior17) and until(
+                lambda: any(row.get('session') == junior17 and row.get('slot') == senior17
+                            for row in helpers_now()))
+            state_cont17 = read_state(session_path(junior17, '.json')) if junior17 else {}
+            with open(cont17_release, 'w', encoding='utf-8'):
+                pass
+            if junior17:
+                run('wait', junior17, '--timeout', '30')
+            until(lambda: not launcher_running(junior17) and not helpers_now(), 15)
+            credit_wrapper = os.path.join(tmp, 'credit-wrapper.py')
+            with open(credit_wrapper, 'w', encoding='utf-8') as f:
+                f.write('import importlib.machinery, importlib.util, sys\n'
+                        'sys.dont_write_bytecode = True\n'
+                        f'path = {script!r}\n'
+                        "loader = importlib.machinery.SourceFileLoader('opencode_junior', path)\n"
+                        "spec = importlib.util.spec_from_loader('opencode_junior', loader)\n"
+                        'module = importlib.util.module_from_spec(spec)\n'
+                        'loader.exec_module(module)\n'
+                        'orchestrator = module.load_orchestrator()\n'
+                        'orchestrator.credit_state = lambda *a, **k: (0.5, 0.0)\n'
+                        'module.load_orchestrator = lambda *a, **k: orchestrator\n'
+                        "sys.exit(module.main(['opencode_junior', *sys.argv[1:]]))\n")
+            credit17 = subprocess.run(
+                [sys.executable, credit_wrapper, 'continue', worktree, junior17, brief,
+                 '--detach', '--slot', senior17, '--pull-request', 'o/r#1'],
+                env=dict(os.environ, FAKE_OPENCODE_EXPORT='1',
+                         FAKE_OPENCODE_EXPORT_DIRECTORY=worktree),
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+            credit_rows = [row.get('session') for row in (*snapshot()['rows'], *helpers_now())]
+            release_j17b = os.path.join(tmp, 'release-j17b')
+            start_j17b = run(
+                'start', worktree, brief, '--agent', 'junior-engineer', '--parent',
+                senior17_agent, '--slot', senior17, '--detach', '--pull-request', 'o/r#1',
+                FAKE_OPENCODE_RUN=f'while [ ! -e {q(release_j17b)} ]; do sleep 0.05; done',
+                FAKE_OPENCODE_RUN_DONE=release_j17b, FAKE_OPENCODE_SAY='Outcome: done')
+            junior17b = session_of_text(start_j17b.stdout)
+            watch(junior17b)
+            held_j17b = bool(junior17b) and until(
+                lambda: any(row.get('session') == junior17b and row.get('slot') == senior17
+                            for row in helpers_now()))
+            with open(release_s17, 'w', encoding='utf-8'):
+                pass
+            run('wait', senior17, '--timeout', '30')
+            senior_gone17 = until(
+                lambda: not launcher_running(senior17)
+                and not any(row.get('session') == senior17 for row in snapshot()['rows']), 15)
+            plain17b = run('start', worktree, brief, '--agent', 'junior-engineer', '--parent',
+                           'none', '--detach', '--pull-request', 'o/r#1')
+            with open(release_j17b, 'w', encoding='utf-8'):
+                pass
+            if junior17b:
+                run('wait', junior17b, '--timeout', '30')
+            until(lambda: not launcher_running(junior17b) and not helpers_now(), 15)
+            with open(release_o17, 'w', encoding='utf-8'):
+                pass
+            if other17:
+                run('wait', other17, '--timeout', '30')
+            expect('helper 17 a helper junior writes in its senior\'s worktree, a second junior '
+                   'there is refused, and a continue --slot is admitted and checks the reserve',
+                   (start_j17.returncode, held_j17, plain17.returncode,
+                    plain17.stderr.split('\n')[0], other_helper17.returncode,
+                    other_helper17.stderr.split('\n')[0],
+                    cont17.returncode, held_cont17,
+                    (state_cont17 or {}).get('owner'),
+                    (state_cont17 or {}).get('helper_of'),
+                    all(row.get('session') != junior17 for row in snapshot()['rows']),
+                    credit17.returncode, credit17.stderr.split('\n')[0],
+                    junior17 in credit_rows, not launcher_running(junior17),
+                    held_j17b, senior_gone17, plain17b.returncode,
+                    plain17b.stderr.split('\n')[0]),
+                   (0, True, 2,
+                    f'opencode_junior: the senior-engineer {senior17} still runs in {worktree}; '
+                    'nothing started', 2,
+                    f'opencode_junior: the senior-engineer {senior17} still runs in {worktree}; '
+                    'nothing started',
+                    0, True, senior17_owner, senior17, True,
+                    1, 'opencode_junior: remaining credit 0.50 USD is under reserve 1.00 USD',
+                    False, True, True, True, 2,
+                    f'opencode_junior: the junior-engineer {junior17b} still runs in '
+                    f'{worktree}; nothing started'))
+
+            # 19: a Claude senior's helper junior is told the senior's owner string.
+            group('e', policies['one'], gh_plain_dir)
+            notes19 = launcher_notes(AGENT, local_host(), 'a', trailer(FLASH),
+                                     owner=f'claude-code@{local_host()}/{"0" * 36}')
+            slot19 = 'ses_' + 'c' * 26
+            ledger19 = ids.default_ledger()
+            root19 = ids.mint(ledger19, None, 'claude-code')
+            senior19 = ids.mint(ledger19, root19, 'claude-code',
+                                handle='session-' + claude_session_id(slot19),
+                                model=CLAUDE_SONNET, agent_type='senior-engineer')
+            claude_owner19 = owner_of(ids, senior19)
+            state19_path = orchestrator.default_state_path()
+            orchestrator.save_state(state19_path, {
+                'rows': [{'session': slot19, 'owner': claude_owner19, 'lane': 'l',
+                          'pid': os.getpid(), 'started': utc_now(), 'heartbeat': utc_now(),
+                          'dir': worktree, 'writes': True}],
+                'queue': [], 'last_prune': None})
+            start_j19 = run(
+                'start', worktree, brief, '--agent', 'junior-engineer', '--parent', senior19,
+                '--slot', slot19, '--detach', '--pull-request', 'o/r#1',
+                FAKE_OPENCODE_SAY='Outcome: done')
+            junior19 = session_of_text(start_j19.stdout)
+            watch(junior19)
+            if junior19:
+                run('wait', junior19, '--timeout', '30')
+            state19 = read_state(session_path(junior19, '.json')) if junior19 else {}
+            until(lambda: not launcher_running(junior19), 10)
+            expect('helper 19 a Claude senior\'s helper junior is told the senior\'s owner '
+                   'string',
+                   (f"The lane's owner is claude-code@{local_host()}/{'0' * 36}"
+                    in '\n'.join(notes19),
+                    start_j19.returncode, (state19 or {}).get('owner'), claude_owner19),
+                   (True, 0, claude_owner19, claude_owner19))
+
+            # 20: a continue --slot for a junior refuses what it cannot admit.
+            group('f', policies['two'], gh_plain_dir)
+            ids20 = load_agent_id()
+            ledger20 = ids20.default_ledger()
+            senior20 = 'ses_a0b1c2d3e4f5a6b7c8d9e0f1a2'
+            senior20_agent = ids20.mint(ledger20, None, 'opencode', handle=senior20,
+                                        model=FLASH, agent_type='senior-engineer')
+            senior20_owner = owner_of(ids20, senior20_agent)
+            junior20 = 'ses_a0b1c2d3e4f5a6b7c8d9e0f1a3'
+            ids20.mint(ledger20, senior20_agent, 'opencode', handle=junior20,
+                       model=FLASH, agent_type=AGENT)
+            not_junior20 = 'ses_a0b1c2d3e4f5a6b7c8d9e0f1a4'
+            ids20.mint(ledger20, None, 'opencode', handle=not_junior20, model=FLASH,
+                       agent_type='senior-engineer')
+            other20_agent = ids20.mint(ledger20, None, 'opencode', model=FLASH,
+                                       agent_type='senior-engineer')
+            wrong_parent20 = 'ses_a0b1c2d3e4f5a6b7c8d9e0f1a5'
+            ids20.mint(ledger20, other20_agent, 'opencode', handle=wrong_parent20,
+                       model=FLASH, agent_type=AGENT)
+            message20 = os.path.join(tmp, 'message-20')
+            with open(message20, 'w', encoding='utf-8') as f:
+                f.write('carry on')
+            state20_base = {
+                'session': junior20, 'status': 'ended', 'exit': 0, 'summary': '',
+                'model': FLASH, 'ended': utc_now(), 'agent': AGENT,
+                'owner': senior20_owner, 'worktree': worktree, 'pull_request': 'o/r#1',
+                'branch': 'lane/x', 'base': '', 'runs': 1, 'helper_of': senior20,
+            }
+            for name20 in (junior20, not_junior20, wrong_parent20):
+                write_state(session_path(name20, '.json'),
+                            dict(state20_base, session=name20))
+
+            def rows20(any_rows=True):
+                slot_rows = [{'session': senior20, 'owner': senior20_owner, 'lane': 'l',
+                              'pid': os.getpid(), 'started': utc_now(),
+                              'heartbeat': utc_now(), 'dir': worktree, 'writes': True}] \
+                    if any_rows else []
+                orchestrator.save_state(state_path(), {'rows': slot_rows, 'queue': [],
+                                                       'last_prune': None})
+
+            rows20()
+
+            def nothing20(any_rows=True):
+                snap = snapshot()
+                state_now = read_state(session_path(junior20, '.json')) or {}
+                return (len(orchestrator.helpers(snap)),
+                        [row.get('session') for row in snap['rows']],
+                        len(snap['queue']), launcher_running(junior20),
+                        state_now.get('status'))
+
+            def cont20(session=junior20, **env):
+                return run('continue', worktree, session, message20, '--detach', '--slot',
+                           senior20, '--pull-request', 'o/r#1', **env)
+
+            continue_wrapper = os.path.join(tmp, 'continue-wrapper-20.py')
+            with open(continue_wrapper, 'w', encoding='utf-8') as f:
+                f.write('import importlib.machinery, importlib.util, os, sys\n'
+                        'sys.dont_write_bytecode = True\n'
+                        f'path = {script!r}\n'
+                        "loader = importlib.machinery.SourceFileLoader('opencode_junior', path)\n"
+                        "spec = importlib.util.spec_from_loader('opencode_junior', loader)\n"
+                        'module = importlib.util.module_from_spec(spec)\n'
+                        'loader.exec_module(module)\n'
+                        'orchestrator = module.load_orchestrator()\n'
+                        'module.load_orchestrator = lambda *a, **k: orchestrator\n'
+                        'mode = os.environ.get("CONTINUE_TEST_PATCH")\n'
+                        'if mode == "policy-gate":\n'
+                        '    def load_policy(*a, **k):\n'
+                        '        raise orchestrator.GateClosed("fleet paused for helper 20")\n'
+                        '    orchestrator.load_policy = load_policy\n'
+                        'elif mode == "credit-error":\n'
+                        '    def credit_state(*a, **k):\n'
+                        '        raise orchestrator.Error("credit unreadable for helper 20")\n'
+                        '    orchestrator.credit_state = credit_state\n'
+                        'elif mode == "admit-gate":\n'
+                        '    def admit_helper(*a, **k):\n'
+                        '        raise orchestrator.GateClosed("admission gate for helper 20")\n'
+                        '    orchestrator.admit_helper = admit_helper\n'
+                        'elif mode == "admit-error":\n'
+                        '    def admit_helper(*a, **k):\n'
+                        '        raise orchestrator.Error("admission error for helper 20")\n'
+                        '    orchestrator.admit_helper = admit_helper\n'
+                        'elif mode == "detach-fail":\n'
+                        '    def detach(*a, **k):\n'
+                        '        raise module.Failure("detach failed for helper 20")\n'
+                        '    module.detach = detach\n'
+                        'elif mode == "detach-release-fail":\n'
+                        '    def detach(*a, **k):\n'
+                        '        raise module.Failure("detach failed for helper 20")\n'
+                        '    module.detach = detach\n'
+                        '    def release(*a, **k):\n'
+                        '        raise orchestrator.Error("release failed for helper 20")\n'
+                        '    orchestrator.release = release\n'
+                        "sys.exit(module.main(['opencode_junior', *sys.argv[1:]]))\n")
+
+            def wrapped20(mode, **env):
+                return subprocess.run(
+                    [sys.executable, continue_wrapper, 'continue', worktree, junior20,
+                     message20, '--detach', '--slot', senior20, '--pull-request', 'o/r#1'],
+                    env=dict(os.environ, CONTINUE_TEST_PATCH=mode, **env),
+                    stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+
+            got20, want20 = [], []
+
+            def refusal20(result, line, code=1, any_rows=True):
+                got20.append((result.returncode, result.stderr.split('\n')[0],
+                              nothing20(any_rows)))
+                want20.append((code, f'opencode_junior: {line}',
+                               (0, [senior20] if any_rows else [], 0, False, 'ended')))
+
+            bad_ledger20 = os.path.join(tmp, 'ledger-20')
+            os.mkdir(bad_ledger20)
+            refusal20(cont20(AGENT_WORKFLOW_LEDGER=bad_ledger20),
+                      f'cannot read the agent ledger {bad_ledger20}: Is a directory')
+            junior_message20 = f'--slot needs a junior of {senior20_agent}, the agent of that slot'
+            refusal20(cont20(not_junior20), junior_message20)
+            refusal20(cont20(wrong_parent20), junior_message20)
+            wrong_pr_state20 = dict(state20_base, pull_request='o/r#2')
+            write_state(session_path(junior20, '.json'), wrong_pr_state20)
+            refusal20(cont20(), "--slot's junior worked on o/r#2, not o/r#1")
+            write_state(session_path(junior20, '.json'), state20_base)
+            missing_policy20 = os.path.join(tmp, 'missing-policy-20.toml')
+            refusal20(cont20(AGENT_WORKFLOW_ORCHESTRATOR=missing_policy20),
+                      f'{missing_policy20}: no such policy file')
+            refusal20(wrapped20('policy-gate'), 'fleet paused for helper 20', code=2)
+            refusal20(wrapped20('credit-error'), 'credit unreadable for helper 20')
+            rows20(any_rows=False)
+            refusal20(cont20(FAKE_OPENCODE_EXPORT='1',
+                             FAKE_OPENCODE_EXPORT_DIRECTORY=worktree),
+                      f'helper not admitted ({senior20} holds no slot); a helper is never queued',
+                      any_rows=False)
+            rows20()
+            refusal20(wrapped20('admit-gate', FAKE_OPENCODE_EXPORT='1',
+                                FAKE_OPENCODE_EXPORT_DIRECTORY=worktree),
+                      'admission gate for helper 20', code=2)
+            refusal20(wrapped20('admit-error', FAKE_OPENCODE_EXPORT='1',
+                                FAKE_OPENCODE_EXPORT_DIRECTORY=worktree),
+                      'admission error for helper 20')
+            refusal20(wrapped20('detach-fail', FAKE_OPENCODE_EXPORT='1',
+                                FAKE_OPENCODE_EXPORT_DIRECTORY=worktree),
+                      'detach failed for helper 20')
+            release_fail20 = wrapped20('detach-release-fail', FAKE_OPENCODE_EXPORT='1',
+                                       FAKE_OPENCODE_EXPORT_DIRECTORY=worktree)
+            got20.append((release_fail20.returncode, release_fail20.stderr.split('\n')[0],
+                          len(helpers_now()), launcher_running(junior20)))
+            want20.append((1, 'opencode_junior: release failed for helper 20', 1, False))
+            rows20()
+            expect('helper 20 a continue --slot for a junior refuses what it cannot admit',
+                   (tuple(got20),), (tuple(want20),))
+
+            # 21: a helper junior continued without --slot takes its own owner.
+            group('g', policies['two'], gh_plain_dir)
+            ids21 = load_agent_id()
+            ledger21 = ids21.default_ledger()
+            senior21 = 'ses_b0b1c2d3e4f5a6b7c8d9e0f1a2'
+            senior21_agent = ids21.mint(ledger21, None, 'opencode', handle=senior21,
+                                        model=FLASH, agent_type='senior-engineer')
+            senior21_owner = owner_of(ids21, senior21_agent)
+            junior21 = 'ses_b0b1c2d3e4f5a6b7c8d9e0f1a3'
+            junior21_agent = ids21.mint(ledger21, senior21_agent, 'opencode', handle=junior21,
+                                        model=FLASH, agent_type=AGENT)
+            own21 = f'opencode@{local_host()}/{junior21_agent}'
+            message21 = os.path.join(tmp, 'message-21')
+            with open(message21, 'w', encoding='utf-8') as f:
+                f.write('carry on')
+            state21 = {
+                'session': junior21, 'status': 'ended', 'exit': 0, 'summary': '',
+                'model': FLASH, 'ended': utc_now(), 'agent': AGENT,
+                'owner': senior21_owner, 'worktree': worktree, 'pull_request': 'o/r#1',
+                'branch': 'lane/x', 'base': '', 'runs': 1, 'helper_of': senior21,
+            }
+            write_state(session_path(junior21, '.json'), state21)
+            brief21 = return_brief(read_state(session_path(junior21, '.json')), '2222222')
+            brief_line21 = next((line for line in brief21.splitlines()
+                                 if line.startswith('Junior: ')), '')
+            cont21 = run('continue', worktree, junior21, message21, '--detach',
+                         FAKE_OPENCODE_EXPORT='1',
+                         FAKE_OPENCODE_EXPORT_DIRECTORY=worktree,
+                         FAKE_OPENCODE_SAY='Outcome: done')
+            if cont21.returncode == 0:
+                run('wait', junior21, '--timeout', '30')
+            state21_after = read_state(session_path(junior21, '.json')) or {}
+            orchestrator.save_state(state_path(), {
+                'rows': [{'session': senior21, 'owner': senior21_owner, 'lane': 'l',
+                          'pid': os.getpid(), 'started': utc_now(), 'heartbeat': utc_now(),
+                          'dir': worktree, 'writes': True}],
+                'queue': [], 'last_prune': None})
+            write_state(session_path(junior21, '.json'), dict(state21, owner=own21))
+            cont21_slot = run('continue', worktree, junior21, message21, '--detach', '--slot',
+                              senior21, '--pull-request', 'o/r#1',
+                              FAKE_OPENCODE_EXPORT='1',
+                              FAKE_OPENCODE_EXPORT_DIRECTORY=worktree,
+                              FAKE_OPENCODE_SAY='Outcome: done')
+            if cont21_slot.returncode == 0:
+                run('wait', junior21, '--timeout', '30')
+            state21_slot = read_state(session_path(junior21, '.json')) or {}
+            expect('helper 21 a helper junior continued without --slot takes its own owner',
+                   (brief_line21.split('owner ', 1)[-1].split(', model', 1)[0]
+                    if 'owner ' in brief_line21 else '',
+                    cont21.returncode, state21_after.get('owner'),
+                    state21_after.get('helper_of'),
+                    cont21_slot.returncode, state21_slot.get('owner'),
+                    state21_slot.get('helper_of')),
+                   (own21, 0, own21, None, 0, senior21_owner, senior21))
     finally:
         for proc in procs:
             if proc.poll() is None:
@@ -16626,7 +17329,9 @@ def selftest_parts_listed(expect):
 # `SELFTEST_CASES`, `selftest_base`, `selftest_parts_listed`, `selftest_missing` and the names of
 # the parts are provisional, minted 2026-12-28 (UTC) by lane/690-split-launcher-selftest.
 # The parts `routes-1` to `routes-15` and `seat-requests-1` to `seat-requests-11` are provisional,
-# minted 2026-12-30 (UTC) by lane/1002-fast-selftest-parts.
+# minted 2026-12-30 (UTC) by lane/1002-fast-selftest-parts. The parts `detach-1` to `detach-7`,
+# `seat-lanes-1` to `seat-lanes-5`, `provider-1` to `provider-5` and `claude-1` to `claude-5` are
+# provisional, minted 2026-12-30 (UTC) by lane/1049-seat-lanes-claude-provider-detach.
 # The parts `hand-off-1` to `hand-off-12` and `sonnet-senior-1` to `sonnet-senior-10` are
 # provisional, minted 2026-12-30 (UTC) by lane/1048-hand-off-sonnet-parts.
 SELFTEST_CASES = os.path.join(FIXTURES, 'cases')
@@ -16634,8 +17339,18 @@ SELFTEST_PARTS = (
     ('base', selftest_base),
     ('tree', selftest_tree),
     ('scratch', selftest_scratch),
-    ('detach', selftest_detach),
-    ('seat-lanes', selftest_seat_lanes),
+    ('detach-1', selftest_detach_1),
+    ('detach-2', selftest_detach_2),
+    ('detach-3', selftest_detach_3),
+    ('detach-4', selftest_detach_4),
+    ('detach-5', selftest_detach_5),
+    ('detach-6', selftest_detach_6),
+    ('detach-7', selftest_detach_7),
+    ('seat-lanes-1', selftest_seat_lanes_1),
+    ('seat-lanes-2', selftest_seat_lanes_2),
+    ('seat-lanes-3', selftest_seat_lanes_3),
+    ('seat-lanes-4', selftest_seat_lanes_4),
+    ('seat-lanes-5', selftest_seat_lanes_5),
     ('nested-reviewers', selftest_nested_reviewers),
     ('helpers', selftest_helpers),
     ('hand-off-1', selftest_hand_off_1),
@@ -16682,7 +17397,11 @@ SELFTEST_PARTS = (
     ('routes-command', selftest_routes_command),
     ('flash-host', selftest_flash_host),
     ('route-file', selftest_route_file),
-    ('provider', selftest_provider),
+    ('provider-1', selftest_provider_1),
+    ('provider-2', selftest_provider_2),
+    ('provider-3', selftest_provider_3),
+    ('provider-4', selftest_provider_4),
+    ('provider-5', selftest_provider_5),
     ('token-ceiling', selftest_token_ceiling),
     ('memory-limit', selftest_memory_limit),
     ('short-calls', selftest_short_calls),
@@ -16690,7 +17409,11 @@ SELFTEST_PARTS = (
     ('reasoning', selftest_reasoning),
     ('steps', selftest_steps),
     ('stop', selftest_stop),
-    ('claude', selftest_claude),
+    ('claude-1', selftest_claude_1),
+    ('claude-2', selftest_claude_2),
+    ('claude-3', selftest_claude_3),
+    ('claude-4', selftest_claude_4),
+    ('claude-5', selftest_claude_5),
     ('sonnet-senior-1', selftest_sonnet_senior_1),
     ('sonnet-senior-2', selftest_sonnet_senior_2),
     ('sonnet-senior-3', selftest_sonnet_senior_3),

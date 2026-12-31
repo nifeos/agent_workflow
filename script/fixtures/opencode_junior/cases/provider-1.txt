@@ -1,0 +1,10 @@
+provider the words of a refusal
+provider errors that make no hold
+provider a detached start writes its host
+provider the used-up month holds the host
+provider the cases have a queued start and a hand-off
+provider status shows the hold
+provider a Claude Code reviewer starts
+provider another flash_host starts
+provider an answer of another host ends no hold
+provider a detached continue writes its host

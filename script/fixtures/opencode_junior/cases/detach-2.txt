@@ -1,0 +1,5 @@
+detach 2a continue from the wrong directory is refused
+detach 2b continue with no row says so
+detach 3
+detach 4
+detach 5
