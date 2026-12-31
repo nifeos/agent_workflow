@@ -11596,8 +11596,8 @@ def selftest_signals(expect):
                 os.environ['XDG_CACHE_HOME'] = cache
 
 
-# Names: selftest_claude_fixtures, selftest_claude_1 to selftest_claude_6 and the parts claude-1
-# to claude-6 are provisional, minted 2026-12-30 (UTC) by
+# Names: selftest_claude_fixtures, selftest_claude_1 to selftest_claude_5 and the parts claude-1
+# to claude-5 are provisional, minted 2026-12-30 (UTC) by
 # lane/1049-seat-lanes-claude-provider-detach.
 @contextlib.contextmanager
 def selftest_claude_fixtures():
@@ -17391,8 +17391,10 @@ def selftest_parts_listed(expect):
 # the parts are provisional, minted 2026-12-28 (UTC) by lane/690-split-launcher-selftest.
 # The parts `routes-1` to `routes-15` and `seat-requests-1` to `seat-requests-11` are provisional,
 # minted 2026-12-30 (UTC) by lane/1002-fast-selftest-parts. The parts `detach-1` to `detach-7`,
-# `seat-lanes-1` to `seat-lanes-5`, `provider-1` to `provider-5` and `claude-1` to `claude-6` are
+# `seat-lanes-1` to `seat-lanes-5`, `provider-1` to `provider-5` and `claude-1` to `claude-5` are
 # provisional, minted 2026-12-30 (UTC) by lane/1049-seat-lanes-claude-provider-detach.
+# The part `claude-6` and `selftest_claude_6` are provisional, minted 2026-12-31 (UTC) by
+# lane/767-repeat-review-session.
 # The parts `hand-off-1` to `hand-off-12` and `sonnet-senior-1` to `sonnet-senior-10` are
 # provisional, minted 2026-12-30 (UTC) by lane/1048-hand-off-sonnet-parts.
 SELFTEST_CASES = os.path.join(FIXTURES, 'cases')
