@@ -15,3 +15,10 @@ helper 13 a continue has no server and no note
 helper 14 a server that cannot start leaves the senior running, with the reason in its launcher log
 helper 13 helper_limit reports a policy error
 helper 14 the server, status and stop report their errors
+helper 15 --slot for a junior is refused inside a session, without --detach, --parent or --pull-request, with --session or --model, and on a continue without --detach or --pull-request or with --model, and --pull-request on a continue needs --slot
+helper 16 a junior helper starts in its senior's slot, under the senior's owner, and a second helper is refused
+helper 17 a helper junior writes in its senior's worktree, a second junior there is refused, and a continue --slot is admitted and checks the reserve
+helper 18 a helper junior that ends with no event leaves no hand-off
+helper 19 a Claude senior's helper junior is told the senior's owner string
+helper 20 a continue --slot for a junior refuses what it cannot admit
+helper 21 a helper junior continued without --slot takes its own owner

@@ -119,7 +119,12 @@ that the fleet will not resume the run by itself (`script/orchestrator_resume.py
 prints the standing lines of `status_lines` of `script/orchestrator_unstarted.py`: `standing <n>,
 oldest <pull request> <m>m, read <at>` or `standing: no pass has read the lanes` or `standing:
 unread`, and then a `task` or a `waits` line for each lane, oldest first, with its reason. After
-the standing lines it prints one `task <session> <m>m lane=<lane> has given no output` line for
+the standing lines it prints the deadline lines of `status_lines` of
+`script/orchestrator_deadline.py`: `deadline <n>, oldest <pull request> <m>m, read <at>`,
+`deadline 0, read <at>`, `deadline: no pass has read the pull requests` or `deadline: unread`, and
+then a `task` or a `waits` line per open pull request over six hours, oldest first, with its age
+from opening, reason and, for a task, `; <taker> takes it`. After those lines it prints one
+`task <session> <m>m lane=<lane> has given no output` line for
 each live run that has given no output for `SILENT_MINUTES` minutes, oldest first, computed from
 the host's files on every call (`script/orchestrator_silent.py`). Then it prints the wake lines of
 `script/orchestrator_wake.py`: `wake <session> stopped <time> within an hour of <time>`,
@@ -164,7 +169,8 @@ juniors whose hand-offs wait on
 this host, highest level first, then oldest, the starts that the launcher queued, a senior for each
 junior that ended and that nobody took, and the Claude Sonnet senior of each lane that is due
 (`script/orchestrator_sonnets.py`), then a senior for each idle lane that is due
-(`script/orchestrator_idle.py`, "THE RULE"), within the limits of
+(`script/orchestrator_idle.py`, "THE RULE"), then writes the six-hour list of open pull
+requests to `deadline.json` (`script/orchestrator_deadline.py`), within the limits of
 `script/orchestrator_pass.py`, which says each step, its limits and its files. It then starts a
 repository owner in each repository that passes the seating tests of `skills/queue/SKILL.md`, within
 the policy's `[pass]` `seat_first`, `seat_skip` and `seats_max` and the cap on unfinished pull
@@ -187,7 +193,8 @@ sonnet <pull request> <reason>`, `would return idle <pull request>`, `would ask 
 <pull request> <kind>`, `would ask <pull request or issue> <cause>`, `would sweep` or
 `skip sweep <word>`, `would watch
 <pull request>`, `would hold <repository> (<session> <session>)`, `would seat <repository>
-(<reference>)`, `would hold back <what>`, `skip <repository> <reason>` and a last line that begins
+(<reference>)`, `would hold back <what>`, `skip <repository> <reason>`, `deadline <pull request> <age>m
+<task|waits> <reason>` for each row of the six-hour list and a last line that begins
 `dry-run`; it starts nothing and writes no file of the pass.
 The policy's `[pass]` `starts_per_day` (200 when absent) limits the starts that passes and chains
 make, and passes seat no owner once 80 percent of them are used.
@@ -296,6 +303,8 @@ Provisional, minted 2026-12-23 (UTC) by lane/387-stop: `stop`, `--now`, `--grace
 `stopped` and `interrupted`, `set_stopped`, `stopped_since` and `script/orchestrator_stop.py` with
 its names; and by lane/387-status-reasons: `script/orchestrator_resume.py` with its names.
 `load_unstarted`: provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#689.
+`load_deadline`, `DEADLINE_PATH`, `deadline.json` and the words `deadline` and `deadline-unread`:
+provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#855.
 `load_silent`: provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#819.
 `load_wake`, `WAKE_PATH` and `script/orchestrator_wake.py`: provisional, minted 2026-12-30 (UTC)
 in nifeos/agent_workflow#966.
@@ -364,6 +373,7 @@ PASS_PATH = os.path.join(ROOT, 'script', 'orchestrator_pass.py')
 TIMER_PATH = os.path.join(ROOT, 'script', 'orchestrator_timer.py')
 RESUME_PATH = os.path.join(ROOT, 'script', 'orchestrator_resume.py')
 UNSTARTED_PATH = os.path.join(ROOT, 'script', 'orchestrator_unstarted.py')
+DEADLINE_PATH = os.path.join(ROOT, 'script', 'orchestrator_deadline.py')
 SILENT_PATH = os.path.join(ROOT, 'script', 'orchestrator_silent.py')
 WAKE_PATH = os.path.join(ROOT, 'script', 'orchestrator_wake.py')
 FINDINGS_PATH = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'findings.py')
@@ -458,6 +468,13 @@ def load_unstarted():
     if 'unstarted' not in _MODULES:
         _MODULES['unstarted'] = load_file('orchestrator_unstarted', UNSTARTED_PATH)
     return _MODULES['unstarted']
+
+
+def load_deadline():
+    """`script/orchestrator_deadline.py` as a module, read once."""
+    if 'deadline' not in _MODULES:
+        _MODULES['deadline'] = load_file('orchestrator_deadline', DEADLINE_PATH)
+    return _MODULES['deadline']
 
 
 def load_silent():
@@ -724,6 +741,8 @@ def command_status(junior, module, count=None, timer=None, refresh=False, shutdo
     for line in load_resume().status_lines(junior, module, passes, load_stop(), state, now):
         print(line)
     for line in load_unstarted().status_lines(passes, module, now):
+        print(line)
+    for line in load_deadline().status_lines(passes, module, now):
         print(line)
     for line in load_silent().status_lines(junior, module, state, now):
         print(line)
@@ -1885,6 +1904,95 @@ def selftest_cases(part):
                      'waits nifeos/r#2 90m a second reason'],
                     ['standing: unread'], ['standing: unread'], ['standing: unread'],
                     ['standing: unread'], ['standing: unread']))
+
+        with scratch():
+            write(module.default_state_path(), empty())
+            passes = load_pass()
+            deadline = load_deadline()
+            folder = passes.folder(module)
+            os.makedirs(folder, mode=0o700, exist_ok=True)
+            entry = os.path.join(folder, 'deadline.json')
+            fixed = datetime.datetime(2026, 12, 1, 12, 0, 0, tzinfo=datetime.timezone.utc)
+
+            def put_deadline(data):
+                if isinstance(data, bytes):
+                    with open(entry, 'wb') as f:
+                        f.write(data)
+                    return
+                with open(entry, 'w', encoding='utf-8') as f:
+                    f.write(data if isinstance(data, str) else json.dumps(data))
+
+            def deadline_lines():
+                return deadline.status_lines(passes, module, fixed)
+
+            row_1 = {'pull_request': 'nifeos/r#1', 'opened': '2026-12-01T05:00:00Z',
+                     'reason': 'it is ready and nobody armed it', 'taker': 'its senior or the '
+                     'shepherd', 'task': True, 'native': False}
+            row_2 = {'pull_request': 'nifeos/r#2', 'opened': '2026-11-30T11:00:00Z',
+                     'reason': 'Not before 2026-12-02', 'taker': 'the date', 'task': False,
+                     'native': True}
+            no_file = deadline_lines()
+            put_deadline('{')
+            damaged = deadline_lines()
+            put_deadline('not json')
+            non_json = deadline_lines()
+            put_deadline({'at': 'not a time', 'pull_requests': []})
+            bad_at = deadline_lines()
+            put_deadline([])
+            no_object = deadline_lines()
+            put_deadline({'at': '2026-12-01T12:00:00Z', 'pull_requests': ['nifeos/r#1']})
+            bad_row = deadline_lines()
+            put_deadline({'at': '2026-12-01T12:00:00Z',
+                          'pull_requests': [dict(row_1, opened='not a time')]})
+            bad_opened = deadline_lines()
+            put_deadline({'at': '2026-12-01T12:00:00Z',
+                          'pull_requests': [dict(row_1, task='true')]})
+            bad_task = deadline_lines()
+            put_deadline({'at': '2026-12-01T12:00:00Z',
+                          'pull_requests': [dict(row_1, native=1)]})
+            bad_native = deadline_lines()
+            put_deadline({'at': '2026-12-01T12:00:00Z',
+                          'pull_requests': [dict(row_1, taker='')]})
+            empty_taker = deadline_lines()
+            put_deadline(b'\xff\xfe')
+            bad_utf8 = deadline_lines()
+            put_deadline({'at': '2026-12-01T12:00:00Z', 'pull_requests': []})
+            empty_list = deadline_lines()
+            put_deadline({'at': '2026-12-01T12:00:00Z', 'pull_requests': [row_1, row_2]})
+            two = deadline_lines()
+            expect('status deadline', (no_file, damaged, non_json, bad_at, no_object, bad_row,
+                                       bad_opened, bad_task, bad_native, empty_taker, bad_utf8,
+                                       empty_list, two),
+                   (['deadline: no pass has read the pull requests'], ['deadline: unread'],
+                    ['deadline: unread'], ['deadline: unread'], ['deadline: unread'],
+                    ['deadline: unread'], ['deadline: unread'], ['deadline: unread'],
+                    ['deadline: unread'], ['deadline: unread'], ['deadline: unread'],
+                    ['deadline 0, read 2026-12-01T12:00:00Z'],
+                    ['deadline 2, oldest nifeos/r#2 1500m, read 2026-12-01T12:00:00Z',
+                     'waits nifeos/r#2 1500m Not before 2026-12-02',
+                     'task nifeos/r#1 420m it is ready and nobody armed it; '
+                     'its senior or the shepherd takes it']))
+
+            standing_entry = os.path.join(folder, 'standing.json')
+            with open(standing_entry, 'w', encoding='utf-8') as f:
+                json.dump({'at': '2026-12-01T12:00:00Z', 'lanes': [
+                    {'pull_request': 'nifeos/r#9', 'since': minutes_ago(120),
+                     'reason': 'its reason', 'task': True}]}, f)
+            put_deadline({'at': '2026-12-01T12:00:00Z', 'pull_requests': [
+                dict(row_1, opened=minutes_ago(420)),
+                dict(row_2, opened=minutes_ago(1500))]})
+            told = say('status', count=lambda: 0, **person)
+            lines = told[1].split('\n')
+            start = next(i for i, line in enumerate(lines)
+                         if line.startswith('standing 1, oldest nifeos/r#9 '))
+            found = lines[start:start + 5]
+            expect('status deadline after standing',
+                   (found[0].startswith('standing 1, oldest nifeos/r#9 '),
+                    found[1].startswith('task nifeos/r#9 '),
+                    found[2].startswith('deadline 2, oldest nifeos/r#2 '),
+                    found[3].startswith('waits nifeos/r#2 '),
+                    found[4].startswith('task nifeos/r#1 ')),
+                   (True, True, True, True, True))
 
         # -- status silent --
         session = 'ses_' + '1' * 26
