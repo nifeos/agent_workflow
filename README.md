@@ -314,6 +314,23 @@ as it stands. Once an hour a pass asks the provider with one very small run; an 
 hold, and so does another value of `flash_host`. `script/opencode_junior probe` asks at once, for
 example after a top-up. A refused probe costs nothing, and an answered one about a tenth of a cent.
 
+### When the Claude Code login is refused
+
+A refusal of the Claude Code login, such as `Failed to authenticate` or `Please run /login`, puts a
+hold in `claude-login.json`, beside the orchestrator's state file (`script/claude_login.py`). While
+it stands, no Claude Code run starts: `start`, `drain` and `junior-start` of a Claude Code model
+refuse it with exit 2 and one line that names the hold and says since when, before a session, row,
+queue entry or admission. A foreground reviewer and a detached senior record the hold
+alike when their start is refused for the login, and a `drain` drops a held Claude start and goes
+on with the next queued entry.
+
+Each pass notes the hold as `claude-login since=<time>` on its line, and runs
+`script/opencode_junior claude-probe` at once. The probe is one tiny Haiku `claude -p` with no
+tools (`--tools ''`, one turn, no session persistence); a refused probe costs no tokens, and an
+answered one is one tiny Haiku turn. A probe that is answered ends the hold and ends that pass, and
+the next pass starts the work that waited. When the probe stays unknown, a person reads that line
+with `script/opencode_junior claude-probe`, and removing `claude-login.json` ends the hold by hand.
+
 ### Turning prepaid credit on
 
 Check first:
@@ -1694,10 +1711,12 @@ does to a pass, and every pass adds one line to `pass.log`, beside the orchestra
 
 An idle pass costs the allowance read (1 REST request), the repository lists of both organizations
 when the hour-old cache is gone (2 REST requests), and one run-list read for each repository checked,
-stopping after 3 failed reads in a row; for each full 50 repositories with a ledger it also costs 4
-GraphQL points and about 1 for a small remainder, and once an hour 1 search request; at a pass every
-5 minutes the allowance read is 288 a day, the repository lists 2 an hour, and the run-list reads are
-60 a pass and 720 an hour at 60 repositories, plus 288 times those GraphQL points. A red repository
+stopping after 3 failed reads in a row; for each probe batch of up to 20 repositories with a ledger
+it also costs one App-token query and one login query, 4 GraphQL points for the login on a full
+batch of 20 (at most 6) and 1 to 4 for a smaller last batch, and once an hour 1 search request; at
+a pass every 5 minutes the allowance read is 288 a day, the repository lists 2 an hour, and the
+run-list reads are 60 a pass and 720 an hour at 60 repositories, plus 288 times those GraphQL
+points. A red repository
 costs one more REST request for its open `main-red` issues, plus 2 requests for the trusted author
 lists in the pass, and filing one costs 5 requests: 1 label create (passed over when the label
 exists), 1 issue create, 1 GraphQL read of the native Priority field, 1 GraphQL mutation to set it
@@ -1734,7 +1753,9 @@ request over six hours old also makes the 2 member-list requests, and one REST r
 item that such a pull request names and that is not on the board. It also makes one REST request
 for each item that a lane waits for, once in a pass: for an idle lane that is otherwise due, and
 for a lane of a Claude senior whose wait names items. An item that is an open pull request of the
-board is not read and holds the lane. It also
+board is not read and holds the lane. For a wait for a ruling it reads the comments of each item
+instead, one request for each 100, and one GraphQL request for each 100 of them that hold a ruling,
+also when the item is on the board. It also
 costs one `git fetch`, and, where following `stable` is on, one more GraphQL request to read the
 record. A pass that has a new junior end to read costs one GraphQL point more. When GitHub does not
 know one of those pull requests, it costs one more for each. The full check of a repository runs at
@@ -1878,8 +1899,15 @@ the policy file, to the brief of each owner that it seats. The text lifts no hol
 GitHub's [About issue statuses](https://docs.github.com/en/issues/tracking-your-work-with-issues/learning-about-issues/about-issue-statuses)
 defines what each issue status means. `script/issue_status` records what GitHub cannot see: a pull
 request opened with `gh pr create` in a session gives `In progress` to its `Part of` issues and, in
-a private repository, to the closing issues of another repository, and work given up with nothing
-merged goes back to `Todo`.
+a private repository, to the closing issues of another repository; a lane that claims an issue and
+has no pull request yet is `In progress` from when `script/opencode_junior` starts it, and the
+launcher records it through `script/issue_status.first_work`; and work given up with nothing merged
+goes back to `Backlog` when the hook had moved it from `Backlog`, else `Todo`.
+
+A pass runs `script/issue_status check` once a UTC day to compare each open issue's status with its
+pull requests, correct what is certain and name the rest, and `script/orchestrator status` prints
+its last result. `AGENT_WORKFLOW_ISSUE_STATUS=off` turns off the pass's check and the claimed-lane
+caller, and not the `check` command.
 
 ### The token ceiling
 

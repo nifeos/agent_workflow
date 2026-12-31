@@ -21,7 +21,8 @@ safe answer is always False.
    the viewer, an author's association, `@me`, members, an organization or user lookup, a search,
    collaborators, releases (a draft is listed only for a login that can push), the rate limit,
    blockers (one in a repository the App cannot see may be left out, and a blocked issue would look
-   ready), closing references, `closedByPullRequestsReferences`, and `parent`, `sub_issues` and
+   ready), the native Priority field (`issueFieldValues`, which an App token sees as unset),
+   closing references, `closedByPullRequestsReferences`, and `parent`, `sub_issues` and
    `projectItems` (a closing pull request, a parent, a sub-issue or a project the App cannot see
    may be left out with no error). `env` is there because a `--jq` filter can read the
    environment, and so could print the token.
@@ -96,8 +97,8 @@ LOGIN_VARIABLES = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_EN
 WHO_ASKS = re.compile(
     r"viewer|author_?association|@me|membersWithRole|organization\s*\(|\buser\s*\("
     r"|\bsearch\s*\(|repositoryOwner|collaborator|releases|rateLimit|blocked_?by|blocking"
-    r"|closingIssuesReferences|closedByPullRequestsReferences|\bparent\b|sub_?issues|projectItems"
-    r"|\benv\b", re.IGNORECASE)
+    r"|issueFieldValues|closingIssuesReferences|closedByPullRequestsReferences|\bparent\b"
+    r"|sub_?issues|projectItems|\benv\b", re.IGNORECASE)
 
 # Test 2: (noun, verb) to (flags that take a value, flags that do not, numbers allowed).
 REPOSITORY_FLAGS = frozenset({"-R", "--repo"})
