@@ -346,7 +346,9 @@ step counts `sweep-ledger-unread` and ends the pass too, with what it had starte
 
 THE WATCH RUNS. A pull request that is ready, with checks that still run, needs a shepherd that
 waits on it and arms it ("The watch run" in `skills/queue/SKILL.md`), which a run asks for with a
-line `WAITING watch <owner>/<repo>#<N>` in its last message. A pass starts that run after the sweep
+line `WAITING watch <owner>/<repo>#<N>` in its last message. A senior with a helper server watches
+its own pull request with `script/helper watch` in its session; this watch run is the safety net
+for a session without one. A pass starts that run after the sweep
 and before the seats, with the slots that are not spoken for, and hands the rest to the seats. A
 pass that started a sweep, or in a dry run would, starts none, since that sweep's report comes
 next. The step reads nothing unless two slots are free beyond those spoken for, the day has a start
@@ -773,7 +775,10 @@ sonnet <pull request> <reason>`, `would hold <repository> (<session>
 
 THE CHAIN. `chain` is `script/orchestrator chain <session>`, which the launcher of a senior becomes
 when that senior has ended (`follow_on` in `script/opencode_junior`), so that a step does not wait
-for a pass. It starts one step, the one that the senior's last message waits for: the junior of
+for a pass. The chain is the safety net for a session without a helper server: an owner with one
+keeps its session to the merge and calls `script/helper` for the junior, the review and the watch
+(`skills/queue/senior.md`, "The owner's session"). It starts one step, the one that the senior's
+last message waits for: the junior of
 `WAITING junior-start`, only from the record that this senior's `hand-off` wrote, or the review of
 `WAITING plan-review` or `WAITING final-review`, only when the same line stands on the pull request
 by "THE REVIEWS" of `script/orchestrator_idle.py`, whose ten minutes it does not wait, posted since
@@ -1160,7 +1165,11 @@ STATUS_CHECK_REST_MINUTES = 60
 RETURN_MAY_ARM = ('Mark this pull request ready and arm it once its final review is clean on the '
                   'current head, or it needs none, as "Ready and arm" of '
                   'agents/senior-engineer.md says. Do neither while one of the reasons it lists '
-                  'holds: read them again just before.')
+                  'holds: read them again just before. With a helper server, keep your session '
+                  'and the lane to the merge: after arming, call `script/helper watch '
+                  '<owner>/<repo>#<N> <worktree>` and route its events in this session until it '
+                  'merges, then release the owner line and report; do not end on a `WAITING` line '
+                  'while you can call.')
 RETURN_MAY_NOT_ARM = ('You may not mark this pull request ready and you may not arm it: it '
                       'carries {}.')
 RETURN_HOLD_LABELS = ('needs-architect', 'needs-bench')
@@ -13607,7 +13616,11 @@ def selftest(junior, module, chosen_part):
             may_arm = ('Mark this pull request ready and arm it once its final review is clean on '
                        'the current head, or it needs none, as "Ready and arm" of '
                        'agents/senior-engineer.md says. Do neither while one of the reasons it '
-                       'lists holds: read them again just before.')
+                       'lists holds: read them again just before. With a helper server, keep your '
+                       'session and the lane to the merge: after arming, call `script/helper watch '
+                       '<owner>/<repo>#<N> <worktree>` and route its events in this session until '
+                       'it merges, then release the owner line and report; do not end on a '
+                       '`WAITING` line while you can call.')
 
             def may_not_arm(labels):
                 return ('You may not mark this pull request ready and you may not arm it: it '

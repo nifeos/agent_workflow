@@ -125,6 +125,13 @@ def brief_text(issue, may_arm):
         'nifeos/agent_workflow.',
         '- If it is security work by the test in script/senior_model, the body of your pull '
         'request says Security: yes, with the reason, on a line of its own.',
+        '- When your session has a helper server (`script/opencode_junior` gives one under '
+        '`helpers_per_slot`), keep your session and the lane from the claim to the merge: call '
+        '`script/helper review plan`, `script/helper junior`, `script/helper fix` and '
+        '`script/helper watch <owner>/<repo>#<N> <worktree>` in it, answer each result there, and '
+        'do not hand off or end on a `WAITING` line while you can call '
+        '(`skills/queue/senior.md`, "The owner\'s session"). The hand-off, the wait lines and the '
+        'chain are the safety net for a session without a helper server.',
         '- First read the state of each thing its Dependencies or Needs field names. When one is '
         f'still open, record it with `gh issue edit {number} -R {repository} --add-blocked-by '
         '<its URL>`, for a pull request with the URL of the issue that it closes, say so in a '
@@ -150,7 +157,8 @@ def brief_text(issue, may_arm):
         '- If something stops you before the draft exists, say why in a comment on the issue, run '
         f'`agents/repo-owner/scripts/triage.py hold {reference} --label needs-owner`, and end.',
         '- ' + may_arm.replace('this pull request', "the lane's pull request"),
-        '- Take this lane until its pull request is armed. If something stops you after the draft '
+        '- Take this lane until its pull request is armed, and with a helper server until it is '
+        'merged. If something stops you after the draft '
         'exists, end as your definition says for it, with a WAITING or STOP line or an Ask: '
         'comment on the pull request. Never end with an open draft that has none of these.',
     )) + '\n'

@@ -996,7 +996,10 @@ start it again depends on the harness:
   change a file in a call of its own, and put it back only after the last result.
 
 Under either harness a run of `script/opencode_junior` ends after 7200 seconds unless `--timeout`
-says otherwise, and the command ends with it.
+says otherwise, and the command ends with it. A detached opencode senior or lane with a helper
+server gets that limit as one of quiet: each growth of its log moves the deadline to `--timeout`
+seconds ahead, so a run that goes on working is not ended; the token ceiling still holds. A Claude
+Code run keeps the wall-clock limit, since it has no token ceiling.
 
 It needs a systemd user manager that can limit memory. Without one it exits 69 and starts nothing,
 and heavy commands then run one at a time on that host.
@@ -1213,7 +1216,14 @@ The BUGS paragraph in `script/sandbox` lists what the boundary does not do.
 
 ## Bracketed lanes
 
-A senior lane is split in time, so that no senior agent supervises a long implementation loop (#42).
+A senior with a helper server (`helpers_per_slot` over 0, "Helpers in a slot") keeps its session and
+its slot from the claim to the merge (#892): it calls `script/helper` for the plan and final
+reviews, the junior and its fixes, and a watch of the checks and the merge queue, and it stays
+alive between calls. The bracket below is the safety net for a session without a helper server, and
+for one that is lost, is over the token ceiling or has to change its model
+(`skills/queue/senior.md`, "The owner's session").
+Without a helper server a senior lane is split in time, so that no senior agent supervises a long
+implementation loop (#42).
 The specifying senior writes the specification and has it plan-reviewed. It then mints the junior's
 identity (`script/opencode_junior mint`), takes the lane for the junior's owner string, starts a
 DeepSeek V4.1 Flash 1214 junior detached (`start --detach`) and ends. A senior that the launcher
@@ -1241,8 +1251,8 @@ made the change.
 The three phases run on the model in "Model routing" above, and `agents/senior-engineer.md` ("The
 bracket") states the same table. `script/opencode_junior check` reads that table and fails when it
 and `ROUTES` disagree, so the definition and the routing table cannot drift apart. The senior
-specifies, the junior carries the work out and a fresh senior judges, all three on DeepSeek V4.1
-Flash 1214.
+specifies, the junior carries the work out, and a fresh senior judges, all three on DeepSeek V4.1
+Flash 1214; a senior with a helper server carries out the same three phases in its own session.
 
 A Flash lane's plan and final reviews, its review waits and the send-back and Sonnet takeover are
 in `agents/tasks/senior-engineer/specify.md`, step 5, `agents/tasks/senior-engineer/judge.md`, and
@@ -1324,6 +1334,8 @@ its caller only where the launcher's shell call is not in its own process namesp
 
 ### The chain
 
+The chain is the safety net for a session without a helper server: an owner with one stays in its
+session to the merge (`skills/queue/senior.md`, "The owner's session").
 When a detached senior ends with `WAITING junior-start`, `WAITING plan-review` or `WAITING
 final-review`, its launcher starts that junior or that review at once (#772). It works with no
 orchestrator and no timer, and within every limit of a pass. A step that it cannot start stays as it
@@ -1346,6 +1358,7 @@ script/helper review plan <owner>/<repo>#<N> <worktree>
 script/helper review final <owner>/<repo>#<N> <worktree>
 script/helper junior <owner>/<repo>#<N> <worktree> <brief-file>
 script/helper fix <owner>/<repo>#<N> <worktree> <message-file>
+script/helper watch <owner>/<repo>#<N> <worktree>
 ```
 
 The review call asks the helper server beside the senior's session, which runs the review in the
@@ -1364,11 +1377,26 @@ that the senior received before it ended with exit 0, which it has already judge
 is continued or a seat's lane has no server, and neither has a foreground start. `status` lists a
 junior helper as a helper with `agent=junior-engineer`, and it counts against `helpers_per_slot`.
 
-The setting is 0 when absent, so no server starts and nothing changes until a person sets it. Turn
-it off by setting it back to 0, or by removing the key. A checkout older than the key refuses the
-whole policy file (`unknown key`), so every checkout of the host needs this code before a person
-sets it. After that a person may set it to 2 on one host as a trial; #892 turns it on for the
-fleet. The role texts follow in #892.
+The `watch` call runs `script/pr_wait <owner>/<repo>#<N> --timeout 3000` in the server and returns
+its line and exit status as the other calls do: 0 on `merged`, 2 on an event and 1 on a GitHub
+failure. When the watch still runs after 110 seconds the call exits 76 and asks for the same
+command again; a call after delivery starts a new watch, and a watch requires the owner line but
+not an open pull request, so it gets `merged` when the pull request merged before the call. A watch
+is not counted in `helpers_per_slot`.
+
+A senior with a helper server keeps its session and its slot from the claim to the merge: it calls
+`review`, `junior`, `fix` and `watch` in its session, answers each result there, and does not hand
+off or end on a `WAITING` line while it can call (`skills/queue/senior.md`, "The owner's session").
+An opencode owner's time limit is one of quiet: each growth of its log moves the deadline to
+`--timeout` seconds ahead (above, "Heavy commands"); the token ceiling stays. A Claude Sonnet owner
+keeps the wall-clock limit, since Claude Code runs have no token ceiling (#1124). The hand-off, the
+wait lines and the chain are the safety net for a session without a helper server, and for one that
+is lost, is over the token ceiling or has to change its model.
+
+The setting is 2 when absent, from `CAP_DEFAULTS` in `script/orchestrator.py`, so the fleet runs
+with helper servers; turn it off on a host by setting `helpers_per_slot = 0` in `[host]` of its
+policy file. A checkout older than the key refuses the whole policy file (`unknown key`), so every
+checkout of the host needs this code before a person sets it.
 
 ## The orchestrator
 
