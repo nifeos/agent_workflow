@@ -9936,6 +9936,37 @@ def selftest(junior, module, chosen_part):
                            node(labels={'nodes': {}}))],
                        ['read'] + ['failed'] * 5)
 
+            def red_parsed(change):
+                world = World().add('o/r', red={5: {'author': None}})
+                query = red_probe_query(['o/r'])
+                answer = json.loads(Allowance(world=world).probe(query))
+                change(answer['data']['r0']['mainred'])
+                try:
+                    parse_red_probe(json.dumps(answer), ['o/r'])
+                except ReadFailed:
+                    return 'failed'
+                return 'read'
+
+            def red_raw(text):
+                try:
+                    parse_red_probe(text, ['o/r'])
+                except ReadFailed:
+                    return 'failed'
+                return 'read'
+
+            def red_node(**fields):
+                return lambda mainred: mainred['nodes'][0].update(fields)
+
+            if chosen_part == 'seats':
+                expect('pass main red probe malformed',
+                       [red_parsed(change) for change in (
+                           lambda mainred: mainred.update(nodes={}),
+                           red_node(number='5'), red_node(createdAt='today'),
+                           red_node(assignees={'totalCount': None}),
+                           red_node(labels={'nodes': {}}))]
+                       + [red_raw(text) for text in ('not json', '{}')],
+                       ['failed'] * 7)
+
             def ready_parsed(change):
                 world = World('o/r')
                 query = probe_query(['o/r'], ('triaged',), ('needs-bench',))

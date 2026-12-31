@@ -5917,6 +5917,50 @@ def selftest():
                 (0, ['#158 Priority low to urgent',
                      'inbox: triaged 0, missing 0, untriaged remaining 0'], [], [])))
 
+            got = triage(159, all_fields, label_names=('main-red',),
+                         timelines={159: [red_event()] * 100})
+            cases.append((
+                'a main-red timeline filling TIMELINE_PAGES reads as not trusted',
+                (field_writes(got[0]), got[2],
+                 len([call for call in got[4] if '/timeline?' in ' '.join(call)])),
+                ([], ['#159 triaged: triaged', '#159 no priority',
+                      'inbox: triaged 1, missing 0, untriaged remaining 0'], 5)))
+            fake, recorded = fake_inbox(
+                [issue(160, '2026-12-19T00:00:00Z', all_fields, priority='low',
+                       label_names=('triaged', 'main-red'))],
+                timelines={160: [red_event()]}, fail={'read': 'read refused'})
+            rc, out, _ = run_main(['inbox', 'o/r'], fake)
+            cases.append((
+                'set_main_red_priority prints a failed native read',
+                (rc, out.splitlines(), writes(recorded),
+                 [call for call in recorded
+                  if call[:2] in (('issue', 'edit'), ('issue', 'comment'))]),
+                (0, ['#160 native field not written: read refused',
+                     'inbox: triaged 0, missing 0, untriaged remaining 0'], [], [])))
+            fake, recorded = fake_inbox(
+                [issue(161, '2026-12-19T00:00:00Z', all_fields, priority='low',
+                       label_names=('triaged', 'main-red'))],
+                timelines={161: [red_event()]}, fail={'field': 'field refused'})
+            rc, out, _ = run_main(['inbox', 'o/r'], fake)
+            cases.append((
+                'set_main_red_priority prints a refused Priority write',
+                (rc, out.splitlines(), writes(recorded),
+                 [call for call in recorded
+                  if call[:2] in (('issue', 'edit'), ('issue', 'comment'))]),
+                (0, ['#161 native field not written: field refused',
+                     'inbox: triaged 0, missing 0, untriaged remaining 0'],
+                 [priority_write('Urgent')], [])))
+            fake, recorded = fake_inbox(
+                [issue(162, '2026-12-19T00:00:00Z', all_fields,
+                       author={'login': 'stranger'}, label_names=('main-red',))])
+            rc, out, _ = run_main(['inbox', 'o/r'], fake)
+            cases.append((
+                'inbox skips a main-red issue that is not accepted',
+                (rc, out.splitlines(), writes(recorded),
+                 [call for call in recorded if '/timeline?' in ' '.join(call)]),
+                (0, ['#162 untrusted intake',
+                     'inbox: triaged 0, missing 0, untriaged remaining 1'], [], [])))
+
             def native_found(value):
                 return {'id': 'I_150', 'value': value, 'type': None,
                         'field': ('F_priority', {'urgent': 'F_priority_Urgent',
