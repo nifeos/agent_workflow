@@ -27,10 +27,11 @@ line is added to a total for the pass, and after the loop over repositories one 
 {'digest': <digest>, 'more': <bool(result['stopped'] or result['unread'])>}` and saves, so that a
 repository with an unread acceptance is read again at the next pass. A failure of `inbox` counts
 `triage-failed <repository> <message>`, leaves `triage_seen` as it was, and the pass goes on to
-the next repository. After a successful search, and not in a dry run, the pass drops every
-`triage_seen` entry whose repository the search did not return, and saves. A dry run reads no
-issues, calls no `inbox` and writes nothing: it prints `would triage <repository>` or `skip triage
-<repository> unchanged`, and does not write the record.
+the next repository; the lines it had already printed are forwarded and its `triaged` count is
+added before that, since an issue it labelled is not visited again. After a successful search,
+and not in a dry run, the pass drops every `triage_seen` entry whose repository the search did not
+return, and saves. A dry run reads no issues, calls no `inbox` and writes nothing: it prints
+`would triage <repository>` or `skip triage <repository> unchanged`, and does not write the record.
 
 THE RECORD AND STATUS LINES. After every successful search, and not in a dry run, the pass writes
 `untriaged.json` (mode 0600, written through a temporary file and `os.replace`) in its state
@@ -188,14 +189,13 @@ def triage(round_, passing):
                 return
         result = {}
         captured = io.StringIO()
+        failed = None
         try:
             with contextlib.redirect_stdout(captured):
                 round_.read(scripts.triage.inbox, repository, scripts.settings,
                             False, False, trusted, result)
         except passing.ReadFailed as err:
-            round_.issues.pop(repository, None)
-            round_.count('triage-failed', f'{repository} {err}')
-            continue
+            failed = err
         round_.issues.pop(repository, None)
         lines = captured.getvalue().splitlines()
         for line in lines:
@@ -203,6 +203,9 @@ def triage(round_, passing):
                     or ' not written: ' in line or line.endswith(' no priority')):
                 print(f'triage {repository} {line}')
         triaged_total += sum(1 for line in lines if TRIAGED_LINE.match(line))
+        if failed is not None:
+            round_.count('triage-failed', f'{repository} {failed}')
+            continue
         round_.memory.setdefault('triage_seen', {})[repository] = {
             'digest': digest,
             'more': bool(result.get('stopped') or result.get('unread'))}

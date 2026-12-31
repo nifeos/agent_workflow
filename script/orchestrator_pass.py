@@ -7443,9 +7443,11 @@ def selftest(junior, module, chosen_part):
             # the repositories whose issues were read, and the reads of the lease issue
             self.read_issues = []
             self.lease_reads = 0
-            # the calls of the fake `triage.inbox`, and a per-repository failure message
+            # the calls of the fake `triage.inbox`, a per-repository failure message, and a
+            # message raised after one issue is labelled
             self.inbox_calls = []
             self.inbox_fails = {}
+            self.inbox_fail_after = {}
             # the numbers of each read of test 4, and the repositories whose edges were read
             # for the security issues
             self.test_4 = []
@@ -7736,6 +7738,8 @@ def selftest(junior, module, chosen_part):
                         print(f'#{number} no priority')
                     triaged += 1
                     acted += 1
+                    if repository in self.inbox_fail_after:
+                        raise junior.Failure(self.inbox_fail_after[repository])
                     continue
                 if shipped.triage.has_triage_comment(issue, trusted):
                     continue
@@ -26030,6 +26034,21 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                            (['triage-failed 1 (nifeos/r inbox down)'],
                             [('nifeos/r', False), ('partsfoundry/p', False)],
                             True, False, ['partsfoundry/p']))
+
+                with scratch():
+                    set_policy(slots=16, seat_skip=['nifeos/r'])
+                    world = World().add('nifeos/r', ready=[], untriaged={
+                        1: {'title': 'complete', 'body': complete, 'priority': 'High',
+                            'native_not_written': 'HTTP 502'}})
+                    world.inbox_fail_after['nifeos/r'] = 'inbox failed after one'
+                    r = once(gh=Allowance(world=world))
+                    expect('pass triage forwards captured lines when inbox fails',
+                           (triage_part(r, 'triaged'),
+                            'triage nifeos/r #1 native field not written: HTTP 502' in r.lines,
+                            triage_part(r, 'triage-failed'),
+                            'nifeos/r' in memory().get('triage_seen', {})),
+                           (['triaged 1'], True,
+                            ['triage-failed 1 (nifeos/r inbox failed after one)'], False))
 
                 with scratch():
                     set_policy(slots=16, seat_skip=['nifeos/r'])

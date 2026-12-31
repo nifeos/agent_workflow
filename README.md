@@ -1701,15 +1701,16 @@ and `alarm-owner-cap`. `script/orchestrator status` prints the counts and each a
 states ...` and `alarm ...` lines.
 
 A pass also runs the mechanical triage of every repository after the issue starts and before the
-seats: it searches both organizations once each for open, unassigned issues of repositories that are
-not archived and carry no ready, closed, ignore or ledger label, writes `untriaged.json` with their
-count and oldest creation, runs `triage.py inbox` with `comment=False` once for each repository
-whose `(number, updatedAt)` digest changed or whose last run stopped at its budget or had an
-unread acceptance, prints each line that holds ` missing: `, `untrusted intake` or ` not written: `,
-or ends with ` no priority`, as `triage <owner>/<repo> <line>`, notes one `triaged <total>` when it
-labelled any issue, and keeps `triage_seen` per repository in `pass.json`. A pass that ends before
-that step (for example for slots, the daily limit, a credit word, GitHub low, or a stopped word of
-an earlier step) triages nothing (`script/orchestrator_triage.py`). The triage step and its names
+seats: it searches both organizations once each for open, unassigned issues that carry no ready,
+closed, ignore or ledger label, in repositories that are not archived, writes `untriaged.json`
+with their count and oldest creation, runs `triage.py inbox` with `comment=False` once for each
+repository whose `(number, updatedAt)` digest changed or whose last run stopped at its budget or
+had an unread acceptance, prints each line that holds ` missing: `, `untrusted intake` or
+` not written: `, or ends with ` no priority`, as `triage <owner>/<repo> <line>`, notes one
+`triaged <total>` when it labelled any issue, and keeps `triage_seen` per repository in
+`pass.json`. A pass that ends before that step (for example for slots, the daily limit, a credit
+word, GitHub low, or a stopped word of an earlier step) triages nothing
+(`script/orchestrator_triage.py`). The triage step and its names
 `untriaged.json`, `triage_seen`, `triage-unread`, `triage-failed` and `triaged` are provisional,
 minted 2026-12-30 (UTC) in nifeos/agent_workflow#1035.
 
