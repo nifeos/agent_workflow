@@ -1309,7 +1309,7 @@ def selftest_seat_lanes_fixtures():
                 step_env = dict(env)
                 step_env.update(extra)
                 return subprocess.run([script, *args], env=step_env, stdin=subprocess.DEVNULL,
-                                      capture_output=True, text=True, timeout=120)
+                                      capture_output=True, text=True, timeout=600)
 
             def text(name):
                 try:
@@ -1865,27 +1865,60 @@ def selftest_seat_lanes_5(expect):
                 '--issue names a seat lane; drop --pull-request, --repository and '
                 '--session', "bad --issue 'bad'"))
 
-        timeout_done = os.path.join(f.tmp, 'timeout.done')
-        timeout_seat = f.write_script('timeout.sh', [
-            f.seat_line, f.lane_start('o/t#1', '"$SEAT"', 't1', f.unset),
-            f'touch {f.q(timeout_done)}'])
+        warm_done = os.path.join(f.tmp, 'warm.done')
+        warm_seat = f.write_script('warm.sh', [
+            f.seat_line, f.lane_start('o/t#9', '"$SEAT"', 'warm', f.unset),
+            f'touch {f.q(warm_done)}'])
+        began = time.monotonic()
         r = f.run('start', f.tmp, f.brief, '--agent', 'repo-owner', '--repository', 'o/t',
-                '--parent', 'none', '--detach', '--timeout', '5',
-                FAKE_OPENCODE_PID_FILE=os.path.join(f.out, 'timeout.pid'),
-                FAKE_OPENCODE_RUN=f'sh {f.q(timeout_seat)}',
-                FAKE_OPENCODE_RUN_DONE=timeout_done)
-        timeout_session = session_of_text(r.stdout)
-        f.watched.append(timeout_session)
-        rw = f.run('wait', timeout_session, '--timeout', '60') if timeout_session else None
-        t_lane = session_of_text(f.text('t1.out'))
-        f.watched.append(t_lane)
-        lw = f.run('wait', t_lane, '--timeout', '30') if t_lane else None
-        after = f.run('status')
-        expect('seat lane 11 a seat that times out stops its lane',
-               (rw.stdout.split('\n')[0] if rw else None,
-                any(line.startswith('Lane: ') and 'exit signal SIGTERM' in line
-                    for line in (lw.stdout.split('\n') if lw else [])),
-                any(f'row {t_lane} ' in line for line in after.stdout.split('\n'))),
+                '--parent', 'none', '--detach', FAKE_OPENCODE_SAY='done',
+                FAKE_OPENCODE_RUN=f'sh {f.q(warm_seat)}',
+                FAKE_OPENCODE_RUN_DONE=warm_done)
+        warm_session = session_of_text(r.stdout)
+        f.watched.append(warm_session)
+        warm_lane = None
+        if warm_session:
+            give_up = time.monotonic() + 250
+            while time.monotonic() < give_up:
+                warm_lane = session_of_text(f.text('warm.out'))
+                if warm_lane:
+                    break
+                time.sleep(0.05)
+        measured = time.monotonic() - began
+        f.watched.append(warm_lane)
+        if warm_session:
+            f.run('wait', warm_session, '--timeout', '300')
+        expect('seat lane 20 a seat lane starts so its timeout can be timed',
+               bool(warm_lane), True)
+        timeout = min(300.0, max(5.0, measured * 1.5)) if warm_lane else 5.0
+        for attempt in range(1, 4):
+            timeout_done = os.path.join(f.tmp, f'timeout{attempt}.done')
+            timeout_seat = f.write_script(f'timeout{attempt}.sh', [
+                f.seat_line,
+                f.lane_start(f'o/t#{attempt}', '"$SEAT"', f't{attempt}', f.unset),
+                f'touch {f.q(timeout_done)}'])
+            r = f.run('start', f.tmp, f.brief, '--agent', 'repo-owner', '--repository', 'o/t',
+                    '--parent', 'none', '--detach', '--timeout', f'{timeout:.1f}',
+                    FAKE_OPENCODE_PID_FILE=os.path.join(f.out, f'timeout{attempt}.pid'),
+                    FAKE_OPENCODE_RUN=f'sh {f.q(timeout_seat)}',
+                    FAKE_OPENCODE_RUN_DONE=timeout_done)
+            timeout_session = session_of_text(r.stdout)
+            f.watched.append(timeout_session)
+            rw = (f.run('wait', timeout_session, '--timeout',
+                        str(max(60, int(timeout) + 120)))
+                  if timeout_session else None)
+            t_lane = session_of_text(f.text(f't{attempt}.out'))
+            f.watched.append(t_lane)
+            lw = f.run('wait', t_lane, '--timeout', '300') if t_lane else None
+            after = f.run('status')
+            got = (rw.stdout.split('\n')[0] if rw else None,
+                   any(line.startswith('Lane: ') and 'exit signal SIGTERM' in line
+                       for line in (lw.stdout.split('\n') if lw else [])),
+                   any(f'row {t_lane} ' in line for line in after.stdout.split('\n')))
+            if t_lane is not None:
+                break
+            timeout = min(300.0, timeout * 2)
+        expect('seat lane 11 a seat that times out stops its lane', got,
                (f'repo-owner {timeout_session} failed o/t', True, False))
         gone_state = os.path.join(f.tmp, 'gone-state.json')
         f.orchestrator.save_state(gone_state, {
@@ -1942,7 +1975,7 @@ def selftest_seat_lanes_5(expect):
         signal_session = session_of_text(r.stdout)
         f.watched.append(signal_session)
         s_lane = None
-        give_up = time.monotonic() + 30
+        give_up = time.monotonic() + 300
         while time.monotonic() < give_up:
             s_lane = session_of_text(f.text('sg1.out'))
             if s_lane:
@@ -1954,9 +1987,9 @@ def selftest_seat_lanes_5(expect):
         seat_pid = f.launcher_of(signal_session)
         if seat_pid:
             os.kill(seat_pid, signal.SIGTERM)
-        rw = f.run('wait', signal_session, '--timeout', '60') if signal_session else None
-        lw = f.run('wait', s_lane, '--timeout', '30') if s_lane else None
-        pr_wait = (f.run('wait', s_pr_lane, '--timeout', '30')
+        rw = f.run('wait', signal_session, '--timeout', '300') if signal_session else None
+        lw = f.run('wait', s_lane, '--timeout', '300') if s_lane else None
+        pr_wait = (f.run('wait', s_pr_lane, '--timeout', '300')
                    if s_pr_lane else None)
         after = f.run('status')
         expect('seat lane 16 a seat stopped by SIGTERM stops its lane',

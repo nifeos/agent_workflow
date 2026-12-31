@@ -1,4 +1,5 @@
 seat lane 10 the parser refuses a malformed seat lane start
+seat lane 20 a seat lane starts so its timeout can be timed
 seat lane 11 a seat that times out stops its lane
 seat lane 13 a seat that is gone is refused
 seat lane 14 a launcher child that is not a seat is refused
