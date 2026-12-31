@@ -16923,8 +16923,8 @@ def selftest(junior, module, chosen_part):
                         part.split(' (nifeos')[0] for part in idle_parts(r)]
 
             def no_room():
-                state_with(rows=4)
-                hand_off(a)
+                state_with(reviews=[waiting_review(1)])
+                refused_answer()
 
             def all_starts():
                 for name in '12345':
