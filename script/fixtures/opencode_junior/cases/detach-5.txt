@@ -1,0 +1,8 @@
+detach 12
+detach 12a a mixed-case session id reaches the state-file check
+detach 12b a malformed character is refused as bad session
+detach 12c a wrong-length id is refused as bad session
+detach 13
+detach 14
+detach 15
+detach 16

@@ -1,0 +1,9 @@
+claude reviewer is started
+claude fallback is started by name
+claude environment
+claude result line
+claude error after work
+claude declined
+claude never started
+claude never started without output
+claude exit 0 without a result object

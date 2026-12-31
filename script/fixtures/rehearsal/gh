@@ -813,6 +813,10 @@ def api(state, words):
         return emit(editors(state, words[1:], jq), jq)
     if words[:1] == ['graphql']:
         return emit(graphql(state, words[1:], jq), jq)
+    if (words[:2] == ['--paginate', '--slurp']
+            and words[2:] in (['orgs/nifeos/repos?per_page=100&type=all'],
+                              ['orgs/partsfoundry/repos?per_page=100&type=all'])):
+        return emit([[]])
     if words[:2] == ['--paginate', '--slurp']:
         return emit(rest_list(state, words[2:], jq))
     if words[:1] == ['--paginate']:

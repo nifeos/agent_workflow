@@ -1,0 +1,6 @@
+nest 1 a start with both variables unset under a launcher is refused
+nest 2 a continue --detach with both variables unset under a launcher is refused
+nest 3 an orphaned start under a launcher on Linux is refused
+nest 4 a start with a forged ps first on PATH is refused
+nest 5 a start with a sitecustomize on PYTHONPATH is refused
+nest 6 a start through a tree of symbolic links to the checkout is refused

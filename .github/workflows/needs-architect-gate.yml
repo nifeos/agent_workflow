@@ -1,6 +1,6 @@
 name: needs-architect gate
 
-# Replaces needs-architect with needs-owner on an issue or a pull request on an item whose newest
+# Replaces needs-architect with needs-owner on an issue or a pull request, on an item whose newest
 # `Ask:` lacks its `Fails the two-way test:` line or its `Standing rulings:` line
 # (skills/writing/SKILL.md, "Asking for a ruling"), or that has a comment that another account
 # edited (README.md, "The needs-architect gate").
