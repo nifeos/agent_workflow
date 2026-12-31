@@ -1,0 +1,3 @@
+routes: every role moved: pull-request-reviewer
+routes: every role moved: organization-steward
+routes: every role moved: repo-owner

@@ -1,5 +1,5 @@
 name: Escaped defect
-description: A bug in code that has already merged to the repository's default branch, with its Severity, Origin and the Work form's fields.
+description: A bug in code that has already merged to the repository's default branch, with its Severity, Origin, the step that should have caught it, and the Work form's fields.
 labels: ["escaped-defect"]
 body:
   - type: markdown
@@ -22,8 +22,26 @@ body:
     id: origin
     attributes:
       label: Origin
-      description: The pull request that introduced the bug, its merge commit, and that lane's senior model.
-      placeholder: "<owner>/<repo>#<N> (merge <sha7>); senior: <model>"
+      description: The pull request that brought the defect in, its merge commit, and that lane's senior model; or unknown with the reason when it cannot be found.
+      placeholder: "<owner>/<repo>#<N> (merge <sha7>); senior: <model>, or unknown (<reason>)"
+    validations:
+      required: true
+  - type: dropdown
+    id: caught
+    attributes:
+      label: Should have caught
+      description: The step that should have caught the defect before it merged.
+      options:
+        - specify
+        - plan-review
+        - ask-review
+        - build
+        - plan-answer
+        - code-review
+        - dependency-review
+        - final-review
+        - repair
+        - pick-up
     validations:
       required: true
   - type: input
@@ -44,14 +62,14 @@ body:
     id: scope
     attributes:
       label: Scope
-      description: The work, bounded so that a lane can finish it.
+      description: One piece of work, bounded so that a lane can finish it. Work that needs several pull requests is split into sub-issues first (nifeos/agent_workflow:skills/writing/one-piece.md).
     validations:
       required: true
   - type: textarea
     id: acceptance
     attributes:
       label: Acceptance
-      description: How the repository's owner judges it done.
+      description: How the repository's owner judges it done. It asks for nothing that can only be known after the merge (nifeos/agent_workflow:skills/writing/one-piece.md).
     validations:
       required: true
   - type: textarea

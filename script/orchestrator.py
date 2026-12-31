@@ -11,8 +11,8 @@ section or key, or a value of the wrong type or range, is refused. The keys are 
 `per_owner`, `disk_floor_gb`, `reserve_usd`, `unfinished_limit`, `unfinished_exempt`,
 `claude_seniors`, `claude_standard_until`, `flash_host`, `run_memory`, `helpers_per_slot`,
 `prune_command`, `order`, `minutes_per_rank`, `starts_per_day`, `seat_first`, `seat_skip`,
-`seats_max`, `new_work_status` and `session_tokens`; `load_policy` adds `source`, the path it read
-or `built-in-defaults`.
+`seats_max`, `new_work_status`, `start_backlog` and `session_tokens`; `load_policy` adds `source`,
+the path it read or `built-in-defaults`.
 
 `[host]` `unfinished_limit` and `unfinished_exempt` are read by the launcher's cap on unfinished
 pull requests (`script/unfinished_cap.py`). `unfinished_limit` is an integer at least 0 and is 24
@@ -54,8 +54,9 @@ one goes back behind it. The name `run_memory` is provisional, minted 2026-12-28
 lane/629-run-memory-limit.
 
 `[host]` `helpers_per_slot` is an integer at least 0 and is 0 when absent, from `CAP_DEFAULTS`.
-Over 0 a detached senior gets a helper server beside its session and may run reviews in its slot
-(`script/helper`, README "Helpers in a slot"). A checkout older than the key refuses a whole policy
+Over 0 a detached senior gets a helper server beside its session and may run reviews and juniors in
+its slot (`script/helper`, README "Helpers in a slot"). A checkout older than the key refuses a
+whole policy
 file that holds it (`unknown key`), so a person adds it only once every checkout on the host that
 starts runs has this code, and takes it out before one goes back behind it. The name
 `helpers_per_slot` is provisional, minted 2026-12-29 (UTC) by lane/772-slot-is-an-issue.
@@ -78,7 +79,8 @@ repository owners it seats, from `PASS_DEFAULTS`. `seat_first` and `seat_skip` a
 repositories of `seat_first` before the others, in that order, save a repository with a due
 `main-red` issue, which comes before them, and one with an issue that open pull requests wait for,
 which comes after it, and seats none of `seat_skip`, which wins over
-`seat_first`. `seat_skip` also keeps a pass from starting a lane from an issue there.
+`seat_first`. `seat_skip` keeps passes from seating there, but does not apply to the issue-start
+step (it covers every repository of both organizations; nifeos/agent_workflow#943).
 The launcher does not read it, so a start by hand is not refused for it.
 `script/opencode_junior status --line` leaves the repositories of `seat_skip` out of its launchable
 count.
@@ -96,12 +98,21 @@ script/orchestrator_pass.py). A launcher and a pass from a checkout older than t
 policy file that holds it (`unknown key`), so a person adds it only once every checkout that the
 host runs from has this code, and takes it out before one goes back behind it.
 
-`[budget]` `session_tokens` is the most tokens that one opencode session and every session below
-it may use before the launcher ends the run and refuses to continue it, over all its runs, with
-the sum of input, output, reasoning, cache read and cache write tokens. It is an integer at least 1
-and is 150000000 when absent, from `BUDGET_DEFAULTS`. On one host's store 8 of 3778 launched
-sessions from 2026-12-13 to 2026-12-26 passed it with the sessions below them counted (0.2 percent,
-and 1 counted alone). A launcher from a checkout older than the one that added `[budget]` refuses a
+`[pass]` `start_backlog` is read by `script/orchestrator pass` and the launcher's issue proof. It
+is true when absent, from `PASS_DEFAULTS`, and false keeps issues whose status is `Backlog` from
+starting. It is the switch for nifeos/agent_workflow#853 part 6 once the open issues are sorted. A
+checkout from before the key refuses the whole file (`unknown key`) as with the other pass keys.
+The name is provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#943.
+
+`[budget]` `session_tokens` is the most weighted input-equivalent tokens that one opencode session
+and every session below it may use before the launcher ends the run and refuses to continue it,
+over all its runs, with the input, output, reasoning, cache read and cache write tokens weighed at
+the fleet model's Token Pass list-price ratios (input and cache write 1, output and reasoning 4,
+cache read 0.02). The default 150000000 is about $22.50 at the fleet model's Token Pass list
+prices. It is an integer at least 1 and is 150000000 when absent, from `BUDGET_DEFAULTS`. On one
+host's store 8 of 3778 launched sessions from 2026-12-13 to 2026-12-26 passed 150000000 as a raw
+sum of the five counts with the sessions below them counted (0.2 percent, and 1 counted alone). A
+launcher from a checkout older than the one that added `[budget]` refuses a
 whole policy file that holds it (`unknown section`), so a person adds it only once every checkout
 on the host that starts runs has this code, and takes it out before one goes back behind it.
 
@@ -113,11 +124,14 @@ way back if seniors end their turn instead of calling again.
 
 Name: provisional, `starts_per_day`, minted 2026-12-22 (UTC) by lane/388-orchestrator-pass;
 `seat_first`, `seat_skip` and `seats_max`, minted 2026-12-23 (UTC) by lane/388-pass-seat-policy;
-`new_work_status`, minted 2026-12-26 (UTC) by lane/696-hold-new-work; `[budget]` and
+`new_work_status`, minted 2026-12-26 (UTC) by lane/696-hold-new-work; `start_backlog`, minted
+2026-12-29 (UTC) in nifeos/agent_workflow#943; `[budget]` and
 `session_tokens`, minted 2026-12-26 (UTC) by lane/375-spend-limits; `call_seconds`, minted
 2026-12-29 (UTC) by lane/763-short-calls; `SHUTDOWN_REASON`,
 `set_shutdown`, `stopped_reason` and the gate key `reason` with its value `shutdown`, minted
-2026-12-29 (UTC) by lane/849-shutdown.
+2026-12-29 (UTC) by lane/849-shutdown; `REVIEW_RANK_DEFAULT`, `REVIEW_RANK_MAX`, `review_rank` and
+`set_review_ranks`, minted 2026-12-29 (UTC) by lane/952-review-queue-rank in
+nifeos/agent_workflow#952.
 
 THE STATE. `default_state_path()` is `$XDG_STATE_HOME/agent_workflow/orchestrator.json`, else
 `~/.local/state/agent_workflow/orchestrator.json`. Every read-modify-write holds an exclusive
@@ -203,7 +217,11 @@ An entry is a dict: `pull_request` (`<owner>/<repo>#<N>`, unique in the list), `
 (absolute), `parent` and `owner` (the agent that asked and its owner string), `model` and `timeout`
 (the start's `--model` and `--timeout`), `brief` (the brief's text, at most `REVIEW_BRIEF_BYTES` in
 UTF-8), `requested` (when this review was last asked for), `queued` (when the pull request first
-entered the list, which sets the order), `accepted` (true once a start that found no slot (the
+entered the list), `rank` (the index of the level of its pull request in `triage.LEVELS`: `low` 0,
+`medium` 1, `high` 2, `urgent` 3, written by a pass before `script/review_wait next`; a missing or
+damaged `rank` is read as `REVIEW_RANK_DEFAULT` (medium); a review's `rank` is higher for a more
+urgent review, unlike a queue entry's `args.rank`, where a lower number gives an earlier deadline),
+`accepted` (true once a start that found no slot (the
 launcher answered `not admitted`) or `add` has put it there), `pid` and `held` (the process that
 runs it and since when, both null while it waits), `failures`, `failed_at` (when it failed),
 `capability` (the capability name chosen for the review), `waiting` (why no model can answer for
@@ -212,13 +230,17 @@ the capability, a non-empty string while the review waits for a model; `model` i
 (`%Y-%m-%dT%H:%M:%SZ`) that a review holds after a GitHub rate-limit refusal or while it waits for
 a model, instead of counting a failure). An entry is held while its `pid` is alive and `held` is
 less than its `timeout` plus `REVIEW_GRACE_SECONDS` ago, the time bound so that a reused pid cannot
-hold it for ever. One that is not held and is accepted waits.
+hold it for ever. One that is not held and is accepted waits. `waiting_reviews` orders the waiting
+entries by `rank`, highest first, and then by the oldest `queued` first; `review_rank` gives an
+entry's `rank`, or `REVIEW_RANK_DEFAULT` when it is missing or damaged.
 `hold_review` takes an entry for a direct run, `return_review` puts it back, `drop_review` removes
 it and `store_review` replaces the model, capability, tried and waiting fields of the entry a pid
-holds. `start_reviews` removes the damaged and the never accepted, counts a failure for a holder
+holds. `set_review_ranks` writes the valid ranks it is given to the matching entries, under the
+lock, once; `return_review` keeps a stored `rank` when its new entry has none. `start_reviews`
+removes the damaged and the never accepted, counts a failure for a holder
 that is gone, and starts the waiting entries without a `waiting` text first and those with one
-after, each group in its present order, while `slots` and `per_owner` allow, counting the live rows
-and what it has started. An entry is removed at `REVIEW_TRIES` failures.
+after, each group in the order `waiting_reviews` gives, while `slots` and `per_owner` allow,
+counting the live rows and what it has started. An entry is removed at `REVIEW_TRIES` failures.
 
 A failed review rests `REVIEW_REST_MINUTES` before its next try (`review_rests`), so that a Claude
 limit or another failure does not use all its tries in minutes. A failure that `script/review_wait`
@@ -307,7 +329,7 @@ DEFAULTS = {
 # The keys only `script/orchestrator pass` reads, apart from DEFAULTS, which the launcher's
 # self-test compares.
 PASS_DEFAULTS = {'starts_per_day': 200, 'seat_first': [], 'seat_skip': [], 'seats_max': None,
-                 'new_work_status': None}
+                 'new_work_status': None, 'start_backlog': True}
 # The launcher's bounds, apart from DEFAULTS for the same reason.
 CAP_DEFAULTS = {'unfinished_limit': 24, 'unfinished_exempt': [], 'claude_seniors': 0,
                 'claude_standard_until': None, 'flash_host': 'token-pass', 'run_memory': '16G',
@@ -323,7 +345,8 @@ SECTIONS = {
              'run_memory', 'helpers_per_slot'),
     'remediate': ('prune_command',),
     'queue': ('order', 'minutes_per_rank'),
-    'pass': ('starts_per_day', 'seat_first', 'seat_skip', 'seats_max', 'new_work_status'),
+    'pass': ('starts_per_day', 'seat_first', 'seat_skip', 'seats_max', 'new_work_status',
+             'start_backlog'),
     'budget': ('session_tokens', 'call_seconds'),
 }
 ORDER = 'oldest-waiting-first'
@@ -347,6 +370,9 @@ REVIEW_BRIEF_BYTES = 20000
 REVIEW_GRACE_SECONDS = 600
 # The failed runs after which a waiting review is removed.
 REVIEW_TRIES = 3
+# A waiting review's rank when it is missing or damaged (medium), and the highest valid rank.
+REVIEW_RANK_DEFAULT = 1
+REVIEW_RANK_MAX = 3
 # How long a failed review rests: three tries then take five hours, the length of the
 # subscription's shorter limit.
 REVIEW_REST_MINUTES = 150
@@ -447,6 +473,9 @@ def _check_value(path, key, value):
         if not _is_address(value):
             raise Error(f'{path}: new_work_status must be an http:// or https:// address with a '
                         'host')
+    elif key == 'start_backlog':
+        if not isinstance(value, bool):
+            raise Error(f'{path}: start_backlog must be true or false')
     elif key == 'claude_seniors':
         if not _is_int(value) or value < 0:
             raise Error(f'{path}: claude_seniors must be an integer at least 0')
@@ -1201,11 +1230,20 @@ def review_held(entry, alive=is_alive):
     return age.total_seconds() < timeout + REVIEW_GRACE_SECONDS
 
 
+def review_rank(entry):
+    """The entry's rank when it is an integer from 0 to `REVIEW_RANK_MAX`, else
+    `REVIEW_RANK_DEFAULT`."""
+    value = entry.get('rank') if isinstance(entry, dict) else None
+    if _is_int(value) and 0 <= value <= REVIEW_RANK_MAX:
+        return value
+    return REVIEW_RANK_DEFAULT
+
+
 def waiting_reviews(state):
-    """The accepted entries that no process holds, the first queued first."""
+    """The accepted entries that no process holds, highest rank first, then the oldest queued."""
     waiting = [entry for entry in reviews(state)
                if not review_held(entry) and entry.get('accepted') is True]
-    return sorted(waiting, key=lambda entry: str(entry.get('queued')))
+    return sorted(waiting, key=lambda entry: (-review_rank(entry), str(entry.get('queued'))))
 
 
 def review_rests(entry, now=None):
@@ -1284,6 +1322,8 @@ def return_review(pull_request, pid, failed=False, entry=None, path=None, rest_u
             return None
         if entry is not None:
             new = dict(entry, accepted=True)
+            if new.get('rank') is None and 'rank' in held:
+                new['rank'] = held['rank']
             if isinstance(held.get('queued'), str):
                 new['queued'] = held['queued']
             if _is_int(held.get('failures')) and held['failures'] >= 0:
@@ -1311,6 +1351,32 @@ def return_review(pull_request, pid, failed=False, entry=None, path=None, rest_u
             if waiting.get('pull_request') == pull_request:
                 return position
         return None
+
+
+def set_review_ranks(ranks, path=None):
+    """Set each matching entry's `rank` from `ranks`, whose keys are pull requests in lower case,
+    ignoring a value that is not a valid rank; return how many entries changed. Saves once when
+    any entry changed, and writes nothing when none did."""
+    path = default_state_path() if path is None else path
+    with locked(path):
+        state = load_state(path)
+        entries = reviews(state)
+        changed = 0
+        for entry in entries:
+            pull_request = entry.get('pull_request')
+            if not isinstance(pull_request, str):
+                continue
+            value = ranks.get(pull_request.lower())
+            if not _is_int(value) or not 0 <= value <= REVIEW_RANK_MAX:
+                continue
+            if entry.get('rank') == value:
+                continue
+            entry['rank'] = value
+            changed += 1
+        if changed:
+            state['reviews'] = entries
+            save_state(path, state)
+        return changed
 
 
 def store_review(pull_request, pid, entry, path=None):

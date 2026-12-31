@@ -1,8 +1,8 @@
 """The class proof for private security work, and the left-over proof of an Opus senior.
 
 `script/opencode_junior` imports this module through `load_beside` for `ADVISORY_FORK` and
-`class_reason`, and `script/orchestrator_opus_issues.py` imports its Opus proof; it is not a
-command. It loads nothing and runs nothing by itself: the caller passes what a function reads,
+`class_reason`, and `script/orchestrator_opus_issues.py` imports `issue_start_refusal`; nothing of
+a pass uses `issue_refusal`. It is not a command. It loads nothing and runs nothing by itself: the caller passes what a function reads,
 such as the pull request node that `read` of `script/sonnet_fallback.py` gives, that module, the
 `stale_lanes` module, the `senior_model` module as `classes`, the repo-owner modules and the
 functions that decide trust.
@@ -27,8 +27,10 @@ line that says why no senior starts, or None. The first rule that holds decides:
    fenced code begins with those words and holds nothing more than a full stop or a reason in
    parentheses, or a line also says `Security: no`:
    `its class is not stated by one line that begins Security: yes`;
-4. rules 6 and 7 of `script/sonnet_fallback.py`: it carries `needs-architect` or `needs-bench`, or
-   the first line of its body names an owner other than `none`;
+4. rules 6 and 7 of `script/sonnet_fallback.py`: it carries `needs-bench`, or it carries
+   `needs-architect` and no labeler put that on after the trusted ruling of the newest trusted
+   `Ask:` with no other account editing a comment, or the first line of its body names an owner
+   other than `none`;
 5. rules 9, 10 and 11 of it: another account edited a comment, an `Ask:` waits for its ruling, or a
    wait is neither answered nor ended ("WHAT ENDS A WAIT" there). A security lane carries no STOP
    line to read from, so every event counts, and the body counts too, as in `script/stale_lanes`.
@@ -46,8 +48,9 @@ THE CLASS, IN EACH DIRECTION. The two questions fail in opposite directions.
   a listed path still do.
 
 THE PROOF OF AN ISSUE. An issue that is security work and has no pull request has nothing that a
-pull request could show. `issue_refusal` returns one line that says why no senior starts on it, or
-None, with the time at which the label was set and the issue. The first rule that holds decides:
+pull request could show. `issue_refusal` (which nothing of a pass uses) returns one line that says
+why no Opus senior starts on it, or None, with the time at which the label was set and the issue.
+The first rule that holds decides:
 
 1. the issue is not an open issue of its repository;
 2. it does not carry the label `security`;
@@ -272,7 +275,7 @@ def refusal(node, pull_request, fallback, stale, wait_trusted, classes, running)
     if reason == classes.SAYS_YES \
             and classes.class_line(list(fallback.lines(node['body']))) != 'yes':
         return NOT_ONE_LINE
-    return (fallback.owner_refusal(node, stale)
+    return (fallback.owner_refusal(node, stale, wait_trusted)
             or fallback.event_refusal(node, stale, wait_trusted, running, body=node['body'],
                                       body_time=node['lastEditedAt'] or node['createdAt']))
 

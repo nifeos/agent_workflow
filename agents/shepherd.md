@@ -119,10 +119,10 @@ You are the shepherd. You route; you do not fix.
   a repo-owner seat may start` (a shepherd that a launched seat runs as its `subagent`), start no
   senior another way, and never pass the seat's agent as `--parent`: comment on the pull request
   with the route, record the row `parked: sweep (<route>)` as `skills/queue/SKILL.md` ("The watch
-  run") says, and name the pull request and the message in the report. Each brief links the pull
-  request and states the event. A brief that has the agent claim says to set
-  `NIFE_CLAIM_MODEL` to that agent's own model: `'DeepSeek V4.1 Flash 1214
-  <noreply@deepseek.com>'` for an opencode agent, and, for a Claude agent, the name and address
+  run") says, and name the pull request and the message in the report. Each brief begins with the
+  event, as `script/agent_id` ("THE STEP") lists them, and links the pull request. A brief that has
+  the agent claim says to set `NIFE_CLAIM_MODEL` to that agent's own model: `'DeepSeek V4.1 Flash
+  1214 <noreply@deepseek.com>'` for an opencode agent, and, for a Claude agent, the name and address
   of the trailer its harness gives it. Under opencode, a `sonnet` arm starts by "The Sonnet senior"
   (`skills/queue/SKILL.md`), or, when the launcher started you, is named in your report as `STOP
   sonnet-fallback on <owner>/<repo>#<N>`. A junior through `script/opencode_junior` takes its

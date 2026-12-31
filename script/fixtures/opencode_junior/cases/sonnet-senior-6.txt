@@ -1,0 +1,18 @@
+opus 3 the class needs a positive reason
+opus 3 the label, the issue and a listed path decide
+opus 3 a listed path on the last page only
+opus 4 only a trusted author
+opus 4 only a trusted review answers a wait
+opus 5 the pull request itself
+issue 2 what shows no security issue does not refuse
+issue 3 at a bound of 0 the issue is not read
+issue 4 drain drops a labelled issue and starts the one behind it
+issue 5 --issue is for a senior or lane only
+one senior 1 an opencode senior does not start beside a Claude senior
+one senior 3 two opencode seniors on one issue both start
+one senior 6 a queue that cannot be read refuses and closes the lock
+standard 14 standard_room refuses on a failed or malformed snapshot
+standard 15 an exception inside standard_place is a refusal and closes its locks
+standard 16 standard_room alone: each reason and its files unchanged
+standard 16 standard_room alone with the session states directory absent
+standard 18 a policy error is a Failure, and a time or a week that cannot be read gives none

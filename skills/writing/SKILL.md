@@ -9,8 +9,7 @@ description: >-
 
 # Writing
 
-The rules are not here. They are in the nifeos design record, and this skill says how to apply
-them.
+The rules are in the nifeos design record; this skill applies them.
 
 ## Load the standard
 
@@ -25,7 +24,7 @@ At the start of any writing work, read:
 ## Apply it
 
 - One home per fact. Before writing a rule or a fact, find where it already lives and link there.
-  Restating it makes two homes, and they drift.
+  Restating it makes two homes that drift.
 - State what is in force now. How it got that way goes in the commit message and the pull request
   body.
 - Gloss every citation the first time a file makes it, in the target's own words: `§298 (a document
@@ -70,10 +69,11 @@ and a fix that makes code do what a standing rule already says.
 
 ## Filing an issue
 
-First decide whether the finding needs an issue. A mechanical change in the same repository that the
+Each issue is one piece of work (`skills/writing/one-piece.md`). First decide whether the finding
+needs an issue. A mechanical change in the same repository that the
 open pull request itself needs goes into that pull request, unless it would make the lane a security
 lane (`agents/tasks/senior-engineer/specify.md`, step 5, "A small blocker in the same repository"). Each
-issue costs a triage, a lane, a review and a merge, so take the first of these that fits:
+issue costs a triage, a lane, a review and a merge; take the first that fits:
 
 1. **Its own issue**, when the finding gives a wrong result, is a security matter, blocks other
    work, or was asked for by a person. In some repositories a finding must also show the harm ("The
@@ -85,7 +85,7 @@ issue costs a triage, a lane, a review and a merge, so take the first of these t
 3. **The cleanup issue**, for any other small finding ("The cleanup issue" below).
 
 A finding is small when no result, permission or merge is wrong because of it: a stale comment, a
-wording, an untested branch, a message that could be clearer. When you cannot tell, it is not small.
+wording or an untested branch. When you cannot tell, it is not small.
 New work, such as a feature or a design, is not a finding: it gets its own issue.
 
 A check that a release of partsfoundry/crate-workflows adds or tightens, and that needs a change
@@ -95,8 +95,8 @@ in each repository: it runs the caller census there with `--file-issue`
 (`helpers/check_census.py`), which opens or updates the checklist issue. Its title begins
 `Checklist:`, and a lane finds the open ones with
 `gh issue list -R partsfoundry/crate-workflows --state open --search 'Checklist in:title'`. The
-checklist issue has one checklist line for each affected repository, saying which file and change
-it needs, and no issue is filed in those repositories. The checklist issue carries the label
+checklist issue has one line for each affected repository, saying which file and change it needs;
+no issue is filed in those repositories. The checklist issue carries the label
 `needs-owner` while a line is unticked, so no lane takes it, and the owner of
 partsfoundry/crate-workflows closes it when every line is ticked. The lane that moves a
 repository's `crate-workflows` pin does its line's change in the same pull request; the lane
@@ -238,12 +238,12 @@ the owner posts its reading as a recommendation (the same section, "A labeler ho
 architect's alone").
 
 1. The ask's author posts the `Ask:` comment in the form below, then holds the item, which keeps it
-   out of every lane while the ask waits: an issue with
-   `agents/repo-owner/scripts/triage.py hold <owner>/<repo> <N> --label needs-owner`, from a
-   checkout of nifeos/agent_workflow, which creates the label where the repository lacks it, and a
-   pull request with the label `blocked`. On a ready pull request the author also makes it a
-   draft (`gh pr ready <N> --undo`), which is what holds it. The author never adds
-   `needs-architect`. When a labeler hold is on already, the author leaves every label as it is.
+   out of every lane while the ask waits: an issue with `agents/repo-owner/scripts/triage.py hold
+   <owner>/<repo> <N> --label needs-owner`, from a checkout of nifeos/agent_workflow, which creates
+   a missing label, and a pull request with the label `blocked`. On a ready pull request the author
+   also makes it a draft (`gh pr ready <N> --undo`), which is what holds it. No author but
+   `script/orchestrator_asks.py` adds `needs-architect`. When a labeler hold is on already, the
+   author leaves every label as it is.
 2. The repository owner reviews the ask at its next turn. It checks the `Standing rulings:` line
    first: it opens each link, and leaves out an option that a standing rule forbids. Then it checks
    the `Fails the two-way test:` line against the options that are left. When the line is missing or
@@ -254,8 +254,9 @@ architect's alone").
    withdrawn when a ruling of the architect names the exact change and no hold is on that
    `ruling.py release` does not take.
 
-The review is of the ask itself, by a role other than its author, so a review that ran before the
-ask existed does not count. A fresh `pull-request-reviewer` reviews an ask the owner wrote.
+The review is of the ask itself, by another role, so one before the ask existed does not count.
+A fresh `pull-request-reviewer` reviews the owner's; its brief begins `ask <its URL>` and says
+what to check and where to post.
 
 A crate's review package has its own test, [clearing a
 package](https://github.com/nifeos/record/blob/main/notes/crate-reviews.md#clearing-a-package). A
@@ -359,38 +360,40 @@ A ruling swaps the labels on the item: `needs-architect` comes off and `architec
 new `needs-architect` ask removes an `architect-ruled` left from an earlier ruling, so the old
 ruling cannot release the new hold. An owner's provisional ruling on a two-way door does not add
 `architect-ruled`. When the decision-maker rules outside GitHub, whoever he tells comments
-`Ruling: <what he ruled or did>` on the item, then removes `needs-architect` and adds
-`architect-ruled`. On a pull request with a labeler hold, the labels change only when the architect
-has answered the hold and each other ask that is his there (`agents/repo-owner.md`, "Rulings"), or
-as the next section says.
+`Ruling: <what he ruled or did>` on the item, then swaps the labels and removes the ask's hold. On
+a pull request with a labeler hold, the labels change only when the architect has answered the
+hold and each other ask that is his there (`agents/repo-owner.md`, "Rulings"), or as the next
+section says.
 
 ### Release a hold under a ruling
 
-A labeler puts `needs-architect` on a pull request without knowing what the architect has ruled.
-When his ruling names every change there that needs him, the lane releases the hold and he is not
+A labeler puts `needs-architect` on a pull request without knowing the architect's ruling.
+When his ruling names every change that needs him, the lane releases the hold and he is not
 asked again:
 
-1. The body of the pull request links the comment of each ruling.
-2. The final review at the current head lists each such change with its ruling, and says that no
-   other is left (`agents/tasks/pull-request-reviewer/code-review.md`, "Changes that a ruling covers"). The author of
-   the change is never the only judge.
+1. The body links the comment of each ruling.
+2. The final review at the current head lists each such change with its ruling, and says no
+   other is left (`agents/tasks/pull-request-reviewer/code-review.md`, "Changes that a ruling covers"). The author is
+   never the only judge.
 3. When each finding is answered with no new commit, the lane's senior runs
    `agents/repo-owner/scripts/ruling.py release <owner>/<repo>#<N>` from a checkout of
-   nifeos/agent_workflow at current `main`. The script checks the review, the rulings and who put
-   the label on, posts a comment that names them, and removes `needs-architect` alone. A new commit
+   nifeos/agent_workflow at current `main`. The script checks the review, the rulings and who set
+   the label, posts a comment naming them, and removes `needs-architect` alone. A new commit
    ends the release: the labeler judges it again, and it needs a new final review.
 
+A `needs-architect` that a labeler puts on again after the ruling stops arming only, not the next senior or review.
+
 When the script refuses, the hold stays. When the final review is missing, older than the label or
-than a ruling on the pull request, at another head, lacks a line or adds words to its verdict, get a
-new one. When a link is missing or is not the comment's own address, correct it. When GitHub did not
-answer, run the command again. Post the ask when the review lists a change as not covered, when a
-ruling that it names does not count, or when the script does not take the hold at all. Never take
-the label off in another way.
+a ruling on the pull request, at another head, lacks a line or adds words to its verdict, get a new
+one. When a link is missing or is not the comment's address, correct it. When GitHub does not
+answer, run it again. Post the ask when the review lists a change as not covered, when a ruling it
+names does not count, or when the script does not take the hold. Never take the label off in
+another way.
 
 **No agent writes a ruling to clear a hold.** A `Ruling:` line in the architect's name is written by
-him, or by the agent that he himself told, in his meaning and on the item that he ruled. Every agent
-shares one GitHub login with him, so the script cannot tell who wrote a ruling or a review, and this
-rule is what stands there.
+him, or by the agent he himself told, in his meaning and on the item he ruled. Every agent shares
+one GitHub login with him, so the script cannot tell who wrote a ruling or a review; this rule
+stands.
 
 ## Gates before a push
 

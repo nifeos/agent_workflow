@@ -1,0 +1,9 @@
+sonnet 14 a senior hands off and withdraws its junior
+sonnet 14 a senior starts no reviewer and no senior
+sonnet 17a only a comment line that is the STOP starts
+sonnet 17b a live or a queued senior holds the start
+sonnet 17b an ended senior, another pull request and the start itself do not
+sonnet 17c what starts Sonnet holds the pass
+sonnet 18 the start form and continue are refused
+sonnet 19 the lock of a start is no session
+sonnet 15 each Claude model has its roles

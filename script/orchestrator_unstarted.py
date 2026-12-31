@@ -25,8 +25,9 @@ THE REASON AND THE WORD. The first of these that holds, in this order, so that a
 item read is made only for a pull request that the cheap tests left:
 
 - `isCrossRepository` is not False: `it is from a fork`, held.
-- a label of `needs-architect`, `needs-bench`, `parked`, in this order: it has the label `<label>`,
-  held.
+- a label of `needs-architect`, `needs-bench`, `parked`, in this order, save `needs-architect` on a
+  draft when `fallback.ruled_labeler_hold(node, stale.wait_author_trusted)` is true: it has the
+  label `<label>`, held. `needs-bench` and `parked` still hold.
 - a review of it is in `listed`: `its review is on the list`, held.
 - `stale.wait_author_trusted` refuses its author: `its author is not trusted`, held.
 - `stale.OWNER_HOST` matches its owner, and the host in lower case is not `junior.local_host()`:
@@ -119,10 +120,12 @@ After that, when `body_step` names a step in a holding line of the body, the rea
 `step_reason`, a task, whatever string `idle_lane` gave; a None from `idle_lane` is `nothing says
 what is next`, held, and a `Due` keeps its reasons below. A `Due` tuple is a lane that this step
 may start, and the first of these that holds is its reason: `wait_state` of its `items` is not
-None; the hold of `passing.silent_twice` on its last senior comes next, as a task with the reason
-`its runs printed no event twice, and only a person clears that hold`; the two reasons for the
-start limits, unchanged,
-as tasks; else `it waits for a senior that a pass starts`, `waits`.
+None; the hold of `passing.silent_twice` on its last run comes next, asked only when a last run
+exists, as a task with the reason `its runs printed no event twice, and only a person clears that
+hold`; the two reasons for the start limits, unchanged, as tasks; else `it waits for a senior that a
+pass starts`, `waits` for the no-run, answered-review, old-senior and ended-wait lanes.
+`no run of it is known on this host` and `its junior ended and no senior followed` remain when the
+owner line is not `none`.
 
 THE FILE. `unstarted(...)` keeps its signature. It builds `{'at': <now>, 'lanes': [{'pull_request',
 'since', 'reason', 'task'}, ...]}`, oldest `since` first and then by name; `since` is the last
@@ -147,7 +150,7 @@ gives. A step name in a reason comes only from `STEPS`: no other text of GitHub 
 enters a reason.
 
 BUGS. The list is as old as `at`, since a pass that ends early (`slots-full`, `seat-slots`, the
-credit) or has `idle-skipped` for `no-room` reads no board; a lane whose owner is on another host
+credit) or has `idle-skipped` for `no-room` writes no standing list; a lane whose owner is on another host
 is left out for three hours, and the sweep's `release` route takes it once stale; one whose owner
 line is `none` after work on another host is listed, until #802; a lane whose owner works outside
 the launcher is listed after a quiet hour; a live run with no output is
@@ -156,8 +159,10 @@ comment restarts the hour, and one that no bot wrote
 restarts the three hours too; a lane started by this pass is dropped by `Round.finish`; review
 threads are not read, so `it is armed and has not merged` can mean an open one; a pull request of
 an author that is not trusted, Dependabot's
-among them, is listed only after three hours; a label `needs-architect` that was put on again after
-its ruling keeps a lane off the list for three hours (#820); a step line stands until a later
+among them, is listed only after three hours; a `needs-architect` that a labeler puts on again
+after a trusted ruling of the newest `Ask:` holds a draft only when
+`fallback.ruled_labeler_hold` is false, and only the last 100 labeled events are read, so an older
+labeler event leaves the hold standing (#820); a step line stands until a later
 `WAITING` line; a ready, clean, unarmed pull request whose `WAITING` line names a step still gets a
 ready watch run, and is off the list while the pass moves it (`script/orchestrator_idle.py` does
 not change). A line naming several steps gives only the one that comes first in `STEPS`, whatever
@@ -173,6 +178,8 @@ nifeos/agent_workflow#689. Provisional, minted 2026-12-28 (UTC) in nifeos/agent_
 lane/842-standing-lanes (nifeos/agent_workflow#842). `STEPS`, `step_of`, `body_step`, `step_reason`
 and the fixed step names `a stranger run`, `a soak`, `a weekly run`, `a release tag`,
 `a publication` and `a ruling`: provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#873.
+`node_reason` is provisional, minted 2026-12-29 (UTC) in
+nifeos/agent_workflow#855.
 """
 
 import contextlib
@@ -413,7 +420,8 @@ def plain_reason(node, passing, sonnets, idle, step, age_of, state, open_now, re
         if waited is not None:
             return wait_reason(waited)
         pull_request_key = sonnets.pull_request_of(node).lower()
-        if passing.silent_twice(step.junior, result.last, pull_request_key, step.round.clock()):
+        if result.last is not None and passing.silent_twice(
+                step.junior, result.last, pull_request_key, step.round.clock()):
             return 'its runs printed no event twice, and only a person clears that hold', 'task'
         if len(step.round.memory.get('idle', {}).get(pull_request_key, [])) >= idle.IDLE_RETURNS:
             return 'two starts in 24 hours did not move it', 'task'
@@ -442,11 +450,66 @@ def plain_reason(node, passing, sonnets, idle, step, age_of, state, open_now, re
     return result, 'task'
 
 
+def node_reason(node, pull_request, passing, sonnets, idle, step, age_of, state, open_now,
+                listed):
+    """`(reason, word)` of the lane `node` of `pull_request`: the fork test through the
+    draft/ready/plain choice."""
+    junior, stale = step.junior, step.stale
+    fallback = step.fallback
+    owner = stale.parse_owner(node['body'])
+    labels = [label['name'] for label in node['labels']['nodes']]
+    label = next((name for name in ('needs-architect', 'needs-bench', 'parked')
+                  if name in labels
+                  and not (name == 'needs-architect'
+                           and node['isDraft'] is True
+                           and fallback.ruled_labeler_hold(node, stale.wait_author_trusted))),
+                 None)
+    matched = stale.OWNER_HOST.fullmatch(owner) if owner is not None else None
+    result = None
+    if node['isCrossRepository'] is not False:
+        result = 'it is from a fork', 'held'
+    elif label is not None:
+        result = f'it has the label `{label}`', 'held'
+    elif pull_request.lower() in listed:
+        result = 'its review is on the list', 'held'
+    elif not stale.wait_author_trusted(node['author']):
+        result = 'its author is not trusted', 'held'
+    elif matched is not None and matched.group(1).lower() != junior.local_host():
+        result = 'its owner line names another host', 'held'
+    elif (owner not in (None, 'none') and any(
+            one.get('owner') == owner and isinstance(one.get('session'), str)
+            and junior.launcher_running(one['session']) for one in step.states)):
+        result = 'a run on this host holds it', 'held'
+    elif passing.lane_runs(junior, step.round.module, state,
+                           {'session': '', 'pull_request': pull_request, 'worktree': None},
+                           step.states, step.ids, step.records):
+        result = 'a run on this host holds it', 'held'
+    repository = node['repository']['nameWithOwner'].lower()
+    key = pull_request.lower()
+    if result is None:
+        items = fallback.body_items(node['body'], repository, key, stale)
+        if items is not None and len(items) <= fallback.WAIT_ITEMS:
+            waited = wait_state(items, step, open_now)
+            if waited is not None:
+                result = wait_reason(waited)
+    if result is None:
+        if node['isDraft'] is not True:
+            result = ready_reason(node, pull_request, fallback, stale)
+        elif sonnets.opus_lane(node, fallback, step.classes):
+            result = claude_reason(node, 'opus', passing, sonnets, fallback, stale, step,
+                                   open_now)
+        elif fallback.newest_stop(node, stale.wait_author_trusted) is not None:
+            result = claude_reason(node, 'sonnet', passing, sonnets, fallback, stale, step,
+                                   open_now)
+        else:
+            result = plain_reason(node, passing, sonnets, idle, step, age_of, state, open_now,
+                                  repository, key)
+    return result
+
+
 def lanes(passing, sonnets, idle, step, nodes, age_of, listed):
     """`(since, pull request, reason, task)` of each standing lane of `nodes`, the oldest first.
     `listed` holds the pull requests with a review on the list, in lower case."""
-    junior, stale = step.junior, step.stale
-    fallback = step.fallback
     state = step.round.module.snapshot()
     now = step.round.clock()
     quiet = datetime.timedelta(minutes=QUIET_MINUTES)
@@ -463,51 +526,8 @@ def lanes(passing, sonnets, idle, step, nodes, age_of, listed):
             continue
         if age < standing and now - passing.parse_time(idle.last_touch(node)) < quiet:
             continue
-        owner = stale.parse_owner(node['body'])
-        labels = [label['name'] for label in node['labels']['nodes']]
-        label = next((name for name in ('needs-architect', 'needs-bench', 'parked')
-                      if name in labels), None)
-        matched = stale.OWNER_HOST.fullmatch(owner) if owner is not None else None
-        result = None
-        if node['isCrossRepository'] is not False:
-            result = 'it is from a fork', 'held'
-        elif label is not None:
-            result = f'it has the label `{label}`', 'held'
-        elif pull_request.lower() in listed:
-            result = 'its review is on the list', 'held'
-        elif not stale.wait_author_trusted(node['author']):
-            result = 'its author is not trusted', 'held'
-        elif matched is not None and matched.group(1).lower() != junior.local_host():
-            result = 'its owner line names another host', 'held'
-        elif (owner not in (None, 'none') and any(
-                one.get('owner') == owner and isinstance(one.get('session'), str)
-                and junior.launcher_running(one['session']) for one in step.states)):
-            result = 'a run on this host holds it', 'held'
-        elif passing.lane_runs(junior, step.round.module, state,
-                               {'session': '', 'pull_request': pull_request, 'worktree': None},
-                               step.states, step.ids, step.records):
-            result = 'a run on this host holds it', 'held'
-        repository = node['repository']['nameWithOwner'].lower()
-        key = pull_request.lower()
-        if result is None:
-            items = fallback.body_items(node['body'], repository, key, stale)
-            if items is not None and len(items) <= fallback.WAIT_ITEMS:
-                waited = wait_state(items, step, open_now)
-                if waited is not None:
-                    result = wait_reason(waited)
-        if result is None:
-            if node['isDraft'] is not True:
-                result = ready_reason(node, pull_request, fallback, stale)
-            elif sonnets.opus_lane(node, fallback, step.classes):
-                result = claude_reason(node, 'opus', passing, sonnets, fallback, stale, step,
-                                       open_now)
-            elif fallback.newest_stop(node, stale.wait_author_trusted) is not None:
-                result = claude_reason(node, 'sonnet', passing, sonnets, fallback, stale, step,
-                                       open_now)
-            else:
-                result = plain_reason(node, passing, sonnets, idle, step, age_of, state, open_now,
-                                      repository, key)
-        reason, word = result
+        reason, word = node_reason(node, pull_request, passing, sonnets, idle, step, age_of,
+                                   state, open_now, listed)
         if age >= standing:
             found.append((progress, pull_request, reason, True))
         elif word != 'held':

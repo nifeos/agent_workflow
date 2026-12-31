@@ -1,0 +1,6 @@
+detach 9
+detach 10
+detach 11
+detach 11a a continue passes a --model equal to the route
+detach 11b a continue without --model passes the session's model
+detach 11c a continue without --model keeps a model that is not the route

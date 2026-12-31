@@ -58,8 +58,8 @@ Rules:
   agent by a handle is refused as missing its UUID; its owner takes it again with the UUID, and
   anyone else stops and reports it. Any other owner is live until the orchestrator or the shepherd
   releases it: stop and report the line. An owner that the brief of a pass names as ended
-  (`idle-lane`) is released: take the line from it, with `--from` that owner. When the line names
-  anyone else by then, stop and report it.
+  (`idle-lane`, `plan-review` or `final-review`) is released: take the line from it, with `--from`
+  that owner. When the line names anyone else by then, stop and report it.
 - **Take** the lane: rewrite the line with your owner and the time (`script/pull_request_body owner
   <owner>/<repo>#<N> --from <the owner you read, or none when the line has no owner part> --to <your
   owner>`, which leaves the rest of the body unchanged and refuses (exit 3) when another agent has
@@ -160,3 +160,8 @@ line in backticks. A session a seat started on an issue stays in the issue's rep
 
 A senior that finds its own brief wrong before it ends withdraws the hand-off with
 `script/opencode_junior withdraw <session>` and hands off again.
+
+On a lane the trial of #768 picks, the senior makes the change itself and starts no junior
+(`agents/senior-engineer.md`, "Making the change itself"): it keeps the owner line while it works,
+and starts the final review. When that review has to wait, it releases the line as step 5 there
+says.
