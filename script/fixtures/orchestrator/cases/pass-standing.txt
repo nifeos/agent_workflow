@@ -32,6 +32,7 @@ ready: a target named by an ended run, a hand-off, a queued entry or a running s
 review threads: pages, open threads, errors and malformed answers
 shared board read: both orders of first read
 shared board read: levels then open_board
+standing a ruling
 standing claude
 standing comes back: same row and greater age, then empty after a comment
 standing comes back: two due lanes with one free slot
@@ -53,6 +54,15 @@ standing quiet: comment, review, edit of the body and head commit each
 standing quotes nothing
 standing reads
 standing ready
+standing ruling wait: body ruling on a sonnet lane
+standing ruling wait: body ruling three hours
+standing ruling wait: closed with no ruling
+standing ruling wait: four items
+standing ruling wait: no owner line
+standing ruling wait: no owner line three hours
+standing ruling wait: no owner line two hours
+standing ruling wait: read fails
+standing ruling wait: ruling landed
 standing steps: a draft whose body holds a step names it before idle_lane gives another reason
 standing steps: a line of an untrusted author names nothing
 standing steps: a line that matches none keeps its reason
