@@ -806,8 +806,9 @@ returns `security-plan-review-again` for that same pull request when it would, e
 `review_wait.Failure` is a `Failure` before admission. For a lane role with `args.pull_request`
 and no `--model`, `script/sonnet_fallback.py`'s `read` with `gh_read` and `newest_stop(node,
 stale.wait_author_trusted)` selecting not None gives `('senior-fallback', None)`, else
-`(role, None)`; a read that raises returns `(role, None)`, and an untrusted STOP does not select
-it. Every other role returns `(role, None)`. `choose_start(role, args, brief, silent=None)`
+`(role, None)`; a read that raises is `Failure(f'the pull request could not be read:
+{collapse(err)}')` before admission, and an untrusted STOP does not select it. Every other role
+returns `(role, None)`. `choose_start(role, args, brief, silent=None)`
 returns `(capability, choice)`: a silent repeat keeps `silent['model']` when it is in `TRAILERS`,
 asks no capability and posts nothing; an explicit `args.model` is kept, with the listed check for
 a reviewer; otherwise it asks `start_capability`, computes `non_public_work` (for a reviewer
@@ -829,7 +830,8 @@ message, and calls `check_review_listed` on the model it will run before the run
 `WaitForModel`, writes `<session>.waiting` beside the session state through `keep_waiting`, holding
 JSON `session`, `agent`, `target` (`pull_request`, `issue`, `repository` or the worktree's
 basename), `capability`, `waiting` and `at` in `utc_now` form; a continue writes the same mark
-with target `session` and refuses. The choice runs before `start_fields`, `claim_start` and
+with target the session's `pull_request`, `issue` or `repository` when its state has one, else
+the session id, and refuses. The choice runs before `start_fields`, `claim_start` and
 admission, so a waiting start starts, queues, claims and records nothing. `run_drain` does not
 peek at the queue: when `run_start` raises `WaitForModel`, it releases the session, puts the same
 request back with `orchestrator.enqueue(path, result['request']['args'],
@@ -2146,8 +2148,8 @@ def start_capability(role, args, brief):
             node = fallback.read(args.pull_request, gh_read)
             if fallback.newest_stop(node, stale.wait_author_trusted) is not None:
                 return 'senior-fallback', None
-        except Exception:
-            return role, None
+        except Exception as err:
+            raise Failure(f'the pull request could not be read: {collapse(err)}')
     return role, None
 
 
@@ -6865,7 +6867,9 @@ def run_continue(args):
         try:
             _capability, choice = choose_start(role, choice_args, given)
         except WaitForModel as err:
-            keep_waiting(args.session, role, 'session', err.waiting)
+            target = (stored.get('pull_request') or stored.get('issue')
+                      or stored.get('repository') or args.session)
+            keep_waiting(args.session, role, target, err.waiting)
             raise
         model = choice['model']
     if args.model is None and not args.detach:

@@ -55,19 +55,19 @@ event, so that the next pass can start the senior and the runs that followed the
 
 A start needs two admissions of the passes' own owner under `per_owner`, so that one stays for the
 sweep (`sonnet-owner-cap`), and the checkout that `run_root` gives. After those, `at` is set. It is
-held, as `sonnet-held`, with no worktree, or when `SONNET_RUNS` runs of the model that Claude Code
-started since `since` did not move the lane; a run that ended `launcher error` (the usage limit)
-does not count. A dry run prints `would start sonnet <pull request>`, `would release <pull
-request>` and `skip sonnet <pull request> <reason>`. Else the pass writes
-`pass-briefs/sonnet--<owner>--<repo>--<N>.md` and runs `start --agent senior-engineer --parent none
---detach --pull-request` with the launcher of the checkout that `run_root` gives, in the lane's
-worktree, and prints `sonnet <session> <pull request>`. The start runs with no `--model` so the
+held, as `sonnet-held`, with no worktree, or when `SONNET_RUNS` lane-role session states of the
+pull request started since `since` did not move the lane, whatever their model; a run that ended
+`launcher error` (the usage limit) does not count. A dry run prints `would start sonnet <pull
+request>`, `would release <pull request>` and `skip sonnet <pull request> <reason>`. Else the pass
+writes `pass-briefs/sonnet--<owner>--<repo>--<N>.md` and runs `start --agent senior-engineer
+--parent none --detach --pull-request` with the launcher of the checkout that `run_root` gives, in
+the lane's worktree, and prints `sonnet <session> <pull request>`. The start runs with no `--model`
+so the
 launcher chooses `senior-fallback` and runs its guards (`refuse_fallback_start`'s proof, lock,
 second-senior test and 10-start count). The pass reads `senior-fallback` with
 `script/model_capabilities.choose` only to count `Waiting` as `sonnet-waits (<pull request>
-<waiting>)` and `Failure` as `sonnet-failed` with the message, without a start, and to know the
-model for `SONNET_RUNS`. The model is the first listed entry of `senior-fallback` in
-`[models.capabilities]` that can answer. The
+<waiting>)` and `Failure` as `sonnet-failed` with the message, without a start. The model is the
+first listed entry of `senior-fallback` in `[models.capabilities]` that can answer. The
 brief's first line names the review and its URL; or is the junior waiter's output; or says that the
 lane is taken over after the STOP, with the `Plan send-back` lines of trusted authors; or, for the
 end of a named wait, says that the items have merged or closed, to take the blocker lines that name
@@ -818,7 +818,7 @@ def sonnets(round_, passing, free, limit, allowed):
                 continue
             model = choice['model']
         runs = sum(1 for state in known
-                   if state.get('model') == model
+                   if state.get('agent') in junior.LANE_ROLES
                    and state.get('exit') != 'launcher error'
                    and (started := passing.parse_time(state.get('started'))) is not None
                    and started >= since)

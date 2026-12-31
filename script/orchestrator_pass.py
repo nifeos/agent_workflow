@@ -15941,6 +15941,25 @@ def selftest(junior, module, chosen_part):
 
                 with lanes():
                     gh = Board(lane())
+                    senior_ran('flash-1',
+                               model='vercel/deepseek/deepseek-v4.1-flash-1214', minutes=0)
+                    senior_ran('flash-2',
+                               model='vercel/deepseek/deepseek-v4.1-flash-1214', minutes=0)
+                    with owner_config(
+                            '[[models.capabilities.senior-fallback]]\n'
+                            'model = "vercel/deepseek/deepseek-v4.1-flash-1214"\n'
+                            'non_public = false\n'
+                            '[[models.capabilities.senior-fallback]]\n'
+                            'model = "claude-code/claude-sonnet-5.6"\n'
+                            'non_public = true\n'):
+                        r = passing(gh)
+                    expect('sonnet runs of another model hold the lane',
+                           (sonnet_starts_in(r), sonnet_parts(r)),
+                           ([], [f'sonnet-held 1 ({sonnet_pr} 2 runs did not move it)',
+                                 f'asked 1 ({sonnet_pr} runs)']))
+
+                with lanes():
+                    gh = Board(lane())
                     invalid = ('[[models.capabilities.senior-fallback]]\n'
                                'unknown = true\n')
                     bad_path = os.path.join(os.path.dirname(os.environ['XDG_STATE_HOME']),

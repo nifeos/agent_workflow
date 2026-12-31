@@ -9,6 +9,7 @@ capabilities: a dependency review keeps its default model
 capabilities: a reviewer brief with its URL after a blank line is still security work
 capabilities: a choice writes on the pull request and names skipped entries
 capabilities: a senior on a trusted STOP selects senior-fallback
+capabilities: a failed read of the STOP refuses the start
 capabilities: a senior-fallback entry gives the STOP senior its model
 capabilities: a senior-fallback start needs detach and pull request
 capabilities: a senior-fallback senior is refused for a pass or a seat

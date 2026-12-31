@@ -11361,6 +11361,9 @@ if len(args) == 2 and args[0] == 'api' and re.fullmatch(r'repos/[^/]+/[^/]+', ar
     print(open(path).read() if os.path.exists(path) else '{"private": false}')
     sys.exit(0)
 if args[:2] == ['api', 'graphql']:
+    if os.path.exists(os.path.join(root, 'fail-graphql')):
+        print('gh: no', file=sys.stderr)
+        sys.exit(1)
     words = dict(arg.split('=', 1) for arg in args if '=' in arg)
     number = words.get('number')
     node = default_node()
@@ -11682,7 +11685,24 @@ sys.exit(1)
                (0, CLAUDE_SONNET, ['run'], True))
         words()
 
-        # 12: a senior-fallback entry gives the STOP senior its model
+        # 12: a failed read of the STOP refuses the start
+        reset_outputs()
+        write(os.path.join(tmp, 'fail-graphql'), '')
+        try:
+            before_states = set(os.listdir(sessions))
+            r = run('start', tree, brief_stop, '--parent', 'none', '--agent',
+                    'senior-engineer', '--detach', '--pull-request', 'o/r#11')
+            after_states = set(os.listdir(sessions))
+        finally:
+            os.unlink(os.path.join(tmp, 'fail-graphql'))
+        expect('capabilities: a failed read of the STOP refuses the start',
+               (r.returncode,
+                r.stderr.split('\n')[0].startswith(
+                    'opencode_junior: the pull request could not be read: '),
+                read_tmp('capture.args'), after_states == before_states),
+               (1, True, '', True))
+
+        # 13: a senior-fallback entry gives the STOP senior its model
         reset_outputs()
         stop_pr(12)
         cfg = config_for('fallback.toml', 'senior-fallback', [(FLASH_EARLIER, True)])
@@ -12050,10 +12070,13 @@ sys.exit(1)
             if name.endswith(WAITING_START_MARK):
                 os.unlink(os.path.join(sessions, name))
         session = mint_session('gateway/old')
+        state_session = mint_session('gateway/old')
+        write_session(state_session, pull_request='o/r#31')
         cfg = config_for('continue-wait.toml', AGENT, [(CLAUDE_SONNET, True)])
         usage = os.path.join(state_home, 'claude-usage.json')
         write(usage, json.dumps({'read': utc_now(), 'status': 'rejected', 'week': None}))
         r = run('continue', tree, session, brief_agent, REPO_OWNER_CONFIG=cfg)
+        r_state = run('continue', tree, state_session, brief_agent, REPO_OWNER_CONFIG=cfg)
         os.unlink(usage)
         marks = []
         for name in os.listdir(sessions):
@@ -12061,16 +12084,22 @@ sys.exit(1)
                 mark = read_state(os.path.join(sessions, name))
                 if isinstance(mark, dict):
                     marks.append((name, mark))
+        marks.sort(key=lambda pair: pair[1].get('target', ''))
         reason = (f'no entry for {AGENT} can answer: {CLAUDE_SONNET}: the Claude subscription '
                   'allowance is used up')
         expect('capabilities: a continue that waits writes its waiting mark and refuses',
-               (r.returncode, r.stderr.split('\n')[0] == f'opencode_junior: {reason}',
+               ((r.returncode, r.stderr.split('\n')[0] == f'opencode_junior: {reason}'),
+                (r_state.returncode,
+                 r_state.stderr.split('\n')[0] == f'opencode_junior: {reason}'),
                 [(mark.get('target'), mark.get('agent'), mark.get('capability'),
                   mark.get('waiting'), name == mark.get('session') + WAITING_START_MARK)
                  for name, mark in marks]),
-               (2, True, [('session', AGENT, AGENT, reason, True)]))
+               ((2, True), (2, True),
+                [('o/r#31', AGENT, AGENT, reason, True),
+                 (session, AGENT, AGENT, reason, True)]))
         for name, _mark in marks:
             os.unlink(os.path.join(sessions, name))
+        os.unlink(state_file(state_session))
 
         # 28: a queued start whose waiting is not the provider's is dropped
         reset_outputs()
