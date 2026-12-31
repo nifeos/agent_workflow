@@ -882,9 +882,9 @@ def main(argv):
 # 2026-12-30 (UTC) by lane/1003-orchestrator-selftest-parts.
 SELFTEST_CASES = os.path.join(ROOT, 'script', 'fixtures', 'orchestrator', 'cases')
 SELFTEST_PARTS = ('core', 'pass-start', 'pass-seats', 'pass-second-round', 'pass-sweep',
-                  'pass-returns', 'pass-provider', 'pass-sonnet', 'pass-idle', 'pass-reviews',
-                  'pass-standing', 'pass-blockers', 'pass-asks', 'pass-security-steps',
-                  'pass-new-work')
+                  'pass-returns', 'pass-provider', 'pass-sonnet', 'pass-claude-login', 'pass-idle',
+                  'pass-reviews', 'pass-standing', 'pass-blockers', 'pass-asks',
+                  'pass-security-steps', 'pass-new-work')
 # All parts at once took the lint to 1.97 GB of its 2 GB.
 SELFTEST_JOBS = 4
 
