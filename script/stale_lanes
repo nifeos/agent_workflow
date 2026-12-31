@@ -1260,7 +1260,7 @@ def main(argv):
 
 def selftest():
     """Check `assess`, `opens_review`, `timed_events`, `waiting_state`, `route`,
-    `waiting_reason`, `main` and `collect` with no network call; 0 or 1.
+    `waiting_reason`, `main`, `collect` and `live_threads` with no network call; 0 or 1.
 
     Every case runs even when an earlier one fails; each failure prints one line naming the case
     number and a few words of label, and the count of checks made prints on success. The fixture
