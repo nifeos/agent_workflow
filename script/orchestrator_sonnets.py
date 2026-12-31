@@ -12,7 +12,8 @@ board of the idle step (`script/orchestrator_idle.py`). A failed, malformed or t
 a failed read of the trust, is noted as `github-failed <message>`; nothing starts, the memory stays
 and the pass goes on. It keeps a draft that is not from a fork, whose author is trusted and whose
 comments carry a trusted `STOP sonnet-fallback`, and drops the entry in `sonnets`
-of `pass.json` of every other pull request. A kept one labelled `needs-bench` is always skipped,
+of `pass.json` of every other pull request. A pull request whose lane line names another fleet is
+skipped and counted `other-fleet <n>`. A kept one labelled `needs-bench` is always skipped,
 and one labelled `needs-architect` is skipped unless a labeler put that on after the trusted ruling
 of the newest trusted `Ask:`; a skipped one's entry stays.
 
@@ -695,6 +696,8 @@ def sonnets(round_, passing, free, limit, allowed):
     except passing.ReadFailed as err:
         round_.notes.append(f'github-failed {err}')
         return free, allowed, False
+    kept = {key: value for key, value in kept.items()
+            if not round_.fleet_skip(pull_request_of(value[1]), value[1].get('body'))}
     memory = round_.memory['sonnets'] = {
         name: entry for name, entry in round_.memory['sonnets'].items() if name in kept}
     step = Step(round_, passing, fallback, stale, classes, security, asks)

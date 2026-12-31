@@ -83,5 +83,6 @@ watch rests
 watch senior
 watch shepherd of a pull request
 watch stale
+watch target other fleet
 watch started
 watch started

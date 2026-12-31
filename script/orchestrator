@@ -49,7 +49,7 @@ another fleet only while that fleet has had no activity, nor any owner `since`, 
 pull requests within 120 minutes, and refuses with exit 3 while the fleet is active. It reads only
 the pull requests of trusted authors, and prints `handover: no pull requests selected` when nothing
 is named and none is selected. It is allowed inside a launched session because the shepherd that
-must run it for a pull request of an idle fleet is one (nifeos/agent_workflow#919, not built yet).
+must run it for a pull request of an idle fleet is one (nifeos/agent_workflow#919).
 `script/orchestrator_handover.py` says its rules, limits and BUGS: a handover's own body edit counts
 as activity of the target fleet for 120 minutes, so this host cannot take the pull request back with
 `handover` until then even when that fleet never ran, and undo it with `script/pull_request_body
@@ -298,7 +298,7 @@ when the commit was made, not when it was pushed; activity that is only a commen
 edit does not count; a start reads before it writes the gate, so a second fleet that starts after
 that read is not seen; the trust lists are read with the `gh` login of the process; a head commit
 counts for the fleet the pull request names now, so after a handover a commit made before it, under
-60 minutes old, names the receiving fleet.
+60 minutes old, names the receiving fleet. The release route runs `handover` before its own writes.
 
 Name: provisional, minted 2026-12-22 (UTC) by lane/387-fleet-gate, with its subcommands and the
 state key gate; `pass` is provisional, minted 2026-12-22 (UTC) by lane/388-orchestrator-pass,

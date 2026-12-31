@@ -59,6 +59,9 @@ Name: provisional, `review_capability`, `review_choice`, `waiting_copy`, `post_c
 `waiting_rest`, `REVIEW_WAIT_MINUTES`, `low_risk_entry_models`, `trailer_name`, `noted_brief_many`,
 `work_private` and `review wait`, minted 2026-12-28 (UTC) by lane/858-capability-models.
 
+Name: provisional, `fetch_state_body`, `load_fleet_owner` and the word `other-fleet`, minted
+2026-12-30 (UTC) by lane/919-fleet-scope.
+
 # THE CONTRACT
 
 1. It takes the time `T` before it starts the launcher, runs the launcher with the arguments after
@@ -144,6 +147,7 @@ Name: provisional, `review_capability`, `review_choice`, `waiting_copy`, `post_c
 | 2 | `event <pr> review-missing <launcher result line>` or `event <pr> review-missing no entry ...` | the reviewer ran and ended and left no review that counts, or no entry can answer for a lasting reason: routed as a failure, never as an answered wait |
 | 3 | `event <pr> review-refused <launcher message>` | the launcher did not start a reviewer (Claude Code did not start it, a refused form, a refusal that is not queued), or a run left no review and the launcher refused the next (stderr names that run's model): the wait stays standing |
 | 3 | `event <pr> review-refused parked: sweep (review missing)` | from `add` only: a reviewer of this pull request ended without a review under `PARKED_HOURS` hours ago, so nothing is queued |
+| 3 | `event <pr> review-refused other-fleet` | from `run` or `add`: the lane line names another fleet, so nothing starts or is queued |
 | 4 | `event <pr> review-queued <position> (<reason>)` or `event <pr> review-queued running` | no slot was free, so the review waits on this host and `next` starts it, or a process runs it already: the wait stays standing |
 | 4 | `event <pr> review-queued <position> (added)` | from `add`: the review waits on this host and `next` starts it |
 | 4 | `event <pr> review-queued <position> (no model can answer for <capability>: <message>)` | no entry of the capability can answer now: the entry waits on the queue with its reason, `rest_until = waiting_rest()`, and `next` tries it again later; no failure, and no shepherd |
@@ -267,6 +271,8 @@ little time leaves it accepted, with the model and `tried` it reached. `run` and
 place and its failures.
 
 `add` puts one review on the queue and starts nothing, so it works while the fleet is paused.
+`add` and `run` refuse another fleet's pull request (`event <pr> review-refused other-fleet`) and
+queue nothing, and `carry` drops a queued one as `other-fleet`.
 `next` starts it, as it does one that found no slot. It takes no launcher arguments: the brief is
 `plan <pull request URL>` or `final <pull request URL>` and a newline, the model is what
 `review_choice` gives once the caller and the parked row have been checked, and the timeout is
@@ -420,6 +426,10 @@ and may make a short review full (`agents/tasks/pull-request-reviewer/repeat-rev
 - The launcher's check of who may start a reviewer, which `add` makes too, goes by the process
   that asks. An agent that runs inside a senior's own process, such as its subagent, counts as
   that senior, as `script/opencode_junior` says of a seat.
+- `next` still starts the `carry` process for a queued review of another fleet, which drops it as
+  `other-fleet` without reading a reviewer, since `next` reads no GitHub.
+- `review` treats a `Failure` of `fetch_state_body` as this fleet's pull request and starts the
+  reviewer.
 """
 import contextlib
 import datetime
@@ -549,6 +559,13 @@ def load_stale_lanes():
     if 'stale_lanes' not in _loaded:
         _loaded['stale_lanes'] = load_script('stale_lanes')
     return _loaded['stale_lanes']
+
+
+def load_fleet_owner():
+    """`script/fleet_owner.py` as a module, loaded once."""
+    if 'fleet_owner' not in _loaded:
+        _loaded['fleet_owner'] = load_script('fleet_owner.py')
+    return _loaded['fleet_owner']
 
 
 def load_launcher():
@@ -690,16 +707,28 @@ def fetch_pull_request(pr):
     return {'comments': comments, 'reviews': reviews}
 
 
-def fetch_state(pr):
+def fetch_state_body(pr):
+    """`(state, body)` of `pr`, read once with `gh pr view`; a `Failure` when gh gives neither."""
     owner, repo, number = PULL_REQUEST.fullmatch(pr).groups()
     try:
         run = subprocess.run(['gh', 'pr', 'view', number, '-R', f'{owner}/{repo}', '--json',
-                              'state'], capture_output=True, text=True, timeout=GH_SECONDS)
+                              'state,body'], capture_output=True, text=True, timeout=GH_SECONDS)
     except subprocess.TimeoutExpired:
         raise Failure(f'review_wait: gh could not read {pr}: no answer in {GH_SECONDS} s')
+    except OSError as err:
+        raise Failure(f'review_wait: gh could not read {pr}: {err}')
     if run.returncode != 0:
         raise Failure(f'review_wait: gh could not read {pr}: {run.stderr.strip()}')
-    return json.loads(run.stdout)['state']
+    try:
+        answer = json.loads(run.stdout)
+    except ValueError:
+        raise Failure(f'review_wait: gh could not read {pr}: {run.stderr.strip()}')
+    if not isinstance(answer, dict):
+        raise Failure(f'review_wait: gh could not read {pr}')
+    state, body = answer.get('state'), answer.get('body')
+    if not isinstance(state, str) or not isinstance(body, str):
+        raise Failure(f'review_wait: gh could not read {pr}')
+    return state, body
 
 
 def spawn(pull_request):
@@ -1749,6 +1778,14 @@ def review(pr, launcher_args, wake=None, carried=None, choice=None):
             or launcher_args[launcher_args.index('--agent') + 1:][:1] != ['pull-request-reviewer']:
         raise Failure('review_wait: the launcher arguments must be `start ... --agent '
                       'pull-request-reviewer ...`')
+    try:
+        _state, body = fetch_state_body(pr)
+    except Failure:
+        pass
+    else:
+        fleet = load_fleet_owner()
+        if fleet.fleet_of(body) != fleet.local_fleet():
+            return 3, f'event {pr} review-refused other-fleet'
     orchestrator = load_orchestrator()
     mc = load_model_capabilities()
     pid = os.getpid()
@@ -1921,6 +1958,10 @@ def add(pr, kind, worktree, parent):
     if entry is None:
         raise Failure('review_wait: this review cannot be queued')
     refuse_other_caller(pr, parent)
+    _state, body = fetch_state_body(pr)
+    fleet = load_fleet_owner()
+    if fleet.fleet_of(body) != fleet.local_fleet():
+        return 3, f'event {pr} review-refused other-fleet'
     if parked_missing(pr):
         return 3, f'event {pr} review-refused {PARKED_MISSING}'
     orchestrator = load_orchestrator()
@@ -2018,9 +2059,13 @@ def carry(pr):
     started_tried = list(entry.get('tried', []))
     mc = load_model_capabilities()
     try:
-        state = fetch_state(pr)
+        state, body = fetch_state_body(pr)
         if state != 'OPEN':
             drop(state.lower())
+            return 0
+        fleet = load_fleet_owner()
+        if fleet.fleet_of(body) != fleet.local_fleet():
+            drop('other-fleet')
             return 0
         data = fetch_pull_request(pr)
         url = newest_review(data, entry['requested'])
@@ -2172,8 +2217,8 @@ def selftest_queue(check, home):
     """The queue: cases 1 to 22 of the specification, with the launcher, the two GitHub reads and
     `spawn` faked, in the scratch environment `selftest` sets; then the run after Sonnet and the
     choice of the model."""
-    global run_launcher, fetch_pull_request, fetch_state, spawn, own_text, post_choice
-    real = (run_launcher, fetch_pull_request, fetch_state, spawn, own_text, post_choice)
+    global run_launcher, fetch_pull_request, fetch_state_body, spawn, own_text, post_choice
+    real = (run_launcher, fetch_pull_request, fetch_state_body, spawn, own_text, post_choice)
     own_text = lambda item: True  # noqa: E731
     posted_choices = []
     post_choice = lambda _pr, text: posted_choices.append((_pr, text)) or True  # noqa: E731
@@ -2229,7 +2274,7 @@ def selftest_queue(check, home):
         return take(states_of_review, {})
 
     def fake_state(_pr):
-        return take(states, 'OPEN')
+        return take(states, ('OPEN', ''))
 
     def fake_spawn(_pr):
         return take(spawns, os.getpid())
@@ -2334,6 +2379,12 @@ def selftest_queue(check, home):
         """The lines of `carry`, without the time in front."""
         return [line.split(' ', 1)[1] for line in lines]
 
+    def other_fleet_body():
+        local = load_fleet_owner().local_fleet()
+        fleet = 'elsewhere' if local != 'elsewhere' else 'other-fleet'
+        return (f'**Lane:** `lane/x` · **Fleet:** `{fleet}` · **Owner:** `none` '
+                f'since {old}\n')
+
     def queue_one(**fields):
         """A waiting entry that `next` has handed to this process, as to a `carry`."""
         fresh()
@@ -2346,7 +2397,7 @@ def selftest_queue(check, home):
         return process.pid
 
     run_launcher, fetch_pull_request = fake_launcher, fake_fetch
-    fetch_state, spawn = fake_state, fake_spawn
+    fetch_state_body, spawn = fake_state, fake_spawn
     sleeper = subprocess.Popen(['sleep', '600'])
     trust = load_stale_lanes().trusted_authors()[0].trust
     real_gh, trust.gh = trust.gh, fake_gh
@@ -2485,7 +2536,7 @@ def selftest_queue(check, home):
                  {'reviews': [pull_review], 'comments': []},
                  f'answered {pull_review["html_url"]}')):
             queue_one()
-            states.append(pr_state)
+            states.append((pr_state, ''))
             states_of_review.append(data)
             code, out, _err = call('carry', pr)
             check(f'10: {label}', (code, events(out), ran, entries()),
@@ -2496,6 +2547,45 @@ def selftest_queue(check, home):
                                                'html_url': 'old', 'user': member}]})
         call('carry', pr)
         check('10: an older review does not drop it', (len(ran), len(entries())), (1, 1))
+
+        # 23: another fleet's pull request is refused by run and add, and dropped by carry.
+        fresh()
+        body = other_fleet_body()
+        states.append(('OPEN', body))
+        code, out, _err = run(arguments())
+        check('23: run refuses another fleet',
+              (code, out, ran, entries()),
+              (3, [f'event {pr} review-refused other-fleet'], [], []))
+        fresh()
+        states.append(Failure('review_wait: gh could not read o/r#1'))
+        replies.append(done)
+        states_of_review.append(reviewed)
+        code, out, _err = run(arguments())
+        check('23: run goes on when the read fails',
+              (code, len(ran), out),
+              (0, 1, [f'event {pr} review-landed https://r/1']))
+        fresh()
+        states.append(('OPEN', body))
+        code, out, _err = call('add', pr, 'plan', worktree, '--parent', parents[0])
+        check('23: add refuses another fleet',
+              (code, out, entries()),
+              (3, [f'event {pr} review-refused other-fleet'], []))
+        queue_one()
+        states.append(('OPEN', body))
+        code, out, _err = call('carry', pr)
+        check('23: carry drops another fleet',
+              (code, events(out), ran, entries(), shepherds),
+              (0, [f'event {pr} review-dropped other-fleet'], [], [], []))
+        fresh()
+        local = load_fleet_owner().local_fleet()
+        own = (f'**Lane:** `lane/x` · **Fleet:** `{local}` · **Owner:** `none` '
+               f'since {old}\n')
+        states.append(('OPEN', own))
+        replies.append(done)
+        states_of_review.append(reviewed)
+        code, out, _err = run(arguments())
+        check('23: a pull request of this fleet is reviewed',
+              (code, len(ran), out), (0, 1, [f'event {pr} review-landed https://r/1']))
 
         # 11: three failures drop an entry, two do not, and a refusal for a slot is none.
         fresh()
@@ -3272,7 +3362,7 @@ def selftest_queue(check, home):
         globals()['read_rate_limit'] = real_read_rate_limit
         sleeper.kill()
         sleeper.wait()
-        run_launcher, fetch_pull_request, fetch_state, spawn, own_text, post_choice = real
+        run_launcher, fetch_pull_request, fetch_state_body, spawn, own_text, post_choice = real
 
 
 def selftest_sonnet(check, queue):
@@ -5443,9 +5533,9 @@ def selftest():
 
 
 def selftest_cases(home):
-    global run_launcher, fetch_pull_request, own_text, post_choice
+    global run_launcher, fetch_pull_request, own_text, post_choice, fetch_state_body
     pr = 'nifeos/nife#9'
-    real = (run_launcher, fetch_pull_request, own_text, post_choice)
+    real = (run_launcher, fetch_pull_request, own_text, post_choice, fetch_state_body)
     own_text = lambda item: not item.get('altered')  # noqa: E731
     chosen_comments = []
     post_choice = lambda _pr, text: chosen_comments.append((_pr, text)) or True  # noqa: E731
@@ -5509,6 +5599,7 @@ def selftest_cases(home):
         return posted['data']
 
     run_launcher, fetch_pull_request = fake_launcher, fake_fetch
+    fetch_state_body = lambda _pr: ('OPEN', '')  # noqa: E731
     bad = 0
     arguments = ['start', '/w', '/b', '--agent', 'pull-request-reviewer', '--parent', 'u',
                  '--line']
@@ -5764,7 +5855,8 @@ def selftest_cases(home):
                                    ('a reviews read that is not pages', [good, odd])):
                 got, _seen = attempt(replies)
                 check(f'fetch_pull_request: {label} is a Failure', isinstance(got, Failure), True)
-            for label, read in (('fetch_pull_request', real[1]), ('fetch_state', fetch_state)):
+            for label, read in (('fetch_pull_request', real[1]),
+                                ('fetch_state_body', real[4])):
                 limits = []
 
                 def slow_run(cmd, **kwargs):
@@ -5779,6 +5871,40 @@ def selftest_cases(home):
                     got = f'{type(error).__name__}: {error}'
                 check(f'{label}: gh does not end in time', (got, limits),
                       (f'Failure: review_wait: gh could not read {pr}: no answer in 60 s', [60]))
+            for label, case_reply, want in (
+                    ('an OSError', OSError('no gh'),
+                     f'Failure: review_wait: gh could not read {pr}: no gh'),
+                    ('stdout that is not JSON', completed('not json', stderr='bad'),
+                     f'Failure: review_wait: gh could not read {pr}: bad'),
+                    ('JSON that is not an object', completed('[]'),
+                     f'Failure: review_wait: gh could not read {pr}'),
+                    ('missing state and body', completed('{}'),
+                     f'Failure: review_wait: gh could not read {pr}'),
+                    ('a body that is not a string',
+                     completed(json.dumps({'state': 'OPEN', 'body': None})),
+                     f'Failure: review_wait: gh could not read {pr}')):
+                def answer(_cmd, _reply=case_reply, **_kwargs):
+                    if isinstance(_reply, BaseException):
+                        raise _reply
+                    return _reply
+
+                subprocess.run = answer
+                try:
+                    real[4](pr)
+                    got = 'read'
+                except Exception as error:  # noqa: BLE001
+                    got = f'{type(error).__name__}: {error}'
+                check(f'fetch_state_body: {label} is a Failure', got, want)
+            seen = []
+
+            def good_state(cmd, **kwargs):
+                seen.append((list(cmd), kwargs.get('timeout')))
+                return completed(json.dumps({'state': 'OPEN', 'body': 'the body'}))
+
+            subprocess.run = good_state
+            check('fetch_state_body: a successful read', (real[4](pr), seen),
+                  (('OPEN', 'the body'),
+                   [(['gh', 'pr', 'view', '9', '-R', 'nifeos/nife', '--json', 'state,body'], 60)]))
         finally:
             subprocess.run = real_run
 
@@ -5902,7 +6028,7 @@ def selftest_cases(home):
             except Failure:
                 pass
     finally:
-        run_launcher, fetch_pull_request, own_text, post_choice = real
+        run_launcher, fetch_pull_request, own_text, post_choice, fetch_state_body = real
         trust_module.gh = real_gh
         plan['runs'], plan['reads'] = None, None
     selftest_queue(check, home)
