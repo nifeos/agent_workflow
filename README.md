@@ -2715,13 +2715,16 @@ Limits:
 "Asking for a ruling"). When the label is added in this repository,
 `.github/workflows/needs-architect-gate.yml` runs `agents/repo-owner/scripts/ruling.py gate` on the
 item. It keeps the label when the newest `Ask:` by someone who can write to the repository carries a
-valid `Fails the two-way test:` line and a valid `Standing rulings:` line, and otherwise replaces it
-with `needs-owner` on an issue and `blocked` on a pull request, and says so in a comment. It also
-replaces the label while an account that is neither
-the author nor a person who can write to the repository was the last to edit a comment by someone
-who can write. In both cases it removes an `architect-ruled` left from an earlier ruling.
-`ruling.py asks <owner>/<repo>` lists the asks that wait on the repository's owner, and the labelled
-items whose reason the owner audits.
+valid `Fails the two-way test:` line and a valid `Standing rulings:` line; otherwise it leaves the
+label on and says in a comment which line is missing, so the author or the owner can repair the
+ask. The owner takes the label off when the question is not the architect's. While an account that
+is neither the author nor a person who can write to the repository was the last to edit a comment by
+someone who can write, it replaces the label with `needs-owner` on an issue and `blocked` on a pull
+request, and says so in a comment. In every case it removes an `architect-ruled` left from an earlier
+ruling. `ruling.py asks <owner>/<repo>` lists the asks that wait on the repository's owner, and the
+labelled items whose reason the owner audits. A pass labels a whole ask at once
+(`script/orchestrator_pass.py`, "THE ASK LABELS"); the owner audits it under the `architect`
+verdict, at its next turn, and files no escaped defect for a label that went on with its ask or by a pass.
 
 ## Dependency reviews
 

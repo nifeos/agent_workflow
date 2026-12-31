@@ -95,7 +95,7 @@ neither while one of these holds, and say in your report which one:
   `skills/writing/SKILL.md`, "Release a hold under a ruling", says; when `ruling.py release`
   refuses, the hold stands;
 - its newest `Ask:` comment by a trusted author has no later ruling by a trusted person. The ask's
-  author adds `blocked` and not `needs-architect`, so here that label is a hold: leave it on;
+  author adds `blocked`, so here that label is a hold: leave it on;
 - its body names a wait that is not met, in whatever words;
 - a review thread on it is unresolved. First answer and resolve the threads, as "Review threads"
   says, which also names the threads that stay open;
