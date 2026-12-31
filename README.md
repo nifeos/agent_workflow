@@ -1690,8 +1690,9 @@ A pass also computes a state for every accepted issue and every open issue an ac
 open pull request waits for, from the waiting graph and the open pull-request board it already
 reads: `working`, `waits-issue`, `waits-person`, `waits-date` and `free`, and gives an alarm for
 each issue with none (a state-6 issue), for each circle of wait edges, for each wait of one open
-pull request on another in the same repository (a `shared-files` alarm), and for each free issue
-that has been free for a day while a slot was free (`script/orchestrator_issue_states.py`, "THE
+pull request on another in the same repository whose only reason is shared files (a `shared-files`
+alarm), and for each free issue that has been free for a day while a slot was free
+(`script/orchestrator_issue_states.py`, "THE
 RULE"). It records `second`, `tried`, `engineer` and `filed`, and a pass starts one alarm engineer
 for each eligible alarm, counting `alarm-failed`, `alarm-queued`, `alarm-timeout`, `alarm-rests`
 and `alarm-owner-cap`. `script/orchestrator status` prints the counts and each alarm as `issue

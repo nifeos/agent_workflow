@@ -52,6 +52,7 @@ the limit.
 
 The names `waited_items`, `waiting_behind`, `WAIT_LINE`, `WAITING_LINE` and `NO_WAIT` are
 provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#859.
+Name: provisional, minted 2026-12-31 (UTC) in nifeos/agent_workflow#1133: waited_lines.
 """
 
 import json
@@ -223,9 +224,10 @@ def counted(pulls, trusted):
     return [pull for pull in _lane_pulls(pulls, trusted) if not _labels(pull) & WAITS_ON_A_PERSON]
 
 
-def waited_items(pull, trusted, refs):
-    """The set of lower-case `<owner>/<repo>#<N>` that `pull` waits for, from its wait lines and
-    the newest `WAITING` line of a trusted comment that has one."""
+def waited_lines(pull, trusted, refs):
+    """`(target, reason)` pairs, one for each lower-case `<owner>/<repo>#<N>` that `pull` waits
+    for, from its wait lines and the newest `WAITING` line of a trusted comment that has one.
+    `reason` is the text beside the target refs on that line, or `''` when the line gives none."""
     repository = pull['repository']['nameWithOwner']
     texts = [WAIT_LINE.match(line).group(1) for line in pull['body'].split('\n')
              if WAIT_LINE.match(line)]
@@ -240,13 +242,32 @@ def waited_items(pull, trusted, refs):
         if waiting:
             texts.append(waiting[-1])
             break
-    found = set()
+    own = f'{repository}#{pull["number"]}'.lower()
+    found = []
     for text in texts:
-        if not NO_WAIT.match(text):
-            found.update(target.lower() for kind, target in
-                         refs('Blocked-by: ' + text, repository) if kind == 'blocked-by')
-    found.discard(f'{repository}#{pull["number"]}'.lower())
+        if NO_WAIT.match(text):
+            continue
+        targets, reason_parts = [], []
+        for part in re.split(r'[,\s]+', text):
+            if not part:
+                continue
+            targets_of = [target for kind, target in refs('Blocked-by: ' + part, repository)
+                          if kind == 'blocked-by']
+            if targets_of:
+                targets.extend(target.lower() for target in targets_of)
+            elif re.search(r'[A-Za-z0-9]', part):
+                reason_parts.append(part)
+        reason = ' '.join(reason_parts)
+        for target in targets:
+            if target != own:
+                found.append((target, reason))
     return found
+
+
+def waited_items(pull, trusted, refs):
+    """The set of lower-case `<owner>/<repo>#<N>` that `pull` waits for, from its wait lines and
+    the newest `WAITING` line of a trusted comment that has one."""
+    return {target for target, _reason in waited_lines(pull, trusted, refs)}
 
 
 def waiting_behind(node):
@@ -520,3 +541,20 @@ def selftest(expect):
            (shapes, good),
            ({label: ('unreadable', 'malformed answer')
              for label in [*pull_shapes, *issue_shapes]}, ((None, [1]), (issue, []))))
+
+    def wait_lines(body='**Lane:** x', comments=None, number=1):
+        return waited_lines(pull(number, body=body, comments=comments), trusted, refs)
+
+    expect('cap 23 a wait line keeps its reason', (
+        wait_lines(body='**Lane:** x\nBlocked-by: #7'),
+        wait_lines(body='**Lane:** x\nHeld on #8 (same files)'),
+        wait_lines(body='**Lane:** x\nHeld on #8 (its code is needed)'),
+        wait_lines(body='**Lane:** x\nBlocked-by: #9, #10 '
+                        '(the pull requests change the same files)'),
+        wait_lines(comments=[comment('WAITING on #11 (same files)')])),
+        ([('o/r#7', '')],
+         [('o/r#8', '(same files)')],
+         [('o/r#8', '(its code is needed)')],
+         [('o/r#9', '(the pull requests change the same files)'),
+          ('o/r#10', '(the pull requests change the same files)')],
+         [('o/r#11', 'on (same files)')]))

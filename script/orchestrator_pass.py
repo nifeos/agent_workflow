@@ -572,7 +572,8 @@ the target set gets the first state that holds among `working`, `waits-issue`, `
 `waits-date` and `free`; an issue with none gives one alarm of kind `merged-part`, `refused`,
 `bad-date`, `hold-unwritten`, `claimed`, `closed-label`, `not-triaged` or `no-state`, a circle of
 wait edges gives a `circle` alarm, a wait of one open pull request on another in the same
-repository gives a `shared-files` alarm, and a free issue a day old while a slot was free gives a
+repository whose only reason is shared files gives a `shared-files` alarm, and a free issue a day
+old while a slot was free gives a
 `free-waiting` alarm. It writes `issue-states.json` in the pass folder (0600, a 0700 folder),
 merging alarms and the unbroken `free_since` runs with the previous file, and records `second`,
 `tried`, `engineer` and `filed`. The line of the pass notes `issue-states <n> alarms` when
@@ -13060,7 +13061,7 @@ def selftest(junior, module, chosen_part):
                         'number': number, 'repository': {'nameWithOwner': 'o/r'},
                         'headRefName': 'lane/x', 'isDraft': True, 'isCrossRepository': False,
                         'body': f'**Lane:** `lane/x` · **Fleet:** `{fleet}` · **Owner:** `none` '
-                                'since 2026-12-01T09:00Z\nBlocked-by: o/r#3\n',
+                                'since 2026-12-01T09:00Z\nBlocked-by: o/r#3 (same files)\n',
                         'author': {'__typename': 'User', 'login': 'm'},
                         'createdAt': '2026-12-01T08:00:00Z', 'lastEditedAt': None,
                         'closingIssuesReferences': {'nodes': []},
