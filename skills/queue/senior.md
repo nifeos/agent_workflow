@@ -58,7 +58,7 @@ Rules:
   agent by a handle is refused as missing its UUID; its owner takes it again with the UUID, and
   anyone else stops and reports it. Any other owner is live until the orchestrator or the shepherd
   releases it: stop and report the line. An owner that the brief of a pass names as ended
-  (`idle-lane`, `plan-review` or `final-review`) is released: take the line from it, with `--from`
+  (`idle-lane`, `plan-review`, `final-review` or `decision`) is released: take the line from it, with `--from`
   that owner. When the line names anyone else by then, stop and report it.
 - **Take** the lane: rewrite the line with your owner and the time (`script/pull_request_body owner
   <owner>/<repo>#<N> --from <the owner you read, or none when the line has no owner part> --to <your

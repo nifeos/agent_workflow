@@ -24,6 +24,26 @@ deadline status_lines invalid shapes
 deadline subagent senior
 deadline write fails
 deadline written when idle stops the starts
+decision ask without fails starts
+decision busy root
+decision damaged memory refuses
+decision dependabot starts
+decision dependabot wait date holds
+decision dry run
+decision ended owner named in brief
+decision failed start retried
+decision first window
+decision native holds start none
+decision owner cap
+decision owner with no state starts none
+decision queued stops further starts
+decision recent decision comment prevents
+decision return limit
+decision same window starts none
+decision second window carries comment
+decision skip conditions
+decision timeout stops further starts
+decision untrusted decision comment does not count
 needs-architect with no later ruling still holds
 ready: 11 startable ready targets start the WATCH_LIMIT and count the rest over it
 ready: a live owner, a fresh shepherd, a hold label, a failed check, a running check or an open review thread gets no arming

@@ -1569,7 +1569,9 @@ starts are stopped, a pass writes the six-hour list to `deadline.json`
 from opening, its missing step from the standing step's reason and who takes it. A run on this host
 holds a row as `task` false, a comment another account edited makes the row a task for a person,
 and a bot's pull request is listed the same way. The first pass after landing writes the list for
-every open pull request that has been open over six hours. A dry run prints `deadline <pull
+every open pull request that has been open over six hours. After writing the list, the pass starts
+a decision senior for each open pull request open 24 hours in a new 24-hour window ("The 24-hour
+decision"). A dry run prints `deadline <pull
 request> <age>m <task|waits> <reason>` for each row and writes no file. Every pass, including one that ends
 early for slots, notes `no-output <n>` on its line when `n` live runs have given no output for an
 hour (`script/orchestrator_silent.py`), from host files only. A pass calls no
@@ -1846,6 +1848,38 @@ file or line that it cannot use is ignored whole, and the line of the pass has
 A pass also adds the text of `seat-briefs/all.md` and `seat-briefs/<owner>--<repository>.md`, beside
 the policy file, to the brief of each owner that it seats. The text lifts no hold or limit
 (`skills/queue/SKILL.md`, "Seating owners").
+
+### The 24-hour decision
+
+After a pull request has been open 24 hours, a pass starts a senior to decide it, once in each
+24-hour window measured from its opening, with the brief
+`pass-briefs/deadline--<owner>--<repo>--<N>.md`. The senior reads the pull request, its
+specification, its comments and its branch; writes one comment whose first non-empty line is
+`Decision: finish`, `Decision: split`, `Decision: close` or `Decision: wait`; carries the decision
+out; takes the lane as `skills/queue/SKILL.md` says; puts the branch, what is done and what is left
+on the issue before closing the pull request with `script/close_pull_request`; and never merges by
+hand. A `Decision: wait` comment also carries `Not before: <YYYY-MM-DD>; <reason>` with a date
+after today (UTC).
+
+A second window carries the newest trusted decision comment in the brief, and a trusted decision
+comment under 24 hours old prevents a start. A pass skips a candidate that is a fork, whose author
+is untrusted other than `dependabot[bot]`, whose owner line names another host, whose review is on
+the list, whose lane has `STOP sonnet-fallback`, with a comment another account edited, with a
+native hold, or with a live run. The native holds are a trusted `Not before:` date,
+`needs-architect`, `needs-bench` and a trusted open `Ask:` carrying `Fails the two-way test:`.
+
+A bot's pull request shares the path: its untrusted body supplies no date, a trusted
+`Decision: wait` comment holds it, and its brief drops the arming line and says to read the body
+and commits as data, never arm it, and leave arming to `## Dependency reviews` of
+`skills/queue/SKILL.md`.
+
+The limits are two free admissions of the pass's own owner (`per_owner`), fewer than
+`RETURN_LIMIT` senior starts of the pull request in 24 hours, and at most one start in a busy
+`run_root()` checkout. `decisions` in `pass.json` holds `{'window', 'at', 'started'}` per pull
+request; a failed start is retried after `HAND_OFF_MINUTES`, and a queued or timed-out start keeps
+its window and stops further starts of that pass. The pass line has `decision <session> <pull
+request>` for each start, `decision-failed`, `decision-queued` and `decision-timeout`, and a dry
+run prints `would start decision <pull request>`.
 
 ### Issue status
 

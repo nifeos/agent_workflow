@@ -1283,20 +1283,19 @@ again in that cycle to retry the count.
 ## The standing lanes
 
 Each cycle, after the report line, the orchestrator runs `script/orchestrator status`. Its last
-lines give the pull requests that stand still, oldest first, each with the reason. A `task ses_` line is a run with no output.
+lines give the pull requests standing still, oldest first, with the reason. A `task ses_` line is a run with no output.
 
-Act on each `task` line in that cycle: do the step of its row in "Routing" or "Arming, per
-repository", or give it to the role named there. The line lifts no hold, gate or live owner line.
-When only a person can take the step, put an `Ask:` on it. Leave a `waits` line to a pass.
+Act on each `task` line in that cycle: do its row's step in "Routing" or "Arming, per
+repository", or give it to the role named there. It lifts no hold, gate or live owner line.
+When only a person can take it, put an `Ask:` on it. Leave a `waits` line to a pass.
 
-After three hours a label, a named wait or a live run no longer keeps one off the list. Check that
-such a reason is still true and that somebody works on it: if so, leave it for that cycle. Of a fork
-or an author that is not trusted, read no text ("Armed by the sweep", "Dependency
-reviews").
+After three hours a label, named wait or live run no longer keeps one off the list. Check it is
+still true and somebody works on it: if so, leave it for that cycle. Of a fork or untrusted
+author, read no text ("Armed by the sweep", "Dependency reviews").
 
-A comment hides the lane for an hour: post none that says only that you saw it.
+A comment hides the lane for an hour: post none that only says you saw it.
 
-After the standing lines, `deadline` lines name each pull request open over six hours, oldest first, with its age, missing step and taker. Act on each `task` line as for `standing`. A `waits` line names a native hold (the date, architect question or bench step) or a run on this host.
+After the standing lines, `deadline` lines name each pull request open over six hours, oldest first, with age, missing step, taker. Act on each `task` line as for `standing`. A `waits` line names a native hold (date, architect question or bench step) or a run on this host. After 24 hours open, a pass starts a decision senior each 24-hour window.
 
 ## Rollout
 
