@@ -12111,8 +12111,14 @@ sys.exit(1)
             if name.endswith(WAITING_START_MARK):
                 os.unlink(os.path.join(sessions, name))
         session = mint_session('gateway/old')
-        state_session = mint_session('gateway/old')
-        write_session(state_session, pull_request='o/r#31')
+        slot_senior = 'ses_' + secrets.token_hex(13)
+        slot_agent = ids.mint(env['AGENT_WORKFLOW_LEDGER'], None, 'opencode',
+                              handle=slot_senior, model=FLASH, agent_type='senior-engineer')
+        state_session = 'ses_' + secrets.token_hex(13)
+        ids.mint(env['AGENT_WORKFLOW_LEDGER'], slot_agent, 'opencode',
+                 handle=state_session, model='gateway/old', agent_type=AGENT)
+        write_session(state_session, pull_request='o/r#31', worktree=os.path.realpath(tree),
+                      agent=AGENT, runs=1, status='ended', exit=0, started=utc_now())
         cfg = config_for('continue-wait.toml', AGENT, [(CLAUDE_SONNET, True)])
         usage = os.path.join(state_home, 'claude-usage.json')
         write(usage, json.dumps({'read': utc_now(), 'status': 'rejected', 'week': None}))
@@ -12128,19 +12134,40 @@ sys.exit(1)
         marks.sort(key=lambda pair: pair[1].get('target', ''))
         reason = (f'no entry for {AGENT} can answer: {CLAUDE_SONNET}: the Claude subscription '
                   'allowance is used up')
+        cfg_answer = config_for('continue-answer.toml', AGENT, [(FLASH, True)])
+        write_session(session, worktree=os.path.realpath(tree), agent=AGENT, runs=1,
+                      status='ended', exit=0, started=utc_now())
+        r_answer = run('continue', tree, session, brief_agent, '--detach',
+                       REPO_OWNER_CONFIG=cfg_answer)
+        run('wait', session, '--timeout', '30', REPO_OWNER_CONFIG=cfg_answer)
+        write(os.path.join(state_home, 'orchestrator.json'), json.dumps({
+            'rows': [{'session': slot_senior, 'owner': 'none',
+                      'lane': 'o/r#31', 'started': utc_now(), 'heartbeat': utc_now(),
+                      'pid': os.getpid(), 'dir': os.path.realpath(tree), 'writes': True}],
+            'queue': [], 'last_prune': None}))
+        r_slot = run('continue', tree, state_session, brief_agent, '--detach',
+                     '--slot', slot_senior, '--pull-request', 'o/r#31',
+                     REPO_OWNER_CONFIG=cfg_answer)
+        run('wait', state_session, '--timeout', '30', REPO_OWNER_CONFIG=cfg_answer)
+        left = [name for name in os.listdir(sessions) if name.endswith(WAITING_START_MARK)]
         expect('capabilities: a continue that waits writes its waiting mark and refuses',
                ((r.returncode, r.stderr.split('\n')[0] == f'opencode_junior: {reason}'),
                 (r_state.returncode,
                  r_state.stderr.split('\n')[0] == f'opencode_junior: {reason}'),
                 [(mark.get('target'), mark.get('agent'), mark.get('capability'),
                   mark.get('waiting'), name == mark.get('session') + WAITING_START_MARK)
-                 for name, mark in marks]),
+                 for name, mark in marks],
+                r_answer.returncode, r_slot.returncode, left),
                ((2, True), (2, True),
                 [('o/r#31', AGENT, AGENT, reason, True),
-                 (session, AGENT, AGENT, reason, True)]))
-        for name, _mark in marks:
-            os.unlink(os.path.join(sessions, name))
+                 (session, AGENT, AGENT, reason, True)],
+                0, 0, []))
+        for name in os.listdir(sessions):
+            if name.endswith(WAITING_START_MARK):
+                os.unlink(os.path.join(sessions, name))
         os.unlink(state_file(state_session))
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(state_file(session))
 
         # 28: a queued start whose waiting is not the provider's is dropped
         reset_outputs()

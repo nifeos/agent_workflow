@@ -847,21 +847,23 @@ admission, so a waiting start starts, queues, claims and records nothing. `run_d
 peek at the queue: when `run_start` raises `WaitForModel`, it releases the session, puts the same
 request back with `orchestrator.enqueue(path, result['request']['args'],
 result['request']['owner'], result['request']['lane'], <waiting>)`, prints `orchestrator: queued
-<position> (<waiting>)`, and goes on; it stops after as many tries as the queue had entries when
-`drain` began; an entry whose `Waiting` has no `provider` reason is dropped with `opencode_junior:
-dropped the queued start of <lane>: <err>`; `queued_start` copies the stored args and ignores any
-stored waiting. `WAITING_START_SECONDS = 3600` and `recent_start_waits(now)` read valid
-`<session>.waiting` marks from the last hour, one mark for each `(target, agent)` pair, the newest
-for each, oldest first by its `at`, and `run_status` prints after the `refused` line `start wait
-<target> <waiting>`. `clear_start_waits(agent, target)` removes the waiting marks of that target
-and agent when a start is admitted, before `claim_directory`, or a continue is admitted, before
-its run. After admission and
-`claim_directory`, directly
-before a foreground run or `detach`, a capability choice (no `--model`, `choice['entry']` not
-None, `args.pull_request` not None and not a reviewer started by `review_wait`) posts
-`model_capabilities.choice_text(choice)` on the pull request with `gh api -X POST
-repos/<owner>/<repo>/issues/<N>/comments -f body=<text>` through `post_model_choice`; a failed
-post prints one stderr line and never stops the start. A start that admission queues returns
+<position> (<waiting>)`, and goes on; when `run_start` raises a `Failure` whose message begins
+`the pull request could not be read: `, it releases the session, puts the same request back with
+`orchestrator.enqueue(path, result['request']['args'], result['request']['owner'],
+result['request']['lane'], str(err))`, prints `orchestrator: queued <position> (<err>)`, and goes
+on; it stops after as many tries as the queue had entries when `drain` began; an entry whose
+`Waiting` has no `provider` reason is dropped with `opencode_junior: dropped the queued start of
+<lane>: <err>`; `queued_start` copies the stored args and ignores any stored waiting.
+`WAITING_START_SECONDS = 3600` and `recent_start_waits(now)` read valid `<session>.waiting` marks
+from the last hour, one mark for each `(target, agent)` pair, the newest for each, oldest first by
+its `at`, and `run_status` prints after the `refused` line `start wait <target> <waiting>`.
+`clear_start_waits(agent, target)` removes the waiting marks of that target and agent when a start
+is admitted, before `claim_directory`, or a continue is admitted, before its run. After admission
+and `claim_directory`, directly before a foreground run or `detach`, a capability choice (no
+`--model`, `choice['entry']` not None, `args.pull_request` not None and not a reviewer started by
+`review_wait`) posts `model_capabilities.choice_text(choice)` on the pull request with `gh api -X
+POST repos/<owner>/<repo>/issues/<N>/comments -f body=<text>` through `post_model_choice`; a
+failed post prints one stderr line and never stops the start. A start that admission queues returns
 before posting, and `drain` posts when it admits the queued start. The names
 `MODEL_CAPABILITIES_PATH`, `load_model_capabilities`, `start_capability`, `start_non_public`,
 `brief_pull_requests`, `brief_head`, `origin_ref`, `check_review_listed`, `capability_tried`,
