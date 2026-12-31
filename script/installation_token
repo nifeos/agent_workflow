@@ -340,9 +340,9 @@ class _Recorder:
         self.server.server_close()
 
 
-_TREE_MODE = "04" + "0000"
-_BLOB_MODE = "10" + "0644"
-_SYMLINK_MODE = "12" + "0000"
+_TREE_MODE = "040000"
+_BLOB_MODE = "100644"
+_SYMLINK_MODE = "120000"
 
 _AGENT_REVIEW_CALLER = """# Calls the shared agent review workflow (provisional name) on pull request events, review events,
 # merge group checks, and a manual dispatch for a pull request from a fork. The workflow posts one
@@ -456,8 +456,11 @@ class _Stub:
                     bearer = self._bearer()
                     is_check = bearer in stub.check_tokens
                     control = stub.check_switch if is_check else stub.switch
-                    if control == "delete307":
+                    if control in ("delete307", "widen-delete307"):
                         self._redirect(307, "/revoked")
+                        return
+                    if control == "delete500":
+                        self._send(500, {"message": "Internal Server Error"})
                         return
                     stub.deleted.append(bearer)
                     self._send(204, None)
@@ -469,6 +472,15 @@ class _Stub:
                         return
                     if stub.read_switch == "repository500":
                         self._send(500, {"message": "Internal Server Error"})
+                        return
+                    if stub.read_switch == "repository-malformed":
+                        self._send(200, None)
+                        return
+                    if stub.read_switch == "repository-not-object":
+                        self._send(200, [])
+                        return
+                    if stub.read_switch == "repository-no-default":
+                        self._send(200, {"default_branch": ""})
                         return
                     stub.repository = f"{parts[2]}/{parts[3]}"
                     self._send(200, {"default_branch": stub.default_branch})
@@ -484,11 +496,21 @@ class _Stub:
                     if stub.read_switch == "branches-malformed":
                         self._send(200, {"message": "malformed"})
                         return
+                    if stub.read_switch == "branches-malformed-entry":
+                        self._send(200, [{"name": "main"}])
+                        return
+                    query = urllib.parse.parse_qs(split.query)
+                    per_page = int(query.get("per_page", ["30"])[0])
+                    page = int(query.get("page", ["1"])[0])
                     names = stub._branch_names()
                     if stub.read_switch == "branches-duplicate" and names:
                         names = names + [names[0]]
+                    if stub.read_switch == "branches-missing-default":
+                        names = [name for name in names if name != stub.default_branch]
+                    start = (page - 1) * per_page
+                    page_names = names[start:start + per_page]
                     self._send(200, [{"name": name, "commit": {"sha": stub._branch_sha(name)}}
-                                     for name in names])
+                                     for name in page_names])
                     return
                 if (method == "GET" and len(parts) == 7 and parts[1] == "repos"
                         and parts[4] == "git" and parts[5] == "trees"):
@@ -501,7 +523,17 @@ class _Stub:
                     if stub.read_switch == "tree-malformed":
                         self._send(200, {"tree": "not a list", "truncated": False})
                         return
+                    if stub.read_switch == "tree-bad-entry":
+                        self._send(200, {"tree": [{"path": ".github", "type": "tree",
+                                                   "mode": _TREE_MODE, "sha": "zz"}],
+                                         "truncated": False})
+                        return
                     trees, _blobs = stub._build_trees()
+                    github_sha = hashlib.sha1(
+                        (stub.default_branch + ":github").encode()).hexdigest()
+                    if stub.read_switch == "github-tree-redirect" and parts[6] == github_sha:
+                        self._redirect(307, "/tree")
+                        return
                     entries = trees.get(parts[6])
                     if entries is None:
                         self._send(404, {"message": "Not Found"})
@@ -516,6 +548,9 @@ class _Stub:
                         return
                     if stub.read_switch == "blob500":
                         self._send(500, {"message": "Internal Server Error"})
+                        return
+                    if stub.read_switch == "blob-bad-encoding":
+                        self._send(200, {"encoding": "utf-8", "content": "x"})
                         return
                     if stub.read_switch == "bad-base64":
                         self._send(200, {"encoding": "base64", "content": "not base64!"})
@@ -593,6 +628,8 @@ class _Stub:
         return names
 
     def _branch_sha(self, name):
+        if self.read_switch == "shared-tree":
+            return hashlib.sha1(b"shared-tree").hexdigest()
         return hashlib.sha1(("branch:" + name).encode()).hexdigest()
 
     def _build_trees(self):
@@ -602,7 +639,16 @@ class _Stub:
             files = self.workflows.get(name, {}) or {}
             branch_sha = self._branch_sha(name)
             if not files:
-                trees[branch_sha] = []
+                if self.read_switch == "github-no-workflows":
+                    github_sha = hashlib.sha1((name + ":github").encode()).hexdigest()
+                    blob_sha = hashlib.sha1(b"codeowners").hexdigest()
+                    blobs[blob_sha] = "*\n"
+                    trees[github_sha] = [{"path": "CODEOWNERS", "mode": _BLOB_MODE,
+                                          "type": "blob", "sha": blob_sha}]
+                    trees[branch_sha] = [{"path": ".github", "mode": _TREE_MODE,
+                                          "type": "tree", "sha": github_sha}]
+                else:
+                    trees[branch_sha] = []
                 continue
             workflow_entries = []
             for path, text in files.items():
@@ -684,7 +730,7 @@ class _Stub:
         if switch is False:
             switch = self.switch
         permissions = dict(body.get("permissions") or {})
-        if switch in ("administration", "token-crlf-wide"):
+        if switch in ("administration", "token-crlf-wide", "widen-delete307"):
             permissions["administration"] = "write"
         if switch != "omit-metadata":
             permissions["metadata"] = "read"
@@ -1858,8 +1904,9 @@ class _Selftest:
             self.stub.check_tokens.clear()
             self.stub.repository = None
 
-        def allowed(label, workflows=None, branches=None):
+        def allowed(label, workflows=None, branches=None, read_switch=None):
             reset(workflows, branches)
+            self.stub.read_switch = read_switch
             code, out, err = self.run_main(
                 ["token", "--role", "lane", "--repository", "nifeos/example"])
             if code != 0:
@@ -1969,8 +2016,7 @@ class _Selftest:
         if (detail := allowed(
                 "canonical caller and identical branch",
                 {"main": {".github/workflows/agent-review.yml": caller},
-                 "other": {".github/workflows/other-caller.yml": caller_other_job}},
-                branches=["main", "other"])):
+                 "other": {".github/workflows/other-caller.yml": caller_other_job}})):
             return detail
 
         # 3. Refused as another version.
@@ -2352,6 +2398,342 @@ class _Selftest:
         if len(self.stub.bodies) < 2 or self.stub.bodies[-1] != {
                 "repositories": ["example"], "permissions": expected}:
             return "slow check: the real mint body is not the row's"
+
+        # 12. Accepted forms of the screen, reader and permissions.
+        if (detail := allowed("flow permissions", one_file(workflow(
+                "permissions: {contents: read, issues: none}", "jobs:", "  a:",
+                "    runs-on: ubuntu-latest")))):
+            return detail
+        if (detail := allowed("flow spaces and trailing comma", one_file(workflow(
+                "permissions: {contents : read,}", "jobs:", "  a:",
+                "    runs-on: ubuntu-latest")))):
+            return detail
+        if (detail := allowed("quoted flow key and value", one_file(workflow(
+                'permissions: {"contents": read, statuses: "read"}', "jobs:", "  a:",
+                "    runs-on: ubuntu-latest")))):
+            return detail
+        if (detail := allowed("quoted read-all", one_file(workflow(
+                "permissions: 'read-all'", "jobs:", "  a:",
+                "    runs-on: ubuntu-latest")))):
+            return detail
+        forms_extra = workflow(
+            "permissions: {}",
+            "on:",
+            "  branches: ['**' ]",
+            "notes:",
+            "  -",
+            "  - ",
+            "jobs:",
+            "  a:",
+            "    runs-on: ubuntu-latest",
+            "    name: 'it''s safe'",
+            "  b:",
+            "    runs-on: ubuntu-latest",
+            "    name: \"a \\\"quoted\\\" \\\\ name\"",
+            "  c:",
+            "    runs-on: ubuntu-latest",
+            "    steps:",
+            "    - run: |+",
+            "        x",
+        )
+        if (detail := allowed("quoted escapes and lone dashes",
+                              one_file(forms_extra))):
+            return detail
+        with_empty = caller.replace(
+            "    with:\n      pull-request: ${{ inputs.pull-request || 0 }}\n",
+            "    with: {}\n")
+        if (detail := allowed(
+                "candidate with {} on every branch",
+                {"main": {".github/workflows/agent-review.yml": with_empty},
+                 "other": {".github/workflows/other.yml": with_empty}})):
+            return detail
+        if (detail := allowed("empty job and key after jobs", one_file(workflow(
+                "permissions: {}", "jobs:", "  # comment", "", "  a:", "  b:",
+                "    runs-on: ubuntu-latest", "name: after jobs")))):
+            return detail
+        if (detail := allowed("github without workflows", {},
+                              read_switch="github-no-workflows")):
+            return detail
+        if (detail := allowed(
+                "non-workflow entries", {"main": {
+                    ".github/workflows/notes.txt": "x",
+                    ".github/workflows/sub/a.yml": "y"}})):
+            return detail
+        same_safe = workflow(
+            "permissions: {}", "jobs:", "  a:", "    runs-on: ubuntu-latest")
+        if (detail := allowed(
+                "blob cached across branches",
+                {"main": {".github/workflows/w.yml": same_safe},
+                 "other": {".github/workflows/w.yml": same_safe}})):
+            return detail
+        if (detail := allowed("tree cached across branches", {},
+                              branches=["main", "other"], read_switch="shared-tree")):
+            return detail
+
+        # 13. More refusals of the screen and reader.
+        screen_more = [
+            ("flow open spaces", workflow("permissions: { ")),
+            ("flow unterminated quote", workflow('on: ["abc]')),
+            ("flow quote tail", workflow('on: ["a" x]')),
+            ("flow hash", workflow("on: [a, #]")),
+            ("flow mismatch", workflow("on: [a}")),
+            ("flow dirty tail", workflow("on: {} extra")),
+            ("plain dash", workflow("permissions: {}", "jobs:", "  a:",
+                                    "    runs-on: -")),
+        ]
+        for label, text in screen_more:
+            if (detail := refused(label, one_file(text), want=["screen"],
+                                  branch="main", file=".github/workflows/w.yml")):
+                return detail
+        if (detail := refused("carriage return twice", one_file(
+                "permissions: {}\r\r\njobs:\r\n  a:\r\n    runs-on: ubuntu-latest\r\n"),
+                want=["screen"], branch="main", file=".github/workflows/w.yml")):
+            return detail
+        parse_more = [
+            ("flow missing colon", one_file(workflow(
+                "permissions: {contents read}", "jobs:", "  a:",
+                "    runs-on: ubuntu-latest")), "malformed flow mapping"),
+            ("flow missing value", one_file(workflow(
+                "permissions: {contents:}", "jobs:", "  a:",
+                "    runs-on: ubuntu-latest")), "malformed flow mapping"),
+            ("flow empty key", one_file(workflow(
+                "permissions: { : read}", "jobs:", "  a:",
+                "    runs-on: ubuntu-latest")), "malformed flow mapping"),
+            ("flow nested value", one_file(workflow(
+                "permissions: {contents: [read]}", "jobs:", "  a:",
+                "    runs-on: ubuntu-latest")), "flow collection is refused here"),
+            ("flow bracket in token", one_file(workflow(
+                "permissions: {contents: re[ad]}", "jobs:", "  a:",
+                "    runs-on: ubuntu-latest")), "flow collection is refused here"),
+            ("flow list", one_file(workflow(
+                "permissions: [read]", "jobs:", "  a:",
+                "    runs-on: ubuntu-latest")), "flow mapping is not a mapping"),
+            ("flow duplicate", one_file(workflow(
+                "permissions: {contents: read, contents: write}", "jobs:", "  a:",
+                "    runs-on: ubuntu-latest")), "duplicate permission"),
+            ("flow level", one_file(workflow(
+                "permissions: {statuses: admin}", "jobs:", "  a:",
+                "    runs-on: ubuntu-latest")), "permission level"),
+            ("permissions value", one_file(workflow(
+                "permissions: bogus", "jobs:", "  a:",
+                "    runs-on: ubuntu-latest")), "permissions value is not"),
+            ("block permissions indent", one_file(workflow(
+                "permissions:", "  contents: read", "    statuses: write",
+                "jobs:", "  a:", "    runs-on: ubuntu-latest")),
+             "unexpected indentation"),
+            ("block permissions dash", one_file(workflow(
+                "permissions:", "  - read", "jobs:", "  a:",
+                "    runs-on: ubuntu-latest")), "permissions entry is not key: value"),
+            ("block permissions scalar", one_file(workflow(
+                "permissions:", "  read", "jobs:", "  a:",
+                "    runs-on: ubuntu-latest")), "permissions entry is not key: value"),
+            ("block permissions empty", one_file(workflow(
+                "permissions:", "  contents:", "jobs:", "  a:",
+                "    runs-on: ubuntu-latest")), "permissions entry is not key: value"),
+            ("block permissions duplicate", one_file(workflow(
+                "permissions:", "  contents: read", "  contents: write",
+                "jobs:", "  a:", "    runs-on: ubuntu-latest")), "duplicate permission"),
+            ("permissions no value", one_file(workflow(
+                "permissions:", "jobs:", "  a:", "    runs-on: ubuntu-latest")),
+             "permissions: has no value"),
+            ("double quoted escape", one_file(workflow(
+                "permissions: {}", "jobs:", "  a:", "    runs-on: ubuntu-latest",
+                '    name: "a \\n b"')), "escape in a double-quoted scalar"),
+            ("with deeper line", one_file(workflow(
+                "permissions: {}", "jobs:", "  agent-review:",
+                "    uses: partsfoundry/crate-workflows/.github/workflows/"
+                "agent-review.yml@" + pin,
+                "    with: {}", "      extra: x")), "unexpected indentation"),
+            ("with plain value", one_file(workflow(
+                "permissions: {}", "jobs:", "  agent-review:",
+                "    uses: partsfoundry/crate-workflows/.github/workflows/"
+                "agent-review.yml@" + pin,
+                "    with: foo")), "with: is not {} or a block mapping"),
+            ("with dash at key column", one_file(workflow(
+                "permissions: {}", "jobs:", "  agent-review:",
+                "    uses: partsfoundry/crate-workflows/.github/workflows/"
+                "agent-review.yml@" + pin,
+                "    with:", "    - foo")), "unexpected indentation"),
+            ("with entry indent", one_file(workflow(
+                "permissions: {}", "jobs:", "  agent-review:",
+                "    uses: partsfoundry/crate-workflows/.github/workflows/"
+                "agent-review.yml@" + pin,
+                "    with:", "      pull-request: 0", "        other: x")),
+             "unexpected indentation"),
+            ("with entry dash", one_file(workflow(
+                "permissions: {}", "jobs:", "  agent-review:",
+                "    uses: partsfoundry/crate-workflows/.github/workflows/"
+                "agent-review.yml@" + pin,
+                "    with:", "      - foo")), "with entry is not key: value"),
+            ("with entry scalar", one_file(workflow(
+                "permissions: {}", "jobs:", "  agent-review:",
+                "    uses: partsfoundry/crate-workflows/.github/workflows/"
+                "agent-review.yml@" + pin,
+                "    with:", "      notakey")), "with entry is not key: value"),
+            ("with entry empty", one_file(workflow(
+                "permissions: {}", "jobs:", "  agent-review:",
+                "    uses: partsfoundry/crate-workflows/.github/workflows/"
+                "agent-review.yml@" + pin,
+                "    with:", "      pull-request:")), "with entry is not key: value"),
+            ("with duplicate", one_file(workflow(
+                "permissions: {}", "jobs:", "  agent-review:",
+                "    uses: partsfoundry/crate-workflows/.github/workflows/"
+                "agent-review.yml@" + pin,
+                "    with:", "      pull-request: 0", "      pull-request: 1")),
+             "duplicate with key"),
+            ("with no value", one_file(workflow(
+                "permissions: {}", "jobs:", "  agent-review:",
+                "    uses: partsfoundry/crate-workflows/.github/workflows/"
+                "agent-review.yml@" + pin,
+                "    with:")), "with: has no value"),
+            ("job indent", one_file(workflow(
+                "permissions: {}", "jobs:", "  a:", "    runs-on: ubuntu-latest",
+                "   other: x")), "unexpected indentation"),
+            ("job key dash", one_file(workflow(
+                "permissions: {}", "jobs:", "  a:", "    - run: x")),
+             "a - line where job keys are read"),
+            ("job name empty", one_file(workflow(
+                "permissions: {}", "jobs:", "  a:", "    name:",
+                "    runs-on: ubuntu-latest")), "has no value"),
+            ("jobs no job then key", one_file(workflow(
+                "permissions: {}", "jobs:", "on: push")), "jobs: block has no job"),
+            ("jobs no job at end", one_file("permissions: {}\njobs:\n"),
+             "jobs: block has no job"),
+            ("jobs indent", one_file(workflow(
+                "permissions: {}", "jobs:", "  a:", "    runs-on: ubuntu-latest",
+                " b:", "    runs-on: ubuntu-latest")), "unexpected indentation"),
+            ("job id dash", one_file(workflow(
+                "permissions: {}", "jobs:", "  - foo")),
+             "a - line where job ids are read"),
+            ("job id scalar", one_file(workflow(
+                "permissions: {}", "jobs:", "  notakey")), "job id line is not id:"),
+            ("duplicate job id", one_file(workflow(
+                "permissions: {}", "jobs:", "  a:", "    runs-on: ubuntu-latest",
+                "  a:", "    runs-on: ubuntu-latest")), "duplicate job id"),
+            ("top level dash", one_file(
+                "- foo\npermissions: {}\njobs:\n  a:\n    runs-on: ubuntu-latest\n"),
+             "a - line where keys are read"),
+            ("duplicate top key", one_file(workflow(
+                "permissions: {}", "permissions: {}", "jobs:", "  a:",
+                "    runs-on: ubuntu-latest")), "duplicate key"),
+            ("no jobs key", one_file(workflow("permissions: {}")),
+             "the file has no jobs key"),
+        ]
+        for label, files, reason in parse_more:
+            if (detail := refused(label, files, want=[reason], branch="main",
+                                  file=".github/workflows/w.yml")):
+                return detail
+        if (detail := refused("permissions flow statuses write", one_file(workflow(
+                "permissions: {statuses: write}", "jobs:", "  a:",
+                "    runs-on: ubuntu-latest")),
+                want=["statuses: write"], branch="main",
+                file=".github/workflows/w.yml")):
+            return detail
+        if (detail := refused("quoted key statuses write", one_file(workflow(
+                'permissions: {"statuses": write}', "jobs:", "  a:",
+                "    runs-on: ubuntu-latest")),
+                want=["statuses: write"], branch="main",
+                file=".github/workflows/w.yml")):
+            return detail
+        if (detail := refused("quoted write-all", one_file(workflow(
+                "permissions: 'write-all'", "jobs:", "  a:",
+                "    runs-on: ubuntu-latest")),
+                want=["write-all"], branch="main",
+                file=".github/workflows/w.yml")):
+            return detail
+        if (detail := refused("name doubled quote", named(
+                "    name: ${{ 'it''s' }}"),
+                want=["has a name a pull request can change"], branch="main",
+                file=".github/workflows/w.yml")):
+            return detail
+        if (detail := refused("name unterminated expression", named(
+                "    name: ${{ matrix"),
+                want=["has a name a pull request can change"], branch="main",
+                file=".github/workflows/w.yml")):
+            return detail
+
+        # 14. More read and branch-list refusals.
+        read_more = [
+            ("repository malformed", "repository-malformed", ["malformed answer"],
+             None, None),
+            ("repository not object", "repository-not-object", ["not an object"],
+             None, None),
+            ("repository no default", "repository-no-default",
+             ["named no default branch"], None, None),
+            ("branches malformed entry", "branches-malformed-entry",
+             ["branch entry is malformed"], None, None),
+            ("branches duplicate", "branches-duplicate", ["listed twice"],
+             None, None),
+            ("branches missing default", "branches-missing-default",
+             ["default branch", "not listed"], None, None),
+            ("tree bad entry", "tree-bad-entry", ["malformed tree entry"],
+             "main", None),
+            ("tree redirect", "github-tree-redirect", ["307"], "main", ".github"),
+            ("blob bad encoding", "blob-bad-encoding", ["not base64"],
+             "main", ".github/workflows/w.yml"),
+        ]
+        for label, switch, want, branch, path in read_more:
+            if (detail := refused(label, good, want=want, branch=branch, file=path,
+                                  read_switch=switch)):
+                return detail
+        many = ["main"] + [f"b{i}" for i in range(100)]
+        bad_text = workflow(
+            "permissions: {}", "jobs:", "  a:", "    runs-on: ubuntu-latest",
+            "    permissions:", "      statuses: write")
+        if (detail := refused(
+                "second branch page", {"b99": {".github/workflows/w.yml": bad_text}},
+                branches=many, want=["statuses: write", "b99"],
+                branch="b99", file=".github/workflows/w.yml")):
+            return detail
+
+        # 15. More read-token refusals.
+        for label, switch, want, minted_count in (
+                ("read token 422", "422", ["422"], 0),
+                ("read token 301", "301", ["301"], 0),
+                ("widen and delete307", "widen-delete307",
+                 ["the revocation request failed"], 1),
+                ("delete500", "delete500", ["revocation", "500"], 1)):
+            reset({})
+            self.stub.check_switch = switch
+            code, out, err = self.run_main(
+                ["token", "--role", "lane", "--repository", "nifeos/example"])
+            if code != 1 or out or self.cache_files():
+                return f"{label}: exits {code}, stdout {out!r}: {err.strip()}"
+            for text in want:
+                if text not in err:
+                    return f"{label}: stderr lacks {text!r}: {err.strip()}"
+            if len(self.stub.bodies) != 1 or len(self.stub.minted) != minted_count:
+                return f"{label}: a real token was minted"
+
+        # 16. Usage faults and the stub's JWT checks.
+        for argv in ([], ["--selftest", "x"], ["apps", "x"], ["check-config", "x"],
+                     ["token", "--role", "lane"], ["identity"], ["bogus"],
+                     ["token", "--role", "lane", "--repository", "nifeos/example",
+                      "--bogus"]):
+            code, out, err = self.run_main(argv)
+            if code != 2:
+                return f"usage {argv!r}: exits {code}: {err.strip()}"
+            if out:
+                return f"usage {argv!r}: stdout is {out!r}"
+
+        def raw_b64(data):
+            return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+        def enc(obj):
+            return raw_b64(json.dumps(obj, separators=(",", ":")).encode())
+
+        claim_cases = [
+            ("abc", "not a JWT"),
+            (raw_b64(b"x") + "." + raw_b64(b"x") + "." + raw_b64(b"x"), "unreadable"),
+            (enc({"alg": "HS256"}) + "." + enc({"iss": "101"}) + ".AAAA", "not RS256"),
+            (enc({"alg": "RS256"}) + "." + enc({"iss": "999"}) + ".AAAA", "unknown issuer"),
+            (enc({"alg": "RS256"}) + "." + enc({"iss": "101"}) + ".AAAA", "bad signature"),
+        ]
+        for token_text, want in claim_cases:
+            claims, problem = self.stub.claims(token_text)
+            if claims is not None or problem != want:
+                return f"claims {want}: got ({claims!r}, {problem!r})"
+        reset({})
         return None
 
     def check_no_secret(self):

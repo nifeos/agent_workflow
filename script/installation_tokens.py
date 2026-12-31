@@ -175,8 +175,8 @@ _CONTROL = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f\u2028\u2029\ufeff]")
 _DOUBLE_QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
 _SINGLE_QUOTED = re.compile(r"'(?:[^']|'')*'")
 _CANONICAL_USES = re.compile(re.escape(AGENT_REVIEW_WORKFLOW) + r"@[0-9a-f]{40}")
-_TREE_MODES = ("04" + "0000", "4" + "0000")
-_BLOB_MODES = ("10" + "0644", "10" + "0755")
+_TREE_MODES = ("040000", "40000")
+_BLOB_MODES = ("100644", "100755")
 
 
 class ConfigError(Exception):
@@ -845,8 +845,6 @@ def _parse_with_block(value, following, key_col, key_line):
         for offset, line in enumerate(following):
             if not _blank_or_comment(line):
                 raise _WorkflowSyntaxError(key_line + 2 + offset, "unexpected indentation")
-        if value[:1] in ("[", "|", ">", "\"", "'"):
-            raise _WorkflowSyntaxError(key_line + 1, "with: is not {} or a block mapping")
         if value[:1] != "{":
             raise _WorkflowSyntaxError(key_line + 1, "with: is not {} or a block mapping")
         end = _scan_flow(value, key_line + 1)
@@ -981,8 +979,8 @@ def _parse_jobs(lines, i, jobs_col):
 
 def _parse_workflow(text):
     """Screen and read one workflow file's permissions and jobs, or raise `_WorkflowSyntaxError`."""
-    text = text.replace("\r\n", "\n")
     _screen_workflow(text)
+    text = text.replace("\r\n", "\n")
     lines = text.split("\n")
     i = 0
     n = len(lines)
@@ -1147,7 +1145,7 @@ def _canonical_job(default_branch, files):
     return _job_snapshot(workflow, job)
 
 
-def _check_branch(branch, files, canonical, is_default):
+def _check_branch(branch, files, canonical):
     """Evaluate every job of every workflow file on one branch; raise on the first refusal."""
     for path in sorted(files):
         workflow = files[path]
@@ -1179,7 +1177,10 @@ def _read_json(client, config, token, path, what, guard=None):
     """One GET with the read token; return its JSON body, or raise `MintError` naming `what`."""
     if guard is not None:
         guard()
-    status, raw = _request(client, "GET", f"{config.api}{path}", token=token)
+    try:
+        status, raw = _request(client, "GET", f"{config.api}{path}", token=token)
+    except MintError as error:
+        raise MintError(f"{what}: {error}") from None
     if status != 200:
         raise MintError(_status_message(what, status, raw))
     body = _json(raw)
@@ -1228,7 +1229,7 @@ def _branch_workflows(client, config, token, repository, branch, sha, blobs, tre
     github_tree = _read_tree(client, config, token, repository, github["sha"], branch,
                              ".github", trees=trees, guard=guard)
     workflows = next((entry for entry in github_tree
-                      if entry["path"] in ("workflows", ".github/workflows")), None)
+                      if entry["path"] == "workflows"), None)
     if workflows is None:
         return {}
     if workflows["type"] != "tree" or workflows["mode"] not in _TREE_MODES:
@@ -1361,14 +1362,14 @@ def _workflow_check(client, config, installation, repository, now, jwt):
             client, config, token, repository, default_branch, branch_map[default_branch],
             blobs, trees=trees, guard=guard)
         canonical = _canonical_job(default_branch, default_files)
-        _check_branch(default_branch, default_files, canonical, True)
+        _check_branch(default_branch, default_files, canonical)
         for name, sha in branches:
             if name == default_branch:
                 continue
             state["branch"] = name
             files = _branch_workflows(client, config, token, repository, name, sha,
                                       blobs, trees=trees, guard=guard)
-            _check_branch(name, files, canonical, False)
+            _check_branch(name, files, canonical)
     except BaseException as error:
         failure = error
     revoke_failure = None
