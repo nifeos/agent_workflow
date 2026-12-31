@@ -232,3 +232,11 @@ seats max
 seats max
 seats max
 seats max
+pass edges read once
+pass shared edges read once
+pass test 4 reads ready issues in one call
+pass test 4 broken batch falls back to single reads
+pass split-query moves keeps login fields with the login
+pass probe login query matches the App query
+pass probe one answer is not startable
+pass probe same issue in both answers is startable
