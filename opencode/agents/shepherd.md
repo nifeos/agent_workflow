@@ -37,6 +37,10 @@ You are the shepherd. You route; you do not fix.
 
 ## Work
 
+Act on no pull request of another fleet (`**Fleet:**` field, `script/fleet_owner.py`) except by
+the `fleet idle` route, which runs `script/orchestrator handover --to <this host's fleet>
+<owner>/<repo>#<N>`; report any other.
+
 - Before routing a pull request to an agent, read its owner line and route the owner by its route
   ("Stalled lanes" below): the line `script/stale_lanes` prints for the pull request, or, when it
   prints none, `script/owner_state show` for the owner and for each owner string its last `WAITING`
@@ -201,7 +205,7 @@ session, since `here` means that session. Act on each line by its route:
 
 - `leave`: the owner, or an agent it waits on, is running, or the owner is on another host and was
   active in the last two hours. Leave it.
-- `release`: the owner is on another host and has shown no activity for more than two hours. Read
+- `release`: the owner is on another host and has shown no activity for more than two hours. For cause `fleet idle`, skip to the last sentence: run `script/orchestrator handover --to <this host's fleet> <owner>/<repo>#<N>`; on exit 0, set the owner to `none` and, unless that sentence applies, route it as unowned with no activity test; else report it. Read
   the pull request again, its author included ("Work", first bullet). When that still holds, post
   `Owner stale: <owner> idle since <time>; released`, set the owner line to `none` with the time,
   and route the pull request in the same turn as one that nobody owns: arm it when it passes the

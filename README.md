@@ -2272,6 +2272,13 @@ is listed, and only a trusted author's `WAITING` line counts. The shepherd's hou
 of these routes, only `new-lane` and `release` release an owner line. Private repositories are left
 out. `--repository <owner>/<repo>` reads that repository only.
 
+A pull request whose lane line names another fleet is skipped unless no open pull request of that
+fleet, by a trusted author, has activity or an owner `since` later than 120 minutes before now
+(`ACTIVITY_MINUTES` of `script/orchestrator_handover.py`); it is then listed `release (fleet idle)`,
+never when armed, in its merge queue or held. With `--repository` no `fleet idle` line is listed.
+On that route the shepherd runs `script/orchestrator handover --to <this host's fleet>
+<owner>/<repo>#<N>` before its own writes, and acts on no other pull request of another fleet.
+
 The route comes from the state of the owner, and of each owner string its `WAITING` reason names,
 as `script/owner_state show` gives it on this machine ("Owner state"): `leave` while one of them
 is running, `resume` for an owner idle in the caller's own session, `new-lane` for an owner that
@@ -2281,7 +2288,8 @@ answered, `sonnet` for an owner `none` whose pull request proves a Sonnet senior
 an owner `none` whose newest wait is an unanswered `plan-review` or `final-review` wait,
 `junior-start` for an owner that is the junior of a hand-off waiting on this machine, `arm` for a
 ready pull request nobody armed, `release` for an owner on another host that has gone stale (a live
-one there reads `leave`), and `orchestrator` for everything else, including an owner running for
+one there reads `leave`) or for a pull request of another fleet whose fleet is idle (`fleet idle`),
+and `orchestrator` for everything else, including an owner running for
 longer than `--running-minutes` (default 180), since an end event can be lost. An answered review
 wait prints `answered` before `waiting` and routes `new-lane` when its owner has ended or is
 `none`, unless the pull request is ready to arm, which routes `arm`. The rules are at the top of the

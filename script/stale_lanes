@@ -54,6 +54,12 @@ listed while it can still move: it has a merge-queue entry, or auto-merge is set
 head is running or `mergeStateStatus` is CLEAN or UNKNOWN. Any other armed one, such as one in
 conflict, needs a mover, so its remote owner is judged like any other.
 
+A pull request of another fleet (`**Fleet:**`, `script/fleet_owner.py`) is skipped, except that when
+its fleet is idle and it is not armed, in its merge queue or held, it is listed with route
+`release` and cause `fleet idle`. Its fleet is idle when no open pull request of that fleet, by a
+trusted author, has activity or an owner `since` later than 120 minutes before now, by
+`orchestrator_handover.newest`. `--repository` lists no `fleet idle` line.
+
 It prints one line per listed pull request, the longest idle first (then by `<owner>/<repo>#<N>`):
 
     <owner>/<repo>#<N> <owner string> idle <minutes>m <route> (<cause>) waiting <reason>
@@ -61,7 +67,7 @@ It prints one line per listed pull request, the longest idle first (then by `<ow
 
 `<route>` is one of `leave`, `resume`, `junior-start`, `sonnet`, `review`, `release`, `arm`,
 `new-lane` and `orchestrator`, picked by "THE ROUTES" below from the state of the owner and of each
-owner string its `WAITING` reason names.
+owner string its `WAITING` reason names; `release` is also given for `fleet idle`.
 
 `<reason>` is the text after `WAITING ` on the last line that states one (below) in the newest of
 the last 100 comments and the last 100 reviews, read together in time order, that states one and
@@ -184,7 +190,9 @@ parse_owner_since, last_activity, remote_owner_state, is_held, is_armable and li
 provisional, minted 2026-12-22 (UTC) by lane/328-remote-owner-arm (#439). newest_review_time,
 review_unread, waits_for_sonnet, load_sonnet_fallback, junior_state, --repository and the `sonnet`
 route word: provisional, minted 2026-12-23 (UTC) by lane/451-seat-first. `names_itself` and
-SELF_WAIT: provisional, minted 2026-12-26 (UTC) by lane/720-mechanical-arm.
+SELF_WAIT: provisional, minted 2026-12-26 (UTC) by lane/720-mechanical-arm. The parameters
+`fleet_time`, `foreign`, `fleet_idle` and `repository`, and the word `fleet idle`: provisional,
+minted 2026-12-30 (UTC) by lane/919-fleet-scope.
 
 # THE API CONTRACT
 
@@ -207,6 +215,8 @@ It shares one API budget with every agent and script on the account, so:
    --json`, which has no `mergeQueueEntry`. When an idle pull request has an owner line, when one
    that looks ready to arm does, or when one with a remote owner has any comment or review, it also
    makes one member-list read for each trusted organization, once per run.
+   The fleet activity that `fleet idle` reads comes from those same nodes, with no further GitHub
+   read.
 2. It does not poll and does not loop on a timer: it runs once and exits.
 3. It reads the owner state from this machine's files, with no network call, and changes nothing.
 
@@ -238,7 +248,10 @@ ignored. A pull request by any other author is not listed, even one that a membe
 routed by hand. An edit of the body after a review lands, by anyone and for any reason, hides an
 answered wait whose owner is `none`, and a STOP that the review followed. A STOP that 100 newer
 comments follow is not read. A Sonnet senior's junior that ran on another host reads as unknown, so
-its lane is not listed here.
+its lane is not listed here. A fleet is idle by the activity of its open pull requests of trusted
+authors in public repositories only, so activity in a private repository does not keep a fleet
+active, and with `--repository` no foreign pull request is listed. The activity is the handover
+module's, so a handover's own body edit counts.
 """
 
 import contextlib
@@ -594,7 +607,7 @@ def parse_state_line(owner, line):
 
 def route(owner, owner_state, waited, running_minutes, reason=None, answered=False,
           hand_off=None, remote=False, stale_remote=False, arm=False, sonnet=False,
-          set_aside=None):
+          set_aside=None, fleet_idle=False):
     """`(route, cause)` for one owner, by the rules of "THE ROUTES".
 
     `owner_state` is `(state, minutes, here, top_level)`; `waited` a list of
@@ -604,9 +617,13 @@ def route(owner, owner_state, waited, running_minutes, reason=None, answered=Fal
     session whose hand-off waits for this owner and pull request, or None, and `set_aside` the
     session of this owner whose hand-off was set aside, or None. `remote` and
     `stale_remote` are from `remote_owner_state`, and `arm` is true when the pull request is
-    ready to arm; `sonnet` is true when it waits for a Sonnet senior.
+    ready to arm; `sonnet` is true when it waits for a Sonnet senior; `fleet_idle` is true for a
+    pull request of another fleet whose fleet is idle, which routes `release` with cause
+    `fleet idle` before every other rule.
     """
     state, minutes, here, top_level = owner_state
+    if fleet_idle:
+        return ('release', 'fleet idle')
     if arm and not stale_remote:
         return ('arm', 'ready clean unarmed')
     for name, (wstate, wminutes, _, _) in waited:
@@ -730,9 +747,10 @@ def is_armable(node):
             and not is_held(node))
 
 
-def assess(node, now, minutes, local_host=None):
+def assess(node, now, minutes, local_host=None, fleet_time=None, foreign=False):
     """One search node judged at `now`, as None or
-    `(target, owner, idle, reason, waited, answered, remote, stale_remote, arm, sonnet)`.
+    `(target, owner, idle, reason, waited, answered, remote, stale_remote, arm, sonnet,
+    fleet_idle)`.
 
     A node is skipped when it carries no number, when its owner line names no owner, when it has
     no head commit, when it is armed, can still move and has a remote owner, and when its author
@@ -756,6 +774,13 @@ def assess(node, now, minutes, local_host=None):
     `waited_owners` of the uncut line the reason comes from. The reason is `cut_reason` of that line
     and never carries an ` answered` suffix; `answered` is the boolean `waiting_state` returns,
     measured against the body's time for a body wait.
+
+    A `foreign` node (only `collect` passes it) is one of another fleet. It is skipped when
+    `fleet_time` is not None and under `REMOTE_MINUTES` old, when it has a merge-queue entry or
+    auto-merge, or when `is_held` is true; otherwise its idle time comes from `fleet_time`, or
+    `REMOTE_MINUTES` when that is None, it keeps the trusted-author test and the edited-comment
+    and reason rules, without the quiet, arm, Sonnet or owner `none` rules, and its
+    `remote`, `stale_remote`, `arm` and `sonnet` fields are False with `fleet_idle` true.
     """
     if not node.get('number'):
         return None
@@ -766,6 +791,30 @@ def assess(node, now, minutes, local_host=None):
     if not commits:
         return None
     commit = commits[0]['commit']
+    target = f"{node['repository']['nameWithOwner']}#{node['number']}"
+    if foreign:
+        if (fleet_time is not None
+                and now - fleet_time < datetime.timedelta(minutes=REMOTE_MINUTES)):
+            return None
+        if (node.get('mergeQueueEntry') is not None or node.get('autoMergeRequest') is not None
+                or is_held(node)):
+            return None
+        last = (fleet_time if fleet_time is not None
+                else now - datetime.timedelta(minutes=REMOTE_MINUTES))
+        idle = int((now - last).total_seconds() // 60)
+        if not wait_author_trusted(node.get('author')):
+            return None
+        if edited_comment(node):
+            return (target, owner, idle, EDITED_COMMENT, [], False, False, False, False, False,
+                    True)
+        events = timed_events(node)
+        body_time = node.get('lastEditedAt') or node['createdAt']
+        line, answered = waiting_state(events, node.get('body') or '', body_time)
+        waited = waited_owners(line, owner)
+        if names_itself(line, target):
+            line, answered = SELF_WAIT, False
+        reason = cut_reason(line)
+        return (target, owner, idle, reason, waited, answered, False, False, False, False, True)
     remote, stale_remote = remote_owner_state(owner, node, commit, now, local_host)
     queued = node.get('mergeQueueEntry') is not None
     moving = checks_running(commit) or node.get('mergeStateStatus') in ('CLEAN', 'UNKNOWN')
@@ -781,11 +830,11 @@ def assess(node, now, minutes, local_host=None):
     if not wait_author_trusted(node.get('author')):
         return None
     labels = [label.get('name') for label in (node.get('labels') or {}).get('nodes') or []]
-    target = f"{node['repository']['nameWithOwner']}#{node['number']}"
     if edited_comment(node):
         if not (stale_remote or quiet) or (owner == 'none' and 'needs-architect' in labels):
             return None
-        return target, owner, idle, EDITED_COMMENT, [], False, remote, stale_remote, False, False
+        return (target, owner, idle, EDITED_COMMENT, [], False, remote, stale_remote, False, False,
+                False)
     events = timed_events(node)
     body_time = node.get('lastEditedAt') or node['createdAt']
     line, answered = waiting_state(events, node.get('body') or '', body_time)
@@ -813,7 +862,8 @@ def assess(node, now, minutes, local_host=None):
                     or not review_unread(newest_review_time(events), body_time, now, minutes)):
                 return None
     reason = cut_reason(line)
-    return target, owner, idle, reason, waited, answered, remote, stale_remote, arm, sonnet
+    return (target, owner, idle, reason, waited, answered, remote, stale_remote, arm, sonnet,
+            False)
 
 
 def format_line(stalled):
@@ -831,26 +881,34 @@ def format_line(stalled):
     return line
 
 
-def collect(fetch, now, minutes, states, running_minutes, hand_offs=dict, local_host=None):
+def collect(fetch, now, minutes, states, running_minutes, hand_offs=dict, local_host=None,
+            repository=None):
     """Every listed tuple from all pages `fetch` serves, sorted by `(-idle, target)`.
 
     `fetch(after)` takes a cursor (None for the first page) and returns the `data` object of one
     search page, or raises `RuntimeError`. The first page's `issueCount` above 1000 earns one line
-    on stderr, since only the first 1000 are read. Each node is passed to `assess`, a None node is
-    skipped, and `pageInfo` is followed until it has no next page.
+    on stderr, since only the first 1000 are read. Every page is read into a list before any node
+    is judged. A None node is skipped, and `pageInfo` is followed until it has no next page.
+
+    `local_host` is this machine's short hostname; with None no owner reads as remote and no node
+    is foreign. A node is foreign when `fleet_owner.fleet_of` of its body, with `local_host`
+    lowercased, is not that fleet. With `local_host` not None and `repository` None, the newest
+    activity of each foreign fleet is read first over all nodes of trusted authors, by
+    `orchestrator_handover.newest`, and a foreign node is passed to `assess` with that time as
+    `fleet_time` and `foreign=True`; a local node is passed neither keyword. With `repository` not
+    None no foreign node is judged and no `fleet idle` line is listed, since one repository cannot
+    tell whether a fleet is idle. All other arguments and the `states` call stay as they were.
 
     After gathering, `states(owners, now)` is called once, and not at all when nothing is listed,
     with the sorted distinct owner strings among the owners and their waited lists. It returns a
     dict from owner string to `(state, minutes, here, top_level)`; a missing key reads
     `('unknown', None, False, False)`. Each result becomes
     `(target, owner, idle, reason, route, cause, answered)`, the reason and the answered flag
-    passed to `route` for rule 5, and the `sonnet` flag with them. `hand_offs()` gives the
-    hand-offs that wait on this
-    machine, a dict from `(owner string, pull request)` to the session, and those set aside there
-    from `(owner string, None)`. `local_host` is this
-    machine's short hostname; with None no owner reads as remote.
+    passed to `route` for rule 5, and the `sonnet` and `fleet_idle` flags with them. `hand_offs()`
+    gives the hand-offs that wait on this machine, a dict from `(owner string, pull request)` to
+    the session, and those set aside there from `(owner string, None)`.
     """
-    stalled = []
+    nodes = []
     after = None
     first = True
     while True:
@@ -859,16 +917,49 @@ def collect(fetch, now, minutes, states, running_minutes, hand_offs=dict, local_
             print(f'stale_lanes: the search found {search["issueCount"]} pull requests; '
                   'only the first 1000 are read', file=sys.stderr)
         first = False
-        for node in search['nodes']:
-            if node is None:
-                continue
-            result = assess(node, now, minutes, local_host)
-            if result is not None:
-                stalled.append(result)
+        nodes.extend(search['nodes'])
         info = search['pageInfo']
         if not info['hasNextPage']:
             break
         after = info['endCursor']
+    fleet_owner = handover = None
+    local = None
+    if local_host is not None:
+        fleet_owner = load_beside('fleet_owner.py')
+        handover = load_beside('orchestrator_handover.py')
+        local = local_host.lower()
+
+    def foreign(node):
+        return (local is not None
+                and fleet_owner.fleet_of(node.get('body') or '', local) != local)
+
+    fleet_times = {}
+    if local is not None and repository is None:
+        proxy = types.SimpleNamespace(parse_time=parse_time,
+                                      parse_owner_since=parse_owner_since)
+        for node in nodes:
+            if node is None or not foreign(node):
+                continue
+            if not wait_author_trusted(node.get('author')):
+                continue
+            fleet = fleet_owner.fleet_of(node.get('body') or '', local)
+            when = handover.newest(node, proxy, wait_author_trusted)
+            if when is not None and (fleet not in fleet_times or when > fleet_times[fleet]):
+                fleet_times[fleet] = when
+    stalled = []
+    for node in nodes:
+        if node is None:
+            continue
+        if foreign(node):
+            if repository is not None:
+                continue
+            fleet = fleet_owner.fleet_of(node.get('body') or '', local)
+            result = assess(node, now, minutes, local_host,
+                            fleet_time=fleet_times.get(fleet), foreign=True)
+        else:
+            result = assess(node, now, minutes, local_host)
+        if result is not None:
+            stalled.append(result)
     if not stalled:
         return []
     owners = sorted({item[1] for item in stalled}
@@ -878,13 +969,13 @@ def collect(fetch, now, minutes, states, running_minutes, hand_offs=dict, local_
     unknown = ('unknown', None, False, False)
     routed = []
     for (target, owner, idle, reason, waited, answered, remote, stale_remote,
-         arm, sonnet) in stalled:
+         arm, sonnet, fleet_idle) in stalled:
         waited_states = [(name, known.get(name, unknown)) for name in waited]
         route_name, cause = route(owner, known.get(owner, unknown), waited_states,
                                   running_minutes, reason=reason, answered=answered,
                                   hand_off=waiting.get((owner, target)), remote=remote,
                                   stale_remote=stale_remote, arm=arm, sonnet=sonnet,
-                                  set_aside=waiting.get((owner, None)))
+                                  set_aside=waiting.get((owner, None)), fleet_idle=fleet_idle)
         routed.append((target, owner, idle, reason, route_name, cause, answered))
     return sorted(routed, key=lambda item: (-item[2], item[0]))
 
@@ -1052,7 +1143,8 @@ def main(argv):
             return live_fetch(after, repository)
     try:
         stalled = collect(fetch, datetime.datetime.now(datetime.timezone.utc), minutes,
-                          live_states, running_minutes, live_hand_offs, live_host())
+                          live_states, running_minutes, live_hand_offs, live_host(),
+                          repository=repository)
     except ReviewTrustUnread as error:
         print(f'stale_lanes: {error}', file=sys.stderr)
         return 2
@@ -1154,7 +1246,7 @@ def selftest():
 
     def stalled(value, reason, waited=(), answered=False):
         return (target, 'claude-code@anvil/a1', value, reason, list(waited), answered,
-                False, False, False, False)
+                False, False, False, False, False)
 
     def st(state_name, minutes=None, here=False, top_level=False):
         return (state_name, minutes, here, top_level)
@@ -1252,7 +1344,7 @@ def selftest():
     check(10, 'a released lane that waits on its own orchestrator', assess(node(
         body='**Lane:** `lane/x` · **Owner:** `none` since 2026-12-13T09:00Z\n'
              '\nWAITING nifeos/nife#1 on orchestrator\n'), now, 20),
-        ('nifeos/nife#1', 'none', 60, SELF_WAIT, [], False, False, False, False, False))
+        ('nifeos/nife#1', 'none', 60, SELF_WAIT, [], False, False, False, False, False, False))
     check(10, 'an owner none self wait routes to the orchestrator',
           route('none', st('ended', 5), [], 180, reason=SELF_WAIT),
           ('orchestrator', SELF_WAIT))
@@ -1531,11 +1623,11 @@ def selftest():
     check(27, 'owner none with an unanswered plan review', assess(node(
         body=none_body + '\nWAITING plan-review on nifeos/nife#1\n'), now, 20),
         ('nifeos/nife#1', 'none', 60, 'plan-review on nifeos/nife#1', [], False,
-           False, False, False, False))
+           False, False, False, False, False))
     check(27, 'a bare none with an unanswered plan review', assess(node(
         body=none_body.replace('`none`', 'none') + '\nWAITING plan-review on nifeos/nife#1\n'),
         now, 20), ('nifeos/nife#1', 'none', 60, 'plan-review on nifeos/nife#1', [], False,
-                   False, False, False, False))
+                   False, False, False, False, False))
     check(27, 'owner none with another wait', assess(node(
         body=none_body + '\nWAITING blocked on x\n'), now, 20), None)
     check(27, 'needs-architect with owner none', assess(node(
@@ -1605,7 +1697,7 @@ def selftest():
           assess(wording, now, 20),
           ('nifeos/nife#1', 'none', 60,
            'plan-review on nifeos/nife#1, round 3 findings answered', [], False,
-           False, False, False, False))
+           False, False, False, False, False))
     check(34, 'and it still routes to a reviewer', route(
         'none', st('ended', 5), [], 180,
         reason='plan-review on nifeos/nife#1, round 3 findings answered'),
@@ -1618,7 +1710,7 @@ def selftest():
                                     '2026-12-13T10:00:00Z')]})
     check(35, 'a review older than the body edit does not answer', assess(body_wait, now, 20),
           ('nifeos/nife#1', 'none', 60, 'plan-review on nifeos/nife#1', [], False,
-           False, False, False, False))
+           False, False, False, False, False))
 
     body_answered = node(
         body=owner_line + '\nWAITING plan-review on nifeos/nife#1\n',
@@ -1781,7 +1873,7 @@ def selftest():
                 heading, at, stranger)]}}), now, 20)
         check(43, f'on owner none the wait still routes to a reviewer: {form}',
               unowned, ('nifeos/nife#1', 'none', 60, final, [], False, False, False, False,
-                        False))
+                        False, False))
         check(43, f'on owner none the wait still routes to a reviewer: route, {form}',
               route('none', st('unknown'), [], 180, reason=final, answered=False),
               ('review', 'waiting final-review'))
@@ -1887,7 +1979,8 @@ def selftest():
             ('the reviewer App', app, False), ('another bot', smelter, False),
             ('a user named like the agents App', look_alike, False),
             ('a member', calef, True), ('the agents App', agents_app, True)):
-        unowned = ('nifeos/nife#1', 'none', 60, final, [], False, False, False, False, False)
+        unowned = ('nifeos/nife#1', 'none', 60, final, [], False, False, False, False, False,
+                   False)
         for where, got, want in (
                 ('a named owner', node(author=author), stalled(60, None)),
                 ('owner none, wait in the body', node(author=author, body=none_wait), unowned),
@@ -1933,7 +2026,12 @@ def selftest():
         return [format_line(item) for item in collect(
             lambda after: page, now, 20, lambda owners, when: {}, 180, dict, 'anvil')]
 
-    remote_line = owner_line.replace('@anvil/', '@patagonia/')
+    remote_line = (owner_line.replace('**Owner:**', '**Fleet:** `anvil` · **Owner:**')
+                   .replace('@anvil/', '@patagonia/'))
+
+    def foreign_line(owner='none', fleet='patagonia', since='2026-12-13T09:00Z'):
+        return (f'**Lane:** `lane/x` · **Fleet:** `{fleet}` · **Owner:** `{owner}` '
+                f'since {since}\n')
 
     def far(body=remote_line, committed='2026-12-13T09:30:00Z', **kw):
         """A node whose owner is on another host."""
@@ -1988,6 +2086,55 @@ def selftest():
         remote_line.replace('2026-12-13T09:00Z', '2026-99-99T99:99Z'))), by_remote(150, unread))
     check(50, "a fork's owner line is not read as remote", listed(far(isCrossRepository=True)),
           by_remote(150, unread))
+
+    def collected(values, **kw):
+        page = {'search': {'issueCount': len(values), 'nodes': values,
+                           'pageInfo': {'hasNextPage': False}}}
+        return [format_line(item) for item in collect(
+            lambda after: page, now, 20, lambda owners, when: {}, 180, dict, 'anvil', **kw)]
+
+    fleet_idle = 'release (fleet idle)'
+    check(60, 'a foreign lane with owner none and an idle fleet',
+          listed(far(body=foreign_line(), committed='2026-12-13T09:30:00Z')),
+          [f'nifeos/nife#1 none idle 150m {fleet_idle}'])
+    check(60, 'a foreign lane with a remote owner and an idle fleet',
+          listed(far(body=foreign_line('claude-code@patagonia/a1'),
+                     committed='2026-12-13T09:30:00Z')),
+          [f'nifeos/nife#1 claude-code@patagonia/a1 idle 150m {fleet_idle}'])
+    other = node(number=2, body='**Lane:** `lane/y` · **Fleet:** `patagonia`\n')
+    quiet = node(number=1, body=foreign_line(), committedDate='2026-12-13T09:00:00Z')
+    check(60, 'a quiet foreign lane of a fleet active 30 minutes ago',
+          collected([quiet, node(number=2, body=other['body'],
+                                 committedDate='2026-12-13T11:30:00Z')]), [])
+    check(60, 'a quiet foreign lane of a fleet idle exactly 120 minutes',
+          collected([quiet, node(number=2, body=other['body'],
+                                 committedDate='2026-12-13T10:00:00Z')]),
+          [f'nifeos/nife#1 none idle 120m {fleet_idle}'])
+    check(60, 'a quiet foreign lane of a fleet idle 119 minutes',
+          collected([quiet, node(number=2, body=other['body'],
+                                 committedDate='2026-12-13T10:01:00Z')]), [])
+    check(60, 'a foreign lane of an idle fleet, armed',
+          listed(far(body=foreign_line(), committed='2026-12-13T09:30:00Z',
+                     autoMergeRequest=armed)), [])
+    check(60, 'a foreign lane of an idle fleet, in the merge queue',
+          listed(far(body=foreign_line(), committed='2026-12-13T09:30:00Z',
+                     mergeQueueEntry={'state': 'QUEUED'})), [])
+    for name in sorted(HOLD_LABELS):
+        check(60, f'a foreign lane of an idle fleet, label {name}',
+              listed(far(body=foreign_line(), committed='2026-12-13T09:30:00Z',
+                         labels={'nodes': [{'name': name}]})), [])
+    check(60, 'a foreign lane of an idle fleet, a holding body line',
+          listed(far(body=foreign_line() + 'Blocked-by: nifeos/nife#9\n',
+                     committed='2026-12-13T09:30:00Z')), [])
+    foreign_idle = node(body=foreign_line(), committedDate='2026-12-13T09:30:00Z')
+    check(60, 'with --repository a foreign lane is not listed',
+          collected([foreign_idle], repository='nifeos/nife'), [])
+    check(60, 'without --repository the same foreign lane is listed',
+          collected([foreign_idle]),
+          [f'nifeos/nife#1 none idle 150m {fleet_idle}'])
+    check(60, 'fleet idle routes release before arm',
+          route('none', st('ended', None), [], 180, arm=True, fleet_idle=True),
+          ('release', 'fleet idle'))
 
     to_arm = ['nifeos/nife#1 none idle 5m arm (ready clean unarmed)']
     label = 'ready, clean and unarmed is routed to arm'
@@ -2168,7 +2315,7 @@ def selftest():
                 timelineItems={'nodes': [relabel(on('10:20'))] if events is None else events},
                 **kw)
 
-        ruled = ('nifeos/nife#1', 'none', 60, final, [], False, False, False, False, False)
+        ruled = ('nifeos/nife#1', 'none', 60, final, [], False, False, False, False, False, False)
         check(59, 'a labeler relabel after a ruled Ask',
               assess(ruled_lane(), now, 20), ruled)
         check(59, 'a relabel with no ruling still holds',
