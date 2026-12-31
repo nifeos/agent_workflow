@@ -712,19 +712,19 @@ middle with no standing result object gives the same line (BUGS), so read the pu
 
 THE CLAUDE LOGIN. A refused Claude Code login, whose text names `failed to authenticate`,
 `claude code login is held` or `please run /login`, puts a hold in `claude-login.json` beside the
-orchestrator's state file (`script/claude_login.py`). While it stands, `start`, `continue`,
-`drain` and `junior-start` of a Claude Code model refuse with exit 2 and one line, `Claude Code
+orchestrator's state file (`script/claude_login.py`). While it stands, `start`, `drain` and
+`junior-start` of a Claude Code model refuse with exit 2 and one line, `Claude Code
 login is held since <time>; script/opencode_junior claude-probe asks it again`, before a session,
 row, queue entry or admission; `drain` drops a held queued Claude start and goes on with the queue.
 A login refusal records the hold for a foreground reviewer and a detached senior alike.
 `claude-probe` asks the login now with one tiny Haiku `claude -p` turn with no tools; a refused
 probe costs no tokens, and an answered one is one tiny Haiku turn. It prints `claude-login answers`
 and exits 0, or `claude-login held since <time>` or `claude-login unknown` and exits 1; an answer
-ends a standing hold. The names `CLAUDE_LOGIN_PATH`, `load_claude_login`, `ClaudeLoginHeld`,
-`refuse_claude_login`, `note_claude_login`, `CLAUDE_PROBE_MODEL`, `CLAUDE_PROBE_PROMPT`,
-`CLAUDE_PROBE_SECONDS`,
-`run_claude_probe`, `claude-probe`, `claude-login.json`, `claude-login` and `selftest_claude_login`
-are provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1082.
+ends a standing hold. A retired probe model reads as unknown. The names `CLAUDE_LOGIN_PATH`,
+`load_claude_login`, `ClaudeLoginHeld`, `refuse_claude_login`, `note_claude_login`,
+`CLAUDE_PROBE_MODEL`, `CLAUDE_PROBE_PROMPT`, `CLAUDE_PROBE_SECONDS`, `run_claude_probe`,
+`claude-probe`, `claude-login.json`, `claude-login` and `selftest_claude_login` are provisional,
+minted 2026-12-30 (UTC) in nifeos/agent_workflow#1082.
 
 THE SONNET SENIOR (nifeos/agent_workflow#418). A lane whose pull request carries
 `STOP sonnet-fallback` moves to a Claude Sonnet senior, and `start --agent senior-engineer|lane
@@ -1630,7 +1630,7 @@ CLAUDE_CODE_MODELS = {CLAUDE_OPUS: 'claude-opus-5-6', CLAUDE_OPUS_FALLBACK: 'cla
 CLAUDE_SETTINGS = {'switchModelsOnFlag': False}
 # The model, prompt and time limit of the login probe.
 # Names: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1082.
-CLAUDE_PROBE_MODEL = 'claude-haiku-4-5-20251001'
+CLAUDE_PROBE_MODEL = 'claude-haiku-5-5'
 CLAUDE_PROBE_PROMPT = 'Reply with OK.'
 CLAUDE_PROBE_SECONDS = 60
 # The models this launcher runs, keyed by the opencode model it passes, and the parts of each
@@ -5788,7 +5788,8 @@ def run_claude_probe(args):
         command = [binary, '-p', '--output-format', 'json', '--model', CLAUDE_PROBE_MODEL,
                    '--max-turns', '1', '--tools', '', '--no-session-persistence',
                    '--permission-mode', 'dontAsk', '--setting-sources', 'user',
-                   '--strict-mcp-config', '--settings', json.dumps(CLAUDE_SETTINGS)]
+                   '--strict-mcp-config', '--settings',
+                   json.dumps(dict(CLAUDE_SETTINGS, disableAllHooks=True))]
         try:
             result = subprocess.run(command, input=CLAUDE_PROBE_PROMPT, capture_output=True,
                                     text=True, timeout=CLAUDE_PROBE_SECONDS, cwd=scratch,

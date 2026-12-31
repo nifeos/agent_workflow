@@ -12385,11 +12385,13 @@ def selftest_claude_login(expect):
         put(minutes=5)
         r = f.launcher('claude-probe', FAKE_CLAUDE_OUT=good_result)
         argv = f.text('args').splitlines()
-        wanted = ['-p', '--model', CLAUDE_PROBE_MODEL, '--max-turns', '1', '--tools',
+        wanted = ['-p', '--model', 'claude-haiku-5-5', '--max-turns', '1', '--tools',
                   '--no-session-persistence']
+        settings = (json.loads(argv[argv.index('--settings') + 1])
+                    if '--settings' in argv else None)
         expect('claude login: the probe asks at haiku with no tools',
-               (r.returncode, all(word in argv for word in wanted)),
-               (0, True))
+               (r.returncode, all(word in argv for word in wanted), settings),
+               (0, True, {'switchModelsOnFlag': False, 'disableAllHooks': True}))
 
         r = f.launcher('claude-probe', OPENCODE_JUNIOR_LAUNCHED='1',
                        FAKE_CLAUDE_OUT=good_result)

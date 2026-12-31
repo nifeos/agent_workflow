@@ -18,7 +18,9 @@ is held` or `please run /login`, compared in lower case. Any other refusal makes
 
 BUGS. No lock guards the file, so of two writes at one moment one is lost. A time is kept to the
 second. If Claude Code changes its wording for a refused login, the hold is not written and the
-start fails as it did before.
+start fails as it did before. No self-test or run has shown that the real Claude Code stops the
+user's hooks for `disableAllHooks`, so a probe may still add an agent ledger row and an owner
+record.
 
 Name: provisional, minted 2026-12-30 (UTC) by lane/1082-claude-login in
 nifeos/agent_workflow#1082: `claude_login`, `FILE_NAME`, `TIME_FORMAT`, `LOGIN_TEXT`, `HOLD_TEXT`,
