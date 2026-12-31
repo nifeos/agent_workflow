@@ -77,7 +77,8 @@ issue; a pull request that only cites an issue without saying `Part of` or closi
 served by the status updates; when `deps.py` cannot be loaded, as on Python 3.9 before `tomllib`,
 `given_up` leaves the status as it is; `given_up` sees a `Part of` pull request only when it is a
 lane's (its body opens with `**Lane:**`), so it can set `Todo` after such a part merged outside a
-lane, or while one is open; prose such as `no part of #N` counts as a part; a run of backticks
+lane, or while one is open, and the daily check has the same limit; prose such as `no part of #N`
+counts as a part; a run of backticks
 with no matching run removes the rest of the body, so a later `Part of` is lost; the ledger label
 is the default `repo-ledger`, though a setting can change it; `Part of` with the number of a pull
 request, or of an issue whose viewer cannot set its status, records the status as unavailable
@@ -764,6 +765,13 @@ def check(settings, trusted=None, run=None, now=None, dry=False, graph=None, act
         graph = deps_module.waiting_graph(settings, trusted=trusted, run=runner)
     if not isinstance(graph, dict) or not isinstance(graph.get('issues'), dict):
         raise Failure('the waiting graph is unread')
+    active = {str(ref).lower() for ref in active_refs}
+    issues = sorted(graph['issues'].values(), key=lambda issue: str(issue['ref']).lower())
+    if not dry:
+        for issue in issues:
+            if issue.get('status') in (BACKLOG, TODO) \
+                    and str(issue['ref']).lower() not in active:
+                forget_replaced(str(issue['ref']))
     triage = load_repo_script('triage')
 
     def malformed():
@@ -894,13 +902,6 @@ def check(settings, trusted=None, run=None, now=None, dry=False, graph=None, act
     if count != len(seen):
         raise incomplete()
 
-    active = {str(ref).lower() for ref in active_refs}
-    issues = sorted(graph['issues'].values(), key=lambda issue: str(issue['ref']).lower())
-    if not dry:
-        for issue in issues:
-            if issue.get('status') in (BACKLOG, TODO):
-                forget_replaced(str(issue['ref']))
-
     label_settings = settings.get('labels') if isinstance(settings, dict) else None
     ledger_label = (
         label_settings.get('ledger') if isinstance(label_settings, dict)
@@ -940,9 +941,16 @@ def check(settings, trusted=None, run=None, now=None, dry=False, graph=None, act
     refusal_pairs = {}
     if by_repo and deps_module is None:
         deps_module = load_deps()
+
+    def refusal_run(*args):
+        try:
+            return runner(*args)
+        except Exception as err:
+            raise deps_module.Failure(one_line(err))
+
     for repo_name, entries in by_repo.items():
         found = deps_module.read_refusals_of(
-            repo_name, [number for _key, number in entries], run=runner)
+            repo_name, [number for _key, number in entries], run=refusal_run)
         for key, number in entries:
             refusal_pairs[key] = list(found.get(number, ()))
 
@@ -2682,6 +2690,57 @@ def selftest():
                        'search=is:pr is:open', '-f', 'query=' + OPEN_PULLS_QUERY)
         assert answer == json.dumps([_open_pulls_page([])]), answer
 
+    def check_keeps_replaced_record_written_during_open_pulls():
+        class RememberingRun(_FakeRun):
+            def __call__(self, *args):
+                params = _arguments_params(args)
+                if params.get('query') == OPEN_PULLS_QUERY:
+                    remember_replaced('o/r#7', 'Backlog')
+                return super().__call__(*args)
+
+        fake = RememberingRun()
+        fake.open_pull_pages = [_open_pulls_page([])]
+        remember_replaced('o/r#8', 'Backlog')
+        result = run_check(fake, graph_issue('o/r#7'), graph_issue('o/r#8'),
+                           active_refs=('o/r#8',), refusals_of={7: []})
+        assert replaced_status('o/r#7') == 'Backlog', replaced_status('o/r#7')
+        assert replaced_status('o/r#8') == 'Backlog', replaced_status('o/r#8')
+        assert result['open'] == 2, result
+
+    def check_halves_failed_refusal_batch():
+        if sys.version_info < (3, 11):
+            return
+        deps_module = load_deps()
+        single_numbers = []
+        combined = []
+
+        def run(*args):
+            params = _arguments_params(args)
+            query = params.get('query')
+            if query == OPEN_PULLS_QUERY:
+                return json.dumps([_open_pulls_page([])])
+            if query == deps_module.REFUSALS_QUERY:
+                single_numbers.append(int(params.get('number')))
+                return json.dumps({'data': {'repository': {'issue': {
+                    'state': 'OPEN',
+                    'blockedBy': {'nodes': []},
+                    'closedByPullRequestsReferences': {'nodes': []},
+                    'timelineItems': {'nodes': []}}}}})
+            if query and 'fragment refusals on Issue' in query:
+                combined.append(query)
+                raise Failure('combined refusal read failed')
+            raise AssertionError(f'unexpected query: {query!r}')
+
+        issues = [graph_issue(f'o/r#{number}', TODO) for number in range(1, 5)]
+        with _patched('load_deps', lambda: deps_module):
+            result = check(settings_for(), trusted=trust_for('member'), run=run,
+                           now=datetime.datetime(2026, 12, 30, 12, 0,
+                                                 tzinfo=datetime.timezone.utc),
+                           graph=graph_of(*issues))
+        assert sorted(single_numbers) == [1, 2, 3, 4], single_numbers
+        assert combined, combined
+        assert result['open'] == 4 and result['corrected'] == 0, result
+
     cases = [
         ('first_work from Backlog sets In progress', first_work_from_backlog),
         ('first_work leaves In progress', first_work_leaves_in_progress),
@@ -2784,6 +2843,9 @@ def selftest():
         ('valid_check rejects invalid inputs', valid_check_invalid_inputs),
         ('status check helpers handle failures', state_helper_error_branches),
         ('host active refs and fake run error branches', host_active_refs_error_branches),
+        ('check keeps replaced records written during the open-pull read',
+         check_keeps_replaced_record_written_during_open_pulls),
+        ('check halves a failed refusal batch', check_halves_failed_refusal_batch),
     ]
 
     with tempfile.TemporaryDirectory() as temporary:
