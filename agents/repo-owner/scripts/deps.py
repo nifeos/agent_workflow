@@ -2194,6 +2194,56 @@ def selftest_body():
             broken[field]['nodes'] = [node]
             got.append(run_refusals(broken))
         cases.append((f'refusals: a malformed node of {field}', got, [(1, [])] * 4))
+    malformed_closers = (
+        {'state': 'OPEN', 'number': 5, 'isCrossRepository': True,
+         'repository': {}, 'author': {'__typename': 'User', 'login': 'stranger'}},
+        {'state': 'MERGED', 'number': 5, 'isCrossRepository': False,
+         'repository': None, 'author': {'__typename': 'User', 'login': 'stranger'}},
+    )
+    cases.append((
+        'refusals: a malformed closer is malformed',
+        ([run_refusals(answer(closers=(node,))) for node in malformed_closers]
+         + [refusal_cli(answer(closers=(node,))) for node in malformed_closers]
+         + [error_of(lambda node=node: read_refusals(
+             'o/r', 37,
+             run=lambda *a, node=node: refusals_reply(closers=(node,)),
+             trusted=trusted)) for node in malformed_closers]),
+        ([(1, [])] * 2
+         + [(1, [], ['deps.py: o/r#37: the read of test 4 is malformed'])] * 2
+         + ['o/r#37: the read of test 4 is malformed'] * 2)))
+    configured_events = (cross('Part of #37', fork=True, author='calef', branch='lane/37-x'),
+                         cross('Part of #38', fork=True, author='calef', number=39,
+                               branch='lane/38-y'))
+    configured_issue = answer(configured_events)
+    configured_calls = []
+
+    def configured_run(*args, input_text=None):
+        configured_calls.append(args)
+        if args[:2] == ('api', '--paginate'):
+            return 'calef\n'
+        if any(a.startswith('number=') for a in args):
+            return json.dumps({'data': {'repository': {'issue': configured_issue}}})
+        query = next(a for a in args if a.startswith('query='))[6:]
+        numbers = [int(n) for n in re.findall(
+            r'i(\d+):issue\(number:\1\)\{\.\.\.refusals\}', query)]
+        return json.dumps({'data': {'repository': {
+            f'i{n}': configured_issue for n in numbers}}})
+
+    configured_results, configured_member_reads = [], []
+    for call in (lambda: read_refusals('o/r', 37, run=configured_run),
+                 lambda: read_refusals_of('o/r', [37, 38], run=configured_run),
+                 lambda: read_refusals_slice('o/r', [37, 38], run=configured_run)):
+        configured_calls.clear()
+        configured_results.append(call())
+        configured_member_reads.append(
+            sum(1 for args in configured_calls if args[:2] == ('api', '--paginate')))
+    cases.append((
+        'read_refusals, read_refusals_of and read_refusals_slice load trust when none is given',
+        (configured_results, configured_member_reads),
+        ([[('o/r#38 OPEN', None)],
+          {37: [('o/r#38 OPEN', None)], 38: [('o/r#39 OPEN', None)]},
+          {37: [('o/r#38 OPEN', None)], 38: [('o/r#39 OPEN', None)]}],
+         [2, 2, 2])))
     when = '2026-12-20T00:00:00Z'
 
     def merged(number=38, repo='o/r', stamp=when):
