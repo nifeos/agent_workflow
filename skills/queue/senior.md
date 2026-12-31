@@ -161,3 +161,8 @@ line in backticks. A session a seat started on an issue stays in the issue's rep
 
 A senior that finds its own brief wrong before it ends withdraws the hand-off with
 `script/opencode_junior withdraw <session>` and hands off again.
+
+On a lane the trial of #768 picks, the senior makes the change itself and starts no junior
+(`agents/senior-engineer.md`, "Making the change itself"): it keeps the owner line while it works,
+and starts the final review. When that review has to wait, it releases the line as step 5 there
+says.
