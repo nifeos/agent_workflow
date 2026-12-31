@@ -38,5 +38,6 @@ orchestrator lines, none
 orchestrator pass.json malformed
 sonnet ended ruling wait
 sonnet ended wait
+sonnet ruling helpers
 waited_for notes a failed waiting graph read when none was read
 waited_for reads the waiting graph when none was read

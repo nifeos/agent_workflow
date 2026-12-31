@@ -178,27 +178,25 @@ senior ended with no line. The review wins, since the line still stands and the 
 the next senior, and a senior beside it would change the head that the reviewer reads. An ask that
 is held, parked or failed leaves no entry, so the senior starts in the same pass.
 
-BUGS. A session
-whose launcher died without writing its end is left to nifeos/agent_workflow#387. A `subagent` call
-that a sweep or another shepherd begins after the second ask, or on a lane that the pass has just
-returned, and a senior that has written no owner line `SUBAGENT_MINUTES` after its launch row, are
-seen only by the owner line: the second senior stops at a live owner (`skills/queue/senior.md`, "The
-owner line"). A `subagent` senior whose parent is itself a `subagent` run, a Claude session or on
-another host is still seen only by its owner line. The state of a `subagent` senior names no
-worktree, so its lane is found only when another session state on the host names that repository
-with a worktree; otherwise the lane is left to the sweep. The two starts are per host. A `WAITING`
-line that stands only in the body is not read. Of several `WAITING` lines in one comment only the
-last is read, and of a wait that wraps only its first line. A review that a senior asks for with a
-line only in the body is left to the sweep. So is one whose worktree is on another host. A pass
-that has no credit or no room for a start asks for none. A ready pull request with an open review
-thread or a review wait gets no watch run, so its arming waits until the thread resolves or the
-sweep's `arm` route reads the review (`script/orchestrator_pass.py`, BUGS). Two hosts with a
-worktree of the branch can each queue the review. A wait for a ruling is now read; a tag, a soak
-and a date are not read. Two hosts with a worktree of the branch can each start a senior, and the
-second stops at
-the owner line; a comment by anybody restarts the quiet hour; a lane that waits for a review and
-whose worktree is on no branch is left to the sweep; SWEEP_SETS_BLOCKED is as old as its last
-edit.
+BUGS. A session whose launcher died without writing its end is left to nifeos/agent_workflow#387. A
+`subagent` call that a sweep or another shepherd begins after the second ask, or on a lane that the
+pass has just returned, and a senior that has written no owner line `SUBAGENT_MINUTES` after its
+launch row, are seen only by the owner line: the second senior stops at a live owner
+(`skills/queue/senior.md`, "The owner line"). A `subagent` senior whose parent is itself a
+`subagent` run, a Claude session or on another host is still seen only by its owner line. The state
+of a `subagent` senior names no worktree, so its lane is found only when another session state on
+the host names that repository with a worktree; otherwise the lane is left to the sweep. The two
+starts are per host. A `WAITING` line that stands only in the body is not read. Of several `WAITING`
+lines in one comment only the last is read, and of a wait that wraps only its first line. A review
+that a senior asks for with a line only in the body is left to the sweep. So is one whose worktree
+is on another host. A pass that has no credit or no room for a start asks for none. A ready pull
+request with an open review thread or a review wait gets no watch run, so its arming waits until the
+thread resolves or the sweep's `arm` route reads the review (`script/orchestrator_pass.py`, BUGS).
+Two hosts with a worktree of the branch can each queue the review. A wait for a tag, a soak or a
+date is not read. Two hosts with a worktree of the branch can each start a senior, and the second
+stops at the owner line; a comment by anybody restarts the quiet hour; a lane that waits for a
+review and whose worktree is on no branch is left to the sweep; SWEEP_SETS_BLOCKED is as old as its
+last edit.
 
 Name: provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#544: this module,
 `IDLE_RETURNS`, `names`, `last_senior`, `idle_lane`, `brief`, `idle`,

@@ -32,6 +32,10 @@ standing quotes nothing
 standing reads
 standing ready
 standing ruling wait: closed with no ruling
+standing ruling wait: four items
+standing ruling wait: no owner line
+standing ruling wait: read fails
+standing ruling wait: ruling landed
 standing steps: a draft whose body holds a step names it before idle_lane gives another reason
 standing steps: a line of an untrusted author names nothing
 standing steps: a line that matches none keeps its reason

@@ -51,10 +51,10 @@ it to the orchestrator" and the orchestrator is the one that acts on it, it keep
 the step. Its own reports go to the architect. A step of the principal goes in the same report,
 named as the principal's, since an opencode session cannot message a Claude Code one.
 
-A `WAITING` line names its items only, never a role no step has answer it (`agents/senior-engineer.md`,
-"Work", step 9): steps go in the report, or on the item as an `Ask:`. A line that does name a
-role names one of these three. "Maintainer" is the ordinary word for a person who maintains a
-project, in text for outside readers, and names no role.
+A `WAITING` line names its items only, never a role no step has answer it
+(`agents/senior-engineer.md`, "Work", step 9): steps go in the report, or on the item as an `Ask:`.
+A line that does name a role names one of these three. "Maintainer" is the ordinary word for a
+person who maintains a project, in text for outside readers, and names no role.
 
 ## Armed by the sweep
 
