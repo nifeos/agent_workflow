@@ -109,16 +109,15 @@ gh api --paginate repos/<owner>/<repo>/issues/<N>/comments --jq '.[] | "\(.id) \
 3. Render the ownership table with `script/ownership_table` from a checkout of
    nifeos/agent_workflow; its `parked` and `watcher` movers appear only on the shepherd's host. The
    shepherd moves pull requests; you set priority and record what a pull request waits on. Do not
-   duplicate its routing. Then read the open drafts with this command, which prints only the number
-   of each draft that carries `blocked` or `stuck` and the time its owner line names `none`, never
-   its text:
+   duplicate its routing. Then list the number and owner-line time of each open draft with owner
+   `none` and no comment or review, but the sweep's, for three hours:
 
    ```
-   gh pr list -R <owner>/<repo> --state open --draft --limit 200 --json number,body,labels --jq '.[] | select([.labels[].name] | ((index("blocked") != null) or (index("stuck") != null)) and (index("needs-architect") == null) and (index("needs-bench") == null)) | .number as $n | ((.body // "") | split("\n")[0] | capture("^\\*\\*Lane:\\*\\* .*\\*\\*Owner:\\*\\* `none` since (?<t>[0-9TZ:-]+)") // empty) | "#\($n) none since \(.t)"'
+   gh pr list -R <owner>/<repo> --state open --draft --limit 200 --json number,body,labels,comments,reviews --jq '(now - 10800 | todate) as $c | .[] | select(any(.labels[].name; test("^needs-(architect|bench)$")) | not) | . as $p | (.body // "" | split("\n")[0] // "" | capture("^\\*\\*Lane:\\*\\* .*\\*\\*Owner:\\*\\* `none` since (?<t>[0-9TZ:-]+)")) | select(all(.t, ($p.comments[] | select(.author.login != "github-actions") | .createdAt), $p.reviews[].submittedAt; . < $c)) | "#\($p.number) none since \(.t)"'
    ```
 
-   A line more than two hours old, with no edge into it in `deps.py graph <owner>/<repo>` and no
-   line in `ruling.py asks <owner>/<repo>`, is a candidate stalled draft. Name it in the ledger's
+   One with no edge into it in `deps.py graph <owner>/<repo>` and no line in `ruling.py asks
+   <owner>/<repo>` is a candidate stalled draft. Name it in the ledger's
    `## Blocked` section, after the ledger is rendered, and in your report; the next sweep's shepherd
    puts the ask on it (`skills/queue/SKILL.md`, "The stalled draft").
 4. Read the inbox: new issues, `weekly-failure`, `escaped-defect`, `fuzz-red`, `pin-drift`,
@@ -1089,7 +1088,7 @@ An issue is launchable when all six tests hold. The action scripts are in
    line for each thing that refuses the issue. An exit 1 is a read that failed, and refuses it too.
 
    - `blockedBy`: an open blocker that GitHub records.
-   - `closedBy`: an open pull request that closes it, or a merged pull request that closes it,
+   - `closedBy`: an open pull request that closes it, or a merged one,
      unless the issue was reopened after that merge and is open.
    - `<owner>/<repo>#<M> OPEN` or `<owner>/<repo>#<M> MERGED`: a lane pull request, in any
      repository, whose body says `Part of #<N>` or `Part of <owner>/<repo>#<N>`. The bare form counts
@@ -1101,9 +1100,9 @@ An issue is launchable when all six tests hold. The action scripts are in
      request's bundle ("Bundles"): ask for neither, and leave the issue until the pull request
      merges or closes.
 
-   A lane pull request is one whose body's first line is the owner line (`skills/queue/senior.md`,
-   "The owner line"). One that only mentions the issue does not refuse it. `deps.py`'s docstring has
-   the whole rule and the forms of `Part of` that count.
+   A lane pull request's first line is the owner line (`skills/queue/senior.md`, "The owner line"). A
+   mention does not refuse. A fork's or other repository's pull request refuses only by a trusted
+   author, or as a merged `closedBy` of this one. See the `deps.py` docstring.
 
    When only merged lane pull requests refuse an issue, `triage.py ready` ends its line with
    `merged part:` and them. It marks neither the cleanup issue nor an issue that a pull request

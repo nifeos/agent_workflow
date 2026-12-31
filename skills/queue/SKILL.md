@@ -251,11 +251,6 @@ for a mechanical cause) mints the junior, takes the lane for it and runs `script
 hand-off`, which records the start on that host and prints `WAITING junior-start <session> on
 <owner>/<repo>#<N>`. The senior posts that line and ends.
 
-On a lane the trial of #768 picks, the senior makes the change itself and starts no junior
-(`agents/senior-engineer.md`, "Making the change itself"): it keeps the owner line while it works,
-and starts the final review. When that review has to wait, it releases the line as step 5 there
-says.
-
 When the senior ends, its launcher starts the junior (README, "The chain"). What it leaves, a pass
 starts, or a Claude Code session or a shell on that host, which finds it in the report of a session
 it launched, in `script/opencode_junior status`, or by the `junior-start` route of
@@ -719,22 +714,23 @@ over a shorter idle time.
 
 The same workflow puts a second label on a pull request that conflicts with its base, is armed and
 BEHIND, is armed with a failing required check, or is a draft whose body has no visible
-`Blocked on:` line. It takes the label off when none of these holds. The caller's `blocked-label`
-input names it.
+`Blocked on:` line, and takes it off when none holds. The caller's `blocked-label` input names it;
+an empty value turns the second sweep off.
 
-- **The sweep puts `stuck`** where the caller passes `stuck`, as `nifeos/agent_workflow` does, or
-  names no label and pins a crate-workflows release after v36. There `stuck` holds nothing, and
-  nobody adds it or takes it off by hand. The workflow never touches `blocked` there, so `blocked`
-  is a hold that somebody set. Take it off only when its reason is over, such as an `Ask:` whose
-  ruling lets the work go on or a blocker that has merged, and say so in a comment. When no comment
-  by a trusted author ("Trusted authors") and no line of the body gives a reason, leave it on: the draft can
-  be a stalled one (below).
+- **The sweep puts `stuck`** where the caller passes `stuck`, or names no label and pins a
+  crate-workflows release after v36. There `stuck` holds nothing, and nobody adds or takes it off
+  by hand. The workflow never touches `blocked` there, so `blocked` is a hold that somebody set.
+  Take it off only when its reason is over, such as an `Ask:` whose ruling lets the work go on or
+  a blocker that has merged, and say so in a comment. When no trusted comment ("Trusted authors")
+  or body line gives a reason, leave it on: the draft can be a stalled one (below).
 - **The sweep puts `blocked`** where the caller passes `blocked`, or names no label and pins v36 or
   an earlier release. There the label alone does not say whether somebody holds the pull request.
   The asks and the hold lines do.
-- **The sweep puts neither** where the caller names this repository's own older workflow, as
-  `nifeos/nife`, `nifeos/record`, `nifeos/basalt` and `nifeos/nifeos.org` do, or where the
-  repository has no sweep. There `blocked` is a hold that somebody set, as in the first case.
+- **The sweep puts neither** where the caller passes an empty `blocked-label`, as
+  `nifeos/agent_workflow` does until partsfoundry/crate-workflows#645 turns the second sweep on
+  again, or where the caller names this repository's own older workflow, as `nifeos/nife`,
+  `nifeos/record`, `nifeos/basalt` and `nifeos/nifeos.org` do, or where the repository has no
+  sweep. There `blocked` is a hold that somebody set, as in the first case.
 
 When a repository's pin moves past v36, no run takes off a `blocked` that an earlier one put on. The
 repository's owner reads each open pull request that carries it and takes it off when no reason
@@ -750,14 +746,12 @@ label.
 
 ## The stalled draft
 
-Neither `stuck` nor `blocked` alone means that a draft is parked, since the workflow puts its label
-on every draft whose body has no visible `Blocked on:` line ("The stuck label"). A draft is stalled
-when all of these hold:
+A draft is stalled when all of these hold:
 
-- it carries `stuck` or `blocked`, and no `needs-architect` or `needs-bench`;
+- it is an open draft with no `needs-architect` or `needs-bench` label, whose owner line has named
+  `none` for three hours, with no comment or review in the last three hours but the stale sweep's;
 - no blocker is active: `agents/repo-owner/scripts/deps.py graph <owner>/<repo>` prints no edge
   into it, and its hold paragraph (`Held on`, `Blocked on:`, `Blocked-by:`) names no open item;
-- its owner line has named `none` for more than two hours;
 - no other rule gives it a next agent: the newest of its `WAITING`, `STOP` and `Plan send-back`
   lines by a trusted author ("Trusted authors") is not a review wait, answered or not, a junior wait or
   `STOP sonnet-fallback`; it has no `Ask:` waiting for its ruling, and no ruling by a trusted
@@ -765,7 +759,7 @@ when all of these hold:
   `Ruling`).
 
 A pass returns any idle draft that is due under the idle rule, at most twice in 24 hours
-(`script/orchestrator_idle.py`, "THE RULE"), so one that still fits this list after two hours is
+(`script/orchestrator_idle.py`, "THE RULE"), so one that still fits this list after three hours is
 one that no pass has returned, or one that it has returned twice. A stalled draft is a decision nobody has
 written down. The sweep's shepherd writes it: it reads the comments again just before posting, then
 puts an ask on the pull request (`skills/writing/SKILL.md`, "Asking for a ruling") from the newest
@@ -1301,6 +1295,8 @@ or an author that is not trusted, read no text ("Armed by the sweep", "Dependenc
 reviews").
 
 A comment hides the lane for an hour: post none that says only that you saw it.
+
+After the standing lines, `deadline` lines name each pull request open over six hours, oldest first, with its age, missing step and taker. Act on each `task` line as for `standing`. A `waits` line names a native hold (the date, architect question or bench step) or a run on this host.
 
 ## Rollout
 
