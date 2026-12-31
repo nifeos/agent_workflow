@@ -1232,7 +1232,8 @@ class Rig:
             'LANG': 'C.UTF-8', 'PYTHONDONTWRITEBYTECODE': '1',
             'GIT_CEILING_DIRECTORIES': os.path.realpath(tmp),
             'OPENCODE_BIN': junior.STAND_IN, 'CLAUDE_BIN': os.path.join(tmp, 'bin', 'claude'),
-            'AGENT_WORKFLOW_ORCHESTRATOR': os.path.join(tmp, 'policy.toml'), **folders}
+            'AGENT_WORKFLOW_ORCHESTRATOR': os.path.join(tmp, 'policy.toml'),
+            'AGENT_WORKFLOW_ISSUE_STATUS': 'off', **folders}
         os.environ.clear()
         os.environ.update(self.env)
         self.store = os.path.join(folders['XDG_DATA_HOME'], 'opencode', 'opencode.db')

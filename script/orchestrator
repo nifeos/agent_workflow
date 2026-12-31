@@ -145,7 +145,11 @@ issue states of
 waits-issue <n> waits-person <n> waits-date <n>, read <at>`, then `alarm <key> <kind> <reason>` for
 each alarm in sorted key order, or `issue states: no pass has read them` when no pass has read
 them, or `issue states: unread` when the file cannot be read; it makes no GitHub read for those
-lines. Finally, `status` prints `message <line>` for each non-empty line of `executive-message.md`
+lines. After those it prints the status check lines from `status-check.json` of the pass folder:
+`status check <at>: <corrected> corrected, <named> named`, then
+`status rest <ref> <status>: <reason>` for each rest entry in order, or
+`status check: no pass has read it` when the file is missing, or `status check: unread` when it is
+damaged. Finally, `status` prints `message <line>` for each non-empty line of `executive-message.md`
 beside the policy file, in order, or `message unread` when that file cannot be read.
 
 After the gate line, `status` also prints `last pass <the last line of pass.log>`, or `last pass
@@ -316,7 +320,8 @@ in nifeos/agent_workflow#966.
 line `security: unread`: provisional, minted 2026-12-30 (UTC) by lane/1025-security-findings
 (#1025).
 `load_issue_states` and `ISSUE_STATES_PATH`: provisional, minted 2026-12-30 (UTC) in
-nifeos/agent_workflow#998.
+nifeos/agent_workflow#998. `load_issue_status` and `ISSUE_STATUS_PATH`: provisional, minted
+2026-12-30 (UTC) in nifeos/agent_workflow#980.
 Provisional, minted 2026-12-28 (UTC) by lane/774-app-reads: `status --refresh` and
 `use_session_gh`.
 Provisional, minted 2026-12-28 (UTC) by lane/864-executive-checks (nifeos/agent_workflow#864):
@@ -382,6 +387,7 @@ WAKE_PATH = os.path.join(ROOT, 'script', 'orchestrator_wake.py')
 FINDINGS_PATH = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'findings.py')
 SECURITY_PATH = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'security_findings.py')
 ISSUE_STATES_PATH = os.path.join(ROOT, 'script', 'orchestrator_issue_states.py')
+ISSUE_STATUS_PATH = os.path.join(ROOT, 'script', 'issue_status')
 STOP_PATH = os.path.join(ROOT, 'script', 'orchestrator_stop.py')
 SHUTDOWN_PATH = os.path.join(ROOT, 'script', 'orchestrator_shutdown.py')
 START_PATH = os.path.join(ROOT, 'script', 'orchestrator_start.py')
@@ -514,6 +520,13 @@ def load_issue_states():
     if 'issue_states' not in _MODULES:
         _MODULES['issue_states'] = load_file('orchestrator_issue_states', ISSUE_STATES_PATH)
     return _MODULES['issue_states']
+
+
+def load_issue_status():
+    """`script/issue_status` as a module, read once."""
+    if 'issue_status' not in _MODULES:
+        _MODULES['issue_status'] = load_file('issue_status', ISSUE_STATUS_PATH)
+    return _MODULES['issue_status']
 
 
 def modules():
@@ -759,6 +772,8 @@ def command_status(junior, module, count=None, timer=None, refresh=False, shutdo
         print(line)
     for line in load_issue_states().status_lines(passes.folder(module), now):
         print(line)
+    for line in load_issue_status().check_status_lines(passes.folder(module)):
+        print(line)
     for line in executive_message_lines(module):
         print(line)
     return 0
@@ -887,9 +902,9 @@ def main(argv):
 # 2026-12-30 (UTC) by lane/1003-orchestrator-selftest-parts.
 SELFTEST_CASES = os.path.join(ROOT, 'script', 'fixtures', 'orchestrator', 'cases')
 SELFTEST_PARTS = ('core', 'pass-start', 'pass-seats', 'pass-second-round', 'pass-sweep',
-                  'pass-returns', 'pass-provider', 'pass-sonnet', 'pass-idle', 'pass-reviews',
-                  'pass-standing', 'pass-blockers', 'pass-asks', 'pass-security-steps',
-                  'pass-new-work')
+                  'pass-returns', 'pass-provider', 'pass-sonnet', 'pass-claude-login', 'pass-idle',
+                  'pass-reviews', 'pass-standing', 'pass-blockers', 'pass-asks',
+                  'pass-security-steps', 'pass-new-work')
 # All parts at once took the lint to 1.97 GB of its 2 GB.
 SELFTEST_JOBS = 4
 
@@ -2419,6 +2434,30 @@ def selftest_cases(part):
                     [f'order 1 o/r#1 status=Todo level=medium reason=not started medium',
                      f'order 2 o/r#2 status=Todo level=medium reason=not started medium']),
                     (0, True), (0, True)))
+
+            path = os.path.join(directory, 'status-check.json')
+            now = datetime.datetime.now(datetime.timezone.utc)
+            at = now.strftime(TIME_FORMAT)
+
+            def status_check_lines():
+                code, out, _err = say('status', count=lambda: 0, **person)
+                return code, out.split('\n')
+
+            code, lines = status_check_lines()
+            missing = (code, 'status check: no pass has read it' in lines)
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump({'at': at, 'open': 1, 'corrected': 1, 'named': 1,
+                           'rest': [{'ref': 'o/r#2', 'status': 'Todo',
+                                     'reason': 'why'}]}, f)
+            code, lines = status_check_lines()
+            good = (code, f'status check {at}: 1 corrected, 1 named' in lines,
+                    'status rest o/r#2 Todo: why' in lines)
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write('{')
+            code, lines = status_check_lines()
+            unread = (code, 'status check: unread' in lines)
+            expect('status status check', (missing, good, unread),
+                   ((0, True), (0, True, True), (0, True)))
 
         with scratch():
             path = module.default_state_path()

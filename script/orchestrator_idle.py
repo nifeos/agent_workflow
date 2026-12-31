@@ -156,7 +156,9 @@ THE REVIEWS. A review is asked for when every line below holds.
 6. No comment or review that another account edited last (`edited_comment` of
    `script/stale_lanes`), no trusted `STOP sonnet-fallback` line newer than that comment, and
    `fallback.open_ask` is false.
-7. No entry of `module.reviews(state)` names the pull request, in any case of letters.
+7. No entry of `module.reviews(state)` names the pull request, in any case of letters. A chain
+   (`ask_now`) does not ask this: the senior may have queued the review itself, and `add` keeps one
+   entry.
 8. This step has not asked for this line before: the key `review_asks` of `pass.json` does not hold
    its time for the pull request.
 9. `Step.branch_worktree` gives a worktree.
@@ -516,7 +518,7 @@ def idle_lane(node, passing, sonnets, step, age_of, state):
 def review_due(node, passing, sonnets, step, state, now=False):
     """`(kind, at)` when lines 1 to 8 of "THE REVIEWS" hold for `node`, else None: `kind` is `plan`
     or `final`, and `at` the time of the event that holds the line. `state` is the orchestrator's
-    state. With `now`, line 5 is not asked."""
+    state. With `now`, lines 5 and 7 are not asked."""
     fallback, stale = step.fallback, step.stale
     if (node['isDraft'] is not True or node['isCrossRepository'] is not False
             or any(label['name'] in REVIEW_HOLDS for label in node['labels']['nodes'])
@@ -551,8 +553,8 @@ def review_due(node, passing, sonnets, step, state, now=False):
     if ((stopped is not None and stopped > at)
             or fallback.open_ask(node, stale.wait_author_trusted)):
         return None
-    if any(str(entry.get('pull_request')).lower() == key
-           for entry in step.round.module.reviews(state)):
+    if not now and any(str(entry.get('pull_request')).lower() == key
+                       for entry in step.round.module.reviews(state)):
         return None
     if step.round.memory.get('review_asks', {}).get(key) == at:
         return None
@@ -582,7 +584,7 @@ def review_from(node, step):
 def ask_review(round_, passing, sonnets, step, node, kind, at, senior=None):
     """Put the `kind` review of `node` on the review queue, unless lines 9 to 11 or a fresh read
     say otherwise. `at` is the time of the line that asks for it, and `senior`, for a chain, the
-    agent that wrote it: it is the parent, and line 5 is not asked. True when the review is on the
+    agent that wrote it: it is the parent, and lines 5 and 7 are not asked. True when the review is on the
     list, or in a dry run when its line is printed, else False."""
     pull_request = sonnets.pull_request_of(node)
     parent, worktree = review_from(node, step)
@@ -747,7 +749,7 @@ def make_step(round_, passing, sonnets, states, ids, records):
 
 def ask_now(round_, passing, sonnets, state, kind, pull_request):
     """Queue the `kind` review of `pull_request` that the ended senior of the session state `state`
-    waits for, by "THE REVIEWS" without line 5: None once it is on the list, else why it is not. The
+    waits for, by "THE REVIEWS" without lines 5 and 7: None once it is on the list, else why it is not. The
     line must stand on the pull request, posted since the senior started."""
     lane = state.get('pull_request')
     repository, _, number = pull_request.partition('#')

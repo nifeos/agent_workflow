@@ -1,0 +1,16 @@
+claude login: a login refusal writes the hold
+claude login: a second start is refused while the hold stands
+claude login: the probe keeps the hold while the login fails
+claude login: an answered probe ends the hold
+claude login: a start runs after the probe answers
+claude login: the probe asks at haiku with no tools
+claude login: the probe is refused inside a lane session
+claude login: a refusal for another reason writes no hold
+claude login: a drain drops a held Claude start and starts the next entry
+claude login: a failed probe result that is not a refusal keeps the hold
+claude login: a please-run-login refusal keeps the hold
+claude login: a usage-limit result ends the hold
+claude login: a refused start whose hold cannot be written still fails
+claude login: a probe refused with no hold standing prints failed
+claude login: an unknown probe with no result object prints the last stderr line
+claude login: a probe whose binary cannot run prints the exception

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Keep the planning status of an issue true from the state of its pull requests (#853 part 3).
+"""Keep the planning status of an issue true from the state of its pull requests (#853 part 3, #980).
 
     script/issue_status --selftest
+    script/issue_status check [--dry-run]
 
 What the statuses mean is GitHub's definition, on its page "About issue statuses"
 (https://github.com/github/docs/blob/main/content/issues/tracking-your-work-with-issues/learning-about-issues/about-issue-statuses.md).
@@ -9,57 +10,85 @@ GitHub itself moves an issue for a linked pull request (a closing keyword or the
 section) that is in the issue's repository or in a public repository: to `In progress` for a
 draft, to `In review` for a ready one, and back to `In progress` when the last ready one is
 closed unmerged. Those changes stand: the module does not make them again and does not reverse
-them. It never sets `In review` or `Backlog`. It sets only what GitHub cannot see: `In progress`
-for a pull request that names the issue without a closing keyword (`Part of`), for one that closes
-an issue from a private repository other than the issue's, and for a lane that has claimed the
-issue and has no pull request; and `Todo` for work given up with nothing merged. An issue of which
-a part has merged stays as it is. `backlog_to_todo` sets `Todo` for a `Backlog` issue with
-`main-red`; no daily check yet.
+them. It never sets `In review`, `Done` or `Not planned`. It sets only what GitHub cannot see:
+`In progress` for a pull request that names the issue without a closing keyword (`Part of`), for
+one that closes an issue from a private repository other than the issue's, and for a lane that has
+claimed the issue and has no pull request; `Todo` for work given up with nothing merged, for a
+started issue with nothing open, and for a `Backlog` issue labelled `main-red`; and `Backlog` for
+work given up when the hook had replaced `Backlog` with `In progress`. An issue of which a part has
+merged stays as it is.
 
-It sets only `In progress` (`IN_PROGRESS`) and `Todo` (`TODO`), through `setIssueStatus`. It never
-closes an issue and never sets `Done` or `Not planned`. Every issue rule skips an issue whose title
-is `CLEANUP_TITLE` or whose labels hold `LEDGER_LABEL`: it stays in `Backlog`.
+It sets through `setIssueStatus`. It never closes an issue. Every issue rule skips an issue whose
+title is `CLEANUP_TITLE` or whose labels hold the ledger label (`LEDGER_LABEL` by default): it
+stays in `Backlog`.
 
-The state file is `${XDG_STATE_HOME:-$HOME/.local/state}/agent_workflow/issue-status.json`.
-`note(available, reason='')` writes it atomically (`os.replace` of a 0600 temporary file in a 0700
-directory) as `{'available': bool, 'reason': str, 'at': UTC time as YYYY-MM-DDTHH:MM:SSZ}`; a
-write error is swallowed, since status keeping must not stop a start or a merge.
-`availability()` returns the dict when the file is one with a bool `available`, else None.
+The state files are under `${XDG_STATE_HOME:-$HOME/.local/state}/agent_workflow`:
+`issue-status.json` for the last status write, and `issue-status-replaced.json`, which maps a
+lower-case issue ref to the status that `first_work` replaced, so that work given up goes back to
+`Backlog` when a claimed lane had moved it from there, else `Todo`. `note(available, reason='')`
+writes `issue-status.json` atomically (`os.replace` of a 0600 temporary file in a 0700 directory)
+as `{'available': bool, 'reason': str, 'at': UTC time as YYYY-MM-DDTHH:MM:SSZ}`; a write error is
+swallowed, since status keeping must not stop a start or a merge. `availability()` returns the
+dict when the file is one with a bool `available`, else None. The daily check writes
+`status-check.json` in the pass folder, with `at`, `open`, `corrected`, `named` and `rest`.
+
+The daily check, `check(settings, ...)`, compares every open issue of the waiting graph with its
+pull requests once a UTC day. It reads the open pull requests of the trusted organizations once
+(one search page for each 100, up to 1000), the waiting graph once, and `deps.read_refusals_of`
+for each repository with an issue that has nothing open, 20 issues a call; it reads and mutates
+each issue it corrects once. It corrects what is certain and names the rest as
+`rest <ref> <status>: <reason>`. `status_check_due`, `save_check` and `check_status_lines` keep and
+print its last result.
 
 The GraphQL calls, one call each and no caching:
 
 - `ISSUE_QUERY`: `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){planningStatuses(first:50){nodes{id name}} issue(number:$number){id state title status{id name} viewerCanSetStatus labels(first:100){nodes{name}}}}}`
 - `PR_QUERY`: `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){isPrivate pullRequest(number:$number){state body closingIssuesReferences(first:20){nodes{number repository{nameWithOwner}}}}}}`
 - `SET_MUTATION`: `mutation($issue:ID!,$status:ID!){setIssueStatus(input:{issueId:$issue, statusId:$status}){issue{id}}}`
+- `OPEN_PULLS_QUERY`: `query($search: String!, $endCursor: String) { search(query: $search, type: ISSUE, first: 100, after: $endCursor) { issueCount pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { number state isDraft isCrossRepository headRefName body author { __typename login } repository { nameWithOwner isPrivate } closingIssuesReferences(first: 20) { nodes { number repository { nameWithOwner } } } } } } }`
 
 An issue read is `gh api graphql -f owner=<owner> -f name=<name> -F number=<number> -f
 query=<ISSUE_QUERY>`; a pull request read uses `PR_QUERY` the same way; the mutation is `gh api
-graphql -f issue=<id> -f status=<status id> -f query=<SET_MUTATION>`.
+graphql -f issue=<id> -f status=<status id> -f query=<SET_MUTATION>`. The daily check's open pull
+request search is `gh api graphql --paginate --slurp -f search=<text> -f query=<OPEN_PULLS_QUERY>`.
 
 The names here are provisional, minted 2026-12-28 (UTC) in nifeos/agent_workflow#853 by
 lane/853-order-and-status: `issue_status` (with `Failure`, `gh_run`, `state_path`, `availability`,
-`note`, `one_line`, `read_issue`, `write_issue`, `first_work`, `given_up`, `backlog_to_todo`,
-`load_deps`,
+`note`, `one_line`, `read_issue`, `write_issue`, `first_work`, `given_up`, `load_deps`,
 `strip_code`, `PART_OF`, `pull_request_issues`, `pull_request_opened`, `pull_request_closed`,
 `is_started` and the constants `IN_PROGRESS`, `IN_REVIEW`, `TODO`, `STARTED`, `CLEANUP_TITLE`,
 `LEDGER_LABEL`, `STATE_NAME`, `ISSUE_QUERY`, `PR_QUERY`, `SET_MUTATION`, `GH_TIMEOUT`).
 
-It runs under Python 3.9. `script/pr_wait` and `script/gh_reads.py` call it; no daily check exists
-yet (part 4 of [#853](https://github.com/nifeos/agent_workflow/issues/853)). It exits 0 on success,
-1 when `--selftest` fails, 2 on bad usage.
+Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#980: `BACKLOG`, `TIME_FORMAT`,
+`stamp`, `CHECK_NAME`, `REPLACED_NAME`, `OPEN_PULLS_QUERY`, `load_repo_script`, `_load_script`,
+`backlog_to_todo`,
+`check`, `replaced_path`, `read_replaced`, `write_replaced`, `remember_replaced`,
+`replaced_status`, `forget_replaced`, `read_check`, `valid_check`, `save_check`,
+`status_check_due`, `check_status_lines`, `_host_active_refs`, `_set_status` and the read
+parameter `record` of `read_issue`.
 
-BUGS. Until the daily check lands, a status that failed to be set stays; an issue keeps its old
-status until an event touches it; a pull request that only cites an issue without saying `Part of`
-or closing it is not served by the status updates; when `deps.py` cannot be loaded, as on Python
-3.9 before `tomllib`, `given_up` leaves the status as it is; `given_up` sees a `Part of` pull
-request only when it is a lane's (its body opens with `**Lane:**`), so it can set `Todo` after such
-a part merged outside a lane, or while one is open; prose such as `no part of #N` counts as a part;
-a run of backticks with no matching run removes the rest of the body, so a later `Part of` is lost;
-the ledger label is the default `repo-ledger`, though a setting can change it; `given_up` sets
-`Todo` also for an issue that was in `Backlog` before the pull request, so part 6 of
-[#853](https://github.com/nifeos/agent_workflow/issues/853) would read it as accepted; `Part of`
-with the number of a pull request, or of an issue whose viewer cannot set its status, records the
-status as unavailable until the next good read.
+The hook functions that `script/pr_wait`, `script/gh_reads.py` and the launcher call still run
+under Python 3.9 where `deps.py` can be loaded. The daily check loads `config.py` and `deps.py`
+and needs Python 3.11 or newer. It exits 0 on success, 1 when a command or `--selftest` fails, 2
+on bad usage.
+
+BUGS. A status that failed to be set stays until the next daily check or an event touches the
+issue; a pull request that only cites an issue without saying `Part of` or closing it is not
+served by the status updates; when `deps.py` cannot be loaded, as on Python 3.9 before `tomllib`,
+`given_up` leaves the status as it is; `given_up` sees a `Part of` pull request only when it is a
+lane's (its body opens with `**Lane:**`), so it can set `Todo` after such a part merged outside a
+lane, or while one is open, and the daily check has the same limit; prose such as `no part of #N`
+counts as a part; a run of backticks
+with no matching run removes the rest of the body, so a later `Part of` is lost; the ledger label
+is the default `repo-ledger`, though a setting can change it; `Part of` with the number of a pull
+request, or of an issue whose viewer cannot set its status, records the status as unavailable
+until the next good read. The daily check's open-pull search reads only the trusted
+organizations, so a pull request elsewhere does not count; it reads refusals for every open issue
+with no open pull request, not only started ones; a claimed lane with no pull request yet, which
+started while a check ran or runs on another host, can be set back to `Todo` or `Backlog`; a pull
+request of a login in `wait_bots` does not count, so its issue can be set back; and an issue that
+GitHub moved for a pull request that was then closed unmerged goes to `Todo`, also when nobody
+accepted it.
 """
 
 import contextlib
@@ -82,10 +111,14 @@ ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 IN_PROGRESS = 'In progress'
 IN_REVIEW = 'In review'
 TODO = 'Todo'
+BACKLOG = 'Backlog'
 STARTED = (IN_PROGRESS, IN_REVIEW)
 CLEANUP_TITLE = 'Cleanup: small findings'
 LEDGER_LABEL = 'repo-ledger'
 STATE_NAME = 'issue-status.json'
+CHECK_NAME = 'status-check.json'
+REPLACED_NAME = 'issue-status-replaced.json'
+TIME_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
 GH_TIMEOUT = 30
 
 ISSUE_QUERY = (
@@ -102,6 +135,20 @@ PR_QUERY = (
 SET_MUTATION = (
     'mutation($issue:ID!,$status:ID!){'
     'setIssueStatus(input:{issueId:$issue, statusId:$status}){issue{id}}}')
+OPEN_PULLS_QUERY = (
+    'query($search: String!, $endCursor: String) {\n'
+    '  search(query: $search, type: ISSUE, first: 100, after: $endCursor) {\n'
+    '    issueCount\n'
+    '    pageInfo { hasNextPage endCursor }\n'
+    '    nodes { ... on PullRequest {\n'
+    '      number state isDraft isCrossRepository headRefName body\n'
+    '      author { __typename login }\n'
+    '      repository { nameWithOwner isPrivate }\n'
+    '      closingIssuesReferences(first: 20) { nodes { number repository '
+    '{ nameWithOwner } } }\n'
+    '    } }\n'
+    '  }\n'
+    '}')
 
 PART_OF = re.compile(
     r'(?<!\w)Part\s+of\s+(?:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+))?#([1-9][0-9]*)\b',
@@ -117,6 +164,11 @@ def one_line(message):
     """The message on one line: each run of white space replaced by one space, or `failure`."""
     text = re.sub(r'\s+', ' ', str(message)).strip()
     return text or 'failure'
+
+
+def stamp(at):
+    """`at` as the UTC stamp `YYYY-MM-DDTHH:MM:SSZ`."""
+    return at.strftime(TIME_FORMAT)
 
 
 def gh_run(*args):
@@ -188,6 +240,73 @@ def note(available, reason='', env=None):
         pass
 
 
+def replaced_path(env=None):
+    """The path of the replaced-status file beside the state file."""
+    return os.path.join(os.path.dirname(state_path(env)), REPLACED_NAME)
+
+
+def read_replaced(env=None):
+    """The replaced-status dict when the file is one of string keys and string values, else {}."""
+    try:
+        with open(replaced_path(env), encoding='utf-8') as handle:
+            data = json.load(handle)
+    except Exception:
+        return {}
+    if not isinstance(data, dict) or not all(
+            isinstance(key, str) and isinstance(value, str) for key, value in data.items()):
+        return {}
+    return data
+
+
+def write_replaced(data, env=None):
+    """Write the replaced-status dict atomically; a write error is swallowed."""
+    try:
+        path = replaced_path(env)
+        directory = os.path.dirname(path)
+        os.makedirs(directory, mode=0o700, exist_ok=True)
+        try:
+            os.chmod(directory, 0o700)
+        except OSError:
+            pass
+        descriptor, temporary = tempfile.mkstemp(prefix='.issue-status-replaced-',
+                                                 dir=directory)
+        try:
+            os.chmod(temporary, 0o600)
+            with os.fdopen(descriptor, 'w', encoding='utf-8') as handle:
+                json.dump(data, handle)
+            os.replace(temporary, path)
+        except Exception:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+            raise
+    except Exception:
+        pass
+
+
+def remember_replaced(issue_ref, status, env=None):
+    """Remember that `first_work` replaced `status` on `issue_ref`."""
+    if not isinstance(status, str):
+        return
+    data = read_replaced(env)
+    data[issue_ref.lower()] = status
+    write_replaced(data, env)
+
+
+def replaced_status(issue_ref, env=None):
+    """The status `first_work` replaced on `issue_ref`, or None."""
+    return read_replaced(env).get(issue_ref.lower())
+
+
+def forget_replaced(issue_ref, env=None):
+    """Remove the replaced-status entry of `issue_ref` and write."""
+    data = read_replaced(env)
+    if issue_ref.lower() in data:
+        del data[issue_ref.lower()]
+        write_replaced(data, env)
+
+
 def _split_ref(ref):
     """The repository and number of `owner/repo#N`, or Failure."""
     repo, separator, number = ref.partition('#')
@@ -205,8 +324,10 @@ def _owner_name(repo):
     return owner, name
 
 
-def read_issue(repo, number, run=None):
-    """Read an issue with `ISSUE_QUERY` and return its info dict; raise Failure on failure."""
+def read_issue(repo, number, run=None, record=True):
+    """Read an issue with `ISSUE_QUERY` and return its info dict; raise Failure on failure.
+
+    When `record` is false, neither success nor failure writes the state file (a dry run)."""
     ref = f'{repo}#{number}'
     owner, name = _owner_name(repo)
     runner = run or gh_run
@@ -215,12 +336,14 @@ def read_issue(repo, number, run=None):
                      '-F', f'number={number}', '-f', f'query={ISSUE_QUERY}')
         info = _parse_issue_answer(out, ref)
     except Failure as err:
-        note(False, one_line(err))
+        if record:
+            note(False, one_line(err))
         raise
-    if not info['can_set']:
-        note(False, f'{ref}: viewerCanSetStatus is false')
-    else:
-        note(True)
+    if record:
+        if not info['can_set']:
+            note(False, f'{ref}: viewerCanSetStatus is false')
+        else:
+            note(True)
     return info
 
 
@@ -316,13 +439,29 @@ def write_issue(info, repo, number, target, run=None):
     return True
 
 
+def load_repo_script(name):
+    """Load `agents/repo-owner/scripts/<name>.py` by path with SourceFileLoader."""
+    sys.dont_write_bytecode = True
+    path = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', name + '.py')
+    module_name = '_issue_status_%s_%d_%d' % (name, os.getpid(), next(_LOAD_COUNTER))
+    loader = importlib.machinery.SourceFileLoader(module_name, path)
+    spec = importlib.util.spec_from_loader(module_name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
 def load_deps():
     """Load `agents/repo-owner/scripts/deps.py` by path with SourceFileLoader."""
+    return load_repo_script('deps')
+
+
+def _load_script(name, path):
+    """Load the script at `path` as a module, without a `__pycache__`."""
     sys.dont_write_bytecode = True
-    path = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'deps.py')
-    name = '_issue_status_deps_%d_%d' % (os.getpid(), next(_LOAD_COUNTER))
-    loader = importlib.machinery.SourceFileLoader(name, path)
-    spec = importlib.util.spec_from_loader(name, loader)
+    module_name = '_issue_status_%s_%d_%d' % (name, os.getpid(), next(_LOAD_COUNTER))
+    loader = importlib.machinery.SourceFileLoader(module_name, path)
+    spec = importlib.util.spec_from_loader(module_name, loader)
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
     return module
@@ -457,22 +596,77 @@ def pull_request_issues(pull_ref, run=None):
     return state, private, closing, part
 
 
-def first_work(issue_ref, run=None):
-    """Set `IN_PROGRESS` when an issue's status is not in `STARTED`; True when it wrote."""
+def _set_status(issue_ref, target, run=None, allowed=None, skip=(), dry=False):
+    """Set `target` on `issue_ref`; `(outcome, old, reason)` for corrected, match or rest."""
+    runner = run or gh_run
+    repo, number = _split_ref(issue_ref)
+    info = read_issue(repo, number, runner, record=not dry)
+    status = info['status']
+    if info['state'] != 'OPEN':
+        return 'rest', status, 'issue is not open'
+    if info['title'] == CLEANUP_TITLE or LEDGER_LABEL in info['labels']:
+        return 'match', status, None
+    if status == target or status in skip or (allowed is not None and status not in allowed):
+        return 'match', status, None
+    if target not in info['ids']:
+        if not dry:
+            note(False, f'{issue_ref}: GitHub has no status {target}')
+        return 'rest', status, f'GitHub has no status {target}'
+    if not info['can_set']:
+        return 'rest', status, 'viewer cannot set status'
+    if dry:
+        return 'corrected', status, None
     try:
-        runner = run or gh_run
-        repo, number = _split_ref(issue_ref)
-        info = read_issue(repo, number, runner)
-        if info['status'] in STARTED:
-            return False
-        return write_issue(info, repo, number, IN_PROGRESS, runner)
+        runner('api', 'graphql', '-f', f'issue={info["id"]}', '-f',
+               f'status={info["ids"][target]}', '-f', f'query={SET_MUTATION}')
     except Exception as err:
         note(False, one_line(err))
+        return 'rest', status, one_line(err)
+    note(True)
+    return 'corrected', status, None
+
+
+def first_work(issue_ref, run=None, dry=False, details=None):
+    """Set `IN_PROGRESS` when an issue's status is not in `STARTED`; True when it wrote."""
+    try:
+        outcome, old, reason = _set_status(
+            issue_ref, IN_PROGRESS, run, skip=STARTED, dry=dry)
+        if outcome == 'corrected' and not dry and isinstance(old, str):
+            remember_replaced(issue_ref, old)
+    except Exception as err:
+        if not dry:
+            note(False, one_line(err))
+        reason = one_line(err)
+        if isinstance(details, dict):
+            details.update({'outcome': 'rest', 'old': None, 'reason': reason})
         return False
+    if isinstance(details, dict):
+        details.update({'outcome': outcome, 'old': old, 'reason': reason})
+    return outcome == 'corrected'
+
+
+def backlog_to_todo(issue_ref, run=None, dry=False, details=None):
+    """Set `TODO` on a `Backlog` issue; True when it wrote."""
+    try:
+        outcome, old, reason = _set_status(
+            issue_ref, TODO, run, allowed={BACKLOG}, dry=dry)
+        if outcome == 'corrected' and not dry:
+            forget_replaced(issue_ref)
+    except Exception as err:
+        if not dry:
+            note(False, one_line(err))
+        reason = one_line(err)
+        if isinstance(details, dict):
+            details.update({'outcome': 'rest', 'old': None, 'reason': reason})
+        return False
+    if isinstance(details, dict):
+        details.update({'outcome': outcome, 'old': old, 'reason': reason})
+    return outcome == 'corrected'
 
 
 def given_up(issue_ref, run=None):
-    """Set `TODO` for a started issue with nothing merged and no other pull request open."""
+    """Set `Backlog` when the hook replaced `Backlog`, else `Todo`, for a started issue with
+    nothing merged and no other pull request open."""
     try:
         deps = load_deps()
     except Exception:
@@ -494,25 +688,11 @@ def given_up(issue_ref, run=None):
             for line, merged_at in pairs)
         if merged or open_pull:
             return False
-        return write_issue(info, repo, number, TODO, runner)
-    except Exception as err:
-        note(False, one_line(err))
-        return False
-
-
-def backlog_to_todo(issue_ref, run=None):
-    """Set `Todo` for a `Backlog` issue with `main-red`; no daily check yet."""
-    try:
-        runner = run or gh_run
-        repo, number = _split_ref(issue_ref)
-        info = read_issue(repo, number, runner)
-        if info['state'] != 'OPEN' or info['title'] == CLEANUP_TITLE:
-            return False
-        if LEDGER_LABEL in info['labels']:
-            return False
-        if info['status'] != 'Backlog':
-            return False
-        return write_issue(info, repo, number, TODO, runner)
+        target = BACKLOG if replaced_status(issue_ref) == BACKLOG else TODO
+        wrote = write_issue(info, repo, number, target, runner)
+        if wrote:
+            forget_replaced(issue_ref)
+        return wrote
     except Exception as err:
         note(False, one_line(err))
         return False
@@ -570,6 +750,479 @@ def is_started(issue_ref, open_pull_request, run=None):
     except Exception as err:
         note(False, one_line(err))
         return False
+
+
+def check(settings, trusted=None, run=None, now=None, dry=False, graph=None, active_refs=()):
+    """Compare each open issue's status with its pull requests; return the check result dict."""
+    runner = run or gh_run
+    if now is None:
+        now = datetime.datetime.now(datetime.timezone.utc)
+    trust = load_repo_script('trust')
+    if trusted is None:
+        trusted = trust.load_trust(settings, run=runner)
+    deps_module = load_deps() if graph is None else None
+    if graph is None:
+        graph = deps_module.waiting_graph(settings, trusted=trusted, run=runner)
+    if not isinstance(graph, dict) or not isinstance(graph.get('issues'), dict):
+        raise Failure('the waiting graph is unread')
+    active = {str(ref).lower() for ref in active_refs}
+    issues = sorted(graph['issues'].values(), key=lambda issue: str(issue['ref']).lower())
+    if not dry:
+        for issue in issues:
+            if issue.get('status') in (BACKLOG, TODO) \
+                    and str(issue['ref']).lower() not in active:
+                forget_replaced(str(issue['ref']))
+    triage = load_repo_script('triage')
+
+    def malformed():
+        return Failure('the open pull requests read is malformed')
+
+    def incomplete():
+        return Failure('the open pull requests read is incomplete')
+
+    raw_orgs = settings['trust']['organizations']
+    organizations = {str(name).lower() for name in raw_orgs}
+    text = ' '.join(['is:pr', 'is:open', *(f'org:{name}' for name in sorted(raw_orgs))])
+    out = runner('api', 'graphql', '--paginate', '--slurp', '-f', f'search={text}',
+                 '-f', 'query=' + OPEN_PULLS_QUERY)
+    try:
+        pages = json.loads(out or '[]')
+    except (ValueError, TypeError):
+        raise malformed()
+    if not isinstance(pages, list) or not pages:
+        raise malformed()
+    pulls = {}
+    part_open = {}
+    private_closing = {}
+    closing_open = {}
+    branch_open = {}
+    seen = set()
+    count = None
+    last_has_next = None
+    for page in pages:
+        if not isinstance(page, dict) or not isinstance(page.get('data'), dict):
+            raise malformed()
+        search = page['data'].get('search')
+        if not isinstance(search, dict):
+            raise malformed()
+        page_count = search.get('issueCount')
+        if type(page_count) is not int or page_count < 0:
+            raise malformed()
+        if page_count > 1000:
+            raise incomplete()
+        count = page_count
+        nodes = search.get('nodes')
+        page_info = search.get('pageInfo')
+        if not isinstance(nodes, list) or not isinstance(page_info, dict):
+            raise malformed()
+        has_next = page_info.get('hasNextPage')
+        end_cursor = page_info.get('endCursor')
+        if not isinstance(has_next, bool) or not (
+                end_cursor is None or isinstance(end_cursor, str)):
+            raise malformed()
+        last_has_next = has_next
+        for node in nodes:
+            if not isinstance(node, dict):
+                raise malformed()
+            number = node.get('number')
+            state = node.get('state')
+            draft = node.get('isDraft')
+            cross = node.get('isCrossRepository')
+            head = node.get('headRefName')
+            body = node.get('body')
+            author = node.get('author')
+            repo_node = node.get('repository')
+            closing_node = node.get('closingIssuesReferences')
+            if (type(number) is not int or not isinstance(state, str)
+                    or not isinstance(draft, bool) or not isinstance(cross, bool)
+                    or not isinstance(head, str)
+                    or not (body is None or isinstance(body, str))
+                    or not isinstance(repo_node, dict)
+                    or not isinstance(repo_node.get('nameWithOwner'), str)
+                    or not isinstance(repo_node.get('isPrivate'), bool)
+                    or not isinstance(closing_node, dict)
+                    or not isinstance(closing_node.get('nodes'), list)):
+                raise malformed()
+            if author is not None and (
+                    not isinstance(author, dict)
+                    or not isinstance(author.get('__typename'), str)
+                    or not (author.get('login') is None
+                            or isinstance(author.get('login'), str))):
+                raise malformed()
+            closing_refs = []
+            for closing in closing_node['nodes']:
+                if not isinstance(closing, dict) or type(closing.get('number')) is not int:
+                    raise malformed()
+                closing_repo = closing.get('repository')
+                if closing_repo is None:
+                    closing_refs.append((None, closing['number']))
+                elif (isinstance(closing_repo, dict)
+                      and (closing_repo.get('nameWithOwner') is None
+                           or isinstance(closing_repo.get('nameWithOwner'), str))):
+                    closing_refs.append((closing_repo.get('nameWithOwner'),
+                                         closing['number']))
+                else:
+                    raise malformed()
+            pr_repo = repo_node['nameWithOwner']
+            pr_ref = f'{pr_repo}#{number}'
+            key = pr_ref.lower()
+            seen.add(key)
+            if state != 'OPEN':
+                continue
+            trusted_author = trust.author_trusted(triage.author_login(author), trusted)
+            pulls[key] = {'trusted': trusted_author, 'is_cross': cross}
+            if trusted_author:
+                for match in PART_OF.finditer(strip_code(body or '')):
+                    ref_repo = match.group(1) or pr_repo
+                    issue_key = f'{ref_repo}#{int(match.group(2))}'.lower()
+                    entries = part_open.setdefault(issue_key, [])
+                    if pr_ref not in entries:
+                        entries.append(pr_ref)
+                branch_match = re.match(r'^lane/([0-9]+)-', head)
+                if branch_match and not cross:
+                    issue_key = f'{pr_repo}#{int(branch_match.group(1))}'.lower()
+                    entries = branch_open.setdefault(issue_key, [])
+                    if pr_ref not in entries:
+                        entries.append(pr_ref)
+            private = repo_node['isPrivate']
+            for ref_repo, issue_number in closing_refs:
+                issue_repo = ref_repo if isinstance(ref_repo, str) else pr_repo
+                issue_key = f'{issue_repo}#{issue_number}'.lower()
+                same_repo = issue_repo.lower() == pr_repo.lower()
+                if not private or same_repo:
+                    entries = closing_open.setdefault(issue_key, [])
+                    if pr_ref not in entries:
+                        entries.append(pr_ref)
+                if private and not same_repo and trusted_author:
+                    entries = private_closing.setdefault(issue_key, [])
+                    if pr_ref not in entries:
+                        entries.append(pr_ref)
+    if last_has_next is not False:
+        raise incomplete()
+    if count != len(seen):
+        raise incomplete()
+
+    label_settings = settings.get('labels') if isinstance(settings, dict) else None
+    ledger_label = (
+        label_settings.get('ledger') if isinstance(label_settings, dict)
+        and isinstance(label_settings.get('ledger'), str) else LEDGER_LABEL)
+
+    def label_names(issue):
+        labels = issue.get('labels') or ()
+        if isinstance(labels, dict):
+            labels = labels.get('nodes') or ()
+        found = set()
+        for label in labels:
+            if isinstance(label, dict) and isinstance(label.get('name'), str):
+                found.add(label['name'])
+            elif isinstance(label, str):
+                found.add(label)
+        return found
+
+    def board_open(key):
+        return bool(part_open.get(key) or private_closing.get(key)
+                    or closing_open.get(key) or branch_open.get(key))
+
+    skipped = {}
+    by_repo = {}
+    for issue in issues:
+        ref = str(issue['ref'])
+        key = ref.lower()
+        labels = label_names(issue)
+        skip = issue.get('title') == CLEANUP_TITLE or ledger_label in labels
+        skipped[key] = skip
+        if skip or key in active or issue.get('status') not in (
+                BACKLOG, TODO, IN_PROGRESS, IN_REVIEW):
+            continue
+        if board_open(key):
+            continue
+        repo_name, number = _split_ref(ref)
+        by_repo.setdefault(repo_name, []).append((key, number))
+    refusal_pairs = {}
+    if by_repo and deps_module is None:
+        deps_module = load_deps()
+
+    def refusal_run(*args):
+        try:
+            return runner(*args)
+        except Exception as err:
+            raise deps_module.Failure(one_line(err))
+
+    for repo_name, entries in by_repo.items():
+        found = deps_module.read_refusals_of(
+            repo_name, [number for _key, number in entries], run=refusal_run,
+            trusted=trusted)
+        for key, number in entries:
+            refusal_pairs[key] = list(found.get(number, ()))
+
+    lines_out = []
+    rest = []
+    changes = []
+    corrected = 0
+
+    def clean_reason(reason):
+        return ''.join(c for c in str(reason) if c.isprintable())[:500]
+
+    def add_rest(ref, shown, reason):
+        reason = clean_reason(reason)
+        lines_out.append(f'rest {ref} {shown}: {reason}')
+        rest.append({'ref': ref, 'status': shown, 'reason': reason})
+
+    def show_status(status):
+        return status if isinstance(status, str) and status else '-'
+
+    def old_text(old):
+        return old if isinstance(old, str) and old else '-'
+
+    def do_first_work(ref, shown):
+        nonlocal corrected
+        details = {}
+        first_work(ref, runner, dry=dry, details=details)
+        outcome, old, reason = (
+            details.get('outcome'), details.get('old'), details.get('reason'))
+        if outcome == 'corrected':
+            corrected += 1
+            lines_out.append(f'set {ref} {old_text(old)} -> {IN_PROGRESS}')
+            changes.append({'ref': ref, 'old': old, 'status': IN_PROGRESS})
+        elif outcome == 'rest':
+            add_rest(ref, shown, reason or 'failure')
+
+    for issue in issues:
+        ref = str(issue['ref'])
+        key = ref.lower()
+        if skipped.get(key) or key in active:
+            continue
+        status = issue.get('status')
+        shown = show_status(status)
+        labels = label_names(issue)
+        pairs = refusal_pairs.get(key, ())
+        open_refusal = False
+        refusal_closing = False
+        merged = False
+        for line, merged_at in pairs:
+            if line == 'blockedBy':
+                continue
+            if line == 'closedBy':
+                refusal_closing = True
+                continue
+            if merged_at is not None:
+                parts = line.split()
+                if parts:
+                    owner = parts[0].partition('#')[0].partition('/')[0].lower()
+                    if owner in organizations:
+                        merged = True
+            if line.endswith(' OPEN') or line.endswith(' OPEN (branch)'):
+                parts = line.split()
+                pull = pulls.get(parts[0].lower()) if parts else None
+                if pull and pull['trusted']:
+                    if not line.endswith(' OPEN (branch)') or not pull['is_cross']:
+                        open_refusal = True
+        hidden = bool(part_open.get(key)) or bool(private_closing.get(key)) \
+            or bool(branch_open.get(key)) or open_refusal
+        visible = bool(closing_open.get(key))
+        if status not in (BACKLOG, TODO, IN_PROGRESS, IN_REVIEW):
+            add_rest(ref, shown, 'no status or an unknown status')
+        elif status in (BACKLOG, TODO):
+            if part_open.get(key) or private_closing.get(key):
+                do_first_work(ref, shown)
+            elif visible:
+                add_rest(ref, shown,
+                         f"an open closing pull request {closing_open[key][0]} is GitHub's "
+                         'to move')
+            elif branch_open.get(key) or open_refusal:
+                do_first_work(ref, shown)
+            elif refusal_closing:
+                add_rest(ref, shown, 'a closing pull request that is open or merged')
+            elif merged:
+                do_first_work(ref, shown)
+            elif status == BACKLOG and 'main-red' in labels:
+                details = {}
+                backlog_to_todo(ref, runner, dry=dry, details=details)
+                outcome, old, reason = (
+                    details.get('outcome'), details.get('old'), details.get('reason'))
+                if outcome == 'corrected':
+                    corrected += 1
+                    lines_out.append(f'set {ref} Backlog -> Todo')
+                    changes.append({'ref': ref, 'old': old, 'status': TODO})
+                elif outcome == 'rest':
+                    add_rest(ref, shown, reason or 'failure')
+        else:
+            if visible:
+                pass
+            elif merged:
+                pass
+            elif hidden:
+                if status == IN_REVIEW:
+                    add_rest(ref, IN_REVIEW, 'GitHub set In review')
+            elif refusal_closing:
+                pass
+            else:
+                target = BACKLOG if replaced_status(ref) == BACKLOG else TODO
+                try:
+                    outcome, old, reason = _set_status(
+                        ref, target, runner, allowed=STARTED, dry=dry)
+                except Exception as err:
+                    message = one_line(err)
+                    if not dry:
+                        note(False, message)
+                    add_rest(ref, shown, message)
+                else:
+                    if outcome == 'corrected':
+                        corrected += 1
+                        lines_out.append(f'set {ref} {old_text(old)} -> {target}')
+                        changes.append({'ref': ref, 'old': old, 'status': target})
+                        if not dry:
+                            forget_replaced(ref)
+                    elif outcome == 'rest':
+                        add_rest(ref, shown, reason or 'failure')
+    return {
+        'open': len(issues),
+        'corrected': corrected,
+        'named': len(rest),
+        'lines': lines_out,
+        'rest': rest,
+        'changes': changes,
+    }
+
+
+def valid_check(data):
+    """Whether `data` is a valid `status-check.json` dict."""
+    if not isinstance(data, dict):
+        return False
+    at = data.get('at')
+    if not isinstance(at, str) or not re.fullmatch(
+            r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z', at):
+        return False
+    try:
+        datetime.datetime.strptime(at, TIME_FORMAT)
+    except ValueError:
+        return False
+    for key in ('open', 'corrected', 'named'):
+        value = data.get(key)
+        if type(value) is not int or value < 0:
+            return False
+    entries = data.get('rest')
+    if not isinstance(entries, list) or data['named'] != len(entries):
+        return False
+    for entry in entries:
+        if not isinstance(entry, dict):
+            return False
+        ref = entry.get('ref')
+        status = entry.get('status')
+        reason = entry.get('reason')
+        if not isinstance(ref, str) or not ref:
+            return False
+        if not isinstance(status, str) or not status:
+            return False
+        if not isinstance(reason, str) or len(reason) > 500:
+            return False
+        if any(not character.isprintable() for character in reason):
+            return False
+    return True
+
+
+def read_check(folder):
+    """`('ok', data)`, `('missing', None)` or `('unread', None)` for `<folder>/status-check.json`."""
+    path = os.path.join(folder, CHECK_NAME)
+    try:
+        with open(path, encoding='utf-8') as handle:
+            data = json.load(handle)
+    except FileNotFoundError:
+        return 'missing', None
+    except Exception:
+        return 'unread', None
+    if not valid_check(data):
+        return 'unread', None
+    return 'ok', data
+
+
+def save_check(folder, result, now):
+    """Write `status-check.json` in `folder`; raises on an I/O error."""
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    try:
+        os.chmod(folder, 0o700)
+    except OSError:
+        pass
+    data = {'at': stamp(now), 'open': result['open'], 'corrected': result['corrected'],
+            'named': result['named'], 'rest': result['rest']}
+    path = os.path.join(folder, CHECK_NAME)
+    descriptor, temporary = tempfile.mkstemp(prefix='.status-check-', dir=folder)
+    try:
+        os.chmod(temporary, 0o600)
+        with os.fdopen(descriptor, 'w', encoding='utf-8') as handle:
+            json.dump(data, handle)
+        os.replace(temporary, path)
+    except Exception:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
+def status_check_due(folder, now):
+    """True when no valid check was saved today, else False."""
+    status, data = read_check(folder)
+    if status != 'ok':
+        return True
+    return data['at'][:10] != now.strftime('%Y-%m-%d')
+
+
+def check_status_lines(folder):
+    """The `status check` lines of the last saved result, or why there is none."""
+    status, data = read_check(folder)
+    if status == 'missing':
+        return ['status check: no pass has read it']
+    if status == 'unread':
+        return ['status check: unread']
+    lines = [f"status check {data['at']}: {data['corrected']} corrected, "
+             f"{data['named']} named"]
+    for entry in data['rest']:
+        lines.append(f"status rest {entry['ref']} {entry['status']}: {entry['reason']}")
+    return lines
+
+
+def _host_active_refs():
+    """The lower-case lanes of live rows and queue entries of this host's orchestrator state."""
+    path = os.path.join(ROOT, 'script', 'orchestrator.py')
+    try:
+        orchestrator = _load_script('orchestrator', path)
+        state_file = orchestrator.default_state_path()
+    except Exception:
+        raise Failure('the orchestrator state is unread')
+    try:
+        with open(state_file, encoding='utf-8') as handle:
+            data = json.load(handle)
+    except FileNotFoundError:
+        return set()
+    except Exception:
+        raise Failure('the orchestrator state is unread')
+    try:
+        if not isinstance(data, dict):
+            raise ValueError('not a dict')
+        rows = data.get('rows') or []
+        queue = data.get('queue') or []
+        if not isinstance(rows, list) or not isinstance(queue, list):
+            raise ValueError('bad lists')
+        active = set()
+        for row in rows:
+            if not isinstance(row, dict):
+                raise ValueError('bad row')
+            if orchestrator.is_alive(row.get('pid')):
+                lane = row.get('lane')
+                if isinstance(lane, str):
+                    active.add(lane.lower())
+        for entry in queue:
+            if not isinstance(entry, dict):
+                raise ValueError('bad entry')
+            lane = entry.get('lane')
+            if isinstance(lane, str):
+                active.add(lane.lower())
+        return active
+    except Failure:
+        raise
+    except Exception:
+        raise Failure('the orchestrator state is unread')
 
 
 # The self-test.
@@ -652,6 +1305,8 @@ class _FakeRun:
         self.issue_failures = {}
         self.pull_failures = {}
         self.mutation_failure = None
+        self.open_pull_pages = None
+        self.open_pull_calls = []
 
     def add_issue(self, ref, **fields):
         repo, number = _split_ref(ref)
@@ -696,6 +1351,15 @@ class _FakeRun:
                 raise self.mutation_failure
             return json.dumps(
                 {'data': {'setIssueStatus': {'issue': {'id': params.get('issue')}}}})
+        if query == OPEN_PULLS_QUERY:
+            self.open_pull_calls.append(params)
+            if isinstance(self.open_pull_pages, BaseException):
+                raise self.open_pull_pages
+            if self.open_pull_pages is None:
+                return json.dumps([_open_pulls_page([])])
+            if isinstance(self.open_pull_pages, str):
+                return self.open_pull_pages
+            return json.dumps(self.open_pull_pages)
         raise Failure('unexpected query: %r' % (query,))
 
 
@@ -709,17 +1373,56 @@ def _patched(name, value):
         globals()[name] = original
 
 
-def _deps_module(pairs=None, error=None, calls=None):
+def _open_pulls_page(nodes, count=None, has_next=False, end_cursor=None):
+    return {'data': {'search': {
+        'issueCount': len(nodes) if count is None else count,
+        'pageInfo': {'hasNextPage': has_next, 'endCursor': end_cursor},
+        'nodes': list(nodes)}}}
+
+
+def _open_pull_node(ref, state='OPEN', draft=False, cross=False, branch='lane/1-x',
+                    body='', author='member', private=False, closing=(), bot=False):
+    repo_name, number = _split_ref(ref)
+    author_node = None if author is None else {
+        '__typename': 'Bot' if bot else 'User', 'login': author}
+    closing_nodes = []
+    for item in closing:
+        if isinstance(item, tuple):
+            ref_repo, issue_number = item
+        else:
+            ref_repo, issue_number = None, item
+        closing_nodes.append({
+            'number': issue_number,
+            'repository': None if ref_repo is None else {'nameWithOwner': ref_repo}})
+    return {
+        'number': number, 'state': state, 'isDraft': draft, 'isCrossRepository': cross,
+        'headRefName': branch, 'body': body, 'author': author_node,
+        'repository': {'nameWithOwner': repo_name, 'isPrivate': private},
+        'closingIssuesReferences': {'nodes': closing_nodes},
+    }
+
+
+def _deps_module(pairs=None, error=None, calls=None, refusals_of=None, refusals_error=None,
+                 refusals_calls=None):
     module = types.ModuleType('issue_status_selftest_deps')
 
-    def read_refusals(repo, number, run=None):
+    def read_refusals(repo, number, run=None, trusted=None):
         if calls is not None:
             calls.append((repo, number))
         if error is not None:
             raise error
         return [] if pairs is None else list(pairs)
 
+    def read_refusals_of(repo, numbers, run=None, trusted=None):
+        if refusals_calls is not None:
+            refusals_calls.append((repo, list(numbers)))
+        if refusals_error is not None:
+            raise refusals_error
+        source = refusals_of or {}
+        return {number: list(source.get(number, ())) for number in numbers}
+
     module.read_refusals = read_refusals
+    module.read_refusals_of = read_refusals_of
     return module
 
 
@@ -728,10 +1431,11 @@ def selftest():
     saved_state = os.environ.get('XDG_STATE_HOME')
 
     def reset_state():
-        try:
-            os.remove(state_path())
-        except OSError:
-            pass
+        for path in (state_path(), replaced_path()):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
 
     def state_is(available, reason=None):
         state = availability()
@@ -1060,53 +1764,989 @@ def selftest():
         assert stand_in.calls[0][0] == ['gh', 'api', 'graphql'], stand_in.calls
         assert stand_in.calls[0][1].get('timeout') == GH_TIMEOUT, stand_in.calls
 
-    def backlog_to_todo_moves_backlog():
-        fake = _FakeRun()
-        fake.add_issue('o/r#1', issue_id='I_BACKLOG', status='Backlog')
-        assert backlog_to_todo('o/r#1', fake) is True
-        assert fake.mutations == [('I_BACKLOG', 'S_TODO')], fake.mutations
+    def trust_for(*members, bots=()):
+        return types.SimpleNamespace(
+            members=frozenset(member.lower() for member in members),
+            bots=frozenset(bot.lower() for bot in bots), settings={})
 
-    def backlog_to_todo_leaves_other_statuses():
-        for status in (TODO, IN_PROGRESS, IN_REVIEW):
-            fake = _FakeRun()
-            fake.add_issue('o/r#1', status=status)
-            assert backlog_to_todo('o/r#1', fake) is False, status
-            assert fake.mutations == [], (status, fake.mutations)
+    def settings_for(organizations=('o', 'n'), ledger='repo-ledger'):
+        return {'trust': {'organizations': list(organizations)},
+                'labels': {'ledger': ledger}}
 
-    def backlog_to_todo_skips_closed_cleanup_and_ledger():
+    def graph_issue(ref, status='Backlog', labels=(), title='An issue', priority=None):
+        repo_name, number = _split_ref(ref)
+        return {'ref': ref, 'repository': repo_name, 'number': number, 'status': status,
+                'title': title, 'labels': [{'name': name} for name in labels],
+                'priority': priority}
+
+    def graph_of(*issues):
+        return {'issues': {issue['ref'].lower(): issue for issue in issues}}
+
+    def run_check(fake, *issues, trusted=None, settings=None, refusals_of=None,
+                  refusals_error=None, refusals_calls=None, now=None, dry=False,
+                  active_refs=()):
+        if settings is None:
+            settings = settings_for()
+        if trusted is None:
+            trusted = trust_for('member')
+        if fake.open_pull_pages is None:
+            fake.open_pull_pages = [_open_pulls_page([])]
+        module = _deps_module(refusals_of=refusals_of, refusals_error=refusals_error,
+                              refusals_calls=refusals_calls)
+        if now is None:
+            now = datetime.datetime(2026, 12, 30, 12, 0, tzinfo=datetime.timezone.utc)
+        with _patched('load_deps', lambda: module):
+            return check(settings, trusted=trusted, run=fake, now=now, dry=dry,
+                         graph=graph_of(*issues), active_refs=active_refs)
+
+    def replaced_state_helpers():
         fake = _FakeRun()
-        fake.add_issue('o/r#1', state='CLOSED', status='Backlog')
-        fake.add_issue('o/r#2', status='Backlog', title=CLEANUP_TITLE)
-        fake.add_issue('o/r#3', status='Backlog', labels=(LEDGER_LABEL,))
-        assert backlog_to_todo('o/r#1', fake) is False
-        assert backlog_to_todo('o/r#2', fake) is False
-        assert backlog_to_todo('o/r#3', fake) is False
+        fake.add_issue('o/r#1', issue_id='I1', status='Backlog')
+        assert first_work('o/r#1', fake) is True
+        assert replaced_status('o/r#1') == BACKLOG, replaced_status('o/r#1')
+        assert read_replaced() == {'o/r#1': BACKLOG}, read_replaced()
+        assert os.path.exists(replaced_path())
+
+    def backlog_to_todo_helpers():
+        fake = _FakeRun()
+        fake.add_issue('o/r#1', issue_id='I1', status='Backlog')
+        remember_replaced('o/r#1', 'Backlog')
+        details = {}
+        assert backlog_to_todo('o/r#1', fake, details=details) is True
+        assert fake.mutations == [('I1', 'S_TODO')], fake.mutations
+        assert details == {'outcome': 'corrected', 'old': 'Backlog', 'reason': None}, details
+        assert replaced_status('o/r#1') is None, replaced_status('o/r#1')
+        fake2 = _FakeRun()
+        fake2.add_issue('o/r#2', issue_id='I2', status='Todo')
+        assert backlog_to_todo('o/r#2', fake2) is False
+        assert fake2.mutations == [], fake2.mutations
+        assert fake2.calls and len(fake2.calls) == 1, fake2.calls
+
+    def given_up_backlog_record_helpers():
+        fake = _FakeRun()
+        fake.add_issue('o/r#1', issue_id='I1', status=IN_PROGRESS)
+        remember_replaced('o/r#1', 'Backlog')
+        module = _deps_module(pairs=[])
+        with _patched('load_deps', lambda: module):
+            assert given_up('o/r#1', fake) is True
+        assert fake.mutations == [('I1', 'S_BACKLOG')], fake.mutations
+        assert replaced_status('o/r#1') is None, replaced_status('o/r#1')
+        fake2 = _FakeRun()
+        fake2.add_issue('o/r#2', issue_id='I2', status=IN_PROGRESS)
+        module2 = _deps_module(pairs=[])
+        with _patched('load_deps', lambda: module2):
+            assert given_up('o/r#2', fake2) is True
+        assert fake2.mutations == [('I2', 'S_TODO')], fake2.mutations
+
+    def reset_state_removes_both_files():
+        note(True)
+        remember_replaced('o/r#1', 'Backlog')
+        assert os.path.exists(state_path())
+        assert os.path.exists(replaced_path())
+        reset_state()
+        assert not os.path.exists(state_path())
+        assert not os.path.exists(replaced_path())
+
+    def check_corrects_part_and_private_and_branch():
+        fake = _FakeRun()
+        fake.add_issue('o/r#1', issue_id='I1', status='Backlog')
+        fake.add_issue('o/r#2', issue_id='I2', status='Todo')
+        fake.add_issue('o/r#3', issue_id='I3', status='Backlog')
+        fake.add_issue('o/r#4', issue_id='I4', status='Todo')
+        fake.open_pull_pages = [_open_pulls_page([
+            _open_pull_node('o/r#10', body='Part of #1', branch='feature'),
+            _open_pull_node('o/other#11', body='Part of o/r#2', branch='feature'),
+            _open_pull_node('o/other#12', private=True, closing=[('o/r', 3)],
+                            branch='feature'),
+            _open_pull_node('o/r#13', branch='lane/4-x')])]
+        calls = []
+        result = run_check(fake, graph_issue('o/r#1'), graph_issue('o/r#2', 'Todo'),
+                           graph_issue('o/r#3', 'Backlog'), graph_issue('o/r#4', 'Todo'),
+                           refusals_calls=calls)
+        assert calls == [], calls
+        assert len(fake.open_pull_calls) == 1, fake.open_pull_calls
+        assert fake.mutations == [('I1', 'S_PROGRESS'), ('I2', 'S_PROGRESS'),
+                                  ('I3', 'S_PROGRESS'), ('I4', 'S_PROGRESS')], fake.mutations
+        assert result['open'] == 4 and result['corrected'] == 4 and result['named'] == 0, result
+        assert result['lines'] == ['set o/r#1 Backlog -> In progress',
+                                   'set o/r#2 Todo -> In progress',
+                                   'set o/r#3 Backlog -> In progress',
+                                   'set o/r#4 Todo -> In progress'], result['lines']
+        assert result['changes'] == [
+            {'ref': 'o/r#1', 'old': 'Backlog', 'status': IN_PROGRESS},
+            {'ref': 'o/r#2', 'old': 'Todo', 'status': IN_PROGRESS},
+            {'ref': 'o/r#3', 'old': 'Backlog', 'status': IN_PROGRESS},
+            {'ref': 'o/r#4', 'old': 'Todo', 'status': IN_PROGRESS}], result['changes']
+
+    def check_ignores_untrusted_part_and_cross_branch():
+        fake = _FakeRun()
+        fake.open_pull_pages = [_open_pulls_page([
+            _open_pull_node('o/r#10', body='Part of #1', author='stranger', branch='feature'),
+            _open_pull_node('o/r#11', branch='lane/2-x', cross=True)])]
+        result = run_check(fake, graph_issue('o/r#1'), graph_issue('o/r#2'),
+                           settings=settings_for(organizations=('o',)))
+        assert fake.mutations == [], fake.mutations
+        assert result['corrected'] == 0 and result['named'] == 0, result
+        assert result['lines'] == [] and result['changes'] == [], result
+
+    def check_ignores_untrusted_and_fork_refusals():
+        fake = _FakeRun()
+        fake.open_pull_pages = [_open_pulls_page([
+            _open_pull_node('o/r#99', author='stranger', branch='feature'),
+            _open_pull_node('o/r#98', cross=True, branch='feature')], count=2)]
+        result = run_check(
+            fake, graph_issue('o/r#1'),
+            refusals_of={1: [('o/r#99 OPEN', None), ('o/r#98 OPEN (branch)', None)]})
+        assert fake.mutations == [], fake.mutations
+        assert result['corrected'] == 0 and result['named'] == 0, result
+        fake2 = _FakeRun()
+        fake2.add_issue('o/r#2', issue_id='I2', status='Backlog')
+        fake2.open_pull_pages = [_open_pulls_page([
+            _open_pull_node('o/r#97', cross=False, branch='feature')])]
+        result2 = run_check(fake2, graph_issue('o/r#2'),
+                            refusals_of={2: [('o/r#97 OPEN (branch)', None)]})
+        assert fake2.mutations == [('I2', 'S_PROGRESS')], fake2.mutations
+        assert result2['lines'] == ['set o/r#2 Backlog -> In progress'], result2
+        assert result2['corrected'] == 1, result2
+
+    def check_reads_none_author_without_raising():
+        fake = _FakeRun()
+        fake.open_pull_pages = [_open_pulls_page([
+            _open_pull_node('o/r#10', author=None, body='Part of #1', branch='feature')])]
+        result = run_check(fake, graph_issue('o/r#1'))
+        assert result['corrected'] == 0 and result['named'] == 0, result
         assert fake.mutations == [], fake.mutations
 
-    def backlog_to_todo_swallows_read_and_write_failures():
+    def check_cleans_and_cuts_rest_reason():
         fake = _FakeRun()
-        fake.add_issue_failure('o/r#1', 'network down\n')
-        assert backlog_to_todo('o/r#1', fake) is False
-        state_is(False, 'network down')
+        fake.add_issue_failure('o/r#1', 'bad\x01' + 'x' * 600 + '\nmore')
+        fake.open_pull_pages = [_open_pulls_page([
+            _open_pull_node('o/r#10', body='Part of #1', branch='feature')])]
+        result = run_check(fake, graph_issue('o/r#1'))
+        assert result['named'] == 1, result
+        reason = result['rest'][0]['reason']
+        assert len(reason) == 500, len(reason)
+        assert '\x01' not in reason, repr(reason)
+        assert result['lines'] == [f'rest o/r#1 Backlog: {reason}'], result['lines']
+        now = datetime.datetime(2026, 12, 30, 12, 0, tzinfo=datetime.timezone.utc)
+        with tempfile.TemporaryDirectory() as folder:
+            save_check(folder, result, now)
+            lines = check_status_lines(folder)
+            assert lines == [
+                'status check 2026-12-30T12:00:00Z: 0 corrected, 1 named',
+                f'status rest o/r#1 Backlog: {reason}'], lines
+
+    def check_backlog_priorities_and_main_red():
+        fake = _FakeRun()
+        fake.add_issue('o/r#3', issue_id='I3', status='Backlog')
+        result = run_check(
+            fake, graph_issue('o/r#1', priority='high'), graph_issue('o/r#2', priority='urgent'),
+            graph_issue('o/r#3', labels=('main-red',)),
+            graph_issue('o/r#4', 'Todo', labels=('main-red',)))
+        assert fake.mutations == [('I3', 'S_TODO')], fake.mutations
+        assert result['open'] == 4 and result['corrected'] == 1 and result['named'] == 0
+        assert result['lines'] == ['set o/r#3 Backlog -> Todo'], result['lines']
+        assert result['changes'] == [{'ref': 'o/r#3', 'old': 'Backlog', 'status': TODO}]
+
+    def check_visible_closing_leaves_github_moves():
+        fake = _FakeRun()
+        fake.open_pull_pages = [_open_pulls_page([
+            _open_pull_node('o/r#10', closing=[1, 2], branch='feature')])]
+        calls = []
+        result = run_check(fake, graph_issue('o/r#1', IN_REVIEW),
+                           graph_issue('o/r#2', IN_PROGRESS), refusals_calls=calls)
+        assert calls == [], calls
+        assert fake.mutations == [], fake.mutations
+        assert result['corrected'] == 0 and result['named'] == 0, result
+        assert result['lines'] == [], result
+
+    def check_names_visible_closing_rest():
+        fake = _FakeRun()
+        fake.open_pull_pages = [_open_pulls_page([
+            _open_pull_node('o/r#10', closing=[1])])]
+        result = run_check(fake, graph_issue('o/r#1'))
+        assert fake.mutations == [], fake.mutations
+        line = ("rest o/r#1 Backlog: an open closing pull request o/r#10 is GitHub's to move")
+        assert result['lines'] == [line], result['lines']
+        assert result['named'] == 1 and result['corrected'] == 0, result
+        assert result['rest'] == [{
+            'ref': 'o/r#1', 'status': 'Backlog',
+            'reason': "an open closing pull request o/r#10 is GitHub's to move"}], result['rest']
+
+    def check_restores_and_keeps_started_statuses():
+        fake = _FakeRun()
+        fake.add_issue('o/r#1', issue_id='I1', status=IN_PROGRESS)
+        result = run_check(fake, graph_issue('o/r#1', IN_PROGRESS),
+                           refusals_of={1: []})
+        assert fake.mutations == [('I1', 'S_TODO')], fake.mutations
+        assert result['lines'] == ['set o/r#1 In progress -> Todo'], result['lines']
+        assert result['changes'] == [{'ref': 'o/r#1', 'old': IN_PROGRESS, 'status': TODO}]
+        fake2 = _FakeRun()
+        fake2.add_issue('o/r#1', issue_id='I1', status=IN_PROGRESS)
+        remember_replaced('o/r#1', BACKLOG)
+        result2 = run_check(fake2, graph_issue('o/r#1', IN_PROGRESS),
+                            refusals_of={1: []})
+        assert fake2.mutations == [('I1', 'S_BACKLOG')], fake2.mutations
+        assert result2['lines'] == ['set o/r#1 In progress -> Backlog'], result2['lines']
+        assert replaced_status('o/r#1') is None, replaced_status('o/r#1')
+
+    def check_drops_replaced_record_of_todo():
+        remember_replaced('o/r#1', BACKLOG)
+        fake = _FakeRun()
+        result = run_check(fake, graph_issue('o/r#1', TODO), refusals_of={1: []})
+        assert replaced_status('o/r#1') is None, replaced_status('o/r#1')
+        assert result['corrected'] == 0 and fake.mutations == [], result
+
+    def check_leaves_started_with_merged_part():
+        fake = _FakeRun()
+        stamp_at = '2026-12-30T00:00:00Z'
+        result = run_check(fake, graph_issue('o/r#1', IN_PROGRESS),
+                           refusals_of={1: [('o/r#9 MERGED', stamp_at)]})
+        assert fake.mutations == [], fake.mutations
+        assert result['corrected'] == 0 and result['named'] == 0, result
+        assert result['lines'] == [], result
+
+    def check_moves_backlog_and_todo_with_merged_part():
+        fake = _FakeRun()
+        fake.add_issue('o/r#1', issue_id='I1', status='Backlog')
+        fake.add_issue('o/r#2', issue_id='I2', status='Todo')
+        stamp_at = '2026-12-30T00:00:00Z'
+        result = run_check(
+            fake, graph_issue('o/r#1'), graph_issue('o/r#2', TODO),
+            refusals_of={1: [('o/r#9 MERGED', stamp_at)],
+                         2: [('o/r#9 MERGED', stamp_at)]})
+        assert fake.mutations == [('I1', 'S_PROGRESS'), ('I2', 'S_PROGRESS')], fake.mutations
+        assert result['corrected'] == 2, result
+        assert result['lines'] == ['set o/r#1 Backlog -> In progress',
+                                   'set o/r#2 Todo -> In progress'], result['lines']
+
+    def check_matches_active_refs():
+        fake = _FakeRun()
+        calls = []
+        result = run_check(fake, graph_issue('o/r#1', IN_PROGRESS),
+                           refusals_calls=calls, active_refs=('O/R#1',))
+        assert calls == [], calls
+        assert fake.mutations == [], fake.mutations
+        assert result['corrected'] == 0 and result['named'] == 0, result
+        assert result['lines'] == [], result
+
+    def check_names_rest_reasons():
+        fake = _FakeRun()
+        fake.add_issue('o/r#2', issue_id='I2', status='Backlog', can_set=False)
+        fake.add_issue('o/r#5', issue_id='I5', status='Backlog',
+                       missing_targets=(IN_PROGRESS,))
+        fake.open_pull_pages = [_open_pulls_page([
+            _open_pull_node('o/r#10', closing=[1], branch='feature'),
+            _open_pull_node('o/r#11', body='Part of #2', branch='feature'),
+            _open_pull_node('o/r#15', body='Part of #5', branch='feature')], count=3)]
+        result = run_check(
+            fake, graph_issue('o/r#1'), graph_issue('o/r#2'),
+            graph_issue('o/r#3', None), graph_issue('o/r#4', 'Weird'),
+            graph_issue('o/r#5'))
+        assert fake.mutations == [], fake.mutations
+        assert result['open'] == 5 and result['corrected'] == 0 and result['named'] == 5, result
+        assert result['lines'] == [
+            "rest o/r#1 Backlog: an open closing pull request o/r#10 is GitHub's to move",
+            'rest o/r#2 Backlog: viewer cannot set status',
+            'rest o/r#3 -: no status or an unknown status',
+            'rest o/r#4 Weird: no status or an unknown status',
+            'rest o/r#5 Backlog: GitHub has no status In progress'], result['lines']
+        assert [entry['status'] for entry in result['rest']] == [
+            'Backlog', 'Backlog', '-', 'Weird', 'Backlog'], result['rest']
+
+    def check_reads_refusals_once_per_repo():
+        fake = _FakeRun()
+        fake.open_pull_pages = [_open_pulls_page([
+            _open_pull_node('o/r#10', body='Part of #5', branch='feature')])]
+        calls = []
+        result = run_check(
+            fake, graph_issue('o/r#1', TODO), graph_issue('o/r#2', IN_PROGRESS),
+            graph_issue('o/r#3', title=CLEANUP_TITLE),
+            graph_issue('o/r#4', labels=(LEDGER_LABEL,)),
+            graph_issue('o/r#5', IN_PROGRESS), graph_issue('o/s#6'),
+            refusals_calls=calls, active_refs=('o/r#2',))
+        assert calls == [('o/r', [1]), ('o/s', [6])], calls
+        assert len(fake.open_pull_calls) == 1, fake.open_pull_calls
+        assert result['open'] == 6, result
+        assert result['corrected'] == 0 and result['named'] == 0, result
+
+    def check_reads_refusals_for_twenty_one_issues():
+        fake = _FakeRun()
+        issues = [graph_issue(f'o/r#{number}', TODO) for number in range(1, 22)]
+        calls = []
+        result = run_check(fake, *issues, refusals_calls=calls)
+        assert calls == [('o/r', sorted(range(1, 22),
+                                         key=lambda number: f'o/r#{number}'))], calls
+        assert len(fake.open_pull_calls) == 1, fake.open_pull_calls
+        assert result['open'] == 21, result
+
+    def check_propagates_refusals_failure():
+        fake = _FakeRun()
+        try:
+            run_check(fake, graph_issue('o/r#1', TODO),
+                      refusals_error=Failure('refusals broke'))
+        except Failure as err:
+            assert str(err) == 'refusals broke', str(err)
+        else:
+            raise AssertionError('a raising read_refusals_of did not propagate')
+
+    def check_malformed_open_pulls_raise():
+        bad = [
+            'not json', '{}',
+            [_open_pulls_page([{'number': 10}])],
+            [_open_pulls_page([_open_pull_node('o/r#10', author=5)])],
+            [{'data': {'search': {'issueCount': 0, 'pageInfo': {'hasNextPage': True,
+                                                                'endCursor': None},
+                                  'nodes': []}}}],
+        ]
+        messages = []
+        for answer in bad:
+            fake = _FakeRun()
+            fake.open_pull_pages = answer
+            try:
+                run_check(fake)
+            except Failure as err:
+                messages.append(str(err))
+            else:
+                messages.append('no failure')
+        assert messages == ['the open pull requests read is malformed'] * 4 + [
+            'the open pull requests read is incomplete'], messages
+
+    def check_skips_non_open_pull_nodes():
+        fake = _FakeRun()
+        fake.open_pull_pages = [_open_pulls_page([
+            _open_pull_node('o/r#10', state='CLOSED', body='Part of #1',
+                            branch='feature')])]
+        result = run_check(fake, graph_issue('o/r#1'), refusals_of={1: []})
+        assert result['corrected'] == 0 and result['named'] == 0, result
+        assert fake.mutations == [], fake.mutations
+
+    def check_incomplete_open_pulls_raise():
+        cases = [
+            [_open_pulls_page([], count=1001)],
+            [_open_pulls_page([_open_pull_node('o/r#10')], count=2)],
+            [_open_pulls_page([], has_next=True, end_cursor='next')],
+            [_open_pulls_page([_open_pull_node('o/r#10')], count=1),
+             _open_pulls_page([_open_pull_node('o/r#10')], count=2)],
+        ]
+        messages = []
+        for answer in cases:
+            fake = _FakeRun()
+            fake.open_pull_pages = answer
+            try:
+                run_check(fake)
+            except Failure as err:
+                messages.append(str(err))
+            else:
+                messages.append('no failure')
+        assert messages == ['the open pull requests read is incomplete'] * 4, messages
+
+    def check_dry_run_changes_nothing():
+        dry_fake = _FakeRun()
+        dry_fake.add_issue('o/r#1', issue_id='I1', status='Backlog')
+        dry_fake.open_pull_pages = [_open_pulls_page([
+            _open_pull_node('o/r#10', body='Part of #1', branch='feature'),
+            _open_pull_node('o/r#20', closing=[2], branch='feature')])]
+        dry = run_check(dry_fake, graph_issue('o/r#1'), graph_issue('o/r#2'), dry=True)
+        assert dry_fake.mutations == [], dry_fake.mutations
+        assert not os.path.exists(state_path()), availability()
+        assert not os.path.exists(replaced_path()), read_replaced()
+        assert dry['open'] == 2 and dry['corrected'] == 1 and dry['named'] == 1, dry
+        assert dry['lines'] == [
+            'set o/r#1 Backlog -> In progress',
+            "rest o/r#2 Backlog: an open closing pull request o/r#20 is GitHub's to move"], dry
+        fake = _FakeRun()
+        fake.add_issue('o/r#1', issue_id='I1', status='Backlog')
+        fake.open_pull_pages = [_open_pulls_page([
+            _open_pull_node('o/r#10', body='Part of #1', branch='feature'),
+            _open_pull_node('o/r#20', closing=[2], branch='feature')])]
+        wet = run_check(fake, graph_issue('o/r#1'), graph_issue('o/r#2'))
+        assert (dry['open'], dry['corrected'], dry['named'], dry['lines']) == (
+            wet['open'], wet['corrected'], wet['named'], wet['lines']), (dry, wet)
+
+    def check_state_helpers():
+        now = datetime.datetime(2026, 12, 30, 12, 0, tzinfo=datetime.timezone.utc)
+        result = {'open': 1, 'corrected': 1, 'named': 1,
+                  'rest': [{'ref': 'o/r#2', 'status': 'Todo', 'reason': 'why'}]}
+        with tempfile.TemporaryDirectory() as folder:
+            assert status_check_due(folder, now) is True
+            assert check_status_lines(folder) == ['status check: no pass has read it']
+            path = os.path.join(folder, CHECK_NAME)
+            with open(path, 'w', encoding='utf-8') as handle:
+                handle.write('{')
+            assert status_check_due(folder, now) is True
+            assert check_status_lines(folder) == ['status check: unread']
+            save_check(folder, result, now)
+            assert status_check_due(folder, now) is False
+            assert status_check_due(
+                folder, now + datetime.timedelta(hours=11)) is False
+            assert status_check_due(
+                folder, now + datetime.timedelta(days=1)) is True
+            assert check_status_lines(folder) == [
+                'status check 2026-12-30T12:00:00Z: 1 corrected, 1 named',
+                'status rest o/r#2 Todo: why']
+            assert os.stat(folder).st_mode & 0o777 == 0o700
+            assert os.stat(path).st_mode & 0o777 == 0o600
+
+    def check_cli():
+        import io
+        settings = settings_for()
+        result = {'open': 1, 'corrected': 1, 'named': 1,
+                  'lines': ['set o/r#1 Backlog -> In progress', 'rest o/r#2 Todo: why'],
+                  'rest': [{'ref': 'o/r#2', 'status': 'Todo', 'reason': 'why'}],
+                  'changes': []}
+        seen = []
+
+        def fake_check(*args, **kwargs):
+            seen.append((args, kwargs))
+            return result
+
+        with _patched('load_repo_script', lambda name: types.SimpleNamespace(
+                load=lambda: settings)), _patched('_host_active_refs', lambda: {'o/r#1'}), \
+                _patched('check', fake_check):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = main(['issue_status', 'check'])
+            assert code == 0, code
+            assert out.getvalue().splitlines() == [
+                'set o/r#1 Backlog -> In progress', 'rest o/r#2 Todo: why',
+                'issue_status check: 1 open, 1 corrected, 1 named'], out.getvalue()
+            assert err.getvalue() == '', err.getvalue()
+            assert seen[-1][0] == (settings,), seen
+            assert seen[-1][1]['dry'] is False, seen
+            assert seen[-1][1]['active_refs'] == {'o/r#1'}, seen
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = main(['issue_status', 'check', '--dry-run'])
+            assert code == 0 and seen[-1][1]['dry'] is True, (code, seen)
+
+            def fail_failure(*_args, **_kwargs):
+                raise Failure('broken')
+
+            def fail_other(*_args, **_kwargs):
+                raise RuntimeError('boom')
+
+            with _patched('check', fail_failure):
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    code = main(['issue_status', 'check'])
+                assert code == 1 and err.getvalue() == 'issue_status: broken\n', (
+                    code, err.getvalue())
+            with _patched('check', fail_other):
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    code = main(['issue_status', 'check'])
+                assert code == 1 and err.getvalue() == 'issue_status: boom\n', (
+                    code, err.getvalue())
+        for argv in (['issue_status'], ['issue_status', 'check', '--bad'],
+                     ['issue_status', 'nope']):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code = main(argv)
+            assert code == 2 and err.getvalue(), (argv, code, err.getvalue())
+
+    def check_host_active_refs():
+        import io
+        state_file = os.path.join(os.environ['XDG_STATE_HOME'], 'agent_workflow',
+                                  'orchestrator.json')
+        try:
+            os.remove(state_file)
+        except OSError:
+            pass
+        assert _host_active_refs() == set()
+        os.makedirs(os.path.dirname(state_file), mode=0o700, exist_ok=True)
+        data = {'rows': [
+                    {'session': 's1', 'owner': 'o', 'lane': 'O/R#1', 'pid': os.getpid()},
+                    {'session': 's2', 'owner': 'o', 'lane': 'O/R#2', 'pid': 0}],
+                'queue': [{'requested': '2026-12-30T00:00:00Z', 'owner': 'o',
+                           'lane': 'O/R#3', 'args': {'detach': True}}],
+                'last_prune': None}
+        text = json.dumps(data)
+        with open(state_file, 'w', encoding='utf-8') as handle:
+            handle.write(text)
+        assert _host_active_refs() == {'o/r#1', 'o/r#3'}, _host_active_refs()
+        with open(state_file, encoding='utf-8') as handle:
+            assert handle.read() == text
+        assert not os.path.exists(state_file + '.lock')
+        with open(state_file, 'w', encoding='utf-8') as handle:
+            handle.write('{')
+        try:
+            _host_active_refs()
+        except Failure as err:
+            assert str(err) == 'the orchestrator state is unread', str(err)
+        else:
+            raise AssertionError('a damaged orchestrator state did not raise Failure')
+        settings = settings_for()
+        with _patched('load_repo_script', lambda name: types.SimpleNamespace(
+                load=lambda: settings)), _patched('check', lambda *a, **k: {
+                    'open': 0, 'corrected': 0, 'named': 0, 'lines': [], 'rest': [],
+                    'changes': []}):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code = main(['issue_status', 'check'])
+            assert code == 1 and err.getvalue() == (
+                'issue_status: the orchestrator state is unread\n'), (code, err.getvalue())
+        with open(state_file, 'w', encoding='utf-8') as handle:
+            handle.write(text)
+
+    def replaced_state_helper_errors():
+        directory = os.path.dirname(replaced_path())
+        os.makedirs(directory, mode=0o700, exist_ok=True)
+        with open(replaced_path(), 'w', encoding='utf-8') as handle:
+            json.dump([], handle)
+        assert read_replaced() == {}
+        with open(replaced_path(), 'w', encoding='utf-8') as handle:
+            json.dump({'o/r#1': 1}, handle)
+        assert read_replaced() == {}
+        real_chmod = os.chmod
+
+        def failing_chmod(path, mode):
+            if path == directory:
+                raise OSError('chmod broke')
+            return real_chmod(path, mode)
+
+        os.chmod = failing_chmod
+        try:
+            write_replaced({'o/r#1': 'Backlog'})
+        finally:
+            os.chmod = real_chmod
+        assert read_replaced() == {'o/r#1': 'Backlog'}
+        real_replace = os.replace
+        real_unlink = os.unlink
+        try:
+            def broken_replace(_source, _target):
+                raise OSError('replace broke')
+
+            os.replace = broken_replace
+            write_replaced({'o/r#2': 'Backlog'})
+        finally:
+            os.replace = real_replace
+        try:
+            def broken_replace(_source, _target):
+                raise OSError('replace broke')
+
+            def broken_unlink(_path):
+                raise OSError('unlink broke')
+
+            os.replace = broken_replace
+            os.unlink = broken_unlink
+            write_replaced({'o/r#3': 'Backlog'})
+        finally:
+            os.replace = real_replace
+            os.unlink = real_unlink
+        real_makedirs = os.makedirs
+        try:
+            def broken_makedirs(*_args, **_kwargs):
+                raise OSError('makedirs broke')
+
+            os.makedirs = broken_makedirs
+            write_replaced({'o/r#4': 'Backlog'})
+        finally:
+            os.makedirs = real_makedirs
+        remember_replaced('o/r#1', None)
+        assert replaced_status('o/r#1') == 'Backlog', replaced_status('o/r#1')
+
+    def backlog_to_todo_exception():
+        fake = _FakeRun()
+        fake.add_issue_failure('o/r#1')
+        details = {}
+        assert backlog_to_todo('o/r#1', fake, details=details) is False
+        assert details == {'outcome': 'rest', 'old': None, 'reason': 'read failed'}, details
+        state = availability()
+        assert state is not None and state['available'] is False \
+            and state['reason'] == 'read failed', state
+        reset_state()
+        fake_dry = _FakeRun()
+        fake_dry.add_issue_failure('o/r#1')
+        details_dry = {}
+        assert backlog_to_todo('o/r#1', fake_dry, dry=True, details=details_dry) is False
+        assert details_dry == {'outcome': 'rest', 'old': None, 'reason': 'read failed'}, \
+            details_dry
+        assert not os.path.exists(state_path()), availability()
+
+    def check_defaults_and_graph_errors():
+        settings = settings_for()
+        fake = _FakeRun()
+        result = check(settings, trusted=trust_for('member'), run=fake, now=None,
+                       graph=graph_of())
+        assert isinstance(result, dict) and result['open'] == 0, result
+        fake2 = _FakeRun()
+        real_author_trusted = load_repo_script('trust').author_trusted
+        trust_ns = types.SimpleNamespace(
+            load_trust=lambda given, run=None: trust_for('member'),
+            author_trusted=real_author_trusted)
+        triage_ns = types.SimpleNamespace(
+            author_login=lambda author: author.get('login') if author else None)
+
+        def fake_loader(name):
+            return trust_ns if name == 'trust' else triage_ns
+
+        with _patched('load_repo_script', fake_loader):
+            result = check(settings, trusted=None, run=fake2, now=None, graph=graph_of())
+        assert result['open'] == 0, result
+        fake3 = _FakeRun()
+        module = types.SimpleNamespace(
+            waiting_graph=lambda given, trusted=None, run=None: graph_of())
+        with _patched('load_deps', lambda: module):
+            result = check(settings, trusted=trust_for('member'), run=fake3, now=None,
+                           graph=None)
+        assert result['open'] == 0, result
+        for bad_graph in ({}, {'issues': []}):
+            fake4 = _FakeRun()
+            try:
+                check(settings, trusted=trust_for('member'), run=fake4, now=None,
+                      graph=bad_graph)
+            except Failure as err:
+                assert str(err) == 'the waiting graph is unread', str(err)
+            else:
+                raise AssertionError('an unread waiting graph did not raise Failure')
+
+    def check_malformed_open_pull_shapes():
+        node = _open_pull_node('o/r#10')
+
+        def with_closing(nodes):
+            changed = dict(node)
+            changed['closingIssuesReferences'] = {'nodes': nodes}
+            return changed
+
+        def page(**search):
+            base = {'issueCount': 0,
+                    'pageInfo': {'hasNextPage': False, 'endCursor': None}, 'nodes': []}
+            base.update(search)
+            return {'data': {'search': base}}
+
+        answers = [
+            [1],
+            [{'data': 1}],
+            [{'data': {'search': 1}}],
+            [page(issueCount=True)],
+            [page(issueCount='1')],
+            [page(issueCount=-1)],
+            [page(nodes=1)],
+            [{'data': {'search': {'issueCount': 0, 'pageInfo': 1, 'nodes': []}}}],
+            [{'data': {'search': {'issueCount': 0, 'nodes': [],
+                                  'pageInfo': {'hasNextPage': 1, 'endCursor': None}}}}],
+            [{'data': {'search': {'issueCount': 0, 'nodes': [],
+                                  'pageInfo': {'hasNextPage': False, 'endCursor': 5}}}}],
+            [page(nodes=[1])],
+            [_open_pulls_page([with_closing([1])])],
+            [_open_pulls_page([with_closing([{'number': '1', 'repository': None}])])],
+            [_open_pulls_page([with_closing([{'number': 1, 'repository': []}])])],
+            [_open_pulls_page([with_closing([
+                {'number': 1, 'repository': {'nameWithOwner': 5}}])])],
+        ]
+        messages = []
+        for answer in answers:
+            fake = _FakeRun()
+            fake.open_pull_pages = answer
+            try:
+                run_check(fake)
+            except Failure as err:
+                messages.append(str(err))
+            else:
+                messages.append('no failure')
+        assert messages == ['the open pull requests read is malformed'] * len(answers), messages
+
+    def check_label_shapes():
         fake = _FakeRun()
         fake.add_issue('o/r#2', issue_id='I2', status='Backlog')
-        fake.mutation_failure = Failure('write refused\nsecond line')
-        assert backlog_to_todo('o/r#2', fake) is False
+        issue1 = graph_issue('o/r#1')
+        issue1['labels'] = {'nodes': None}
+        issue2 = graph_issue('o/r#2')
+        issue2['labels'] = {'nodes': [{'name': 'main-red'}]}
+        result = run_check(fake, issue1, issue2, refusals_of={1: [], 2: []})
         assert fake.mutations == [('I2', 'S_TODO')], fake.mutations
-        state_is(False, 'write refused second line')
+        assert result['lines'] == ['set o/r#2 Backlog -> Todo'], result
+        assert result['corrected'] == 1 and result['named'] == 0, result
+        fake2 = _FakeRun()
+        fake2.add_issue('o/r#3', issue_id='I3', status='Backlog')
+        issue3 = graph_issue('o/r#3')
+        issue3['labels'] = ['main-red']
+        result2 = run_check(fake2, issue3, refusals_of={3: []})
+        assert fake2.mutations == [('I3', 'S_TODO')], fake2.mutations
+        assert result2['lines'] == ['set o/r#3 Backlog -> Todo'], result2
+
+    def check_refusal_lines_and_loop_branches():
+        fake = _FakeRun()
+        result = run_check(fake, graph_issue('o/r#1'),
+                           refusals_of={1: [('blockedBy', None)]})
+        assert result['corrected'] == 0 and result['named'] == 0, result
+        assert result['lines'] == [] and fake.mutations == [], result
+
+        fake = _FakeRun()
+        result = run_check(fake, graph_issue('o/r#1'),
+                           refusals_of={1: [('closedBy', None)]})
+        assert result['lines'] == [
+            'rest o/r#1 Backlog: a closing pull request that is open or merged'], result
+        assert result['named'] == 1 and fake.mutations == [], result
+
+        fake = _FakeRun()
+        result = run_check(fake, graph_issue('o/r#1', IN_PROGRESS),
+                           refusals_of={1: [('closedBy', None)]})
+        assert result['lines'] == [] and result['named'] == 0, result
+        assert fake.mutations == [], result
+
+        fake = _FakeRun()
+        fake.add_issue_failure('o/r#1')
+        result = run_check(fake, graph_issue('o/r#1', labels=('main-red',)),
+                           refusals_of={1: []})
+        assert result['lines'] == ['rest o/r#1 Backlog: read failed'], result
+        assert fake.mutations == [], result
+
+        fake = _FakeRun()
+        fake.open_pull_pages = [_open_pulls_page([
+            _open_pull_node('o/r#10', body='Part of #1', branch='feature')])]
+        result = run_check(fake, graph_issue('o/r#1', IN_REVIEW))
+        assert result['lines'] == ['rest o/r#1 In review: GitHub set In review'], result
+        assert fake.mutations == [], result
+
+        fake = _FakeRun()
+        fake.add_issue_failure('o/r#1')
+        result = run_check(fake, graph_issue('o/r#1', IN_PROGRESS),
+                           refusals_of={1: []})
+        assert result['lines'] == ['rest o/r#1 In progress: read failed'], result
+        state = availability()
+        assert state is not None and state['available'] is False \
+            and state['reason'] == 'read failed', state
+        reset_state()
+        fake_dry = _FakeRun()
+        fake_dry.add_issue_failure('o/r#1')
+        result_dry = run_check(fake_dry, graph_issue('o/r#1', IN_PROGRESS),
+                               refusals_of={1: []}, dry=True)
+        assert result_dry['lines'] == result['lines'], result_dry
+        assert not os.path.exists(state_path()) and not os.path.exists(replaced_path())
+
+        fake = _FakeRun()
+        fake.add_issue('o/r#1', issue_id='I1', status=IN_PROGRESS, state='CLOSED')
+        result = run_check(fake, graph_issue('o/r#1', IN_PROGRESS),
+                           refusals_of={1: []})
+        assert result['lines'] == ['rest o/r#1 In progress: issue is not open'], result
+        assert fake.mutations == [], result
+
+    def valid_check_invalid_inputs():
+        def valid():
+            return {'at': '2026-12-30T12:00:00Z', 'open': 1, 'corrected': 0,
+                    'named': 0, 'rest': []}
+
+        bad = [[], None]
+        for at in (5, '2026-12-30 12:00:00', '2026-13-40T00:00:00Z'):
+            item = valid()
+            item['at'] = at
+            bad.append(item)
+        for key in ('open', 'corrected', 'named'):
+            for value in (True, '1', -1):
+                item = valid()
+                item[key] = value
+                bad.append(item)
+        item = valid()
+        item['rest'] = {}
+        bad.append(item)
+        item = valid()
+        item['named'] = 1
+        bad.append(item)
+        item = valid()
+        item['rest'] = [1]
+        item['named'] = 1
+        bad.append(item)
+        for field, values in (('ref', (5, '')), ('status', (5, '')),
+                              ('reason', (5, 'x' * 501, 'bad\x01'))):
+            for value in values:
+                item = valid()
+                entry = {'ref': 'o/r#1', 'status': 'Todo', 'reason': 'why'}
+                entry[field] = value
+                item['rest'] = [entry]
+                item['named'] = 1
+                bad.append(item)
+        assert valid_check(valid()) is True
+        assert [valid_check(item) for item in bad] == [False] * len(bad), \
+            [index for index, item in enumerate(bad) if valid_check(item)]
+
+    def state_helper_error_branches():
+        now = datetime.datetime(2026, 12, 30, 12, 0, tzinfo=datetime.timezone.utc)
+        result = {'open': 1, 'corrected': 0, 'named': 0, 'rest': []}
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, CHECK_NAME)
+            for content in ('{}', '[]'):
+                with open(path, 'w', encoding='utf-8') as handle:
+                    handle.write(content)
+                assert read_check(folder) == ('unread', None), read_check(folder)
+            real_chmod = os.chmod
+
+            def failing_chmod(target, mode):
+                if target == folder:
+                    raise OSError('chmod broke')
+                return real_chmod(target, mode)
+
+            os.chmod = failing_chmod
+            try:
+                save_check(folder, result, now)
+            finally:
+                os.chmod = real_chmod
+            assert read_check(folder)[0] == 'ok', read_check(folder)
+            real_replace = os.replace
+            real_unlink = os.unlink
+            try:
+                def broken_replace(_source, _target):
+                    raise OSError('replace broke')
+
+                os.replace = broken_replace
+                try:
+                    save_check(folder, result, now)
+                except OSError as err:
+                    assert str(err) == 'replace broke', str(err)
+                else:
+                    raise AssertionError('a failed replace did not raise')
+                leftovers = [name for name in os.listdir(folder)
+                             if name.startswith('.status-check-')]
+                assert leftovers == [], leftovers
+            finally:
+                os.replace = real_replace
+            try:
+                def broken_replace(_source, _target):
+                    raise OSError('replace broke')
+
+                def broken_unlink(_path):
+                    raise OSError('unlink broke')
+
+                os.replace = broken_replace
+                os.unlink = broken_unlink
+                try:
+                    save_check(folder, result, now)
+                except OSError as err:
+                    assert str(err) == 'replace broke', str(err)
+                else:
+                    raise AssertionError('a failed replace and unlink did not raise')
+            finally:
+                os.replace = real_replace
+                os.unlink = real_unlink
+
+    def host_active_refs_error_branches():
+        with tempfile.TemporaryDirectory() as folder:
+            state_file = os.path.join(folder, 'orchestrator.json')
+
+            def broken_loader(_name, _path):
+                raise Failure('load broke')
+
+            try:
+                with _patched('_load_script', broken_loader):
+                    _host_active_refs()
+            except Failure as err:
+                assert str(err) == 'the orchestrator state is unread', str(err)
+            else:
+                raise AssertionError('a raising _load_script did not raise Failure')
+
+            def fake_orchestrator(alive=None):
+                return types.SimpleNamespace(
+                    default_state_path=lambda: state_file,
+                    is_alive=alive or (lambda _pid: False))
+
+            def write_state(data):
+                with open(state_file, 'w', encoding='utf-8') as handle:
+                    json.dump(data, handle)
+
+            bad_states = [[], {'rows': 1}, {'queue': 1}, {'rows': [1]}, {'queue': [1]}]
+            with _patched('_load_script', lambda name, path: fake_orchestrator()):
+                for state in bad_states:
+                    write_state(state)
+                    try:
+                        _host_active_refs()
+                    except Failure as err:
+                        assert str(err) == 'the orchestrator state is unread', (state, str(err))
+                    else:
+                        raise AssertionError(f'a malformed state did not raise: {state!r}')
+
+            def alive_failure(_pid):
+                raise Failure('alive broke')
+
+            write_state({'rows': [{'pid': 1, 'lane': 'o/r#1'}]})
+            with _patched('_load_script', lambda name, path: fake_orchestrator(alive_failure)):
+                try:
+                    _host_active_refs()
+                except Failure as err:
+                    assert str(err) == 'alive broke', str(err)
+                else:
+                    raise AssertionError('a raising is_alive did not propagate Failure')
+
+            def alive_value(_pid):
+                raise ValueError('alive broke')
+
+            with _patched('_load_script', lambda name, path: fake_orchestrator(alive_value)):
+                try:
+                    _host_active_refs()
+                except Failure as err:
+                    assert str(err) == 'the orchestrator state is unread', str(err)
+                else:
+                    raise AssertionError('a ValueError from is_alive did not become Failure')
+
+        fake = _FakeRun()
+        fake.open_pull_pages = Failure('open pull read failed')
+        try:
+            run_check(fake)
+        except Failure as err:
+            assert str(err) == 'open pull read failed', str(err)
+        else:
+            raise AssertionError('a raising open pull read did not propagate Failure')
+        fresh = _FakeRun()
+        answer = fresh('api', 'graphql', '--paginate', '--slurp', '-f',
+                       'search=is:pr is:open', '-f', 'query=' + OPEN_PULLS_QUERY)
+        assert answer == json.dumps([_open_pulls_page([])]), answer
+
+    def check_keeps_replaced_record_written_during_open_pulls():
+        class RememberingRun(_FakeRun):
+            def __call__(self, *args):
+                params = _arguments_params(args)
+                if params.get('query') == OPEN_PULLS_QUERY:
+                    remember_replaced('o/r#7', 'Backlog')
+                return super().__call__(*args)
+
+        fake = RememberingRun()
+        fake.open_pull_pages = [_open_pulls_page([])]
+        remember_replaced('o/r#8', 'Backlog')
+        result = run_check(fake, graph_issue('o/r#7'), graph_issue('o/r#8'),
+                           active_refs=('o/r#8',), refusals_of={7: []})
+        assert replaced_status('o/r#7') == 'Backlog', replaced_status('o/r#7')
+        assert replaced_status('o/r#8') == 'Backlog', replaced_status('o/r#8')
+        assert result['open'] == 2, result
+
+    def check_halves_failed_refusal_batch():
+        if sys.version_info < (3, 11):
+            return
+        deps_module = load_deps()
+        single_numbers = []
+        combined = []
+
+        def run(*args):
+            params = _arguments_params(args)
+            query = params.get('query')
+            if query == OPEN_PULLS_QUERY:
+                return json.dumps([_open_pulls_page([])])
+            if query == deps_module.REFUSALS_QUERY:
+                single_numbers.append(int(params.get('number')))
+                return json.dumps({'data': {'repository': {'issue': {
+                    'state': 'OPEN',
+                    'blockedBy': {'nodes': []},
+                    'closedByPullRequestsReferences': {'nodes': []},
+                    'timelineItems': {'nodes': []}}}}})
+            if query and 'fragment refusals on Issue' in query:
+                combined.append(query)
+                raise Failure('combined refusal read failed')
+            raise AssertionError(f'unexpected query: {query!r}')
+
+        issues = [graph_issue(f'o/r#{number}', TODO) for number in range(1, 5)]
+        with _patched('load_deps', lambda: deps_module):
+            result = check(settings_for(), trusted=trust_for('member'), run=run,
+                           now=datetime.datetime(2026, 12, 30, 12, 0,
+                                                 tzinfo=datetime.timezone.utc),
+                           graph=graph_of(*issues))
+        assert sorted(single_numbers) == [1, 2, 3, 4], single_numbers
+        assert combined, combined
+        assert result['open'] == 4 and result['corrected'] == 0, result
 
     cases = [
         ('first_work from Backlog sets In progress', first_work_from_backlog),
         ('first_work leaves In progress', first_work_leaves_in_progress),
         ('first_work leaves In review', first_work_leaves_in_review),
         ('first_work skips Cleanup and repo-ledger', first_work_skips_cleanup_and_ledger),
-        ('backlog_to_todo moves a Backlog issue', backlog_to_todo_moves_backlog),
-        ('backlog_to_todo leaves Todo, In progress and In review',
-         backlog_to_todo_leaves_other_statuses),
-        ('backlog_to_todo skips closed, Cleanup and repo-ledger',
-         backlog_to_todo_skips_closed_cleanup_and_ledger),
-        ('backlog_to_todo swallows read and write failures',
-         backlog_to_todo_swallows_read_and_write_failures),
         ('closed issue gets no mutation', closed_issue_gets_no_mutation),
         ('a missing target records unavailable', missing_target_records_unavailable),
         ('a failed mutation records unavailable', failed_mutation_records_unavailable),
@@ -1153,6 +2793,60 @@ def selftest():
         ('is_started skips Cleanup and repo-ledger', is_started_skips_cleanup_and_ledger),
         ('availability returns None for a missing or damaged file',
          availability_none_for_missing_or_damaged_file),
+        ('first_work from Backlog records the replaced status', replaced_state_helpers),
+        ('backlog_to_todo moves Backlog and clears its replaced record',
+         backlog_to_todo_helpers),
+        ('given_up restores Backlog and otherwise sets Todo', given_up_backlog_record_helpers),
+        ('reset_state removes both state files', reset_state_removes_both_files),
+        ('check corrects Part of, private closing and lane branch',
+         check_corrects_part_and_private_and_branch),
+        ('check ignores an untrusted Part of and a cross-repository lane branch',
+         check_ignores_untrusted_part_and_cross_branch),
+        ('check ignores untrusted and fork refusal lines',
+         check_ignores_untrusted_and_fork_refusals),
+        ('check reads a pull request whose author is None',
+         check_reads_none_author_without_raising),
+        ('check cleans and cuts a rest reason and saves it', check_cleans_and_cuts_rest_reason),
+        ('check leaves Backlog priorities and moves main-red to Todo',
+         check_backlog_priorities_and_main_red),
+        ('check leaves GitHub moves for visible closing pull requests',
+         check_visible_closing_leaves_github_moves),
+        ('check names a visible closing pull request', check_names_visible_closing_rest),
+        ('check restores and keeps started statuses', check_restores_and_keeps_started_statuses),
+        ('check drops the replaced record of a Todo issue', check_drops_replaced_record_of_todo),
+        ('check leaves a started issue with a merged part',
+         check_leaves_started_with_merged_part),
+        ('check moves Backlog and Todo issues with a merged part',
+         check_moves_backlog_and_todo_with_merged_part),
+        ('check matches active refs', check_matches_active_refs),
+        ('check names rest reasons and counts them', check_names_rest_reasons),
+        ('check reads refusals once per repository', check_reads_refusals_once_per_repo),
+        ('check reads refusals for twenty-one issues',
+         check_reads_refusals_for_twenty_one_issues),
+        ('check propagates a refusals read failure', check_propagates_refusals_failure),
+        ('check rejects a malformed open pull request read',
+         check_malformed_open_pulls_raise),
+        ('check skips a non-OPEN pull request node', check_skips_non_open_pull_nodes),
+        ('check rejects an incomplete open pull request read',
+         check_incomplete_open_pulls_raise),
+        ('check dry run changes nothing', check_dry_run_changes_nothing),
+        ('check state helpers save and read the check', check_state_helpers),
+        ('check CLI prints, reports errors and enforces usage', check_cli),
+        ('host active refs reads the orchestrator state', check_host_active_refs),
+        ('replaced state helpers swallow write errors', replaced_state_helper_errors),
+        ('backlog_to_todo catches a read exception', backlog_to_todo_exception),
+        ('check defaults and unread waiting graphs', check_defaults_and_graph_errors),
+        ('check rejects malformed open pull request shapes',
+         check_malformed_open_pull_shapes),
+        ('check reads dict and string label shapes', check_label_shapes),
+        ('check refusal lines and loop branches',
+         check_refusal_lines_and_loop_branches),
+        ('valid_check rejects invalid inputs', valid_check_invalid_inputs),
+        ('status check helpers handle failures', state_helper_error_branches),
+        ('host active refs and fake run error branches', host_active_refs_error_branches),
+        ('check keeps replaced records written during the open-pull read',
+         check_keeps_replaced_record_written_during_open_pulls),
+        ('check halves a failed refusal batch', check_halves_failed_refusal_batch),
     ]
 
     with tempfile.TemporaryDirectory() as temporary:
@@ -1182,7 +2876,21 @@ def main(argv=None):
     argv = sys.argv if argv is None else argv
     if argv[1:] == ['--selftest']:
         return selftest()
-    print('usage: issue_status --selftest', file=sys.stderr)
+    if argv[1:2] == ['check'] and argv[2:] in ([], ['--dry-run']):
+        dry = bool(argv[2:])
+        try:
+            settings = load_repo_script('config').load()
+            active_refs = _host_active_refs()
+            result = check(settings, run=gh_run, dry=dry, active_refs=active_refs)
+        except Exception as err:
+            print(f'issue_status: {one_line(err)}', file=sys.stderr)
+            return 1
+        for line in result['lines']:
+            print(line)
+        print(f"issue_status check: {result['open']} open, {result['corrected']} corrected, "
+              f"{result['named']} named")
+        return 0
+    print('usage: issue_status check [--dry-run]', file=sys.stderr)
     return 2
 
 
