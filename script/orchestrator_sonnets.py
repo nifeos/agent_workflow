@@ -106,6 +106,11 @@ that, while such a failure is still the newest end of a Claude senior on this ho
 one Sonnet start and no second. Both are read from the session states, so a lost `pass.json` does
 not forget them.
 
+WHILE A CLAUDE CODE LOGIN HOLD STANDS. While the hold that `script/claude_login.py` records stands,
+the step starts and releases nothing, before it reads the board, and counts `claude-rests` with
+`Claude Code login is held`. The pass notes the hold and probes it ("THE CLAUDE LOGIN" of
+`script/orchestrator_pass.py`).
+
 BUGS. A junior's end over `RETURN_HOURS` old is left to the sweep. A lane that names a dead Sonnet
 senior waits for the sweep. A lane with no state on this host is started by no pass here. A lane
 whose senior was started with `--issue`, in a repository of which no session state on this host
@@ -115,8 +120,10 @@ A running Sonnet senior counts against `per_owner` as a run with the owner `none
 holds a Sonnet start too, although it runs on Claude. After an ask was ruled
 and its cause still holds, the lane is tried again every hour and only `pass.log` says so. A host
 on which Claude Code starts
-no senior at all, such as one that is logged out, asks nothing: `claude-rests` in `pass.log` says
-it. A wait that only the body states is not
+no senior at all asks nothing: `claude-rests` in `pass.log` says it. One that is logged out writes
+the Claude Code login hold (`script/claude_login.py`), which the step counts as `claude-rests` with
+`Claude Code login is held` while it stands, and which the pass notes and probes each pass. A wait
+that only the body states is not
 seen as answered once the body is edited after the review. The remaining bugs about an Opus lane
 or an Opus senior go with nifeos/agent_workflow#867. A wait that ends while the board is not read, because no slot, no
 start or no credit is left, is seen only by a later pass. A branch whose commits another branch
@@ -650,6 +657,10 @@ def sonnets(round_, passing, free, limit, allowed):
     if not round_.room(free, limit, allowed):
         return free, allowed, False
     junior = round_.junior
+    login = junior.load_claude_login()
+    if login.standing(login.path(round_.module.default_state_path())) is not None:
+        round_.count('claude-rests', 'Claude Code login is held')
+        return free, allowed, False
     fallback = junior.load_sonnet_fallback()
     mc = junior.load_model_capabilities()
     stale = junior.load_beside('stale_lanes', junior.STALE_LANES_PATH)

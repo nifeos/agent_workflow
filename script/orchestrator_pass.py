@@ -9,7 +9,8 @@ wait (highest rank first, then oldest queued), the junior hand-offs that wait (h
 then oldest), the starts that the
 launcher queued, the
 seniors for the juniors that ended and that nobody took, the Claude Sonnet seniors that are
-due, the seniors for each idle lane that is due, the sweep that is due,
+due, the seniors for each idle lane that is due, writes the six-hour
+list to `deadline.json`, the sweep that is due,
 the watch runs that ended runs ask for, the ordinary engineers of the next launchable issues
 ("THE ISSUE STARTS"), then, once it has asked whether new work waits ("NEW WORK"), a repository
 owner in each repository that passes the seating tests of `skills/queue/SKILL.md` ("Seating
@@ -49,7 +50,9 @@ the time of the wait line whose review a pass asked for. `remainders` holds, per
 merged pull requests hold, `merged`, its newest merge, and `seated`, the time of the start of its
 last seat, or null ("THE SEATS"). `blockers` holds, per issue in lower case, `at` and `seats`,
 there only while under `BLOCKER_HOURS` old. `standing.json` (0600) holds the standing lanes that
-`script/orchestrator_unstarted.py` writes and `script/orchestrator status` prints. A pass notes
+`script/orchestrator_unstarted.py` writes and `script/orchestrator status` prints, and
+`deadline.json` (0600) the six-hour list that `script/orchestrator_deadline.py` writes and `status`
+prints. A pass notes
 `no-output <n>` when `n` live runs have given no output for `SILENT_MINUTES` minutes
 (`script/orchestrator_silent.py`), computed from host files before the gate and early ends; this
 adds no GitHub read. `sweep_counted`,
@@ -61,10 +64,12 @@ a key added again starts the hours afresh. It
 is written through a temporary file and `os.replace`.
 `pass.log` has one line for each pass, and `chain.log` one for each chain ("THE CHAIN"). The
 folder also holds `findings.json` (0600), written by `agents/repo-owner/scripts/findings.py`, the
-state of the daily wait check, `security.json` (0600), written by
-`agents/repo-owner/scripts/security_findings.py`, the state of the hourly security check, and
-`wake.json` (0600), the wake record of `script/orchestrator_wake.py`: `session`, `sent`, `woke_for`,
-`stop`, `program`, `unanswered`, `held` and `socket`. A
+state of the daily wait check, `status-check.json` (0600), written by `script/issue_status` with
+`at`, `open`, `corrected`, `named` and `rest`, the last result of the daily status check,
+`security.json` (0600), written by `agents/repo-owner/scripts/security_findings.py`, the state of
+the hourly security check, and `wake.json` (0600), the wake record of
+`script/orchestrator_wake.py`: `session`, `sent`, `woke_for`, `stop`, `program`, `unanswered`,
+`held` and `socket`. A
 `pass.json` that cannot be parsed refuses the pass, because
 the count of starts is unknown. A pass that holds the lock and fails writes `<time> pass: failed
 <error>` there and exits 1. The folder `pass-briefs/` (0700) holds one brief for each repository a
@@ -114,8 +119,10 @@ hexadecimal digits and is a directory. Anything else gives none: the pass notes 
 (<message>)`, starts no review, sweep, watch run or seat, and rests nothing for it. The pass
 itself, its hand-offs, its queued starts (a queued seat or sweep included) and the seniors it
 returns use the code of this checkout. After a move that goes on, the state is read again, and a
-fleet paused meanwhile ends the pass (`paused`). Then report a hold on the provider and, when it is
-due, ask the provider again ("THE CREDIT"). End when GitHub's hourly GraphQL or REST allowance is
+fleet paused meanwhile ends the pass (`paused`). Then note a standing Claude Code login hold and
+probe it, ending the pass when the probe answers ("THE CLAUDE LOGIN"). Then report a hold on the
+provider and, when it is due, ask the provider again ("THE CREDIT"). End when GitHub's hourly
+GraphQL or REST allowance is
 under `GITHUB_FLOOR` (`github-low`) or cannot be read (`github-failed`). Then raise or name the red
 main ("THE RED MAIN"), before any limit below. End when no slot is free (`slots-full`). When no
 review, hand-off or queued start waits and every free slot is spoken for, end without another read
@@ -148,6 +155,22 @@ Later in the pass `script/orchestrator_idle.py` queues a review that a lane wait
 nobody asked for ("THE REVIEWS" there), and the line of the pass then counts `review-asked`,
 `review-ask-held`, `review-ask-parked` or `review-ask-failed`.
 
+THE ASK LABELS. The pass labels an open item whose newest trusted `Ask:` is a whole one-way ask
+and lacks `needs-architect`. It reads `ASK_PAGES` pages of `ASK_QUERY` for open issues and pull
+requests of the trusted organizations whose comments hold `Ask:`, each item's newest 100 comments;
+a search with more than `ASK_PAGES` pages is noted `github-failed` and labels nothing. A whole ask
+is one that claims a category of the two-way test and has both the `Fails the two-way test:` and
+`Standing rulings:` lines; a two-way door ask is counted `ask-two-way` and left alone, an ask that
+lacks a line is counted `ask-incomplete`, and an ask from a bot that is not in `[trust] bots` in
+nifeos/agent_workflow is counted `ask-ungated` and left alone. An ask whose trusted comment another
+account edited last is counted `ask-edited` and skipped. An item carrying `needs-architect` is left
+alone; on an architect ask the pass first deletes `architect-ruled`, ignoring an HTTP 404, and then
+posts `needs-architect`, counts `ask-labelled` on success or `ask-label-failed` when a write fails
+and goes on. `needs-owner` and `blocked` on the item do not skip it and are left alone. A dry run
+prints `would label <ref>`, `would name <ref> two-way door`, `would name <ref> incomplete` or
+`would name <ref> ungated` and writes nothing. The pass seats no owner for the `architect` verdict,
+so the owner's audit of a pass-labelled ask may wait for the owner's next turn.
+
 THE HAND-OFFS. Run `script/opencode_junior junior-start` for each record while a slot is free and
 the limits allow one more. `junior-start` makes every check itself; `TABLE` below says what each of
 its refusals does to the pass. A refusal of the host or of a person (`STOPS`) ends the pass. While
@@ -177,6 +200,14 @@ and that nothing else on this host moves: no live session, the junior's own incl
 entry or hand-off names the pull request, the launcher of the junior's parent does not run, and no
 other run works in the junior's worktree (a live row or a running launcher whose directory it is).
 These names are compared in lower case. It looks once more, just before it releases the lane.
+A helper junior (a state with `helper_of`) is left alone while its senior's launcher runs, which
+`lane_runs` answers true for; among the ended helper juniors with the same `helper_of` and pull
+request, `ended_juniors` takes only the one that started last (by `started`, then `session`),
+compared with every `junior-engineer` state that has that `helper_of` and pull request, not only
+those that are due; `ended_juniors` leaves out a helper junior whose result its senior received
+before it ended with exit 0 (`helper_judged`), and `take` prints `left <junior> <pull request>
+(delivered to its senior)` for that end, after the `lane_runs` test. Any other end of a helper
+junior is taken once its senior has ended.
 
 An agent that routes an ended junior itself, such as a sweep's shepherd, runs
 `script/orchestrator take <session>` first. Under `pass.lock` it looks for a record or a run that
@@ -255,7 +286,8 @@ line, whose named items have all ended (`script/sonnet_fallback.py`, "WHAT ENDS 
 nothing; a `WAITING junior` line whose session state is `ended` holds nothing, while `running` and
 `unknown` still wait; an item that is an open pull request of the board is not read and holds the
 lane. When GitHub does not answer for an item, the pass's line has `idle-wait-unread 1 (<pull
-request>)`. The parent is the ledger agent of a senior, the parent of a junior's record, or the
+request>)`; when the fresh read just before a start fails, it has `idle-lane-unread 1 (<pull
+request> <error>)`. The parent is the ledger agent of a senior, the parent of a junior's record, or the
 worktree's `lane.owner` agent when no run is known, else `none`; a start with parent `none` keeps
 one `per_owner` admission for the sweep and counts `idle-owner-cap 1 (<pull request>)` when fewer
 than two remain. It puts a clean worktree on no branch back on the branch before the start, and
@@ -271,6 +303,19 @@ line has `idle-skipped 1 (<reason>)` (`script/orchestrator_idle.py`, "THE RULE")
 writes the standing lanes to `standing.json`, with the reason (`script/orchestrator_unstarted.py`),
 and the pass drops from it each lane that it moved when the pass finishes
 (`Round.drop_moved_standing`), so that `script/orchestrator status` stops listing it.
+
+THE DEADLINE LIST. After the idle step, whether or not starts are stopped, a pass calls
+`Round.deadline`, which writes `deadline.json` in the pass folder from the open board, shared
+with the idle step through `Round.open_board` so that a pass reads it once
+(`script/orchestrator_deadline.py`). Each open pull request open at least six hours is a row with
+its age from opening, its missing step from `node_reason` and who takes it. Native holds (a
+trusted `Not before:` date, `needs-architect`, a trusted open `Ask:` with `Fails the two-way
+test:`, or `needs-bench`) make a `waits` row. A run on this host holds any row as `task` false
+whatever the reason. A comment another account edited makes a row a task for a person and supplies
+no date. A bot's pull request is listed the same way. A dry run prints `deadline <pull request>
+<age>m <task|waits> <reason>` for each row and writes no file. `status` prints the lines from
+`deadline.json` with no GitHub call. Early ends leave it old as the `BUGS` section of
+`script/orchestrator_deadline.py` says.
 
 THE SONNET SENIORS. After the returns and before the sweep, a pass starts the Claude Sonnet senior
 of each lane that is due, or releases the lane for the next pass (`script/orchestrator_sonnets.py`,
@@ -373,20 +418,25 @@ so that the rest of the day's starts finish work that is already open (reviews, 
 starts, returns, Claude seniors, sweeps and watch runs; a seat that is already queued still starts),
 and with `github-failed
 <message>` when a read fails; what already started stays started. It reads the repositories that
-have a ledger (kept `REPOSITORIES_MINUTES`), the lease issue, and one probe query for each
-`PROBE_SIZE` repositories that counts the ready and held issues, the open issues and the open pull
-requests and gives the newest update, the repository's activity, and the `STARTABLE_ISSUES` oldest
-ready issues. The pass reads the other ready issues of a repository that has more in a query of its
-own, `READY_PAGE` at a time (`ready_query`), so that all of them are read. Such an issue is
-startable when it has no assignee, no label of `[labels]` `holds`, `closed` or `ignore`, and no
-open issue that blocks it; it has been
+have a ledger (kept `REPOSITORIES_MINUTES`), the lease issue, and for each `PROBE_SIZE`
+repositories one App-token query (`probe_query`) for the ready and held issues, the open issues and
+the open pull requests, the newest update, the repository's activity, and the labels, assignees and
+timelines of the `STARTABLE_ISSUES` oldest ready issues, and one login query (`probe_login_query`)
+for their `blockedBy` and the Priority field. The pass reads the other ready issues of a repository
+that has more in a query of its own, `READY_PAGE` at a time (`ready_query` and
+`ready_login_query`), so that all of them are read. Each probe batch and each further ready page
+makes one App-token query for counts, labels, assignees and timelines and one login query for
+`blockedBy` and the Priority field; an issue held by only one answer is not startable. Such an
+issue is startable when it has no assignee, no label of `[labels]` `holds`, `closed` or `ignore`,
+and no open issue that blocks it; it has been
 startable since the newest of its creation, its labellings with a `ready` label, the removals of a
 `holds` label, its unassignments and the closings of its blockers (`startable_since`). A
 `Not before:` line in its body outside fenced code holds it from being startable until that day
 begins in UTC, and a line with no valid date holds it too; on the day and after it, the startable
 time counts from the day's beginning in UTC. The probe
 also reads its body and its Priority field, and its level is the
-Priority in force (`triage.priority_for`). The pass drops a repository that has a
+Priority in force (`triage.priority_for`). The blockers of a repository are read once through
+`Round.edges`, and its open items need no REST read. The pass drops a repository that has a
 seat running or queued (`seated`), has a live lease (`leased`), rests (`resting`: `REST_MINUTES`
 after an attempt or a seat, and `IDLE_REST_MINUTES` after a seat that failed or started no lane,
 save one that the cap stopped), has not changed since the full check found no work (`nothing-new`:
@@ -459,6 +509,18 @@ and records its findings in `findings.json` in its folder; the line of the pass 
 repository with an unread finding of the check is seated even when no other work is there, and the
 seat's brief carries `FINDINGS_BRIEF` with the findings; the pass marks them handed when that seat
 starts.
+
+A pass runs the daily status check of `script/issue_status` (`Round.daily_status`) after the
+GitHub floor's early ends (`github_word`) and the red-main step, and before the issue starts, at
+most once a UTC day. It reads the waiting graph and the open pull requests of the trusted
+organizations once (one search page for each 100, up to 1000), `deps.read_refusals_of` for each
+repository with an issue that has nothing open, 20 issues per call, and one read and one mutation
+per corrected issue; a start on an issue reads once and mutates once when it sets a status. The
+line of the pass notes `status-check <corrected> corrected, <named> named` on success and
+`status-check-unread (<message>)` on a failure, which rests the check `STATUS_CHECK_REST_MINUTES`
+(60) through the key `status_check_failed` of `pass.json`; a successful check clears that key and
+updates the graph's statuses for later steps. A dry pass makes no check and writes no
+`status-check.json`, and `AGENT_WORKFLOW_ISSUE_STATUS=off` turns the check off.
 
 A pass runs the security check of `agents/repo-owner/scripts/security_findings.py` at most once an
 hour before its first start and records its findings in `security.json` in its folder; the line of
@@ -677,6 +739,16 @@ prints `would report provider <word>` and `would probe <host>`, does neither and
 time that a hold covered does not count in the age of an ended junior, so one whose run the refusal
 cut off is returned to after a hold of any length, and one that a pass was done with stays done.
 
+THE CLAUDE LOGIN. A hold that `script/claude_login.py` records for a refused Claude Code login is
+noted on the pass line as `claude-login since=<time>`, and the pass runs
+`script/opencode_junior claude-probe` at once. A dry run prints `would probe claude-login` and runs
+nothing. A probe that answers ends the hold and ends that pass, so the next pass starts the work
+that waited. While the hold still stands after a probe whose standard output has no line that
+begins `claude-login held`, the pass notes `claude-login unknown` and then the probe's last
+standard error line cut to `LINE_LIMIT`. The names `Round.claude_login`,
+`claude-login since=<time>`, `claude-login unknown`, `claude-login answers` and
+`would probe claude-login` are provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1082.
+
 A DRY RUN does not fetch or move its checkout. It takes no lock, runs no `stable_worktree make`,
 `review_wait`, `junior-start`, `drain`, `wait` or `start`, runs no command for the Claude seniors
 but `git remote get-url origin`, `git worktree list --porcelain` and the git commands that only
@@ -835,7 +907,13 @@ the count of seats starts again. A trust read that fails for an accepted issue o
 author is not counted: `triage.issue_accepted` answers no, so its lapsed claim leaves the digest as
 if the read were complete, and a seat can start during a rest. The issue starts do not follow the line of the
 directions file. The two rounds of seats stand, so a
-repository with ready work comes before a listed one that has only untriaged issues.
+repository with ready work comes before a listed one that has only untriaged issues. The pass puts
+`needs-architect` back on a whole ask that has no ruling and is not withdrawn, also when a person
+took the label off, and when the ruling was posted by an App login (`agents/repo-owner/scripts/ruling.py`,
+BUGS); to take the label off for good, rule the ask or withdraw it. GitHub search reads at most
+1000 open items and each item's newest 100 comments, so an item whose ask is older is missed; a
+label write that fails is counted and retried by the next pass; a search read that fails or answers
+malformed is noted `github-failed`.
 A failed `schedule` or `workflow_dispatch` run is not red. A workflow with no run among the newest
 `MAIN_RED_PAGE` (30) push runs of a repository is not seen, and a removed or renamed workflow whose
 last run failed stays red until that run leaves those 30. The repository list is cached for an hour,
@@ -848,6 +926,16 @@ both run can each file an issue for the same run. The step added about 75 s to a
 repositories (measured 2026-12-30), and the stop after `MAIN_RED_UNREAD_STOP` failed reads in a row
 does not bound reads that are slow and succeed. The check reads one REST request for each repository
 every pass, about 720 an hour at 60 repositories and a pass every 5 minutes.
+The `github-reads` token is scoped to one repository, so it reads that repository and public ones
+alone. A probe batch or a ready page that holds a private repository is refused to the App and runs
+again with the login, so the login then pays for both queries of the batch. No repository with a
+ledger is private on 2026-12-30. `gh_reads.run` throws away an App answer that contains
+`authorAssociation` or `author_association`, so a ready or main-red issue whose body quotes either
+word sends its whole batch to the login; the result stays right.
+
+Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#980:
+`STATUS_CHECK_REST_MINUTES`, `Round.daily_status`, `status-check.json`, the key
+`status_check_failed` of `pass.json`, and the words `status-check` and `status-check-unread`.
 
 Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1012: `MAIN_RED_FAILED`,
 `MAIN_RED_WORDS`, `MAIN_RED_NOT_RUN`, `MAIN_RED_PAGE`, `MAIN_RED_UNREAD_STOP`,
@@ -941,7 +1029,9 @@ provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#920; `Round.main_r
 `Round.upkeep`, provisional, minted 2026-12-25 (UTC) by lane/574-pass-landed; lane/810-holds-gone
 removed `Round.landed_holds`, the word `landed-unread` and the landed-holds part of the digest with
 the label `blocked` on issues; `PROBE_MINUTES`, `PROVIDER_ROUTES`, `run_host`, `end_ages`,
-`Round.age` and `Round.provider`, provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#579;
+`Round.age` and `Round.provider`, provisional, minted 2026-12-24 (UTC) in
+nifeos/agent_workflow#579; `helper_judged`, the `helper_of` rule in `lane_runs` and the word
+`delivered to its senior`, provisional, minted 2026-12-30 (UTC) by lane/891-junior-helper;
 `launcher_part`, `error_lines`, `turn_answered`, `verdict`, `reason_text`, `REASON_CHARACTERS`,
 `Round.why` and the part `refused by`, provisional, minted 2026-12-25 (UTC) in
 nifeos/agent_workflow#634; `FIRST_ISSUES_BRIEF`, `Round.first_issues`, `Round.read_directions`,
@@ -986,10 +1076,19 @@ names, `issue-states.json`, the words `issue-states` and `issue-states-unread`, 
 (UTC) in nifeos/agent_workflow#998; `BLOCKER_SEATS`, `BLOCKER_HOURS`, `BLOCKER_ISSUES`,
 `BLOCKER_BRIEF`, `Round.waited_for`, `Round.unblocking`, `Round.wanted`, the key `blockers` of
 `pass.json`, the word `unblock-unread` and the note `unblocks` are provisional, minted 2026-12-28
-(UTC) in [#843](https://github.com/nifeos/agent_workflow/issues/843).
+(UTC) in [#843](https://github.com/nifeos/agent_workflow/issues/843). `Round.open_board`,
+`Round.deadline`, `deadline.json` and the word `deadline` are provisional, minted 2026-12-29 (UTC)
+in nifeos/agent_workflow#855.
 `REVIEW_RANK_DEFAULT`, `REVIEW_RANK_MAX`, `review_rank` and `set_review_ranks` of
 `script/orchestrator.py`, and `Round.review_ranks`, are provisional, minted 2026-12-29 (UTC) by
 lane/952-review-queue-rank in nifeos/agent_workflow#952.
+`ASK_PAGES`, `ASK_QUERY`, `Round.architect_asks`, `Round.github_word`'s stored answer and the
+words `ask-labelled`, `ask-two-way`, `ask-incomplete`, `ask-ungated`, `ask-edited` and
+`ask-label-failed` are provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#995.
+
+Name: provisional, minted 2026-12-29 (UTC) by lane/812-pass-reads in nifeos/agent_workflow#812:
+`READY_FIELDS`, `READY_LOGIN_FIELDS`, `READY_LOGIN_NODE`, `probe_login_query`,
+`ready_login_query`, `Round.edges` and `edges_map`.
 """
 
 import contextlib
@@ -1044,6 +1143,8 @@ RETURN_LIMIT = 6
 RETURN_TRIES = 3
 # how long an agent that ran `take` has to start the senior before a pass takes the end itself
 TAKEN_MINUTES = 5
+# how long a pass rests after a failed daily status check before it tries again
+STATUS_CHECK_REST_MINUTES = 60
 # the last line of a returning senior's brief (nifeos/agent_workflow#489): the rule, or, for a pull
 # request that carries one of `RETURN_HOLD_LABELS`, the refusal that names them
 RETURN_MAY_ARM = ('Mark this pull request ready and arm it once its final review is clean on the '
@@ -1112,6 +1213,8 @@ CHANGED_MINUTES = 15
 # how long one read of a seating test may take: the `gh` of the repo-owner scripts has no time
 # limit, and a read that hangs would hold `pass.lock` for good
 READ_SECONDS = 120
+# how many pages of the ask search one pass reads, 100 items each
+ASK_PAGES = 10
 # the level of a pull request that names no open issue, or whose level cannot be read
 PULL_LEVEL_DEFAULT = 'medium'
 # seats that the same untriaged issues and lapsed claims get before a pass stops, so
@@ -1737,24 +1840,32 @@ class ReadFailed(Exception):
 
 
 def seat_scripts(junior):
-    """The repo-owner scripts that the seating tests call, and their settings."""
+    """The repo-owner scripts and `script/issue_status` that the seating tests call, and their
+    settings."""
     loaded = {name: junior.load_repo_script(name)
               for name in ('lease', 'triage', 'deps', 'trust', 'ruling', 'findings', 'palette',
                            'security_findings')}
-    return types.SimpleNamespace(settings=loaded['triage'].config.load(), **loaded)
+    issue_status = junior.load_beside(
+        'issue_status',
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), 'issue_status'))
+    return types.SimpleNamespace(settings=loaded['triage'].config.load(),
+                                 issue_status=issue_status, **loaded)
 
 
 # what a query reads of each ready issue, and `read_ready` reads of its answer
-READY_NODE = (
-    'pageInfo{hasNextPage endCursor} '
-    'nodes{number createdAt body assignees{totalCount} '
-    'labels(first:20){nodes{name}} blockedBy(first:10){nodes{state closedAt}} '
-    'issueFieldValues(first:20){nodes{... on IssueFieldSingleSelectValue'
-    '{name field{... on IssueFieldSingleSelect{name}}}}} '
+READY_FIELDS = (
+    'number createdAt body assignees{totalCount} '
+    'labels(first:20){nodes{name}} '
     'timelineItems(last:20,itemTypes:[LABELED_EVENT,UNLABELED_EVENT,UNASSIGNED_EVENT])'
     '{nodes{__typename ... on LabeledEvent{createdAt label{name}} '
     '... on UnlabeledEvent{createdAt label{name}} '
-    '... on UnassignedEvent{createdAt}}}}')
+    '... on UnassignedEvent{createdAt}}}')
+READY_NODE = 'pageInfo{hasNextPage endCursor} nodes{' + READY_FIELDS + '}'
+READY_LOGIN_FIELDS = (
+    'number blockedBy(first:10){nodes{state closedAt}} '
+    'issueFieldValues(first:20){nodes{... on IssueFieldSingleSelectValue'
+    '{name field{... on IssueFieldSingleSelect{name}}}}}')
+READY_LOGIN_NODE = 'nodes{' + READY_LOGIN_FIELDS + '}'
 
 
 def ready_query(name, ready, cursor):
@@ -1765,6 +1876,16 @@ def ready_query(name, ready, cursor):
             f'ready:issues(states:OPEN,labels:{json.dumps(list(ready))},first:{READY_PAGE},'
             f'after:{json.dumps(cursor)},orderBy:{{field:CREATED_AT,direction:ASC}})'
             f'{{{READY_NODE}}}}}}}')
+
+
+def ready_login_query(name, ready, cursor):
+    """The GraphQL query for the login-only fields of the `READY_PAGE` ready issues of the
+    repository `name` after `cursor`, oldest first."""
+    owner, repository = name.split('/', 1)
+    return (f'query{{repository(owner:{json.dumps(owner)},name:{json.dumps(repository)}){{'
+            f'ready:issues(states:OPEN,labels:{json.dumps(list(ready))},first:{READY_PAGE},'
+            f'after:{json.dumps(cursor)},orderBy:{{field:CREATED_AT,direction:ASC}})'
+            f'{{{READY_LOGIN_NODE}}}}}}}')
 
 
 def probe_query(names, ready, held):
@@ -1787,6 +1908,19 @@ def probe_query(names, ready, held):
             'labels(first:100){nodes{name}}}} '
             f'latestIssue:issues({newest}){{nodes{{updatedAt}}}} '
             f'latestPull:pullRequests({newest}){{nodes{{updatedAt}}}}}}')
+    return 'query{' + ' '.join(parts) + '}'
+
+
+def probe_login_query(names, ready):
+    """One GraphQL query with an alias `r<n>` for each repository, for the login-only fields."""
+    parts = []
+    for index, name in enumerate(names):
+        owner, repository = name.split('/', 1)
+        parts.append(
+            f'r{index}:repository(owner:{json.dumps(owner)},name:{json.dumps(repository)}){{'
+            f'ready:issues(states:OPEN,labels:{json.dumps(list(ready))},'
+            f'first:{STARTABLE_ISSUES},orderBy:{{field:CREATED_AT,direction:ASC}})'
+            f'{{{READY_LOGIN_NODE}}}}}')
     return 'query{' + ' '.join(parts) + '}'
 
 
@@ -1832,23 +1966,47 @@ def startable_since(node, labels, left_out, triage, current=None):
     return max(times)
 
 
-def read_ready(connection, label_settings, left_out, triage, current=None):
-    """`(startable, cursor)` of a `ready` of an answer: `(since, number, level)` of each issue that
-    `startable_since` gives a time at `triage` and `current` (or `utc_clock()` when None), and the
-    cursor after which there are more, or None. A malformed answer raises KeyError, TypeError or
-    ValueError."""
-    if not isinstance(connection['nodes'], list):
+def read_ready(connection, login_connection, label_settings, left_out, triage, current=None):
+    """`(startable, cursor)` of the App `connection` and the login `login_connection` of a `ready`
+    answer: `(since, number, level)` of each issue that `startable_since` gives a time at `triage`
+    and `current` (or `utc_clock()` when None), and the cursor after which there are more, or None.
+    The login answer gives `blockedBy` and `issueFieldValues`; an issue absent from either answer
+    is not startable. A malformed answer raises KeyError, TypeError or ValueError."""
+    if not isinstance(connection, dict) or not isinstance(connection.get('nodes'), list):
         raise TypeError('ready')
+    if not isinstance(login_connection, dict) or not isinstance(
+            login_connection.get('nodes'), list):
+        raise TypeError('ready')
+    login_by_number = {}
+    for login_node in login_connection['nodes']:
+        if not isinstance(login_node, dict):
+            raise TypeError('ready')
+        number = login_node.get('number')
+        blocked = login_node.get('blockedBy')
+        fields = login_node.get('issueFieldValues')
+        if not (type(number) is int
+                and isinstance(blocked, dict) and isinstance(blocked.get('nodes'), list)
+                and isinstance(fields, dict) and isinstance(fields.get('nodes'), list)):
+            raise TypeError('ready')
+        if number in login_by_number:
+            raise ValueError('ready')
+        login_by_number[number] = login_node
     startable = []
     for node in connection['nodes']:
-        if not (type(node['number']) is int
-                and (node['body'] is None or isinstance(node['body'], str))
-                and isinstance(node['issueFieldValues']['nodes'], list)):
+        if not isinstance(node, dict):
             raise TypeError('ready')
-        since = startable_since(node, label_settings, left_out, triage, current)
+        if not (type(node.get('number')) is int
+                and (node.get('body') is None or isinstance(node.get('body'), str))):
+            raise TypeError('ready')
+        login_node = login_by_number.get(node['number'])
+        if login_node is None:
+            continue
+        merged = {**node, 'blockedBy': login_node['blockedBy'],
+                  'issueFieldValues': login_node['issueFieldValues']}
+        since = startable_since(merged, label_settings, left_out, triage, current)
         if since is not None:
-            level = triage.priority_for(triage._issue_from_node(node))
-            startable.append((since, node['number'], level))
+            level = triage.priority_for(triage._issue_from_node(merged))
+            startable.append((since, merged['number'], level))
     page = connection['pageInfo']
     more, cursor = page['hasNextPage'], page['endCursor']
     if type(more) is not bool or more and not (isinstance(cursor, str) and cursor):
@@ -1856,7 +2014,7 @@ def read_ready(connection, label_settings, left_out, triage, current=None):
     return startable, cursor if more else None
 
 
-def parse_probe(out, names, label_settings, left_out, triage, current=None):
+def parse_probe(out, login_out, names, label_settings, left_out, triage, current=None):
     """`(found, more)`. `found` has per name `((ready, held, open, others), activity, red,
     startable)`, where `others` is the
     open issues less one for the ledger, at least 0, and `red` lists the `main-red` issues, newest
@@ -1865,13 +2023,15 @@ def parse_probe(out, names, label_settings, left_out, triage, current=None):
     ready issue of the answer that `startable_since` gives a time, with `label_settings`,
     `left_out`, `triage` and `current`, oldest first, where `level` is its Priority in force, as
     `triage`, the repo-owner script, gives it, or None; `more` has, per name whose answer has not
-    all its ready issues, the cursor after which they are. ReadFailed when the answer is not
-    whole."""
+    all its ready issues, the cursor after which they are. `out` is the App answer and `login_out`
+    the login answer; ReadFailed when either answer is not whole."""
     try:
         data = json.loads(out)['data']
+        login_data = json.loads(login_out)['data']
         found, more = {}, {}
         for index, name in enumerate(names):
             entry = data[f'r{index}']
+            login_entry = login_data[f'r{index}']
             counts = tuple(entry[key]['totalCount']
                            for key in ('ready', 'held', 'open', 'issues'))
             times = []
@@ -1895,8 +2055,8 @@ def parse_probe(out, names, label_settings, left_out, triage, current=None):
                     raise TypeError('labels')
                 red.append({'number': number, 'created': created, 'body': node['body'],
                             'author': node['author'], 'assigned': assigned, 'labels': labels})
-            startable, cursor = read_ready(entry['ready'], label_settings, left_out, triage,
-                                           current)
+            startable, cursor = read_ready(entry['ready'], login_entry['ready'],
+                                           label_settings, left_out, triage, current)
             if cursor is not None:
                 more[name] = cursor
             found[name] = ((*counts[:3], max(counts[3] - 1, 0)), ' '.join(times), red,
@@ -2256,6 +2416,16 @@ def sweep_word(junior, module, state, memory, now):
 
 # ---- the watch runs ----------------------------------------------------------------------------
 
+ASK_QUERY = (
+    'query($q:String!,$after:String){search(query:$q,type:ISSUE,first:100,after:$after)'
+    '{issueCount pageInfo{hasNextPage endCursor}nodes{'
+    '... on Issue{number repository{nameWithOwner} labels(first:100){nodes{name}} '
+    'comments(last:100){nodes{body createdAt url author{__typename login} '
+    'lastEditedAt editor{__typename login}}}} '
+    '... on PullRequest{number repository{nameWithOwner} labels(first:100){nodes{name}} '
+    'comments(last:100){nodes{body createdAt url author{__typename login} '
+    'lastEditedAt editor{__typename login}}}}}}}')
+
 THREADS_QUERY = (
     'query($owner:String!,$name:String!,$number:Int!,$after:String)'
     '{repository(owner:$owner,name:$name){pullRequest(number:$number)'
@@ -2496,10 +2666,29 @@ def untaken(junior, entry, pull_request, states, now):
             and not any(at >= taken for at in senior_starts(junior, pull_request, states)))
 
 
+def helper_judged(each, states):
+    """Whether the helper junior `each` is already judged: the senior it names in `helper_of`
+    received its result (`helper_delivered` equals its `ended`) and ended with exit 0. Name:
+    provisional, minted 2026-12-30 (UTC) by lane/891-junior-helper."""
+    delivered = each.get('helper_delivered')
+    helper = each.get('helper_of')
+    if not (isinstance(delivered, str) and delivered == each.get('ended')
+            and isinstance(helper, str)):
+        return False
+    senior = next((state for state in states if state.get('session') == helper), None)
+    return (senior is not None and senior.get('status') == 'ended'
+            and senior.get('exit') == 0)
+
+
 def lane_runs(junior, module, state, each, states, ids, records, caller=None):
     """Whether something else on this host moves the pull request of the ended junior `each`.
     `state` is the orchestrator's state, `states` the session states, and `ids` and `records` those
-    of `ledger_agents`. The session `caller` is not counted."""
+    of `ledger_agents`. The session `caller` is not counted. A helper junior's senior running is a
+    run that has its lane. Name: provisional, minted 2026-12-30 (UTC) by lane/891-junior-helper
+    for the `helper_of` rule."""
+    helper = each.get('helper_of')
+    if helper is not None and helper != caller and junior.launcher_running(helper):
+        return True
     pull_request = each['pull_request'].lower()
     waiting = junior.hand_offs() + junior.hand_offs(junior.HAND_OFF_STARTING)
     named = [entry.get('args') or {} for entry in state['queue']] + waiting
@@ -2566,6 +2755,17 @@ def ended_juniors(junior, module, state, memory, now):
                     and now - parse_time(entry['at'])
                     < datetime.timedelta(minutes=HAND_OFF_MINUTES)):
                 continue
+        if each.get('helper_of') is not None:
+            family = [other for other in states
+                      if other.get('agent') == junior.AGENT
+                      and other.get('helper_of') == each.get('helper_of')
+                      and str(other.get('pull_request')).lower() == pull_request.lower()]
+            newest = max(family, key=lambda other: (str(other.get('started') or ''),
+                                                    str(other.get('session') or '')))
+            if newest.get('session') != session:
+                continue
+        if helper_judged(each, states):
+            continue
         found.append(each)
     if not found:
         return []
@@ -2713,6 +2913,9 @@ class Round:
         self.slots = 0
         self.word = '-'
         self.why = ''
+        # `github_word`'s stored answer and whether it has been read in this pass
+        self.github_answer = None
+        self.github_asked = False
         # `flash_host_of` of this pass: None while no role runs on a host of `flash_host`
         self.flash = None
         self.started = []
@@ -2736,8 +2939,6 @@ class Round:
         self.remainders = {}
         # per `<owner>/<repo>#<N>`, the time that the probe gave it, before `settle`
         self.probed_since = {}
-        # the shared `OPEN_BOARD` nodes, once read in this pass
-        self.open_board_nodes = None
         # the ready watch targets that the idle step found, in board order
         self.ready_watches = []
         # the pull requests that a start of this pass started or queued, in lower case
@@ -2753,6 +2954,8 @@ class Round:
         # per repository, the issues that `work`, `untriaged` or the issue-start step
         # (`Reads` in script/orchestrator_opus_issues.py) read in this pass
         self.issues = {}
+        # per repository, the edges and withheld items that `edges` read in this pass
+        self.edges_map = {}
         # per repository that `candidates` gave, its place before a seat of this pass, or None
         self.places = {}
         # per repository, the digest of its untriaged issues and lapsed claims that `tried_enough`
@@ -2761,6 +2964,8 @@ class Round:
         self.lines = {}
         # what `scripts` loads, once in a pass
         self.loaded = None
+        # the shared `OPEN_BOARD` nodes, once read in this pass
+        self.open_board_nodes = None
         # the nodes of `OPEN_BOARD`, of `idle` or of `board_nodes`, None while unread
         self.board = None
         # the level word by pull request in lower case
@@ -2993,6 +3198,8 @@ class Round:
             state = self.module.snapshot()
             if self.module.gate(state)[0] == self.module.PAUSED:
                 return self.finish('paused')
+        if self.claude_login(policy):
+            return self.finish()
         # before every end for slots or the daily limit, so that a hold is reported and asked about
         if self.provider(policy):
             # a probe takes time too
@@ -3008,6 +3215,7 @@ class Round:
             state = self.module.snapshot()
             if self.module.gate(state)[0] == self.module.PAUSED:
                 return self.finish('paused')
+        self.architect_asks()
         records = self.junior.hand_offs()
         left = {record.get('session') for record in
                 records + self.junior.hand_offs(self.junior.HAND_OFF_STARTING)
@@ -3030,6 +3238,7 @@ class Round:
         if word is not None:
             return self.end(records, word, free)
         self.red_mains()
+        self.daily_status(state)
         # the red-main step can take minutes, in which runs end and a person can pause the fleet
         state = self.module.snapshot()
         if self.module.gate(state)[0] == self.module.PAUSED:
@@ -3073,6 +3282,7 @@ class Round:
             free, allowed, stopped = self.sonnets(free, limit, allowed)
         if not stopped:
             free, allowed, stopped = self.idle(free, limit, allowed)
+        self.deadline()
         free = self.keep(free)
         if stopped:
             return self.finish()
@@ -3108,14 +3318,185 @@ class Round:
         return ALLOWED.get(self.word, 0)
 
     def github_word(self):
-        """`github-low` under `GITHUB_FLOOR`, `github-failed` when GitHub does not say, or None."""
+        """`github-low` under `GITHUB_FLOOR`, `github-failed` when GitHub does not say, or None.
+        The answer is read once per pass and returned from the store on a later call."""
+        if self.github_asked:
+            return self.github_answer
+        self.github_asked = True
         try:
             answer = json.loads(self.gh_read('api', 'rate_limit'))
             low = any([answer['resources'][name]['remaining'] < GITHUB_FLOOR
                        for name in ('graphql', 'core')])
         except (self.junior.Failure, KeyError, TypeError, ValueError):
-            return 'github-failed'
-        return 'github-low' if low else None
+            self.github_answer = 'github-failed'
+            return self.github_answer
+        self.github_answer = 'github-low' if low else None
+        return self.github_answer
+
+    def architect_asks(self):
+        """Label open items whose newest trusted `Ask:` is a whole one-way ask and lacks
+        `needs-architect` ("THE ASK LABELS")."""
+        if self.github_word() is not None:
+            return
+        try:
+            scripts = self.scripts()
+        except ReadFailed as err:
+            self.notes.append(f'github-failed {err}')
+            return
+        organizations = sorted(scripts.settings['trust']['organizations'])
+        search = ' '.join(['is:open', *(f'org:{name}' for name in organizations),
+                           '"Ask:" in:comments'])
+
+        def validate(answer):
+            if not isinstance(answer, dict) or answer.get('errors'):
+                raise ValueError('the ask search answer is malformed')
+            try:
+                found = answer['data']['search']
+                count = found['issueCount']
+                info = found['pageInfo']
+                more, cursor = info['hasNextPage'], info['endCursor']
+                nodes = found['nodes']
+            except (KeyError, TypeError):
+                raise ValueError('the ask search answer is malformed')
+            if (type(count) is not int or not isinstance(more, bool)
+                    or not isinstance(cursor, (str, type(None)))
+                    or (more and not isinstance(cursor, str))
+                    or not isinstance(nodes, list)):
+                raise ValueError('the ask search answer is malformed')
+            for node in nodes:
+                if not isinstance(node, dict):
+                    raise ValueError('the ask search answer is malformed')
+                number = node.get('number')
+                repository = node.get('repository')
+                labels = node.get('labels')
+                comments = node.get('comments')
+                if (type(number) is not int or number < 1
+                        or not isinstance(repository, dict)
+                        or not isinstance(repository.get('nameWithOwner'), str)
+                        or not isinstance(labels, dict)
+                        or not isinstance(labels.get('nodes'), list)
+                        or not isinstance(comments, dict)
+                        or not isinstance(comments.get('nodes'), list)):
+                    raise ValueError('the ask search answer is malformed')
+                for label in labels['nodes']:
+                    if not (isinstance(label, dict)
+                            and isinstance(label.get('name'), str)):
+                        raise ValueError('the ask search answer is malformed')
+                for comment in comments['nodes']:
+                    author = comment.get('author') if isinstance(comment, dict) else None
+                    if not (isinstance(comment, dict)
+                            and isinstance(comment.get('body'), str)
+                            and (comment.get('createdAt') is None
+                                 or isinstance(comment.get('createdAt'), str))
+                            and (comment.get('url') is None
+                                 or isinstance(comment.get('url'), str))
+                            and (author is None
+                                 or (isinstance(author, dict)
+                                     and isinstance(author.get('__typename'), str)
+                                     and isinstance(author.get('login'), str)))):
+                        raise ValueError('the ask search answer is malformed')
+            return nodes, more, cursor
+
+        nodes, after = [], None
+        for _ in range(ASK_PAGES):
+            args = ['api', 'graphql', '-f', 'query=' + ASK_QUERY, '-f', 'q=' + search]
+            if after is not None:
+                args += ['-f', 'after=' + after]
+
+            def page():
+                return validate(json.loads(self.gh_read(*args)))
+            try:
+                found, more, after = self.read(page)
+            except ReadFailed as err:
+                self.notes.append(f'github-failed {err}')
+                return
+            nodes += found
+            if not more:
+                break
+        else:
+            self.notes.append('github-failed the ask search has more than 1000 open items')
+            return
+        if not nodes:
+            return
+        try:
+            trusted = self.trust(scripts)
+        except ReadFailed as err:
+            self.notes.append(f'github-failed {err}')
+            return
+        wait_trusted = scripts.trust.wait_trust(trusted)
+        for node in nodes:
+            repository = node['repository']['nameWithOwner']
+            number = node['number']
+            ref = f'{repository}#{number}'
+            label_names = [label['name'] for label in node['labels']['nodes']]
+            if scripts.ruling.LABEL in label_names:
+                continue
+            rest = []
+            for comment in node['comments']['nodes']:
+                author = comment.get('author')
+                if isinstance(author, dict):
+                    kind, login = author['__typename'], author['login']
+                    user = {'login': login + '[bot]' if kind == 'Bot' else login,
+                            'type': kind}
+                else:
+                    user = None
+                rest.append({'created_at': comment.get('createdAt'),
+                             'body': comment['body'],
+                             'html_url': comment.get('url'),
+                             'user': user})
+            edited = False
+            for raw, comment in zip(node['comments']['nodes'], rest):
+                user = comment['user']
+                login = user['login'] if isinstance(user, dict) else None
+                if (login is not None
+                        and scripts.trust.author_trusted(login, wait_trusted)
+                        and scripts.trust.edited_by_another(raw, wait_trusted)):
+                    edited = True
+                    break
+            if edited:
+                self.count('ask-edited', ref)
+                continue
+            verdict = scripts.ruling.ask_label_verdict(
+                rest, trusted, wait_trusted, gated=repository == 'nifeos/agent_workflow')
+            if verdict is None:
+                continue
+            if verdict[0] == 'ungated':
+                if self.dry:
+                    print(f'would name {ref} ungated')
+                else:
+                    self.count('ask-ungated', ref)
+                continue
+            if verdict[0] == 'owner':
+                if self.dry:
+                    print(f'would name {ref} two-way door')
+                else:
+                    self.count('ask-two-way', ref)
+                continue
+            if verdict[0] == 'incomplete':
+                if self.dry:
+                    print(f'would name {ref} incomplete')
+                else:
+                    self.count('ask-incomplete', ref)
+                continue
+            if self.dry:
+                print(f'would label {ref}')
+                continue
+            if 'architect-ruled' in label_names:
+                try:
+                    self.read(self.gh_read, 'api', '-X', 'DELETE',
+                              f'repos/{repository}/issues/{number}/labels/architect-ruled')
+                except ReadFailed as err:
+                    if 'HTTP 404' not in str(err):
+                        self.count('ask-label-failed', f'{ref} {err}')
+                        continue
+            try:
+                self.read(self.gh_read, 'api', '-X', 'POST',
+                          f'repos/{repository}/issues/{number}/labels',
+                          '-f', 'labels[]=needs-architect')
+            except ReadFailed as err:
+                self.count('ask-label-failed', f'{ref} {err}')
+                continue
+            self.count('ask-labelled', ref)
 
     def chain(self, state, step):
         """Start `step`, what `step_line` gives for the ended senior of `state`, within the limits
@@ -3187,6 +3568,33 @@ class Round:
         if self.clock() - parse_time(since) < datetime.timedelta(hours=NEW_WORK_HOURS):
             return True
         self.notes.append('cheap-routes-busy-too-long')
+        return False
+
+    def claude_login(self, policy):
+        """Note a standing Claude Code login hold, probe it, and end the pass when the probe
+        answers. Name: provisional, minted 2026-12-30 (UTC) in nifeos/agent_workflow#1082."""
+        login = self.junior.load_claude_login()
+        path = login.path(self.module.default_state_path())
+        record = login.standing(path)
+        if record is None:
+            return False
+        self.notes.append(f"claude-login since={record['since']}")
+        if self.dry:
+            print('would probe claude-login')
+            return False
+        self.allow_interrupt()
+        script = os.path.join(self.checkout, 'script', 'opencode_junior')
+        _code, out, err, _timed_out = self.command(
+            [sys.executable, script, 'claude-probe'], START_SECONDS, STOP_SECONDS)
+        record = login.read(path)
+        if record is not None and record.get('ended_by') == 'answer':
+            self.log(f'{stamp(self.clock())} claude-login answers')
+            return True
+        if login.standing(path) is not None and not any(
+                line.startswith('claude-login held') for line in (out or '').splitlines()):
+            self.notes.append('claude-login unknown')
+            lines = (err or '').splitlines()
+            self.notes.append((lines[-1] if lines else '')[:LINE_LIMIT])
         return False
 
     def provider(self, policy):
@@ -3979,6 +4387,28 @@ class Round:
         return step.idle(self, self.passing_names(), self.load_step('orchestrator_sonnets'), report,
                          free, limit, allowed)
 
+    def open_board(self, sonnets, stale):
+        """The nodes of the open board: `self.board` when it is a non-empty list, else a read
+        through `sonnets.read_board`, cached only on success and stored on `self.board` too, so
+        that the idle, deadline and level steps share one read."""
+        if isinstance(self.board, list) and self.board:
+            self.open_board_nodes = self.board
+            return self.board
+        found = sonnets.read_board(self, self.passing_names(), stale, sonnets.OPEN_BOARD)
+        self.open_board_nodes = found
+        self.board = found
+        return found
+
+    # -- the six-hour list --
+
+    def deadline(self):
+        """Write the six-hour list of open pull requests to `deadline.json`
+        (`script/orchestrator_deadline.py`)."""
+        step = self.load_step('orchestrator_deadline')
+        step.deadline(self, self.passing_names(), self.load_step('orchestrator_sonnets'),
+                      self.load_step('orchestrator_idle'),
+                      self.load_step('orchestrator_unstarted'))
+
     def load_step(self, name):
         """The module `script/<name>.py` that lies beside this one."""
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)), name + '.py')
@@ -3993,6 +4423,7 @@ class Round:
             ReadFailed=ReadFailed,
             parse_time=parse_time, stamp=stamp, session_states=session_states,
             ledger_agents=ledger_agents, lane_runs=lane_runs, return_entry=return_entry,
+            helper_judged=helper_judged,
             reowned=reowned, RETURN_MINUTES=RETURN_MINUTES, RETURN_HOURS=RETURN_HOURS,
             RETURN_LIMIT=RETURN_LIMIT, senior_starts=senior_starts, end_ages=end_ages,
             STANDING_WATCH_MINUTES=STANDING_WATCH_MINUTES, silent_twice=silent_twice,
@@ -4252,6 +4683,17 @@ class Round:
             self.lists = self.read(scripts.trust.load_trust, scripts.settings)
         return self.lists
 
+    def edges(self, scripts, repository):
+        """The active edges and withheld items of `repository`, read once in a pass. A read that
+        raises ReadFailed stores nothing, so a later caller may try again."""
+        if repository in self.edges_map:
+            return self.edges_map[repository]
+        lists = self.trust(scripts)
+        found = self.read(scripts.deps.edges_and_withheld, repository, scripts.settings, lists,
+                          scripts.trust.ReadBudget(lists))
+        self.edges_map[repository] = found
+        return found
+
     def review_trust(self):
         """The trusted reviewers, read once in a pass: `(triage, trusted)`. A read that raises
         keeps nothing, so a later caller tries again."""
@@ -4445,6 +4887,60 @@ class Round:
         scripts.findings.record(path, found, self.clock())
         if found:
             self.notes.append(f'findings {len(found)}')
+
+    def daily_status(self, state):
+        """Run the daily status check once a UTC day, correct issue statuses and note the rest."""
+        if self.dry:
+            return
+        if os.environ.get('AGENT_WORKFLOW_ISSUE_STATUS') == 'off':
+            return
+        try:
+            scripts = self.scripts()
+            step = scripts.issue_status
+        except Exception as err:
+            message = (str(err).splitlines() or [type(err).__name__])[0]
+            self.notes.append(f'status-check-unread ({message})')
+            self.memory['status_check_failed'] = stamp(self.clock())
+            return
+        path = folder(self.module)
+        failed_at = parse_time(self.memory.get('status_check_failed'))
+        if (failed_at is not None
+                and self.clock() - failed_at
+                < datetime.timedelta(minutes=STATUS_CHECK_REST_MINUTES)):
+            return
+        if not step.status_check_due(path, self.clock()):
+            return
+        graph = self.waiting_graph(scripts)
+        if self.waiting_whole is not True:
+            self.notes.append('status-check-unread (the waiting graph is unread)')
+            self.memory['status_check_failed'] = stamp(self.clock())
+            return
+        board = self.module.snapshot()
+        active_refs = {
+            lane.lower() for row in board.get('rows', ())
+            if self.module.is_alive(row.get('pid'))
+            for lane in (row.get('lane'),) if isinstance(lane, str)}
+        active_refs.update(
+            lane.lower() for entry in board.get('queue', ())
+            for lane in (entry.get('lane'),) if isinstance(lane, str))
+        try:
+            result = step.check(
+                scripts.settings, self.trust(scripts),
+                run=lambda *args: self.read(self.gh_read, *args),
+                now=self.clock(), dry=False, graph=graph, active_refs=active_refs)
+            step.save_check(path, result, self.clock())
+        except Exception as err:
+            message = (str(err).splitlines() or [type(err).__name__])[0]
+            self.notes.append(f'status-check-unread ({message})')
+            self.memory['status_check_failed'] = stamp(self.clock())
+            return
+        self.memory.pop('status_check_failed', None)
+        self.notes.append(
+            f"status-check {result['corrected']} corrected, {result['named']} named")
+        for change in result['changes']:
+            key = str(change['ref']).lower()
+            if key in graph['issues']:
+                graph['issues'][key]['status'] = change['status']
 
     def security_for(self, repository):
         """The security check's findings of `repository` that are ready for its owner seat."""
@@ -4751,8 +5247,10 @@ class Round:
                 part = names[first:first + PROBE_SIZE]
                 out = self.read(self.gh_read, 'api', 'graphql', '-f',
                                 'query=' + probe_query(part, ready, held))
-                answered, more = parse_probe(out, part, scripts.settings['labels'], left_out,
-                                             scripts.triage, self.clock())
+                login_out = self.read(self.gh_read, 'api', 'graphql', '-f',
+                                      'query=' + probe_login_query(part, ready))
+                answered, more = parse_probe(out, login_out, part, scripts.settings['labels'],
+                                             left_out, scripts.triage, self.clock())
                 for name, cursor in more.items():
                     startable = answered[name][3] + self.rest_of_ready(scripts, name, cursor,
                                                                        left_out)
@@ -4775,9 +5273,13 @@ class Round:
             seen.add(cursor)
             out = self.read(self.gh_read, 'api', 'graphql', '-f',
                             'query=' + ready_query(name, labels['ready'], cursor))
+            login_out = self.read(self.gh_read, 'api', 'graphql', '-f',
+                                  'query=' + ready_login_query(name, labels['ready'], cursor))
             try:
-                startable, cursor = read_ready(json.loads(out)['data']['repository']['ready'],
-                                               labels, left_out, scripts.triage, self.clock())
+                startable, cursor = read_ready(
+                    json.loads(out)['data']['repository']['ready'],
+                    json.loads(login_out)['data']['repository']['ready'],
+                    labels, left_out, scripts.triage, self.clock())
                 if cursor in seen:
                     raise ValueError('endCursor')
             except (KeyError, TypeError, ValueError):
@@ -5044,7 +5546,7 @@ class Round:
                 if not self.lane_starts(scripts, reference, issue):
                     continue
                 if not self.read(self.junior.github_clear, repository, issue['number'],
-                                 self.gh_read):
+                                 self.gh_read, self.trust(scripts)):
                     continue
             except ReadFailed as err:
                 self.count('main-red-unread', f'{reference} {err}')
@@ -5383,7 +5885,7 @@ class Round:
             attempts += 1
             try:
                 clear = self.read(self.junior.github_clear, issue['repository'],
-                                  issue['number'], self.gh_read)
+                                  issue['number'], self.gh_read, self.trust(scripts))
             except ReadFailed as err:
                 self.count('unblock-unread', f'{issue["ref"]} {err}')
                 continue
@@ -5493,17 +5995,29 @@ class Round:
                 key=lambda n: (listed.index(n) if n in listed else len(listed), n))
             blocked = set()
             if numbers:
-                blocked = {b for _a, b in self.read(scripts.deps.graph, repository)}
+                blocked = {b for _a, b in self.edges(scripts, repository)[0]}
             titles = {issue['number']: issue['title'] for issue in kept}
             entries = self.memory['remainders']
             remainders = []
+            found_for, batched = {}, False
+            if numbers:
+                try:
+                    found_for = self.read(scripts.deps.read_refusals_of, repository, numbers,
+                                          self.gh_read, self.trust(scripts))
+                    batched = True
+                except ReadFailed:
+                    found_for = {}
             for number in numbers:
                 reference = f'{repository}#{number}'
                 if reference in blocked:
                     # the probe's time does not move when a `Blocked-by:` line in text goes
                     entries.pop(reference, None)
                     continue
-                found = self.read(scripts.deps.read_refusals, repository, number, self.gh_read)
+                if batched:
+                    found = found_for.get(number, [])
+                else:
+                    found = self.read(scripts.deps.read_refusals, repository, number,
+                                      self.gh_read, self.trust(scripts))
                 parts = []
                 if found:
                     parts = scripts.deps.merged_parts(found, self.junior.LEDGER_OWNERS)
@@ -5942,9 +6456,12 @@ def take(junior, module, session, clock=utc_clock, caller=None, seconds=TAKE_SEC
                 < datetime.timedelta(minutes=RETURN_MINUTES)):
             return left(found, f"taken at {entry['taken']}")
         ids, records = ledger_agents(junior)
-        if lane_runs(junior, module, module.snapshot(), found, session_states(junior), ids,
+        states = session_states(junior)
+        if lane_runs(junior, module, module.snapshot(), found, states, ids,
                      records, caller):
             return left(found, 'a run has it')
+        if helper_judged(found, states):
+            return left(found, 'delivered to its senior')
         if silent_twice(junior, found, found['pull_request'], clock()):
             return left(found, 'no event twice')
         # a pass takes no other end, so there is nothing to record for one
@@ -5966,7 +6483,8 @@ def take(junior, module, session, clock=utc_clock, caller=None, seconds=TAKE_SEC
 # Names: `SELFTEST_PARTS`, `chosen_part` and the names of the parts are provisional, minted
 # 2026-12-30 (UTC) by lane/1003-orchestrator-selftest-parts.
 SELFTEST_PARTS = ('start', 'seats', 'second-round', 'sweep', 'returns', 'provider', 'sonnet',
-                  'idle', 'reviews', 'standing', 'blockers', 'asks', 'security-steps', 'new-work')
+                  'claude-login', 'idle', 'reviews', 'standing', 'blockers', 'asks',
+                  'security-steps', 'new-work')
 
 
 def selftest(junior, module, chosen_part):
@@ -5988,7 +6506,8 @@ def selftest(junior, module, chosen_part):
 
     names = ('XDG_STATE_HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME', 'AGENT_WORKFLOW_ORCHESTRATOR',
              'OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID', 'OPENCODE_BIN',
-             'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG', 'AGENT_WORKFLOW_LEDGER', 'OPENCODE_DB')
+             'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG', 'AGENT_WORKFLOW_LEDGER', 'OPENCODE_DB',
+             'AGENT_WORKFLOW_ISSUE_STATUS')
     saved = {name: os.environ.get(name) for name in names}
     interrupt = signal.getsignal(signal.SIGINT)
     now = datetime.datetime(2026, 12, 1, 12, 0, 0, tzinfo=datetime.timezone.utc)
@@ -6095,7 +6614,8 @@ def selftest(junior, module, chosen_part):
             os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = os.path.join(home, 'policy.toml')
             os.environ['OPENCODE_DB'] = os.path.join(home, 'store.db')
             for name in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID', 'OPENCODE_BIN',
-                         'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG', 'AGENT_WORKFLOW_LEDGER'):
+                         'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG', 'AGENT_WORKFLOW_LEDGER',
+                         'AGENT_WORKFLOW_ISSUE_STATUS'):
                 os.environ.pop(name, None)
             os.environ['OPENCODE_BIN'] = junior.STAND_IN
             set_policy()
@@ -6237,6 +6757,16 @@ def selftest(junior, module, chosen_part):
         return {'pageInfo': {'hasNextPage': len(nodes) > end, 'endCursor': str(end)},
                 'nodes': nodes[first:end]}
 
+    def app_node(node):
+        return {key: node[key] for key in
+                ('number', 'createdAt', 'body', 'assignees', 'labels', 'timelineItems')}
+
+    def login_node(node):
+        return {key: node[key] for key in ('number', 'blockedBy', 'issueFieldValues')}
+
+    def login_fields(query):
+        return 'blockedBy' in query or 'issueFieldValues' in query
+
     class Allowance:
         """The stand-in for `gh_read`: it answers by its arguments, from the repositories of
         `world`."""
@@ -6253,6 +6783,8 @@ def selftest(junior, module, chosen_part):
             self.claim_at = '2026-12-01T12:00:00Z'
             self.claim_fail = None
             self.claim_calls = []
+            self.ask_nodes = []
+            self.ask_fails = None
             # the issue number of the next `main-red` issue a pass files, and its failures
             self.number = 7
             self.post_fails = None
@@ -6307,6 +6839,12 @@ def selftest(junior, module, chosen_part):
 
         def sonnet_read(self, args):
             """The answer to a read for the Sonnet seniors, or None for any other."""
+            if 'query=' + ASK_QUERY in args:
+                if self.ask_fails is not None:
+                    raise junior.Failure(self.ask_fails)
+                return json.dumps({'data': {'search': {
+                    'issueCount': len(self.ask_nodes), 'nodes': self.ask_nodes,
+                    'pageInfo': {'hasNextPage': False, 'endCursor': None}}}})
             if 'query=' + THREADS_QUERY in args:
                 self.reads.append(args)
                 if self.thread_fails is not None:
@@ -6342,6 +6880,11 @@ def selftest(junior, module, chosen_part):
             for key in ('labels', 'files', 'closingIssuesReferences'):
                 found = node.get(key, {'nodes': []})['nodes']
                 node[key] = {'totalCount': len(found), 'nodes': found}
+            for key in ('comments', 'reviews'):
+                if isinstance(node.get(key), dict) and isinstance(node[key].get('nodes'), list):
+                    node[key] = dict(node[key], nodes=[
+                        {name: value for name, value in one.items() if name != 'url'}
+                        for one in node[key]['nodes']])
             return json.dumps({'data': {'repository': {'pullRequest': dict(node, state='OPEN')}}})
 
         def __call__(self, *args):
@@ -6494,7 +7037,10 @@ def selftest(junior, module, chosen_part):
                     'blockedBy': {'nodes': [{'state': state}
                                             for state in repo['native'].get(number, ())]},
                     'closedByPullRequestsReferences': {
-                        'nodes': [{'state': state}
+                        'nodes': [{'state': state, 'number': 1,
+                                   'isCrossRepository': False,
+                                   'repository': {'nameWithOwner': name},
+                                   'author': {'__typename': 'User', 'login': 'm'}}
                                   for state in repo['closers'].get(number, ())]},
                     'timelineItems': {'nodes': [{'source': pull}
                                                 for pull in repo['parts'].get(number, [])]}}}}})
@@ -6539,16 +7085,29 @@ def selftest(junior, module, chosen_part):
             repo = self.world.repos[f'{owner}/{name}']
             if self.world.page_fails is True:
                 raise junior.Failure('page refused')
-            found = ready_page(ready_nodes(repo), int(cursor),
-                               int(re.search(r'first:([0-9]+),after', query)[1]))
+            first = int(re.search(r'first:([0-9]+),after', query)[1])
+            if login_fields(query):
+                nodes = [login_node(node) for node in ready_nodes(repo)]
+                return json.dumps({'data': {'repository': {'ready': {
+                    'nodes': nodes[int(cursor):int(cursor) + first]}}}})
+            found = ready_page([app_node(node) for node in ready_nodes(repo)],
+                               int(cursor), first)
             if self.world.page_fails == 'cursor':
                 found['pageInfo'] = {'hasNextPage': True, 'endCursor': cursor}
             return json.dumps({'data': {'repository': {'ready': found}}})
 
         def pages(self):
-            """The repository and the cursor of each query for further ready issues."""
+            """The repository and the cursor of each App query for further ready issues."""
             found = (re.search(r'repository\(owner:"([^"]*)",name:"([^"]*)"\)\{ready:.*after:"'
-                               r'([^"]*)"', call[-1]) for call in self.calls)
+                               r'([^"]*)"', call[-1]) for call in self.calls
+                     if not login_fields(call[-1]))
+            return [(f'{each[1]}/{each[2]}', each[3]) for each in found if each]
+
+        def login_pages(self):
+            """The repository and the cursor of each login query for further ready issues."""
+            found = (re.search(r'repository\(owner:"([^"]*)",name:"([^"]*)"\)\{ready:.*after:"'
+                               r'([^"]*)"', call[-1]) for call in self.calls
+                     if login_fields(call[-1]))
             return [(f'{each[1]}/{each[2]}', each[3]) for each in found if each]
 
         def probe(self, query):
@@ -6558,10 +7117,16 @@ def selftest(junior, module, chosen_part):
                 return self.page(query, *single.groups())
             if self.world.probe_fails:
                 raise junior.Failure('probe refused')
+            login = login_fields(query)
             data = {}
             form = r'(r[0-9]+):repository\(owner:"([^"]*)",name:"([^"]*)"\)'
             for alias, owner, name in re.findall(form, query):
                 repo = self.world.repos[f'{owner}/{name}']
+                if login:
+                    size = int(re.search(r'first:([0-9]+),orderBy', query)[1])
+                    data[alias] = {'ready': {'nodes': [
+                        login_node(node) for node in ready_nodes(repo)[:size]]}}
+                    continue
                 at = [] if repo['updated'] is None else [{'updatedAt': repo['updated']}]
                 red = re.search(r'red:issues\(([^)]*)\)', query)
                 asked = re.search(r'labels:(\[[^\]]*\])', red[1])
@@ -6576,21 +7141,29 @@ def selftest(junior, module, chosen_part):
                      for number, issue in repo['red'].items()
                      if wanted is None or wanted & set(issue.get('labels', ['main-red']))),
                     key=lambda node: node['createdAt'], reverse=True)
-                data[alias] = {'red': {'nodes': found},
-                               'ready': {'totalCount': len(repo['ready']),
-                                         **ready_page(ready_nodes(repo), 0, STARTABLE_ISSUES)},
-                               'held': {'totalCount': repo['held']},
-                               'open': {'totalCount': repo['open']},
-                               # the last one is the ledger
-                               'issues': {'totalCount': len(
-                                   {*repo['ready'], *repo['untriaged'],
-                                    *repo['assigned']}) + 1},
-                               'latestIssue': {'nodes': at}, 'latestPull': {'nodes': []}}
+                data[alias] = {
+                    'red': {'nodes': found},
+                    'ready': {'totalCount': len(repo['ready']),
+                              **ready_page([app_node(node) for node in ready_nodes(repo)],
+                                           0, STARTABLE_ISSUES)},
+                    'held': {'totalCount': repo['held']},
+                    'open': {'totalCount': repo['open']},
+                    # the last one is the ledger
+                    'issues': {'totalCount': len(
+                        {*repo['ready'], *repo['untriaged'],
+                         *repo['assigned']}) + 1},
+                    'latestIssue': {'nodes': at}, 'latestPull': {'nodes': []}}
             return json.dumps({'data': data})
 
         def probes(self):
             return [call for call in self.calls
-                    if call[:2] == ('api', 'graphql') and 'r0:' in call[-1]]
+                    if call[:2] == ('api', 'graphql') and 'r0:' in call[-1]
+                    and not login_fields(call[-1])]
+
+        def login_probes(self):
+            return [call for call in self.calls
+                    if call[:2] == ('api', 'graphql') and 'r0:' in call[-1]
+                    and login_fields(call[-1])]
 
         def searches(self):
             return [call for call in self.calls if call[:2] == ('search', 'issues')]
@@ -6621,7 +7194,6 @@ def selftest(junior, module, chosen_part):
             # True, or 'cursor' for a page that gives its own cursor again
             self.page_fails = False
             self.hooks = {}
-            self.graphs = []
             self.items = []
             self.pulls = []
             self.lanes = []
@@ -6635,6 +7207,11 @@ def selftest(junior, module, chosen_part):
             self.waiting = None
             self.findings_due = False
             self.findings_found = []
+            # the daily status check
+            self.status_check_due = False
+            self.status_check_result = None
+            self.status_check_calls = []
+            self.real_status_check_due = False
             self.security_due = False
             self.security_found = {'findings': [], 'unread': []}
             self.security_fails = False
@@ -6723,12 +7300,6 @@ def selftest(junior, module, chosen_part):
                                        bots=frozenset(('filer[bot]',)),
                                        settings=shipped.settings['trust'])
 
-        def graph(self, name):
-            self.graphs.append(name)
-            if name in self.hooks:
-                self.hooks[name]()
-            return [(edge[0], edge[1]) for edge in self.repos[name]['edges']]
-
         def waiting_issue(self, name, number, fields, labels):
             return {'ref': f'{name}#{number}', 'repository': name,
                     'private': fields.get('private', False),
@@ -6790,6 +7361,18 @@ def selftest(junior, module, chosen_part):
         def findings_mark_handed(self, folder, repository, keys, now):
             return shipped.findings.mark_handed(folder, repository, keys, now)
 
+        def status_check_due_now(self, folder, now):
+            if self.real_status_check_due:
+                return shipped.issue_status.status_check_due(folder, now)
+            return self.status_check_due
+
+        def status_check_check(self, *args, **kwargs):
+            self.status_check_calls.append((args, kwargs))
+            result = self.status_check_result
+            if isinstance(result, BaseException):
+                raise result
+            return result
+
         def security_due_now(self, _folder, _now):
             return self.security_due
 
@@ -6831,23 +7414,43 @@ def selftest(junior, module, chosen_part):
                      'actor': {'login': 'm', 'type': 'User'}, 'app': False}
                     for label in labels]
 
-        def refusals(self, name, number, _run):
+        def refusals(self, name, number, _run, _trusted=None):
             self.test_4.append([number])
             if number in self.repos[name].get('broken', ()):
                 raise shipped.deps.Failure('boom')
             return self.repos[name].get('refused', {}).get(number, [])
 
-        def read_refusals_of(self, name, numbers, _run):
+        def read_refusals_of(self, name, numbers, _run, trusted=None):
             self.test_4.append(list(numbers))
-            if set(numbers) & set(self.repos[name].get('broken', ())):
+            if trusted is None:
                 raise shipped.deps.Failure('boom')
-            return {number: [(line, None) for line in
-                             self.repos[name].get('refused', {}).get(number, [])]
-                    for number in numbers}
+            repo = self.repos[name]
+            if set(numbers) & set(repo.get('broken', ())):
+                raise shipped.deps.Failure('boom')
+            found = {}
+            for number in numbers:
+                issue_data = {
+                    'blockedBy': {'nodes': [{'state': state}
+                                            for state in repo['native'].get(number, ())]},
+                    'closedByPullRequestsReferences': {
+                        'nodes': [{'state': state, 'number': 1,
+                                   'isCrossRepository': False,
+                                   'repository': {'nameWithOwner': name},
+                                   'author': {'__typename': 'User', 'login': 'm'}}
+                                  for state in repo['closers'].get(number, ())]},
+                    'timelineItems': {'nodes': [
+                        {'source': pull} for pull in repo['parts'].get(number, ())]}}
+                pairs = list(shipped.deps.refusals_from(issue_data, name, number, trusted))
+                pairs += [(line, None) for line in
+                          repo.get('refused', {}).get(number, [])]
+                found[number] = pairs
+            return found
 
         def edges_and_withheld(self, name, _settings, _lists, _reads):
             self.edge_reads.append(name)
-            return self.repos[name]['edges'], []
+            if name in self.hooks:
+                self.hooks[name]()
+            return [(edge[0], edge[1]) for edge in self.repos[name]['edges']], []
 
         def acceptance(self, name, item, _trust, run=None):
             refused = item[1] in self.repos[name]['untrusted']
@@ -6878,7 +7481,7 @@ def selftest(junior, module, chosen_part):
                     not_before=shipped.triage.not_before,
                     _issue_from_node=shipped.triage._issue_from_node),
                 deps=types.SimpleNamespace(
-                    graph=self.graph, refs=shipped.deps.refs, refusals=self.refusals,
+                    refs=shipped.deps.refs, refusals=self.refusals,
                     edges_and_withheld=self.edges_and_withheld,
                     read_refusals_of=self.read_refusals_of, Failure=shipped.deps.Failure,
                     read_refusals=shipped.deps.read_refusals,
@@ -6897,12 +7500,19 @@ def selftest(junior, module, chosen_part):
                     ACCEPTED=shipped.trust.ACCEPTED),
                 ruling=types.SimpleNamespace(asks=self.asks, LABEL=shipped.ruling.LABEL,
                                              OWNER_HOLD=shipped.ruling.OWNER_HOLD,
-                                             HOLD=shipped.ruling.HOLD),
+                                             HOLD=shipped.ruling.HOLD,
+                                             ask_label_verdict=shipped.ruling.ask_label_verdict),
                 findings=types.SimpleNamespace(
                     due=self.findings_due_now, check=self.findings_check,
                     record=self.findings_record, pending=self.findings_pending,
                     mark_handed=self.findings_mark_handed,
                     WAIT_LINE=shipped.findings.WAIT_LINE),
+                issue_status=types.SimpleNamespace(
+                    status_check_due=self.status_check_due_now,
+                    check=self.status_check_check,
+                    save_check=shipped.issue_status.save_check,
+                    backlog_to_todo=shipped.issue_status.backlog_to_todo,
+                    check_status_lines=shipped.issue_status.check_status_lines),
                 security_findings=types.SimpleNamespace(
                     due=self.security_due_now, check=self.security_check,
                     record=self.security_record, read_state=self.security_read_state,
@@ -6931,6 +7541,8 @@ def selftest(junior, module, chosen_part):
         os.path.dirname(os.path.abspath(__file__)), 'orchestrator_sonnets.py'))
     unstarted_step = junior.load_beside('orchestrator_unstarted', os.path.join(
         os.path.dirname(os.path.abspath(__file__)), 'orchestrator_unstarted.py'))
+    deadline_step = junior.load_beside('orchestrator_deadline', os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), 'orchestrator_deadline.py'))
     idle_step = junior.load_beside('orchestrator_idle', os.path.join(
         os.path.dirname(os.path.abspath(__file__)), 'orchestrator_idle.py'))
     board_text, open_board_text = sonnets_step.BOARD, sonnets_step.OPEN_BOARD
@@ -7099,7 +7711,8 @@ def selftest(junior, module, chosen_part):
                     expect('pass queue does not hold it', (r.commands.made(), 'queued 0' in r.parts),
                            ([('junior-start', a), ('drain',)], True))
 
-            def ends(label, word, credit='-', arrange=lambda: None, waits=True, **options):
+            def ends(label, word, credit='-', arrange=lambda: None, waits=True, calls=(),
+                     **options):
                 with scratch(**options):
                     arrange()
                     if waits:
@@ -7108,12 +7721,12 @@ def selftest(junior, module, chosen_part):
                     expect(label,
                            (r.code, r.commands.calls, r.gh.calls, r.parts[-1],
                             f'credit {credit}' in r.parts),
-                           (0, [], [] if word == 'paused' else [('api', 'rate_limit')]
-                            + ORG_CALLS, word, True))
+                           (0, [], list(calls) + ([] if word == 'paused' else ORG_CALLS),
+                            word, True))
 
             if chosen_part == 'start':
                 ends('pass nothing waits reads nothing', 'slots-full', waits=False,
-                     arrange=lambda: state_with(rows=4))
+                     calls=[('api', 'rate_limit')], arrange=lambda: state_with(rows=4))
 
             def seat_holds_the_slot():
                 state_with(rows=3)
@@ -7123,7 +7736,7 @@ def selftest(junior, module, chosen_part):
 
             if chosen_part == 'start':
                 ends('pass one free slot that a seat holds', 'seat-slots', waits=False,
-                     arrange=seat_holds_the_slot)
+                     calls=[('api', 'rate_limit')], arrange=seat_holds_the_slot)
                 with scratch():
                     state_with(rows=3)
                     r = once()
@@ -7132,7 +7745,8 @@ def selftest(junior, module, chosen_part):
                            ([('api', 'rate_limit')], True))
                 ends('pass paused reads nothing', 'paused',
                      arrange=lambda: state_with(gate={'state': 'paused', 'since': ago(hours=1)}))
-                ends('pass slots full reads nothing', 'slots-full', arrange=lambda: state_with(rows=4))
+                ends('pass slots full reads nothing', 'slots-full',
+                     calls=[('api', 'rate_limit')], arrange=lambda: state_with(rows=4))
 
             def used_up():
                 set_policy(limit=2)
@@ -7186,6 +7800,7 @@ def selftest(junior, module, chosen_part):
                             read('issue-states.json')),
                            (0, ['issue-states-unread (no scripts)'], None))
                 ends('pass credit reads nothing', 'credit-refused', credit='refused',
+                     calls=[('api', 'rate_limit')],
                      arrange=lambda: ran('8', minutes=5, code=1,
                                          summary=f'session {sid("8")}\nexit 1\n'
                                              'error provider.quota: x\n'))
@@ -7722,6 +8337,29 @@ def selftest(junior, module, chosen_part):
                        'standing 0 \u00b7 issue-free 4 (no-launchable-issue) \u00b7 '
                        'waited o/r#1 2160m \u00b7 idle-skipped 1 (none-due)')
 
+                with scratch():
+                    world = World('o/r')
+                    once(gh=Allowance(world=world))
+                    expect('pass edges read once', world.edge_reads, ['o/r'])
+
+                with scratch():
+                    opus = junior.load_beside(
+                        'orchestrator_opus_issues',
+                        os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                     'orchestrator_opus_issues.py'))
+                    world = World('o/r')
+                    scripts = world.scripts()
+                    lists = scripts.trust.load_trust(scripts.settings)
+                    stub = types.SimpleNamespace(
+                        edges_map={}, trust=lambda _scripts: lists,
+                        read=lambda function, *args: function(*args))
+                    stub.edges = functools.partial(Round.edges, stub)
+                    first = stub.edges(scripts, 'o/r')
+                    second = opus.Reads(stub, scripts, lists, {}).edges('o/r')
+                    expect('pass shared edges read once',
+                           (world.edge_reads, first, second),
+                           (['o/r'], ([], []), ([], [])))
+
             skill = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'skills',
                                  'queue', 'SKILL.md')
             if chosen_part == 'seats':
@@ -7873,6 +8511,26 @@ def selftest(junior, module, chosen_part):
                 refuses('pass test 4 open closer', closers={1: ['OPEN']})
                 refuses('pass test 4 untrusted author', untrusted=(1,))
                 with scratch():
+                    world = World().add('o/r', ready=[1, 2])
+                    gh = Allowance(world=world)
+                    r = once(gh=gh)
+                    expect('pass test 4 reads ready issues in one call',
+                           (seats_of(r), world.test_4,
+                            [call for call in gh.calls
+                             if call[-1] == 'query=' + shipped.deps.REFUSALS_QUERY]),
+                           (['o/r'], [[1, 2]], []))
+                with scratch():
+                    world = World().add('o/r', ready=[1, 2], broken=(2,))
+                    gh = Allowance(world=world)
+                    r = once(gh=gh)
+                    refusals = [call for call in gh.calls
+                                if call[-1] == 'query=' + shipped.deps.REFUSALS_QUERY]
+                    expect('pass test 4 broken batch falls back to single reads',
+                           (seats_of(r), world.test_4, len(refusals),
+                            [arg for call in refusals for arg in call
+                             if arg.startswith('number=')]),
+                           (['o/r'], [[1, 2]], 1, ['number=1']))
+                with scratch():
                     world = World().add('o/r', ready=[2, 1], edges=[('o/x#9', 'o/r#1')])
                     dry = once(gh=Allowance(world=world), dry=True)
                     r = once(gh=Allowance(world=world))
@@ -7937,9 +8595,9 @@ def selftest(junior, module, chosen_part):
                     if changed:
                         world.repos['o/r']['updated'] = '2026-12-01T12:01:00Z'
                     early = once(gh=Allowance(world=world), at=later(limit - 1))
-                    before = len(world.graphs)
+                    before = len(world.edge_reads)
                     once(gh=Allowance(world=world), at=later(limit))
-                    expect(label, ('nothing-new 1' in early.parts, before, len(world.graphs)),
+                    expect(label, ('nothing-new 1' in early.parts, before, len(world.edge_reads)),
                            (True, 1, 2))
 
             if chosen_part == 'seats':
@@ -8056,6 +8714,37 @@ def selftest(junior, module, chosen_part):
                            [('needs-owner' in json.loads(re.search(
                                r'held:issues\(states:OPEN,labels:(\[[^\]]*\])\)', call[-1])[1]))
                             for call in gh.probes()], [True])
+
+                with scratch():
+                    gh_reads = junior.load_beside(
+                        'gh_reads', os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                 'gh_reads.py'))
+                    ready_labels = shipped.settings['labels']['ready']
+                    held_labels = (shipped.ruling.LABEL, shipped.ruling.OWNER_HOLD,
+                                   shipped.ruling.HOLD)
+                    expect('pass split-query moves keeps login fields with the login',
+                           (gh_reads.moves(['api', 'graphql', '-f', 'query=' + probe_query(
+                                ['o/r'], ready_labels, held_labels)]),
+                            gh_reads.moves(['api', 'graphql', '-f', 'query=' + probe_login_query(
+                                ['o/r'], ready_labels)]),
+                            gh_reads.moves(['api', 'graphql', '-f', 'query=' + ready_query(
+                                'o/r', ready_labels, '10')]),
+                            gh_reads.moves(['api', 'graphql', '-f', 'query=' + ready_login_query(
+                                'o/r', ready_labels, '10')])),
+                           (True, False, True, False))
+
+                with scratch():
+                    world = World()
+                    for number in range(PROBE_SIZE + 1):
+                        world.add(f'o/r{number:02}', ready=[])
+                    gh = Allowance(world=world)
+                    once(gh=gh)
+                    app_aliases = [re.findall(r'r[0-9]+:repository', call[-1])
+                                   for call in gh.probes()]
+                    login_aliases = [re.findall(r'r[0-9]+:repository', call[-1])
+                                     for call in gh.login_probes()]
+                    expect('pass probe login query matches the App query',
+                           (len(app_aliases), login_aliases), (2, app_aliases))
 
             def failing_graph():
                 raise ValueError('graph broke\nand more')
@@ -9486,6 +10175,8 @@ def selftest(junior, module, chosen_part):
                 when = (merged or ago(hours=30)) if state == 'MERGED' else None
                 return {'number': number, 'state': state, 'headRefName': 'lane/x',
                         'body': f'**Lane:** `lane/x`\n\nPart of {issue}', 'mergedAt': when,
+                        'isCrossRepository': False,
+                        'author': {'__typename': 'User', 'login': 'm'},
                         'repository': {'nameWithOwner': repo}}
 
             def parted(**fields):
@@ -9720,14 +10411,19 @@ def selftest(junior, module, chosen_part):
                        [block.replace('<issues>', '{issues}') for block in fenced],
                        [REMAINDER_BRIEF])
 
+            def probe_answers(world):
+                app_query = probe_query(['o/r'], ('triaged',), ('needs-bench',))
+                login_query = probe_login_query(['o/r'], ('triaged',))
+                return (json.loads(Allowance(world=world).probe(app_query)),
+                        json.loads(Allowance(world=world).probe(login_query)))
+
             def parsed(change):
                 world = World().add('o/r', red={5: {'author': None}})
-                query = probe_query(['o/r'], ('triaged',), ('needs-bench',))
-                answer = json.loads(Allowance(world=world).probe(query))
+                answer, login_answer = probe_answers(world)
                 change(answer['data']['r0']['red'])
                 try:
-                    parse_probe(json.dumps(answer), ['o/r'], shipped.settings['labels'], (),
-                                shipped.triage)
+                    parse_probe(json.dumps(answer), json.dumps(login_answer), ['o/r'],
+                                shipped.settings['labels'], (), shipped.triage)
                 except ReadFailed:
                     return 'failed'
                 return 'read'
@@ -9743,14 +10439,16 @@ def selftest(junior, module, chosen_part):
                            node(labels={'nodes': {}}))],
                        ['read'] + ['failed'] * 5)
 
-            def ready_parsed(change):
+            def ready_parsed(change=None, login_change=None):
                 world = World('o/r')
-                query = probe_query(['o/r'], ('triaged',), ('needs-bench',))
-                answer = json.loads(Allowance(world=world).probe(query))
-                change(answer['data']['r0']['ready'])
+                answer, login_answer = probe_answers(world)
+                if change is not None:
+                    change(answer['data']['r0']['ready'])
+                if login_change is not None:
+                    login_change(login_answer)
                 try:
-                    parse_probe(json.dumps(answer), ['o/r'], shipped.settings['labels'], (),
-                                shipped.triage)
+                    parse_probe(json.dumps(answer), json.dumps(login_answer), ['o/r'],
+                                shipped.settings['labels'], (), shipped.triage)
                 except ReadFailed:
                     return 'failed'
                 return 'read'
@@ -9758,25 +10456,62 @@ def selftest(junior, module, chosen_part):
             def of_node(**fields):
                 return lambda ready: ready['nodes'][0].update(fields)
 
+            def login_of_node(**fields):
+                return lambda answer: answer['data']['r0']['ready']['nodes'][0].update(fields)
+
             def blocker(state, closed):
-                return of_node(blockedBy={'nodes': [{'state': state, 'closedAt': closed}]})
+                return login_of_node(blockedBy={'nodes': [{'state': state, 'closedAt': closed}]})
 
             def event(kind, at):
                 return of_node(timelineItems={'nodes': [
                     {'__typename': kind, 'createdAt': at, 'label': {'name': 'triaged'}}]})
 
+            def startable_of(answer, login_answer):
+                found, _more = parse_probe(
+                    json.dumps(answer), json.dumps(login_answer), ['o/r'],
+                    shipped.settings['labels'], (), shipped.triage)
+                return ([number for _since, number, _level in found['o/r'][3]],
+                        found['o/r'][0][0])
+
             if chosen_part == 'seats':
+                malformed = [
+                    (None, None),
+                    (None, blocker('MERGED', None)),
+                    (event('ClosedEvent', ago(days=1)), None),
+                    (event('LabeledEvent', None), None),
+                    (None, blocker('CLOSED', None)),
+                    (of_node(assignees={'totalCount': None}), None),
+                    (lambda ready: ready.update(nodes={}), None),
+                    (of_node(number='1'), None),
+                    (of_node(body=1), None),
+                    (None, login_of_node(issueFieldValues={'nodes': {}})),
+                    (lambda ready: ready.pop('pageInfo'), None),
+                    (lambda ready: ready.update(
+                        pageInfo={'hasNextPage': True, 'endCursor': None}), None),
+                    (None, lambda answer: answer['data'].pop('r0')),
+                    (None, lambda answer: answer['data']['r0'].pop('ready')),
+                    (None, lambda answer: answer['data']['r0']['ready'].update(nodes={})),
+                    (None, login_of_node(number='1')),
+                    (None, login_of_node(blockedBy=[])),
+                    (None, login_of_node(blockedBy={'nodes': {}})),
+                    (None, login_of_node(issueFieldValues=[])),
+                ]
                 expect('pass ready malformed',
-                       [ready_parsed(change) for change in (
-                           lambda ready: None, blocker('MERGED', None),
-                           event('ClosedEvent', ago(days=1)), event('LabeledEvent', None),
-                           blocker('CLOSED', None), of_node(assignees={'totalCount': None}),
-                           lambda ready: ready.update(nodes={}), of_node(number='1'),
-                           of_node(body=1), of_node(issueFieldValues={'nodes': {}}),
-                           lambda ready: ready.pop('pageInfo'),
-                           lambda ready: ready.update(
-                               pageInfo={'hasNextPage': True, 'endCursor': None}))],
-                       ['read'] + ['failed'] * 11)
+                       [ready_parsed(*changes) for changes in malformed],
+                       ['read'] + ['failed'] * (len(malformed) - 1))
+
+                world = World('o/r')
+                app_answer, login_answer = probe_answers(world)
+                missing_login = json.loads(json.dumps(login_answer))
+                missing_login['data']['r0']['ready']['nodes'] = []
+                missing_app = json.loads(json.dumps(app_answer))
+                missing_app['data']['r0']['ready']['nodes'] = []
+                expect('pass probe one answer is not startable',
+                       (startable_of(app_answer, missing_login),
+                        startable_of(missing_app, login_answer)),
+                       (([], 1), ([], 1)))
+                expect('pass probe same issue in both answers is startable',
+                       startable_of(app_answer, login_answer), ([1], 1))
 
                 with scratch():
                     remember(holds={'since': ago(days=1), 'repositories': {}},
@@ -9868,7 +10603,7 @@ def selftest(junior, module, chosen_part):
                 with scratch():
                     world = capped_world()
                     r = seat_pass(world, unfinished_limit=1)
-                    expect('seat at the cap', (seated_in(r), said(r, *seating), world.graphs),
+                    expect('seat at the cap', (seated_in(r), said(r, *seating), world.edge_reads),
                            (['o/c', 'o/b'], ['unfinished 1/1', 'cap 1 (o/a)'], []))
                 with scratch(swept=120):
                     state_with(reviews=[waiting_review(1)])
@@ -10298,7 +11033,8 @@ def selftest(junior, module, chosen_part):
                     'o/a', ready=[], assigned={7: {'comments': [], 'assignees': ('m',)}},
                     parts={7: [{'number': 24, 'state': 'OPEN', 'headRefName': 'lane/7-x',
                                 'body': '**Lane:** `lane/7-x`\n\nPart of o/a#7',
-                                'mergedAt': None, 'repository': {'nameWithOwner': 'o/a'}}]})
+                                'mergedAt': None, 'isCrossRepository': False,
+                                'repository': {'nameWithOwner': 'o/a'}}]})
                 expect('pass lapsed claim open lane pull does not seat',
                        second_round(world), ([], ['no-work 1']))
 
@@ -10588,6 +11324,14 @@ def selftest(junior, module, chosen_part):
                 expect('pass reads every page of ready issues',
                        read_all(STARTABLE_ISSUES + READY_PAGE + 1),
                        (['o/a', 'o/b'], [('o/a', '10'), ('o/a', '60')], 'waited o/a#61 120m'))
+                with scratch():
+                    set_policy(slots=16)
+                    gh = Allowance(world=many(STARTABLE_ISSUES + READY_PAGE + 1))
+                    once(gh=gh)
+                    expect('pass ready pages ask the login with the same cursor',
+                           (gh.pages(), gh.login_pages()),
+                           ([('o/a', '10'), ('o/a', '60')],
+                            [('o/a', '10'), ('o/a', '60')]))
                 for label, fails, word in (
                         ('pass a failed page of ready issues', True, 'page refused'),
                         ('pass a repeated cursor of ready issues', 'cursor',
@@ -11124,7 +11868,9 @@ def selftest(junior, module, chosen_part):
                                      'waiting_graph')),
                            ('trust', ('load_trust', 'item', 'acceptance', 'TRUSTED', 'ACCEPTED',
                                       'author_trusted', 'wait_trust')),
-                           ('ruling', ('asks', 'LABEL', 'OWNER_HOLD', 'HOLD')))
+                           ('ruling', ('asks', 'LABEL', 'OWNER_HOLD', 'HOLD')),
+                           ('issue_status', ('check', 'backlog_to_todo', 'status_check_due',
+                                             'save_check', 'check_status_lines')))
                         for function in functions
                         if not hasattr(getattr(loaded, name), function)]
                        + sorted({'labels', 'lease', 'trust'} - set(loaded.settings)), [])
@@ -14401,6 +15147,178 @@ def selftest(junior, module, chosen_part):
                     passed(returning(), Pulls(), at=later(25 * 60))
                     expect('take of an old end', returns_record(), {})
 
+            def helper_junior(senior_session, delivered=False):
+                """An ended helper junior state and its senior's owner; the senior's ledger row is
+                `claude-code` with model `claude-code/claude-opus-5.6` and a `session-<id>` handle.
+                """
+                state = ended(
+                    'j', minutes=30, helper_of=senior_session,
+                    parent={'harness': 'claude-code', 'model': junior.CLAUDE_OPUS,
+                            'handle': 'session-' + junior.claude_session_id(senior_session)})
+                senior_id = state.pop('senior')
+                owner = junior.owner_of(ids, senior_id)
+                state['owner'] = owner
+                if delivered:
+                    state['helper_delivered'] = state['ended']
+                junior.write_state(junior.session_path(sid('j'), '.json'), state)
+                return state, senior_id, owner
+
+            if chosen_part == 'provider':
+                senior_session = sid('p')
+                other_tree = worktree_of() + '-other'
+                os.makedirs(other_tree, exist_ok=True)
+                with scratch():
+                    state, _senior_id, senior_owner = helper_junior(senior_session, delivered=True)
+                    with running('p', agent='senior-engineer', pull_request=None, worktree=other_tree,
+                                 owner=senior_owner):
+                        module_state = module.snapshot()
+                        module_state['rows'].append(dict(
+                            module._row(senior_session, 'o', 'l', os.getpid()), dir=other_tree))
+                        module.save_state(module.default_state_path(), module_state)
+                        states = session_states(junior)
+                        ids_now, records_now = ledger_agents(junior)
+                        runs = lane_runs(junior, module, module.snapshot(), state, states, ids_now,
+                                         records_now)
+                        said = taking()
+                        r = passed(returning(), Pulls(state))
+                    expect('a pass and take leave a helper junior alone while its senior lives',
+                           (runs, said, len(seniors(r))),
+                           (True, left('a run has it'), 0))
+
+                with scratch():
+                    state, senior_id, senior_owner = helper_junior(senior_session, delivered=True)
+                    ran('p', minutes=30, code=1, agent='senior-engineer', pull_request=None,
+                        worktree=other_tree, owner=senior_owner)
+                    said = taking()
+                    with contextlib.suppress(FileNotFoundError):
+                        os.unlink(os.path.join(folder(module), 'pass.json'))
+                    gh = Pulls(state)
+                    r = passed(returning(), gh)
+                    expected_brief = junior.return_brief(state, 'def') + '\n' + may_arm + '\n'
+                    expect('a pass and take take a helper junior once its senior ended',
+                           (said, len(seniors(r)),
+                            bool(seniors(r)) and seniors(r)[0] == start_argv(
+                                dict(state, senior=senior_id)),
+                            len(gh.edits) == 1 and gh.edits[0][1].startswith(
+                                lane_line('none', now_minutes)),
+                            contents(returns_brief()), recorded()),
+                           (taken_line, 1, True, True, expected_brief, ('started', 0)))
+
+                with scratch():
+                    state, _senior_id, senior_owner = helper_junior(senior_session, delivered=True)
+                    ran('p', minutes=30, code=0, agent='senior-engineer', pull_request=None,
+                        worktree=other_tree, owner=senior_owner)
+                    said = taking()
+                    r = passed(returning(), Pulls(state))
+                    expect('a result that the senior received is not taken again once the senior '
+                           'ended well',
+                           (said, len(seniors(r))), (left('delivered to its senior'), 0))
+
+                got = []
+                for delivered_value in (None, ago(minutes=31)):
+                    with scratch():
+                        state, _senior_id, senior_owner = helper_junior(senior_session,
+                                                                        delivered=False)
+                        if delivered_value is not None:
+                            state['helper_delivered'] = delivered_value
+                            junior.write_state(junior.session_path(sid('j'), '.json'), state)
+                        ran('p', minutes=30, code=0, agent='senior-engineer', pull_request=None,
+                            worktree=other_tree, owner=senior_owner)
+                        said = taking()
+                        with contextlib.suppress(FileNotFoundError):
+                            os.unlink(os.path.join(folder(module), 'pass.json'))
+                        r = passed(returning(), Pulls(state))
+                        got.append((said, len(seniors(r))))
+                expect('a result that the senior received is not taken again once the senior ended '
+                       'well: undelivered ends are taken',
+                       got, [(taken_line, 1), (taken_line, 1)])
+
+                with scratch():
+                    state, _senior_id, senior_owner = helper_junior(senior_session, delivered=True)
+                    state['started'] = ago(minutes=40)
+                    junior.write_state(junior.session_path(sid('j'), '.json'), state)
+                    ran('p', minutes=30, code=1, agent='senior-engineer', pull_request=None,
+                        worktree=other_tree, owner=senior_owner)
+                    gh = Pulls(state)
+                    first = passed(returning(), gh)
+                    own_owner = (f'opencode@{junior.local_host()}/'
+                                 f'{junior.agent_of_session(sid("j"))}')
+                    message = os.path.join(os.environ['XDG_STATE_HOME'], 'continue-message.md')
+                    os.makedirs(os.path.dirname(message), exist_ok=True)
+                    with open(message, 'w', encoding='utf-8') as f:
+                        f.write('carry on')
+                    continued = subprocess.run(
+                        [sys.executable, junior.__file__, 'continue', state['worktree'], sid('j'),
+                         message, '--detach'],
+                        env=dict(os.environ, FAKE_OPENCODE_EXPORT='1',
+                                 FAKE_OPENCODE_EXPORT_DIRECTORY=state['worktree'],
+                                 FAKE_OPENCODE_SAY='Outcome: done'),
+                        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+                    deadline = time.monotonic() + 20
+                    after = {}
+                    while time.monotonic() < deadline:
+                        after = junior.read_state(junior.session_path(sid('j'), '.json')) or {}
+                        if after.get('status') == 'ended' and not junior.launcher_running(sid('j')):
+                            break
+                        time.sleep(0.05)
+                    after['ended'] = ago(minutes=29)
+                    junior.write_state(junior.session_path(sid('j'), '.json'), after)
+                    gh.pulls[pr]['body'] = body_of(own_owner)
+                    second = passed(returning(), gh)
+                    expect('a helper junior\'s second end after a continue without --slot is '
+                           'returned',
+                           (len(seniors(first)), len(seniors(second)),
+                            gh.edits[0][1].startswith(lane_line('none', now_minutes))
+                            if gh.edits else False,
+                            gh.edits[1][1].startswith(lane_line('none', now_minutes))
+                            if len(gh.edits) > 1 else False,
+                            continued.returncode, after.get('owner') == own_owner,
+                            'helper_of' not in after, recorded()),
+                           (1, 1, True, True, 0, True, True, ('started', 0)))
+
+            def helper_pair(newer_minutes):
+                """An older delivered helper junior `j` and a newer undelivered one `k` of one
+                helper senior and pull request, with their shared senior's agent."""
+                old, senior_id, owner = helper_junior(senior_session, delivered=True)
+                old['started'] = ago(minutes=40)
+                junior.write_state(junior.session_path(sid('j'), '.json'), old)
+                agent_row(ids.uuid7(), senior_id, sid('k'), 'junior-engineer')
+                ran('k', minutes=newer_minutes,
+                    summary=f'session {sid("k")}\nexit 0\nlog /l\n\nOutcome: done\nsecond\n',
+                    agent='junior-engineer', owner=owner, pull_request=pr,
+                    worktree=worktree_of(), branch='b', base='abc', runs=1,
+                    helper_of=senior_session, started=ago(minutes=35))
+                newer = junior.read_state(junior.session_path(sid('k'), '.json'))
+                return old, newer, senior_id
+
+            if chosen_part == 'provider':
+                with scratch():
+                    old, new, senior_id = helper_pair(20)
+                    ran('p', minutes=30, code=1, agent='senior-engineer', pull_request=None,
+                        worktree=other_tree, owner=old['owner'])
+                    gh = Pulls(new)
+                    r = passed(returning(), gh)
+                    waited = next((call[3] for call in r.commands.calls
+                                   if call[2] == 'wait' and call[3].startswith('ses_')), None)
+                    expect('a pass returns only the newest ended helper junior',
+                           (len(seniors(r)), waited,
+                            seniors(r)[0][4] if seniors(r) else None,
+                            sorted((memory().get('returns') or {})),
+                            gh.edits),
+                           (1, sid('k'), returns_brief('k'), [sid('k')],
+                            [(pr, lane_line('none', now_minutes)
+                              + body_of('x')[len(lane_line('x')):])]))
+
+                with scratch():
+                    old, new, senior_id = helper_pair(5)
+                    ran('p', minutes=30, code=1, agent='senior-engineer', pull_request=None,
+                        worktree=other_tree, owner=old['owner'])
+                    gh = Pulls(old)
+                    r = passed(returning(), gh)
+                    expect('a pass starts nothing while the newest helper junior is too young',
+                           (len(seniors(r)), gh.edits, memory().get('returns') or {}),
+                           (0, [], {}))
+
             # -- the worktree, the second look, the watch runs --
 
             def linked():
@@ -14817,6 +15735,8 @@ def selftest(junior, module, chosen_part):
                                            if found[1] == 's'
                                            else {'blocked', 'needs-architect'})
                                 if labels and all(label in allowed for label in labels):
+                                    if found[1] == 's' and self.refuse_label:
+                                        raise junior.Failure(self.refuse_label)
                                     for label in labels:
                                         self.posts.append(('label', name, label))
                                     if found[1] == 's':
@@ -15478,6 +16398,143 @@ def selftest(junior, module, chosen_part):
                         got.append((r.code, sonnet_starts_in(r)))
                     expect('sonnet pass.json malformed', got, [(1, [])] * 4)
 
+            # -- the Claude Code login hold --
+
+            claude_login = junior.load_claude_login()
+
+            def claude_login_file():
+                return claude_login.path(module.default_state_path())
+
+            def clear_claude_login():
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(claude_login_file())
+
+            def put_claude_login(minutes=5, **fields):
+                clear_claude_login()
+                claude_login.write(claude_login_file(), {
+                    'since': ago(minutes=minutes), **fields})
+
+            def claude_login_record():
+                return claude_login.read(claude_login_file())
+
+            def probe_answers(_argv):
+                claude_login.mark(claude_login_file(), 'probed', now)
+                if claude_login.standing(claude_login_file()) is not None:
+                    claude_login.end(claude_login_file(), now)
+                return 0, 'claude-login answers\n', '', False
+
+            def probe_fails(_argv):
+                claude_login.mark(claude_login_file(), 'probed', now)
+                record = claude_login.standing(claude_login_file())
+                since = record['since'] if record is not None else '?'
+                return 1, f'claude-login held since {since}\n', '', False
+
+            def probe_unknown(_argv):
+                claude_login.mark(claude_login_file(), 'probed', now)
+                return 1, 'claude-login unknown\n', 'the result failed\n', False
+
+            def probe_dies(_argv):
+                claude_login.mark(claude_login_file(), 'probed', now)
+                return 1, '', 'the probe died\n', False
+
+            if chosen_part == 'claude-login':
+                with scratch():
+                    put_claude_login(minutes=5)
+                    commands = Commands({('claude-probe',): probe_fails})
+                    r = passed(commands)
+                    expect('claude-login a hold is printed and the probe runs',
+                           (commands.made(),
+                            f"claude-login since={ago(minutes=5)}" in r.parts),
+                           ([('claude-probe',)], True))
+
+                with scratch():
+                    since = ago(minutes=5)
+                    claude_login.write(claude_login_file(), {'since': since})
+                    commands = Commands({('claude-probe',): probe_fails})
+                    passed(commands)
+                    passed(commands, at=later(1))
+                    record = claude_login_record()
+                    expect('claude-login a failing probe keeps the hold and asks again next pass',
+                           (commands.made(), record.get('since'), 'until' not in record,
+                            'claude-login answers' in (read('pass.log') or '')),
+                           ([('claude-probe',), ('claude-probe',)], since, True, False))
+
+                with scratch():
+                    put_claude_login(minutes=5)
+                    state_with(reviews=[waiting_review(1)])
+                    commands = returning()
+                    commands.answers[('claude-probe',)] = probe_answers
+                    first = passed(commands)
+                    answered = (commands.made(),
+                                claude_login.standing(claude_login_file()),
+                                'claude-login answers' in (read('pass.log') or ''))
+                    second = passed(returning(), at=later(1))
+                    expect('claude-login the waiting reviews start in the pass after the probe '
+                           'answers',
+                           (answered, second.commands.made(), 'review o/r#1' in second.parts),
+                           (([('claude-probe',)], None, True), [('next',)], True))
+
+                with lanes():
+                    put_claude_login(minutes=5)
+                    gh = Board(lane())
+                    commands = Commands({('claude-probe',): probe_fails})
+                    r = passing(gh, commands)
+                    expect('claude-login the sonnet step starts nothing while the hold stands',
+                           (sonnet_starts_in(r),
+                            'claude-rests 1 (Claude Code login is held)' in r.parts),
+                           ([], True))
+
+                with scratch():
+                    put_claude_login(minutes=5)
+                    before = contents(claude_login_file())
+                    commands = Commands()
+                    r = passed(commands, dry=True)
+                    expect('claude-login a dry run writes and probes nothing',
+                           ('would probe claude-login' in r.lines, commands.made(),
+                            contents(claude_login_file()) == before, read('pass.json')),
+                           (True, [], True, None))
+
+                with scratch():
+                    put_claude_login(minutes=5)
+                    commands = Commands({('claude-probe',): probe_unknown})
+                    r = passed(commands)
+                    index = (r.parts.index('claude-login unknown')
+                             if 'claude-login unknown' in r.parts else -1)
+                    expect('claude-login an unknown probe is noted',
+                           (commands.made(), index >= 0,
+                            index >= 0 and index + 1 < len(r.parts)
+                            and r.parts[index + 1] == 'the result failed'),
+                           ([('claude-probe',)], True, True))
+
+                with scratch():
+                    put_claude_login(minutes=5)
+                    commands = Commands({('claude-probe',): probe_dies})
+                    r = passed(commands)
+                    index = (r.parts.index('claude-login unknown')
+                             if 'claude-login unknown' in r.parts else -1)
+                    expect('claude-login a probe that dies without a word is noted',
+                           (commands.made(), index >= 0,
+                            index >= 0 and index + 1 < len(r.parts)
+                            and r.parts[index + 1] == 'the probe died',
+                            claude_login.standing(claude_login_file()) is not None),
+                           ([('claude-probe',)], True, True, True))
+
+                with lanes():
+                    def hold_refused_start(_argv):
+                        return (2, '', 'opencode_junior: Claude Code login is held since '
+                                + ago(minutes=0) + '; script/opencode_junior claude-probe asks it '
+                                'again\n', False)
+
+                    gh = Board(lane())
+                    commands = Commands({('start', tree): hold_refused_start})
+                    r = passing(gh, commands)
+                    entry = entries().get(sonnet_key, {})
+                    expect('claude-login a sonnet start refused by a hold counts no failed start',
+                           (len(sonnet_starts_in(r)),
+                            any(part.startswith('sonnet-failed 1') for part in r.parts),
+                            'failed' in entry, gh.posts, 'asked' in entry),
+                           (1, True, False, [], False))
+
             # -- the idle lanes --
 
             aw_tree = repository_at('aw-clone', 'https://github.com/nifeos/agent_workflow.git',
@@ -15549,6 +16606,35 @@ def selftest(junior, module, chosen_part):
                         'what it waits on. A lane that ends with none of these is returned at most '
                         'twice in 24 hours.\n\n' + may_arm + '\n')
 
+            def single_read_board(change):
+                class Changed(Board):
+                    def sonnet_read(self, args):
+                        if 'query=' + proof_query not in args:
+                            return super().sonnet_read(args)
+                        if change == 'fail':
+                            raise junior.Failure('gh: no page')
+                        data = json.loads(super().sonnet_read(args))
+                        node = data['data']['repository']['pullRequest']
+                        if change == 'comment':
+                            node['comments']['nodes'].append(
+                                {'createdAt': stamp(now), 'body': 'new', 'author': member})
+                        elif change == 'owner':
+                            node['body'] = body_of('claude-code@h/other')
+                        elif change == 'closed':
+                            node['state'] = 'CLOSED'
+                        elif change == 'item':
+                            node['body'] += '\nBlocked-by: nifeos/r#4\n'
+                        elif change == 'unasked':
+                            node['comments']['nodes'] = []
+                        return json.dumps(data)
+                return Changed
+
+            def single_read_case(change):
+                with lanes(seniors=False):
+                    idle_senior()
+                    r = passing(single_read_board(change)(idle_lane_of()))
+                    return len(idle_starts_in(r)), idle_parts(r)
+
             if chosen_part == 'idle':
                 with lanes(seniors=False):
                     agent, _owner = idle_senior()
@@ -15560,6 +16646,15 @@ def selftest(junior, module, chosen_part):
                            ([idle_argv(agent)], idle_text(ago(minutes=30)), 0o600,
                             {sonnet_pr: [stamp(now)]}, [stamp(now)],
                             [f'idle {seat_session} {sonnet_pr}'], []))
+
+                expect('idle fresh read before the start',
+                       [single_read_case(change)
+                        for change in ('comment', 'owner', 'closed', 'item', 'fail')],
+                       [(0, ['idle-skipped 1 (none-due)']),
+                        (0, ['idle-skipped 1 (none-due)']),
+                        (0, ['idle-skipped 1 (none-due)']),
+                        (0, ['idle-skipped 1 (none-due)']),
+                        (0, ['idle-lane-unread 1 (nifeos/r#3 gh: no page)'])])
 
                 with lanes(seniors=False):
                     agent, owner = idle_senior()
@@ -15589,6 +16684,26 @@ def selftest(junior, module, chosen_part):
                     got.append(len(idle_starts_in(passing(gh, at=later(24 * 60 + 80)))))
                     expect('idle senior again', got,
                            [1, 0, 1, (0, [f'idle-held {sonnet_pr} (over the limit)']), 1])
+
+                got, want = [], []
+                for delivered in (True, False):
+                    with lanes(seniors=False):
+                        agent, _owner = idle_senior()
+                        fields = dict(minutes=50, agent='junior-engineer',
+                                      pull_request=sonnet_pr, started=ago(minutes=100),
+                                      worktree=clone, helper_of=sid('p'))
+                        if delivered:
+                            fields['helper_delivered'] = ago(minutes=50)
+                        ran('j', **fields)
+                        r = passing(Board(idle_lane_of()))
+                        if delivered:
+                            got.append((idle_starts_in(r), contents(idle_brief())))
+                            want.append(([idle_argv(agent)], idle_text(ago(minutes=30))))
+                        else:
+                            got.append((idle_starts_in(r), rows_of()))
+                            want.append(
+                                ([], [row_of('the ledger has no entry for its last junior')]))
+                expect('idle a delivered helper junior does not hide its senior', got, want)
 
                 got = []
                 for times in ((30,), (90, 30)):
@@ -15916,6 +17031,15 @@ def selftest(junior, module, chosen_part):
                             f'out of the body.\n\n{may_arm}\n')
 
             if chosen_part == 'idle':
+                with lanes(seniors=False):
+                    idle_senior('p', minutes=70, began=240)
+                    r = passing(single_read_board('unasked')(idle_lane_of(
+                        comments=[said('WAITING final-review x', 8, 30)],
+                        reviews=[reviewed(hour=9)], **hour_fields('edit 60'))))
+                    expect('idle fresh read without the review wait',
+                           (len(idle_starts_in(r)), idle_parts(r)),
+                           (0, ['idle-skipped 1 (none-due)']))
+
                 got = {
                     'edit 59': stands(edited=ago(minutes=59)),
                     'edit 60': stands(edited=ago(minutes=60)),
@@ -17089,6 +18213,15 @@ def selftest(junior, module, chosen_part):
                                        f'review-asked ({sonnet_pr} {kind})']),
                                      1, {sonnet_pr: stamp(now)}))
                 expect('chain review', got, want)
+
+                with lanes(seniors=False):
+                    ended_senior(just_now)
+                    queue_review(None)
+                    code, calls, said_ = chaining(Chained(waiting_lane(waited(just_now, 12, 0))))
+                    expect('chain review already queued',
+                           (code, [call[2] for call in calls], said_),
+                           (0, ['add', 'next'],
+                            [f'review {sonnet_pr}', f'review-asked ({sonnet_pr} final)']))
 
                 other = 'nifeos/r#77'
 
@@ -18667,6 +19800,419 @@ def selftest(junior, module, chosen_part):
                 expect('standing three hours: a name that NAME refuses is never listed',
                        listed_of(fork=True, edited=over, repository='bad name/r'), [])
 
+            # -- the six-hour list --
+            if chosen_part == 'standing':
+
+                def deadline_path():
+                    return os.path.join(folder(module), deadline_step.FILE_NAME)
+
+                def deadline_data():
+                    text = read(deadline_step.FILE_NAME)
+                    return None if text is None else json.loads(text)
+
+                def deadline_status(at=now):
+                    return deadline_step.status_lines(passing_names_for_status(), module, at)
+
+                def deadline_lane(opened='2026-12-01T05:00:00Z', body='', **fields):
+                    fields.setdefault('draft', False)
+                    fields.setdefault('comments', [])
+                    node = lane(**fields)
+                    node['createdAt'] = opened
+                    if body:
+                        node['body'] += body
+                    return node
+
+                def deadline_row(node):
+                    with lanes(seniors=False, claude_seniors=0):
+                        passing(Board(node))
+                        data = deadline_data()
+                        if not data or not data['pull_requests']:
+                            return None
+                        row = data['pull_requests'][0]
+                        return (row['reason'], row['task'], row['taker'], row['native'])
+
+                with lanes(seniors=False, claude_seniors=0):
+                    node = deadline_lane()
+                    gh = Board(node)
+                    r = passing(gh)
+                    expect('deadline ready unarmed',
+                           (mode(deadline_path()), deadline_data(), deadline_status(),
+                            r.commands.calls),
+                           (0o600,
+                            {'at': '2026-12-01T12:00:00Z', 'pull_requests': [{
+                                'pull_request': 'nifeos/r#3',
+                                'opened': '2026-12-01T05:00:00Z',
+                                'reason': 'it is ready and nobody armed it',
+                                'task': True, 'taker': 'its senior or the shepherd',
+                                'native': False}]},
+                            ['deadline 1, oldest nifeos/r#3 420m, read 2026-12-01T12:00:00Z',
+                             'task nifeos/r#3 420m it is ready and nobody armed it; '
+                             'its senior or the shepherd takes it'],
+                            [ready_watch_argv(3)]))
+
+                opened_25 = '2026-11-30T11:00:00Z'
+                date_text = 'Not before: 2026-12-02; cooldown'
+                native_cases = {
+                    'body date': deadline_lane(opened=opened_25,
+                                               body=f'\n{date_text}\n'),
+                    'comment date': deadline_lane(opened=opened_25,
+                                                  comments=[said(date_text, 10, 0)]),
+                    'needs-architect': deadline_lane(opened=opened_25,
+                                                     labels=['needs-architect']),
+                    'needs-bench': deadline_lane(opened=opened_25, labels=['needs-bench']),
+                    'ask with fails': deadline_lane(
+                        opened=opened_25,
+                        comments=[said('Ask: which?\nFails the two-way test: because', 10, 0)]),
+                }
+                got = {name: deadline_row(node) for name, node in native_cases.items()}
+                expect('deadline native holds', got, {
+                    'body date': ('Not before 2026-12-02', False, 'the date', True),
+                    'comment date': ('Not before 2026-12-02', False, 'the date', True),
+                    'needs-architect': ('it has the label `needs-architect`', False,
+                                        'the architect', True),
+                    'needs-bench': ('it has the label `needs-bench`', False, 'the bench', True),
+                    'ask with fails': ('an `Ask:` has no ruling', False, 'the architect', True),
+                })
+                ruled = dict(labels=['needs-architect'],
+                             comments=[said('Ask: which?\nFails the two-way test: because', 8, 10),
+                                       said('Ruling: go on.', 8, 20)],
+                             timelineItems=[ruled_event_0830])
+                expect('deadline ruled labeler hold',
+                       (listed_of(False, edited=two_hours, **ruled),
+                        deadline_row(deadline_lane(opened=opened_25, draft=True, **ruled)),
+                        deadline_row(deadline_lane(opened=opened_25, **ruled))),
+                       ([row_of('this host has no clean worktree of its branch', at='10:00')],
+                        ('this host has no clean worktree of its branch', True, 'its senior', False),
+                        ('it has the label `needs-architect`', False, 'the architect', True)))
+                with lanes(seniors=False, claude_seniors=0):
+                    passing(Board(deadline_lane(opened=opened_25,
+                                                comments=[said(date_text, 10, 0)])))
+                    expect('deadline native date status line', deadline_status(),
+                           ['deadline 1, oldest nifeos/r#3 1500m, read 2026-12-01T12:00:00Z',
+                            'waits nifeos/r#3 1500m Not before 2026-12-02'])
+                got = {
+                    'ask without fails': deadline_row(deadline_lane(
+                        opened=opened_25, comments=[said('Ask: which?', 10, 0)])),
+                    'blocked': deadline_row(deadline_lane(opened=opened_25, labels=['blocked'])),
+                    'parked': deadline_row(deadline_lane(opened=opened_25, labels=['parked'])),
+                    'ask waits': deadline_row(deadline_lane(
+                        opened=opened_25, draft=True,
+                        comments=[said(stopped_line, 9, 0), said('Ask: which?', 10, 0)])),
+                }
+                expect('deadline not native', got, {
+                    'ask without fails': ('it is ready and nobody armed it', True,
+                                          'its senior or the shepherd', False),
+                    'blocked': ('it has the label `blocked`', True, 'a person', False),
+                    'parked': ('it has the label `parked`', True, 'a person', False),
+                    'ask waits': ('an Ask: waits for its ruling', True, 'the repository owner',
+                                  False),
+                })
+
+                edited_lane = deadline_lane(opened=opened_25, comments=[
+                    dict(said(date_text, 10, 0), lastEditedAt='2026-12-01T09:00:00Z',
+                         editor=stranger)])
+                expect('deadline edited comment', deadline_row(edited_lane),
+                       ('another account edited a comment', True, 'a person', False))
+
+                dependabot = {'__typename': 'Bot', 'login': 'dependabot[bot]'}
+                got = {
+                    'bot': deadline_row(deadline_lane(opened=opened_25, author=dependabot)),
+                    'bot body date': deadline_row(deadline_lane(
+                        opened=opened_25, author=dependabot, body=f'\n{date_text}\n')),
+                    'bot comment date': deadline_row(deadline_lane(
+                        opened=opened_25, author=dependabot,
+                        comments=[said(date_text, 10, 0)])),
+                }
+                expect('deadline bot pull request', got, {
+                    'bot': ('its author is not trusted', True, 'a person', False),
+                    'bot body date': ('its author is not trusted', True, 'a person', False),
+                    'bot comment date': ('Not before 2026-12-02', False, 'the date', True),
+                })
+
+                with lanes(seniors=False, claude_seniors=0):
+                    r = passing(Board(deadline_lane()), dry=True)
+                    expect('deadline dry run',
+                           ([line for line in r.lines if line.startswith('deadline ')],
+                            r.commands.calls, os.path.exists(deadline_path())),
+                           (['deadline nifeos/r#3 420m task it is ready and nobody armed it'],
+                            [], False))
+
+                with lanes(seniors=False, claude_seniors=0):
+                    gh = Board(deadline_lane())
+                    passing(gh)
+                    before = read(deadline_step.FILE_NAME)
+                    gh.world.members_fail = True
+                    r = passing(gh, at=later(1))
+                    parts = [part for part in r.parts
+                             if part.startswith(('deadline-unread', 'github-failed'))]
+                    expect('deadline members fail',
+                           (read(deadline_step.FILE_NAME) == before, parts, r.code),
+                           (True, ['github-failed the trusted reviewers could not be read: '
+                                   'gh: no members'], 0))
+
+                class OpenFails(Board):
+                    fail = False
+
+                    def sonnet_read(self, args):
+                        if self.fail and 'query=' + stale_query in args \
+                                and 'q=' + open_board_text in args:
+                            raise junior.Failure('gh: no open board')
+                        return super().sonnet_read(args)
+
+                with lanes(seniors=False, claude_seniors=0):
+                    gh = OpenFails(deadline_lane())
+                    passing(gh)
+                    before = read(deadline_step.FILE_NAME)
+                    gh.fail = True
+                    r = passing(gh, at=later(1))
+                    parts = [part for part in r.parts
+                             if part.startswith(('deadline-unread', 'github-failed'))]
+                    expect('deadline open board fails',
+                           (read(deadline_step.FILE_NAME) == before, parts, r.code),
+                           (True, ['github-failed gh: no open board'], 0))
+
+                with lanes(seniors=False, claude_seniors=0):
+                    os.makedirs(folder(module), mode=0o700, exist_ok=True)
+                    older = '{"at": "2026-12-01T11:00:00Z", "pull_requests": []}\n'
+                    with open(deadline_path(), 'w', encoding='utf-8') as f:
+                        f.write(older)
+                    gh = OpenFails(deadline_lane(opened=opened_25))
+                    gh.fail = True
+                    round_ = Round(junior, module, None, False, lambda: now, gh, None, None, None,
+                                   gh.world.scripts)
+                    deadline_step.deadline(round_, round_.passing_names(), sonnets_step, idle_step,
+                                           unstarted_step)
+                    expect('deadline direct board fail',
+                           (round_.notes, read(deadline_step.FILE_NAME) == older,
+                            round_.tally.get(('deadline-unread', 'gh: no open board'))),
+                           ([], True, 1))
+
+                with lanes(seniors=False, claude_seniors=0):
+                    os.makedirs(folder(module), mode=0o700, exist_ok=True)
+                    older = '{"at": "2026-12-01T11:00:00Z", "pull_requests": []}\n'
+                    with open(deadline_path(), 'w', encoding='utf-8') as f:
+                        f.write(older)
+                    gh = Board(deadline_lane(opened=opened_25))
+                    gh.world.members_fail = True
+                    round_ = Round(junior, module, None, False, lambda: now, gh, None, None, None,
+                                   gh.world.scripts)
+                    deadline_step.deadline(round_, round_.passing_names(), sonnets_step, idle_step,
+                                           unstarted_step)
+                    expect('deadline direct members fail',
+                           (round_.notes, read(deadline_step.FILE_NAME) == older,
+                            round_.tally.get(('deadline-unread',
+                                              'the trusted reviewers could not be read: '
+                                              'gh: no members'))),
+                           ([], True, 1))
+
+                class FailingSearch(Board):
+                    def __init__(self, *args, **kwargs):
+                        super().__init__(*args, **kwargs)
+                        self.open_reads = 0
+
+                    def sonnet_read(self, args):
+                        if 'query=' + stale_query in args:
+                            if 'q=' + open_board_text in args:
+                                self.open_reads += 1
+                            raise junior.Failure('gh: no page')
+                        return super().sonnet_read(args)
+
+                with lanes(seniors=False, claude_seniors=0):
+                    os.makedirs(folder(module), mode=0o700, exist_ok=True)
+                    with open(deadline_path(), 'w', encoding='utf-8') as f:
+                        f.write('{"at": "2026-12-01T12:00:00Z", "pull_requests": []}\n')
+                    before = read(deadline_step.FILE_NAME)
+                    gh = FailingSearch(deadline_lane())
+                    r = passing(gh)
+                    parts = [part for part in r.parts if part.startswith(('deadline', 'github-'))]
+                    expect('deadline after github-failed',
+                           (gh.open_reads, read(deadline_step.FILE_NAME) == before, parts, r.code),
+                           (2, True, ['github-failed gh: no page'], 0))
+
+                with lanes(seniors=False, claude_seniors=0):
+                    os.makedirs(folder(module), mode=0o700, exist_ok=True)
+                    os.makedirs(deadline_path())
+                    r = passing(Board(deadline_lane()))
+                    failed = [part for part in r.parts if part.startswith('deadline-unread')]
+                    expect('deadline write fails',
+                           (len(failed), failed[0].startswith('deadline-unread 1 (') if failed
+                            else False, r.code, os.path.isdir(deadline_path())),
+                           (1, True, 0, True))
+
+                with lanes(seniors=False, claude_seniors=0):
+                    idle_senior('o', pull_request='nifeos/r#9')
+                    _agent, owner = subagent_senior()
+                    parent_state()
+                    node = idle_lane_of(owner=owner)
+                    node['createdAt'] = '2026-12-01T05:00:00Z'
+                    passing(Board(node))
+                    data = deadline_data()
+                    row = data['pull_requests'][0] if data and data['pull_requests'] else None
+                    expect('deadline subagent senior',
+                           (None if row is None else
+                            (row['reason'], row['task'], row['taker'], row['native'])),
+                           ('it waits for a senior that a pass starts', True, 'a pass', False))
+
+                with lanes(seniors=False, claude_seniors=0):
+                    os.makedirs(folder(module), mode=0o700, exist_ok=True)
+                    path = deadline_path()
+
+                    def put_deadline(data):
+                        if isinstance(data, bytes):
+                            with open(path, 'wb') as f:
+                                f.write(data)
+                            return
+                        with open(path, 'w', encoding='utf-8') as f:
+                            f.write(data if isinstance(data, str) else json.dumps(data))
+
+                    def status():
+                        return deadline_step.status_lines(passing_names_for_status(), module, now)
+
+                    valid = {'pull_request': 'nifeos/r#1', 'opened': '2026-12-01T05:00:00Z',
+                             'reason': 'a reason', 'taker': 'a person', 'task': True,
+                             'native': False}
+                    at = '2026-12-01T12:00:00Z'
+                    got = [status()]
+                    os.makedirs(path)
+                    got.append(status())
+                    os.rmdir(path)
+                    put_deadline('{')
+                    got.append(status())
+                    put_deadline('not json')
+                    got.append(status())
+                    put_deadline([])
+                    got.append(status())
+                    put_deadline({'at': at})
+                    got.append(status())
+                    put_deadline({'at': 'not a time', 'pull_requests': []})
+                    got.append(status())
+                    put_deadline({'at': at, 'pull_requests': ['nifeos/r#1']})
+                    got.append(status())
+                    put_deadline({'at': at, 'pull_requests': [dict(valid, pull_request='bad name')]})
+                    got.append(status())
+                    put_deadline({'at': at, 'pull_requests': [dict(valid, opened='not a time')]})
+                    got.append(status())
+                    put_deadline({'at': at, 'pull_requests': [dict(valid, reason='a\nreason')]})
+                    got.append(status())
+                    put_deadline({'at': at, 'pull_requests': [dict(valid, reason=1)]})
+                    got.append(status())
+                    put_deadline({'at': at, 'pull_requests': [dict(valid, reason='x' * 501)]})
+                    got.append(status())
+                    put_deadline({'at': at, 'pull_requests': [dict(valid, taker='')]})
+                    got.append(status())
+                    put_deadline({'at': at, 'pull_requests': [dict(valid, taker=1)]})
+                    got.append(status())
+                    put_deadline({'at': at, 'pull_requests': [dict(valid, taker='a\nperson')]})
+                    got.append(status())
+                    put_deadline({'at': at, 'pull_requests': [dict(valid, taker='x' * 501)]})
+                    got.append(status())
+                    put_deadline({'at': at, 'pull_requests': [dict(valid, task=1)]})
+                    got.append(status())
+                    put_deadline({'at': at, 'pull_requests': [dict(valid, native='no')]})
+                    got.append(status())
+                    put_deadline(b'\xff\xfe')
+                    got.append(status())
+                    put_deadline({'at': at, 'pull_requests': []})
+                    got.append(status())
+                    expect('deadline status_lines invalid shapes', got,
+                           [['deadline: no pass has read the pull requests']]
+                           + [['deadline: unread']] * 19
+                           + [['deadline 0, read 2026-12-01T12:00:00Z']])
+
+                def open_board_searches(gh):
+                    return sum(1 for args in gh.reads
+                               if 'query=' + stale_query in args
+                               and 'q=' + open_board_text in args)
+
+                with scratch():
+                    world = level_world({3: {'priority': 'Medium'},
+                                         4: {'priority': 'High'}})
+                    gh = Board(lane(3, comments=[], closes=[3]),
+                               lane(4, comments=[], closes=[4]), world=world)
+                    hand_off(a, 20, pull_request='nifeos/r#3')
+                    hand_off(b, 10, pull_request='nifeos/r#4')
+                    r = once(gh=gh)
+                    expect('shared board read: levels then open_board',
+                           (r.code, open_board_searches(gh)),
+                           (0, 1))
+
+                stale_step = junior.load_beside('stale_lanes', junior.STALE_LANES_PATH)
+
+                def board_read_order(first):
+                    with scratch():
+                        world = level_world({3: {'priority': 'High'}})
+                        gh = Board(lane(3, comments=[], closes=[3]), world=world)
+                        round_ = Round(junior, module, None, False, now, gh, None, None, None,
+                                       gh.world.scripts)
+                        if first == 'board_nodes':
+                            nodes = round_.board_nodes()
+                            again = round_.open_board(sonnets_step, stale_step)
+                        else:
+                            nodes = round_.open_board(sonnets_step, stale_step)
+                            again = round_.board_nodes()
+                        return (open_board_searches(gh), nodes == again,
+                                [node['pull_request'] for node in again])
+
+                expect('shared board read: both orders of first read',
+                       [board_read_order('board_nodes'), board_read_order('open_board')],
+                       [(1, True, ['nifeos/r#3']), (1, True, ['nifeos/r#3'])])
+
+                def live_deadline_row(node):
+                    with lanes(seniors=False, claude_seniors=0):
+                        with running('q', agent='senior-engineer', pull_request='nifeos/r#3'):
+                            passing(Board(node))
+                        data = deadline_data()
+                        row = data['pull_requests'][0] if data and data['pull_requests'] else None
+                        return None if row is None else (row['reason'], row['task'], row['native'])
+
+                edited_live = deadline_lane(comments=[
+                    dict(said('Pushed.', 10, 0), lastEditedAt='2026-12-01T09:00:00Z',
+                         editor=stranger)])
+                expect('deadline live run holds every row as task false',
+                       (live_deadline_row(deadline_lane()),
+                        live_deadline_row(deadline_lane(labels=['parked'])),
+                        live_deadline_row(edited_live)),
+                       (('a run on this host holds it', False, False),
+                        ('it has the label `parked`', False, False),
+                        ('another account edited a comment', False, False)))
+
+                expect('deadline six-hour limit',
+                       (deadline_row(deadline_lane(opened='2026-12-01T06:00:00Z')),
+                        deadline_row(deadline_lane(opened='2026-12-01T06:00:01Z'))),
+                       (('it is ready and nobody armed it', True,
+                         'its senior or the shepherd', False), None))
+
+                with lanes(seniors=False, claude_seniors=0):
+                    idle_senior()
+                    node = idle_lane_of()
+                    node['createdAt'] = '2026-12-01T05:00:00Z'
+                    r = passing(Board(node), Commands({('start', tree): refuse('nope')}))
+                    data = deadline_data()
+                    expect('deadline written when idle stops the starts',
+                           (r.code, os.path.exists(deadline_path()),
+                            None if data is None else
+                            [row['pull_request'] for row in data['pull_requests']]),
+                           (0, True, ['nifeos/r#3']))
+
+                with lanes(seniors=False, claude_seniors=0):
+                    passing(Board(deadline_lane(number=3, opened='2026-12-01T05:00:00Z'),
+                                  deadline_lane(number=4, opened='2026-11-30T11:00:00Z')))
+                    data = deadline_data()
+                    expect('deadline oldest first rows',
+                           [row['pull_request'] for row in data['pull_requests']],
+                           ['nifeos/r#4', 'nifeos/r#3'])
+
+                earlier_fails = deadline_lane(opened=opened_25, comments=[
+                    said('Ask: first?\nFails the two-way test: because', 9, 0),
+                    said('Ask: second?', 10, 0)])
+                later_fails = deadline_lane(opened=opened_25, comments=[
+                    said('Ask: first?', 9, 0),
+                    said('Ask: second?\nFails the two-way test: because', 10, 0)])
+                expect('deadline newest ask decides',
+                       (deadline_row(earlier_fails), deadline_row(later_fails)),
+                       (('it is ready and nobody armed it', True,
+                         'its senior or the shepherd', False),
+                        ('an `Ask:` has no ruling', False, 'the architect', True)))
             # -- standing steps --
             steps_auto = {'enabledAt': '2026-12-01T09:00:00Z'}
             if chosen_part == 'standing':
@@ -20094,6 +21640,262 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                        (normal, missing, refused, proxied),
                        ((0, True, []), (0, True, []), (1, True, True, []), (1, True, True, [])))
 
+            if chosen_part == 'asks':
+                # -- the ask labels --
+
+                ask_start = '2026-12-01T09:00:00Z'
+                ask_later = '2026-12-01T10:00:00Z'
+                ask_member = {'__typename': 'User', 'login': 'm'}
+                ask_bot = {'__typename': 'Bot', 'login': 'nifeos-agents'}
+                ask_stranger = {'__typename': 'User', 'login': 'x'}
+                ask_whole = ('Ask: which?\n\nFails the two-way test: money; it costs.\n\n'
+                             'Standing rulings: #1; it is silent.')
+                ask_two_way = 'Ask: which?\n\nStanding rulings: #1; it is silent.'
+                ask_incomplete = 'Ask: which?\n\nFails the two-way test: money; it costs.'
+
+                def ask_world():
+                    return World().add('nifeos/s', ready=[], fields={5: {'labels': ()}})
+
+                def ask_url(repository='nifeos/s', number=5):
+                    return f'https://github.com/{repository}/issues/{number}#issuecomment-1'
+
+                def ask_comment(body, author=ask_member, at=ask_start, repository='nifeos/s',
+                                number=5, url=None, editor=None, edited=None):
+                    return {'body': body, 'createdAt': at,
+                            'url': ask_url(repository, number) if url is None else url,
+                            'author': author, 'lastEditedAt': edited, 'editor': editor}
+
+                def ask_node(number=5, body=ask_whole, labels=(), extra=(), author=ask_member,
+                             repository='nifeos/s', editor=None, edited=None):
+                    return {'number': number,
+                            'repository': {'nameWithOwner': repository},
+                            'labels': {'nodes': [{'name': label} for label in labels]},
+                            'comments': {'nodes': [
+                                ask_comment(body, author, repository=repository, number=number,
+                                            editor=editor, edited=edited),
+                                *extra]}}
+
+                got = []
+                for labels in ((), ('blocked',), ('needs-owner',)):
+                    with scratch():
+                        gh = Board(world=ask_world())
+                        gh.ask_nodes = [ask_node(labels=labels)]
+                        r = once(gh=gh)
+                        got.append((r.code, gh.posts,
+                                    'ask-labelled 1 (nifeos/s#5)' in r.parts))
+                expect('ask without label gets needs-architect', got,
+                       [(0, [('label', 'nifeos/s#5', 'needs-architect')], True)] * 3)
+
+                with scratch():
+                    set_policy(slots=1)
+                    state_with(rows=1)
+                    gh = Board(world=ask_world())
+                    gh.ask_nodes = [ask_node()]
+                    r = once(gh=gh)
+                    expect('ask labelled with no free slot',
+                           (r.code, gh.posts, 'ask-labelled 1 (nifeos/s#5)' in r.parts,
+                            r.parts[-1]),
+                           (0, [('label', 'nifeos/s#5', 'needs-architect')], True, 'slots-full'))
+
+                for name, node, want in (
+                        ('answered ask is left alone',
+                         ask_node(extra=[ask_comment(
+                             'Ruling: B', at=ask_later,
+                             url='https://github.com/nifeos/s/issues/5#issuecomment-2')]),
+                         (0, [], [])),
+                        ('withdrawn ask is left alone',
+                         ask_node(extra=[ask_comment(
+                             f'Ask withdrawn: {ask_url()} decided by #1', at=ask_later,
+                             url='https://github.com/nifeos/s/issues/5#issuecomment-2')]),
+                         (0, [])),
+                        ('untrusted ask is left alone', ask_node(author=ask_stranger), (0, [])),
+                        ('quoted ask in a code block is left alone',
+                         ask_node(body='```\n' + ask_whole + '\n```'), (0, [], [])),
+                        ('two-way door ask is named and left alone',
+                         ask_node(body=ask_two_way), (0, [], True)),
+                        ('incomplete ask is named and left alone',
+                         ask_node(body=ask_incomplete), (0, [], True)),
+                        ('ask already carrying needs-architect is left alone',
+                         ask_node(labels=('needs-architect',)), (0, [])),
+                        ('edited trusted comment is left alone',
+                         ask_node(editor={'__typename': 'User', 'login': 'x'},
+                                  edited='2026-12-01T09:30:00Z'), (0, [], True))):
+                    with scratch():
+                        gh = Board(world=ask_world())
+                        gh.ask_nodes = [node]
+                        r = once(gh=gh)
+                        if name == 'answered ask is left alone':
+                            got = (r.code, gh.posts,
+                                   [part for part in r.parts
+                                    if part.startswith(('ask-labelled', 'ask-two-way'))])
+                        elif name == 'quoted ask in a code block is left alone':
+                            got = (r.code, gh.posts,
+                                   [part for part in r.parts
+                                    if part.startswith(('ask-two-way', 'ask-incomplete'))])
+                        elif name == 'two-way door ask is named and left alone':
+                            got = (r.code, gh.posts, 'ask-two-way 1 (nifeos/s#5)' in r.parts)
+                        elif name == 'incomplete ask is named and left alone':
+                            got = (r.code, gh.posts, 'ask-incomplete 1 (nifeos/s#5)' in r.parts)
+                        elif name == 'edited trusted comment is left alone':
+                            got = (r.code, gh.posts, 'ask-edited 1 (nifeos/s#5)' in r.parts)
+                        else:
+                            got = (r.code, gh.posts)
+                        expect(name, got, want)
+
+                got = []
+                for repository in ('nifeos/s', 'nifeos/agent_workflow'):
+                    with scratch():
+                        gh = Board(world=ask_world())
+                        gh.ask_nodes = [ask_node(author=ask_bot, repository=repository)]
+                        r = once(gh=gh)
+                        got.append((r.code, gh.posts,
+                                    'ask-ungated 1 (nifeos/agent_workflow#5)' in r.parts))
+                expect('ask by nifeos-agents (Bot) is labelled', got,
+                       [(0, [('label', 'nifeos/s#5', 'needs-architect')], False),
+                        (0, [], True)])
+
+                got = []
+                for case in ('normal', 'missing', 'refused'):
+                    with scratch():
+                        gh = Board(world=ask_world())
+                        gh.ask_nodes = [ask_node(labels=('architect-ruled',))]
+                        if case == 'missing':
+                            gh.unlabel_missing = True
+                        if case == 'refused':
+                            gh.refuse_unlabel = (
+                                'gh: Get "https://api.github.com/repos/nifeos/s/issues/5404/'
+                                'labels/architect-ruled": Not Found')
+                        r = passed(None, gh)
+                        got.append((r.code, gh.posts,
+                                    'ask-labelled 1 (nifeos/s#5)' in r.parts,
+                                    any(part.startswith('ask-label-failed 1 (nifeos/s#5')
+                                        for part in r.parts)))
+                expect('architect-ruled removed before needs-architect', got,
+                       [(0, [('unlabel', 'nifeos/s#5', 'architect-ruled'),
+                             ('label', 'nifeos/s#5', 'needs-architect')], True, False),
+                        (0, [('label', 'nifeos/s#5', 'needs-architect')], True, False),
+                        (0, [], False, True)])
+
+                with scratch():
+                    gh = Board(world=ask_world())
+                    gh.ask_nodes = [
+                        ask_node(number=5),
+                        ask_node(number=6, body=ask_two_way),
+                        ask_node(number=7, author=ask_bot, repository='nifeos/agent_workflow'),
+                        ask_node(number=8, body=ask_incomplete)]
+                    r = once(gh=gh, dry=True)
+                    expect('dry run labels nothing',
+                           (r.code, gh.posts, 'would label nifeos/s#5' in r.lines,
+                            'would name nifeos/s#6 two-way door' in r.lines,
+                            'would name nifeos/agent_workflow#7 ungated' in r.lines,
+                            'would name nifeos/s#8 incomplete' in r.lines),
+                           (0, [], True, True, True, True))
+
+                with scratch():
+                    gh = Board(world=ask_world())
+                    gh.ask_nodes = [ask_node()]
+                    gh.refuse_label = 'boom'
+                    r = passed(None, gh)
+                    expect('label write fails',
+                           (r.code, gh.posts, 'ask-label-failed 1 (nifeos/s#5 boom)' in r.parts),
+                           (0, [], True))
+
+                with scratch():
+                    gh = Board(world=ask_world())
+                    gh.ask_fails = 'boom'
+                    r = passed(None, gh)
+                    expect('ask search fails',
+                           (r.code, 'github-failed boom' in r.parts), (0, True))
+
+                with scratch():
+                    gh = Board(world=ask_world())
+                    gh.ask_nodes = [{'number': 5}]
+                    r = passed(None, gh)
+                    expect('malformed ask search answer',
+                           (r.code, 'github-failed the ask search answer is malformed' in r.parts),
+                           (0, True))
+
+                class SearchAnswer(Board):
+                    answer = None
+
+                    def sonnet_read(self, args):
+                        if 'query=' + ASK_QUERY in args:
+                            return json.dumps(self.answer)
+                        return super().sonnet_read(args)
+
+                bad_answers = [
+                    {'errors': [{'message': 'boom'}]},
+                    {},
+                    {'data': {'search': {
+                        'issueCount': 'x', 'nodes': [],
+                        'pageInfo': {'hasNextPage': False, 'endCursor': None}}}},
+                    {'data': {'search': {
+                        'issueCount': 1, 'nodes': [1],
+                        'pageInfo': {'hasNextPage': False, 'endCursor': None}}}},
+                    {'data': {'search': {
+                        'issueCount': 1, 'nodes': [{
+                            'number': 5, 'repository': {'nameWithOwner': 'nifeos/s'},
+                            'labels': {'nodes': [{'name': 5}]}, 'comments': {'nodes': []}}],
+                        'pageInfo': {'hasNextPage': False, 'endCursor': None}}}},
+                    {'data': {'search': {
+                        'issueCount': 1, 'nodes': [{
+                            'number': 5, 'repository': {'nameWithOwner': 'nifeos/s'},
+                            'labels': {'nodes': []}, 'comments': {'nodes': [1]}}],
+                        'pageInfo': {'hasNextPage': False, 'endCursor': None}}}},
+                ]
+                got = []
+                for answer in bad_answers:
+                    with scratch():
+                        gh = SearchAnswer(world=ask_world())
+                        gh.answer = answer
+                        r = passed(None, gh)
+                        got.append((r.code, gh.posts,
+                                    'github-failed the ask search answer is malformed' in r.parts))
+                expect('malformed ask search answer shapes', got,
+                       [(0, [], True)] * len(bad_answers))
+
+                with scratch():
+                    world = ask_world()
+                    world.trust_fails = True
+                    gh = Board(world=world)
+                    gh.ask_nodes = [ask_node()]
+                    r = passed(None, gh)
+                    expect('ask search trust read fails',
+                           (r.code, gh.posts, 'github-failed trust refused' in r.parts),
+                           (0, [], True))
+
+                with scratch():
+                    gh = Board(world=ask_world())
+                    gh.ask_nodes = [ask_node(author=None)]
+                    r = once(gh=gh)
+                    expect('ask with no author is left alone',
+                           (r.code, gh.posts), (0, []))
+
+                class Endless(Board):
+                    def sonnet_read(self, args):
+                        if 'query=' + ASK_QUERY in args:
+                            return json.dumps({'data': {'search': {
+                                'issueCount': 0, 'nodes': [],
+                                'pageInfo': {'hasNextPage': True, 'endCursor': 'c'}}}})
+                        return super().sonnet_read(args)
+
+                with scratch():
+                    gh = Endless(world=ask_world())
+                    gh.ask_nodes = [ask_node()]
+                    r = passed(None, gh)
+                    expect('ask search over 1000 items',
+                           (r.code, gh.posts,
+                            'github-failed the ask search has more than 1000 open items' in r.parts),
+                           (0, [], True))
+
+                with scratch():
+                    gh = Allowance(remaining=0, world=World('nifeos/s'))
+                    r = once(gh=gh)
+                    expect('architect_asks adds no note for the word github_word returns',
+                           (r.code, [part for part in r.parts if part == 'github-low'],
+                            r.parts[-1], gh.calls),
+                           (0, ['github-low'], 'github-low', [('api', 'rate_limit')]))
+
             class Changed(Board):
                 """A board that changes between its search and the read of one lane."""
 
@@ -20267,6 +22069,252 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                     fields[number] = {'status': 'Todo',
                                       'createdAt': '2026-11-30T00:00:00Z', **one}
                 return World().add(repository, ready=ready, fields=fields, **repo_fields)
+
+            if chosen_part == 'start':
+                with scratch():
+                    world = World().add('o/r', ready=[1], fields={
+                        1: {'status': 'Backlog', 'open_sub_issues': 1}})
+                    world.status_check_due = True
+                    world.status_check_result = {
+                        'open': 1, 'corrected': 1, 'named': 1,
+                        'lines': ['set o/r#1 Backlog -> Todo', 'rest o/r#2 Todo: why'],
+                        'rest': [{'ref': 'o/r#2', 'status': 'Todo', 'reason': 'why'}],
+                        'changes': [{'ref': 'o/r#1', 'old': 'Backlog', 'status': 'Todo'}]}
+                    set_policy(seat_skip=['o/r'])
+                    graphs = []
+                    real_waiting = world.waiting_graph
+
+                    def waiting(*args, **kwargs):
+                        found = real_waiting(*args, **kwargs)
+                        graphs.append(found)
+                        return found
+
+                    world.waiting_graph = waiting
+                    gh = Allowance(world=world)
+                    r = once(gh=gh)
+                    saved_check = json.loads(read('status-check.json') or 'null')
+                    call = world.status_check_calls[0] if world.status_check_calls else None
+                    args = call[0] if call else ()
+                    kwargs = call[1] if call else {}
+                    graph = graphs[0] if graphs else {}
+                    run_result = kwargs.get('run')
+                    before = len(gh.calls)
+                    ran_out = run_result('api', 'rate_limit') if run_result else None
+                    ran_ok = (isinstance(ran_out, str)
+                              and json.loads(ran_out)['resources']['graphql']['remaining'] == 5000
+                              and gh.calls[before:] == [('api', 'rate_limit')])
+                    expect('status check: a pass checks, saves and notes its result',
+                           ('status-check 1 corrected, 1 named' in r.parts,
+                            saved_check,
+                            len(world.status_check_calls),
+                            args[0] == shipped.settings,
+                            args[1] == shipped.trust.Trust(
+                                members=frozenset(('m',)),
+                                bots=frozenset(('filer[bot]',)),
+                                settings=shipped.settings['trust']),
+                            kwargs.get('graph') is graph,
+                            kwargs.get('now') == now,
+                            kwargs.get('dry') is False,
+                            kwargs.get('active_refs') == set(),
+                            ran_ok,
+                            graph.get('issues', {}).get('o/r#1', {}).get('status')),
+                           (True,
+                            {'at': stamp(now), 'open': 1, 'corrected': 1, 'named': 1,
+                             'rest': [{'ref': 'o/r#2', 'status': 'Todo', 'reason': 'why'}]},
+                            1, True, True, True, True, True, True, True, 'Todo'))
+
+                with scratch():
+                    world = World().add('o/r', ready=[1], fields={
+                        1: {'status': 'In progress', 'open_sub_issues': 1}})
+                    world.status_check_due = True
+                    world.status_check_result = {
+                        'open': 1, 'corrected': 0, 'named': 0, 'lines': [], 'rest': [],
+                        'changes': []}
+                    set_policy(seat_skip=['o/r'])
+                    module.save_state(module.default_state_path(), {
+                        'rows': [
+                            {'session': sid('a'), 'owner': 'o', 'lane': 'O/R#1',
+                             'pid': os.getpid()},
+                            {'session': sid('b'), 'owner': 'o', 'lane': 'O/R#2', 'pid': 0}],
+                        'queue': [queued_entry('p', 'O/R#3')],
+                        'last_prune': None})
+                    real_waiting = world.waiting_graph
+
+                    def waiting(*args, **kwargs):
+                        found = real_waiting(*args, **kwargs)
+                        state = module.snapshot()
+                        state['queue'].append(queued_entry('p4', 'O/R#4'))
+                        module.save_state(module.default_state_path(), state)
+                        return found
+
+                    world.waiting_graph = waiting
+                    r = once(gh=Allowance(world=world))
+                    call = world.status_check_calls[0] if world.status_check_calls else None
+                    active = call[1].get('active_refs') if call else None
+                    expect('status check: active refs are read after the waiting graph',
+                           (active, r.code), ({'o/r#1', 'o/r#3', 'o/r#4'}, 0))
+
+                with scratch():
+                    world = World().add('o/r', ready=[1], fields={
+                        1: {'status': 'Todo', 'open_sub_issues': 1}})
+                    world.status_check_due = False
+                    set_policy(seat_skip=['o/r'])
+                    r = once(gh=Allowance(world=world))
+                    expect('status check: not due runs no check and notes nothing',
+                           (world.status_check_calls,
+                            [part for part in r.parts if part.startswith('status-check')],
+                            read('status-check.json')),
+                           ([], [], None))
+
+                with scratch():
+                    world = World().add('o/r', ready=[1], fields={
+                        1: {'status': 'Todo', 'open_sub_issues': 1}})
+                    world.real_status_check_due = True
+                    world.status_check_result = {
+                        'open': 1, 'corrected': 0, 'named': 0, 'lines': [], 'rest': [],
+                        'changes': []}
+                    set_policy(seat_skip=['o/r'])
+                    gh = Allowance(world=world)
+                    first = once(gh=gh, at=now)
+                    first_calls = len(world.status_check_calls)
+                    saved_check = json.loads(read('status-check.json') or 'null')
+                    second = once(gh=gh, at=now + datetime.timedelta(hours=1))
+                    second_calls = len(world.status_check_calls)
+                    third = once(gh=gh, at=now + datetime.timedelta(days=1))
+                    third_calls = len(world.status_check_calls)
+                    expect('status check: one check a UTC day',
+                           (first.code, first_calls,
+                            saved_check is not None and saved_check.get('at') == stamp(now),
+                            second.code, second_calls, third.code, third_calls),
+                           (0, 1, True, 0, 1, 0, 2))
+
+                with scratch():
+                    world = World().add('o/r', ready=[1], fields={
+                        1: {'status': 'Todo', 'open_sub_issues': 1}})
+                    world.real_status_check_due = True
+                    world.status_check_result = junior.Failure('check broke')
+                    set_policy(seat_skip=['o/r'])
+                    gh = Allowance(world=world)
+                    first = once(gh=gh, at=now)
+                    first_memory = memory()
+                    first_no_file = read('status-check.json') is None
+                    first_calls = len(world.status_check_calls)
+                    one_minute = once(gh=gh, at=now + datetime.timedelta(minutes=1))
+                    one_calls = len(world.status_check_calls)
+                    world.status_check_result = {
+                        'open': 1, 'corrected': 1, 'named': 0,
+                        'lines': ['set o/r#1 Backlog -> Todo'], 'rest': [],
+                        'changes': [{'ref': 'o/r#1', 'old': 'Backlog', 'status': 'Todo'}]}
+                    later_pass = once(gh=gh, at=now + datetime.timedelta(minutes=61))
+                    later_memory = memory()
+                    expect('status check: a failed check rests an hour and clears on success',
+                           ('status-check-unread (check broke)' in first.parts,
+                            first_no_file,
+                            first_memory.get('status_check_failed') == stamp(now),
+                            first_calls, one_calls,
+                            [part for part in one_minute.parts
+                             if part.startswith('status-check')],
+                            'status_check_failed' in later_memory,
+                            len(world.status_check_calls),
+                            later_pass.code),
+                           (True, True, True, 1, 1, [], False, 2, 0))
+
+                with scratch():
+                    world = World().add('o/r', ready=[1], fields={
+                        1: {'status': 'Todo', 'open_sub_issues': 1}})
+                    world.status_check_due = True
+                    world.status_check_result = {
+                        'open': 1, 'corrected': 0, 'named': 0, 'lines': [], 'rest': [],
+                        'changes': []}
+                    set_policy(seat_skip=['o/r'])
+                    gh = Allowance(remaining=GITHUB_FLOOR - 1, world=world)
+                    r = once(gh=gh)
+                    expect('status check: a github-low pass leaves the check due',
+                           (r.parts[-1], world.status_check_calls,
+                            read('status-check.json')),
+                           ('github-low', [], None))
+
+                with scratch():
+                    world = World().add('o/r', ready=[1], fields={
+                        1: {'status': 'Todo', 'open_sub_issues': 1}})
+                    world.status_check_due = True
+                    world.status_check_result = {
+                        'open': 1, 'corrected': 0, 'named': 0, 'lines': [], 'rest': [],
+                        'changes': []}
+                    set_policy(seat_skip=['o/r'])
+                    r = once(gh=Allowance(world=world), dry=True)
+                    expect('status check: a dry pass calls no check and writes no file',
+                           (r.code, world.status_check_calls,
+                            [part for part in r.parts if part.startswith('status-check')],
+                            read('status-check.json')),
+                           (0, [], [], None))
+
+                with scratch():
+                    world = World().add('o/r', ready=[1], fields={
+                        1: {'status': 'Todo', 'open_sub_issues': 1}})
+                    world.status_check_due = True
+                    world.status_check_result = {
+                        'open': 1, 'corrected': 0, 'named': 0, 'lines': [], 'rest': [],
+                        'changes': []}
+                    set_policy(seat_skip=['o/r'])
+                    saved_env = os.environ.get('AGENT_WORKFLOW_ISSUE_STATUS')
+                    os.environ['AGENT_WORKFLOW_ISSUE_STATUS'] = 'off'
+                    try:
+                        r = once(gh=Allowance(world=world))
+                    finally:
+                        if saved_env is None:
+                            os.environ.pop('AGENT_WORKFLOW_ISSUE_STATUS', None)
+                        else:
+                            os.environ['AGENT_WORKFLOW_ISSUE_STATUS'] = saved_env
+                    expect('status check: off turns off the check',
+                           (r.code, world.status_check_calls,
+                            [part for part in r.parts if part.startswith('status-check')],
+                            read('status-check.json')),
+                           (0, [], [], None))
+
+                order_of_work = junior.load_beside(
+                    'order_of_work',
+                    os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                 'order_of_work.py'))
+                with lanes(seniors=False):
+                    world = issue_world({
+                        1: {'status': 'Backlog', 'priority': 'high'},
+                        2: {'status': 'Backlog', 'priority': 'urgent'}})
+                    issue_policy(world, start_backlog=False)
+                    dry = issue_pass(issue_board(world=world), dry=True)
+                    skipped = [line for line in dry.lines if line.startswith('skip issue ')]
+                    expect('status check: Backlog issues are skipped whatever their level',
+                           skipped,
+                           ['skip issue nifeos/s#2 it is in Backlog',
+                            'skip issue nifeos/s#1 it is in Backlog'])
+                with lanes(seniors=False):
+                    world = issue_world({
+                        1: {'status': 'Backlog', 'labels': ('main-red',),
+                            'priority': 'urgent'}})
+                    world.status_check_due = True
+                    world.status_check_result = {
+                        'open': 1, 'corrected': 1, 'named': 0,
+                        'lines': ['set nifeos/s#1 Backlog -> Todo'], 'rest': [],
+                        'changes': [{'ref': 'nifeos/s#1', 'old': 'Backlog',
+                                     'status': 'Todo'}]}
+                    recorded_check = world.status_check_check
+
+                    def checked(*args, **kwargs):
+                        world.repos['nifeos/s']['fields'][1]['status'] = 'Todo'
+                        return recorded_check(*args, **kwargs)
+
+                    world.status_check_check = checked
+                    issue_policy(world, start_backlog=False)
+                    r = issue_pass(issue_board(world=world))
+                    call = world.status_check_calls[0] if world.status_check_calls else None
+                    graph = call[1].get('graph') if call else {}
+                    issue = graph.get('issues', {}).get('nifeos/s#1') if graph else None
+                    started = bool(issue) and order_of_work.startable(
+                        order_of_work.issue_item(issue), backlog_gate=True)
+                    expect('status check: a main-red Backlog issue moves to Todo and starts',
+                           (issue_refs(r),
+                            issue.get('status') if issue else None, started),
+                           (['nifeos/s#1'], 'Todo', True))
 
             if chosen_part == 'security-steps':
                 issue_event = 'label 2026-12-01T09:00:00Z'
@@ -21237,6 +23285,24 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                             fh.write('changed\n')
                     return super().__call__(argv, seconds, stop_seconds)
 
+            class ChangedBeforeSettle(Commands):
+                """A file of `tree` changes after the fresh idle_lane read and before put_back's
+                status (the judge, the standing report, the fresh read, then put_back)."""
+
+                def __init__(self, tree):
+                    super().__init__()
+                    self.tree = tree
+                    self.statuses = 0
+
+                def __call__(self, argv, seconds, stop_seconds):
+                    if argv[3:] == ['--no-optional-locks', 'status', '--porcelain']:
+                        self.statuses += 1
+                        if self.statuses == 4:
+                            with open(os.path.join(self.tree, 'f'), 'w',
+                                      encoding='utf-8') as fh:
+                                fh.write('changed\n')
+                    return super().__call__(argv, seconds, stop_seconds)
+
             if chosen_part == 'security-steps':
                 with lanes(seniors=False):
                     clone, tree, branch = loose('changed-between')
@@ -21308,6 +23374,29 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                             f'refs/heads/{loose_branch}', True,
                             idle_text(None, at=idle_step.last_touch(node))))
 
+            if chosen_part == 'idle':
+                with lanes(seniors=False):
+                    loose_clone, loose_tree, loose_branch = loose('idle-changed')
+                    idle_senior('o', pull_request='nifeos/r#9', worktree=loose_clone)
+                    idle_senior('p', worktree=gone('idle-changed'), minutes=180)
+                    r = passing(Board(idle_lane_of(branch=loose_branch)),
+                                ChangedBetween(loose_tree))
+                    expect('idle loose worktree changed before the fresh read',
+                           (idle_starts_in(r), branch_of(loose_tree), idle_parts(r)),
+                           ([], None, ['idle-skipped 1 (none-due)']))
+                with lanes(seniors=False):
+                    loose_clone, loose_tree, loose_branch = loose('idle-switch')
+                    idle_senior('o', pull_request='nifeos/r#9', worktree=loose_clone)
+                    idle_senior('p', worktree=gone('idle-switch'), minutes=180)
+                    r = passing(Board(idle_lane_of(branch=loose_branch)),
+                                ChangedBeforeSettle(loose_tree))
+                    expect('idle loose worktree changed before the switch',
+                           (idle_starts_in(r), branch_of(loose_tree), idle_parts(r)),
+                           ([], None, [f'idle-loose 1 ({sonnet_pr})',
+                                       'idle-skipped 1 (none-due)']))
+
+
+            if chosen_part == 'security-steps':
                 got = {}
                 for scenario, name in (('gone', 'idle-dirty-gone'), ('tree', 'idle-dirty-tree')):
                     loose_clone, loose_tree, loose_branch = loose(name)
@@ -21342,17 +23431,6 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                             (git_state(loose_tree), read('pass.json')) == before,
                             os.path.exists(os.path.join(folder(module), 'pass-briefs'))),
                            ([f'would put back {sonnet_pr}'], False, True, False))
-
-                with lanes(seniors=False):
-                    loose_clone, loose_tree, loose_branch = loose('idle-changed')
-                    idle_senior('o', pull_request='nifeos/r#9', worktree=loose_clone)
-                    idle_senior('p', worktree=gone('idle-changed'), minutes=180)
-                    r = passing(Board(idle_lane_of(branch=loose_branch)),
-                                ChangedBetween(loose_tree))
-                    expect('idle loose worktree changed before the switch',
-                           (idle_starts_in(r), branch_of(loose_tree), idle_parts(r)),
-                           ([], None, [f'idle-loose 1 ({sonnet_pr})',
-                                       'idle-skipped 1 (none-due)']))
 
                 with lanes(seniors=False, per_owner=1):
                     other_senior()
@@ -22125,7 +24203,8 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                 untrusted = refused_as('the label security was not set by a trusted account')
                 unset = refused_as('no event shows who set the label security')
                 part_of = {'state': 'OPEN', 'body': '**Lane:** x\n\nPart of #1\n', 'number': 9,
-                           'headRefName': 'x', 'repository': {'nameWithOwner': 'o/r'}}
+                           'headRefName': 'x', 'isCrossRepository': False,
+                           'repository': {'nameWithOwner': 'o/r'}}
                 expect('issue proof: a sound issue', proved(ProofGh()), (None, set_at, 1))
                 expect('issue proof: labelled by a wait bot',
                        proved(ProofGh(events=[event('nifeos-agents[bot]')])), (None, set_at, 1))

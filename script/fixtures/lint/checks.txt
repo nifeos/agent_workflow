@@ -67,6 +67,7 @@ script/opencode_junior --selftest claude-2
 script/opencode_junior --selftest claude-3
 script/opencode_junior --selftest claude-4
 script/opencode_junior --selftest claude-5
+script/opencode_junior --selftest claude-login
 script/opencode_junior --selftest claude-run-configuration
 script/opencode_junior --selftest detach-1
 script/opencode_junior --selftest detach-2

@@ -304,6 +304,7 @@ def make_environment(tmp, policy_text, first_state):
         'GIT_CEILING_DIRECTORIES': os.path.dirname(os.path.realpath(tmp)),
         'OPENCODE_BIN': STAND_IN,
         'AGENT_WORKFLOW_ORCHESTRATOR': policy,
+        'AGENT_WORKFLOW_ISSUE_STATUS': 'off',
         'REHEARSAL_ROOT': ROOT,
         'REHEARSAL_DIR': tmp,
         'REHEARSAL_GITHUB': github,

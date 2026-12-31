@@ -251,11 +251,6 @@ for a mechanical cause) mints the junior, takes the lane for it and runs `script
 hand-off`, which records the start on that host and prints `WAITING junior-start <session> on
 <owner>/<repo>#<N>`. The senior posts that line and ends.
 
-On a lane the trial of #768 picks, the senior makes the change itself and starts no junior
-(`agents/senior-engineer.md`, "Making the change itself"): it keeps the owner line while it works,
-and starts the final review. When that review has to wait, it releases the line as step 5 there
-says.
-
 When the senior ends, its launcher starts the junior (README, "The chain"). What it leaves, a pass
 starts, or a Claude Code session or a shell on that host, which finds it in the report of a session
 it launched, in `script/opencode_junior status`, or by the `junior-start` route of
@@ -474,11 +469,12 @@ threads-open row instead of arming it. List the threads with the first query in
 
 A senior marks its pull request ready and arms it by default, once the final review is clean on the
 current head or it needs none (`agents/senior-engineer.md`, "Ready and arm"). So whoever writes a senior's brief, the
-orchestrator and the shepherd included, says nothing about it, and never tells a senior that it may
-not only because no earlier brief said that it may. To withhold it, write `Do not mark this pull
+orchestrator and the shepherd included, gives no permission for it, says how the lane ends in the
+words of `agents/repo-owner.md`, "Delegation", and never tells a senior that it may not only
+because no earlier brief said that it may. To withhold it, write `Do not mark this pull
 request ready and do not arm it: <why>.` with a real reason. The senior copies that line into the
 body, where a returning senior reads it. The labels, asks and waits that forbid it need no line, since
-the senior reads them, and a copied line would outlive them.
+the senior reads them.
 The brief that `script/orchestrator pass` writes is the one exception: its last line repeats this
 rule, or names the hold label that forbids both ("The junior waiter").
 A senior's brief on an open pull request begins with its event (`script/agent_id`, "THE STEP").
@@ -505,12 +501,10 @@ orchestrator runs it at each check, before it seats or sweeps, and once more whe
 A plan or final reviewer starts under `script/review_wait run <owner>/<repo>#<N>
 -- start ...`, the waiter on its exit: the launcher's foreground `start` returns when the
 reviewer ends, and `review_wait` then reads the pull request for a review dated after the start.
-The model comes from the capability settings, and a waiting review names its reason in
-`script/orchestrator status`. It adds one line to the `final` brief, `Review kind: <line>`:
-whether the review is short or full, and for a short one the commit the last review read. Never
-write that line yourself; the reviewer still runs `script/review_wait kind`.
-The exit is the event, so the lane's next step starts when the review lands, and no sweep is the
-mover between them. A starter that is not the shepherd (a top-level session) adds `--wake
+The model comes from the capability settings. It adds one line to the `final` brief,
+`Review kind: <line>`: whether the review is short or full, and for a short one the commit the
+last review read. Never write that line yourself; the reviewer still runs
+`script/review_wait kind`. A starter that is not the shepherd (a top-level session) adds `--wake
 <checkout> --parent <uuid>`, which starts one detached shepherd run for that pull request with the
 brief `review-ended <owner>/<repo>#<N> landed <url>` or `... missing`; a shepherd run started so
 routes that pull request alone, by the `review-landed` and `review-missing` rows above. The
@@ -519,7 +513,8 @@ takes the other way, `script/review_wait add <owner>/<repo>#<N> plan|final <work
 <uuid>`, which puts the review on the review queue and starts nothing. A pass runs it for a
 `plan-review` or `final-review` wait that is ten minutes old and that nobody queued
 (`script/orchestrator_idle.py`, `THE REVIEWS`). A senior's launcher does so
-when the senior ends.
+when the senior ends. A senior that ends on an unqueued review wait runs `add` as its last step, except a Claude senior that
+the launcher started.
 
 ## Dependency reviews
 
@@ -1300,6 +1295,8 @@ or an author that is not trusted, read no text ("Armed by the sweep", "Dependenc
 reviews").
 
 A comment hides the lane for an hour: post none that says only that you saw it.
+
+After the standing lines, `deadline` lines name each pull request open over six hours, oldest first, with its age, missing step and taker. Act on each `task` line as for `standing`. A `waits` line names a native hold (the date, architect question or bench step) or a run on this host.
 
 ## Rollout
 

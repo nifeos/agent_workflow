@@ -1,0 +1,8 @@
+claude-login a hold is printed and the probe runs
+claude-login a failing probe keeps the hold and asks again next pass
+claude-login the waiting reviews start in the pass after the probe answers
+claude-login the sonnet step starts nothing while the hold stands
+claude-login a dry run writes and probes nothing
+claude-login an unknown probe is noted
+claude-login a probe that dies without a word is noted
+claude-login a sonnet start refused by a hold counts no failed start

@@ -18,7 +18,7 @@ core with any one of its task files may have 28,000. The definitions split this 
 | `shepherd` | sonnet | Bash, Read, Write, Agent, SendMessage, ToolSearch | carries every open pull request to merge | `queue` |
 | `technical-writer` | opus | Bash, Read, Edit, Write, Agent, SendMessage, ToolSearch, WebFetch, WebSearch | record and repository prose, drafts of upstream text | `writing` |
 | `pull-request-reviewer` | opus | Bash, Read, Write, ToolSearch, WebFetch, WebSearch | reviews one pull request, read-only, and posts one comment review; with `plan`, a lane's specification and its size before handoff; a Flash lane's plan review and final review as `agents/tasks/senior-engineer/specify.md` step 5 says; also a risky lane's final head before arming | `writing` |
-| `organization-steward` | DeepSeek V4.1 Flash 1214 under opencode, or sonnet | Bash, Read, Edit, Write, Glob, Grep, ToolSearch, WebFetch | runs the partsfoundry organization steward through the read-only app; reads the private policy, inventories the organization, and reports drift and proposals | nothing; its brief names the `partsfoundry/org-policy` checkout |
+| `organization-steward` | DeepSeek V4.1 Flash 1214 under opencode, or sonnet | Bash, Read, Edit, Write, Glob, Grep, ToolSearch, WebFetch | runs the organization steward for the partsfoundry and nifeos organizations through the read-only app; reads the private policy, inventories each organization that the policy covers, and reports drift and proposals | nothing; its brief names the `partsfoundry/org-policy` checkout |
 | `executive` | the route file's max model under opencode, or inherit | permissions from `opencode/agents/executive.md`; `script/executive_guard` and its plugin enforce its limits | the architect's partner session: measures the fleet and its host, files fixes as issues, sets the fleet's dials within limits; hands off, so it never commits, reviews, arms, merges or starts fleet sessions | `writing`, `escaped-defects` |
 | `repo-owner` | opus | Bash, Read, Write, Agent, SendMessage, ToolSearch, WebFetch | the single-threaded owner of one repository: its roadmap, dependencies, configuration and own record; delegates to lanes and never writes code | `queue`, `writing` |
 | `stranger` | sonnet | set by `script/stranger_run` | a competent outside developer who needs what a repository offers for a project of their own: finds out whether it can use it and whether it trusts it, and uses it in a small program, as a witness | nothing; run only by script/stranger_run |
@@ -70,7 +70,7 @@ their own models.
 | `lane` | `vercel/deepseek/deepseek-v4.1-flash-1214` | the same definition under its older launch name |
 | `technical-writer` | `vercel/deepseek/deepseek-v4.1-flash-1214` | prose that carries a decision |
 | `pull-request-reviewer` | `vercel/deepseek/deepseek-v4.1-flash-1214` | plan and code review |
-| `organization-steward` | `vercel/deepseek/deepseek-v4.1-flash-1214` | partsfoundry organization inventory, policy drift, and proposals, read-only |
+| `organization-steward` | `vercel/deepseek/deepseek-v4.1-flash-1214` | partsfoundry and nifeos organization inventory, policy drift, and proposals, read-only |
 | `repo-owner` | `vercel/deepseek/deepseek-v4.1-flash-1214` | the single-threaded owner of one repository: roadmap, dependencies, configuration and delegation |
 
 A senior lane is bracketed: a senior writes the specification, a junior carries it out, and a fresh
