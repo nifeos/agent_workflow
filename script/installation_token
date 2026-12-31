@@ -10,10 +10,13 @@
     script/installation_token --selftest
 
 `token` prints one installation token and a newline: the cached one when it passes the cache's
-checks (`script/installation_tokens.py`, THE CACHE), else a freshly minted one. The token carries
-the role's row from `script/role_permissions.toml` on the one repository named, minted by the App
-the row names (`app`). `--workflows` adds `workflows: write` on a row that allows it. GitHub's
-grant is checked; a token wider than asked is revoked and refused.
+checks (`script/installation_tokens.py`, THE CACHE), else a freshly minted one. A fresh mint for a
+writing role (a row whose `permissions` hold `contents: write`) first runs the workflow check in
+`script/installation_tokens.py` (THE WORKFLOW CHECK), which reads the workflow files on every branch
+and refuses while a branch could report `agent review` without a review; a cached token is served
+without a check. The token carries the role's row from `script/role_permissions.toml` on the one
+repository named, minted by the App the row names (`app`). `--workflows` adds `workflows: write` on
+a row that allows it. GitHub's grant is checked; a token wider than asked is revoked and refused.
 
 `identity` prints the login GitHub shows for the role's App tokens, `<slug>[bot]`, and mints no
 token.
@@ -80,14 +83,17 @@ network can intercept the JWT. The work-tree rule judges the
 resolved path's name, not the open file, so a directory renamed between `realpath` and `open` is
 not seen; the mode and owner rules judge the open file. `git-credential` trusts the path git sends;
 it serves only the repository it was configured with, so a remote that names another repository
-gets nothing. The names are provisional
-(nifeos/record:design/naming.md).
+gets nothing. A writing role's fresh mint runs the workflow check in `script/installation_tokens.py`
+(THE WORKFLOW CHECK), so it reads every branch's workflow files and refuses while a branch could
+report `agent review` without a review; the check's limits are in that module's BUGS. The names are
+provisional (nifeos/record:design/naming.md).
 """
 
 import base64
 import contextlib
 import dataclasses
 import datetime
+import hashlib
 import http.server
 import io
 import json
@@ -334,6 +340,38 @@ class _Recorder:
         self.server.server_close()
 
 
+_AGENT_REVIEW_CALLER = """# Calls the shared agent review workflow (provisional name) on pull request events, review events,
+# merge group checks, and a manual dispatch for a pull request from a fork. The workflow posts one
+# commit status with context `agent review`, which is the required-check context and not the job
+# name. Nothing requires it yet.
+name: agent review
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, edited]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch:
+    inputs:
+      pull-request:
+        description: The pull request to report on, when its events cannot post a status (a pull request from a fork).
+        required: true
+        type: number
+
+permissions:
+  contents: read
+  pull-requests: read
+  statuses: write
+
+jobs:
+  agent-review:
+    uses: partsfoundry/crate-workflows/.github/workflows/agent-review.yml@PINS@
+    with:
+      pull-request: ${{ inputs.pull-request || 0 }}
+"""
+
 class _Stub:
     """The GitHub API stand-in: verifies every JWT and answers the routes the checks need."""
 
@@ -351,6 +389,12 @@ class _Stub:
         self.jwts = set()
         self.last_jwt = None
         self.switch = None
+        self.check_switch = None
+        self.read_switch = None
+        self.default_branch = "main"
+        self.workflows = {}
+        self.branches = None
+        self.check_tokens = []
         self.repository = None
         self.fault = None
 
@@ -397,24 +441,96 @@ class _Stub:
             def _route(self):
                 length = int(self.headers.get("Content-Length", 0) or 0)
                 raw = self.rfile.read(length) if length else b""
-                path = urllib.parse.urlsplit(self.path).path
+                split = urllib.parse.urlsplit(self.path)
+                path = split.path
                 method = self.command
                 stub.requests.append((method, path))
                 if stub.fault is not None:
                     self._fault(stub.fault)
                     return
                 if method == "DELETE" and path == "/installation/token":
-                    if stub.switch == "delete307":
+                    bearer = self._bearer()
+                    is_check = bearer in stub.check_tokens
+                    control = stub.check_switch if is_check else stub.switch
+                    if control == "delete307":
                         self._redirect(307, "/revoked")
                         return
-                    stub.deleted.append(self._bearer())
+                    stub.deleted.append(bearer)
                     self._send(204, None)
+                    return
+                parts = path.split("/")
+                if method == "GET" and len(parts) == 4 and parts[1] == "repos":
+                    if self._bearer() not in stub.check_tokens:
+                        self._send(401, {"message": "Bad credentials"})
+                        return
+                    if stub.read_switch == "repository500":
+                        self._send(500, {"message": "Internal Server Error"})
+                        return
+                    stub.repository = f"{parts[2]}/{parts[3]}"
+                    self._send(200, {"default_branch": stub.default_branch})
+                    return
+                if (method == "GET" and len(parts) == 5 and parts[1] == "repos"
+                        and parts[4] == "branches"):
+                    if self._bearer() not in stub.check_tokens:
+                        self._send(401, {"message": "Bad credentials"})
+                        return
+                    if stub.read_switch == "branches500":
+                        self._send(500, {"message": "Internal Server Error"})
+                        return
+                    if stub.read_switch == "branches-malformed":
+                        self._send(200, {"message": "malformed"})
+                        return
+                    names = stub._branch_names()
+                    if stub.read_switch == "branches-duplicate" and names:
+                        names = names + [names[0]]
+                    self._send(200, [{"name": name, "commit": {"sha": stub._branch_sha(name)}}
+                                     for name in names])
+                    return
+                if (method == "GET" and len(parts) == 7 and parts[1] == "repos"
+                        and parts[4] == "git" and parts[5] == "trees"):
+                    if self._bearer() not in stub.check_tokens:
+                        self._send(401, {"message": "Bad credentials"})
+                        return
+                    if stub.read_switch == "tree500":
+                        self._send(500, {"message": "Internal Server Error"})
+                        return
+                    if stub.read_switch == "tree-malformed":
+                        self._send(200, {"tree": "not a list", "truncated": False})
+                        return
+                    trees, _blobs = stub._build_trees()
+                    entries = trees.get(parts[6])
+                    if entries is None:
+                        self._send(404, {"message": "Not Found"})
+                        return
+                    truncated = stub.read_switch == "tree-truncated"
+                    self._send(200, {"tree": entries, "truncated": truncated})
+                    return
+                if (method == "GET" and len(parts) == 7 and parts[1] == "repos"
+                        and parts[4] == "git" and parts[5] == "blobs"):
+                    if self._bearer() not in stub.check_tokens:
+                        self._send(401, {"message": "Bad credentials"})
+                        return
+                    if stub.read_switch == "blob500":
+                        self._send(500, {"message": "Internal Server Error"})
+                        return
+                    if stub.read_switch == "bad-base64":
+                        self._send(200, {"encoding": "base64", "content": "not base64!"})
+                        return
+                    if stub.read_switch == "not-utf8":
+                        content = base64.b64encode(b"\xff\xfe").decode()
+                        self._send(200, {"encoding": "base64", "content": content})
+                        return
+                    _trees, blobs = stub._build_trees()
+                    if parts[6] not in blobs:
+                        self._send(404, {"message": "Not Found"})
+                        return
+                    content = base64.b64encode(blobs[parts[6]].encode()).decode()
+                    self._send(200, {"encoding": "base64", "content": content})
                     return
                 claims, problem = stub.claims(self._bearer())
                 if problem:
                     self._send(401, {"message": "Bad credentials"})
                     return
-                parts = path.split("/")
                 if (method == "GET" and len(parts) >= 5 and parts[1] == "repos"
                         and path.endswith("/installation")):
                     owner, name = parts[2], parts[3]
@@ -436,13 +552,18 @@ class _Stub:
                     except json.JSONDecodeError:
                         body = {}
                     stub.bodies.append(body)
-                    if stub.switch == "301":
+                    is_check = body.get("permissions") == {"contents": "read"}
+                    control = stub.check_switch if is_check else stub.switch
+                    if control == "301":
                         self._redirect(301, "/mint")
-                    elif stub.switch == "422":
+                    elif control == "422":
                         self._send(422, {"message": "The permissions requested are not "
                                                    "granted to this installation."})
                     else:
-                        self._send(201, stub.mint_response(body))
+                        payload = stub.mint_response(body, switch=control)
+                        if is_check and isinstance(payload.get("token"), str):
+                            stub.check_tokens.append(payload["token"])
+                        self._send(201, payload)
                     return
                 if method == "GET" and path == "/app":
                     stub.issuers.append(claims["iss"])
@@ -457,6 +578,63 @@ class _Stub:
             do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = _route
 
         self.server, self.url, self.thread = _serve(Handler)
+
+    def _branch_names(self):
+        if self.branches is not None:
+            return list(self.branches)
+        names = [self.default_branch]
+        for name in self.workflows:
+            if name not in names:
+                names.append(name)
+        return names
+
+    def _branch_sha(self, name):
+        return hashlib.sha1(("branch:" + name).encode()).hexdigest()
+
+    def _build_trees(self):
+        trees = {}
+        blobs = {}
+        for name in self._branch_names():
+            files = self.workflows.get(name, {}) or {}
+            branch_sha = self._branch_sha(name)
+            if not files:
+                trees[branch_sha] = []
+                continue
+            workflow_entries = []
+            for path, text in files.items():
+                rel = path
+                prefix = ".github/workflows/"
+                if rel.startswith(prefix):
+                    rel = rel[len(prefix):]
+                blob_sha = hashlib.sha1(text.encode("utf-8")).hexdigest()
+                blobs[blob_sha] = text
+                entry_type, mode = "blob", "100644"
+                if self.read_switch == "entry-tree":
+                    entry_type, mode = "tree", "040000"
+                elif self.read_switch == "entry-symlink":
+                    entry_type, mode = "blob", "120000"
+                workflow_entries.append({"path": rel, "mode": mode, "type": entry_type,
+                                         "sha": blob_sha})
+            github_sha = hashlib.sha1((name + ":github").encode()).hexdigest()
+            workflows_sha = hashlib.sha1((name + ":workflows").encode()).hexdigest()
+            github_entry = {"path": ".github", "mode": "040000", "type": "tree",
+                            "sha": github_sha}
+            if self.read_switch == "github-blob":
+                bsha = hashlib.sha1(b"github-blob").hexdigest()
+                blobs[bsha] = ".github"
+                github_entry = {"path": ".github", "mode": "100644", "type": "blob",
+                                "sha": bsha}
+            workflows_entry = {"path": "workflows", "mode": "040000", "type": "tree",
+                               "sha": workflows_sha}
+            if self.read_switch == "workflows-blob":
+                bsha = hashlib.sha1(b"workflows-blob").hexdigest()
+                blobs[bsha] = "workflows"
+                workflows_entry = {"path": "workflows", "mode": "100644", "type": "blob",
+                                   "sha": bsha}
+            trees[github_sha] = [workflows_entry]
+            trees[workflows_sha] = workflow_entries
+            trees[branch_sha] = [github_entry]
+        return trees, blobs
 
     def count(self):
         return len(self.requests)
@@ -497,47 +675,50 @@ class _Stub:
         finally:
             os.unlink(path)
 
-    def mint_response(self, body):
+    def mint_response(self, body, switch=False):
         """The mint answer: the default grant, or the difference the switch asks for."""
+        if switch is False:
+            switch = self.switch
         permissions = dict(body.get("permissions") or {})
-        if self.switch in ("administration", "token-crlf-wide"):
+        if switch in ("administration", "token-crlf-wide"):
             permissions["administration"] = "write"
-        if self.switch != "omit-metadata":
+        if switch != "omit-metadata":
             permissions["metadata"] = "read"
         repository = self.repository or "nifeos/example"
-        moment = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)
+        base = time.time()
+        moment = (datetime.datetime.fromtimestamp(base, datetime.timezone.utc)
+                  + datetime.timedelta(hours=1))
         expires_at = moment.strftime("%Y-%m-%dT%H:%M:%SZ")
-        if self.switch == "expires-soon":
+        if switch == "expires-soon":
             expires_at = "soon"
-        elif self.switch == "expires-int":
+        elif switch == "expires-int":
             expires_at = 0
-        elif self.switch == "expires-no-offset":
-            expires_at = (datetime.datetime.now() + datetime.timedelta(hours=1)).strftime(
-                "%Y-%m-%dT%H:%M:%S")
-        elif self.switch == "expires-far":
-            expires_at = (datetime.datetime.now(datetime.timezone.utc)
+        elif switch == "expires-no-offset":
+            expires_at = datetime.datetime.fromtimestamp(base).strftime("%Y-%m-%dT%H:%M:%S")
+        elif switch == "expires-far":
+            expires_at = (datetime.datetime.fromtimestamp(base, datetime.timezone.utc)
                           + datetime.timedelta(seconds=7200)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        elif self.switch == "expires-past":
-            expires_at = (datetime.datetime.now(datetime.timezone.utc)
+        elif switch == "expires-past":
+            expires_at = (datetime.datetime.fromtimestamp(base, datetime.timezone.utc)
                           - datetime.timedelta(seconds=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
         payload = {}
-        if self.switch != "omit-token":
+        if switch != "omit-token":
             value = f"ghs_test_token_{len(self.minted_all) + 1}"
-            if self.switch == "token-signed":
+            if switch == "token-signed":
                 value = (f"ghs_test_token_{len(self.minted_all) + 1}."
                          + "aZ09-_." * 60)[:390]
-            elif self.switch in ("token-crlf", "token-crlf-wide"):
+            elif switch in ("token-crlf", "token-crlf-wide"):
                 value += "\r\nusername=evil"
             self.minted.append(value)
             self.minted_all.append(value)
             payload["token"] = value
         payload["expires_at"] = expires_at
-        if self.switch != "omit-permissions":
+        if switch != "omit-permissions":
             payload["permissions"] = permissions
-        if self.switch == "two-repositories":
+        if switch == "two-repositories":
             payload["repositories"] = [{"full_name": repository},
                                        {"full_name": "other/other"}]
-        elif self.switch == "other-repository":
+        elif switch == "other-repository":
             payload["repositories"] = [{"full_name": "other/other"}]
         else:
             payload["repositories"] = [{"full_name": repository}]
@@ -578,6 +759,7 @@ class _Selftest:
             for name, function in (
                     ("jwt", self.check_jwt),
                     ("request", self.check_request),
+                    ("workflow gate", self.check_workflow_gate),
                     ("workflows", self.check_workflows),
                     ("refusals", self.check_refusals),
                     ("app choice", self.check_app_choice),
@@ -740,8 +922,18 @@ class _Selftest:
             return f"exits {code} with every proxy set: {err.strip()}"
         if self.recorder.requests:
             return f"a proxy saw {self.recorder.requests!r}"
-        if self.stub.requests != [("GET", "/repos/nifeos/example/installation"),
-                                   ("POST", "/app/installations/7/access_tokens")]:
+        tree_path = ("GET", "/repos/nifeos/example/git/trees/"
+                     + self.stub._branch_sha("main"))
+        expected_requests = [
+            ("GET", "/repos/nifeos/example/installation"),
+            ("POST", "/app/installations/7/access_tokens"),
+            ("GET", "/repos/nifeos/example"),
+            ("GET", "/repos/nifeos/example/branches"),
+            tree_path,
+            ("DELETE", "/installation/token"),
+            ("POST", "/app/installations/7/access_tokens"),
+        ]
+        if self.stub.requests != expected_requests:
             return f"the stub saw {self.stub.requests!r}"
         expected = dict(role_permissions.load()["lane"].permissions)
         if not self.stub.bodies or self.stub.bodies[-1] != {"repositories": ["example"],
@@ -823,6 +1015,7 @@ class _Selftest:
             self.stub.switch = switch
             self.stub.deleted.clear()
             self.stub.minted.clear()
+            self.stub.check_tokens.clear()
             code, out, err = self.run_main(
                 ["token", "--role", "lane", "--repository", "nifeos/example"])
             self.stub.switch = None
@@ -835,14 +1028,24 @@ class _Selftest:
                 return f"{switch}: stdout is {out!r}"
             if word not in err:
                 return f"{switch}: stderr does not name {word}: {err.strip()}"
+            check_tokens = list(self.stub.check_tokens)
+            if not check_tokens:
+                return f"{switch}: no read token was minted"
+            for token in check_tokens:
+                if token not in self.stub.deleted:
+                    return f"{switch}: read token was not revoked"
+            real_deleted = [value for value in self.stub.deleted
+                            if value not in check_tokens]
+            real_minted = [value for value in self.stub.minted
+                           if value not in check_tokens]
             if switch in ("omit-token", "token-crlf", "token-crlf-wide"):
-                if self.stub.deleted:
+                if real_deleted:
                     return f"{switch}: revoked a token it never got"
                 if switch == "omit-token" and "no token to revoke" not in err:
                     return f"{switch}: stderr does not say there was no token: {err.strip()}"
-            elif self.stub.deleted != self.stub.minted:
-                return (f"{switch}: deleted {self.stub.deleted!r}, "
-                        f"minted {self.stub.minted!r}")
+            elif real_deleted != real_minted:
+                return (f"{switch}: deleted {real_deleted!r}, "
+                        f"minted {real_minted!r}")
         return None
 
     def check_github_refuses(self):
@@ -1099,9 +1302,11 @@ class _Selftest:
                 handle.write(json.dumps(entry).encode())
             os.chmod(path, 0o600)
 
+        start_count = self.stub.count()
         code, out, err = self.run_main(argv)
         if code != 0:
             return f"step 1: token exits {code}: {err.strip()}"
+        full_mint = self.stub.count() - start_count
         before = self.stub.count()
         code, again, err = self.run_main(argv, keep_cache=True)
         if code != 0:
@@ -1123,7 +1328,7 @@ class _Selftest:
         code, out, err = self.run_main(argv, keep_cache=True)
         if code != 0:
             return f"step 2: token exits {code}: {err.strip()}"
-        if self.stub.count() - before != 2:
+        if self.stub.count() - before != full_mint:
             return "a token with 300 seconds left was not reminted"
         _path, entry = read_file()
         if entry["expires_at"] <= int(time.time()) + 3000:
@@ -1624,6 +1829,525 @@ class _Selftest:
             code, out, _ = self.run_main(argv, stdin=good)
             if code != 2 or out != want:
                 return f"{argv!r} exits {code} and prints {out!r}"
+        return None
+
+    def check_workflow_gate(self):
+        pin = "0123456789abcdef0123456789abcdef01234567"
+        pin2 = "fedcba9876543210fedcba9876543210fedcba98"
+        caller = _AGENT_REVIEW_CALLER.replace("@PINS@", "@" + pin)
+
+        def workflow(*lines):
+            return "\n".join(lines) + "\n"
+
+        def reset(workflows=None, branches=None):
+            shutil.rmtree(installation_tokens.cache_directory(), ignore_errors=True)
+            self.stub.workflows = dict(workflows or {})
+            self.stub.branches = list(branches) if branches is not None else None
+            self.stub.default_branch = "main"
+            self.stub.switch = None
+            self.stub.check_switch = None
+            self.stub.read_switch = None
+            self.stub.requests.clear()
+            self.stub.bodies.clear()
+            self.stub.deleted.clear()
+            self.stub.minted.clear()
+            self.stub.check_tokens.clear()
+            self.stub.repository = None
+
+        def allowed(label, workflows=None, branches=None):
+            reset(workflows, branches)
+            code, out, err = self.run_main(
+                ["token", "--role", "lane", "--repository", "nifeos/example"])
+            if code != 0:
+                return f"{label}: exits {code}: {err.strip()}"
+            if not self.stub.minted or out != self.stub.minted[-1] + "\n":
+                return f"{label}: stdout is {out!r}, minted {self.stub.minted!r}"
+            expected = dict(role_permissions.load()["lane"].permissions)
+            if not self.stub.bodies or self.stub.bodies[-1] != {
+                    "repositories": ["example"], "permissions": expected}:
+                return f"{label}: last body is {self.stub.bodies[-1:]!r}"
+            if not any(body.get("permissions") == {"contents": "read"}
+                       for body in self.stub.bodies[:-1]):
+                return f"{label}: the read token was not minted with contents: read"
+            if not self.stub.check_tokens:
+                return f"{label}: no read token was minted"
+            for token in self.stub.check_tokens:
+                if token not in self.stub.deleted:
+                    return f"{label}: read token was not revoked"
+            return None
+
+        def refused(label, workflows=None, branches=None, want=(), branch=None, file=None,
+                    check_switch=None, read_switch=None):
+            reset(workflows, branches)
+            self.stub.check_switch = check_switch
+            self.stub.read_switch = read_switch
+            code, out, err = self.run_main(
+                ["token", "--role", "lane", "--repository", "nifeos/example"])
+            if code != 1:
+                return f"{label}: exits {code}, want 1: {err.strip()}"
+            if out:
+                return f"{label}: stdout is {out!r}"
+            if self.cache_files():
+                return f"{label}: cache holds {self.cache_files()!r}"
+            for text in want:
+                if text not in err:
+                    return f"{label}: stderr lacks {text!r}: {err.strip()}"
+            if branch is not None and branch not in err:
+                return f"{label}: stderr lacks branch {branch!r}: {err.strip()}"
+            if file is not None and file not in err:
+                return f"{label}: stderr lacks file {file!r}: {err.strip()}"
+            return None
+
+        def one_file(text, path=".github/workflows/w.yml"):
+            return {"main": {path: text}}
+
+        # 1. Allowed forms.
+        if (detail := allowed("no workflow files", {}, branches=["main", "other"])):
+            return detail
+        safe = one_file(workflow(
+            "permissions: {}",
+            "jobs:",
+            "  a:",
+            "    runs-on: ubuntu-latest",
+            "    permissions:",
+            "      contents: write",
+            "  b:",
+            "    runs-on: ubuntu-latest",
+            "    permissions: read-all",
+            "  c:",
+            "    runs-on: ubuntu-latest",
+            "    permissions: {}",
+            "  call:",
+            "    uses: some-org/shared/.github/workflows/other.yml@" + pin,
+            "    with:",
+            "      bot-paths: |",
+            "        one",
+            "        two",
+            "      folded: >",
+            "        three",
+            "        four",
+            "  analyze:",
+            "    runs-on: ubuntu-latest",
+            "    permissions: {}",
+            "    name: Analyze (${{ matrix.language }})",
+        ))
+        if (detail := allowed("safe workflows", safe)):
+            return detail
+        forms = workflow(
+            "permissions: {}",
+            "on:",
+            "  push:",
+            "    branches: ['**']",
+            "jobs:",
+            "  a:",
+            "    runs-on: ubuntu-latest",
+            "    name: \"a quoted name\"",
+            "    if: github.event_name == 'push'",
+            "      and github.ref == 'refs/heads/main'",
+            "    steps:",
+            "    - run: |",
+            "        echo \"unmatched quote",
+            "        cat <<'EOF'",
+            "        x: \"",
+            "        EOF",
+            "    - - a",
+        )
+        crlf = "permissions: {}\njobs:\n  a:\n    runs-on: ubuntu-latest\n"
+        forms_files = {
+            ".github/workflows/forms.yml": forms,
+            ".github/workflows/crlf.yml": crlf.replace("\n", "\r\n"),
+        }
+        if (detail := allowed("allowed screen forms", {"main": forms_files})):
+            return detail
+
+        # 2. Allowed canonical caller on the default branch and an identical branch.
+        caller_other_job = caller.replace("  agent-review:", "  other-call:")
+        if (detail := allowed(
+                "canonical caller and identical branch",
+                {"main": {".github/workflows/agent-review.yml": caller},
+                 "other": {".github/workflows/other-caller.yml": caller_other_job}},
+                branches=["main", "other"])):
+            return detail
+
+        # 3. Refused as another version.
+        cases = [
+            ("another 40-hex commit",
+             {"main": {".github/workflows/agent-review.yml": caller},
+              "other": {".github/workflows/agent-review.yml":
+                        _AGENT_REVIEW_CALLER.replace("@PINS@", "@" + pin2)}},
+             ["main", "other"], "other", ".github/workflows/agent-review.yml"),
+            ("another with",
+             {"main": {".github/workflows/agent-review.yml": caller},
+              "other": {".github/workflows/agent-review.yml":
+                        caller.replace("${{ inputs.pull-request || 0 }}", "0")}},
+             ["main", "other"], "other", ".github/workflows/agent-review.yml"),
+            ("an extra job key",
+             {"main": {".github/workflows/agent-review.yml": caller},
+              "other": {".github/workflows/agent-review.yml":
+                        caller.replace("    with:\n", "    timeout-minutes: 5\n    with:\n")}},
+             ["main", "other"], "other", ".github/workflows/agent-review.yml"),
+            ("a wider permission",
+             {"main": {".github/workflows/agent-review.yml": caller},
+              "other": {".github/workflows/agent-review.yml":
+                        caller.replace("  statuses: write\n",
+                                       "  statuses: write\n  checks: write\n")}},
+             ["main", "other"], "other", ".github/workflows/agent-review.yml"),
+            ("the only candidate at @v41",
+             {"main": {".github/workflows/agent-review.yml":
+                       _AGENT_REVIEW_CALLER.replace("@PINS@", "@v41")}},
+             None, "main", ".github/workflows/agent-review.yml"),
+            ("a local path",
+             one_file(_AGENT_REVIEW_CALLER.replace(
+                 "@PINS@", "@" + pin).replace(
+                     "partsfoundry/crate-workflows/.github/workflows/agent-review.yml@" + pin,
+                     "./.github/workflows/agent-review.yml@" + pin),
+                 ".github/workflows/agent-review.yml"),
+             None, "main", ".github/workflows/agent-review.yml"),
+            ("another repository's path",
+             one_file(caller.replace(
+                 "partsfoundry/crate-workflows/.github/workflows/agent-review.yml",
+                 "other/repo/.github/workflows/agent-review.yml"),
+                 ".github/workflows/agent-review.yml"),
+             None, "main", ".github/workflows/agent-review.yml"),
+            ("two candidates on the default branch",
+             {"main": {".github/workflows/agent-review.yml":
+                       caller + "  second-review:\n"
+                       "    uses: partsfoundry/crate-workflows/.github/workflows/"
+                       "agent-review.yml@" + pin + "\n"}},
+             None, "main", ".github/workflows/agent-review.yml"),
+            ("a candidate when the default branch has none",
+             {"main": {".github/workflows/safe.yml": workflow(
+                 "permissions: {}", "jobs:", "  a:", "    runs-on: ubuntu-latest")},
+              "other": {".github/workflows/agent-review.yml": caller}},
+             ["main", "other"], "other", ".github/workflows/agent-review.yml"),
+        ]
+        for label, files, branches, branch, path in cases:
+            detail = refused(label, files, branches,
+                             want=["another version of the agent review job"],
+                             branch=branch, file=path)
+            if detail:
+                return detail
+
+        # 4. Refused by name, with permissions: {}.
+        def named(name_line):
+            return one_file(workflow(
+                "permissions: {}",
+                "jobs:",
+                "  a:",
+                "    runs-on: ubuntu-latest",
+                name_line,
+            ))
+
+        for label, line, reason in [
+            ("quoted mixed case", '    name: "Agent Review"',
+             "job 'a' is named agent review"),
+            ("github expression", "    name: ${{ github.event.pull_request.title }}",
+             "job 'a' has a name a pull request can change"),
+            ("agent review expression", "    name: ${{ 'agent review' }}",
+             "job 'a' has a name a pull request can change"),
+            ("matrix expression", "    name: ${{ matrix.job }}",
+             "job 'a' has a name a pull request can change"),
+            ("quoted braces expression", "    name: ${{ 'a}}' && 'agent review' }}",
+             "job 'a' has a name a pull request can change"),
+        ]:
+            if (detail := refused(label, named(line), want=[reason],
+                                  branch="main", file=".github/workflows/w.yml")):
+                return detail
+        deeper = one_file(workflow(
+            "permissions: {}",
+            "jobs:",
+            "  a:",
+            "    runs-on: ubuntu-latest",
+            "    name: agent",
+            "      review",
+        ))
+        if (detail := refused("name continued deeper", deeper,
+                              want=["does not end on its own line"],
+                              branch="main", file=".github/workflows/w.yml")):
+            return detail
+
+        # 5. Refused by permission.
+        permission_cases = [
+            ("statuses write", workflow(
+                "permissions: {}", "jobs:", "  a:", "    runs-on: ubuntu-latest",
+                "    permissions:", "      statuses: write"), ["statuses: write"]),
+            ("checks write", workflow(
+                "permissions: {}", "jobs:", "  a:", "    runs-on: ubuntu-latest",
+                "    permissions:", "      checks: write"), ["checks: write"]),
+            ("write-all", workflow(
+                "permissions: write-all", "jobs:", "  a:", "    runs-on: ubuntu-latest"),
+             ["write-all"]),
+            ("inherited statuses write", workflow(
+                "permissions:", "  statuses: write", "jobs:", "  a:",
+                "    runs-on: ubuntu-latest"), ["statuses: write"]),
+            ("no permissions", workflow(
+                "jobs:", "  a:", "    runs-on: ubuntu-latest"),
+             ["job 'a' names no permissions"]),
+        ]
+        for label, text, reasons in permission_cases:
+            if (detail := refused(label, one_file(text), want=reasons,
+                                  branch="main", file=".github/workflows/w.yml")):
+                return detail
+
+        # 6. Refused by parse.
+        screen_files = [
+            ("env quote", workflow(
+                "permissions: {}", "jobs:", "  a:", "    env:", "      X: \"",
+                "x:", "  \"", "    permissions: write-all")),
+            ("env flow", workflow(
+                "permissions: {}", "jobs:", "  a:", "    env: {A: \"1\",",
+                "x: \"2\"}", "    permissions: write-all")),
+        ]
+        for label, text in screen_files:
+            if (detail := refused(label, one_file(text), want=["screen"],
+                                  branch="main", file=".github/workflows/w.yml")):
+                return detail
+        for label, char in (("carriage return", "\r"),
+                            ("U+0085", "\u0085"),
+                            ("U+2028", "\u2028")):
+            text = ("permissions: {}\njobs:\n  a:\n    # note" + char
+                    + "    permissions: write-all\n")
+            if (detail := refused(label, one_file(text), want=["screen"],
+                                  branch="main", file=".github/workflows/w.yml")):
+                return detail
+        parse_cases = [
+            ("anchor", one_file(workflow(
+                "permissions: {}", "jobs:", "  a:", "    runs-on: ubuntu-latest",
+                "    x: &anchor"))),
+            ("alias", one_file(workflow(
+                "permissions: {}", "jobs:", "  a:", "    runs-on: ubuntu-latest",
+                "    x: *alias"))),
+            ("tag", one_file(workflow(
+                "permissions: {}", "jobs:", "  a:", "    runs-on: ubuntu-latest",
+                "    x: !tag"))),
+            ("duplicate key", one_file(workflow(
+                "permissions: {}", "jobs:", "  a:", "    runs-on: ubuntu-latest",
+                "    runs-on: ubuntu-latest"))),
+            ("tab", one_file(workflow(
+                "permissions:\t{}", "jobs:", "  a:", "    runs-on: ubuntu-latest"))),
+            ("byte order mark", one_file("\ufeff" + workflow(
+                "permissions: {}", "jobs:", "  a:", "    runs-on: ubuntu-latest"))),
+            ("block scalar digit", one_file(workflow(
+                "permissions: {}", "jobs:", "  a:", "    runs-on: |2",
+                "      ubuntu-latest"))),
+            ("unterminated quote", one_file(workflow(
+                "permissions: {}", "jobs:", "  a:", "    runs-on: ubuntu-latest",
+                "    name: \"abc"))),
+            ("quote in flow", one_file(workflow(
+                "on: [a\", \"] #", "permissions: {}", "jobs:", "  a:",
+                "    runs-on: ubuntu-latest"))),
+            ("plain value with colon", one_file(workflow(
+                "permissions: {}", "jobs:", "  a:", "    runs-on: a: b"))),
+            ("document marker", one_file("---\n" + workflow(
+                "permissions: {}", "jobs:", "  a:", "    runs-on: ubuntu-latest"))),
+            ("with mapping", one_file(workflow(
+                "permissions: {}", "jobs:", "  agent-review:",
+                "    uses: partsfoundry/crate-workflows/.github/workflows/"
+                "agent-review.yml@" + pin,
+                "    with:", "      pull-request: {a: b}"))),
+            ("with block scalar", one_file(workflow(
+                "permissions: {}", "jobs:", "  agent-review:",
+                "    uses: partsfoundry/crate-workflows/.github/workflows/"
+                "agent-review.yml@" + pin,
+                "    with:", "      pull-request: |", "        value"))),
+            ("permission level", one_file(workflow(
+                "permissions: {}", "jobs:", "  a:", "    runs-on: ubuntu-latest",
+                "    permissions:", "      statuses: admin"))),
+        ]
+        for label, files in parse_cases:
+            if (detail := refused(label, files, branch="main",
+                                  file=".github/workflows/w.yml")):
+                return detail
+        one = one_file(workflow(
+            "permissions: {}", "jobs:", "  a:", "    runs-on: ubuntu-latest"))
+        if (detail := refused("not UTF-8", one, read_switch="not-utf8",
+                              want=["not UTF-8"], branch="main",
+                              file=".github/workflows/w.yml")):
+            return detail
+        if (detail := refused("blob not base64", one, read_switch="bad-base64",
+                              want=["not base64"], branch="main",
+                              file=".github/workflows/w.yml")):
+            return detail
+        six = [
+            ("flow job", workflow(
+                "permissions: {}", "jobs:",
+                "  a: {runs-on: ubuntu-latest, permissions: write-all, "
+                "steps: [{run: 'true'}]}")),
+            ("flow jobs", workflow(
+                "permissions: {}",
+                "jobs: {a: {runs-on: ubuntu-latest, permissions: write-all, "
+                "steps: [{run: 'true'}]}}")),
+            ("whole flow", "{permissions: {}, jobs: {a: {runs-on: ubuntu-latest, "
+             "permissions: write-all, steps: [{run: 'true'}]}}}\n"),
+            ("JSON one line", '{"permissions": {"statuses": "write"}, "jobs": '
+             '{"a": {"runs-on": "ubuntu-latest", "steps": [{"run": "true"}]}}}\n'),
+            ("indented top", workflow(
+                "  permissions: {}", "  jobs:", "    a:",
+                "      runs-on: ubuntu-latest", "      permissions: write-all",
+                "      steps:", "        - run: 'true'")),
+            ("flow job after id", workflow(
+                "permissions: {}", "jobs:", "  a:",
+                "    {runs-on: ubuntu-latest, permissions: write-all, "
+                "steps: [{run: 'true'}]}")),
+        ]
+        for label, text in six:
+            if (detail := refused(label, one_file(text), branch="main",
+                                  file=".github/workflows/w.yml")):
+                return detail
+
+        # 7. Refused by read.
+        good = one_file(workflow(
+            "permissions: {}", "jobs:", "  a:", "    runs-on: ubuntu-latest"))
+        for label, switch, want, branch, path in [
+            ("repository 500", "repository500", ["nifeos/example"], None, None),
+            ("branches 500", "branches500", ["nifeos/example"], None, None),
+            ("branches malformed", "branches-malformed", ["nifeos/example"], None, None),
+            ("tree 500", "tree500", [], "main", None),
+            ("tree malformed", "tree-malformed", [], "main", None),
+            ("tree truncated", "tree-truncated", [], "main", None),
+            ("github blob", "github-blob", [], "main", ".github"),
+            ("workflows blob", "workflows-blob", [], "main", ".github/workflows"),
+            ("entry tree", "entry-tree", [], "main", ".github/workflows/w.yml"),
+            ("entry symlink", "entry-symlink", [], "main", ".github/workflows/w.yml"),
+            ("blob 500", "blob500", [], "main", ".github/workflows/w.yml"),
+        ]:
+            if (detail := refused(label, good, want=want, branch=branch, file=path,
+                                  read_switch=switch)):
+                return detail
+
+        # 8. Refused by the read token.
+        for label, switch, word in (
+                ("widened read token", "administration", "permissions"),
+                ("two repositories", "two-repositories", "repositories")):
+            reset({})
+            self.stub.check_switch = switch
+            code, out, err = self.run_main(
+                ["token", "--role", "lane", "--repository", "nifeos/example"])
+            if code != 1 or out or self.cache_files():
+                return f"{label}: exits {code}, stdout {out!r}: {err.strip()}"
+            if word not in err:
+                return f"{label}: stderr lacks {word!r}: {err.strip()}"
+            if len(self.stub.bodies) != 1 or len(self.stub.minted) != 1:
+                return f"{label}: a real token was minted"
+            if not self.stub.check_tokens or any(
+                    token not in self.stub.deleted for token in self.stub.check_tokens):
+                return f"{label}: the read token was not revoked"
+        reset({})
+        self.stub.check_switch = "delete307"
+        self.recorder.requests.clear()
+        code, out, err = self.run_main(
+            ["token", "--role", "lane", "--repository", "nifeos/example"])
+        if code != 1 or out or self.cache_files():
+            return f"delete307 read token: exits {code}, stdout {out!r}: {err.strip()}"
+        if "307" not in err and "redirect" not in err:
+            return f"delete307 read token: stderr lacks the redirect: {err.strip()}"
+        if len(self.stub.bodies) != 1 or len(self.stub.minted) != 1:
+            return "delete307 read token: a real token was minted"
+        if self.recorder.requests:
+            return "delete307 read token: the redirect was followed"
+        bad = one_file(workflow(
+            "permissions: {}", "jobs:", "  a:", "    runs-on: ubuntu-latest",
+            "    permissions:", "      statuses: write"))
+        reset(bad)
+        self.stub.check_switch = "delete307"
+        code, out, err = self.run_main(
+            ["token", "--role", "lane", "--repository", "nifeos/example"])
+        if code != 1 or out or self.cache_files():
+            return f"refusal with delete307: exits {code}, stdout {out!r}: {err.strip()}"
+        if "statuses: write" not in err or "main" not in err:
+            return f"refusal with delete307 did not raise the refusal: {err.strip()}"
+        if "redirect" in err:
+            return f"refusal with delete307 raised the revocation: {err.strip()}"
+
+        # 9. Roles without contents write are not checked.
+        bad_branch = one_file(workflow(
+            "permissions: {}", "jobs:", "  a:", "    runs-on: ubuntu-latest",
+            "    permissions:", "      statuses: write"))
+        for role in ("pull-request-reviewer", "github-reads", "repo-owner", "intake"):
+            reset(bad_branch)
+            code, out, err = self.run_main(
+                ["token", "--role", role, "--repository", "nifeos/example"])
+            if code != 0:
+                return f"{role}: exits {code}: {err.strip()}"
+            if not self.stub.minted or out != self.stub.minted[-1] + "\n":
+                return f"{role}: stdout is {out!r}"
+            for method, path in self.stub.requests:
+                if (path == "/repos/nifeos/example" or path.endswith("/branches")
+                        or "/git/trees/" in path or "/git/blobs/" in path):
+                    return f"{role}: the stub saw a check request {method} {path}"
+            if self.stub.check_tokens:
+                return f"{role}: a read token was minted"
+
+        # 10. Refused by the time limit.
+        reset(good)
+        config = dataclasses.replace(installation_tokens.load_config(), api=self.stub.url)
+        saved_limit = installation_tokens.CHECK_LIMIT
+        saved_monotonic = time.monotonic
+        calls = {"n": 0}
+
+        def monotonic():
+            calls["n"] += 1
+            return 0.0 if calls["n"] <= 3 else 100.0
+
+        installation_tokens.CHECK_LIMIT = 1
+        time.monotonic = monotonic
+        try:
+            try:
+                installation_tokens.mint("lane", "nifeos/example", config=config, now=None)
+            except MintError as error:
+                message = str(error)
+            except Exception as error:  # noqa: BLE001 - the check judges the type
+                return f"time limit: raised {type(error).__name__}: {error}"
+            else:
+                return "time limit: mint did not refuse"
+        finally:
+            installation_tokens.CHECK_LIMIT = saved_limit
+            time.monotonic = saved_monotonic
+        for text in ("nifeos/example", "main", "1"):
+            if text not in message:
+                return f"time limit: message lacks {text!r}: {message}"
+        if (not self.stub.check_tokens
+                or any(token not in self.stub.deleted for token in self.stub.check_tokens)):
+            return "time limit: the read token was not revoked"
+        if len(self.stub.bodies) != 1 or len(self.stub.minted) != 1:
+            return "time limit: a real token was minted"
+        if self.cache_files():
+            return f"time limit: cache holds {self.cache_files()!r}"
+
+        # 11. Allowed after a slow check.
+        reset(good)
+        config = dataclasses.replace(installation_tokens.load_config(), api=self.stub.url)
+        original_check = installation_tokens._workflow_check
+        real_time = time.time
+        flag = {"set": False}
+
+        def wrapped(*args, **kwargs):
+            result = original_check(*args, **kwargs)
+            flag["set"] = True
+            return result
+
+        def fake_time():
+            return real_time() - 200 if not flag["set"] else real_time()
+
+        installation_tokens._workflow_check = wrapped
+        time.time = fake_time
+        try:
+            try:
+                token = installation_tokens.mint("lane", "nifeos/example",
+                                                 config=config, now=None)
+            except Exception as error:  # noqa: BLE001 - the check reports any failure
+                return f"slow check: mint raised {type(error).__name__}: {error}"
+        finally:
+            installation_tokens._workflow_check = original_check
+            time.time = real_time
+        if not flag["set"]:
+            return "slow check: the check did not run"
+        if not token.value or token.value not in self.stub.minted:
+            return "slow check: did not return the real token"
+        expected = dict(role_permissions.load()["lane"].permissions)
+        if len(self.stub.bodies) < 2 or self.stub.bodies[-1] != {
+                "repositories": ["example"], "permissions": expected}:
+            return "slow check: the real mint body is not the row's"
         return None
 
     def check_no_secret(self):

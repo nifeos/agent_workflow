@@ -50,6 +50,31 @@ configuration, key or request. `revoke` asks GitHub to revoke a token and then r
 cache alone for the token it returns. It is for a caller that revokes what it mints, because every
 session of the same user shares a cached token.
 
+THE WORKFLOW CHECK. Before minting a writing role's token (a row whose `permissions` hold
+`contents = "write"`), `mint` reads the workflow files on every branch of the repository through a
+read-only installation token minted with `contents: read` and revoked after the check, and refuses
+with `MintError` while a branch holds another version of the agent review job, another job named
+`agent review` or with a name a pull request can change, or any other job with `statuses: write`
+or `checks: write`. A read that fails is a refusal; a refusal names the branch and the file.
+Roles without contents write are not checked, and a cached token is served without a check. The
+read uses `GET /repos/<owner>/<name>` for `default_branch`, the branch list in pages of
+`BRANCH_PAGE`, the root tree, the `.github` tree and the `.github/workflows` tree (trees and blobs
+cached by SHA within one check), and reads every `.yml` or `.yaml` entry directly under
+`.github/workflows`. A workflow file is screened line by line for YAML constructs a line-skipping
+reader cannot judge, then read for top-level `permissions:` and `jobs:`, and each job's `name:`,
+`uses:`, `permissions:` and (for a candidate whose `uses` names `agent-review.yml`) `with:`. A job's
+effective permissions are its own `permissions:` when it has one, else the workflow's; a job with
+neither is refused. The default branch's single candidate whose `uses` is
+`AGENT_REVIEW_WORKFLOW` pinned to 40 lowercase hex and whose keys are a subset of `uses`, `with`
+and `permissions` is the canonical agent review job; every other candidate on every branch must
+equal its snapshot (its `uses`, its `with` mapping and its effective permissions), and a job that
+is not the agent review job is refused when it grants `statuses: write`, `checks: write` or
+`write-all`. `_workflow_check` has a time limit of `CHECK_LIMIT` seconds by `time.monotonic()`,
+tested before each request; past it the check refuses, naming the repository, the branch it had
+reached and the limit. After the check, `mint` signs a new JWT and takes a new `now` for the real
+mint when the caller gave none. The read token is never cached, and no token, JWT or key is ever in
+a message.
+
 ERRORS. `ConfigError` is a usage or configuration fault: `script/installation_token` exits 2.
 `CacheError`, a `ConfigError`, is a cache file that cannot be removed; it carries `status`,
 GitHub's answer to a revocation that came first. `MintError` is a refusal or a wider grant: it
@@ -81,12 +106,34 @@ response: it refuses a token whose reported grant is wider than asked, and canno
 GitHub does not report. The work-tree rule judges the resolved path's name, not the open file, so a
 directory renamed between `realpath` and `open` is not seen; the mode and owner rules judge the
 open file.
-The names are provisional (nifeos/record:design/naming.md).
+The workflow check has these limits. A branch pushed while a token lives is not seen until the
+next mint (at most an hour). A token minted with `workflows=True` can push a workflow file, so its
+holder can add a job that reports `agent review` while the token lives, and the check does not
+guard against that holder. A branch created or changed between the branch list and the tree read is
+not seen. A branch that adopts the caller before the default branch has it, or that moves its pin,
+stops every writing token for that repository until it merges or is deleted. A cached token is
+served without a check. The screen and reader refuse YAML outside their subset (among others a
+quoted scalar or flow collection over two lines, a tab anywhere, and a further line of a plain
+scalar that starts with a quote or `&`), so a repository whose workflow uses such a form is refused
+a writing token. The screen is a subset check, not a YAML parser, and GitHub's own reader was not
+compared with it. A job name with an expression is refused when it names `github.` or `inputs.`,
+or when it can become `agent review`. The measured refused repositories are nifeos/nife (an
+expression in a job name, and the time limit), nifeos/basalt (an expression in a job name),
+nifeos/ext4 (three workflow files name no permissions) and partsfoundry/crate-workflows (an
+expression in a job name, seven jobs that name no permissions, and a local caller of
+`agent-review.yml`), and a writing role gets no token there until it is cleared. The check makes up
+to three tree requests for each branch, cached by SHA within the check, and one blob request for
+each distinct workflow file, against the installation's rate limit. nifeos/nife's 110 branches give
+219 tree and 418 blob requests, about 67 seconds, over `CHECK_LIMIT = 60`, so nifeos/nife is
+refused by the limit too. The read token may live until its expiry if its revocation fails after a
+refusal. The check and the mint are not atomic. The names are provisional
+(nifeos/record:design/naming.md).
 """
 
 from __future__ import annotations
 
 import base64
+import binascii
 import datetime
 import errno
 import hashlib
@@ -115,6 +162,20 @@ CACHE_MARGIN = 600          # a cached token is used only with more than this ma
 CACHE_NAME = re.compile(r"^[0-9a-f]{64}\.json$")
 CACHE_LIMIT = 65536         # bytes read from one cache file at most
 
+AGENT_REVIEW_WORKFLOW = "partsfoundry/crate-workflows/.github/workflows/agent-review.yml"
+WORKFLOW_DIR = ".github/workflows"
+REPORT_PERMISSIONS = ("statuses", "checks")
+CHECK_PERMISSIONS = {"contents": "read"}
+BRANCH_PAGE = 100
+CHECK_LIMIT = 60
+
+_HEX40 = re.compile(r"^[0-9a-fA-F]{40}$")
+_KEY = re.compile(r"([A-Za-z0-9_][A-Za-z0-9_./-]*):(?= |$)")
+_CONTROL = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f\u2028\u2029\ufeff]")
+_DOUBLE_QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
+_SINGLE_QUOTED = re.compile(r"'(?:[^']|'')*'")
+_CANONICAL_USES = re.compile(re.escape(AGENT_REVIEW_WORKFLOW) + r"@[0-9a-f]{40}")
+
 
 class ConfigError(Exception):
     """A usage or configuration fault: the caller exits 2."""
@@ -131,6 +192,15 @@ class CacheError(ConfigError):
     def __init__(self, message, status=None):
         super().__init__(message)
         self.status = status
+
+
+class _WorkflowSyntaxError(Exception):
+    """A workflow file the screen or reader cannot judge safely, naming its line."""
+
+    def __init__(self, line, reason):
+        super().__init__(f"line {line}: {reason}")
+        self.line = line
+        self.reason = reason
 
 
 @dataclass(frozen=True)
@@ -418,6 +488,902 @@ def _differences(body, permissions, repository, now):
     return differences
 
 
+def _indent(line):
+    """The number of leading spaces of `line`."""
+    return len(line) - len(line.lstrip(" "))
+
+
+def _blank_or_comment(line):
+    """Whether `line` is blank or a comment."""
+    stripped = line.lstrip(" ")
+    return stripped == "" or stripped.startswith("#")
+
+
+def _clean_tail(tail):
+    """Whether `tail` is only spaces, or spaces and a `#` comment, to the end."""
+    if tail.strip(" ") == "":
+        return True
+    return tail.startswith(" ") and tail.lstrip(" ").startswith("#")
+
+
+def _key_at(line, col):
+    """The `(key, value)` of a key line at column `col`, or `None`; a comment value is empty."""
+    if _indent(line) != col:
+        return None
+    rest = line[col:]
+    match = _KEY.match(rest)
+    if not match:
+        return None
+    raw = rest[match.end():]
+    value = raw.lstrip(" ")
+    if value.startswith("#"):
+        value = ""
+    return match.group(1), value
+
+
+def _scan_flow(value, number):
+    """Check one line's flow collection; return the index after its closing bracket."""
+    stack = []
+    i = 0
+    n = len(value)
+    node_start = True
+    while i < n:
+        if node_start:
+            while i < n and value[i] == " ":
+                i += 1
+            if i >= n:
+                raise _WorkflowSyntaxError(number, "the screen refuses a flow collection")
+            if value[i] in "\"'":
+                pattern = _DOUBLE_QUOTED if value[i] == '"' else _SINGLE_QUOTED
+                match = pattern.match(value, i)
+                if not match:
+                    raise _WorkflowSyntaxError(number, "the screen refuses a flow collection")
+                i = match.end()
+                while i < n and value[i] == " ":
+                    i += 1
+                if i >= n or value[i] not in ",]}:":
+                    raise _WorkflowSyntaxError(number, "the screen refuses a flow collection")
+                node_start = False
+                continue
+            node_start = False
+        ch = value[i]
+        if ch in "\"'":
+            raise _WorkflowSyntaxError(number, "the screen refuses a flow collection")
+        if ch in "&*!|>%@`?#":
+            raise _WorkflowSyntaxError(number, "the screen refuses a flow collection")
+        if ch in "[{":
+            stack.append("]" if ch == "[" else "}")
+            i += 1
+            node_start = True
+            continue
+        if ch in "]}":
+            if not stack or stack[-1] != ch:
+                raise _WorkflowSyntaxError(number, "the screen refuses a flow collection")
+            stack.pop()
+            i += 1
+            if not stack:
+                return i
+            node_start = False
+            continue
+        if ch == ",":
+            i += 1
+            node_start = True
+            continue
+        if ch == ":" and i + 1 < n and value[i + 1] == " ":
+            i += 1
+            node_start = True
+            continue
+        i += 1
+        node_start = False
+    raise _WorkflowSyntaxError(number, "the screen refuses a flow collection")
+
+
+def _screen_workflow(text):
+    """Refuse any workflow line whose YAML the reader could not skip safely; else None."""
+    text = text.replace("\r\n", "\n")
+    block_column = None
+    for number, line in enumerate(text.split("\n"), 1):
+        if _CONTROL.search(line):
+            raise _WorkflowSyntaxError(number, "the screen refuses a control character")
+        if block_column is not None:
+            if line.strip(" ") == "" or _indent(line) > block_column:
+                continue
+            block_column = None
+        if line.strip(" ") == "" or line.lstrip(" ").startswith("#"):
+            continue
+        if line.startswith("---") or line.startswith("..."):
+            raise _WorkflowSyntaxError(number, "the screen refuses a document marker")
+        indent = _indent(line)
+        col = indent
+        owner = indent
+        while True:
+            rest = line[col:]
+            if rest.startswith("- "):
+                dash_col = col
+                col += 1
+                while col < len(line) and line[col] == " ":
+                    col += 1
+                owner = dash_col
+                continue
+            if rest == "-":
+                owner = col
+                col = len(line)
+            break
+        rest = line[col:]
+        if rest == "" or rest.startswith("#"):
+            continue
+        match = _KEY.match(rest)
+        if match:
+            owner = col
+            value = rest[match.end():].lstrip(" ")
+        else:
+            value = rest
+        if value == "" or value.startswith("#"):
+            continue
+        first = value[0]
+        if first in "|>":
+            tail = value[1:]
+            if tail[:1] in ("+", "-"):
+                tail = tail[1:]
+            if not _clean_tail(tail):
+                raise _WorkflowSyntaxError(number, "the screen refuses a block scalar header")
+            block_column = owner
+            continue
+        if first in "\"'":
+            pattern = _DOUBLE_QUOTED if first == '"' else _SINGLE_QUOTED
+            match = pattern.match(value)
+            if not match or not _clean_tail(value[match.end():]):
+                raise _WorkflowSyntaxError(number, "the screen refuses a quoted scalar")
+            continue
+        if first in "[{":
+            end = _scan_flow(value, number)
+            if not _clean_tail(value[end:]):
+                raise _WorkflowSyntaxError(number, "the screen refuses a flow collection")
+            continue
+        if first in "]}&*!%@`,":
+            raise _WorkflowSyntaxError(number, "the screen refuses a plain scalar")
+        if first in "?:-" and (len(value) == 1 or value[1] == " "):
+            raise _WorkflowSyntaxError(number, "the screen refuses a plain scalar")
+        before = value.split(" #", 1)[0].rstrip(" ")
+        if ": " in before or before.endswith(":"):
+            raise _WorkflowSyntaxError(number, "the screen refuses a plain scalar")
+    return None
+
+
+def _parse_scalar(value, number):
+    """Read one scalar value the reader accepts; refuse block scalars and flow collections."""
+    if value[:1] in ("|", ">"):
+        raise _WorkflowSyntaxError(number, "a block scalar is refused here")
+    if value[:1] in ("[", "{"):
+        raise _WorkflowSyntaxError(number, "a flow collection is refused here")
+    if value[:1] in ("\"", "'"):
+        pattern = _DOUBLE_QUOTED if value[0] == '"' else _SINGLE_QUOTED
+        match = pattern.match(value)
+        if not match or not _clean_tail(value[match.end():]):
+            raise _WorkflowSyntaxError(number, "a malformed quoted scalar")
+        inner = match.group(0)[1:-1]
+        if value[0] == "'":
+            return inner.replace("''", "'")
+        out = []
+        i = 0
+        while i < len(inner):
+            ch = inner[i]
+            if ch == "\\":
+                i += 1
+                if i >= len(inner) or inner[i] not in ('"', "\\"):
+                    raise _WorkflowSyntaxError(number, "an escape in a double-quoted scalar is refused")
+                out.append(inner[i])
+                i += 1
+            else:
+                out.append(ch)
+                i += 1
+        return "".join(out)
+    return value.split(" #", 1)[0].strip(" ")
+
+
+def _read_flow_token(text, pos, number, stop_chars):
+    """Read one quoted or plain token of a one-line flow mapping."""
+    n = len(text)
+    if pos >= n:
+        raise _WorkflowSyntaxError(number, "a malformed flow mapping")
+    if text[pos] in "\"'":
+        pattern = _DOUBLE_QUOTED if text[pos] == '"' else _SINGLE_QUOTED
+        match = pattern.match(text, pos)
+        if not match:
+            raise _WorkflowSyntaxError(number, "a malformed flow mapping")
+        token = _parse_scalar(text[pos:match.end()], number)
+        return token, match.end()
+    if text[pos] in "[{":
+        raise _WorkflowSyntaxError(number, "a flow collection is refused here")
+    start = pos
+    while pos < n and text[pos] not in stop_chars:
+        if text[pos] in "[]{}":
+            raise _WorkflowSyntaxError(number, "a flow collection is refused here")
+        pos += 1
+    token = text[start:pos].strip(" ")
+    if not token:
+        raise _WorkflowSyntaxError(number, "a malformed flow mapping")
+    return token, pos
+
+
+def _parse_flow_mapping(collection, number):
+    """Parse a one-line flow mapping of permission keys to levels."""
+    if not (collection.startswith("{") and collection.endswith("}")):
+        raise _WorkflowSyntaxError(number, "a flow mapping is not a mapping")
+    inner = collection[1:-1]
+    result = {}
+    pos = 0
+    n = len(inner)
+    while pos < n and inner[pos] == " ":
+        pos += 1
+    if pos >= n:
+        return result
+    while True:
+        while pos < n and inner[pos] == " ":
+            pos += 1
+        if pos >= n:
+            raise _WorkflowSyntaxError(number, "a malformed flow mapping")
+        key, pos = _read_flow_token(inner, pos, number, ":")
+        while pos < n and inner[pos] == " ":
+            pos += 1
+        if pos >= n or inner[pos] != ":":
+            raise _WorkflowSyntaxError(number, "a malformed flow mapping")
+        pos += 1
+        while pos < n and inner[pos] == " ":
+            pos += 1
+        if pos >= n:
+            raise _WorkflowSyntaxError(number, "a malformed flow mapping")
+        level, pos = _read_flow_token(inner, pos, number, ",")
+        if key in result:
+            raise _WorkflowSyntaxError(number, f"duplicate permission {key!r}")
+        if level not in ("read", "write", "none"):
+            raise _WorkflowSyntaxError(number, f"permission level {level!r} is refused")
+        result[key] = level
+        while pos < n and inner[pos] == " ":
+            pos += 1
+        if pos >= n:
+            break
+        if inner[pos] != ",":
+            raise _WorkflowSyntaxError(number, "a malformed flow mapping")
+        pos += 1
+        while pos < n and inner[pos] == " ":
+            pos += 1
+        if pos >= n:
+            break
+    return result
+
+
+def _parse_permissions_value(value, number):
+    """A permissions value written on its own line: {}, read-all, write-all or a flow mapping."""
+    if value[:1] in ("[", "{"):
+        end = _scan_flow(value, number)
+        if not _clean_tail(value[end:]):
+            raise _WorkflowSyntaxError(number, "a malformed permissions value")
+        return _parse_flow_mapping(value[:end], number)
+    text = _parse_scalar(value, number)
+    if text == "read-all":
+        return {"*": "read"}
+    if text == "write-all":
+        return {"*": "write"}
+    raise _WorkflowSyntaxError(number, "a permissions value is not {}, read-all, write-all or a mapping")
+
+
+def _parse_block_permissions(lines, i, key_col):
+    """A block permissions mapping after line `i`; return (permissions, next index)."""
+    perms = {}
+    j = i + 1
+    entry_col = None
+    while j < len(lines):
+        line = lines[j]
+        if _blank_or_comment(line):
+            j += 1
+            continue
+        ind = _indent(line)
+        if ind <= key_col:
+            break
+        if entry_col is None:
+            entry_col = ind
+        if ind != entry_col:
+            raise _WorkflowSyntaxError(j + 1, "unexpected indentation")
+        if line[entry_col:].startswith("- "):
+            raise _WorkflowSyntaxError(j + 1, "a permissions entry is not key: value")
+        keyval = _key_at(line, entry_col)
+        if keyval is None:
+            raise _WorkflowSyntaxError(j + 1, "a permissions entry is not key: value")
+        key, value = keyval
+        if value == "":
+            raise _WorkflowSyntaxError(j + 1, "a permissions entry is not key: value")
+        if key in perms:
+            raise _WorkflowSyntaxError(j + 1, f"duplicate permission {key!r}")
+        level = _parse_scalar(value, j + 1)
+        if level not in ("read", "write", "none"):
+            raise _WorkflowSyntaxError(j + 1, f"permission level {level!r} is refused")
+        perms[key] = level
+        j += 1
+    if not perms:
+        raise _WorkflowSyntaxError(i + 1, "permissions: has no value")
+    return perms, j
+
+
+def _skip_key(lines, i, col, has_value):
+    """Skip a key's block; return the index of the first line after it."""
+    j = i + 1
+    while j < len(lines):
+        line = lines[j]
+        if _blank_or_comment(line):
+            j += 1
+            continue
+        ind = _indent(line)
+        if ind > col:
+            j += 1
+            continue
+        if not has_value and ind == col and line[col:].startswith("- "):
+            j += 1
+            continue
+        break
+    return j
+
+
+def _check_no_deeper(lines, i, col):
+    """Refuse a scalar line that a following, deeper non-blank, non-comment line continues."""
+    j = i + 1
+    while j < len(lines):
+        line = lines[j]
+        if _blank_or_comment(line):
+            j += 1
+            continue
+        if _indent(line) > col:
+            raise _WorkflowSyntaxError(j + 1, "a scalar does not end on its own line")
+        break
+
+
+def _parse_with_block(value, following, key_col, key_line):
+    """A candidate job's with: value: {} or a block mapping of one-line scalar values."""
+    if value != "":
+        for offset, line in enumerate(following):
+            if not _blank_or_comment(line):
+                raise _WorkflowSyntaxError(key_line + 2 + offset, "unexpected indentation")
+        if value[:1] in ("[", "|", ">", "\"", "'"):
+            raise _WorkflowSyntaxError(key_line + 1, "with: is not {} or a block mapping")
+        if value[:1] != "{":
+            raise _WorkflowSyntaxError(key_line + 1, "with: is not {} or a block mapping")
+        end = _scan_flow(value, key_line + 1)
+        if not _clean_tail(value[end:]):
+            raise _WorkflowSyntaxError(key_line + 1, "with: is not {} or a block mapping")
+        collection = value[:end]
+        if collection[1:-1].strip(" ") != "":
+            raise _WorkflowSyntaxError(key_line + 1, "with: is not {} or a block mapping")
+        return {}
+    result = {}
+    entry_col = None
+    for offset, line in enumerate(following):
+        number = key_line + 2 + offset
+        if _blank_or_comment(line):
+            continue
+        ind = _indent(line)
+        if ind <= key_col:
+            raise _WorkflowSyntaxError(number, "unexpected indentation")
+        if entry_col is None:
+            entry_col = ind
+        if ind != entry_col:
+            raise _WorkflowSyntaxError(number, "unexpected indentation")
+        if line[entry_col:].startswith("- "):
+            raise _WorkflowSyntaxError(number, "a with entry is not key: value")
+        keyval = _key_at(line, entry_col)
+        if keyval is None:
+            raise _WorkflowSyntaxError(number, "a with entry is not key: value")
+        key, scalar_text = keyval
+        if scalar_text == "":
+            raise _WorkflowSyntaxError(number, "a with entry is not key: value")
+        if key in result:
+            raise _WorkflowSyntaxError(number, f"duplicate with key {key!r}")
+        result[key] = _parse_scalar(scalar_text, number)
+    if not result:
+        raise _WorkflowSyntaxError(key_line + 1, "with: has no value")
+    return result
+
+
+def _parse_job(lines, i, jid_col):
+    """Read one job at line `i` (a job id line); return (job, next index)."""
+    job = {"name": None, "uses": None, "permissions": None, "with": None, "keys": set()}
+    j = i + 1
+    jkey_col = None
+    with_record = None
+    while j < len(lines):
+        line = lines[j]
+        if _blank_or_comment(line):
+            j += 1
+            continue
+        ind = _indent(line)
+        if jkey_col is None:
+            if ind <= jid_col:
+                return job, j
+            jkey_col = ind
+        if ind < jkey_col:
+            if ind > jid_col:
+                raise _WorkflowSyntaxError(j + 1, "unexpected indentation")
+            return job, j
+        if ind > jkey_col:
+            raise _WorkflowSyntaxError(j + 1, "unexpected indentation")
+        if line[jkey_col:].startswith("- "):
+            raise _WorkflowSyntaxError(j + 1, "a - line where job keys are read")
+        keyval = _key_at(line, jkey_col)
+        if keyval is None:
+            raise _WorkflowSyntaxError(j + 1, "a job key line is not key:")
+        key, value = keyval
+        if key in job["keys"]:
+            raise _WorkflowSyntaxError(j + 1, f"duplicate job key {key!r}")
+        job["keys"].add(key)
+        if key in ("name", "uses"):
+            if value == "":
+                raise _WorkflowSyntaxError(j + 1, f"{key} has no value")
+            job[key] = _parse_scalar(value, j + 1)
+            _check_no_deeper(lines, j, jkey_col)
+            j += 1
+        elif key == "permissions":
+            if value == "":
+                job["permissions"], j = _parse_block_permissions(lines, j, jkey_col)
+            else:
+                job["permissions"] = _parse_permissions_value(value, j + 1)
+                _check_no_deeper(lines, j, jkey_col)
+                j += 1
+        elif key == "with":
+            end = _skip_key(lines, j, jkey_col, value != "")
+            with_record = (j, value, lines[j + 1:end])
+            j = end
+        else:
+            j = _skip_key(lines, j, jkey_col, value != "")
+    if job["uses"] is not None and _is_agent_review_uses(job["uses"]) and with_record is not None:
+        key_line, value, following = with_record
+        job["with"] = _parse_with_block(value, following, jkey_col, key_line)
+    return job, j
+
+
+def _parse_jobs(lines, i, jobs_col):
+    """Read the jobs block after line `i`; return (jobs, next index)."""
+    jobs = {}
+    j = i + 1
+    jid_col = None
+    while j < len(lines):
+        line = lines[j]
+        if _blank_or_comment(line):
+            j += 1
+            continue
+        ind = _indent(line)
+        if jid_col is None:
+            if ind <= jobs_col:
+                raise _WorkflowSyntaxError(j + 1, "jobs: block has no job")
+            jid_col = ind
+        if ind < jid_col:
+            if ind > jobs_col:
+                raise _WorkflowSyntaxError(j + 1, "unexpected indentation")
+            break
+        if ind > jid_col:
+            raise _WorkflowSyntaxError(j + 1, "unexpected indentation")
+        if line[jid_col:].startswith("- "):
+            raise _WorkflowSyntaxError(j + 1, "a - line where job ids are read")
+        keyval = _key_at(line, jid_col)
+        if keyval is None:
+            raise _WorkflowSyntaxError(j + 1, "a job id line is not id:")
+        job_id, value = keyval
+        if job_id in jobs:
+            raise _WorkflowSyntaxError(j + 1, f"duplicate job id {job_id!r}")
+        if value != "":
+            raise _WorkflowSyntaxError(j + 1, "a job id line carries a value")
+        job, j = _parse_job(lines, j, jid_col)
+        jobs[job_id] = job
+    if not jobs:
+        raise _WorkflowSyntaxError(i + 1, "jobs: block has no job")
+    return jobs, j
+
+
+def _parse_workflow(text):
+    """Screen and read one workflow file's permissions and jobs, or raise `_WorkflowSyntaxError`."""
+    text = text.replace("\r\n", "\n")
+    _screen_workflow(text)
+    lines = text.split("\n")
+    i = 0
+    n = len(lines)
+    top_seen = set()
+    permissions = None
+    jobs = None
+    jobs_seen = False
+    while i < n:
+        line = lines[i]
+        if _blank_or_comment(line):
+            i += 1
+            continue
+        if _indent(line) != 0:
+            raise _WorkflowSyntaxError(i + 1, "unexpected indentation")
+        if line.startswith("- "):
+            raise _WorkflowSyntaxError(i + 1, "a - line where keys are read")
+        keyval = _key_at(line, 0)
+        if keyval is None:
+            raise _WorkflowSyntaxError(i + 1, "the line is not a key")
+        key, value = keyval
+        if key in top_seen:
+            raise _WorkflowSyntaxError(i + 1, f"duplicate key {key!r}")
+        top_seen.add(key)
+        if key == "permissions":
+            if value == "":
+                permissions, i = _parse_block_permissions(lines, i, 0)
+            else:
+                permissions = _parse_permissions_value(value, i + 1)
+                _check_no_deeper(lines, i, 0)
+                i += 1
+        elif key == "jobs":
+            if value != "":
+                raise _WorkflowSyntaxError(i + 1, "jobs: carries a value")
+            jobs, i = _parse_jobs(lines, i, 0)
+            jobs_seen = True
+        else:
+            i = _skip_key(lines, i, 0, value != "")
+    if not jobs_seen:
+        raise _WorkflowSyntaxError(len(lines), "the file has no jobs key")
+    return {"permissions": permissions, "jobs": jobs}
+
+
+def _effective_permissions(workflow, job):
+    """The job's permissions when it has one, else the workflow's; None when neither names any."""
+    if job.get("permissions") is not None:
+        return job["permissions"]
+    return workflow.get("permissions")
+
+
+def _report_writes(permissions):
+    """The write grants the rule refuses, in the order statuses, checks, write-all."""
+    if not isinstance(permissions, dict):
+        return []
+    reasons = []
+    for key in REPORT_PERMISSIONS:
+        if permissions.get(key) == "write":
+            reasons.append(f"{key}: write")
+    if permissions.get("*") == "write":
+        reasons.append("write-all")
+    return reasons
+
+
+def _is_agent_review_uses(uses):
+    """Whether `uses` names a workflow file `agent-review.yml`."""
+    if not isinstance(uses, str):
+        return False
+    ref = uses.split("@", 1)[0]
+    return (ref == "./.github/workflows/agent-review.yml"
+            or ref.endswith("/.github/workflows/agent-review.yml"))
+
+
+def _is_canonical_uses(uses):
+    """Whether `uses` is the shared agent review workflow pinned to 40 lowercase hex."""
+    return isinstance(uses, str) and _CANONICAL_USES.fullmatch(uses) is not None
+
+
+def _job_snapshot(workflow, job):
+    """A job's `uses`, its parsed `with` mapping (or absent), and its effective permissions."""
+    return (job.get("uses"), job.get("with"), _effective_permissions(workflow, job))
+
+
+def _workflow_error(branch, path, reason):
+    """The refusal message for a branch's workflow file."""
+    return f"the workflow check refuses branch {branch!r}, file {path!r}: {reason}"
+
+
+def _branch_path_error(branch, path, reason):
+    """The refusal message for a branch's path."""
+    return f"the workflow check refuses branch {branch!r}, path {path!r}: {reason}"
+
+
+def _name_refusal(job_id, name):
+    """The refusal reason for a job's check name, or None."""
+    collapsed = " ".join(name.split()).casefold()
+    if collapsed == "agent review":
+        return f"job {job_id!r} is named agent review"
+    if "${{" not in name:
+        return None
+    if "github." in name or "inputs." in name:
+        return f"job {job_id!r} has a name a pull request can change"
+    pieces = []
+    i = 0
+    while i < len(name):
+        start = name.find("${{", i)
+        if start == -1:
+            pieces.append(name[i:])
+            break
+        pieces.append(name[i:start])
+        j = start + 3
+        in_quote = False
+        end = None
+        while j < len(name):
+            ch = name[j]
+            if in_quote:
+                if ch == "'":
+                    if j + 1 < len(name) and name[j + 1] == "'":
+                        j += 2
+                        continue
+                    in_quote = False
+                j += 1
+                continue
+            if ch == "'":
+                in_quote = True
+                j += 1
+                continue
+            if ch == "}" and j + 1 < len(name) and name[j + 1] == "}":
+                end = j + 2
+                break
+            j += 1
+        if end is None:
+            return f"job {job_id!r} has a name a pull request can change"
+        pieces.append("\x00")
+        i = end
+    raw = " ".join("".join(pieces).split()).casefold()
+    pattern = ".*".join(re.escape(part) for part in raw.split("\x00"))
+    if re.fullmatch(pattern, "agent review"):
+        return f"job {job_id!r} has a name a pull request can change"
+    return None
+
+
+def _canonical_job(default_branch, files):
+    """The default branch's canonical agent review snapshot, or None; else a refusal."""
+    candidates = []
+    for path in sorted(files):
+        workflow = files[path]
+        for job_id, job in workflow["jobs"].items():
+            uses = job.get("uses")
+            if uses is not None and _is_agent_review_uses(uses):
+                candidates.append((path, job_id, workflow, job))
+    if not candidates:
+        return None
+    if len(candidates) > 1:
+        raise MintError(_workflow_error(default_branch, candidates[1][0],
+                                        "another version of the agent review job"))
+    path, job_id, workflow, job = candidates[0]
+    canonical = (_is_canonical_uses(job.get("uses"))
+                 and set(job["keys"]) <= {"uses", "with", "permissions"}
+                 and _effective_permissions(workflow, job) is not None)
+    if not canonical:
+        raise MintError(_workflow_error(default_branch, path,
+                                        "another version of the agent review job"))
+    return _job_snapshot(workflow, job)
+
+
+def _check_branch(branch, files, canonical, is_default):
+    """Evaluate every job of every workflow file on one branch; raise on the first refusal."""
+    for path in sorted(files):
+        workflow = files[path]
+        for job_id, job in workflow["jobs"].items():
+            effective = _effective_permissions(workflow, job)
+            if effective is None:
+                raise MintError(_workflow_error(branch, path,
+                                                f"job {job_id!r} names no permissions"))
+            name = job.get("name") if job.get("name") is not None else job_id
+            reason = _name_refusal(job_id, name)
+            if reason:
+                raise MintError(_workflow_error(branch, path, reason))
+            uses = job.get("uses")
+            if uses is not None and _is_agent_review_uses(uses):
+                if set(job["keys"]) - {"uses", "with", "permissions"}:
+                    raise MintError(_workflow_error(branch, path,
+                                                    "another version of the agent review job"))
+                if canonical is None or _job_snapshot(workflow, job) != canonical:
+                    raise MintError(_workflow_error(branch, path,
+                                                    "another version of the agent review job"))
+                continue
+            reasons = _report_writes(effective)
+            if reasons:
+                raise MintError(_workflow_error(
+                    branch, path, f"job {job_id!r} grants " + ", ".join(reasons)))
+
+
+def _read_json(client, config, token, path, what, guard=None):
+    """One GET with the read token; return its JSON body, or raise `MintError` naming `what`."""
+    if guard is not None:
+        guard()
+    status, raw = _request(client, "GET", f"{config.api}{path}", token=token)
+    if status != 200:
+        raise MintError(_status_message(what, status, raw))
+    body = _json(raw)
+    if body is None:
+        raise MintError(f"{what} returned a malformed answer")
+    return body
+
+
+def _read_tree(client, config, token, repository, sha, branch, path, trees=None, guard=None):
+    """Read one git tree, cached by SHA within a check; return its entries."""
+    if trees is not None and sha in trees:
+        return trees[sha]
+    what = f"the workflow check reading branch {branch!r}"
+    if path:
+        what += f", path {path!r}"
+    body = _read_json(client, config, token, f"/repos/{repository}/git/trees/{sha}",
+                      what, guard=guard)
+    if (not isinstance(body, dict) or not isinstance(body.get("tree"), list)
+            or not isinstance(body.get("truncated"), bool)):
+        raise MintError(f"{what} returned a malformed tree")
+    if body["truncated"]:
+        raise MintError(f"{what}: the tree is truncated")
+    entries = []
+    for entry in body["tree"]:
+        if (not isinstance(entry, dict)
+                or not isinstance(entry.get("path"), str)
+                or not isinstance(entry.get("type"), str)
+                or not isinstance(entry.get("mode"), str)
+                or not isinstance(entry.get("sha"), str)
+                or not _HEX40.fullmatch(entry["sha"])):
+            raise MintError(f"{what} returned a malformed tree entry")
+        entries.append(entry)
+    if trees is not None:
+        trees[sha] = entries
+    return entries
+
+
+def _branch_workflows(client, config, token, repository, branch, sha, blobs, trees=None, guard=None):
+    """Read and parse every workflow file on one branch; return {path: parsed workflow}."""
+    root = _read_tree(client, config, token, repository, sha, branch, "", trees=trees, guard=guard)
+    github = next((entry for entry in root if entry["path"] == ".github"), None)
+    if github is None:
+        return {}
+    if github["type"] != "tree" or github["mode"] not in ("040000", "40000"):
+        raise MintError(_branch_path_error(branch, ".github", "is not a tree"))
+    github_tree = _read_tree(client, config, token, repository, github["sha"], branch,
+                             ".github", trees=trees, guard=guard)
+    workflows = next((entry for entry in github_tree
+                      if entry["path"] in ("workflows", ".github/workflows")), None)
+    if workflows is None:
+        return {}
+    if workflows["type"] != "tree" or workflows["mode"] not in ("040000", "40000"):
+        raise MintError(_branch_path_error(branch, WORKFLOW_DIR, "is not a tree"))
+    workflows_tree = _read_tree(client, config, token, repository, workflows["sha"], branch,
+                                WORKFLOW_DIR, trees=trees, guard=guard)
+    files = {}
+    for entry in workflows_tree:
+        path = entry["path"]
+        if "/" in path or not path.lower().endswith((".yml", ".yaml")):
+            continue
+        full_path = f"{WORKFLOW_DIR}/{path}"
+        if entry["type"] != "blob" or entry["mode"] not in ("100644", "100755"):
+            raise MintError(_workflow_error(branch, full_path,
+                                            "not a blob with mode 100644 or 100755"))
+        blob_sha = entry["sha"]
+        if blob_sha in blobs:
+            text = blobs[blob_sha]
+        else:
+            what = f"the workflow check reading branch {branch!r}, path {full_path!r}"
+            body = _read_json(client, config, token,
+                              f"/repos/{repository}/git/blobs/{blob_sha}", what, guard=guard)
+            if (not isinstance(body, dict) or body.get("encoding") != "base64"
+                    or not isinstance(body.get("content"), str)):
+                raise MintError(_workflow_error(branch, full_path, "the blob is not base64"))
+            try:
+                raw = base64.b64decode("".join(body["content"].split()), validate=True)
+            except (binascii.Error, ValueError):
+                raise MintError(_workflow_error(branch, full_path, "the blob is not base64"))
+            try:
+                text = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                raise MintError(_workflow_error(branch, full_path, "the file is not UTF-8"))
+            blobs[blob_sha] = text
+        try:
+            files[full_path] = _parse_workflow(text)
+        except _WorkflowSyntaxError as error:
+            raise MintError(_workflow_error(branch, full_path, str(error)))
+    return files
+
+
+def _mint_access_token(client, config, installation, jwt, repository, permissions, now, what):
+    """POST one access token request, check its grant, and revoke it on any difference."""
+    name = repository.split("/", 1)[1]
+    status, raw = _request(
+        client, "POST", f"{config.api}/app/installations/{installation}/access_tokens",
+        jwt=jwt, body={"repositories": [name], "permissions": permissions})
+    if not 200 <= status < 300:
+        raise MintError(_status_message(what, status, raw))
+    body = _json(raw)
+    differences = _grant_differences(body, permissions, repository, now)
+    if differences:
+        note = "not revoked: there was no token to revoke"
+        value = body.get("token") if isinstance(body, dict) else None
+        if isinstance(value, str) and TOKEN.fullmatch(value):
+            try:
+                revoke_status, _raw = _request(client, "DELETE",
+                                              f"{config.api}/installation/token", token=value)
+            except MintError:
+                note = "the revocation request failed"
+            else:
+                note = f"revocation answered {revoke_status}"
+        elif isinstance(value, str) and value:
+            note = "not revoked: the token is not a header-safe value"
+        raise MintError("; ".join(differences) + "; " + note)
+    expires = int(datetime.datetime.fromisoformat(body["expires_at"]).timestamp())
+    return body["token"], expires, dict(body["permissions"])
+
+
+def _workflow_check(client, config, installation, repository, now, jwt):
+    """Read every branch's workflow files with a read-only token and refuse a writing role."""
+    token, _expires, _permissions = _mint_access_token(
+        client, config, installation, jwt, repository, CHECK_PERMISSIONS, now,
+        "the workflow check's token mint")
+    failure = None
+    try:
+        start = time.monotonic()
+        state = {"branch": None}
+
+        def guard():
+            if time.monotonic() - start >= CHECK_LIMIT:
+                raise MintError(
+                    f"the workflow check on {repository} passed its {CHECK_LIMIT}-second "
+                    f"limit at branch {state['branch']!r}")
+
+        body = _read_json(client, config, token, f"/repos/{repository}",
+                          f"the repository read for {repository}", guard=guard)
+        if not isinstance(body, dict):
+            raise MintError(f"the workflow check refuses {repository}: "
+                            f"the repository read is not an object")
+        default_branch = body.get("default_branch")
+        if not isinstance(default_branch, str) or not default_branch:
+            raise MintError(f"the workflow check refuses {repository}: "
+                            f"the repository read named no default branch")
+        branches = []
+        seen = set()
+        page = 1
+        while True:
+            body = _read_json(
+                client, config, token,
+                f"/repos/{repository}/branches?per_page={BRANCH_PAGE}&page={page}",
+                f"the branch list for {repository}", guard=guard)
+            if not isinstance(body, list):
+                raise MintError(f"the workflow check refuses {repository}: "
+                                f"the branch list is not a list")
+            for entry in body:
+                name = entry.get("name") if isinstance(entry, dict) else None
+                commit = entry.get("commit") if isinstance(entry, dict) else None
+                sha = commit.get("sha") if isinstance(commit, dict) else None
+                if (not isinstance(name, str) or not name
+                        or not isinstance(sha, str) or not _HEX40.fullmatch(sha)):
+                    raise MintError(f"the workflow check refuses {repository}: "
+                                    f"a branch entry is malformed")
+                if name in seen:
+                    raise MintError(f"the workflow check refuses {repository}: "
+                                    f"branch {name!r} is listed twice")
+                seen.add(name)
+                branches.append((name, sha))
+            if len(body) < BRANCH_PAGE:
+                break
+            page += 1
+        if default_branch not in seen:
+            raise MintError(f"the workflow check refuses {repository}: "
+                            f"the default branch {default_branch!r} is not listed")
+        branch_map = dict(branches)
+        blobs = {}
+        trees = {}
+        state["branch"] = default_branch
+        default_files = _branch_workflows(
+            client, config, token, repository, default_branch, branch_map[default_branch],
+            blobs, trees=trees, guard=guard)
+        canonical = _canonical_job(default_branch, default_files)
+        _check_branch(default_branch, default_files, canonical, True)
+        for name, sha in branches:
+            if name == default_branch:
+                continue
+            state["branch"] = name
+            files = _branch_workflows(client, config, token, repository, name, sha,
+                                      blobs, trees=trees, guard=guard)
+            _check_branch(name, files, canonical, False)
+    except BaseException as error:
+        failure = error
+    revoke_failure = None
+    try:
+        status, raw = _request(client, "DELETE", f"{config.api}/installation/token",
+                               token=token)
+        if status != 204:
+            revoke_failure = MintError(_status_message(
+                "the workflow check's token revocation", status, raw))
+    except MintError as error:
+        revoke_failure = error
+    if failure is not None:
+        raise failure
+    if revoke_failure is not None:
+        raise revoke_failure
+
+
 def load_roles():
     """The role table as `Role` objects, or `ConfigError` when the table is not clean."""
     try:
@@ -662,6 +1628,7 @@ def mint(role_name, repository, workflows=False, config=None, now=None, roles=No
     revokes what it mints uses it, since revoking a cached token ends it for every session that
     holds it.
     """
+    caller_now = now is not None
     if now is None:
         now = int(time.time())
     _check_repository(repository)
@@ -670,17 +1637,18 @@ def mint(role_name, repository, workflows=False, config=None, now=None, roles=No
     app, config, key_fd = _app_key(role, config)
     dir_fd = None
     try:
-        try:
-            if cache:
-                dir_fd = _open_cache_directory(create=True)
-                cache_name = cache_file_name(role.app, role_name, repository, workflows)
-                cached = _read_cached(dir_fd, cache_name, role.app, app.app_id, role_name,
-                                      repository, workflows, permissions, now)
-                if cached is not None:
-                    return cached
-            jwt = app_jwt(app.app_id, key_fd, now)
-        finally:
+        if cache:
+            dir_fd = _open_cache_directory(create=True)
+            cache_name = cache_file_name(role.app, role_name, repository, workflows)
+            cached = _read_cached(dir_fd, cache_name, role.app, app.app_id, role_name,
+                                  repository, workflows, permissions, now)
+            if cached is not None:
+                return cached
+        writing = role.permissions.get("contents") == "write"
+        jwt = app_jwt(app.app_id, key_fd, now)
+        if not writing:
             os.close(key_fd)
+            key_fd = None
         client = _opener()
         status, raw = _request(client, "GET",
                               f"{config.api}/repos/{repository}/installation", jwt=jwt)
@@ -692,39 +1660,26 @@ def mint(role_name, repository, workflows=False, config=None, now=None, roles=No
         installation = lookup.get("id") if isinstance(lookup, dict) else None
         if not isinstance(installation, int) or isinstance(installation, bool):
             raise MintError("the installation lookup named no installation id")
-        name = repository.split("/", 1)[1]
-        status, raw = _request(
-            client, "POST", f"{config.api}/app/installations/{installation}/access_tokens",
-            jwt=jwt, body={"repositories": [name], "permissions": permissions})
-        if not 200 <= status < 300:
-            raise MintError(_status_message("the token mint", status, raw))
-        body = _json(raw)
-        differences = _grant_differences(body, permissions, repository, now)
-        if differences:
-            note = "not revoked: there was no token to revoke"
-            value = body.get("token") if isinstance(body, dict) else None
-            if isinstance(value, str) and TOKEN.fullmatch(value):
-                try:
-                    revoke_status, _raw = _request(client, "DELETE",
-                                                  f"{config.api}/installation/token", token=value)
-                except MintError:
-                    note = "the revocation request failed"
-                else:
-                    note = f"revocation answered {revoke_status}"
-            elif isinstance(value, str) and value:
-                note = "not revoked: the token is not a header-safe value"
-            raise MintError("; ".join(differences) + "; " + note)
-        expires = int(datetime.datetime.fromisoformat(body["expires_at"]).timestamp())
-        token = Token(value=body["token"], expires_at=expires,
-                      permissions=dict(body["permissions"]), repository=repository,
-                      app=role.app, role=role_name, cached=cache)
+        if writing:
+            _workflow_check(client, config, installation, repository, now, jwt)
+            if not caller_now:
+                now = int(time.time())
+            jwt = app_jwt(app.app_id, key_fd, now)
+            os.close(key_fd)
+            key_fd = None
+        value, expires, reported = _mint_access_token(
+            client, config, installation, jwt, repository, permissions, now,
+            "the token mint")
+        token = Token(value=value, expires_at=expires, permissions=dict(reported),
+                      repository=repository, app=role.app, role=role_name, cached=cache)
         if cache:
             _write_cached(dir_fd, cache_name, token, app.app_id, workflows)
         return token
     finally:
+        if key_fd is not None:
+            os.close(key_fd)
         if dir_fd is not None:
             os.close(dir_fd)
-
 
 def identity(role_name, config=None, now=None):
     """The login GitHub shows for the App's tokens: the App's slug followed by `[bot]`."""
