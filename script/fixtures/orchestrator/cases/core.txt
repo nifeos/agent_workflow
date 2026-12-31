@@ -190,14 +190,12 @@ resume slot: the row of the run that was cut short
 resume: the lock of a pass
 resume: the look after the slot finds nothing else
 resume: the look after the slot finds the program of a killed foreground launcher
-return_review keeps a stored rank for new rank 0
-return_review keeps a stored rank for new rank None
-review_rank gives the four valid ranks
-review_rank reads a damaged value as medium
+return_review keeps the stored order fields
+review_item reads the stored level and created time
 run_command limits
 selftest: the lists of cases are those of the parts
-set_review_ranks ignores an invalid value
-set_review_ranks sets the ranks and writes only once
+set_order_fields ignores an entry without a ref
+set_order_fields writes the stored fields once
 set_shutdown from no gate, from a pause and from a stop
 set_stopped from no gate, from a pause and twice
 shutdown inside a session: a launched environment
@@ -214,10 +212,10 @@ start reports an unreadable fleet list
 start usage
 start with no gate says started and writes nothing
 start with no reader given reads through fleet_read
-start_reviews reads a damaged rank as medium
+start_reviews reads a damaged level as medium
 start_reviews starts the entry without a waiting text before a waiting one
-start_reviews starts the higher rank first
-start_reviews starts the older queued first at one rank
+start_reviews starts the urgent review first
+start_reviews starts the older review first at one level
 started again in the grace period
 started again while the runs end
 started again, then interrupted in the grace period
@@ -225,6 +223,7 @@ status alone reads no count
 status findings
 status issue states
 status last pass
+status order lines
 status last pass none
 status names a hold on the provider while it stands
 status names a waiting review
