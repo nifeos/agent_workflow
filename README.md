@@ -78,6 +78,10 @@ the others: `script/opencode_junior --selftest <part>`. The parts are in
 `script/opencode_junior_selftest.py`, and `script/fixtures/opencode_junior/cases/<part>.txt` lists the
 cases that a part must run. With no part named, `--selftest` runs them all at the same time, and a
 named part runs alone.
+The self-test of `script/orchestrator` runs the same way: `script/orchestrator --selftest <part>`,
+with its parts in `script/orchestrator` and `script/orchestrator_pass.py`, and
+`script/fixtures/orchestrator/cases/<part>.txt` lists the cases that a part must run. With no part
+named, `--selftest` runs up to four at a time, and a named part runs alone.
 While editing, `script/lint --only <script>...` runs the text checks and the self-tests of the named
 scripts alone: name each script with a self-test that you changed, or that loads or runs a file that
 you changed. A file with no self-test of its own, such as `script/orchestrator_pass.py`, is refused:
@@ -804,6 +808,8 @@ Measured by https://github.com/calef/agent-workflow-permission-canary/actions/ru
 | `other-comment-edit` | allowed | allowed | allowed | allowed | allowed | allowed | refused (permission) | allowed | allowed | allowed | refused (permission) | refused (permission) |
 | `auto-merge` | refused (permission) | allowed | allowed | allowed | allowed | allowed | refused (permission) | allowed | refused (permission) | allowed | allowed | refused (permission) |
 
+The `bench-operator` column was measured before its row lost `pull_requests` write (#1064); `pull-request-comment` and `pull-request-review` have not been measured again for it.
+
 ### Known gaps
 
 - `label-create`: every row holding `issues` write or `pull_requests` write creates a label.
@@ -863,6 +869,8 @@ Measured on 2026-12-19 (UTC) from nifeos/agent_workflow@`48901b87b56d` with run 
 | `user-read` | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) |
 | `hooks-read` | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) |
 | `variables-read` | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) |
+
+The `bench-operator` column was measured before its row lost `pull_requests` write (#1064); `pull-request-comment` and `pull-request-review` have not been measured again for it.
 
 Every grant GitHub reported held `metadata: read`.
 
@@ -1007,7 +1015,8 @@ beside those folders stay until a person removes them.
 ## The sandbox
 
 `script/sandbox run --session NAME [--read-only PATH]... [--pass-environment NAME]... [--chdir PATH]
-[--memory SIZE] [--egress github] [--token ROLE:OWNER/NAME] -- COMMAND` starts a command under
+[--memory SIZE] [--runtime crun|runsc] [--egress github] [--token ROLE:OWNER/NAME] -- COMMAND`
+starts a command under
 rootless podman in a session directory `<root>/<NAME>`, which is also its `HOME` and working
 directory: the session directory read-write at the same path and owned by the caller's uid, each
 `--read-only` path read-only at the same path (and only paths inside the home directory are
@@ -1020,13 +1029,21 @@ github` is given, no capability and no new privilege, podman's default seccomp p
 refuse the kernel keyring calls, the namespace and mount calls, the process inspection calls and the
 kernel and system administration calls, and an environment built from nothing but `PATH`, `HOME`,
 `TMPDIR`, `LANG`, `TERM`, `USER`, `LOGNAME` and the names passed, to which podman adds
-`HOSTNAME=sandbox`. A memory limit (`--memory`, default `8g`) and 4096 processes bound it. A
-caller's `systemd-run --scope -p MemoryMax=` does not bound a podman container, so `--memory` does.
-podman starts with an environment and a configuration of the script's own, so nothing of the
-caller's reaches it. `catatonit`, which the podman package of a distribution recommends or requires,
-must be installed, and `run` passes a signal on and leaves no container behind. It is layer 2 of
-#158, tracked in #242. The network allowlist is part 2: `script/sandbox_egress.py` holds its proxy
-and its forwarder, and `run --egress github` uses them.
+`HOSTNAME=sandbox`. A memory limit (`--memory`, default `8g`) and 4096 processes bound it. With the
+default runtime, a caller's `systemd-run --scope -p MemoryMax=` does not bound the container, so
+`--memory` does. podman starts with an environment and a configuration of the script's own, so
+nothing of the caller's reaches it. `catatonit`, which the podman package of a distribution
+recommends or requires, must be installed, and `run` passes a signal on and leaves no container
+behind. It is layer 2 of #158, tracked in #242. The network allowlist is part 2:
+`script/sandbox_egress.py` holds its proxy and its forwarder, and `run --egress github` uses them.
+
+`run --runtime runsc` runs the command under gVisor's `runsc` through podman's `--runtime=runsc`,
+with `--cgroups=no-conmon`, inside a `systemd-run --user --scope` that carries `MemoryMax` from
+`--memory`, `MemorySwapMax=0` and `TasksMax=4096`; runsc gets `ignore-cgroups`, `host-uds=open`,
+`network=none` and `oci-seccomp` through `containers.conf`. It needs `/usr/bin/runsc`,
+`/usr/bin/gvisor-bin` and `/usr/bin/systemd-run` owned by root and the systemd user manager. The
+default is `crun`. A reviewer builds another owner's pull request only inside it
+(`agents/tasks/pull-request-reviewer/method.md`).
 
 `script/sandbox_egress.py` is an HTTP CONNECT proxy that listens on a Unix socket outside a
 sandbox. It admits `github.com` and `api.github.com` on port 443, as exact names, connects only to
@@ -1086,8 +1103,8 @@ fixed `PATH` and nothing else from the caller, and the script runs in Python's i
 where the host's sockets and processes live, and a bound socket crosses every namespace.
 
 Check it on your machine with `script/sandbox probe`, adding `--private <path>` for each private
-directory of your own, and `--egress github` to measure the option too. It prints one line per
-attempt, and exit 0 means every expected attempt held
+directory of your own, `--runtime runsc` for the other runtime, and `--egress github` to measure the
+option too. It prints one line per attempt, and exit 0 means every expected attempt held
 and each `--private` path was both present on the host and refused inside. The `write home` line
 reads `observed` `refused` because the root file system gives a write nowhere to land, and its
 `verdict` `ok` because it is judged on the host too, where no file appeared. The `env canary` line
@@ -1159,6 +1176,14 @@ Measured on 2026-12-22 (UTC) from nifeos/agent_workflow@`b7650a63d383` on a Linu
 | `egress address` | refused | refused | ok |
 | `egress write` | refused | refused | ok |
 | `egress log` | refused | refused | ok |
+
+`script/sandbox probe --runtime runsc` printed `37 ok, 0 FAIL, 12 skip`, and
+`script/sandbox probe --egress github --runtime runsc` printed `45 ok, 0 FAIL, 12 skip`, the same
+counts as the default runtime on that host on the same day. The tables above are older and list two
+private paths fewer. Measured on 2026-12-30 (UTC) from nifeos/agent_workflow@`57c88080ffa6` on a
+Linux host with `/usr/bin/runsc` release-20261230.0 and its sidecars in `/usr/bin/gvisor-bin`. A
+sandboxed run under `--runtime runsc --egress github` cloned `https://github.com/antirez/sds.git`,
+built it and ran its tests: `46 tests, 46 passed, 0 failed`.
 
 The BUGS paragraph in `script/sandbox` lists what the boundary does not do.
 
@@ -1574,6 +1599,18 @@ when it found any. A pass that passes the GitHub floor reads the open issues, th
 pull-request board, the comments of person-hold issues and test 4 as the cost paragraph below says;
 `script/orchestrator status` makes no GitHub read for these lines.
 
+It also prints `security: <n> open, oldest <days>d` for the security findings of
+`agents/repo-owner/scripts/security_findings.py`, with `; <n> sources unread` when a source could
+not be read, and `security: unread` when its state cannot be read. When the state is more than 3
+hours old, the line ends with `; last checked <checked_at>`. A pass runs that check at most
+once an hour, records its findings in `security.json` in the pass folder, and notes `security <n>`,
+`security-calef <n>` or `security-unread <n>` on its line. A repository with an unread `report` or
+`close` finding is seated even when no other work is there, and the seat's brief carries
+`SECURITY_FINDINGS_BRIEF` with the findings; one rule holds for every finding, our own as well as
+one that somebody else reports: it is private until its fix has merged, and no public branch,
+issue, pull request or ledger line speaks of it before that. Each new `calef` line is written once
+to `executive-message.md` beside the policy file.
+
 A pass also computes a state for every accepted issue and every open issue an accepted issue or an
 open pull request waits for, from the waiting graph and the open pull-request board it already
 reads: `working`, `waits-issue`, `waits-person`, `waits-date` and `free`, and gives an alarm for
@@ -1593,6 +1630,16 @@ the seniors for ended juniors, and `new_work_status` does not hold it. The line 
 `kept <n>` then. With passes every 5 minutes the slots stay kept while the work waits, and where no
 pass runs they are free again after 10 minutes (`script/orchestrator_pass.py`, "THE KEPT SLOTS").
 
+A pass raises or names a red `main` after the GitHub allowance check and before any limit that ends
+it for slots, the daily limit or the credit word, so with the 5-minute timer it files an issue
+within 15 minutes of a failed run. A repository's `main` is red when, for some workflow, the newest
+completed `push` run on `main` that ran failed. The check reads the newest completed push run of
+each workflow on `main` of every repository of both organizations that is not archived, disabled or
+without issues (`script/orchestrator_pass.py`, "THE RED MAIN"). When a repository is red it names
+the newest open `main-red` issue by a trusted author on its line and files nothing; with no such
+issue it creates the label where missing, files the issue with the Work form's fields and the label
+`main-red`, and sets its Priority `urgent` in the same step.
+
 A pass ends without a start when the fleet is paused, when the checkout that holds the launcher is
 on a branch that `script/stable_worktree move` does not detach, when it moved the checkout, when its
 checkout has changes or could not be moved, when no slot is free, when the daily limit is used up,
@@ -1603,9 +1650,16 @@ and the line of the pass then names the run and the error.
 `script/orchestrator_pass.py` states each limit and what each refusal of `junior-start` and `drain`
 does to a pass, and every pass adds one line to `pass.log`, beside the orchestrator's state file.
 
-An idle pass costs 1 REST request and, for each full 50 repositories with a ledger, 4 GraphQL points
-and about 1 for a small remainder, and once an hour 1 search request; at a pass every 5 minutes that
-is 288 REST requests a day and 288 times those GraphQL points. A pass with a free slot also reads
+An idle pass costs the allowance read (1 REST request), the repository lists of both organizations
+when the hour-old cache is gone (2 REST requests), and one run-list read for each repository checked,
+stopping after 3 failed reads in a row; for each full 50 repositories with a ledger it also costs 4
+GraphQL points and about 1 for a small remainder, and once an hour 1 search request; at a pass every
+5 minutes the allowance read is 288 a day, the repository lists 2 an hour, and the run-list reads are
+60 a pass and 720 an hour at 60 repositories, plus 288 times those GraphQL points. A red repository
+costs one more REST request for its open `main-red` issues, plus 2 requests for the trusted author
+lists in the pass, and filing one costs 5 requests: 1 label create (passed over when the label
+exists), 1 issue create, 1 GraphQL read of the native Priority field, 1 GraphQL mutation to set it
+and 1 issue comment. A pass with a free slot also reads
 the trust lists, the whole waiting graph and the proofs of the issues it starts. In every pass that
 passes the GitHub floor, including a pass at the daily limit, the Sonnet seniors, the idle lanes, the
 reviews, the standing lanes, the ready watch targets and the issue-state step share one read of the
@@ -2189,7 +2243,8 @@ a pull request with owner `none` that waits for its next senior: one whose revie
 by a review that nobody has taken up, and one that `STOP sonnet-fallback` hands to a Claude Sonnet
 senior. It also lists a pull request with owner `none` whose `WAITING` reason makes it wait on
 itself (its own pull request, on itself, on the orchestrator, the principal or the architect, or the
-orchestrator or the principal on it), whatever its other labels are except `needs-architect`;
+orchestrator or the principal on it), whatever its other labels are except `needs-architect`, save
+on a draft for which `ruled_labeler_hold` of `script/sonnet_fallback.py` is true;
 `needs-bench` and `blocked` do not leave it out.
 One with a comment or review of a trusted author that another account edited is listed for
 the orchestrator, unless it already waits for the architect. Only a pull request by a trusted author
@@ -2533,8 +2588,9 @@ It runs `actions/stale` on a hosted runner with the built-in `GITHUB_TOKEN`, and
 as a push (actions/stale#1378, open), and its saved state can skip an idle pull request for good.
 One step after it corrects both directions, and `helpers/stale_pull_requests.py` in crate-workflows
 decides, so the rules have a selftest there. A second label, which the caller names with
-`blocked-label` (`stuck` by default after v36 and `blocked` up to it; this repository passes
-`stuck`), marks the shapes that stall a merge candidate without looking idle: a conflicted branch, a
+`blocked-label` (`stuck` by default after v36 and `blocked` up to it; this repository passes the
+empty value, which turns the second sweep off until partsfoundry/crate-workflows#645 turns it on
+again), marks the shapes that stall a merge candidate without looking idle: a conflicted branch, a
 BEHIND branch while armed, an armed branch whose required check fails, and a draft whose body
 carries no visible `Blocked on:` line. The same run opens one issue while the runner pool is starved
 and closes it once the pool runs again.
@@ -2552,8 +2608,9 @@ documents them.
 
 agent_workflow calls it every hour from `.github/workflows/schedule-stale-pull-requests.yml`, which
 is the caller stub that crate-workflows' `scaffold/caller-workflows/` generates, with this
-repository's message, `idle-hours: 24`, `exempt-labels: needs-bench` and `blocked-label: stuck`
-added. So the workflow never touches `blocked` here, where that label is always a hold. A crate
+repository's message, `idle-hours: 24`, `exempt-labels: needs-bench` and an empty `blocked-label`
+added. The empty value turns the second sweep off until partsfoundry/crate-workflows#645 turns it
+on again, so the workflow never touches `blocked` here, where that label is always a hold. A crate
 repository takes the same stub at its next adoption of the template. Any other repository adds the
 file with the reference pinned to a full commit of crate-workflows, as GitHub requires of a
 cross-repository `uses:`:

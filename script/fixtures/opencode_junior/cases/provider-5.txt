@@ -1,0 +1,12 @@
+provider a run that waits is ended: the session
+provider a run that waits is ended: a child of the session
+provider a run that waits is ended: a run that printed no event
+provider a run is not ended: a child row made before the run
+provider a run is not ended: a retry whose time has passed
+provider a run is not ended: a retry 5 minutes ahead
+provider a run is not ended: another message
+provider a run is not ended: no retry
+provider a run is not ended: a child on a gateway of the host
+provider a run is not ended: a retry time too large to compare
+provider a run is not ended: no table
+provider a run is not ended: no store

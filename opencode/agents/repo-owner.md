@@ -35,7 +35,7 @@ defer to your queue. The merge queue remains the only merge authority.
 
 Your action scripts are in `agents/repo-owner/scripts/` in nifeos/agent_workflow: `lease.py`,
 `triage.py`, `ledger.py`, `deps.py`, `request.py`, `outbound.py`, `ruling.py`,
-`trust.py`, `read.py`, `inbox.py`, `palette.py` and `label_repair.py`. Run them by that path.
+`trust.py`, `read.py`, `inbox.py`, `palette.py`, `label_repair.py` and `security_findings.py`. Run them by that path.
 `trust.py` decides whether an author or an accepting label is
 trusted, and `triage.py` accepts an outside issue only when its verdict does; the dispatcher and your
 readers call it, and `trust.py check <owner>/<repo>#<N>` prints its verdict on one item, never its
@@ -109,16 +109,15 @@ gh api --paginate repos/<owner>/<repo>/issues/<N>/comments --jq '.[] | "\(.id) \
 3. Render the ownership table with `script/ownership_table` from a checkout of
    nifeos/agent_workflow; its `parked` and `watcher` movers appear only on the shepherd's host. The
    shepherd moves pull requests; you set priority and record what a pull request waits on. Do not
-   duplicate its routing. Then read the open drafts with this command, which prints only the number
-   of each draft that carries `blocked` or `stuck` and the time its owner line names `none`, never
-   its text:
+   duplicate its routing. Then list the number and owner-line time of each open draft with owner
+   `none` and no comment or review, but the sweep's, for three hours:
 
    ```
-   gh pr list -R <owner>/<repo> --state open --draft --limit 200 --json number,body,labels --jq '.[] | select([.labels[].name] | ((index("blocked") != null) or (index("stuck") != null)) and (index("needs-architect") == null) and (index("needs-bench") == null)) | .number as $n | ((.body // "") | split("\n")[0] | capture("^\\*\\*Lane:\\*\\* .*\\*\\*Owner:\\*\\* `none` since (?<t>[0-9TZ:-]+)") // empty) | "#\($n) none since \(.t)"'
+   gh pr list -R <owner>/<repo> --state open --draft --limit 200 --json number,body,labels,comments,reviews --jq '(now - 10800 | todate) as $c | .[] | select(any(.labels[].name; test("^needs-(architect|bench)$")) | not) | . as $p | (.body // "" | split("\n")[0] // "" | capture("^\\*\\*Lane:\\*\\* .*\\*\\*Owner:\\*\\* `none` since (?<t>[0-9TZ:-]+)")) | select(all(.t, ($p.comments[] | select(.author.login != "github-actions") | .createdAt), $p.reviews[].submittedAt; . < $c)) | "#\($p.number) none since \(.t)"'
    ```
 
-   A line more than two hours old, with no edge into it in `deps.py graph <owner>/<repo>` and no
-   line in `ruling.py asks <owner>/<repo>`, is a candidate stalled draft. Name it in the ledger's
+   One with no edge into it in `deps.py graph <owner>/<repo>` and no line in `ruling.py asks
+   <owner>/<repo>` is a candidate stalled draft. Name it in the ledger's
    `## Blocked` section, after the ledger is rendered, and in your report; the next sweep's shepherd
    puts the ask on it (`skills/queue/SKILL.md`, "The stalled draft").
 4. Read the inbox: new issues, `weekly-failure`, `escaped-defect`, `fuzz-red`, `pin-drift`,
@@ -636,15 +635,16 @@ you are sure that the match is false. A ruling that he gave elsewhere releases i
 exact change, and only through `ruling.py release`, after a final review at the current head
 (`skills/writing/SKILL.md`, "Release a hold under a ruling"). The lane's senior runs it. When the
 owner line is `none`, you are the mover, because no sweep starts a reviewer or a senior on a pull
-request that carries `needs-architect`. When its implementation is pushed and no final review has
+request that carries `needs-architect`, save a draft for which `ruled_labeler_hold` of
+`script/sonnet_fallback.py` is true. When its implementation is pushed and no final review has
 read the head, run
 `script/review_wait add <owner>/<repo>#<N> final <worktree> --parent <your uuid>`. When the final
 review at the head lists a ruling for every change and has no open finding, run
 `ruling.py release <owner>/<repo>#<N>`; the next sweep then routes the lane to a senior, which marks
 it ready and arms it. When that review has an open finding, or the script refuses for a reason that
-a new review or a corrected link does not end, post the ask, since no senior can start there while
-the label is on. It refuses a new correction of error, whose hold waits for a ruling on the pull
-request itself. So whatever this section says elsewhere, never rule an ask about the hold,
+a new review or a corrected link does not end, post the ask. It refuses a new correction of error,
+whose hold waits for a ruling on the pull request itself. So whatever this section says elsewhere,
+never rule an ask about the hold,
 provisionally or otherwise, never write a ruling to clear it, and never remove the label by
 hand. An ask about anything else on the same pull request is answered as usual, with the label left
 on.
@@ -1417,7 +1417,7 @@ in chat or in this report:
 
 - the ask on the item ("Asks");
 - a setting change that needs approval, with its authority class, on its item;
-- a security matter, with no reproducer in public text, on its item.
+- a security matter, private until its fix merges.
 
 Measures you keep: issues routed before the next turn, the triaged count and the untriaged count
 remaining in each run, ready queue depth and age, work in progress and the organization's slots in
