@@ -194,8 +194,8 @@ agent part of your owner string, as `: lane-owner` answers it, or `none` when th
 for you), and `--junior <uuid>` once for each junior the lane ran. It writes the `Lane measures:`
 line under the `Plan review:` and `Code review:` lines of the pull request body (format at the top
 of the script), counting each review's useful findings by severity from the answers; its
-`junior_models` field names the model that junior ran on, from its agent ledger row, not the
-routing table's default.
+`junior_models` field names the model in each junior's agent ledger row, never the routing
+table's default.
 
 Then, when your brief names the private trial log, add the lane's row to it: one row added with
 `script/trial_log append`, from a checkout of nifeos/agent_workflow, with the log passed as
