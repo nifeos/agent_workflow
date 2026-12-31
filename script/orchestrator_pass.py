@@ -581,8 +581,10 @@ no file. The early call returns `(free, allowed, False)`; after the watch runs a
 issue starts, `Round.start_alarms` runs the alarm engineer step, which reads no GitHub and starts
 only from the saved state, or the computed state of a dry run, when the issue-state read
 succeeded. It starts one `shepherd` for each eligible alarm and records `filed` when a second
-alarm gets its engineer; a queued or timed-out alarm start ends the pass's starts. An alarm run is
-not a sweep for `previous_sweep`, `sweep_word` and the status line.
+alarm gets its engineer; a queued or timed-out alarm start ends the pass's starts. A `shared-files`
+alarm whose waiting pull request is of another fleet starts no engineer, and its pull request
+counts `other-fleet <n>`. An alarm run is not a sweep for `previous_sweep`, `sweep_word` and the
+status line.
 
 A red main lifts a rest. An open issue with the label `main-red`, by an author that
 `trust.author_trusted` accepts, says that main is red in its repository. It is due when it has none
@@ -967,7 +969,8 @@ A hand-off or watch target whose board cannot be read, or whose pull request is 
 board, is not skipped. A start queued before a handover still runs on this host. A handover back
 more than 24 hours after the junior ended starts no senior from that end, and the sweep routes the
 lane. A hand-off of another fleet that no step reaches for 48 hours (the slots stay full) counts a
-kept slot again until a step skips it.
+kept slot again until a step skips it. A `shared-files` alarm of an idle fleet starts no engineer
+until a handover.
 
 The `github-reads` token is scoped to one repository, so it reads that repository and public ones
 alone. A probe batch or a ready page that holds a private repository is refused to the App and runs
@@ -13040,6 +13043,44 @@ def selftest(junior, module, chosen_part):
                             if saved_alarm else None,
                             {'session': seat_session, 'at': stamp(now)}, stamp(now), True,
                             True))
+
+                local_fleet = load_fleet_owner().local_fleet()
+
+                def alarm_lane(number, fleet):
+                    return {
+                        'number': number, 'repository': {'nameWithOwner': 'o/r'},
+                        'headRefName': 'lane/x', 'isDraft': True, 'isCrossRepository': False,
+                        'body': f'**Lane:** `lane/x` · **Fleet:** `{fleet}` · **Owner:** `none` '
+                                'since 2026-12-01T09:00Z\nBlocked-by: o/r#3\n',
+                        'author': {'__typename': 'User', 'login': 'm'},
+                        'createdAt': '2026-12-01T08:00:00Z', 'lastEditedAt': None,
+                        'closingIssuesReferences': {'nodes': []},
+                        'labels': {'nodes': [{'name': 'parked'}]},
+                        'comments': {'nodes': []}, 'reviews': {'nodes': []},
+                        'timelineItems': {'nodes': []},
+                        'commits': {'nodes': [{'commit': {
+                            'committedDate': '2026-12-01T08:00:00Z',
+                            'statusCheckRollup': None}}]},
+                        'mergeStateStatus': 'CLEAN', 'mergeQueueEntry': None,
+                        'autoMergeRequest': None}
+
+                with scratch():
+                    set_policy(slots=1, per_owner=16, start_backlog=False)
+                    world = World().add('o/r', ready=[1], fields={1: {'status': 'Todo'}})
+                    world.lanes = [alarm_lane(2, 'elsewhere'), alarm_lane(3, local_fleet)]
+                    r = once(gh=Allowance(world=world))
+                    expect("pass alarm on another fleet's pull request starts no engineer",
+                           (r.code, alarm_starts(r), 'other-fleet 1' in r.parts),
+                           (0, [], True))
+
+                with scratch():
+                    set_policy(slots=1, per_owner=16, start_backlog=False)
+                    world = World().add('o/r', ready=[1], fields={1: {'status': 'Todo'}})
+                    world.lanes = [alarm_lane(2, local_fleet), alarm_lane(3, local_fleet)]
+                    r = once(gh=Allowance(world=world))
+                    expect("pass alarm on this fleet's pull request starts an engineer",
+                           (r.code, len(alarm_starts(r)), 'other-fleet' not in r.line),
+                           (0, 1, True))
 
                 with scratch():
                     set_policy(slots=1, per_owner=16, start_backlog=False)

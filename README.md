@@ -1598,7 +1598,8 @@ count skipped pull requests as `other-fleet <n>`, making no GitHub read for them
 board a fleet check without a body reads once. A returned junior of another fleet is not marked
 done, so a handover back starts its senior; `pass.json` keeps the skipped pull requests under
 `other_fleet`; `script/review_wait run` and `add` refuse another fleet's pull request (`event <pr>
-review-refused other-fleet`) and `carry` drops a queued one as `other-fleet`.
+review-refused other-fleet`) and `carry` drops a queued one as `other-fleet`. A `shared-files` alarm
+whose pull request is of another fleet starts no engineer and counts `other-fleet <n>`.
 Before the paused return, a started pass wakes an orchestrator session that has ended its turn
 (`script/orchestrator_wake.py`, the home of its rules, record and notification). The pass line and
 `status` name a program that ended, a second stop within an hour, a line not taken and a held

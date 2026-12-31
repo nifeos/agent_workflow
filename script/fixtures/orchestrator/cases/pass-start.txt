@@ -24,6 +24,8 @@ pass a number that is no pull request is set aside
 pass alarm dry run
 pass alarm failed graph read leaves the state and starts none
 pass alarm failed start
+pass alarm on another fleet's pull request starts no engineer
+pass alarm on this fleet's pull request starts an engineer
 pass alarm owner cap
 pass alarm queued start
 pass alarm rests

@@ -92,7 +92,9 @@ rests an alarm after a failed or timed-out start; `alarm_held` holds an alarm th
 `pass-briefs/alarm--<slug>.md` from `brief_text`, runs `start --agent shepherd --parent none
 --detach`, and counts `alarm-failed`, `alarm-queued`, `alarm-timeout`, `alarm-rests`,
 `alarm-owner-cap` and `would start alarm <key>`. A queued or timed-out alarm start ends the pass's
-starts; a second alarm records `filed` when it gets its engineer.
+starts; a second alarm records `filed` when it gets its engineer. A `shared-files` alarm whose
+waiting pull request is of another fleet starts no engineer, and `start_alarms` counts it
+`other-fleet <n>` through the pass's fleet check; a dry run skips it the same way.
 
 THE PASS AND STATUS WORDS. The pass step notes `issue-states <n> alarms` when `n > 0`, and on any
 failed read notes `issue-states-unread (<message>)` once, writes no file, and returns `(free,
@@ -814,6 +816,9 @@ def start_alarms(round_, passing, free, limit, allowed):
         if round_.policy['per_owner'] - unowned - number < 2:
             round_.count('alarm-owner-cap')
             break
+        if (alarm.get('kind') == SHARED_FILES
+                and round_.fleet_skip(alarm['key'].partition(':')[2])):
+            continue
         if held:
             round_.count('alarm-rests', alarm['key'])
             continue
