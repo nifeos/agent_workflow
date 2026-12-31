@@ -654,7 +654,7 @@ def candidates(round_, passing, free, limit, allowed):
     login = junior.load_claude_login()
     if login.standing(login.path(round_.module.default_state_path())) is not None:
         round_.count('claude-rests', 'Claude Code login is held')
-        return free, allowed, False
+        return [], False, noop
     fallback = junior.load_sonnet_fallback()
     stale = junior.load_beside('stale_lanes', junior.STALE_LANES_PATH)
     stale.load_review_trust = round_.review_trust
