@@ -19,6 +19,8 @@ config key `[models.capabilities]` and entry keys
 `its limit of <n> run(s) is reached`, `it is not the low-risk snapshot`,
 `it works only as the first entry of plan-review or security-plan-review-again until #876`,
 `the Claude subscription allowance is used up` and `that snapshot already ran`.
+`claude_usage_record` and its problem words `missing`, `unreadable`, `invalid` and `old`:
+provisional, minted 2026-12-30 (UTC) by lane/1092-claude-usage-limit in nifeos/agent_workflow#1092.
 
 BUGS:
 
@@ -202,34 +204,47 @@ def _utc_now():
     return datetime.datetime.now(datetime.timezone.utc)
 
 
-def _claude_usage_record(env=None):
-    """The valid `claude-usage.json` record beside the state file, or None."""
+def claude_usage_record(env=None, now=None):
+    """`(record, problem)` of `claude-usage.json` beside the state file: the record when it is a
+    dict with a UTC `read` (`YYYY-MM-DDTHH:MM:SSZ`), a `status` in `CLAUDE_STATUSES` and a `week`
+    that is None or a number (not bool), else None; and the problem word `missing`, `unreadable`,
+    `invalid` or `old` (`read` in the future or `now - read` at least `CLAUDE_USAGE_HOURS`), or
+    None. `now` is an aware time, the current UTC time when None. Name: provisional, minted
+    2026-12-30 (UTC) by lane/1092-claude-usage-limit in nifeos/agent_workflow#1092."""
     env = os.environ if env is None else env
     path = os.path.join(os.path.dirname(_orchestrator().default_state_path(env)),
                         'claude-usage.json')
     try:
         with open(path, encoding='utf-8') as f:
             record = json.load(f)
+    except FileNotFoundError:
+        return None, 'missing'
     except (OSError, ValueError, RecursionError):
-        return None
+        return None, 'unreadable'
     if not isinstance(record, dict):
-        return None
+        return None, 'invalid'
     read, status, week = record.get('read'), record.get('status'), record.get('week')
     if not isinstance(read, str) or not UTC_TIME.fullmatch(read):
-        return None
+        return None, 'invalid'
     try:
         parsed = datetime.datetime.strptime(read, '%Y-%m-%dT%H:%M:%SZ').replace(
             tzinfo=datetime.timezone.utc)
     except ValueError:
-        return None
-    now = _utc_now()
-    if parsed > now or now - parsed >= datetime.timedelta(hours=CLAUDE_USAGE_HOURS):
-        return None
+        return None, 'invalid'
     if status not in CLAUDE_STATUSES:
-        return None
+        return None, 'invalid'
     if not (week is None or (isinstance(week, (int, float)) and not isinstance(week, bool))):
-        return None
-    return record
+        return None, 'invalid'
+    if now is None:
+        now = _utc_now()
+    if parsed > now or now - parsed >= datetime.timedelta(hours=CLAUDE_USAGE_HOURS):
+        return None, 'old'
+    return record, None
+
+
+def _claude_usage_record(env=None):
+    """The valid `claude-usage.json` record beside the state file, or None."""
+    return claude_usage_record(env)[0]
 
 
 def provider_reason(model, env=None, providers=None):
@@ -685,6 +700,43 @@ def selftest():
         check('full week Claude record', provider_reason('claude-code/claude-opus-5.6',
                                                          env=provider_env),
               'the Claude subscription allowance is used up')
+
+        # `claude_usage_record` problems and a valid record.
+        fixed = now + datetime.timedelta(seconds=0)
+        valid = {'read': fixed.strftime('%Y-%m-%dT%H:%M:%SZ'), 'status': 'allowed',
+                 'week': 0.5}
+        with open(usage_path, 'w', encoding='utf-8') as f:
+            json.dump(valid, f)
+        check('claude_usage_record: a valid record',
+              claude_usage_record(env=provider_env, now=fixed), (valid, None))
+        check('claude_usage_record: missing', claude_usage_record(
+            env={**provider_env, 'XDG_STATE_HOME': os.path.join(tmp, 'nowhere')}, now=fixed),
+            (None, 'missing'))
+        with open(usage_path, 'w', encoding='utf-8') as f:
+            f.write('{not json')
+        check('claude_usage_record: unreadable',
+              claude_usage_record(env=provider_env, now=fixed), (None, 'unreadable'))
+        for label, record in (
+                ('not an object', []),
+                ('a bad read', {**valid, 'read': '2026-12-01'}),
+                ('no such day', {**valid, 'read': '2026-02-30T00:00:00Z'}),
+                ('a bad status', {**valid, 'status': 'maybe'}),
+                ('a bool week', {**valid, 'week': True}),
+                ('a text week', {**valid, 'week': '0.9'})):
+            with open(usage_path, 'w', encoding='utf-8') as f:
+                json.dump(record, f)
+            check(f'claude_usage_record: invalid, {label}',
+                  claude_usage_record(env=provider_env, now=fixed), (None, 'invalid'))
+        with open(usage_path, 'w', encoding='utf-8') as f:
+            json.dump({**valid, 'read': (fixed - datetime.timedelta(
+                hours=CLAUDE_USAGE_HOURS)).strftime('%Y-%m-%dT%H:%M:%SZ')}, f)
+        check('claude_usage_record: old by age',
+              claude_usage_record(env=provider_env, now=fixed), (None, 'old'))
+        with open(usage_path, 'w', encoding='utf-8') as f:
+            json.dump({**valid, 'read': (fixed + datetime.timedelta(
+                seconds=1)).strftime('%Y-%m-%dT%H:%M:%SZ')}, f)
+        check('claude_usage_record: old in the future',
+              claude_usage_record(env=provider_env, now=fixed), (None, 'old'))
 
         bad_policy_env = {**base_env,
                           'AGENT_WORKFLOW_ORCHESTRATOR': os.path.join(tmp, 'missing.toml')}

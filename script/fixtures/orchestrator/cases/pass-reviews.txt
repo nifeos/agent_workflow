@@ -37,6 +37,10 @@ pass one waiting review sets no rank
 pass then chain
 pass waiting reviews go by rank
 pass waiting reviews of one rank start the older first
+pass week reviews after reset clear and start
+pass week reviews mark and clear
+pass week reviews old clears and starts
+pass week reviews unreadable clears and starts
 pull level
 pull level guards
 pull level missing number and cache

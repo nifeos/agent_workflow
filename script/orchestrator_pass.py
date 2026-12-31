@@ -131,6 +131,18 @@ so the word of the fleet's provider does not stop the others. Between those ends
 limit, the pass computes the issue states ("THE ISSUE STATES"). End on the daily limit
 (`daily-limit`, `[pass] starts_per_day`) after the issue-state step.
 
+THE CLAUDE WEEK LIMIT. `Round.run` calls `Round.claude_week` right after reading the policy, so
+every pass line carries `claude-usage-unread (<problem>)` or
+`claude-usage-old (<detail>)` when `claude-usage.json` is unreadable or old, which counts as below
+the limit. While the limit applies, `Round.mark_week_reviews` sets `week_reason` on the waiting
+Claude reviews that `Round.week_allowed` does not allow (any other is allowed: urgent, a red `main`
+repair, or high security), clears it when the reading is no longer limited, and a dry run prints
+`skip review <pull request> <reason>` and counts `claude-week-wait`. The Sonnet senior step
+(`script/orchestrator_sonnets.py`) holds a lane the same way, counting `claude-week-wait` without a
+memory entry, rest or failure, and caps the live Claude seniors at `claude_seniors_at_limit` while
+limited (counting `sonnet-bound`), else at `claude_seniors` when over 0. Every pass line counts each
+waiting review with a non-empty `week_reason` as `claude-week-wait <n> (<reason>)`.
+
 THE REVIEWS. When a review waits and does not rest after a failure, run `script/review_wait next`
 of the checkout that `run_root` gives, once, so that the shepherd that follows a review uses it too.
 Before `script/review_wait next`, when two or more reviews wait, the pass sets their `rank` from the
@@ -874,6 +886,12 @@ Name: provisional, minted 2026-12-29 (UTC) by lane/844-open-pr-levels: `PULL_LEV
 `Round.level_of`, `Round.pull_level`, `Round.default_rank`, `Round.pull_rank`,
 `Round.pull_rank_for`, `Round.board_nodes`, `Round.board`, `Round.pull_levels`,
 `Round.issue_status_module` and `Round.ordered_by_level`.
+
+Name: provisional, minted 2026-12-30 (UTC) by lane/1092-claude-usage-limit in
+nifeos/agent_workflow#1092: `Round.claude_week`, `Round.week_module`, `Round.week`,
+`Round.issue_status`, `Round.week_allowed`, `Round.mark_week_reviews`, the note
+`claude-usage-unread (...)` or `claude-usage-old (...)` on the pass line when `claude-usage.json`
+is unreadable or old, and the tally words `claude-week-wait` and `sonnet-bound`.
 
 Name: provisional, minted 2026-12-26 (UTC) in nifeos/agent_workflow#544: `Round.item_end` and
 `item_ends`.
@@ -2794,6 +2812,9 @@ class Round:
         self.pull_levels = {}
         # `script/issue_status`, loaded once in a pass
         self.issue_status_module = None
+        # `script/claude_week.py` and what its `read` gave, once in a pass
+        self.week_module = None
+        self.week = None
         # per item of a wait that `item_state` has read in this pass, `((closed, end), None)` or
         # the failure
         self.item_ends = {}
@@ -2890,6 +2911,13 @@ class Round:
         if json.dumps(self.memory, sort_keys=True) != self.stored:
             self.save()
         state = self.module.snapshot()
+        if not self.dry:
+            for entry in self.module.reviews(state):
+                if entry.get('accepted') is not True or self.module.review_held(entry):
+                    continue
+                week = entry.get('week_reason')
+                if isinstance(week, str) and week:
+                    self.count('claude-week-wait', week)
         live = [row for row in state['rows'] if self.module.is_alive(row.get('pid'))]
         starting = self.junior.hand_offs(self.junior.HAND_OFF_STARTING)
         back = starts_part(self.memory['starts'], self.policy['starts_per_day'])
@@ -2996,6 +3024,7 @@ class Round:
 
     def run(self):
         policy = self.policy = self.module.load_policy()
+        self.claude_week()
         self.slots = policy['slots']
         self.read_memory()
         self.read_directions()
@@ -3061,6 +3090,8 @@ class Round:
         state = self.module.snapshot()
         if self.module.gate(state)[0] == self.module.PAUSED:
             return self.finish('paused')
+        self.mark_week_reviews()
+        state = self.module.snapshot()
         reviews = self.module.startable_reviews(state)
         free = self.slots - self.live(state)
         if free <= 0:
@@ -4309,6 +4340,87 @@ class Round:
                         f"circle {scripts.deps.circle_text(cycle, found['issues'])}")
         return self.waiting_map
 
+    def claude_week(self):
+        """The `read` of `script/claude_week.py` for this pass's policy and clock, once in a
+        pass; notes when the usage file is unreadable or old."""
+        if self.week is None:
+            self.week_module = self.load_step('claude_week')
+            self.week = self.week_module.read(self.policy, now=self.clock())
+            if self.week.get('note') is not None:
+                self.notes.append(self.week['note'])
+        return self.week
+
+    def issue_status(self):
+        """`script/issue_status`, loaded once in a pass."""
+        if self.issue_status_module is None:
+            self.issue_status_module = self.junior.load_beside(
+                'issue_status', os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                             'issue_status'))
+        return self.issue_status_module
+
+    def week_allowed(self, node):
+        """Whether the Claude week limit lets the pull request of the board node `node` start on
+        Claude; any failure gives False (it waits)."""
+        try:
+            reading = self.claude_week()
+            if not reading['limited']:
+                return True
+            week_module = self.week_module
+            senior_model = self.junior.load_beside(
+                'senior_model', self.junior.SENIOR_MODEL_PATH)
+            fallback = self.junior.load_sonnet_fallback()
+            security = week_module.security_work(node, node.get('pull_request'), senior_model,
+                                                 fallback, files=False)
+            level = self.pull_level(node)
+            scripts = self.scripts()
+            red = week_module.red_main(node, self.waiting_graph(scripts), scripts.triage,
+                                       scripts.deps, self.issue_status())
+            return week_module.allowed(level, security, red)
+        except Exception:
+            return False
+
+    def mark_week_reviews(self):
+        """Set or clear the `week_reason` of the waiting reviews from the Claude week limit; a dry
+        run prints `skip review <pr> <reason>` and counts them, writing nothing."""
+        reading = self.claude_week()
+        state = self.module.snapshot()
+        entries = [entry for entry in self.module.reviews(state)
+                   if entry.get('accepted') is True and not self.module.review_held(entry)]
+        changes = {}
+        if not reading['limited']:
+            for entry in entries:
+                pull_request = entry.get('pull_request')
+                if isinstance(pull_request, str) and 'week_reason' in entry:
+                    changes[pull_request.lower()] = None
+            if not self.dry and changes:
+                self.module.set_week_reasons(changes)
+            return
+        waiting = [entry for entry in entries
+                   if isinstance(entry.get('model'), str)
+                   and entry['model'].startswith('claude-code/')
+                   or entry.get('week_reason')]
+        if not waiting:
+            return
+        nodes = {}
+        for node in self.board_nodes():
+            if isinstance(node, dict) and isinstance(node.get('pull_request'), str):
+                nodes[node['pull_request'].lower()] = node
+        for entry in waiting:
+            pull_request = entry.get('pull_request')
+            if not isinstance(pull_request, str):
+                continue
+            key = pull_request.lower()
+            node = nodes.get(key)
+            allowed = node is not None and self.week_allowed(node)
+            desired = None if allowed else reading['reason']
+            if desired != entry.get('week_reason'):
+                changes[key] = desired
+            if desired is not None and self.dry:
+                print(f'skip review {pull_request} {desired}')
+                self.count('claude-week-wait', desired)
+        if not self.dry and changes:
+            self.module.set_week_reasons(changes)
+
     def board_nodes(self):
         """The nodes of `OPEN_BOARD`, read once in a pass; a failed read is kept as `[]` so that
         no later item reads again, and notes nothing."""
@@ -4326,11 +4438,7 @@ class Round:
     def level_of(self, node):
         """The level word of the board node `node`, from the issues that it closes, is part of,
         or lets go on."""
-        if self.issue_status_module is None:
-            self.issue_status_module = self.junior.load_beside(
-                'issue_status', os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                             'issue_status'))
-        status = self.issue_status_module
+        status = self.issue_status()
         scripts = self.scripts()
         graph = self.waiting_graph(scripts)
         repository = node['repository']['nameWithOwner']
@@ -6051,7 +6159,8 @@ def selftest(junior, module, chosen_part):
 
     def policy_text(slots=4, limit=None, order='oldest-waiting-first', per_owner=1,
                     seat_first=None, seat_skip=None, seats_max=None, unfinished_limit=None,
-                    unfinished_exempt=None, claude_seniors=None, new_work_status=None,
+                    unfinished_exempt=None, claude_seniors=None, claude_week_limit=None,
+                    claude_week_reset=None, claude_seniors_at_limit=None, new_work_status=None,
                     start_backlog=False):
         def lines(**values):
             return ''.join(f'{key} = {json.dumps(value)}\n' for key, value in values.items()
@@ -6060,7 +6169,9 @@ def selftest(junior, module, chosen_part):
         text = (f'[host]\nslots = {slots}\nper_owner = {per_owner}\ndisk_floor_gb = 0\n'
                 'reserve_usd = 1.0\n'
                 + lines(unfinished_limit=unfinished_limit, unfinished_exempt=unfinished_exempt,
-                        claude_seniors=claude_seniors)
+                        claude_seniors=claude_seniors, claude_week_limit=claude_week_limit,
+                        claude_week_reset=claude_week_reset,
+                        claude_seniors_at_limit=claude_seniors_at_limit)
                 + f'\n[remediate]\nprune_command = ""\n\n[queue]\norder = "{order}"\n')
         passes = lines(starts_per_day=limit, seat_first=seat_first, seat_skip=seat_skip,
                        seats_max=seats_max, new_work_status=new_work_status,
@@ -6114,6 +6225,36 @@ def selftest(junior, module, chosen_part):
             'handle': session, 'model': None, 'agent_type': agent_type, 'host': 'h',
             'start': ago(minutes=minutes) if start is None else start, 'tool_use_id': None})
 
+    usage_custom = [False]
+
+    def usage_path():
+        return os.path.join(os.path.dirname(module.default_state_path()), 'claude-usage.json')
+
+    def write_raw(text):
+        path = usage_path()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(text)
+        usage_custom[0] = True
+        return path
+
+    def write_usage(week=0.90, read=None, status='allowed', custom=True):
+        path = usage_path()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        record = {'read': stamp(now) if read is None else read, 'status': status, 'week': week}
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(record, f)
+        if custom:
+            usage_custom[0] = True
+        return path
+
+    def clear_usage():
+        try:
+            os.unlink(usage_path())
+        except FileNotFoundError:
+            pass
+        usage_custom[0] = True
+
     @contextlib.contextmanager
     def scratch(answered=True, swept=10):
         """A fresh state, cache and policy; with `answered`, the provider answered just now. The
@@ -6128,6 +6269,7 @@ def selftest(junior, module, chosen_part):
                          'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG', 'AGENT_WORKFLOW_LEDGER'):
                 os.environ.pop(name, None)
             os.environ['OPENCODE_BIN'] = junior.STAND_IN
+            usage_custom[0] = False
             set_policy()
             if swept is not None:
                 launch_row(previous, swept)
@@ -7035,6 +7177,8 @@ def selftest(junior, module, chosen_part):
                 raise AssertionError('the credit was read with no key set')
 
             out, err = io.StringIO(), io.StringIO()
+            if not usage_custom[0]:
+                write_usage(week=0.10, read=stamp(at), custom=False)
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 code = run_pass(junior, module, checkout, dry=dry, clock=lambda: at, gh_read=gh,
                                 command=commands, spawn_command=commands.spawn,
@@ -7654,7 +7798,10 @@ def selftest(junior, module, chosen_part):
                     def files():
                         found = {}
                         for name in sorted(os.listdir(folder(module))):
-                            with open(os.path.join(folder(module), name), 'rb') as f:
+                            path = os.path.join(folder(module), name)
+                            if path == usage_path():
+                                continue  # the harness writes the fixture usage file
+                            with open(path, 'rb') as f:
                                 found[name] = f.read()
                         return found
 
@@ -8271,9 +8418,11 @@ def selftest(junior, module, chosen_part):
                         found = {}
                         for directory, _directories, files_in in os.walk(folder(module)):
                             for name in files_in:
-                                with open(os.path.join(directory, name), 'rb') as f:
-                                    found[os.path.relpath(os.path.join(directory, name),
-                                                          folder(module))] = f.read()
+                                path = os.path.join(directory, name)
+                                if path == usage_path():
+                                    continue  # the harness writes the fixture usage file
+                                with open(path, 'rb') as f:
+                                    found[os.path.relpath(path, folder(module))] = f.read()
                         return found
 
                     before = tree()
@@ -11663,8 +11812,11 @@ def selftest(junior, module, chosen_part):
                 found = {}
                 for directory, _directories, files_in in os.walk(folder(module)):
                     for name in files_in:
-                        with open(os.path.join(directory, name), 'rb') as f:
-                            found[os.path.join(directory, name)] = f.read()
+                        path = os.path.join(directory, name)
+                        if path == usage_path():
+                            continue  # the harness writes the fixture usage file
+                        with open(path, 'rb') as f:
+                            found[path] = f.read()
                 return found
 
             if chosen_part == 'sweep':
@@ -15138,6 +15290,165 @@ def selftest(junior, module, chosen_part):
             def entries():
                 return memory().get('sonnets', {})
 
+            week_reset = stamp(now + datetime.timedelta(days=1))
+            passed_reset = stamp(now - datetime.timedelta(minutes=15))
+            before_reset = stamp(now - datetime.timedelta(minutes=30))
+            week_reason_text = (f'Claude week limit 0.90 reached (week 0.90); '
+                                f'reset {week_reset}')
+            week_issues = {
+                10: {'priority': 'Urgent'},
+                11: {'priority': 'Low', 'body': 'Blocks: #12'},
+                12: {'priority': 'Urgent'},
+                13: {'priority': 'High'},
+                14: {'priority': 'Medium'},
+                15: {'priority': 'Low', 'labels': ('main-red',)},
+            }
+
+            def week_gh(numbers):
+                world = World().add('nifeos/r', ready=[], untriaged={}, linked=week_issues,
+                                    edges=[('nifeos/r#11', 'nifeos/r#12')])
+                all_lanes = {
+                    3: lane(3, closes=[10]),
+                    4: lane(4, closes=[11]),
+                    5: lane(5, closes=[13], stated='Security: yes'),
+                    6: lane(6, closes=[14]),
+                    7: lane(7, closes=[14], stated='Security: yes'),
+                    8: lane(8, closes=[15]),
+                }
+                return Board(*(all_lanes[number] for number in numbers), world=world)
+
+            @contextlib.contextmanager
+            def week_lanes(**policy):
+                with scratch():
+                    options = {'per_owner': 6, 'claude_week_limit': 0.90,
+                               'claude_week_reset': week_reset,
+                               'claude_seniors_at_limit': 4}
+                    options.update(policy)
+                    set_policy(**options)
+                    senior_ran()
+                    yield
+
+            if chosen_part == 'sonnet':
+                with week_lanes():
+                    write_usage(week=0.89)
+                    r = passing(week_gh([3, 4, 5, 6]))
+                    expect('week sonnet 0.89 all four start',
+                           (sorted(call[-1] for call in sonnet_starts_in(r)),
+                            [part for part in r.parts if part.startswith('claude-')]),
+                           (['nifeos/r#3', 'nifeos/r#4', 'nifeos/r#5', 'nifeos/r#6'], []))
+
+                with week_lanes():
+                    write_usage(week=0.90)
+                    r = passing(week_gh([3, 4, 5, 6]))
+                    expect('week sonnet 0.90 holds the medium lane',
+                           (sorted(call[-1] for call in sonnet_starts_in(r)),
+                            f'claude-week-wait 1 ({week_reason_text})' in r.parts,
+                            'nifeos/r#6' in entries(), 'sonnet-rests' in r.line,
+                            'sonnet-failed' in r.line,
+                            any(part.startswith('sonnet-bound') for part in r.parts)),
+                           (['nifeos/r#3', 'nifeos/r#4', 'nifeos/r#5'], True, False, False,
+                            False, False))
+                    r2 = passing(week_gh([3, 4, 5, 6]), at=later(1))
+                    expect('week sonnet 0.90 holds it next pass',
+                           (sorted(call[-1] for call in sonnet_starts_in(r2)),
+                            f'claude-week-wait 1 ({week_reason_text})' in r2.parts,
+                            'nifeos/r#6' in entries()),
+                           ([], True, False))
+
+                with week_lanes():
+                    write_usage(week=0.90)
+                    r = passing(week_gh([7]))
+                    expect('week sonnet 0.90 holds medium security',
+                           (sonnet_starts_in(r),
+                            f'claude-week-wait 1 ({week_reason_text})' in r.parts,
+                            'nifeos/r#7' in entries()),
+                           ([], True, False))
+
+                with week_lanes():
+                    write_usage(week=0.90)
+                    r = passing(week_gh([8]))
+                    expect('week sonnet 0.90 red main starts',
+                           ([call[-1] for call in sonnet_starts_in(r)],
+                            [part for part in r.parts if part.startswith('claude-week-wait')]),
+                           (['nifeos/r#8'], []))
+
+                with week_lanes(claude_week_reset=passed_reset):
+                    write_usage(week=0.90, read=before_reset)
+                    r = passing(week_gh([3, 4, 5, 6]))
+                    note = (f'claude-usage-old (read {before_reset} before the reset '
+                            f'{passed_reset})')
+                    expect('week sonnet after reset all four start',
+                           (sorted(call[-1] for call in sonnet_starts_in(r)), note in r.parts,
+                            [part for part in r.parts if part.startswith('claude-week-wait')]),
+                           (['nifeos/r#3', 'nifeos/r#4', 'nifeos/r#5', 'nifeos/r#6'], True, []))
+
+                with week_lanes(claude_week_reset=passed_reset):
+                    write_usage(week=0.90, read=stamp(now))
+                    r = passing(week_gh([3, 4, 5, 6]))
+                    reason = (f'Claude week limit 0.90 reached (week 0.90); '
+                              f'reset {passed_reset}')
+                    expect('week sonnet fresh record after reset limits again',
+                           (sorted(call[-1] for call in sonnet_starts_in(r)),
+                            f'claude-week-wait 1 ({reason})' in r.parts),
+                           (['nifeos/r#3', 'nifeos/r#4', 'nifeos/r#5'], True))
+
+                with week_lanes(claude_seniors_at_limit=1):
+                    write_usage(week=0.90)
+                    r = passing(week_gh([3, 5]))
+                    expect('week sonnet cap at limit',
+                           (sorted(call[-1] for call in sonnet_starts_in(r)),
+                            'sonnet-bound 1 (nifeos/r#5 1 of 1 Claude seniors run)' in r.parts),
+                           (['nifeos/r#3'], True))
+
+                with week_lanes(claude_seniors=1):
+                    clear_usage()
+                    r = passing(week_gh([3, 5]))
+                    expect('week sonnet claude_seniors cap',
+                           (sorted(call[-1] for call in sonnet_starts_in(r)),
+                            'sonnet-bound 1 (nifeos/r#5 1 of 1 Claude seniors run)' in r.parts,
+                            'claude-usage-unread (missing)' in r.parts),
+                           (['nifeos/r#3'], True, True))
+
+                with week_lanes(claude_seniors=0):
+                    clear_usage()
+                    r = passing(week_gh([3, 5]))
+                    expect('week sonnet claude_seniors 0 does not cap',
+                           (sorted(call[-1] for call in sonnet_starts_in(r)),
+                            [part for part in r.parts if part.startswith('sonnet-bound')]),
+                           (['nifeos/r#3', 'nifeos/r#5'], []))
+
+                for label, setup, note in (
+                        ('missing', clear_usage, 'claude-usage-unread (missing)'),
+                        ('unreadable', lambda: write_raw('{bad'),
+                         'claude-usage-unread (unreadable)'),
+                        ('invalid', lambda: write_usage(week='high'),
+                         'claude-usage-unread (invalid)'),
+                        ('old', lambda: write_usage(
+                            week=0.90, read=stamp(now - datetime.timedelta(hours=2))),
+                         f'claude-usage-old (read {stamp(now - datetime.timedelta(hours=2))} '
+                         f'is older than 2 hours)'),
+                        ('future', lambda: write_usage(
+                            week=0.90, read=stamp(now + datetime.timedelta(hours=1))),
+                         f'claude-usage-old (read {stamp(now + datetime.timedelta(hours=1))} '
+                         f'is in the future)')):
+                    with week_lanes():
+                        setup()
+                        r = passing(week_gh([3, 4, 5, 6]))
+                        expect(f'week sonnet usage {label} starts all',
+                               (len(sonnet_starts_in(r)), note in r.parts,
+                                [part for part in r.parts
+                                 if part.startswith('claude-week-wait')]),
+                               (4, True, []))
+
+                with week_lanes():
+                    write_usage(week=0.90)
+                    before = read('pass.json')
+                    r = passing(week_gh([6]), dry=True)
+                    expect('week sonnet dry run',
+                           ([line for line in r.lines if line.startswith('skip sonnet ')],
+                            read('pass.json') == before, sonnet_starts_in(r)),
+                           ([f'skip sonnet nifeos/r#6 {week_reason_text}'], True, []))
+
             if chosen_part == 'sonnet':
                 with lanes():
                     gh = Board(lane(comments=[strangers_line, sent_back, stop_comment]))
@@ -17135,6 +17446,106 @@ def selftest(junior, module, chosen_part):
                         waiting_review(3, pull_request='nifeos/r#3', queued=ago(minutes=5))])
                     expect('review_ranks reads nothing for one entry',
                            (ranks, len(gh.reads), world.waiting_reads), ({}, 0, 0))
+
+                def week_review_gh():
+                    world = World().add('nifeos/r', ready=[], untriaged={}, linked={
+                        10: {'priority': 'Urgent'},
+                        11: {'priority': 'Low', 'body': 'Blocks: #12'},
+                        12: {'priority': 'Urgent'},
+                        13: {'priority': 'High'},
+                        14: {'priority': 'Medium'},
+                    }, edges=[('nifeos/r#11', 'nifeos/r#12')])
+                    return Board(
+                        lane(3, closes=[10], comments=[]),
+                        lane(4, closes=[11], comments=[]),
+                        lane(5, closes=[13], comments=[], stated='Security: yes'),
+                        lane(6, closes=[14], comments=[]),
+                        lane(7, closes=[14], comments=[], stated='Security: yes'),
+                        world=world)
+
+                def week_review_entry(number, minutes, **fields):
+                    return waiting_review(number, pull_request=f'nifeos/r#{number}',
+                                          queued=ago(minutes=minutes),
+                                          model=junior.CLAUDE_OPUS, **fields)
+
+                with scratch():
+                    set_policy(slots=8, per_owner=4, claude_week_limit=0.90,
+                               claude_week_reset=week_reset, claude_seniors_at_limit=4)
+                    write_usage(week=0.90)
+                    gh = week_review_gh()
+                    state_with(reviews=[
+                        week_review_entry(3, 5, week_reason='old reason'),
+                        week_review_entry(4, 4, week_reason='old reason'),
+                        week_review_entry(5, 3, week_reason='old reason'),
+                        week_review_entry(6, 2),
+                        week_review_entry(7, 1),
+                    ])
+                    r = once(gh=gh)
+                    by_pr = {entry['pull_request']: entry
+                             for entry in module.reviews(module.snapshot())}
+                    expect('pass week reviews mark and clear',
+                           (r.code, review_lines(r),
+                            by_pr['nifeos/r#3'].get('week_reason'),
+                            by_pr['nifeos/r#4'].get('week_reason'),
+                            by_pr['nifeos/r#5'].get('week_reason'),
+                            by_pr['nifeos/r#6'].get('week_reason'),
+                            by_pr['nifeos/r#7'].get('week_reason'),
+                            f'claude-week-wait 2 ({week_reason_text})' in r.parts),
+                           (0, ['review nifeos/r#3', 'review nifeos/r#4',
+                                'review nifeos/r#5'],
+                            None, None, None, week_reason_text, week_reason_text, True))
+
+                with scratch():
+                    set_policy(slots=8, per_owner=4, claude_week_limit=0.90,
+                               claude_week_reset=passed_reset, claude_seniors_at_limit=4)
+                    write_usage(week=0.90, read=before_reset)
+                    gh = week_review_gh()
+                    state_with(reviews=[
+                        week_review_entry(6, 2, week_reason='old reason'),
+                        week_review_entry(7, 1, week_reason='old reason'),
+                    ])
+                    r = once(gh=gh)
+                    by_pr = {entry['pull_request']: entry
+                             for entry in module.reviews(module.snapshot())}
+                    note = (f'claude-usage-old (read {before_reset} before the reset '
+                            f'{passed_reset})')
+                    expect('pass week reviews after reset clear and start',
+                           (review_lines(r),
+                            by_pr['nifeos/r#6'].get('week_reason'),
+                            by_pr['nifeos/r#7'].get('week_reason'),
+                            note in r.parts,
+                            [part for part in r.parts
+                             if part.startswith('claude-week-wait')]),
+                           (['review nifeos/r#6', 'review nifeos/r#7'], None, None, True, []))
+
+                for label, setup, note in (
+                        ('unreadable', lambda: write_raw('{bad'),
+                         'claude-usage-unread (unreadable)'),
+                        ('old', lambda: write_usage(
+                            week=0.90, read=stamp(now - datetime.timedelta(hours=2))),
+                         f'claude-usage-old (read {stamp(now - datetime.timedelta(hours=2))} '
+                         f'is older than 2 hours)')):
+                    with scratch():
+                        set_policy(slots=8, per_owner=4, claude_week_limit=0.90,
+                                   claude_week_reset=week_reset, claude_seniors_at_limit=4)
+                        setup()
+                        gh = week_review_gh()
+                        state_with(reviews=[
+                            week_review_entry(6, 2, week_reason='old reason'),
+                            week_review_entry(7, 1, week_reason='old reason'),
+                        ])
+                        r = once(gh=gh)
+                        by_pr = {entry['pull_request']: entry
+                                 for entry in module.reviews(module.snapshot())}
+                        expect(f'pass week reviews {label} clears and starts',
+                               (review_lines(r),
+                                by_pr['nifeos/r#6'].get('week_reason'),
+                                by_pr['nifeos/r#7'].get('week_reason'),
+                                note in r.parts,
+                                [part for part in r.parts
+                                 if part.startswith('claude-week-wait')]),
+                               (['review nifeos/r#6', 'review nifeos/r#7'], None, None,
+                                True, []))
 
             # -- the chain --
 
@@ -22435,7 +22846,10 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                     def files():
                         found = {}
                         for name in sorted(os.listdir(folder(module))):
-                            with open(os.path.join(folder(module), name), 'rb') as handle:
+                            path = os.path.join(folder(module), name)
+                            if path == usage_path():
+                                continue  # the harness writes the fixture usage file
+                            with open(path, 'rb') as handle:
                                 found[name] = handle.read()
                         return found
 
@@ -22559,7 +22973,10 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                             return {}
                         found = {}
                         for name in sorted(os.listdir(path)):
-                            with open(os.path.join(path, name), 'rb') as handle:
+                            file_path = os.path.join(path, name)
+                            if file_path == usage_path():
+                                continue  # the harness writes the fixture usage file
+                            with open(file_path, 'rb') as handle:
                                 found[name] = handle.read()
                         return found
 

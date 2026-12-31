@@ -60,6 +60,10 @@ checkout changed
 checkout changed
 checkout not moved
 checkout on a branch
+claude week policy defaults
+claude week policy refusals
+claude week policy values
+clear_week_reasons clears and writes once
 compiled_once keeps an unchanged script and compiles a changed one again
 drain prunes a full disk
 drain starts what the queue holds after the prune
@@ -200,6 +204,7 @@ set_review_ranks ignores an invalid value
 set_review_ranks sets the ranks and writes only once
 set_shutdown from no gate, from a pause and from a stop
 set_stopped from no gate, from a pause and twice
+set_week_reasons sets and removes and writes once
 shutdown inside a session: a launched environment
 shutdown inside a session: a launcher
 shutdown install reports a refusal
@@ -214,10 +219,12 @@ start reports an unreadable fleet list
 start usage
 start with no gate says started and writes nothing
 start with no reader given reads through fleet_read
+start_reviews names the Claude week limit
 start_reviews reads a damaged rank as medium
 start_reviews starts the entry without a waiting text before a waiting one
 start_reviews starts the higher rank first
 start_reviews starts the older queued first at one rank
+startable_reviews skips a week reason
 started again in the grace period
 started again while the runs end
 started again, then interrupted in the grace period
@@ -228,6 +235,7 @@ status last pass
 status last pass none
 status names a hold on the provider while it stands
 status names a waiting review
+status names a week reason
 status next sweep
 status prints an older count when a refresh is refused
 status prints executive-message lines
@@ -257,6 +265,7 @@ stop inside a session: a launched environment
 stop inside a session: a launcher
 stop usage
 stopped_reason
+store_review sets and removes week_reason
 take runs inside a launched session
 take usage
 the dry run runs without the lock too, and a stale row stays reclaimed

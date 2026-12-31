@@ -141,11 +141,13 @@ Name: provisional, `review_capability`, `review_choice`, `waiting_copy`, `post_c
 | exit | line | meaning |
 |---|---|---|
 | 0 | `event <pr> review-landed <url>` | the reviewer ended and a review is on the pull request: the lane's `new-lane` route applies now, with no sweep between |
+| 0 | `review_wait: <pr> waits: <reason>` | from `carry`: the Claude week limit holds the review; it goes back on the queue with `week_reason = <reason>`, spends no try, and starts after the reset |
 | 2 | `event <pr> review-missing <launcher result line>` or `event <pr> review-missing no entry ...` | the reviewer ran and ended and left no review that counts, or no entry can answer for a lasting reason: routed as a failure, never as an answered wait |
 | 3 | `event <pr> review-refused <launcher message>` | the launcher did not start a reviewer (Claude Code did not start it, a refused form, a refusal that is not queued), or a run left no review and the launcher refused the next (stderr names that run's model): the wait stays standing |
 | 3 | `event <pr> review-refused parked: sweep (review missing)` | from `add` only: a reviewer of this pull request ended without a review under `PARKED_HOURS` hours ago, so nothing is queued |
 | 4 | `event <pr> review-queued <position> (<reason>)` or `event <pr> review-queued running` | no slot was free, so the review waits on this host and `next` starts it, or a process runs it already: the wait stays standing |
 | 4 | `event <pr> review-queued <position> (added)` | from `add`: the review waits on this host and `next` starts it |
+| 4 | `event <pr> review-queued <position> (Claude week limit <limit> reached (week <week>); reset <reset>)` | the Claude week limit holds a Claude review: it waits on the queue with `week_reason` naming the limit and the reset, spends no try, and `next` starts it after the reset; no failure, and no shepherd |
 | 4 | `event <pr> review-queued <position> (no model can answer for <capability>: <message>)` | no entry of the capability can answer now: the entry waits on the queue with its reason, `rest_until = waiting_rest()`, and `next` tries it again later; no failure, and no shepherd |
 | 4 | `event <pr> review-queued <position> (<model> ended without a review)` | a run of the first entry of `plan-review` or `security-plan-review-again`, or a low-risk run, left no review and under `REVIEW_SECONDS` of the timeout is left: the review waits and `next` starts it; no failure, and no shepherd |
 | 4 | `event <pr> review-queued <position> (the pull request is not low-risk now)` | the same, for a review that does not count |
@@ -228,6 +230,24 @@ keeps a named Claude model, replacing any other with the first listed model.
 `low_risk_entry_models` is the non-`claude-code/` models of `low-risk-review`; a low-risk run is
 a run whose capability is `low-risk-review` and whose model is in that set.
 
+# THE CLAUDE WEEK LIMIT
+
+From `claude_week_limit` (default 0.90) of the Claude week on, a Claude Code review starts only for
+urgent work, a repair of a red `main`, and security work whose issue is urgent or high
+(`script/claude_week.py`). `week_gate(pr, model, run=None)` returns None when the gate lets the
+model start, and otherwise the reason string naming the limit and the reset; it returns None at once
+for a model that is not a string starting `claude-code/`. `pull_facts(pr, run=None)` gives
+`(level, security, red_main)` from the pull request node, the waiting graph, the triage and the
+security test. A held Claude model stays the chosen model and waits: the gate does not ask
+`review_choice` for another model. A held review goes on the queue with `week_reason` naming the
+limit and the reset, spends no try (no `failures` or `failed_at`), and `next` clears the
+`week_reason` of all queued reviews when the reading is no longer limited and starts them in rank
+order. A held `carry` returns `review_wait: <pr> waits: <reason>` with exit 0, and a held `run`
+with no entry returns `event <pr> review-refused <reason>` with exit 3. This script prints no
+`claude-usage-unread` or `claude-usage-old` note; the pass does. `week_gate`, `pull_facts` and
+`load_claude_week` are provisional, minted 2026-12-30 (UTC) by lane/1092-claude-usage-limit in
+nifeos/agent_workflow#1092.
+
 # THE QUEUE
 
 A review that the launcher refuses as `not admitted` is kept in the `reviews` list of the
@@ -256,7 +276,8 @@ An entry may carry `rank`, the index of the level of its pull request in `triage
 only by a pass before `next`. `add` writes no rank, and `return_review` keeps a stored rank when a
 new entry has none. `script/orchestrator.py` orders waiting reviews by rank, highest first, then
 by the oldest `queued` first, and reads a missing or damaged rank as medium
-(`REVIEW_RANK_DEFAULT`).
+(`REVIEW_RANK_DEFAULT`). An entry may carry `week_reason`, a non-empty string while the Claude
+week limit holds it; `check_entry` refuses any other `week_reason`.
 
 The entry's `tried` gains its entry key as soon as the result line shows that a run has ended,
 before the pull request is read; a review that landed and counts removes the key and drops the
@@ -575,6 +596,50 @@ def load_model_capabilities():
 def trust_gh():
     """`trust.gh`, as the trusted authors read it."""
     return load_stale_lanes().trusted_authors()[0].trust.gh
+
+
+def load_claude_week():
+    """`script/claude_week.py`, loaded once."""
+    if 'claude_week' not in _loaded:
+        _loaded['claude_week'] = load_script('claude_week.py')
+    return _loaded['claude_week']
+
+
+def pull_facts(pr, run=None):
+    """`(level, security, red_main)` of the pull request `pr` for the Claude week limit."""
+    claude_week = load_claude_week()
+    triage, trusted = load_stale_lanes().trusted_authors()
+    settings = triage.config.load()
+    deps = load_launcher().load_repo_script('deps')
+    status = load_script('issue_status')
+    senior_model = load_script('senior_model')
+    fallback = load_script('sonnet_fallback.py')
+    use = trust_gh() if run is None else run
+    node = fallback.read(pr, use)
+    graph = deps.waiting_graph(settings, trusted, use)
+    level = claude_week.level_of(node, graph, triage, deps, status)
+    security = claude_week.security_work(node, pr, senior_model, fallback, files=True)
+    red = claude_week.red_main(node, graph, triage, deps, status)
+    return level, security, red
+
+
+def week_gate(pr, model, run=None):
+    """The Claude week limit's reason for holding `model` on `pr`, or None when it may start."""
+    if not (isinstance(model, str) and model.startswith('claude-code/')):
+        return None
+    claude_week = load_claude_week()
+    policy = load_orchestrator().load_policy(announce=False)
+    reading = claude_week.read(policy)
+    if not reading['limited']:
+        return None
+    try:
+        level, security, red = pull_facts(pr, run)
+    except Exception as err:
+        return (f"{reading['reason']}; its facts could not be read: "
+                f"{one_line(str(err) or type(err).__name__)}")
+    if claude_week.allowed(level, security, red):
+        return None
+    return reading['reason']
 
 
 def utc_now():
@@ -1404,6 +1469,10 @@ def check_entry(entry):
         tried = entry.get('tried')
         if not isinstance(tried, list) or not all(isinstance(key, str) for key in tried):
             return 'bad tried'
+    if 'week_reason' in entry:
+        week = entry.get('week_reason')
+        if not isinstance(week, str) or not week:
+            return 'bad week_reason'
     timeout = entry.get('timeout')
     if not isinstance(timeout, int) or isinstance(timeout, bool) \
             or not TIMEOUTS[0] <= timeout <= TIMEOUTS[1]:
@@ -1547,6 +1616,16 @@ def run_reviewer(pr, launcher_args, entry=None, choice=None):
     while True:
         model = current_model
         capability = current_choice.get('capability')
+        gate = week_gate(pr, model)
+        if gate is not None:
+            if entry is not None:
+                entry['model'] = model
+                entry['capability'] = capability
+                entry['tried'] = list(tried)
+            return None, gate, [], None, None
+        if entry is not None and 'week_reason' in entry:
+            entry.pop('week_reason', None)
+            load_orchestrator().store_review(pr, os.getpid(), entry)
         low_risk_run = capability == 'low-risk-review' \
             and model in low_risk_entry_models()
         notes, said_lines = [], []
@@ -1832,6 +1911,20 @@ def review(pr, launcher_args, wake=None, carried=None, choice=None):
     try:
         with with_kind(pr, launcher_args) as args:
             code, line, lines, brief, later = run_reviewer(pr, args, entry, choice)
+        if code is None:
+            reason = line
+            if entry is None:
+                return 3, f'event {pr} review-refused {reason}'
+            entry['week_reason'] = reason
+            if carried is not None:
+                orchestrator.return_review(pr, pid, entry=entry)
+                settled = True
+                return 0, f'review_wait: {pr} waits: {reason}'
+            position = orchestrator.return_review(pr, pid, entry=entry)
+            settled = True
+            if position is None:
+                raise Failure(f'review_wait: the review of {pr} is gone from the queue')
+            return 4, f'event {pr} review-queued {position} ({reason})'
         if brief is None:
             code, line = settle_refusal(pr, line, lines, entry, held, moved())
         elif later is not None and (position := orchestrator.return_review(
@@ -1927,6 +2020,7 @@ def add(pr, kind, worktree, parent):
     mc = load_model_capabilities()
     pid = os.getpid()
     rest_until = None
+    gate = None
     try:
         choice = review_choice(entry['brief'], pr=pr)
     except mc.Waiting as waiting:
@@ -1944,6 +2038,9 @@ def add(pr, kind, worktree, parent):
         entry['model'] = choice['model']
         entry['capability'] = choice['capability']
         entry['tried'] = list(choice.get('tried', []))
+        gate = week_gate(pr, choice['model'])
+        if gate is not None:
+            entry['week_reason'] = gate
     held = orchestrator.hold_review(entry, pid)
     if held == 'running':
         return 4, f'event {pr} review-queued running'
@@ -1958,7 +2055,7 @@ def add(pr, kind, worktree, parent):
             orchestrator.return_review(pr, pid)
     if position is None:
         raise Failure(f'review_wait: the review of {pr} is gone from the queue')
-    return 4, f'event {pr} review-queued {position} (added)'
+    return 4, f'event {pr} review-queued {position} ({gate or "added"})'
 
 
 def refuse_inside_session(command):
@@ -1976,6 +2073,8 @@ def run_next():
     refuse_inside_session('next')
     orchestrator = load_orchestrator()
     policy = orchestrator.load_policy()
+    if not load_claude_week().read(policy)['limited']:
+        orchestrator.clear_week_reasons()
     try:
         started, dropped, waiting, reason = orchestrator.start_reviews(policy, spawn)
     except orchestrator.GateClosed as err:
@@ -2035,6 +2134,9 @@ def carry(pr):
             rest = wake_shepherd(wake, pr, f'review-ended {pr} landed {url}')
             log_line(rest.lstrip())
             return 0
+        if 'week_reason' in entry:
+            entry.pop('week_reason', None)
+            orchestrator.store_review(pr, pid, entry)
         try:
             choice = review_choice(entry['brief'], pr=pr, tried=entry.get('tried', []),
                                    keep=entry['model'])
@@ -5442,6 +5544,397 @@ def selftest():
                     os.environ[name] = value
 
 
+def selftest_week(check, home):
+    """The Claude week limit in `review_wait`: the gate on urgent, blocking, security, red-main,
+    medium, medium-security and low-risk work, the queue's `week_reason`, the reset and the notes
+    that this script does not print."""
+    global run_launcher, fetch_pull_request, fetch_state, spawn, own_text, post_choice
+    launcher, orchestrator = load_launcher(), load_orchestrator()
+    trust = load_stale_lanes().trusted_authors()[0].trust
+    real = (run_launcher, fetch_pull_request, fetch_state, spawn, own_text, post_choice,
+            trust.gh)
+    session = 'ses_' + '0' * 26
+    ids = launcher.load_agent_id()
+    parent = ids.mint(ids.default_ledger(), None, 'claude-code', agent_type='senior-engineer')
+    worktree = os.path.join(home, 'week-worktree')
+    os.makedirs(worktree, exist_ok=True)
+    brief_path = os.path.join(home, 'week-brief.md')
+    old = '2020-01-01T00:00:00Z'
+    state_path = orchestrator.default_state_path()
+
+    def stamp(at):
+        return at.strftime('%Y-%m-%dT%H:%M:%SZ')
+
+    real_now = datetime.datetime.now(datetime.timezone.utc)
+    future_reset = stamp(real_now + datetime.timedelta(days=1))
+    passed_reset = stamp(real_now - datetime.timedelta(minutes=15))
+    before_reset = stamp(real_now - datetime.timedelta(minutes=30))
+    stale_read = stamp(real_now - datetime.timedelta(hours=3))
+    ahead_read = stamp(real_now + datetime.timedelta(hours=1))
+
+    pr1, pr2, pr3 = 'o/r#1', 'o/r#2', 'o/r#3'
+    pr4, pr5, pr6, pr7 = 'o/r#4', 'o/r#5', 'o/r#6', 'o/r#7'
+    issue_fields = {
+        10: {'priority': 'Urgent'},
+        11: {'priority': 'Low', 'body': 'Blocks: #12'},
+        12: {'priority': 'Urgent'},
+        13: {'priority': 'High'},
+        14: {'priority': 'Medium'},
+        15: {'priority': 'Low', 'labels': ('main-red',)},
+    }
+    pr_data = {
+        pr1: {'body': 'Security: no', 'closes': [10]},
+        pr2: {'body': 'Security: no', 'closes': [11]},
+        pr3: {'body': 'Security: yes', 'closes': [13]},
+        pr4: {'body': 'Security: yes', 'closes': [14]},
+        pr5: {'body': 'Security: no', 'closes': [14]},
+        pr6: {'body': 'Security: no', 'closes': [15]},
+        pr7: {'body': 'Security: no', 'closes': []},
+    }
+
+    def brief_for(name, final=False):
+        number = name.partition('#')[2]
+        kind = 'final' if final else 'plan'
+        return f'{kind} https://github.com/o/r/pull/{number}\n'
+
+    def fresh(reset=future_reset):
+        orchestrator.save_state(state_path, {'rows': [], 'queue': [], 'last_prune': None})
+        with open(os.environ['AGENT_WORKFLOW_ORCHESTRATOR'], 'w', encoding='utf-8') as f:
+            f.write('[host]\nslots = 1024\nper_owner = 1024\ndisk_floor_gb = 0\n'
+                    'reserve_usd = 1.0\nclaude_week_limit = 0.90\n'
+                    + ('' if reset is None else f'claude_week_reset = "{reset}"\n')
+                    + 'claude_seniors_at_limit = 1\n')
+        usage = os.path.join(os.path.dirname(state_path), 'claude-usage.json')
+        try:
+            os.unlink(usage)
+        except FileNotFoundError:
+            pass
+        ran.clear()
+        ran_after_run[0] = False
+        spawns.clear()
+
+    def write_usage(week, read=None, status='allowed'):
+        usage = os.path.join(os.path.dirname(state_path), 'claude-usage.json')
+        os.makedirs(os.path.dirname(usage), exist_ok=True)
+        with open(usage, 'w', encoding='utf-8') as f:
+            json.dump({'read': stamp(real_now) if read is None else read,
+                       'status': status, 'week': week}, f)
+
+    def write_raw(text):
+        usage = os.path.join(os.path.dirname(state_path), 'claude-usage.json')
+        os.makedirs(os.path.dirname(usage), exist_ok=True)
+        with open(usage, 'w', encoding='utf-8') as f:
+            f.write(text)
+
+    def make_entry(name, **fields):
+        value = {'pull_request': name, 'worktree': worktree, 'parent': parent,
+                 'owner': 'o', 'model': launcher.CLAUDE_OPUS, 'timeout': 3000,
+                 'brief': brief_for(name), 'requested': old, 'queued': old,
+                 'accepted': True, 'pid': None, 'held': None, 'failures': 0}
+        value.update(fields)
+        return value
+
+    def entries():
+        return orchestrator.reviews(orchestrator.snapshot())
+
+    ran, spawns, ran_after_run = [], [], [False]
+
+    def fake_launcher(args):
+        with open(args[2], encoding='utf-8') as f:
+            text = f.read()
+        if 'shepherd' in args:
+            return 0, f'session {session}\n'
+        ran.append((list(args), text))
+        ran_after_run[0] = True
+        return 0, (f'pull-request-reviewer {session} done o/r#1 exit=0 · reviewed\n')
+
+    def fake_fetch(_pr):
+        if ran_after_run[0]:
+            ran_after_run[0] = False
+            return {'comments': [{'created_at': '2999-01-01T00:00:00Z',
+                                  'body': '# Plan review of o/r#1\n\nLooks right.',
+                                  'html_url': 'https://r/1',
+                                  'user': {'login': 'calef', 'type': 'User'}}],
+                    'reviews': []}
+        return {'comments': [], 'reviews': []}
+
+    def fake_state(_pr):
+        return 'OPEN'
+
+    def fake_spawn(name):
+        spawns.append(name)
+        return os.getpid()
+
+    def fake_gh(*args):
+        if args[1] == 'graphql' and '--slurp' in args:
+            nodes = []
+            for number, fields in issue_fields.items():
+                nodes.append({
+                    'number': number, 'title': f'issue {number}', 'state': 'OPEN',
+                    'body': fields.get('body', ''),
+                    'createdAt': '2026-12-01T00:00:00Z',
+                    'updatedAt': '2026-12-01T00:00:00Z', 'status': None,
+                    'subIssues': {'totalCount': 0, 'nodes': []},
+                    'repository': {'nameWithOwner': 'o/r', 'isPrivate': False},
+                    'author': {'__typename': 'User', 'login': 'calef'},
+                    'labels': {'nodes': [{'name': name} for name in
+                                         fields.get('labels', ())]},
+                    'assignees': {'nodes': []},
+                    'issueFieldValues': {'nodes': [
+                        {'name': fields.get('priority', 'Medium'),
+                         'field': {'name': 'Priority'}}]},
+                    'blockedBy': {'totalCount': 0, 'nodes': []},
+                })
+            return json.dumps([{'data': {'search': {
+                'issueCount': len(nodes), 'nodes': nodes}}}])
+        if args[1] == 'graphql':
+            words = {}
+            for index, arg in enumerate(args):
+                if arg in ('-f', '-F') and index + 1 < len(args):
+                    key, _, value = args[index + 1].partition('=')
+                    words[key] = value
+            number = int(words.get('number', '1'))
+            name = f"{words.get('owner', 'o')}/{words.get('name', 'r')}#{number}"
+            data = pr_data.get(name, {'body': 'Security: no', 'closes': []})
+            closes = data.get('closes', [])
+            node = {
+                'state': 'OPEN', 'isDraft': True, 'isCrossRepository': False,
+                'body': data['body'], 'lastEditedAt': None,
+                'createdAt': '2026-12-01T08:00:00Z',
+                'author': {'__typename': 'User', 'login': 'calef'},
+                'labels': {'totalCount': 0, 'nodes': []},
+                'files': {'totalCount': 0, 'nodes': []},
+                'closingIssuesReferences': {
+                    'totalCount': len(closes),
+                    'nodes': [{'number': closing,
+                               'repository': {'nameWithOwner': 'o/r'},
+                               'labels': {'totalCount': 0, 'nodes': []}}
+                              for closing in closes]},
+                'comments': {'nodes': []}, 'reviews': {'nodes': []},
+            }
+            return json.dumps({'data': {'repository': {'pullRequest': node}}})
+        if args[1] == 'repos/o/r':
+            return json.dumps({'private': False})
+        if args[1].startswith('repos/o/r/pulls/'):
+            number = int(args[1].rsplit('/', 1)[1])
+            data = pr_data.get(f'o/r#{number}', {'body': 'Security: no'})
+            return json.dumps({
+                'body': data['body'], 'head': {'sha': 'f' * 40},
+                'base': {'ref': 'main',
+                         'repo': {'default_branch': 'main', 'full_name': 'o/r'}}})
+        if args[1].startswith('repos/o/r/compare/'):
+            return json.dumps({'files': [{'filename': 'README.md', 'status': 'modified',
+                                          'changes': 1}]})
+        raise Failure(f'unexpected gh call: {args!r}')
+
+    def arguments(name, model=launcher.CLAUDE_OPUS, text=None):
+        with open(brief_path, 'w', encoding='utf-8') as f:
+            f.write(text if text is not None else brief_for(name))
+        args = ['start', worktree, brief_path, '--agent', 'pull-request-reviewer',
+                '--parent', parent, '--line', '--timeout', '3000']
+        if model is not None:
+            args[args.index('--parent') + 2:args.index('--parent') + 2] = ['--model', model]
+        return args
+
+    def call(*argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(['review_wait', *argv])
+        return code, out.getvalue().splitlines(), err.getvalue()
+
+    def run(args, name=pr1):
+        return call('run', name, '--', *args)
+
+    def events(lines):
+        return [line.split(' ', 1)[1] for line in lines]
+
+    script_module = load_script('orchestrator')
+
+    def status_waits():
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            script_module.run('status', count=lambda: 0, refresh=False,
+                              timer={'command': lambda *_: (1, '', '')},
+                              shutdown={'path': os.path.join(home, 'no-shutdown'),
+                                        'command': lambda *_: (1, '', '')})
+        return [line for line in out.getvalue().splitlines()
+                if line.startswith('review wait ')]
+
+    run_launcher, fetch_pull_request = fake_launcher, fake_fetch
+    fetch_state, spawn = fake_state, fake_spawn
+    own_text, post_choice = (lambda item: True), (lambda _pr, _text: True)
+    trust.gh = fake_gh
+    try:
+        fresh()
+        write_usage(week=0.89)
+        got = []
+        for name in (pr1, pr2, pr3, pr4, pr5, pr6):
+            ran.clear()
+            code, out, err = run(arguments(name), name=name)
+            got.append((name, code, len(ran), entries()))
+        check('week 0.89 all six start', got, [(name, 0, 1, []) for name in (
+            pr1, pr2, pr3, pr4, pr5, pr6)])
+
+        fresh()
+        write_usage(week=0.89)
+        code, out, err = call('add', pr5, 'plan', worktree, '--parent', parent)
+        check('week 0.89 add queues', (code, out), (4, [f'event {pr5} review-queued 1 (added)']))
+        spawns.clear()
+        code, out, err = call('next')
+        check('week 0.89 add and next starts',
+              (code, out, spawns),
+              (0, [f'event {pr5} review-started', 'reviews waiting 0'], [pr5]))
+
+        fresh()
+        write_usage(week=0.90)
+        reason = f'Claude week limit 0.90 reached (week 0.90); reset {future_reset}'
+        got = []
+        for name in (pr1, pr2, pr3, pr6):
+            ran.clear()
+            code, out, err = run(arguments(name), name=name)
+            got.append((name, code, len(ran)))
+        check('week 0.90 allowed start',
+              got, [(name, 0, 1) for name in (pr1, pr2, pr3, pr6)])
+        queued = []
+        for position, name in enumerate((pr5, pr4), 1):
+            ran.clear()
+            code, out, err = run(arguments(name), name=name)
+            queued.append((code, out, len(ran)))
+        check('week 0.90 medium and medium-security queue',
+              queued,
+              [(4, [f'event {pr5} review-queued 1 ({reason})'], 0),
+               (4, [f'event {pr4} review-queued 2 ({reason})'], 0)])
+        by_pr = {entry['pull_request']: entry for entry in entries()}
+        check('week 0.90 week_reason stored',
+              [(by_pr[name].get('week_reason'), by_pr[name]['failures'],
+                'failed_at' in by_pr[name], by_pr[name]['accepted'])
+               for name in (pr5, pr4)],
+              [(reason, 0, False, True), (reason, 0, False, True)])
+        state = orchestrator.snapshot()
+        check('week 0.90 marked entries are not startable',
+              (orchestrator.startable_reviews(state),
+               [orchestrator.review_rests(by_pr[name]) for name in (pr5, pr4)]),
+              ([], [True, True]))
+        spawns.clear()
+        code, out, err = call('next')
+        check('week 0.90 next names the limit',
+              (code, out, spawns),
+              (0, ['reviews waiting 2 (the Claude week limit)'], []))
+        check('week 0.90 status prints the reason',
+              status_waits(),
+              [f'review wait {pr5} {reason}', f'review wait {pr4} {reason}'])
+
+        fresh()
+        write_usage(week=0.90)
+        ran.clear()
+        code, out, err = run(arguments(pr5, model=None), name=pr5)
+        check('week 0.90 held Claude model does not fall back',
+              (code, out, ran, entries()[0].get('model'),
+               entries()[0].get('week_reason')),
+              (4, [f'event {pr5} review-queued 1 ({reason})'], [],
+               launcher.CLAUDE_SONNET, reason))
+
+        fresh()
+        write_usage(week=0.90)
+        ran.clear()
+        code, out, err = run(arguments(pr7, model=None, text=brief_for(pr7, final=True)),
+                             name=pr7)
+        models = [args[args.index('--model') + 1] for args, _text in ran
+                  if '--model' in args]
+        check('week 0.90 non-Claude low-risk starts',
+              (code, out, models), (0, [f'event {pr7} review-landed https://r/1'],
+                                    [launcher.FLASH]))
+
+        for week in (0.90, 0.93):
+            fresh(reset=passed_reset)
+            write_usage(week=week, read=before_reset)
+            orchestrator.save_state(state_path, {
+                'rows': [], 'queue': [], 'last_prune': None,
+                'reviews': [
+                    make_entry(pr5, week_reason='old reason', rank=0,
+                               queued='2026-12-01T00:00:02Z'),
+                    make_entry(pr4, week_reason='old reason', rank=2,
+                               queued='2026-12-01T00:00:01Z'),
+                ]})
+            spawns.clear()
+            code, out, err = call('next')
+            check(f'week next clears and starts after a passed reset at {week}',
+                  (code, out, spawns, [entry.get('week_reason') for entry in entries()]),
+                  (0, [f'event {pr4} review-started', f'event {pr5} review-started',
+                       'reviews waiting 0'], [pr4, pr5], [None, None]))
+
+        fresh(reset=passed_reset)
+        write_usage(week=0.90, read=stamp(real_now))
+        code, out, err = run(arguments(pr5), name=pr5)
+        reason_past = (f'Claude week limit 0.90 reached (week 0.90); '
+                       f'reset {passed_reset}')
+        check('week fresh record after reset limits again',
+              (code, out, entries()[0].get('week_reason')),
+              (4, [f'event {pr5} review-queued 1 ({reason_past})'], reason_past))
+
+        fresh(reset=None)
+        write_usage(week=0.90)
+        code, out, err = run(arguments(pr5), name=pr5)
+        reason_none = 'Claude week limit 0.90 reached (week 0.90); reset not set'
+        check('week no reset says reset not set',
+              (code, out, entries()[0].get('week_reason')),
+              (4, [f'event {pr5} review-queued 1 ({reason_none})'], reason_none))
+
+        fresh()
+        write_usage(week=0.90, read=stale_read)
+        orchestrator.save_state(state_path, {
+            'rows': [], 'queue': [], 'last_prune': None,
+            'reviews': [make_entry(pr5, week_reason='old reason')]})
+        spawns.clear()
+        code, out, err = call('next')
+        check('week old record clears and starts',
+              (code, out, spawns, entries()[0].get('week_reason')),
+              (0, [f'event {pr5} review-started', 'reviews waiting 0'], [pr5], None))
+
+        fresh()
+        write_usage(week=0.90)
+        code, out, err = call('add', pr5, 'plan', worktree, '--parent', parent)
+        check('week add returns the reason',
+              (code, out, entries()[0].get('week_reason')),
+              (4, [f'event {pr5} review-queued 1 ({reason})'], reason))
+
+        fresh()
+        write_usage(week=0.90)
+        held = make_entry(pr5, pid=os.getpid(), held=utc_now(), week_reason=reason)
+        orchestrator.save_state(state_path, {
+            'rows': [], 'queue': [], 'last_prune': None, 'reviews': [held]})
+        ran.clear()
+        code, out, err = call('carry', pr5)
+        after = entries()[0]
+        check('week carry returns the reason with no failure',
+              (code, events(out), ran, after.get('week_reason'), after['failures'],
+               'failed_at' in after),
+              (0, [f'review_wait: {pr5} waits: {reason}'], [], reason, 0, False))
+
+        check('week check_entry refuses a bad week_reason',
+              [check_entry(make_entry(pr5, week_reason=bad)) for bad in ('', 5, None, 'ok')],
+              ['bad week_reason', 'bad week_reason', 'bad week_reason', None])
+
+        fresh()
+        write_raw('{bad')
+        ran.clear()
+        code, out, err = run(arguments(pr5), name=pr5)
+        check('week unreadable prints no note',
+              (code, 'claude-usage-' in '\n'.join(out) + err, len(ran)),
+              (0, False, 1))
+
+        fresh()
+        write_usage(week=0.90, read=stale_read)
+        ran.clear()
+        code, out, err = run(arguments(pr5), name=pr5)
+        check('week old file prints no note',
+              (code, 'claude-usage-' in '\n'.join(out) + err, len(ran)),
+              (0, False, 1))
+    finally:
+        run_launcher, fetch_pull_request, fetch_state, spawn, own_text, post_choice, trust.gh \
+            = real
+
+
 def selftest_cases(home):
     global run_launcher, fetch_pull_request, own_text, post_choice
     pr = 'nifeos/nife#9'
@@ -5906,6 +6399,7 @@ def selftest_cases(home):
         trust_module.gh = real_gh
         plan['runs'], plan['reads'] = None, None
     selftest_queue(check, home)
+    selftest_week(check, home)
     if bad:
         return 1
     print('review_wait selftest: all cases pass')
