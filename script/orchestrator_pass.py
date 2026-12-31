@@ -23502,7 +23502,7 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
 
                 with scratch():
                     hand_off(a, pull_request=None)
-                    r = once()
+                    r = passed()
                     expect('hand-off without pull_request is skipped as bad-record',
                            (r.code, r.skips()),
                            (0, [f'skip {a} bad-record']))
