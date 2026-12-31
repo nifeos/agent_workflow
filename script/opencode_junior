@@ -169,7 +169,9 @@ of a Claude Code run is the whole stream of the run (`--output-format stream-jso
 JSON object a line, as an opencode log already is, tool output included. Both files are readable by
 their owner alone (mode 0600). Both kill the whole process tree (every descendant of opencode, then
 its process group: opencode 2.2.0 gives each shell command its own process group) and record `exit
-timeout` after `--timeout` seconds (default 7200). On Linux the launcher is a subreaper
+timeout` after `--timeout` seconds (default 7200). A detached senior or lane with a helper server
+gets that limit as one of quiet: each growth of its log moves the deadline to `--timeout` seconds
+ahead, so a run that goes on working is not ended. On Linux the launcher is a subreaper
 (`prctl(PR_SET_CHILD_SUBREAPER)`), so a job that a command backgrounds and leaves, reparented away
 from opencode's tree, is killed too, and so is any process left after opencode exits normally. While
 the run lasts, it also waits, twice a second, for every child that has exited other than opencode,
@@ -679,12 +681,15 @@ lane, or the Claude Sonnet senior of a `STOP sonnet-fallback` lane; no senior ru
 30 seconds), after it has written `ok` to its caller and before `work()`, when `register_pid` found
 a row; a `continue` has no row and gets no server. It swallows every failure and prints it on
 stderr, which is `<session>.launcher`, and a senior never fails to start because of it.
-`launcher_notes(..., helper=False)` gives those sessions `HELPER_NOTE` (the `script/helper review`
-and junior calls, their exits and the path of `script/helper`) right before `SCRATCH_NOTE`.
+`launcher_notes(..., helper=False)` gives those sessions `HELPER_NOTE` (the `script/helper review`,
+junior, fix and watch calls, their exits and the path of `script/helper`) right before
+`SCRATCH_NOTE`. A detached senior or lane with a helper server gets its `--timeout` as one of
+quiet: each growth of its log moves the deadline to `--timeout` seconds ahead.
 `helper_limit` reads
 `helpers_per_slot` as `token_ceiling` reads `session_tokens`. The names `--slot`, `helper_limit`,
 `serves_helpers`, `start_helper_server`, `HELPER_NOTE`, `HELPER_PATH`, the `helper` line and
-`script/helper` are provisional, minted 2026-12-29 (UTC) by lane/772-slot-is-an-issue.
+`script/helper` are provisional, minted 2026-12-29 (UTC) by lane/772-slot-is-an-issue. The names
+`resets_timeout` and `activity` are provisional, minted 2026-12-31 (UTC) by lane/892-one-owner.
 
 THE CLAUDE LIMIT. No start reads how much of the Claude subscription is left: the start of a
 standard Opus senior that did goes with nifeos/agent_workflow#867; for every other one, a start is
@@ -1268,7 +1273,9 @@ start, as it already can a `--pull-request` one; the proof is asked again when `
 Meanwhile the
 orchestrator's queue is machine-local and its disk prune runs a policy command, so the policy is
 part of what a machine trusts. A `continue` with `--model` records that model in the state file of
-the session, when it has one, and later `continue`s of the session run on it. The junior's row is minted before opencode
+the session, when it has one, and later `continue`s of the session run on it. A helper owner's time
+limit is one of quiet, so a command that writes nothing to its log for `--timeout` seconds ends the
+run. The junior's row is minted before opencode
 starts, so a junior whose opencode fails to start, or whose detached launcher fails, keeps a row
 with no session behind it. The ledger is the machine's: a junior's senior is in it only when both
 run on the same machine. A read-only role holds no `shell`, so it cannot run a command to reach a
@@ -3522,19 +3529,32 @@ class Watched(Exception):
     """The watch of a wait answered true."""
 
 
-def wait_in_slices(proc, timeout, watch=None):
+def wait_in_slices(proc, timeout, watch=None, activity=None):
     """`proc.wait(timeout)`, in waits of at most WAIT_SLICE seconds. Python 3.15 waits for the whole
     of a timeout in one system call, and runs the handler of a signal that lands just before that
     call only when the call returns. `watch` is called every WATCH_SECONDS, and Watched is raised
-    when it answers true."""
+    when it answers true. With `activity`, a callable returning a value such as the log's size, a
+    change of the value since the last look moves the deadline to `timeout` seconds ahead."""
     deadline = time.monotonic() + timeout
     watched = time.monotonic()
+    last = activity() if activity is not None else None
     while True:
+        if activity is not None:
+            current = activity()
+            if current != last:
+                last = current
+                deadline = time.monotonic() + timeout
         left = deadline - time.monotonic()
         try:
             return proc.wait(timeout=max(0, min(left, WAIT_SLICE)))
         except subprocess.TimeoutExpired:
             if left <= WAIT_SLICE:
+                if activity is not None:
+                    current = activity()
+                    if current != last:
+                        last = current
+                        deadline = time.monotonic() + timeout
+                        continue
                 raise
         if watch is not None and time.monotonic() - watched >= WATCH_SECONDS:
             watched = time.monotonic()
@@ -3543,7 +3563,7 @@ def wait_in_slices(proc, timeout, watch=None):
 
 
 def run_child(command, worktree, env, timeout, stdin=None, seat=None, paths=None,
-              collected=None, watch=None, silent=None):
+              collected=None, watch=None, silent=None, resets_timeout=False):
     """Run `command` in `worktree` with `env`, and return `(code, interrupted, log, err)`.
 
     Everything here is the launcher's process hygiene, whatever program runs: it becomes the
@@ -3556,7 +3576,8 @@ def run_child(command, worktree, env, timeout, stdin=None, seat=None, paths=None
     moment at which it collected the child's exit, in milliseconds, before it ends the tree. When
     `watch`, which the wait calls, answers true, the tree is ended as at a timeout and the code is
     1. So is a run whose log holds no event `FIRST_EVENT_SECONDS` after its start, which `watch`
-    has not ended: to the list `silent` it then appends True."""
+    has not ended: to the list `silent` it then appends True. With `resets_timeout`, the time limit
+    is one of quiet: each growth of the log moves the deadline to `timeout` seconds ahead."""
     reaping = become_subreaper()
     log, err = log_paths() if paths is None else paths
     proc = None
@@ -3622,8 +3643,15 @@ def run_child(command, worktree, env, timeout, stdin=None, seat=None, paths=None
             ending = False
             if interrupted is not None:
                 end_tree()
+            activity = None
+            if resets_timeout:
+                def activity():
+                    try:
+                        return os.stat(log).st_size
+                    except OSError:
+                        return 0
             try:
-                code = wait_in_slices(proc, timeout, watched)
+                code = wait_in_slices(proc, timeout, watched, activity)
             except Watched:
                 ending = True
                 end_tree()
@@ -3654,13 +3682,14 @@ def run_child(command, worktree, env, timeout, stdin=None, seat=None, paths=None
 
 
 def run_junior(binary, worktree, args, timeout, agent=AGENT, override=None, host=None,
-               ceiling=None, memory=None, seconds=0):
+               ceiling=None, memory=None, seconds=0, resets_timeout=False):
     """Run one opencode session and return `(text, exit code, code)`. With `host`, the value of
     `flash_host` for a `vercel/` run, a run that waits at the five-hour limit is ended, and how the
     run ended notes or ends the hold on that host. With `ceiling`, the run is also ended when the
     session's tokens pass it. With `memory`, the run has that memory limit (`run_scope`). With
     `seconds` above 0 on a Flash run, the run gets the short-call variables, and the records left
-    in `<log base>.calls` are read and removed after it ends."""
+    in `<log base>.calls` are read and removed after it ends. With `resets_timeout`, the time limit
+    is one of quiet: each growth of the log moves the deadline to `timeout` seconds ahead."""
     command = [binary, 'run', '--standalone', '--agent', agent, '--format', 'json', *args]
     seat = None
     if agent == SEAT_ROLE and '--session' in args:
@@ -3722,7 +3751,7 @@ def run_junior(binary, worktree, args, timeout, agent=AGENT, override=None, host
             env['TMPDIR'] = scratch.path
         code, interrupted, log, err = run_child(
             [*scope, *command], worktree, env, timeout, stdin=None, seat=seat, paths=paths,
-            collected=collected, watch=watch, silent=silent)
+            collected=collected, watch=watch, silent=silent, resets_timeout=resets_timeout)
         if scratch is not None:
             scratch.keep = agent == AGENT and interrupted is None and not over
     left_labels = ()
@@ -3965,7 +3994,8 @@ def claude_declined(obj):
             and obj.get('stop_reason') == 'refusal')
 
 
-def run_claude(binary, worktree, session, model, role, prompt, timeout, memory=None):
+def run_claude(binary, worktree, session, model, role, prompt, timeout, memory=None,
+               resets_timeout=False):
     """Run one Claude Code session, a reviewer or a Claude senior, and return what `run_junior`
     returns: `(text, exit code, code)`.
 
@@ -3980,7 +4010,8 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout, memory=N
     (`claude_log`) is a run without a review, not a refused start. A run the model declined exits 1,
     and its message opens with the model and, for a reviewer, the fallback `CLAUDE_FALLBACKS` gives
     it. A signal is never a refused start, since a run killed after it posted a review must reach
-    `review_wait`'s read of the pull request."""
+    `review_wait`'s read of the pull request. With `resets_timeout`, the time limit is one of
+    quiet: each growth of the log moves the deadline to `timeout` seconds ahead."""
     source = read_text(os.path.join(ROOT, 'agents', role + '.md'), 'definition')
     description_lines, body = split_source(source)
     tools = claude_tools(role, source)
@@ -4016,7 +4047,8 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout, memory=N
         with run_scratch(session) as scratch:
             env = dict(claude_env(worktree), TMPDIR=scratch.path, CLAUDE_CODE_TMPDIR=scratch.path)
             code, interrupted, log, err = run_child([*scope, *command], worktree, env, timeout,
-                                                    stdin=stdin, paths=paths, silent=silent)
+                                                    stdin=stdin, paths=paths, silent=silent,
+                                                    resets_timeout=resets_timeout)
     over = interrupted is None and ended_by_memory(unit, code)
     obj, limit = claude_log(log)
     # before any refusal, so that a refused run records too
@@ -5546,12 +5578,14 @@ def start_run(args, admitted, held):
                     if model in CLAUDE_CODE_MODELS:
                         text, exit_code, code = run_claude(binary, args.worktree, session, model,
                                                            role, prompt, args.timeout,
-                                                           memory=memory)
+                                                           memory=memory,
+                                                           resets_timeout=helper)
                     else:
                         text, exit_code, code = run_junior(binary, args.worktree, run_args,
                                                            args.timeout, role, override=override,
                                                            host=flash, ceiling=ceiling,
-                                                           memory=memory, seconds=seconds)
+                                                           memory=memory, seconds=seconds,
+                                                           resets_timeout=helper)
                 except Failure as err:
                     state = {'session': session, 'status': 'ended', 'exit': 'launcher error',
                              'summary': f'launcher error: {err}', 'agent': role,
@@ -5599,9 +5633,10 @@ def start_run(args, admitted, held):
     def work():
         if model in CLAUDE_CODE_MODELS:
             return run_claude(binary, args.worktree, session, model, role, prompt, args.timeout,
-                              memory=memory)
+                              memory=memory, resets_timeout=helper)
         return run_junior(binary, args.worktree, run_args, args.timeout, role, override=override,
-                          host=flash, ceiling=ceiling, memory=memory, seconds=seconds)
+                          host=flash, ceiling=ceiling, memory=memory, seconds=seconds,
+                          resets_timeout=helper)
 
     try:
         return detach(session_path(session, '.json'), state, work,

@@ -369,7 +369,7 @@ def selftest_scratch(expect):
             config_dir = os.path.join(tmp, 'config')
             policy = os.path.join(tmp, 'policy.toml')
             with open(policy, 'w', encoding='utf-8') as f:
-                f.write('[host]\nslots = 1024\nper_owner = 1024\ndisk_floor_gb = 0\n'
+                f.write('[host]\nhelpers_per_slot = 0\nslots = 1024\nper_owner = 1024\ndisk_floor_gb = 0\n'
                         'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n\n'
                         '[queue]\norder = "oldest-waiting-first"\n')
             ledger = os.path.join(tmp, 'agents.jsonl')
@@ -1256,7 +1256,7 @@ def selftest_seat_lanes_fixtures():
                 f.write('plan-review of o/r#9: do the thing')
             policy = os.path.join(tmp, 'seat-policy.toml')
             with open(policy, 'w', encoding='utf-8') as f:
-                f.write('[host]\nslots = 4\nper_owner = 2\ndisk_floor_gb = 0\n'
+                f.write('[host]\nhelpers_per_slot = 0\nslots = 4\nper_owner = 2\ndisk_floor_gb = 0\n'
                         'reserve_usd = 1.0\nunfinished_exempt = ["o/r", "o/s", "o/t"]\n\n'
                         '[remediate]\nprune_command = ""\n\n'
                         '[queue]\norder = "oldest-waiting-first"\n')
@@ -1992,7 +1992,7 @@ def selftest_nested_reviewers(expect):
                 f.write('plan-review of o/r#9: review the thing')
             policy = os.path.join(tmp, 'review-policy.toml')
             with open(policy, 'w', encoding='utf-8') as f:
-                f.write('[host]\nslots = 4\nper_owner = 1\ndisk_floor_gb = 0\n'
+                f.write('[host]\nhelpers_per_slot = 0\nslots = 4\nper_owner = 1\ndisk_floor_gb = 0\n'
                         'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n\n'
                         '[queue]\norder = "oldest-waiting-first"\n')
             os.environ['XDG_STATE_HOME'] = os.path.join(tmp, 'state')
@@ -2325,7 +2325,7 @@ def selftest_routes_fixtures():
             f.write('plan-review of o/r#9: do the thing')
         policy = os.path.join(tmp, 'policy.toml')
         with open(policy, 'w', encoding='utf-8') as f:
-            f.write('[host]\nslots = 1024\nper_owner = 1024\ndisk_floor_gb = 0\n\n'
+            f.write('[host]\nhelpers_per_slot = 0\nslots = 1024\nper_owner = 1024\ndisk_floor_gb = 0\n\n'
                     '[remediate]\nprune_command = ""\n')
         given, words = capture(tmp)
         env = {key: value for key, value in os.environ.items()
@@ -2439,7 +2439,7 @@ def selftest_host_routes_fixtures():
                 f.write(text)
 
         write(brief, 'plan-review of o/r#9: do the thing')
-        write(policy, '[host]\nslots = 1024\nper_owner = 1024\ndisk_floor_gb = 0\n\n'
+        write(policy, '[host]\nhelpers_per_slot = 0\nslots = 1024\nper_owner = 1024\ndisk_floor_gb = 0\n\n'
                       '[remediate]\nprune_command = ""\n')
         model = {'name': 'DeepSeek V4.1 Flash',
                  'capabilities': {'tools': True, 'input': ['text'], 'output': ['text']},
@@ -2678,7 +2678,7 @@ def selftest_routes_12(expect):
         held = mint_session()
         orchestrator.admit(dict(orchestrator.load_policy(), slots=1), state_path, {}, held, 'none',
                            'lane', pid=os.getpid())
-        f.write(f.policy + '.one', '[host]\nslots = 1\nper_owner = 1\ndisk_floor_gb = 0\n')
+        f.write(f.policy + '.one', '[host]\nhelpers_per_slot = 0\nslots = 1\nper_owner = 1\ndisk_floor_gb = 0\n')
         queued = f.run('start', f.tree, f.brief, '--parent', 'none',
                        AGENT_WORKFLOW_ORCHESTRATOR=f.policy + '.one', **f.both)
         orchestrator.release(held, state_path)
@@ -2793,7 +2793,7 @@ def selftest_hand_off_fixtures():
             os.environ['XDG_STATE_HOME'] = os.path.join(tmp, 'state')
             policy = os.path.join(tmp, 'policy.toml')
             with open(policy, 'w', encoding='utf-8') as f:
-                f.write('[host]\nslots = 9\nper_owner = 9\ndisk_floor_gb = 0\n'
+                f.write('[host]\nhelpers_per_slot = 0\nslots = 9\nper_owner = 9\ndisk_floor_gb = 0\n'
                         'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n\n'
                         '[queue]\norder = "oldest-waiting-first"\n')
             os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy
@@ -3897,7 +3897,7 @@ def selftest_chain(expect):
             policy = os.path.join(tmp, 'policy.toml')
             with open(policy, 'w', encoding='utf-8') as f:
                 # the limit ends the chain before it reads GitHub or the branch of this checkout
-                f.write('[host]\nslots = 9\nper_owner = 9\ndisk_floor_gb = 0\n'
+                f.write('[host]\nhelpers_per_slot = 0\nslots = 9\nper_owner = 9\ndisk_floor_gb = 0\n'
                         'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n\n'
                         '[queue]\norder = "oldest-waiting-first"\n\n'
                         '[pass]\nstarts_per_day = 0\n')
@@ -3973,7 +3973,7 @@ def selftest_seat_requests_fixtures():
         for n in names[3:]:
             os.environ.pop(n, None)
         with open(mark('policy.toml'), 'w', encoding='utf-8') as f:
-            f.write('[host]\nslots = 4\nper_owner = 2\ndisk_floor_gb = 0\nreserve_usd = 1.0\n'
+            f.write('[host]\nhelpers_per_slot = 0\nslots = 4\nper_owner = 2\ndisk_floor_gb = 0\nreserve_usd = 1.0\n'
                     'unfinished_exempt = ["o/r"]\n\n[remediate]\nprune_command = ""\n\n'
                     '[queue]\norder = "oldest-waiting-first"\n')
         tree, brief, bindir = mark('tree'), mark('brief.md'), mark('bin')
@@ -4384,7 +4384,7 @@ def selftest_shepherd_seniors(expect):
         for n in names[3:]:
             os.environ.pop(n, None)
         with open(mark('policy.toml'), 'w', encoding='utf-8') as f:
-            f.write('[host]\nslots = 4\nper_owner = 2\ndisk_floor_gb = 0\nreserve_usd = 1.0\n\n'
+            f.write('[host]\nhelpers_per_slot = 0\nslots = 4\nper_owner = 2\ndisk_floor_gb = 0\nreserve_usd = 1.0\n\n'
                     '[remediate]\nprune_command = ""\n\n[queue]\norder = "oldest-waiting-first"\n')
         os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = mark('policy.toml')
         tree = mark('tree')
@@ -4696,7 +4696,7 @@ def selftest_busy(expect):
             os.environ.pop('FAKE_OPENCODE_EXPORT_DIRECTORY', None)
             policy = os.path.join(tmp, 'policy.toml')
             with open(policy, 'w', encoding='utf-8') as f:
-                f.write('[host]\nslots = 9\nper_owner = 9\ndisk_floor_gb = 0\nreserve_usd = 1.0\n'
+                f.write('[host]\nhelpers_per_slot = 0\nslots = 9\nper_owner = 9\ndisk_floor_gb = 0\nreserve_usd = 1.0\n'
                         'unfinished_exempt = ["o/r#9"]\n\n[remediate]\nprune_command = ""\n\n'
                         '[queue]\norder = "oldest-waiting-first"\n')
             os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy
@@ -4711,7 +4711,7 @@ def selftest_busy(expect):
             path = orchestrator.default_state_path()
             ids = load_agent_id()
             globals()['run_junior'] = lambda *a, override=None, host=None, ceiling=None, \
-                memory=None, seconds=0: ('', 0, 0)
+                memory=None, seconds=0, resets_timeout=False: ('', 0, 0)
 
             def state_of(rows=(), queue=()):
                 orchestrator.save_state(path, {'rows': list(rows), 'queue': list(queue),
@@ -5028,7 +5028,7 @@ def selftest_flash_host(expect):
 
         def set_policy(host=None, slots=1024):
             with open(policy, 'w', encoding='utf-8') as f:
-                f.write(f'[host]\nslots = {slots}\nper_owner = 1024\ndisk_floor_gb = 0\n'
+                f.write(f'[host]\nhelpers_per_slot = 0\nslots = {slots}\nper_owner = 1024\ndisk_floor_gb = 0\n'
                         + ('' if host is None else f'flash_host = "{host}"\n')
                         + '\n[remediate]\nprune_command = ""\n')
 
@@ -5417,7 +5417,7 @@ def selftest_provider_fixtures():
                         FAKE_OPENCODE_RUN=f': > {shlex.quote(seen)}', FAKE_OPENCODE_RUN_DONE=brief)
 
             def set_policy(host=None, slots=1024):
-                write('policy.toml', f'[host]\nslots = {slots}\nper_owner = 1024\n'
+                write('policy.toml', f'[host]\nhelpers_per_slot = 0\nslots = {slots}\nper_owner = 1024\n'
                       'disk_floor_gb = 0\n'
                       + ('' if host is None else f'flash_host = "{host}"\n')
                       + '\n[remediate]\nprune_command = ""\n')
@@ -5966,7 +5966,7 @@ def selftest_token_ceiling(expect):
             os.environ.update(env)
 
             def set_policy(tokens=1000, host=None, slots=1024):
-                write('policy.toml', f'[host]\nslots = {slots}\nper_owner = 1024\n'
+                write('policy.toml', f'[host]\nhelpers_per_slot = 0\nslots = {slots}\nper_owner = 1024\n'
                       'disk_floor_gb = 0\n'
                       + ('' if host is None else f'flash_host = "{host}"\n')
                       + '\n[remediate]\nprune_command = ""\n\n[budget]\nsession_tokens = '
@@ -6404,7 +6404,7 @@ def selftest_token_ceiling(expect):
                     return str(err)
                 return None
 
-            absent = write('budget-absent.toml', '[host]\nslots = 4\nper_owner = 1\n')
+            absent = write('budget-absent.toml', '[host]\nhelpers_per_slot = 0\nslots = 4\nper_owner = 1\n')
             got = orchestrator.load_policy(
                 env={'AGENT_WORKFLOW_ORCHESTRATOR': absent}, announce=False)
             expect('token ceiling policy defaults to 150000000', got['session_tokens'],
@@ -6527,7 +6527,7 @@ def selftest_memory_limit(expect):
                    [ended_by_memory(None, -9), ended_by_memory('x.scope', 0),
                     ended_by_memory('x.scope', 'timeout')], [False] * 3)
 
-            bad_policy = write('bad-policy.toml', '[host]\nrun_memory = 16\n')
+            bad_policy = write('bad-policy.toml', '[host]\nhelpers_per_slot = 0\nrun_memory = 16\n')
             os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = bad_policy
             try:
                 stopped = capture(lambda: run_memory(orchestrator))
@@ -6725,7 +6725,7 @@ def selftest_short_calls(expect):
             os.environ.update(env)
 
             def set_policy(seconds=37, tokens=150000000):
-                write('policy.toml', '[host]\nslots = 1024\nper_owner = 1024\n'
+                write('policy.toml', '[host]\nhelpers_per_slot = 0\nslots = 1024\nper_owner = 1024\n'
                       'disk_floor_gb = 0\n\n[remediate]\nprune_command = ""\n\n[budget]\n'
                       f'session_tokens = {tokens}\n'
                       + ('' if seconds is None else f'call_seconds = {seconds}\n'))
@@ -6971,7 +6971,7 @@ def selftest_short_calls(expect):
                     return str(err)
                 return None
 
-            absent = write('short-budget-absent.toml', '[host]\nslots = 4\nper_owner = 1\n')
+            absent = write('short-budget-absent.toml', '[host]\nhelpers_per_slot = 0\nslots = 4\nper_owner = 1\n')
             got = orchestrator.load_policy(
                 env={'AGENT_WORKFLOW_ORCHESTRATOR': absent}, announce=False)
             expect('short calls policy defaults to 110', got['call_seconds'], 110)
@@ -7328,7 +7328,7 @@ def selftest_steps(expect):
         policy = os.path.join(tmp, 'policy.toml')
         ledger = os.path.join(tmp, 'agents.jsonl')
         with open(policy, 'w', encoding='utf-8') as f:
-            f.write('[host]\nslots = 9\nper_owner = 9\ndisk_floor_gb = 0\n\n'
+            f.write('[host]\nhelpers_per_slot = 0\nslots = 9\nper_owner = 9\ndisk_floor_gb = 0\n\n'
                     '[remediate]\nprune_command = ""\n')
         env = {key: value for key, value in os.environ.items()
                if not key.startswith('FAKE_OPENCODE_') and not key.startswith('GIT_')
@@ -7420,7 +7420,7 @@ def selftest_steps(expect):
                fields, [('pick-up', item, 'unstated'), ('repair', item, 'ruling')])
 
         with open(policy, 'w', encoding='utf-8') as f:
-            f.write('[host]\nslots = 1\nper_owner = 1\ndisk_floor_gb = 0\n\n'
+            f.write('[host]\nhelpers_per_slot = 0\nslots = 1\nper_owner = 1\ndisk_floor_gb = 0\n\n'
                     '[remediate]\nprune_command = ""\n')
         state_path = os.path.join(env['XDG_STATE_HOME'], 'agent_workflow', 'orchestrator.json')
         os.makedirs(os.path.dirname(state_path), exist_ok=True)
@@ -8115,7 +8115,7 @@ def selftest_route_file(expect):
                    (made[2:], [read(path) for path in paths]), (paths, ['out\n', 'err\n']))
 
             def set_policy(slots):
-                write(policy, f'[host]\nslots = {slots}\nper_owner = 9\ndisk_floor_gb = 0\n'
+                write(policy, f'[host]\nhelpers_per_slot = 0\nslots = {slots}\nper_owner = 9\ndisk_floor_gb = 0\n'
                               'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n')
 
             set_policy(9)
@@ -8385,7 +8385,7 @@ def selftest_stop(expect):
                 os.environ['AGENT_WORKFLOW_LEDGER'] = os.path.join(tmp, 'agents.jsonl')
                 policy = os.path.join(tmp, 'policy.toml')
                 with open(policy, 'w', encoding='utf-8') as f:
-                    f.write('[host]\nslots = 9\nper_owner = 9\ndisk_floor_gb = 0\n'
+                    f.write('[host]\nhelpers_per_slot = 0\nslots = 9\nper_owner = 9\ndisk_floor_gb = 0\n'
                             'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n\n'
                             '[queue]\norder = "oldest-waiting-first"\n')
                 os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy
@@ -8886,7 +8886,7 @@ def selftest_orchestrator(expect):
                              cap='', skip=()):
                 path = os.path.join(work, 'policy-' + name + '.toml')
                 with open(path, 'w', encoding='utf-8') as f:
-                    f.write('[host]\nslots = %d\nper_owner = %d\ndisk_floor_gb = %s\n'
+                    f.write('[host]\nhelpers_per_slot = 0\nslots = %d\nper_owner = %d\ndisk_floor_gb = %s\n'
                             'reserve_usd = %r\n%s\n[remediate]\nprune_command = %s\n\n'
                             '[queue]\norder = "oldest-waiting-first"\n'
                             % (slots, per_owner, floor, reserve, cap, json.dumps(prune)))
@@ -8970,7 +8970,7 @@ def selftest_orchestrator(expect):
 
             bad = os.path.join(work, 'bad-key.toml')
             with open(bad, 'w', encoding='utf-8') as f:
-                f.write('[host]\nbogus = 1\n')
+                f.write('[host]\nhelpers_per_slot = 0\nbogus = 1\n')
             expect('orchestrator refuses an unknown key',
                    (error_of(lambda: orchestrator.load_policy(
                        env={'AGENT_WORKFLOW_ORCHESTRATOR': bad}, announce=False)) or '')
@@ -9025,26 +9025,26 @@ def selftest_orchestrator(expect):
                            env={'AGENT_WORKFLOW_ORCHESTRATOR': bad}, announce=False)) is not None,
                        True)
             with open(bad, 'w', encoding='utf-8') as f:
-                f.write('[host]\nunfinished_limit = 0\nunfinished_exempt = ["O/r", "o/r#70"]\n')
+                f.write('[host]\nhelpers_per_slot = 0\nunfinished_limit = 0\nunfinished_exempt = ["O/r", "o/r#70"]\n')
             got = orchestrator.load_policy(env={'AGENT_WORKFLOW_ORCHESTRATOR': bad}, announce=False)
             expect('cap 14 the cap keys are read',
                    (got['unfinished_limit'], got['unfinished_exempt']), (0, ['O/r', 'o/r#70']))
             with open(bad, 'w', encoding='utf-8') as f:
-                f.write('[host]\nclaude_seniors = 2\n')
+                f.write('[host]\nhelpers_per_slot = 0\nclaude_seniors = 2\n')
             got = orchestrator.load_policy(env={'AGENT_WORKFLOW_ORCHESTRATOR': bad}, announce=False)
             expect('cap 14 claude_seniors is read', got['claude_seniors'], 2)
             with open(bad, 'w', encoding='utf-8') as f:
-                f.write('[host]\nclaude_standard_until = "2027-01-03T23:00:00Z"\n')
+                f.write('[host]\nhelpers_per_slot = 0\nclaude_standard_until = "2027-01-03T23:00:00Z"\n')
             got = orchestrator.load_policy(env={'AGENT_WORKFLOW_ORCHESTRATOR': bad}, announce=False)
             expect('claude_standard_until is read', got['claude_standard_until'],
                    '2027-01-03T23:00:00Z')
             with open(bad, 'w', encoding='utf-8') as f:
-                f.write('[host]\nclaude_standard_until = "2020-01-01T00:00:00Z"\n')
+                f.write('[host]\nhelpers_per_slot = 0\nclaude_standard_until = "2020-01-01T00:00:00Z"\n')
             got = orchestrator.load_policy(env={'AGENT_WORKFLOW_ORCHESTRATOR': bad}, announce=False)
             expect('claude_standard_until in the past is read', got['claude_standard_until'],
                    '2020-01-01T00:00:00Z')
             with open(bad, 'w', encoding='utf-8') as f:
-                f.write('[host]\nclaude_standard_until = "2027-01-03"\n')
+                f.write('[host]\nhelpers_per_slot = 0\nclaude_standard_until = "2027-01-03"\n')
             expect('claude_standard_until message',
                    (error_of(lambda: orchestrator.load_policy(
                        env={'AGENT_WORKFLOW_ORCHESTRATOR': bad}, announce=False)) or '')
@@ -10142,7 +10142,7 @@ def selftest_orchestrator(expect):
 
             path = use('review-deadline', slots=10, per_owner=10)
             with open(os.environ['AGENT_WORKFLOW_ORCHESTRATOR'], 'w', encoding='utf-8') as f:
-                f.write('[host]\nslots = 10\nper_owner = 10\ndisk_floor_gb = 0\n\n'
+                f.write('[host]\nhelpers_per_slot = 0\nslots = 10\nper_owner = 10\ndisk_floor_gb = 0\n\n'
                         '[queue]\norder = "earliest-deadline-first"\n')
             passed_request = queued('repo-owner:o/q', 'ses_Q', requested='2020-01-01T00:00:00Z')
             orchestrator.save_state(path, {'rows': [], 'queue': [passed_request],
@@ -11653,7 +11653,7 @@ def selftest_claude_fixtures():
             os.environ['AGENT_WORKFLOW_LEDGER'] = os.path.join(tmp, 'agents.jsonl')
             policy = os.path.join(tmp, 'claude-policy.toml')
             with open(policy, 'w', encoding='utf-8') as f:
-                f.write('[host]\nslots = 4\nper_owner = 4\ndisk_floor_gb = 0\n'
+                f.write('[host]\nhelpers_per_slot = 0\nslots = 4\nper_owner = 4\ndisk_floor_gb = 0\n'
                         'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n\n'
                         '[queue]\norder = "oldest-waiting-first"\n')
             os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy
@@ -12518,7 +12518,7 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                 key = '' if bound_of[0] is None else f'claude_seniors = {bound_of[0]}\n'
                 key += host_lines[0]
                 with open(policy, 'w', encoding='utf-8') as f:
-                    f.write(f'[host]\nslots = {count}\nper_owner = 9\ndisk_floor_gb = 0\n'
+                    f.write(f'[host]\nhelpers_per_slot = 0\nslots = {count}\nper_owner = 9\ndisk_floor_gb = 0\n'
                             f'reserve_usd = 1.0\n{key}\n[remediate]\nprune_command = ""\n\n'
                             '[queue]\norder = "oldest-waiting-first"\n')
 
@@ -14278,7 +14278,7 @@ def selftest_stable(expect):
 
             def write_policy(slots):
                 with open(policy, 'w', encoding='utf-8') as f:
-                    f.write('[host]\nslots = %d\nper_owner = 1024\ndisk_floor_gb = 0\n'
+                    f.write('[host]\nhelpers_per_slot = 0\nslots = %d\nper_owner = 1024\ndisk_floor_gb = 0\n'
                             'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n\n'
                             '[queue]\norder = "oldest-waiting-first"\n' % slots)
 
@@ -14377,7 +14377,7 @@ def selftest_stable(expect):
             started = []
 
             def run_junior(binary, worktree, run_args, timeout, role, override=None, host=None,
-                           ceiling=None, memory=None, seconds=0):
+                           ceiling=None, memory=None, seconds=0, resets_timeout=False):
                 rows = orchestrator.snapshot(state_path)['rows']
                 row = next(r for r in rows if r['session'] == run_args[1])
                 started.append((worktree, row['lane'], run_args[3]))
@@ -14690,7 +14690,7 @@ def selftest_run_configuration(expect):
                     f.write(text)
 
             def set_policy(host=None):
-                write(policy, '[host]\nslots = 1024\nper_owner = 1024\ndisk_floor_gb = 0\n'
+                write(policy, '[host]\nhelpers_per_slot = 0\nslots = 1024\nper_owner = 1024\ndisk_floor_gb = 0\n'
                       + ('' if host is None else f'flash_host = "{host}"\n')
                       + '\n[remediate]\nprune_command = ""\n')
 
@@ -14817,7 +14817,7 @@ def selftest_claude_run_configuration(expect):
                   'echo \'{"type":"result","is_error":false,"result":"ok","num_turns":3,'
                   '"total_cost_usd":1}\'\n', 0o755)
             write(os.path.join(bindir, 'gh'), '#!/bin/sh\nexit 1\n', 0o755)
-            write(policy, '[host]\nslots = 1024\nper_owner = 1024\ndisk_floor_gb = 0\n'
+            write(policy, '[host]\nhelpers_per_slot = 0\nslots = 1024\nper_owner = 1024\ndisk_floor_gb = 0\n'
                   '\n[remediate]\nprune_command = ""\n')
             write(brief, 'plan-review of o/r#9: do the thing')
             env = {name: value for name, value in saved.items()
@@ -14926,7 +14926,7 @@ def selftest(part):
     with tempfile.TemporaryDirectory() as home:
         policy = os.path.join(home, 'orchestrator.toml')
         with open(policy, 'w', encoding='utf-8') as f:
-            f.write('[host]\nslots = 1024\nper_owner = 1024\ndisk_floor_gb = 0\n'
+            f.write('[host]\nhelpers_per_slot = 0\nslots = 1024\nper_owner = 1024\ndisk_floor_gb = 0\n'
                     'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n\n'
                     '[queue]\norder = "oldest-waiting-first"\n')
         os.environ['AGENT_WORKFLOW_LEDGER'] = os.path.join(home, 'agents.jsonl')
@@ -17244,6 +17244,71 @@ def selftest_helpers(expect):
                     cont21_slot.returncode, state21_slot.get('owner'),
                     state21_slot.get('helper_of')),
                    (own21, 0, own21, None, 0, senior21_owner, senior21))
+
+            # 22: a helper owner's time limit is one of quiet.
+            group('h', policies['one'], gh_plain_dir)
+            quiet_done = os.path.join(tmp, 'quiet-done')
+            quiet_run = ("for i in $(seq 13); do echo '{\"type\":\"step_start\"}'; "
+                         f'sleep 0.2; done; touch {q(quiet_done)}')
+            quiet_on = run(
+                'start', worktree, brief, '--agent', 'senior-engineer', '--parent', 'none',
+                '--detach', '--pull-request', 'o/r#1', '--timeout', '1',
+                FAKE_OPENCODE_RUN=quiet_run, FAKE_OPENCODE_RUN_DONE=quiet_done,
+                FAKE_OPENCODE_SAY='Outcome: done')
+            quiet_on_session = session_of_text(quiet_on.stdout)
+            watch(quiet_on_session)
+            quiet_on_wait = run('wait', quiet_on_session, '--timeout', '30') \
+                if quiet_on_session else None
+            quiet_on_state = read_state(session_path(quiet_on_session, '.json')) \
+                if quiet_on_session else {}
+            until(lambda: not helpers_now(), 10)
+            group('i', policies['zero'], gh_plain_dir)
+            quiet_off_done = os.path.join(tmp, 'quiet-off-done')
+            quiet_off_run = ("for i in $(seq 13); do echo '{\"type\":\"step_start\"}'; "
+                             f'sleep 0.2; done; touch {q(quiet_off_done)}')
+            quiet_off = run(
+                'start', worktree, brief, '--agent', 'senior-engineer', '--parent', 'none',
+                '--detach', '--pull-request', 'o/r#1', '--timeout', '1',
+                FAKE_OPENCODE_RUN=quiet_off_run, FAKE_OPENCODE_RUN_DONE=quiet_off_done,
+                FAKE_OPENCODE_SAY='Outcome: done')
+            quiet_off_session = session_of_text(quiet_off.stdout)
+            watch(quiet_off_session)
+            quiet_off_wait = run('wait', quiet_off_session, '--timeout', '30') \
+                if quiet_off_session else None
+            quiet_off_state = read_state(session_path(quiet_off_session, '.json')) \
+                if quiet_off_session else {}
+            expect("helper 22 a helper owner's time limit is one of quiet",
+                   (quiet_on.returncode,
+                    quiet_on_wait.returncode if quiet_on_wait else 1,
+                    (quiet_on_state or {}).get('exit'),
+                    'exit timeout' in ((quiet_on_state or {}).get('summary') or ''),
+                    quiet_off.returncode,
+                    quiet_off_wait.returncode if quiet_off_wait else 1,
+                    (quiet_off_state or {}).get('exit'),
+                    'exit timeout' in ((quiet_off_state or {}).get('summary') or '')),
+                   (0, 0, 0, False, 0, 0, 'timeout', True))
+
+            group('j', policies['one'], gh_plain_dir)
+            silent_done = os.path.join(tmp, 'silent-done')
+            silent_run = ("echo '{\"type\":\"step_start\"}'; sleep 3; touch "
+                          + q(silent_done))
+            silent = run(
+                'start', worktree, brief, '--agent', 'senior-engineer', '--parent', 'none',
+                '--detach', '--pull-request', 'o/r#1', '--timeout', '1',
+                FAKE_OPENCODE_RUN=silent_run, FAKE_OPENCODE_RUN_DONE=silent_done,
+                FAKE_OPENCODE_SAY='Outcome: done')
+            silent_session = session_of_text(silent.stdout)
+            watch(silent_session)
+            silent_wait = run('wait', silent_session, '--timeout', '30') \
+                if silent_session else None
+            silent_state = read_state(session_path(silent_session, '.json')) \
+                if silent_session else {}
+            until(lambda: not helpers_now(), 10)
+            expect('helper 22 a helper owner that goes quiet ends at its time limit',
+                   (silent.returncode, silent_wait.returncode if silent_wait else 1,
+                    (silent_state or {}).get('exit'),
+                    'exit timeout' in ((silent_state or {}).get('summary') or '')),
+                   (0, 0, 'timeout', True))
     finally:
         for proc in procs:
             if proc.poll() is None:

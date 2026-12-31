@@ -974,7 +974,9 @@ start it again depends on the harness:
   change a file in a call of its own, and put it back only after the last result.
 
 Under either harness a run of `script/opencode_junior` ends after 7200 seconds unless `--timeout`
-says otherwise, and the command ends with it.
+says otherwise, and the command ends with it. A detached senior or lane with a helper server gets
+that limit as one of quiet: each growth of its log moves the deadline to `--timeout` seconds ahead,
+so a run that goes on working is not ended; the token ceiling still holds.
 
 It needs a systemd user manager that can limit memory. Without one it exits 69 and starts nothing,
 and heavy commands then run one at a time on that host.
