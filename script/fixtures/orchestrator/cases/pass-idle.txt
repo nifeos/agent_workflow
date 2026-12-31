@@ -7,9 +7,13 @@ idle beside other rows
 idle dry run
 idle ended senior
 idle failed start
+idle fresh read before the start
+idle fresh read without the review wait
 idle interrupted senior
 idle issue senior
 idle ledger unread beside an ended senior
+idle loose worktree changed before the fresh read
+idle loose worktree changed before the switch
 idle moved leaves the list
 idle no event twice
 idle not due
