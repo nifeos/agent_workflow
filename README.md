@@ -2107,12 +2107,15 @@ script/lane_measures record <owner>/<repo>#<N> --junior-stops <none|cause,...> \
 
 `record` counts each review's useful findings by severity from the reviews and the answers, and it
 no longer takes the four count flags. A finding is useful only when its answer names a change:
-`Fixed in <sha>` for a commit in the pull request that changes a file, or `specification: <text in
-backticks>` whose text now stands in the specification. A `Declined:` answer, and any other answer,
-counts as not useful. Answers are read from inline replies on a thread whose first comment begins
-`<Severity> (finding <N>):`, or from an issue comment whose first line is `Finding answers:
-<review URL>`, `Plan answers: <review URL>` or `Plan send-back <n>: <review URL>`, with one
-`- Finding <N>: <the answer>` line per finding. `record` reads each junior's harness and model from
+`Fixed in <sha>` for a commit in the pull request that changes a file, where the SHA is 7 to 40
+hexadecimal characters not followed by a letter or a digit, backticked or not, or `specification:
+<text in backticks>` whose text now stands in the specification. A `Declined:` answer, and any
+other answer, counts as not useful. Answers are read from inline replies on a thread whose first
+comment begins `<Severity> (finding <N>):`, or from an issue comment whose first line is `Finding
+answers: <review URL>`, `Plan answers: <review URL>` or `Plan send-back <n>: <review URL>`, with
+one `- Finding <N>: <the answer>` line per finding. A thread with no counted reply gives no inline
+answer, so when no thread of a finding has one, the answer comment applies. `record` reads each
+junior's harness and model from
 the agent ledger, so `junior_models` names the model the junior ran on, or `unknown` when the
 ledger cannot say, never the routing table's default. `--dry-run` reads the pull request from
 GitHub and prints the line without writing anything. The line format is at the top of

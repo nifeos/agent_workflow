@@ -32,11 +32,14 @@ pull request from GitHub (its body, reviews, review comments, issue comments and
 each review's useful findings by severity from the answers, places the line (see the format below),
 and writes the body back with `gh pr edit`; recording again replaces the line. A finding is useful
 only when its answer names a change: `Fixed in <sha>` for a commit in the pull request that changes
-a file, or `specification: <backticked text>` whose whitespace-normalized text now stands in the
-specification. A `Declined:` answer, and any other answer, counts as not useful. Answers are read
-from inline replies on a thread whose first comment begins `<Severity> (finding <N>):`, or from an
-issue comment whose first line is `Finding answers: <review URL>`, `Plan answers: <review URL>` or
-`Plan send-back <n>: <review URL>`, with one `- Finding <N>: <the answer>` line per finding.
+a file, where the SHA is 7 to 40 hexadecimal characters not followed by a letter or a digit,
+backticked or not, or `specification: <backticked text>` whose whitespace-normalized text now
+stands in the specification. A `Declined:` answer, and any other answer, counts as not useful.
+Answers are read from inline replies on a thread whose first comment begins
+`<Severity> (finding <N>):`, or from an issue comment whose first line is `Finding answers:
+<review URL>`, `Plan answers: <review URL>` or `Plan send-back <n>: <review URL>`, with one
+`- Finding <N>: <the answer>` line per finding. A thread with no counted reply gives no inline
+answer, so when no thread of a finding has one, the answer comment applies.
 `--dry-run` reads the pull request from GitHub and prints the line without writing anything.
 `--junior UUID` names each junior the lane ran, once; `record` reads that agent's `harness` and
 `model` from the machine's agent ledger (`--ledger` overrides its path) and writes them into
@@ -705,7 +708,9 @@ def specification_text(body):
 def answer_change(answer, body, commits, changed):
     """True when the answer names a commit that changed a file or specification text now present."""
     text = answer.lstrip()
-    m = re.match(r'^fixed in\s+(?:`([0-9a-fA-F]+)`|([0-9a-fA-F]+))', text, re.IGNORECASE)
+    m = re.match(
+        r'^fixed in\s+(?:`([0-9a-fA-F]{7,40})`|([0-9a-fA-F]{7,40})(?![0-9A-Za-z]))',
+        text, re.IGNORECASE)
     if m:
         prefix = (m.group(1) or m.group(2)).lower()
         for full in commits:
@@ -769,7 +774,8 @@ def count_findings(data, trusted, changed):
             if trusted(reply.get('user'), answer=True):
                 answer = reply.get('body') or ''
                 break
-        inline_threads.setdefault((review_id, number), []).append(answer)
+        if answer:
+            inline_threads.setdefault((review_id, number), []).append(answer)
 
     answer_comments = {}
     for item in data.get('comments') or []:
@@ -1162,6 +1168,31 @@ def selftest():
     expect('count_findings: no plan review is 0/0', plan,
            {'blocking': [0, 0], 'should_fix': [0, 0], 'nit': [0, 0], 'question': [0, 0]})
 
+    for label, answer in (
+            ('a 6-character prefix is not useful', 'Fixed in ' + SHA_A[:6]),
+            ('a prefix followed by a letter is not useful',
+             'Fixed in ' + SHA_A[:7] + 'z')):
+        data = code_data([review(CODE_TWO)],
+                         [inline(101, 'Blocking (finding 1): first', 1),
+                          inline(103, answer, 1, reply_to=101)])
+        _, code = counted(data)
+        expect(f'count_findings: {label}', code['blocking'], [0, 1])
+
+    data = code_data([review(CODE_TWO)],
+                     [inline(101, 'Blocking (finding 1): first', 1),
+                      inline(103, 'Fixed in `' + SHA_A[:7] + '`', 1, reply_to=101)])
+    _, code = counted(data)
+    expect('count_findings: a backticked 7-character prefix is useful',
+           code['blocking'], [1, 1])
+
+    data = code_data(
+        [review(CODE_TWO)],
+        [inline(101, 'Blocking (finding 1): first', 1)],
+        [issue_comment('Finding answers: ' + URL + '\n- Finding 1: Fixed in ' + SHA_A[:7])])
+    _, code = counted(data)
+    expect('count_findings: a thread with no reply does not hide an answer comment',
+           code['blocking'], [1, 1])
+
     data = code_data([review(CODE_TWO)],
                      [inline(101, 'Blocking (finding 1): first', 1),
                       inline(103, 'No change needed.', 1, reply_to=101)])
@@ -1262,9 +1293,9 @@ def selftest():
             lambda author: bool(author) and author.get('login') in (
                 'nifeos-agents[bot]', 'calef'))
         expect('trusted_review_author: a review by the bot is not trusted',
-               trusted_review_author(bot), False)
+               trusted_review_author(bot) is True, False)
         expect('trusted_review_author: an answer by the bot is trusted',
-               trusted_review_author(bot, answer=True), True)
+               trusted_review_author(bot, answer=True) is True, True)
         data = code_data([review(CODE_TWO, login='nifeos-agents[bot]')],
                          [inline(101, 'Blocking (finding 1): first', 1),
                           inline(103, 'Fixed in ' + SHA_A[:7], 1, reply_to=101)])
