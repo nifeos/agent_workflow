@@ -1314,24 +1314,37 @@ rules.
 ### Helpers in a slot
 
 With `helpers_per_slot` over 0 in `[host]` of the host's policy file, a detached senior can get a
-plan or final review without ending its session (#890):
+plan or final review without ending its session (#890), and run a junior of the slot and send it a
+fix (#891):
 
 ```
 script/helper review plan <owner>/<repo>#<N> <worktree>
 script/helper review final <owner>/<repo>#<N> <worktree>
+script/helper junior <owner>/<repo>#<N> <worktree> <brief-file>
+script/helper fix <owner>/<repo>#<N> <worktree> <message-file>
 ```
 
-The call asks the helper server beside the senior's session, which runs the review in the senior's
-slot and outside its session. The call prints what `script/review_wait run` prints and exits with
-its status. When the review still runs after 110 seconds, the call exits 76 and asks for the same
-command again; a refusal is `helper: <why>` on standard error, exit 3. A senior that is continued
-or a seat's lane has no server, and neither has a foreground start.
+The review call asks the helper server beside the senior's session, which runs the review in the
+senior's slot and outside its session. The call prints what `script/review_wait run` prints and
+exits with its status. `junior` has a junior carry out the brief in the senior's worktree; `fix`
+sends the same junior a message. Each returns the junior's report, its commits and its list of
+commands in the senior's session, prints them and exits with the junior's status. When the work
+still runs after 110 seconds, the call exits 76 and asks for the same command again; a refusal is
+`helper: <why>` on standard error, exit 3. The lane's owner line stays the senior's: the junior's
+ledger parent is the senior's agent, so the rule hook lets it commit and push under the senior's
+owner. The junior's model, the credit reserve, the token ceiling and a fresh junior after two
+failures stay as they are, and two juniors never write in one worktree at once. A pass, a sweep
+and `script/orchestrator take` leave the junior's end alone while its senior lives; when the
+senior has ended, a pass takes the junior's end as it takes a junior's end today, except a result
+that the senior received before it ended with exit 0, which it has already judged. A senior that
+is continued or a seat's lane has no server, and neither has a foreground start. `status` lists a
+junior helper as a helper with `agent=junior-engineer`, and it counts against `helpers_per_slot`.
 
 The setting is 0 when absent, so no server starts and nothing changes until a person sets it. Turn
 it off by setting it back to 0, or by removing the key. A checkout older than the key refuses the
 whole policy file (`unknown key`), so every checkout of the host needs this code before a person
 sets it. After that a person may set it to 2 on one host as a trial; #892 turns it on for the
-fleet. Helpers for juniors and the role texts follow in #891 and #892.
+fleet. The role texts follow in #892.
 
 ## The orchestrator
 

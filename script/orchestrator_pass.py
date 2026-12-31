@@ -177,6 +177,14 @@ and that nothing else on this host moves: no live session, the junior's own incl
 entry or hand-off names the pull request, the launcher of the junior's parent does not run, and no
 other run works in the junior's worktree (a live row or a running launcher whose directory it is).
 These names are compared in lower case. It looks once more, just before it releases the lane.
+A helper junior (a state with `helper_of`) is left alone while its senior's launcher runs, which
+`lane_runs` answers true for; among the ended helper juniors with the same `helper_of` and pull
+request, `ended_juniors` takes only the one that started last (by `started`, then `session`),
+compared with every `junior-engineer` state that has that `helper_of` and pull request, not only
+those that are due; `ended_juniors` leaves out a helper junior whose result its senior received
+before it ended with exit 0 (`helper_judged`), and `take` prints `left <junior> <pull request>
+(delivered to its senior)` for that end, after the `lane_runs` test. Any other end of a helper
+junior is taken once its senior has ended.
 
 An agent that routes an ended junior itself, such as a sweep's shepherd, runs
 `script/orchestrator take <session>` first. Under `pass.lock` it looks for a record or a run that
@@ -939,7 +947,9 @@ provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#920; `Round.main_r
 `Round.upkeep`, provisional, minted 2026-12-25 (UTC) by lane/574-pass-landed; lane/810-holds-gone
 removed `Round.landed_holds`, the word `landed-unread` and the landed-holds part of the digest with
 the label `blocked` on issues; `PROBE_MINUTES`, `PROVIDER_ROUTES`, `run_host`, `end_ages`,
-`Round.age` and `Round.provider`, provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#579;
+`Round.age` and `Round.provider`, provisional, minted 2026-12-24 (UTC) in
+nifeos/agent_workflow#579; `helper_judged`, the `helper_of` rule in `lane_runs` and the word
+`delivered to its senior`, provisional, minted 2026-12-30 (UTC) by lane/891-junior-helper;
 `launcher_part`, `error_lines`, `turn_answered`, `verdict`, `reason_text`, `REASON_CHARACTERS`,
 `Round.why` and the part `refused by`, provisional, minted 2026-12-25 (UTC) in
 nifeos/agent_workflow#634; `FIRST_ISSUES_BRIEF`, `Round.first_issues`, `Round.read_directions`,
@@ -2483,10 +2493,29 @@ def untaken(junior, entry, pull_request, states, now):
             and not any(at >= taken for at in senior_starts(junior, pull_request, states)))
 
 
+def helper_judged(each, states):
+    """Whether the helper junior `each` is already judged: the senior it names in `helper_of`
+    received its result (`helper_delivered` equals its `ended`) and ended with exit 0. Name:
+    provisional, minted 2026-12-30 (UTC) by lane/891-junior-helper."""
+    delivered = each.get('helper_delivered')
+    helper = each.get('helper_of')
+    if not (isinstance(delivered, str) and delivered == each.get('ended')
+            and isinstance(helper, str)):
+        return False
+    senior = next((state for state in states if state.get('session') == helper), None)
+    return (senior is not None and senior.get('status') == 'ended'
+            and senior.get('exit') == 0)
+
+
 def lane_runs(junior, module, state, each, states, ids, records, caller=None):
     """Whether something else on this host moves the pull request of the ended junior `each`.
     `state` is the orchestrator's state, `states` the session states, and `ids` and `records` those
-    of `ledger_agents`. The session `caller` is not counted."""
+    of `ledger_agents`. The session `caller` is not counted. A helper junior's senior running is a
+    run that has its lane. Name: provisional, minted 2026-12-30 (UTC) by lane/891-junior-helper
+    for the `helper_of` rule."""
+    helper = each.get('helper_of')
+    if helper is not None and helper != caller and junior.launcher_running(helper):
+        return True
     pull_request = each['pull_request'].lower()
     waiting = junior.hand_offs() + junior.hand_offs(junior.HAND_OFF_STARTING)
     named = [entry.get('args') or {} for entry in state['queue']] + waiting
@@ -2553,6 +2582,17 @@ def ended_juniors(junior, module, state, memory, now):
                     and now - parse_time(entry['at'])
                     < datetime.timedelta(minutes=HAND_OFF_MINUTES)):
                 continue
+        if each.get('helper_of') is not None:
+            family = [other for other in states
+                      if other.get('agent') == junior.AGENT
+                      and other.get('helper_of') == each.get('helper_of')
+                      and str(other.get('pull_request')).lower() == pull_request.lower()]
+            newest = max(family, key=lambda other: (str(other.get('started') or ''),
+                                                    str(other.get('session') or '')))
+            if newest.get('session') != session:
+                continue
+        if helper_judged(each, states):
+            continue
         found.append(each)
     if not found:
         return []
@@ -3979,6 +4019,7 @@ class Round:
             ReadFailed=ReadFailed,
             parse_time=parse_time, stamp=stamp, session_states=session_states,
             ledger_agents=ledger_agents, lane_runs=lane_runs, return_entry=return_entry,
+            helper_judged=helper_judged,
             reowned=reowned, RETURN_MINUTES=RETURN_MINUTES, RETURN_HOURS=RETURN_HOURS,
             RETURN_LIMIT=RETURN_LIMIT, senior_starts=senior_starts, end_ages=end_ages,
             STANDING_WATCH_MINUTES=STANDING_WATCH_MINUTES, silent_twice=silent_twice,
@@ -5928,9 +5969,12 @@ def take(junior, module, session, clock=utc_clock, caller=None, seconds=TAKE_SEC
                 < datetime.timedelta(minutes=RETURN_MINUTES)):
             return left(found, f"taken at {entry['taken']}")
         ids, records = ledger_agents(junior)
-        if lane_runs(junior, module, module.snapshot(), found, session_states(junior), ids,
+        states = session_states(junior)
+        if lane_runs(junior, module, module.snapshot(), found, states, ids,
                      records, caller):
             return left(found, 'a run has it')
+        if helper_judged(found, states):
+            return left(found, 'delivered to its senior')
         if silent_twice(junior, found, found['pull_request'], clock()):
             return left(found, 'no event twice')
         # a pass takes no other end, so there is nothing to record for one
@@ -14378,6 +14422,178 @@ def selftest(junior, module, chosen_part):
                     passed(returning(), Pulls(), at=later(25 * 60))
                     expect('take of an old end', returns_record(), {})
 
+            def helper_junior(senior_session, delivered=False):
+                """An ended helper junior state and its senior's owner; the senior's ledger row is
+                `claude-code` with model `claude-code/claude-opus-5.6` and a `session-<id>` handle.
+                """
+                state = ended(
+                    'j', minutes=30, helper_of=senior_session,
+                    parent={'harness': 'claude-code', 'model': junior.CLAUDE_OPUS,
+                            'handle': 'session-' + junior.claude_session_id(senior_session)})
+                senior_id = state.pop('senior')
+                owner = junior.owner_of(ids, senior_id)
+                state['owner'] = owner
+                if delivered:
+                    state['helper_delivered'] = state['ended']
+                junior.write_state(junior.session_path(sid('j'), '.json'), state)
+                return state, senior_id, owner
+
+            if chosen_part == 'provider':
+                senior_session = sid('p')
+                other_tree = worktree_of() + '-other'
+                os.makedirs(other_tree, exist_ok=True)
+                with scratch():
+                    state, _senior_id, senior_owner = helper_junior(senior_session, delivered=True)
+                    with running('p', agent='senior-engineer', pull_request=None, worktree=other_tree,
+                                 owner=senior_owner):
+                        module_state = module.snapshot()
+                        module_state['rows'].append(dict(
+                            module._row(senior_session, 'o', 'l', os.getpid()), dir=other_tree))
+                        module.save_state(module.default_state_path(), module_state)
+                        states = session_states(junior)
+                        ids_now, records_now = ledger_agents(junior)
+                        runs = lane_runs(junior, module, module.snapshot(), state, states, ids_now,
+                                         records_now)
+                        said = taking()
+                        r = passed(returning(), Pulls(state))
+                    expect('a pass and take leave a helper junior alone while its senior lives',
+                           (runs, said, len(seniors(r))),
+                           (True, left('a run has it'), 0))
+
+                with scratch():
+                    state, senior_id, senior_owner = helper_junior(senior_session, delivered=True)
+                    ran('p', minutes=30, code=1, agent='senior-engineer', pull_request=None,
+                        worktree=other_tree, owner=senior_owner)
+                    said = taking()
+                    with contextlib.suppress(FileNotFoundError):
+                        os.unlink(os.path.join(folder(module), 'pass.json'))
+                    gh = Pulls(state)
+                    r = passed(returning(), gh)
+                    expected_brief = junior.return_brief(state, 'def') + '\n' + may_arm + '\n'
+                    expect('a pass and take take a helper junior once its senior ended',
+                           (said, len(seniors(r)),
+                            bool(seniors(r)) and seniors(r)[0] == start_argv(
+                                dict(state, senior=senior_id)),
+                            len(gh.edits) == 1 and gh.edits[0][1].startswith(
+                                lane_line('none', now_minutes)),
+                            contents(returns_brief()), recorded()),
+                           (taken_line, 1, True, True, expected_brief, ('started', 0)))
+
+                with scratch():
+                    state, _senior_id, senior_owner = helper_junior(senior_session, delivered=True)
+                    ran('p', minutes=30, code=0, agent='senior-engineer', pull_request=None,
+                        worktree=other_tree, owner=senior_owner)
+                    said = taking()
+                    r = passed(returning(), Pulls(state))
+                    expect('a result that the senior received is not taken again once the senior '
+                           'ended well',
+                           (said, len(seniors(r))), (left('delivered to its senior'), 0))
+
+                got = []
+                for delivered_value in (None, ago(minutes=31)):
+                    with scratch():
+                        state, _senior_id, senior_owner = helper_junior(senior_session,
+                                                                        delivered=False)
+                        if delivered_value is not None:
+                            state['helper_delivered'] = delivered_value
+                            junior.write_state(junior.session_path(sid('j'), '.json'), state)
+                        ran('p', minutes=30, code=0, agent='senior-engineer', pull_request=None,
+                            worktree=other_tree, owner=senior_owner)
+                        said = taking()
+                        with contextlib.suppress(FileNotFoundError):
+                            os.unlink(os.path.join(folder(module), 'pass.json'))
+                        r = passed(returning(), Pulls(state))
+                        got.append((said, len(seniors(r))))
+                expect('a result that the senior received is not taken again once the senior ended '
+                       'well: undelivered ends are taken',
+                       got, [(taken_line, 1), (taken_line, 1)])
+
+                with scratch():
+                    state, _senior_id, senior_owner = helper_junior(senior_session, delivered=True)
+                    state['started'] = ago(minutes=40)
+                    junior.write_state(junior.session_path(sid('j'), '.json'), state)
+                    ran('p', minutes=30, code=1, agent='senior-engineer', pull_request=None,
+                        worktree=other_tree, owner=senior_owner)
+                    gh = Pulls(state)
+                    first = passed(returning(), gh)
+                    own_owner = (f'opencode@{junior.local_host()}/'
+                                 f'{junior.agent_of_session(sid("j"))}')
+                    message = os.path.join(os.environ['XDG_STATE_HOME'], 'continue-message.md')
+                    os.makedirs(os.path.dirname(message), exist_ok=True)
+                    with open(message, 'w', encoding='utf-8') as f:
+                        f.write('carry on')
+                    continued = subprocess.run(
+                        [sys.executable, junior.__file__, 'continue', state['worktree'], sid('j'),
+                         message, '--detach'],
+                        env=dict(os.environ, FAKE_OPENCODE_EXPORT='1',
+                                 FAKE_OPENCODE_EXPORT_DIRECTORY=state['worktree'],
+                                 FAKE_OPENCODE_SAY='Outcome: done'),
+                        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+                    deadline = time.monotonic() + 20
+                    after = {}
+                    while time.monotonic() < deadline:
+                        after = junior.read_state(junior.session_path(sid('j'), '.json')) or {}
+                        if after.get('status') == 'ended' and not junior.launcher_running(sid('j')):
+                            break
+                        time.sleep(0.05)
+                    after['ended'] = ago(minutes=29)
+                    junior.write_state(junior.session_path(sid('j'), '.json'), after)
+                    gh.pulls[pr]['body'] = body_of(own_owner)
+                    second = passed(returning(), gh)
+                    expect('a helper junior\'s second end after a continue without --slot is '
+                           'returned',
+                           (len(seniors(first)), len(seniors(second)),
+                            gh.edits[0][1].startswith(lane_line('none', now_minutes))
+                            if gh.edits else False,
+                            gh.edits[1][1].startswith(lane_line('none', now_minutes))
+                            if len(gh.edits) > 1 else False,
+                            continued.returncode, after.get('owner') == own_owner,
+                            'helper_of' not in after, recorded()),
+                           (1, 1, True, True, 0, True, True, ('started', 0)))
+
+            def helper_pair(newer_minutes):
+                """An older delivered helper junior `j` and a newer undelivered one `k` of one
+                helper senior and pull request, with their shared senior's agent."""
+                old, senior_id, owner = helper_junior(senior_session, delivered=True)
+                old['started'] = ago(minutes=40)
+                junior.write_state(junior.session_path(sid('j'), '.json'), old)
+                agent_row(ids.uuid7(), senior_id, sid('k'), 'junior-engineer')
+                ran('k', minutes=newer_minutes,
+                    summary=f'session {sid("k")}\nexit 0\nlog /l\n\nOutcome: done\nsecond\n',
+                    agent='junior-engineer', owner=owner, pull_request=pr,
+                    worktree=worktree_of(), branch='b', base='abc', runs=1,
+                    helper_of=senior_session, started=ago(minutes=35))
+                newer = junior.read_state(junior.session_path(sid('k'), '.json'))
+                return old, newer, senior_id
+
+            if chosen_part == 'provider':
+                with scratch():
+                    old, new, senior_id = helper_pair(20)
+                    ran('p', minutes=30, code=1, agent='senior-engineer', pull_request=None,
+                        worktree=other_tree, owner=old['owner'])
+                    gh = Pulls(new)
+                    r = passed(returning(), gh)
+                    waited = next((call[3] for call in r.commands.calls
+                                   if call[2] == 'wait' and call[3].startswith('ses_')), None)
+                    expect('a pass returns only the newest ended helper junior',
+                           (len(seniors(r)), waited,
+                            seniors(r)[0][4] if seniors(r) else None,
+                            sorted((memory().get('returns') or {})),
+                            gh.edits),
+                           (1, sid('k'), returns_brief('k'), [sid('k')],
+                            [(pr, lane_line('none', now_minutes)
+                              + body_of('x')[len(lane_line('x')):])]))
+
+                with scratch():
+                    old, new, senior_id = helper_pair(5)
+                    ran('p', minutes=30, code=1, agent='senior-engineer', pull_request=None,
+                        worktree=other_tree, owner=old['owner'])
+                    gh = Pulls(old)
+                    r = passed(returning(), gh)
+                    expect('a pass starts nothing while the newest helper junior is too young',
+                           (len(seniors(r)), gh.edits, memory().get('returns') or {}),
+                           (0, [], {}))
+
             # -- the worktree, the second look, the watch runs --
 
             def linked():
@@ -15487,6 +15703,26 @@ def selftest(junior, module, chosen_part):
                     got.append(len(idle_starts_in(passing(gh, at=later(24 * 60 + 80)))))
                     expect('idle senior again', got,
                            [1, 0, 1, (0, [f'idle-held {sonnet_pr} (over the limit)']), 1])
+
+                got, want = [], []
+                for delivered in (True, False):
+                    with lanes(seniors=False):
+                        agent, _owner = idle_senior()
+                        fields = dict(minutes=50, agent='junior-engineer',
+                                      pull_request=sonnet_pr, started=ago(minutes=100),
+                                      worktree=clone, helper_of=sid('p'))
+                        if delivered:
+                            fields['helper_delivered'] = ago(minutes=50)
+                        ran('j', **fields)
+                        r = passing(Board(idle_lane_of()))
+                        if delivered:
+                            got.append((idle_starts_in(r), contents(idle_brief())))
+                            want.append(([idle_argv(agent)], idle_text(ago(minutes=30))))
+                        else:
+                            got.append((idle_starts_in(r), rows_of()))
+                            want.append(
+                                ([], [row_of('the ledger has no entry for its last junior')]))
+                expect('idle a delivered helper junior does not hide its senior', got, want)
 
                 got = []
                 for times in ((30,), (90, 30)):
