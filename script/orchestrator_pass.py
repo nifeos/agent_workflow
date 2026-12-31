@@ -9,7 +9,8 @@ wait (highest rank first, then oldest queued), the junior hand-offs that wait (h
 then oldest), the starts that the
 launcher queued, the
 seniors for the juniors that ended and that nobody took, the Claude Sonnet seniors that are
-due, the seniors for each idle lane that is due, the sweep that is due,
+due, the seniors for each idle lane that is due, writes the six-hour
+list to `deadline.json`, the sweep that is due,
 the watch runs that ended runs ask for, the ordinary engineers of the next launchable issues
 ("THE ISSUE STARTS"), then, once it has asked whether new work waits ("NEW WORK"), a repository
 owner in each repository that passes the seating tests of `skills/queue/SKILL.md` ("Seating
@@ -49,7 +50,9 @@ the time of the wait line whose review a pass asked for. `remainders` holds, per
 merged pull requests hold, `merged`, its newest merge, and `seated`, the time of the start of its
 last seat, or null ("THE SEATS"). `blockers` holds, per issue in lower case, `at` and `seats`,
 there only while under `BLOCKER_HOURS` old. `standing.json` (0600) holds the standing lanes that
-`script/orchestrator_unstarted.py` writes and `script/orchestrator status` prints. A pass notes
+`script/orchestrator_unstarted.py` writes and `script/orchestrator status` prints, and
+`deadline.json` (0600) the six-hour list that `script/orchestrator_deadline.py` writes and `status`
+prints. A pass notes
 `no-output <n>` when `n` live runs have given no output for `SILENT_MINUTES` minutes
 (`script/orchestrator_silent.py`), computed from host files before the gate and early ends; this
 adds no GitHub read. `sweep_counted`,
@@ -177,6 +180,14 @@ and that nothing else on this host moves: no live session, the junior's own incl
 entry or hand-off names the pull request, the launcher of the junior's parent does not run, and no
 other run works in the junior's worktree (a live row or a running launcher whose directory it is).
 These names are compared in lower case. It looks once more, just before it releases the lane.
+A helper junior (a state with `helper_of`) is left alone while its senior's launcher runs, which
+`lane_runs` answers true for; among the ended helper juniors with the same `helper_of` and pull
+request, `ended_juniors` takes only the one that started last (by `started`, then `session`),
+compared with every `junior-engineer` state that has that `helper_of` and pull request, not only
+those that are due; `ended_juniors` leaves out a helper junior whose result its senior received
+before it ended with exit 0 (`helper_judged`), and `take` prints `left <junior> <pull request>
+(delivered to its senior)` for that end, after the `lane_runs` test. Any other end of a helper
+junior is taken once its senior has ended.
 
 An agent that routes an ended junior itself, such as a sweep's shepherd, runs
 `script/orchestrator take <session>` first. Under `pass.lock` it looks for a record or a run that
@@ -255,7 +266,8 @@ line, whose named items have all ended (`script/sonnet_fallback.py`, "WHAT ENDS 
 nothing; a `WAITING junior` line whose session state is `ended` holds nothing, while `running` and
 `unknown` still wait; an item that is an open pull request of the board is not read and holds the
 lane. When GitHub does not answer for an item, the pass's line has `idle-wait-unread 1 (<pull
-request>)`. The parent is the ledger agent of a senior, the parent of a junior's record, or the
+request>)`; when the fresh read just before a start fails, it has `idle-lane-unread 1 (<pull
+request> <error>)`. The parent is the ledger agent of a senior, the parent of a junior's record, or the
 worktree's `lane.owner` agent when no run is known, else `none`; a start with parent `none` keeps
 one `per_owner` admission for the sweep and counts `idle-owner-cap 1 (<pull request>)` when fewer
 than two remain. It puts a clean worktree on no branch back on the branch before the start, and
@@ -271,6 +283,19 @@ line has `idle-skipped 1 (<reason>)` (`script/orchestrator_idle.py`, "THE RULE")
 writes the standing lanes to `standing.json`, with the reason (`script/orchestrator_unstarted.py`),
 and the pass drops from it each lane that it moved when the pass finishes
 (`Round.drop_moved_standing`), so that `script/orchestrator status` stops listing it.
+
+THE DEADLINE LIST. After the idle step, whether or not starts are stopped, a pass calls
+`Round.deadline`, which writes `deadline.json` in the pass folder from the open board, shared
+with the idle step through `Round.open_board` so that a pass reads it once
+(`script/orchestrator_deadline.py`). Each open pull request open at least six hours is a row with
+its age from opening, its missing step from `node_reason` and who takes it. Native holds (a
+trusted `Not before:` date, `needs-architect`, a trusted open `Ask:` with `Fails the two-way
+test:`, or `needs-bench`) make a `waits` row. A run on this host holds any row as `task` false
+whatever the reason. A comment another account edited makes a row a task for a person and supplies
+no date. A bot's pull request is listed the same way. A dry run prints `deadline <pull request>
+<age>m <task|waits> <reason>` for each row and writes no file. `status` prints the lines from
+`deadline.json` with no GitHub call. Early ends leave it old as the `BUGS` section of
+`script/orchestrator_deadline.py` says.
 
 THE SONNET SENIORS. After the returns and before the sweep, a pass starts the Claude Sonnet senior
 of each lane that is due, or releases the lane for the next pass (`script/orchestrator_sonnets.py`,
@@ -939,7 +964,9 @@ provisional, minted 2026-12-29 (UTC) in nifeos/agent_workflow#920; `Round.main_r
 `Round.upkeep`, provisional, minted 2026-12-25 (UTC) by lane/574-pass-landed; lane/810-holds-gone
 removed `Round.landed_holds`, the word `landed-unread` and the landed-holds part of the digest with
 the label `blocked` on issues; `PROBE_MINUTES`, `PROVIDER_ROUTES`, `run_host`, `end_ages`,
-`Round.age` and `Round.provider`, provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#579;
+`Round.age` and `Round.provider`, provisional, minted 2026-12-24 (UTC) in
+nifeos/agent_workflow#579; `helper_judged`, the `helper_of` rule in `lane_runs` and the word
+`delivered to its senior`, provisional, minted 2026-12-30 (UTC) by lane/891-junior-helper;
 `launcher_part`, `error_lines`, `turn_answered`, `verdict`, `reason_text`, `REASON_CHARACTERS`,
 `Round.why` and the part `refused by`, provisional, minted 2026-12-25 (UTC) in
 nifeos/agent_workflow#634; `FIRST_ISSUES_BRIEF`, `Round.first_issues`, `Round.read_directions`,
@@ -984,7 +1011,9 @@ names, `issue-states.json`, the words `issue-states` and `issue-states-unread`, 
 (UTC) in nifeos/agent_workflow#998; `BLOCKER_SEATS`, `BLOCKER_HOURS`, `BLOCKER_ISSUES`,
 `BLOCKER_BRIEF`, `Round.waited_for`, `Round.unblocking`, `Round.wanted`, the key `blockers` of
 `pass.json`, the word `unblock-unread` and the note `unblocks` are provisional, minted 2026-12-28
-(UTC) in [#843](https://github.com/nifeos/agent_workflow/issues/843).
+(UTC) in [#843](https://github.com/nifeos/agent_workflow/issues/843). `Round.open_board`,
+`Round.deadline`, `deadline.json` and the word `deadline` are provisional, minted 2026-12-29 (UTC)
+in nifeos/agent_workflow#855.
 `REVIEW_RANK_DEFAULT`, `REVIEW_RANK_MAX`, `review_rank` and `set_review_ranks` of
 `script/orchestrator.py`, and `Round.review_ranks`, are provisional, minted 2026-12-29 (UTC) by
 lane/952-review-queue-rank in nifeos/agent_workflow#952.
@@ -2483,10 +2512,29 @@ def untaken(junior, entry, pull_request, states, now):
             and not any(at >= taken for at in senior_starts(junior, pull_request, states)))
 
 
+def helper_judged(each, states):
+    """Whether the helper junior `each` is already judged: the senior it names in `helper_of`
+    received its result (`helper_delivered` equals its `ended`) and ended with exit 0. Name:
+    provisional, minted 2026-12-30 (UTC) by lane/891-junior-helper."""
+    delivered = each.get('helper_delivered')
+    helper = each.get('helper_of')
+    if not (isinstance(delivered, str) and delivered == each.get('ended')
+            and isinstance(helper, str)):
+        return False
+    senior = next((state for state in states if state.get('session') == helper), None)
+    return (senior is not None and senior.get('status') == 'ended'
+            and senior.get('exit') == 0)
+
+
 def lane_runs(junior, module, state, each, states, ids, records, caller=None):
     """Whether something else on this host moves the pull request of the ended junior `each`.
     `state` is the orchestrator's state, `states` the session states, and `ids` and `records` those
-    of `ledger_agents`. The session `caller` is not counted."""
+    of `ledger_agents`. The session `caller` is not counted. A helper junior's senior running is a
+    run that has its lane. Name: provisional, minted 2026-12-30 (UTC) by lane/891-junior-helper
+    for the `helper_of` rule."""
+    helper = each.get('helper_of')
+    if helper is not None and helper != caller and junior.launcher_running(helper):
+        return True
     pull_request = each['pull_request'].lower()
     waiting = junior.hand_offs() + junior.hand_offs(junior.HAND_OFF_STARTING)
     named = [entry.get('args') or {} for entry in state['queue']] + waiting
@@ -2553,6 +2601,17 @@ def ended_juniors(junior, module, state, memory, now):
                     and now - parse_time(entry['at'])
                     < datetime.timedelta(minutes=HAND_OFF_MINUTES)):
                 continue
+        if each.get('helper_of') is not None:
+            family = [other for other in states
+                      if other.get('agent') == junior.AGENT
+                      and other.get('helper_of') == each.get('helper_of')
+                      and str(other.get('pull_request')).lower() == pull_request.lower()]
+            newest = max(family, key=lambda other: (str(other.get('started') or ''),
+                                                    str(other.get('session') or '')))
+            if newest.get('session') != session:
+                continue
+        if helper_judged(each, states):
+            continue
         found.append(each)
     if not found:
         return []
@@ -2723,8 +2782,6 @@ class Round:
         self.remainders = {}
         # per `<owner>/<repo>#<N>`, the time that the probe gave it, before `settle`
         self.probed_since = {}
-        # the shared `OPEN_BOARD` nodes, once read in this pass
-        self.open_board_nodes = None
         # the ready watch targets that the idle step found, in board order
         self.ready_watches = []
         # the pull requests that a start of this pass started or queued, in lower case
@@ -2748,6 +2805,8 @@ class Round:
         self.lines = {}
         # what `scripts` loads, once in a pass
         self.loaded = None
+        # the shared `OPEN_BOARD` nodes, once read in this pass
+        self.open_board_nodes = None
         # the nodes of `OPEN_BOARD`, of `idle` or of `board_nodes`, None while unread
         self.board = None
         # the level word by pull request in lower case
@@ -3060,6 +3119,7 @@ class Round:
             free, allowed, stopped = self.sonnets(free, limit, allowed)
         if not stopped:
             free, allowed, stopped = self.idle(free, limit, allowed)
+        self.deadline()
         free = self.keep(free)
         if stopped:
             return self.finish()
@@ -3965,6 +4025,28 @@ class Round:
         return step.idle(self, self.passing_names(), self.load_step('orchestrator_sonnets'), report,
                          free, limit, allowed)
 
+    def open_board(self, sonnets, stale):
+        """The nodes of the open board: `self.board` when it is a non-empty list, else a read
+        through `sonnets.read_board`, cached only on success and stored on `self.board` too, so
+        that the idle, deadline and level steps share one read."""
+        if isinstance(self.board, list) and self.board:
+            self.open_board_nodes = self.board
+            return self.board
+        found = sonnets.read_board(self, self.passing_names(), stale, sonnets.OPEN_BOARD)
+        self.open_board_nodes = found
+        self.board = found
+        return found
+
+    # -- the six-hour list --
+
+    def deadline(self):
+        """Write the six-hour list of open pull requests to `deadline.json`
+        (`script/orchestrator_deadline.py`)."""
+        step = self.load_step('orchestrator_deadline')
+        step.deadline(self, self.passing_names(), self.load_step('orchestrator_sonnets'),
+                      self.load_step('orchestrator_idle'),
+                      self.load_step('orchestrator_unstarted'))
+
     def load_step(self, name):
         """The module `script/<name>.py` that lies beside this one."""
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)), name + '.py')
@@ -3979,6 +4061,7 @@ class Round:
             ReadFailed=ReadFailed,
             parse_time=parse_time, stamp=stamp, session_states=session_states,
             ledger_agents=ledger_agents, lane_runs=lane_runs, return_entry=return_entry,
+            helper_judged=helper_judged,
             reowned=reowned, RETURN_MINUTES=RETURN_MINUTES, RETURN_HOURS=RETURN_HOURS,
             RETURN_LIMIT=RETURN_LIMIT, senior_starts=senior_starts, end_ages=end_ages,
             STANDING_WATCH_MINUTES=STANDING_WATCH_MINUTES, silent_twice=silent_twice,
@@ -5030,7 +5113,7 @@ class Round:
                 if not self.lane_starts(scripts, reference, issue):
                     continue
                 if not self.read(self.junior.github_clear, repository, issue['number'],
-                                 self.gh_read):
+                                 self.gh_read, self.trust(scripts)):
                     continue
             except ReadFailed as err:
                 self.count('main-red-unread', f'{reference} {err}')
@@ -5369,7 +5452,7 @@ class Round:
             attempts += 1
             try:
                 clear = self.read(self.junior.github_clear, issue['repository'],
-                                  issue['number'], self.gh_read)
+                                  issue['number'], self.gh_read, self.trust(scripts))
             except ReadFailed as err:
                 self.count('unblock-unread', f'{issue["ref"]} {err}')
                 continue
@@ -5489,7 +5572,8 @@ class Round:
                     # the probe's time does not move when a `Blocked-by:` line in text goes
                     entries.pop(reference, None)
                     continue
-                found = self.read(scripts.deps.read_refusals, repository, number, self.gh_read)
+                found = self.read(scripts.deps.read_refusals, repository, number, self.gh_read,
+                                  self.trust(scripts))
                 parts = []
                 if found:
                     parts = scripts.deps.merged_parts(found, self.junior.LEDGER_OWNERS)
@@ -5928,9 +6012,12 @@ def take(junior, module, session, clock=utc_clock, caller=None, seconds=TAKE_SEC
                 < datetime.timedelta(minutes=RETURN_MINUTES)):
             return left(found, f"taken at {entry['taken']}")
         ids, records = ledger_agents(junior)
-        if lane_runs(junior, module, module.snapshot(), found, session_states(junior), ids,
+        states = session_states(junior)
+        if lane_runs(junior, module, module.snapshot(), found, states, ids,
                      records, caller):
             return left(found, 'a run has it')
+        if helper_judged(found, states):
+            return left(found, 'delivered to its senior')
         if silent_twice(junior, found, found['pull_request'], clock()):
             return left(found, 'no event twice')
         # a pass takes no other end, so there is nothing to record for one
@@ -6328,6 +6415,11 @@ def selftest(junior, module, chosen_part):
             for key in ('labels', 'files', 'closingIssuesReferences'):
                 found = node.get(key, {'nodes': []})['nodes']
                 node[key] = {'totalCount': len(found), 'nodes': found}
+            for key in ('comments', 'reviews'):
+                if isinstance(node.get(key), dict) and isinstance(node[key].get('nodes'), list):
+                    node[key] = dict(node[key], nodes=[
+                        {name: value for name, value in one.items() if name != 'url'}
+                        for one in node[key]['nodes']])
             return json.dumps({'data': {'repository': {'pullRequest': dict(node, state='OPEN')}}})
 
         def __call__(self, *args):
@@ -6480,7 +6572,10 @@ def selftest(junior, module, chosen_part):
                     'blockedBy': {'nodes': [{'state': state}
                                             for state in repo['native'].get(number, ())]},
                     'closedByPullRequestsReferences': {
-                        'nodes': [{'state': state}
+                        'nodes': [{'state': state, 'number': 1,
+                                   'isCrossRepository': False,
+                                   'repository': {'nameWithOwner': name},
+                                   'author': {'__typename': 'User', 'login': 'm'}}
                                   for state in repo['closers'].get(number, ())]},
                     'timelineItems': {'nodes': [{'source': pull}
                                                 for pull in repo['parts'].get(number, [])]}}}}})
@@ -6817,13 +6912,13 @@ def selftest(junior, module, chosen_part):
                      'actor': {'login': 'm', 'type': 'User'}, 'app': False}
                     for label in labels]
 
-        def refusals(self, name, number, _run):
+        def refusals(self, name, number, _run, _trusted=None):
             self.test_4.append([number])
             if number in self.repos[name].get('broken', ()):
                 raise shipped.deps.Failure('boom')
             return self.repos[name].get('refused', {}).get(number, [])
 
-        def read_refusals_of(self, name, numbers, _run):
+        def read_refusals_of(self, name, numbers, _run, _trusted=None):
             self.test_4.append(list(numbers))
             if set(numbers) & set(self.repos[name].get('broken', ())):
                 raise shipped.deps.Failure('boom')
@@ -6917,6 +7012,8 @@ def selftest(junior, module, chosen_part):
         os.path.dirname(os.path.abspath(__file__)), 'orchestrator_sonnets.py'))
     unstarted_step = junior.load_beside('orchestrator_unstarted', os.path.join(
         os.path.dirname(os.path.abspath(__file__)), 'orchestrator_unstarted.py'))
+    deadline_step = junior.load_beside('orchestrator_deadline', os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), 'orchestrator_deadline.py'))
     idle_step = junior.load_beside('orchestrator_idle', os.path.join(
         os.path.dirname(os.path.abspath(__file__)), 'orchestrator_idle.py'))
     board_text, open_board_text = sonnets_step.BOARD, sonnets_step.OPEN_BOARD
@@ -9468,6 +9565,8 @@ def selftest(junior, module, chosen_part):
                 when = (merged or ago(hours=30)) if state == 'MERGED' else None
                 return {'number': number, 'state': state, 'headRefName': 'lane/x',
                         'body': f'**Lane:** `lane/x`\n\nPart of {issue}', 'mergedAt': when,
+                        'isCrossRepository': False,
+                        'author': {'__typename': 'User', 'login': 'm'},
                         'repository': {'nameWithOwner': repo}}
 
             def parted(**fields):
@@ -10280,7 +10379,8 @@ def selftest(junior, module, chosen_part):
                     'o/a', ready=[], assigned={7: {'comments': [], 'assignees': ('m',)}},
                     parts={7: [{'number': 24, 'state': 'OPEN', 'headRefName': 'lane/7-x',
                                 'body': '**Lane:** `lane/7-x`\n\nPart of o/a#7',
-                                'mergedAt': None, 'repository': {'nameWithOwner': 'o/a'}}]})
+                                'mergedAt': None, 'isCrossRepository': False,
+                                'repository': {'nameWithOwner': 'o/a'}}]})
                 expect('pass lapsed claim open lane pull does not seat',
                        second_round(world), ([], ['no-work 1']))
 
@@ -14378,6 +14478,178 @@ def selftest(junior, module, chosen_part):
                     passed(returning(), Pulls(), at=later(25 * 60))
                     expect('take of an old end', returns_record(), {})
 
+            def helper_junior(senior_session, delivered=False):
+                """An ended helper junior state and its senior's owner; the senior's ledger row is
+                `claude-code` with model `claude-code/claude-opus-5.6` and a `session-<id>` handle.
+                """
+                state = ended(
+                    'j', minutes=30, helper_of=senior_session,
+                    parent={'harness': 'claude-code', 'model': junior.CLAUDE_OPUS,
+                            'handle': 'session-' + junior.claude_session_id(senior_session)})
+                senior_id = state.pop('senior')
+                owner = junior.owner_of(ids, senior_id)
+                state['owner'] = owner
+                if delivered:
+                    state['helper_delivered'] = state['ended']
+                junior.write_state(junior.session_path(sid('j'), '.json'), state)
+                return state, senior_id, owner
+
+            if chosen_part == 'provider':
+                senior_session = sid('p')
+                other_tree = worktree_of() + '-other'
+                os.makedirs(other_tree, exist_ok=True)
+                with scratch():
+                    state, _senior_id, senior_owner = helper_junior(senior_session, delivered=True)
+                    with running('p', agent='senior-engineer', pull_request=None, worktree=other_tree,
+                                 owner=senior_owner):
+                        module_state = module.snapshot()
+                        module_state['rows'].append(dict(
+                            module._row(senior_session, 'o', 'l', os.getpid()), dir=other_tree))
+                        module.save_state(module.default_state_path(), module_state)
+                        states = session_states(junior)
+                        ids_now, records_now = ledger_agents(junior)
+                        runs = lane_runs(junior, module, module.snapshot(), state, states, ids_now,
+                                         records_now)
+                        said = taking()
+                        r = passed(returning(), Pulls(state))
+                    expect('a pass and take leave a helper junior alone while its senior lives',
+                           (runs, said, len(seniors(r))),
+                           (True, left('a run has it'), 0))
+
+                with scratch():
+                    state, senior_id, senior_owner = helper_junior(senior_session, delivered=True)
+                    ran('p', minutes=30, code=1, agent='senior-engineer', pull_request=None,
+                        worktree=other_tree, owner=senior_owner)
+                    said = taking()
+                    with contextlib.suppress(FileNotFoundError):
+                        os.unlink(os.path.join(folder(module), 'pass.json'))
+                    gh = Pulls(state)
+                    r = passed(returning(), gh)
+                    expected_brief = junior.return_brief(state, 'def') + '\n' + may_arm + '\n'
+                    expect('a pass and take take a helper junior once its senior ended',
+                           (said, len(seniors(r)),
+                            bool(seniors(r)) and seniors(r)[0] == start_argv(
+                                dict(state, senior=senior_id)),
+                            len(gh.edits) == 1 and gh.edits[0][1].startswith(
+                                lane_line('none', now_minutes)),
+                            contents(returns_brief()), recorded()),
+                           (taken_line, 1, True, True, expected_brief, ('started', 0)))
+
+                with scratch():
+                    state, _senior_id, senior_owner = helper_junior(senior_session, delivered=True)
+                    ran('p', minutes=30, code=0, agent='senior-engineer', pull_request=None,
+                        worktree=other_tree, owner=senior_owner)
+                    said = taking()
+                    r = passed(returning(), Pulls(state))
+                    expect('a result that the senior received is not taken again once the senior '
+                           'ended well',
+                           (said, len(seniors(r))), (left('delivered to its senior'), 0))
+
+                got = []
+                for delivered_value in (None, ago(minutes=31)):
+                    with scratch():
+                        state, _senior_id, senior_owner = helper_junior(senior_session,
+                                                                        delivered=False)
+                        if delivered_value is not None:
+                            state['helper_delivered'] = delivered_value
+                            junior.write_state(junior.session_path(sid('j'), '.json'), state)
+                        ran('p', minutes=30, code=0, agent='senior-engineer', pull_request=None,
+                            worktree=other_tree, owner=senior_owner)
+                        said = taking()
+                        with contextlib.suppress(FileNotFoundError):
+                            os.unlink(os.path.join(folder(module), 'pass.json'))
+                        r = passed(returning(), Pulls(state))
+                        got.append((said, len(seniors(r))))
+                expect('a result that the senior received is not taken again once the senior ended '
+                       'well: undelivered ends are taken',
+                       got, [(taken_line, 1), (taken_line, 1)])
+
+                with scratch():
+                    state, _senior_id, senior_owner = helper_junior(senior_session, delivered=True)
+                    state['started'] = ago(minutes=40)
+                    junior.write_state(junior.session_path(sid('j'), '.json'), state)
+                    ran('p', minutes=30, code=1, agent='senior-engineer', pull_request=None,
+                        worktree=other_tree, owner=senior_owner)
+                    gh = Pulls(state)
+                    first = passed(returning(), gh)
+                    own_owner = (f'opencode@{junior.local_host()}/'
+                                 f'{junior.agent_of_session(sid("j"))}')
+                    message = os.path.join(os.environ['XDG_STATE_HOME'], 'continue-message.md')
+                    os.makedirs(os.path.dirname(message), exist_ok=True)
+                    with open(message, 'w', encoding='utf-8') as f:
+                        f.write('carry on')
+                    continued = subprocess.run(
+                        [sys.executable, junior.__file__, 'continue', state['worktree'], sid('j'),
+                         message, '--detach'],
+                        env=dict(os.environ, FAKE_OPENCODE_EXPORT='1',
+                                 FAKE_OPENCODE_EXPORT_DIRECTORY=state['worktree'],
+                                 FAKE_OPENCODE_SAY='Outcome: done'),
+                        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+                    deadline = time.monotonic() + 20
+                    after = {}
+                    while time.monotonic() < deadline:
+                        after = junior.read_state(junior.session_path(sid('j'), '.json')) or {}
+                        if after.get('status') == 'ended' and not junior.launcher_running(sid('j')):
+                            break
+                        time.sleep(0.05)
+                    after['ended'] = ago(minutes=29)
+                    junior.write_state(junior.session_path(sid('j'), '.json'), after)
+                    gh.pulls[pr]['body'] = body_of(own_owner)
+                    second = passed(returning(), gh)
+                    expect('a helper junior\'s second end after a continue without --slot is '
+                           'returned',
+                           (len(seniors(first)), len(seniors(second)),
+                            gh.edits[0][1].startswith(lane_line('none', now_minutes))
+                            if gh.edits else False,
+                            gh.edits[1][1].startswith(lane_line('none', now_minutes))
+                            if len(gh.edits) > 1 else False,
+                            continued.returncode, after.get('owner') == own_owner,
+                            'helper_of' not in after, recorded()),
+                           (1, 1, True, True, 0, True, True, ('started', 0)))
+
+            def helper_pair(newer_minutes):
+                """An older delivered helper junior `j` and a newer undelivered one `k` of one
+                helper senior and pull request, with their shared senior's agent."""
+                old, senior_id, owner = helper_junior(senior_session, delivered=True)
+                old['started'] = ago(minutes=40)
+                junior.write_state(junior.session_path(sid('j'), '.json'), old)
+                agent_row(ids.uuid7(), senior_id, sid('k'), 'junior-engineer')
+                ran('k', minutes=newer_minutes,
+                    summary=f'session {sid("k")}\nexit 0\nlog /l\n\nOutcome: done\nsecond\n',
+                    agent='junior-engineer', owner=owner, pull_request=pr,
+                    worktree=worktree_of(), branch='b', base='abc', runs=1,
+                    helper_of=senior_session, started=ago(minutes=35))
+                newer = junior.read_state(junior.session_path(sid('k'), '.json'))
+                return old, newer, senior_id
+
+            if chosen_part == 'provider':
+                with scratch():
+                    old, new, senior_id = helper_pair(20)
+                    ran('p', minutes=30, code=1, agent='senior-engineer', pull_request=None,
+                        worktree=other_tree, owner=old['owner'])
+                    gh = Pulls(new)
+                    r = passed(returning(), gh)
+                    waited = next((call[3] for call in r.commands.calls
+                                   if call[2] == 'wait' and call[3].startswith('ses_')), None)
+                    expect('a pass returns only the newest ended helper junior',
+                           (len(seniors(r)), waited,
+                            seniors(r)[0][4] if seniors(r) else None,
+                            sorted((memory().get('returns') or {})),
+                            gh.edits),
+                           (1, sid('k'), returns_brief('k'), [sid('k')],
+                            [(pr, lane_line('none', now_minutes)
+                              + body_of('x')[len(lane_line('x')):])]))
+
+                with scratch():
+                    old, new, senior_id = helper_pair(5)
+                    ran('p', minutes=30, code=1, agent='senior-engineer', pull_request=None,
+                        worktree=other_tree, owner=old['owner'])
+                    gh = Pulls(old)
+                    r = passed(returning(), gh)
+                    expect('a pass starts nothing while the newest helper junior is too young',
+                           (len(seniors(r)), gh.edits, memory().get('returns') or {}),
+                           (0, [], {}))
+
             # -- the worktree, the second look, the watch runs --
 
             def linked():
@@ -15447,6 +15719,35 @@ def selftest(junior, module, chosen_part):
                         'what it waits on. A lane that ends with none of these is returned at most '
                         'twice in 24 hours.\n\n' + may_arm + '\n')
 
+            def single_read_board(change):
+                class Changed(Board):
+                    def sonnet_read(self, args):
+                        if 'query=' + proof_query not in args:
+                            return super().sonnet_read(args)
+                        if change == 'fail':
+                            raise junior.Failure('gh: no page')
+                        data = json.loads(super().sonnet_read(args))
+                        node = data['data']['repository']['pullRequest']
+                        if change == 'comment':
+                            node['comments']['nodes'].append(
+                                {'createdAt': stamp(now), 'body': 'new', 'author': member})
+                        elif change == 'owner':
+                            node['body'] = body_of('claude-code@h/other')
+                        elif change == 'closed':
+                            node['state'] = 'CLOSED'
+                        elif change == 'item':
+                            node['body'] += '\nBlocked-by: nifeos/r#4\n'
+                        elif change == 'unasked':
+                            node['comments']['nodes'] = []
+                        return json.dumps(data)
+                return Changed
+
+            def single_read_case(change):
+                with lanes(seniors=False):
+                    idle_senior()
+                    r = passing(single_read_board(change)(idle_lane_of()))
+                    return len(idle_starts_in(r)), idle_parts(r)
+
             if chosen_part == 'idle':
                 with lanes(seniors=False):
                     agent, _owner = idle_senior()
@@ -15458,6 +15759,15 @@ def selftest(junior, module, chosen_part):
                            ([idle_argv(agent)], idle_text(ago(minutes=30)), 0o600,
                             {sonnet_pr: [stamp(now)]}, [stamp(now)],
                             [f'idle {seat_session} {sonnet_pr}'], []))
+
+                expect('idle fresh read before the start',
+                       [single_read_case(change)
+                        for change in ('comment', 'owner', 'closed', 'item', 'fail')],
+                       [(0, ['idle-skipped 1 (none-due)']),
+                        (0, ['idle-skipped 1 (none-due)']),
+                        (0, ['idle-skipped 1 (none-due)']),
+                        (0, ['idle-skipped 1 (none-due)']),
+                        (0, ['idle-lane-unread 1 (nifeos/r#3 gh: no page)'])])
 
                 with lanes(seniors=False):
                     agent, owner = idle_senior()
@@ -15487,6 +15797,26 @@ def selftest(junior, module, chosen_part):
                     got.append(len(idle_starts_in(passing(gh, at=later(24 * 60 + 80)))))
                     expect('idle senior again', got,
                            [1, 0, 1, (0, [f'idle-held {sonnet_pr} (over the limit)']), 1])
+
+                got, want = [], []
+                for delivered in (True, False):
+                    with lanes(seniors=False):
+                        agent, _owner = idle_senior()
+                        fields = dict(minutes=50, agent='junior-engineer',
+                                      pull_request=sonnet_pr, started=ago(minutes=100),
+                                      worktree=clone, helper_of=sid('p'))
+                        if delivered:
+                            fields['helper_delivered'] = ago(minutes=50)
+                        ran('j', **fields)
+                        r = passing(Board(idle_lane_of()))
+                        if delivered:
+                            got.append((idle_starts_in(r), contents(idle_brief())))
+                            want.append(([idle_argv(agent)], idle_text(ago(minutes=30))))
+                        else:
+                            got.append((idle_starts_in(r), rows_of()))
+                            want.append(
+                                ([], [row_of('the ledger has no entry for its last junior')]))
+                expect('idle a delivered helper junior does not hide its senior', got, want)
 
                 got = []
                 for times in ((30,), (90, 30)):
@@ -15814,6 +16144,15 @@ def selftest(junior, module, chosen_part):
                             f'out of the body.\n\n{may_arm}\n')
 
             if chosen_part == 'idle':
+                with lanes(seniors=False):
+                    idle_senior('p', minutes=70, began=240)
+                    r = passing(single_read_board('unasked')(idle_lane_of(
+                        comments=[said('WAITING final-review x', 8, 30)],
+                        reviews=[reviewed(hour=9)], **hour_fields('edit 60'))))
+                    expect('idle fresh read without the review wait',
+                           (len(idle_starts_in(r)), idle_parts(r)),
+                           (0, ['idle-skipped 1 (none-due)']))
+
                 got = {
                     'edit 59': stands(edited=ago(minutes=59)),
                     'edit 60': stands(edited=ago(minutes=60)),
@@ -18565,6 +18904,419 @@ def selftest(junior, module, chosen_part):
                 expect('standing three hours: a name that NAME refuses is never listed',
                        listed_of(fork=True, edited=over, repository='bad name/r'), [])
 
+            # -- the six-hour list --
+            if chosen_part == 'standing':
+
+                def deadline_path():
+                    return os.path.join(folder(module), deadline_step.FILE_NAME)
+
+                def deadline_data():
+                    text = read(deadline_step.FILE_NAME)
+                    return None if text is None else json.loads(text)
+
+                def deadline_status(at=now):
+                    return deadline_step.status_lines(passing_names_for_status(), module, at)
+
+                def deadline_lane(opened='2026-12-01T05:00:00Z', body='', **fields):
+                    fields.setdefault('draft', False)
+                    fields.setdefault('comments', [])
+                    node = lane(**fields)
+                    node['createdAt'] = opened
+                    if body:
+                        node['body'] += body
+                    return node
+
+                def deadline_row(node):
+                    with lanes(seniors=False, claude_seniors=0):
+                        passing(Board(node))
+                        data = deadline_data()
+                        if not data or not data['pull_requests']:
+                            return None
+                        row = data['pull_requests'][0]
+                        return (row['reason'], row['task'], row['taker'], row['native'])
+
+                with lanes(seniors=False, claude_seniors=0):
+                    node = deadline_lane()
+                    gh = Board(node)
+                    r = passing(gh)
+                    expect('deadline ready unarmed',
+                           (mode(deadline_path()), deadline_data(), deadline_status(),
+                            r.commands.calls),
+                           (0o600,
+                            {'at': '2026-12-01T12:00:00Z', 'pull_requests': [{
+                                'pull_request': 'nifeos/r#3',
+                                'opened': '2026-12-01T05:00:00Z',
+                                'reason': 'it is ready and nobody armed it',
+                                'task': True, 'taker': 'its senior or the shepherd',
+                                'native': False}]},
+                            ['deadline 1, oldest nifeos/r#3 420m, read 2026-12-01T12:00:00Z',
+                             'task nifeos/r#3 420m it is ready and nobody armed it; '
+                             'its senior or the shepherd takes it'],
+                            [ready_watch_argv(3)]))
+
+                opened_25 = '2026-11-30T11:00:00Z'
+                date_text = 'Not before: 2026-12-02; cooldown'
+                native_cases = {
+                    'body date': deadline_lane(opened=opened_25,
+                                               body=f'\n{date_text}\n'),
+                    'comment date': deadline_lane(opened=opened_25,
+                                                  comments=[said(date_text, 10, 0)]),
+                    'needs-architect': deadline_lane(opened=opened_25,
+                                                     labels=['needs-architect']),
+                    'needs-bench': deadline_lane(opened=opened_25, labels=['needs-bench']),
+                    'ask with fails': deadline_lane(
+                        opened=opened_25,
+                        comments=[said('Ask: which?\nFails the two-way test: because', 10, 0)]),
+                }
+                got = {name: deadline_row(node) for name, node in native_cases.items()}
+                expect('deadline native holds', got, {
+                    'body date': ('Not before 2026-12-02', False, 'the date', True),
+                    'comment date': ('Not before 2026-12-02', False, 'the date', True),
+                    'needs-architect': ('it has the label `needs-architect`', False,
+                                        'the architect', True),
+                    'needs-bench': ('it has the label `needs-bench`', False, 'the bench', True),
+                    'ask with fails': ('an `Ask:` has no ruling', False, 'the architect', True),
+                })
+                ruled = dict(labels=['needs-architect'],
+                             comments=[said('Ask: which?\nFails the two-way test: because', 8, 10),
+                                       said('Ruling: go on.', 8, 20)],
+                             timelineItems=[ruled_event_0830])
+                expect('deadline ruled labeler hold',
+                       (listed_of(False, edited=two_hours, **ruled),
+                        deadline_row(deadline_lane(opened=opened_25, draft=True, **ruled)),
+                        deadline_row(deadline_lane(opened=opened_25, **ruled))),
+                       ([row_of('this host has no clean worktree of its branch', at='10:00')],
+                        ('this host has no clean worktree of its branch', True, 'its senior', False),
+                        ('it has the label `needs-architect`', False, 'the architect', True)))
+                with lanes(seniors=False, claude_seniors=0):
+                    passing(Board(deadline_lane(opened=opened_25,
+                                                comments=[said(date_text, 10, 0)])))
+                    expect('deadline native date status line', deadline_status(),
+                           ['deadline 1, oldest nifeos/r#3 1500m, read 2026-12-01T12:00:00Z',
+                            'waits nifeos/r#3 1500m Not before 2026-12-02'])
+                got = {
+                    'ask without fails': deadline_row(deadline_lane(
+                        opened=opened_25, comments=[said('Ask: which?', 10, 0)])),
+                    'blocked': deadline_row(deadline_lane(opened=opened_25, labels=['blocked'])),
+                    'parked': deadline_row(deadline_lane(opened=opened_25, labels=['parked'])),
+                    'ask waits': deadline_row(deadline_lane(
+                        opened=opened_25, draft=True,
+                        comments=[said(stopped_line, 9, 0), said('Ask: which?', 10, 0)])),
+                }
+                expect('deadline not native', got, {
+                    'ask without fails': ('it is ready and nobody armed it', True,
+                                          'its senior or the shepherd', False),
+                    'blocked': ('it has the label `blocked`', True, 'a person', False),
+                    'parked': ('it has the label `parked`', True, 'a person', False),
+                    'ask waits': ('an Ask: waits for its ruling', True, 'the repository owner',
+                                  False),
+                })
+
+                edited_lane = deadline_lane(opened=opened_25, comments=[
+                    dict(said(date_text, 10, 0), lastEditedAt='2026-12-01T09:00:00Z',
+                         editor=stranger)])
+                expect('deadline edited comment', deadline_row(edited_lane),
+                       ('another account edited a comment', True, 'a person', False))
+
+                dependabot = {'__typename': 'Bot', 'login': 'dependabot[bot]'}
+                got = {
+                    'bot': deadline_row(deadline_lane(opened=opened_25, author=dependabot)),
+                    'bot body date': deadline_row(deadline_lane(
+                        opened=opened_25, author=dependabot, body=f'\n{date_text}\n')),
+                    'bot comment date': deadline_row(deadline_lane(
+                        opened=opened_25, author=dependabot,
+                        comments=[said(date_text, 10, 0)])),
+                }
+                expect('deadline bot pull request', got, {
+                    'bot': ('its author is not trusted', True, 'a person', False),
+                    'bot body date': ('its author is not trusted', True, 'a person', False),
+                    'bot comment date': ('Not before 2026-12-02', False, 'the date', True),
+                })
+
+                with lanes(seniors=False, claude_seniors=0):
+                    r = passing(Board(deadline_lane()), dry=True)
+                    expect('deadline dry run',
+                           ([line for line in r.lines if line.startswith('deadline ')],
+                            r.commands.calls, os.path.exists(deadline_path())),
+                           (['deadline nifeos/r#3 420m task it is ready and nobody armed it'],
+                            [], False))
+
+                with lanes(seniors=False, claude_seniors=0):
+                    gh = Board(deadline_lane())
+                    passing(gh)
+                    before = read(deadline_step.FILE_NAME)
+                    gh.world.members_fail = True
+                    r = passing(gh, at=later(1))
+                    parts = [part for part in r.parts
+                             if part.startswith(('deadline-unread', 'github-failed'))]
+                    expect('deadline members fail',
+                           (read(deadline_step.FILE_NAME) == before, parts, r.code),
+                           (True, ['github-failed the trusted reviewers could not be read: '
+                                   'gh: no members'], 0))
+
+                class OpenFails(Board):
+                    fail = False
+
+                    def sonnet_read(self, args):
+                        if self.fail and 'query=' + stale_query in args \
+                                and 'q=' + open_board_text in args:
+                            raise junior.Failure('gh: no open board')
+                        return super().sonnet_read(args)
+
+                with lanes(seniors=False, claude_seniors=0):
+                    gh = OpenFails(deadline_lane())
+                    passing(gh)
+                    before = read(deadline_step.FILE_NAME)
+                    gh.fail = True
+                    r = passing(gh, at=later(1))
+                    parts = [part for part in r.parts
+                             if part.startswith(('deadline-unread', 'github-failed'))]
+                    expect('deadline open board fails',
+                           (read(deadline_step.FILE_NAME) == before, parts, r.code),
+                           (True, ['github-failed gh: no open board'], 0))
+
+                with lanes(seniors=False, claude_seniors=0):
+                    os.makedirs(folder(module), mode=0o700, exist_ok=True)
+                    older = '{"at": "2026-12-01T11:00:00Z", "pull_requests": []}\n'
+                    with open(deadline_path(), 'w', encoding='utf-8') as f:
+                        f.write(older)
+                    gh = OpenFails(deadline_lane(opened=opened_25))
+                    gh.fail = True
+                    round_ = Round(junior, module, None, False, lambda: now, gh, None, None, None,
+                                   gh.world.scripts)
+                    deadline_step.deadline(round_, round_.passing_names(), sonnets_step, idle_step,
+                                           unstarted_step)
+                    expect('deadline direct board fail',
+                           (round_.notes, read(deadline_step.FILE_NAME) == older,
+                            round_.tally.get(('deadline-unread', 'gh: no open board'))),
+                           ([], True, 1))
+
+                with lanes(seniors=False, claude_seniors=0):
+                    os.makedirs(folder(module), mode=0o700, exist_ok=True)
+                    older = '{"at": "2026-12-01T11:00:00Z", "pull_requests": []}\n'
+                    with open(deadline_path(), 'w', encoding='utf-8') as f:
+                        f.write(older)
+                    gh = Board(deadline_lane(opened=opened_25))
+                    gh.world.members_fail = True
+                    round_ = Round(junior, module, None, False, lambda: now, gh, None, None, None,
+                                   gh.world.scripts)
+                    deadline_step.deadline(round_, round_.passing_names(), sonnets_step, idle_step,
+                                           unstarted_step)
+                    expect('deadline direct members fail',
+                           (round_.notes, read(deadline_step.FILE_NAME) == older,
+                            round_.tally.get(('deadline-unread',
+                                              'the trusted reviewers could not be read: '
+                                              'gh: no members'))),
+                           ([], True, 1))
+
+                class FailingSearch(Board):
+                    def __init__(self, *args, **kwargs):
+                        super().__init__(*args, **kwargs)
+                        self.open_reads = 0
+
+                    def sonnet_read(self, args):
+                        if 'query=' + stale_query in args:
+                            if 'q=' + open_board_text in args:
+                                self.open_reads += 1
+                            raise junior.Failure('gh: no page')
+                        return super().sonnet_read(args)
+
+                with lanes(seniors=False, claude_seniors=0):
+                    os.makedirs(folder(module), mode=0o700, exist_ok=True)
+                    with open(deadline_path(), 'w', encoding='utf-8') as f:
+                        f.write('{"at": "2026-12-01T12:00:00Z", "pull_requests": []}\n')
+                    before = read(deadline_step.FILE_NAME)
+                    gh = FailingSearch(deadline_lane())
+                    r = passing(gh)
+                    parts = [part for part in r.parts if part.startswith(('deadline', 'github-'))]
+                    expect('deadline after github-failed',
+                           (gh.open_reads, read(deadline_step.FILE_NAME) == before, parts, r.code),
+                           (2, True, ['github-failed gh: no page'], 0))
+
+                with lanes(seniors=False, claude_seniors=0):
+                    os.makedirs(folder(module), mode=0o700, exist_ok=True)
+                    os.makedirs(deadline_path())
+                    r = passing(Board(deadline_lane()))
+                    failed = [part for part in r.parts if part.startswith('deadline-unread')]
+                    expect('deadline write fails',
+                           (len(failed), failed[0].startswith('deadline-unread 1 (') if failed
+                            else False, r.code, os.path.isdir(deadline_path())),
+                           (1, True, 0, True))
+
+                with lanes(seniors=False, claude_seniors=0):
+                    idle_senior('o', pull_request='nifeos/r#9')
+                    _agent, owner = subagent_senior()
+                    parent_state()
+                    node = idle_lane_of(owner=owner)
+                    node['createdAt'] = '2026-12-01T05:00:00Z'
+                    passing(Board(node))
+                    data = deadline_data()
+                    row = data['pull_requests'][0] if data and data['pull_requests'] else None
+                    expect('deadline subagent senior',
+                           (None if row is None else
+                            (row['reason'], row['task'], row['taker'], row['native'])),
+                           ('it waits for a senior that a pass starts', True, 'a pass', False))
+
+                with lanes(seniors=False, claude_seniors=0):
+                    os.makedirs(folder(module), mode=0o700, exist_ok=True)
+                    path = deadline_path()
+
+                    def put_deadline(data):
+                        if isinstance(data, bytes):
+                            with open(path, 'wb') as f:
+                                f.write(data)
+                            return
+                        with open(path, 'w', encoding='utf-8') as f:
+                            f.write(data if isinstance(data, str) else json.dumps(data))
+
+                    def status():
+                        return deadline_step.status_lines(passing_names_for_status(), module, now)
+
+                    valid = {'pull_request': 'nifeos/r#1', 'opened': '2026-12-01T05:00:00Z',
+                             'reason': 'a reason', 'taker': 'a person', 'task': True,
+                             'native': False}
+                    at = '2026-12-01T12:00:00Z'
+                    got = [status()]
+                    os.makedirs(path)
+                    got.append(status())
+                    os.rmdir(path)
+                    put_deadline('{')
+                    got.append(status())
+                    put_deadline('not json')
+                    got.append(status())
+                    put_deadline([])
+                    got.append(status())
+                    put_deadline({'at': at})
+                    got.append(status())
+                    put_deadline({'at': 'not a time', 'pull_requests': []})
+                    got.append(status())
+                    put_deadline({'at': at, 'pull_requests': ['nifeos/r#1']})
+                    got.append(status())
+                    put_deadline({'at': at, 'pull_requests': [dict(valid, pull_request='bad name')]})
+                    got.append(status())
+                    put_deadline({'at': at, 'pull_requests': [dict(valid, opened='not a time')]})
+                    got.append(status())
+                    put_deadline({'at': at, 'pull_requests': [dict(valid, reason='a\nreason')]})
+                    got.append(status())
+                    put_deadline({'at': at, 'pull_requests': [dict(valid, reason=1)]})
+                    got.append(status())
+                    put_deadline({'at': at, 'pull_requests': [dict(valid, reason='x' * 501)]})
+                    got.append(status())
+                    put_deadline({'at': at, 'pull_requests': [dict(valid, taker='')]})
+                    got.append(status())
+                    put_deadline({'at': at, 'pull_requests': [dict(valid, taker=1)]})
+                    got.append(status())
+                    put_deadline({'at': at, 'pull_requests': [dict(valid, taker='a\nperson')]})
+                    got.append(status())
+                    put_deadline({'at': at, 'pull_requests': [dict(valid, taker='x' * 501)]})
+                    got.append(status())
+                    put_deadline({'at': at, 'pull_requests': [dict(valid, task=1)]})
+                    got.append(status())
+                    put_deadline({'at': at, 'pull_requests': [dict(valid, native='no')]})
+                    got.append(status())
+                    put_deadline(b'\xff\xfe')
+                    got.append(status())
+                    put_deadline({'at': at, 'pull_requests': []})
+                    got.append(status())
+                    expect('deadline status_lines invalid shapes', got,
+                           [['deadline: no pass has read the pull requests']]
+                           + [['deadline: unread']] * 19
+                           + [['deadline 0, read 2026-12-01T12:00:00Z']])
+
+                def open_board_searches(gh):
+                    return sum(1 for args in gh.reads
+                               if 'query=' + stale_query in args
+                               and 'q=' + open_board_text in args)
+
+                with scratch():
+                    world = level_world({3: {'priority': 'Medium'},
+                                         4: {'priority': 'High'}})
+                    gh = Board(lane(3, comments=[], closes=[3]),
+                               lane(4, comments=[], closes=[4]), world=world)
+                    hand_off(a, 20, pull_request='nifeos/r#3')
+                    hand_off(b, 10, pull_request='nifeos/r#4')
+                    r = once(gh=gh)
+                    expect('shared board read: levels then open_board',
+                           (r.code, open_board_searches(gh)),
+                           (0, 1))
+
+                stale_step = junior.load_beside('stale_lanes', junior.STALE_LANES_PATH)
+
+                def board_read_order(first):
+                    with scratch():
+                        world = level_world({3: {'priority': 'High'}})
+                        gh = Board(lane(3, comments=[], closes=[3]), world=world)
+                        round_ = Round(junior, module, None, False, now, gh, None, None, None,
+                                       gh.world.scripts)
+                        if first == 'board_nodes':
+                            nodes = round_.board_nodes()
+                            again = round_.open_board(sonnets_step, stale_step)
+                        else:
+                            nodes = round_.open_board(sonnets_step, stale_step)
+                            again = round_.board_nodes()
+                        return (open_board_searches(gh), nodes == again,
+                                [node['pull_request'] for node in again])
+
+                expect('shared board read: both orders of first read',
+                       [board_read_order('board_nodes'), board_read_order('open_board')],
+                       [(1, True, ['nifeos/r#3']), (1, True, ['nifeos/r#3'])])
+
+                def live_deadline_row(node):
+                    with lanes(seniors=False, claude_seniors=0):
+                        with running('q', agent='senior-engineer', pull_request='nifeos/r#3'):
+                            passing(Board(node))
+                        data = deadline_data()
+                        row = data['pull_requests'][0] if data and data['pull_requests'] else None
+                        return None if row is None else (row['reason'], row['task'], row['native'])
+
+                edited_live = deadline_lane(comments=[
+                    dict(said('Pushed.', 10, 0), lastEditedAt='2026-12-01T09:00:00Z',
+                         editor=stranger)])
+                expect('deadline live run holds every row as task false',
+                       (live_deadline_row(deadline_lane()),
+                        live_deadline_row(deadline_lane(labels=['parked'])),
+                        live_deadline_row(edited_live)),
+                       (('a run on this host holds it', False, False),
+                        ('it has the label `parked`', False, False),
+                        ('another account edited a comment', False, False)))
+
+                expect('deadline six-hour limit',
+                       (deadline_row(deadline_lane(opened='2026-12-01T06:00:00Z')),
+                        deadline_row(deadline_lane(opened='2026-12-01T06:00:01Z'))),
+                       (('it is ready and nobody armed it', True,
+                         'its senior or the shepherd', False), None))
+
+                with lanes(seniors=False, claude_seniors=0):
+                    idle_senior()
+                    node = idle_lane_of()
+                    node['createdAt'] = '2026-12-01T05:00:00Z'
+                    r = passing(Board(node), Commands({('start', tree): refuse('nope')}))
+                    data = deadline_data()
+                    expect('deadline written when idle stops the starts',
+                           (r.code, os.path.exists(deadline_path()),
+                            None if data is None else
+                            [row['pull_request'] for row in data['pull_requests']]),
+                           (0, True, ['nifeos/r#3']))
+
+                with lanes(seniors=False, claude_seniors=0):
+                    passing(Board(deadline_lane(number=3, opened='2026-12-01T05:00:00Z'),
+                                  deadline_lane(number=4, opened='2026-11-30T11:00:00Z')))
+                    data = deadline_data()
+                    expect('deadline oldest first rows',
+                           [row['pull_request'] for row in data['pull_requests']],
+                           ['nifeos/r#4', 'nifeos/r#3'])
+
+                earlier_fails = deadline_lane(opened=opened_25, comments=[
+                    said('Ask: first?\nFails the two-way test: because', 9, 0),
+                    said('Ask: second?', 10, 0)])
+                later_fails = deadline_lane(opened=opened_25, comments=[
+                    said('Ask: first?', 9, 0),
+                    said('Ask: second?\nFails the two-way test: because', 10, 0)])
+                expect('deadline newest ask decides',
+                       (deadline_row(earlier_fails), deadline_row(later_fails)),
+                       (('it is ready and nobody armed it', True,
+                         'its senior or the shepherd', False),
+                        ('an `Ask:` has no ruling', False, 'the architect', True)))
             # -- standing steps --
             steps_auto = {'enabledAt': '2026-12-01T09:00:00Z'}
             if chosen_part == 'standing':
@@ -21133,6 +21885,24 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                             fh.write('changed\n')
                     return super().__call__(argv, seconds, stop_seconds)
 
+            class ChangedBeforeSettle(Commands):
+                """A file of `tree` changes after the fresh idle_lane read and before put_back's
+                status (the judge, the standing report, the fresh read, then put_back)."""
+
+                def __init__(self, tree):
+                    super().__init__()
+                    self.tree = tree
+                    self.statuses = 0
+
+                def __call__(self, argv, seconds, stop_seconds):
+                    if argv[3:] == ['--no-optional-locks', 'status', '--porcelain']:
+                        self.statuses += 1
+                        if self.statuses == 4:
+                            with open(os.path.join(self.tree, 'f'), 'w',
+                                      encoding='utf-8') as fh:
+                                fh.write('changed\n')
+                    return super().__call__(argv, seconds, stop_seconds)
+
             if chosen_part == 'security-steps':
                 with lanes(seniors=False):
                     clone, tree, branch = loose('changed-between')
@@ -21204,6 +21974,29 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                             f'refs/heads/{loose_branch}', True,
                             idle_text(None, at=idle_step.last_touch(node))))
 
+            if chosen_part == 'idle':
+                with lanes(seniors=False):
+                    loose_clone, loose_tree, loose_branch = loose('idle-changed')
+                    idle_senior('o', pull_request='nifeos/r#9', worktree=loose_clone)
+                    idle_senior('p', worktree=gone('idle-changed'), minutes=180)
+                    r = passing(Board(idle_lane_of(branch=loose_branch)),
+                                ChangedBetween(loose_tree))
+                    expect('idle loose worktree changed before the fresh read',
+                           (idle_starts_in(r), branch_of(loose_tree), idle_parts(r)),
+                           ([], None, ['idle-skipped 1 (none-due)']))
+                with lanes(seniors=False):
+                    loose_clone, loose_tree, loose_branch = loose('idle-switch')
+                    idle_senior('o', pull_request='nifeos/r#9', worktree=loose_clone)
+                    idle_senior('p', worktree=gone('idle-switch'), minutes=180)
+                    r = passing(Board(idle_lane_of(branch=loose_branch)),
+                                ChangedBeforeSettle(loose_tree))
+                    expect('idle loose worktree changed before the switch',
+                           (idle_starts_in(r), branch_of(loose_tree), idle_parts(r)),
+                           ([], None, [f'idle-loose 1 ({sonnet_pr})',
+                                       'idle-skipped 1 (none-due)']))
+
+
+            if chosen_part == 'security-steps':
                 got = {}
                 for scenario, name in (('gone', 'idle-dirty-gone'), ('tree', 'idle-dirty-tree')):
                     loose_clone, loose_tree, loose_branch = loose(name)
@@ -21238,17 +22031,6 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                             (git_state(loose_tree), read('pass.json')) == before,
                             os.path.exists(os.path.join(folder(module), 'pass-briefs'))),
                            ([f'would put back {sonnet_pr}'], False, True, False))
-
-                with lanes(seniors=False):
-                    loose_clone, loose_tree, loose_branch = loose('idle-changed')
-                    idle_senior('o', pull_request='nifeos/r#9', worktree=loose_clone)
-                    idle_senior('p', worktree=gone('idle-changed'), minutes=180)
-                    r = passing(Board(idle_lane_of(branch=loose_branch)),
-                                ChangedBetween(loose_tree))
-                    expect('idle loose worktree changed before the switch',
-                           (idle_starts_in(r), branch_of(loose_tree), idle_parts(r)),
-                           ([], None, [f'idle-loose 1 ({sonnet_pr})',
-                                       'idle-skipped 1 (none-due)']))
 
                 with lanes(seniors=False, per_owner=1):
                     other_senior()
@@ -22021,7 +22803,8 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                 untrusted = refused_as('the label security was not set by a trusted account')
                 unset = refused_as('no event shows who set the label security')
                 part_of = {'state': 'OPEN', 'body': '**Lane:** x\n\nPart of #1\n', 'number': 9,
-                           'headRefName': 'x', 'repository': {'nameWithOwner': 'o/r'}}
+                           'headRefName': 'x', 'isCrossRepository': False,
+                           'repository': {'nameWithOwner': 'o/r'}}
                 expect('issue proof: a sound issue', proved(ProofGh()), (None, set_at, 1))
                 expect('issue proof: labelled by a wait bot',
                        proved(ProofGh(events=[event('nifeos-agents[bot]')])), (None, set_at, 1))
