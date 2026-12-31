@@ -941,6 +941,48 @@ def _case_failures(directory):
     _expect(rig.accept().recv(5) == b"", "the upstream is not closed, or a tunnel opened")
     _expect_answer(rig.ask(_connect_head("openrouter.ai:443")), 403, "refused host")
 
+    # A connection that resets before its head ends is no request.
+    class _BrokenConnection:
+        def settimeout(self, _timeout):
+            pass
+        def recv(self, _size):
+            raise OSError("reset")
+    _expect(_read_head(_BrokenConnection()) is None, "a reset head is a request")
+
+    # A client that cannot be answered fails the 200 write, and the handler reports it.
+    class _RefusingConnection:
+        def __init__(self, request):
+            self.request = request
+        def settimeout(self, _timeout):
+            pass
+        def recv(self, _size):
+            data, self.request = self.request, b""
+            return data
+        def sendall(self, _data):
+            raise OSError("closed")
+    proxy = EgressProxy(os.path.join(directory, "refusing.sock"), GITHUB_HOSTS,
+                        os.path.join(directory, "refusing.log"))
+    refused = []
+    proxy._log = lambda *args, **kwargs: refused.append(args)
+    proxy._handle(_RefusingConnection(_connect_head("github.com:443")))
+    _expect(refused == [("CONNECT", "github.com:443", "refused tls name")],
+            f"a client that could not be answered logged {refused}")
+
+    # An OSError out of the handler ends the serving thread and forgets its client.
+    class _ClosedConnection:
+        def __init__(self):
+            self.closed = False
+        def close(self):
+            self.closed = True
+    broken = EgressProxy(os.path.join(directory, "broken.sock"), GITHUB_HOSTS,
+                         os.path.join(directory, "broken.log"))
+    def raising(_client):
+        raise OSError("broken")
+    broken._handle = raising
+    connection = _ClosedConnection()
+    broken._serve(connection)
+    _expect(connection.closed, "a broken handler did not close its client")
+
 
 def _case_head(directory):
     rig = _Rig(directory)
@@ -1699,8 +1741,10 @@ def _case_tls_name(directory):
     before = len(rig.lines())
     rig.client(_connect_head("github.com:443")).close()
     deadline = time.monotonic() + 2
-    while len(rig.lines()) == before and time.monotonic() < deadline:
+    ready = False  # so that the loop always runs once, whatever the threads do
+    while not ready and time.monotonic() < deadline:
         time.sleep(0.02)
+        ready = len(rig.lines()) > before
     time.sleep(0.1)
     lines = rig.lines()
     _expect(len(lines) == before + 1 and lines[-1].endswith("CONNECT github.com:443 refused tls name"),
@@ -1721,10 +1765,8 @@ def _case_tls_name(directory):
         for byte in hello:
             if time.monotonic() - began > 1.5 or select.select([client], [], [], 0)[0]:
                 break
-            try:
+            with contextlib.suppress(OSError):
                 client.sendall(bytes([byte]))
-            except OSError:
-                break
             time.sleep(0.1)
         left = 1.5 - (time.monotonic() - began)
         if left > 0:
@@ -1750,10 +1792,60 @@ def _case_tls_name(directory):
     _expect(_read_exact(upstream, 5) == b"after", "the bytes after the hello")
 
 
+def _case_accept(directory):
+    class _Listener:
+        def __init__(self, results, filenos):
+            self.results = list(results)
+            self.filenos = list(filenos)
+        def accept(self):
+            result = self.results.pop(0)
+            if isinstance(result, BaseException):
+                raise result
+            return result, None
+        def fileno(self):
+            return self.filenos.pop(0) if self.filenos else 5
+
+    class _Client:
+        def __init__(self):
+            self.closed = False
+        def close(self):
+            self.closed = True
+
+    log = os.path.join(directory, "accept.log")
+    stopped = EgressProxy(os.path.join(directory, "stopped.sock"), GITHUB_HOSTS, log)
+    stopped._stopped = True
+    stopped._accept(_Listener([TimeoutError()], []))
+    retried = EgressProxy(os.path.join(directory, "retried.sock"), GITHUB_HOSTS, log)
+    failing = _Listener([TimeoutError(), OSError(), OSError()], [5, 5, -1])
+    retried._accept(failing)
+    _expect(failing.results == [], "the proxy accept loop ended at a failure it should pass over")
+    closing = EgressProxy(os.path.join(directory, "closing.sock"), GITHUB_HOSTS, log)
+    closing._stopped = True
+    client = _Client()
+    closing._accept(_Listener([client, TimeoutError()], []))
+    _expect(client.closed, "a stopped proxy did not close an accepted client")
+
+    class _ForwardListener:
+        def __init__(self):
+            self.calls = 0
+        def accept(self):
+            self.calls += 1
+            if self.calls == 1:
+                raise OSError("closed")
+            raise SystemExit
+
+    forward = _ForwardListener()
+    thread = threading.Thread(target=_accept_forward, args=(forward, "/nonexistent"), daemon=True)
+    thread.start()
+    thread.join(WAIT)
+    _expect(not thread.is_alive() and forward.calls == 2,
+            f"the forwarder accept loop: alive {thread.is_alive()}, calls {forward.calls}")
+
+
 CASES = (_case_hosts, _case_admitted, _case_refused, _case_addresses, _case_tunnel,
          _case_no_connect, _case_failures, _case_head, _case_limit, _case_log, _case_start,
-         _case_stop, _case_loopback, _case_variables, _case_model, _case_two_hops, _case_exits,
-         _case_signals, _case_orphans, _case_gone, _case_hello, _case_tls_name)
+         _case_stop, _case_accept, _case_loopback, _case_variables, _case_model, _case_two_hops,
+         _case_exits, _case_signals, _case_orphans, _case_gone, _case_hello, _case_tls_name)
 
 
 def selftest():
