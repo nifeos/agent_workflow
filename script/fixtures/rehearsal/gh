@@ -1137,9 +1137,14 @@ def pr(state, words):
     if words[:1] == ['view']:
         if (len(words) < 6 or words[2] != '-R'
                 or words[4:] not in (['--json', 'state'], ['--json', 'body', '--jq', '.body'],
-                                     ['--json', 'state,body'])):
+                                     ['--json', 'state,body'],
+                                     ['--json', 'state,headRefOid,body'])):
             raise Unmatched('pr view call')
         found = pull_request_item(state, words[3], int(words[1]))
+        if words[4:] == ['--json', 'state,headRefOid,body']:
+            return emit({'state': found['state'],
+                         'headRefOid': found.get('headRefOid') or '0' * 40,
+                         'body': found['body']})
         if words[4:] == ['--json', 'state,body']:
             return emit({'state': found['state'], 'body': found['body']})
         if words[5] == 'state':
