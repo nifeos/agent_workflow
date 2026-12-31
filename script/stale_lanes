@@ -2136,6 +2136,34 @@ def selftest():
           route('none', st('ended', None), [], 180, arm=True, fleet_idle=True),
           ('release', 'fleet idle'))
 
+    check(61, 'a foreign lane whose author is not trusted',
+          listed(far(body=foreign_line(), committed='2026-12-13T09:30:00Z', author=stranger)),
+          [])
+    check(61, "an untrusted foreign lane's activity does not keep its fleet active",
+          collected([quiet, node(number=2, body=other['body'],
+                                 committedDate='2026-12-13T11:30:00Z', author=stranger)]),
+          [f'nifeos/nife#1 none idle 180m {fleet_idle}'])
+    check(61, 'a foreign lane of an idle fleet with an edited comment',
+          listed(far(
+              body=foreign_line(), committed='2026-12-13T09:30:00Z',
+              comments={'nodes': [dict(
+                  comment('Pushed.', '2026-12-13T09:00:00Z'),
+                  lastEditedAt='2026-12-13T11:00:00Z',
+                  editor={'__typename': 'Bot', 'login': 'an-app'})]})),
+          [f'nifeos/nife#1 none idle 150m {fleet_idle} waiting {EDITED_COMMENT}'])
+    check(61, 'a foreign lane with no fleet activity is idle 120 minutes',
+          assess(far(body=foreign_line(), committed='2026-12-13T09:30:00Z'),
+                 now, 20, 'anvil', fleet_time=None, foreign=True),
+          ('nifeos/nife#1', 'none', 120, None, [], False,
+           False, False, False, False, True))
+    check(61, 'a foreign lane whose WAITING line names itself',
+          listed(far(body=foreign_line() + '\nWAITING nifeos/nife#1 on orchestrator\n',
+                     committed='2026-12-13T09:30:00Z')),
+          [f'nifeos/nife#1 none idle 150m {fleet_idle} waiting {SELF_WAIT}'])
+    check(61, 'a page with a None node',
+          collected([None, foreign_idle]),
+          [f'nifeos/nife#1 none idle 150m {fleet_idle}'])
+
     to_arm = ['nifeos/nife#1 none idle 5m arm (ready clean unarmed)']
     label = 'ready, clean and unarmed is routed to arm'
     check(51, label, listed(ready()), to_arm)

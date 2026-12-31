@@ -5871,6 +5871,40 @@ def selftest_cases(home):
                     got = f'{type(error).__name__}: {error}'
                 check(f'{label}: gh does not end in time', (got, limits),
                       (f'Failure: review_wait: gh could not read {pr}: no answer in 60 s', [60]))
+            for label, case_reply, want in (
+                    ('an OSError', OSError('no gh'),
+                     f'Failure: review_wait: gh could not read {pr}: no gh'),
+                    ('stdout that is not JSON', completed('not json', stderr='bad'),
+                     f'Failure: review_wait: gh could not read {pr}: bad'),
+                    ('JSON that is not an object', completed('[]'),
+                     f'Failure: review_wait: gh could not read {pr}'),
+                    ('missing state and body', completed('{}'),
+                     f'Failure: review_wait: gh could not read {pr}'),
+                    ('a body that is not a string',
+                     completed(json.dumps({'state': 'OPEN', 'body': None})),
+                     f'Failure: review_wait: gh could not read {pr}')):
+                def answer(_cmd, _reply=case_reply, **_kwargs):
+                    if isinstance(_reply, BaseException):
+                        raise _reply
+                    return _reply
+
+                subprocess.run = answer
+                try:
+                    real[4](pr)
+                    got = 'read'
+                except Exception as error:  # noqa: BLE001
+                    got = f'{type(error).__name__}: {error}'
+                check(f'fetch_state_body: {label} is a Failure', got, want)
+            seen = []
+
+            def good_state(cmd, **kwargs):
+                seen.append((list(cmd), kwargs.get('timeout')))
+                return completed(json.dumps({'state': 'OPEN', 'body': 'the body'}))
+
+            subprocess.run = good_state
+            check('fetch_state_body: a successful read', (real[4](pr), seen),
+                  (('OPEN', 'the body'),
+                   [(['gh', 'pr', 'view', '9', '-R', 'nifeos/nife', '--json', 'state,body'], 60)]))
         finally:
             subprocess.run = real_run
 
