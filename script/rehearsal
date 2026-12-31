@@ -127,7 +127,9 @@ LEDGER = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'ledger.py')
 DEPS = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'deps.py')
 PR_WAIT = os.path.join(ROOT, 'script', 'pr_wait')
 
-POLICY = ('[host]\nslots = {slots}\nper_owner = 2\ndisk_floor_gb = 0\nreserve_usd = 1.0\n\n'
+POLICY = ('[host]\nslots = {slots}\nper_owner = 2\ndisk_floor_gb = 0\nreserve_usd = 1.0\n'
+          '# the rehearsal tests the bracket path and starts and stops each session itself\n'
+          'helpers_per_slot = 0\n\n'
           '[remediate]\nprune_command = ""\n')
 SEAT_BRIEF = (
     'Take the seat for {repo} and run one turn as agents/repo-owner.md says: the start of\n'

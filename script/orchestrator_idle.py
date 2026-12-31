@@ -2,9 +2,10 @@
 standing lanes and the ready watch targets, asks for the review that a lane waits for and nobody
 queued, and starts the next senior of each idle lane that is due: its last senior ended with
 nothing to wait for, its last run is an ended junior, no run of it is known on this host, or an
-answered review has no senior after it, save that a lane whose `**Fleet:**` field names another
-fleet is held when no run is known, an ended junior whose ledger lacks its parent is held, and an
-ended junior without a result keeps ten minutes ("THE RULE").
+answered review has no senior after it, save that an ended junior whose ledger lacks its parent is
+held, and an ended junior without a result keeps ten minutes ("THE RULE"). A pull request whose
+lane line names another fleet is skipped and counted `other-fleet`: it is never due for an idle
+senior, a review ask or a ready watch run.
 
 `script/orchestrator_pass.py` imports this module in `Round.idle` and calls `idle`; it is not a
 command. It runs after the Claude seniors and before the sweep.
@@ -29,9 +30,8 @@ THE RULE. A pull request is due when every line below holds.
    record names no parent, or names a parent whose record is not a Claude senior (model not Claude
    Opus, and harness not opencode or model starting `claude-code/`); a record that names a parent
    the ledger lacks holds it. It is due with no run known when no state names it, unless the owner
-   line is not `none`, which holds it as `no run of it is known on this host`, or the body's
-   `**Fleet:**` field names a fleet other than this host's, which holds it as `it belongs to
-   another fleet`. When the owner line is not `none`, an ended junior is also not due. A senior
+   line is not `none`, which holds it as `no run of it is known on this host`. When the owner line
+   is not `none`, an ended junior is also not due. A senior
    that a `subagent` call began has no session state: it counts as ended when the session that
    began it has ended, and at that time, unless `stop` ended that session (`ended_subagents`).
    `newest_run` leaves out a state for which `passing.helper_judged(state, states)` is true: a
@@ -119,8 +119,8 @@ worktree that could not be put back (`idle-loose`), or for the owner cap (`idle-
 cannot be read, or when the ledger cannot be read and a senior's state there has ended.
 
 THE READY WATCH TARGETS. `ready_watch_targets` returns pull request names in board order, for the
-watch step of `script/orchestrator_pass.py` ("THE WATCH RUNS"). A node is one when every line below
-holds:
+watch step of `script/orchestrator_pass.py` ("THE WATCH RUNS"). A pull request whose lane line names
+another fleet is skipped and counted `other-fleet`. A node is one when every line below holds:
 
 - `isDraft` is false and `isCrossRepository` is false; a head commit exists;
   `mergeStateStatus` is `CLEAN`; no check is running (`stale.checks_running`) and none failed
@@ -224,10 +224,11 @@ lane/772-chain-steps. `ready_watch_targets` and `Step.unstarted`: provisional, m
 (UTC) on lane/842-standing-lanes (nifeos/agent_workflow#842); the word `no-ended-senior` is removed
 2026-12-29 (UTC) on lane/842-standing-lanes. `Due`, `STAND_MINUTES`, `SWEEP_SETS_BLOCKED`,
 `moved_at` and the word `idle-loose`: provisional, minted 2026-12-29 (UTC) by lane/847-idle-draft.
-`Due` (with `review`), `who_of`, `owner_agent`, `step.fleet_owner` and the word `idle-owner-cap`:
-provisional, minted 2026-12-29 (UTC) by lane/950-idle-draft. `Due` (with `ruling`, `wait_at`,
-`watched` and `held`): provisional, minted 2026-12-30 (UTC) by lane/1072-end-wait-ruling-and-self-pr
-in nifeos/agent_workflow#1072.
+`Due` (with `review`), `who_of`, `owner_agent` and the word `idle-owner-cap`: provisional, minted
+2026-12-29 (UTC) by lane/950-idle-draft. `Due` (with `ruling`, `wait_at`, `watched` and `held`):
+provisional, minted 2026-12-30 (UTC) by lane/1072-end-wait-ruling-and-self-pr in
+nifeos/agent_workflow#1072. The word `other-fleet`: provisional, minted 2026-12-30 (UTC) by
+lane/919-fleet-scope.
 """
 
 import collections
@@ -385,12 +386,14 @@ def idle_lane(node, passing, sonnets, step, age_of, state):
     now = step.round.clock()
     wait = datetime.timedelta(minutes=passing.RETURN_MINUTES)
     stand = datetime.timedelta(minutes=STAND_MINUTES)
+    pull_request = sonnets.pull_request_of(node)
+    key = pull_request.lower()
+    if step.round.fleet_skip(key, node.get('body')):
+        return None
     if node['isDraft'] is not True or node['isCrossRepository'] is not False:
         return None
     body = node['body']
     repository = node['repository']['nameWithOwner'].lower()
-    pull_request = sonnets.pull_request_of(node)
-    key = pull_request.lower()
     labels = [label['name'] for label in node['labels']['nodes']]
     held_labels = [label for label in HELD_LABELS
                    if label in labels
@@ -412,9 +415,6 @@ def idle_lane(node, passing, sonnets, step, age_of, state):
         if newest is None:
             if owner != 'none':
                 return 'no run of it is known on this host'
-            fleet = step.fleet_owner.field_fleet(node['body'])
-            if fleet is not None and fleet != step.fleet_owner.local_fleet():
-                return 'it belongs to another fleet'
             last = None
         elif (newest.get('status') == 'ended' and newest.get('agent') == junior.AGENT
               and passing.parse_time(newest.get('ended')) is not None):
@@ -531,11 +531,13 @@ def review_due(node, passing, sonnets, step, state, now=False):
     or `final`, and `at` the time of the event that holds the line. `state` is the orchestrator's
     state. With `now`, lines 5 and 7 are not asked."""
     fallback, stale = step.fallback, step.stale
+    key = sonnets.pull_request_of(node).lower()
+    if step.round.fleet_skip(key, node.get('body')):
+        return None
     if (node['isDraft'] is not True or node['isCrossRepository'] is not False
             or any(label['name'] in REVIEW_HOLDS for label in node['labels']['nodes'])
             or stale.parse_owner(node['body']) != 'none'):
         return None
-    key = sonnets.pull_request_of(node).lower()
 
     def of_this(line):
         found = REVIEW_WAIT.match(line or '')
@@ -713,6 +715,9 @@ def ready_watch_targets(nodes, passing, sonnets, step, now):
     quiet = datetime.timedelta(minutes=passing.STANDING_WATCH_MINUTES)
     found = []
     for node in nodes:
+        pull_request = sonnets.pull_request_of(node)
+        if step.round.fleet_skip(pull_request, node.get('body')):
+            continue
         if node['isDraft'] is not False or node['isCrossRepository'] is not False:
             continue
         commits = node['commits']['nodes']
@@ -741,7 +746,6 @@ def ready_watch_targets(nodes, passing, sonnets, step, now):
             continue
         if fallback.open_ask(node, stale.wait_author_trusted):
             continue
-        pull_request = sonnets.pull_request_of(node)
         line, _ = stale.waiting_state(stale.timed_events(node), body,
                                       node.get('lastEditedAt') or node['createdAt'])
         if stale.review_wait(line) is not None:
@@ -764,7 +768,6 @@ def make_step(round_, passing, sonnets, states, ids, records):
     step.states, step.ids, step.records = states, ids, records
     step.unstarted = junior.load_beside('orchestrator_unstarted', os.path.join(
         os.path.dirname(os.path.abspath(__file__)), 'orchestrator_unstarted.py'))
-    step.fleet_owner = junior.load_beside('fleet_owner', junior.FLEET_OWNER_PATH)
     return step
 
 

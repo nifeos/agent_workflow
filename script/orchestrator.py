@@ -56,10 +56,11 @@ adds it only once every checkout on the host that starts runs has this code, and
 one goes back behind it. The name `run_memory` is provisional, minted 2026-12-28 (UTC) by
 lane/629-run-memory-limit.
 
-`[host]` `helpers_per_slot` is an integer at least 0 and is 0 when absent, from `CAP_DEFAULTS`.
-Over 0 a detached senior gets a helper server beside its session and may run reviews and juniors in
-its slot (`script/helper`, README "Helpers in a slot"). A checkout older than the key refuses a
-whole policy
+`[host]` `helpers_per_slot` is an integer at least 0 and is 2 when absent, from `CAP_DEFAULTS`.
+Over 0 a detached senior gets a helper server beside its session and may run reviews, juniors,
+fixes and watches in its slot (`script/helper`, README "Helpers in a slot"). The fleet runs with
+helper servers on, and a host turns them off with `helpers_per_slot = 0`. A checkout older than
+the key refuses a whole policy
 file that holds it (`unknown key`), so a person adds it only once every checkout on the host that
 starts runs has this code, and takes it out before one goes back behind it. The name
 `helpers_per_slot` is provisional, minted 2026-12-29 (UTC) by lane/772-slot-is-an-issue.
@@ -337,7 +338,7 @@ PASS_DEFAULTS = {'starts_per_day': 200, 'seat_first': [], 'seat_skip': [], 'seat
 # The launcher's bounds, apart from DEFAULTS for the same reason.
 CAP_DEFAULTS = {'unfinished_limit': 24, 'unfinished_exempt': [], 'claude_seniors': 0,
                 'claude_standard_until': None, 'flash_host': 'token-pass', 'run_memory': '16G',
-                'helpers_per_slot': 0}
+                'helpers_per_slot': 2}
 # The launcher's token ceiling and short-call limit, apart from DEFAULTS for the same reason.
 # Names: provisional, minted 2026-12-26 (UTC) by lane/375-spend-limits, and `call_seconds`
 # minted 2026-12-29 (UTC) by lane/763-short-calls.

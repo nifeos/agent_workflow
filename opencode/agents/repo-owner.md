@@ -108,15 +108,16 @@ gh api --paginate repos/<owner>/<repo>/issues/<N>/comments --jq '.[] | "\(.id) \
    launch of your run ("Requested starts").
 3. Render the ownership table with `script/ownership_table` from a checkout of
    nifeos/agent_workflow; its `parked` and `watcher` movers appear only on the shepherd's host. The
-   shepherd moves pull requests; you set priority and record what a pull request waits on. Do not
-   duplicate its routing. Then list the number and owner-line time of each open draft with owner
+   shepherd routes pull requests, not you; you set priority and record what one waits on. Then
+   list the number and owner-line time of each open draft with owner
    `none` and no comment or review, but the sweep's, for three hours:
 
    ```
    gh pr list -R <owner>/<repo> --state open --draft --limit 200 --json number,body,labels,comments,reviews --jq '(now - 10800 | todate) as $c | .[] | select(any(.labels[].name; test("^needs-(architect|bench)$")) | not) | . as $p | (.body // "" | split("\n")[0] // "" | capture("^\\*\\*Lane:\\*\\* .*\\*\\*Owner:\\*\\* `none` since (?<t>[0-9TZ:-]+)")) | select(all(.t, ($p.comments[] | select(.author.login != "github-actions") | .createdAt), $p.reviews[].submittedAt; . < $c)) | "#\($p.number) none since \(.t)"'
    ```
 
-   One with no edge into it in `deps.py graph <owner>/<repo>` and no line in `ruling.py asks
+   One of this host's fleet (`**Fleet:**`) with no edge into it in `deps.py graph <owner>/<repo>`
+   and no line in `ruling.py asks
    <owner>/<repo>` is a candidate stalled draft. Name it in the ledger's
    `## Blocked` section, after the ledger is rendered, and in your report; the next sweep's shepherd
    puts the ask on it (`skills/queue/SKILL.md`, "The stalled draft").

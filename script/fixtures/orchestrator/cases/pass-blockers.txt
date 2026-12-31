@@ -36,6 +36,7 @@ orchestrator lines in a dry run
 orchestrator lines of a running sweep
 orchestrator lines, none
 orchestrator pass.json malformed
+seats other fleet
 sonnet ended ruling wait
 sonnet ended wait
 sonnet ruling helpers
