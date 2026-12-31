@@ -79,7 +79,7 @@ UNFINISHED_QUERY = '5917b8c8ac8bb246e39e69307396d54df6fb79968d713767ae0bd9e09362
 # SEARCH in script/unfinished_cap.py
 UNFINISHED_SEARCH = 'org:nifeos org:partsfoundry is:pr is:open'
 # ASK_QUERY in script/orchestrator_pass.py
-ASK_QUERY = 'efe8b2ffee7a39786f217594dc0d0fc5afd18adfd84b978b0d4a1797aebc0403'
+ASK_QUERY = '1176e8c5f7c8361e359bda6ea9987b15937a22a117d5f1d47255ab6aa8734fc5'
 # QUERY in script/sonnet_fallback.py
 LANE_QUERY = 'ff6b4d5f7784504d0455bcf50b487ea2621318601c406ef61e3fe3994cc35bab'
 # SEARCH_QUERY in script/stale_lanes
@@ -1142,9 +1142,12 @@ def pr(state, words):
         return emit({key: found[0][key] for key in words[5].split(',')})
     if words[:1] == ['view']:
         if (len(words) < 6 or words[2] != '-R'
-                or words[4:] not in (['--json', 'state'], ['--json', 'body', '--jq', '.body'])):
+                or words[4:] not in (['--json', 'state'], ['--json', 'body', '--jq', '.body'],
+                                     ['--json', 'state,body'])):
             raise Unmatched('pr view call')
         found = pull_request_item(state, words[3], int(words[1]))
+        if words[4:] == ['--json', 'state,body']:
+            return emit({'state': found['state'], 'body': found['body']})
         if words[5] == 'state':
             return emit({'state': found['state']})
         return emit({'body': found['body']}, '.body')

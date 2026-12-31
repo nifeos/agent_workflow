@@ -791,6 +791,11 @@ configuration is local to your machine,
 shaped like `script/installation_token.example.toml`; `script/installation_token apps` prints the
 permissions each App must hold.
 
+A writing role's mint (a row whose `permissions` hold `contents: write`) runs the workflow check
+first: it reads the workflow files on every branch of the repository and refuses while a branch
+could report `agent review` without a review (`script/installation_tokens.py`, THE WORKFLOW CHECK).
+Roles without `contents` write are not checked.
+
 The `github-reads` row belongs to a program, not to an agent, and holds `read` alone.
 `script/session_path/gh` is a `gh` that sends the reads named by `script/gh_reads.py` with that
 row's token, so that they spend the `agents` App's hourly allowance, and everything else with the
@@ -1002,7 +1007,10 @@ start it again depends on the harness:
   change a file in a call of its own, and put it back only after the last result.
 
 Under either harness a run of `script/opencode_junior` ends after 7200 seconds unless `--timeout`
-says otherwise, and the command ends with it.
+says otherwise, and the command ends with it. A detached opencode senior or lane with a helper
+server gets that limit as one of quiet: each growth of its log moves the deadline to `--timeout`
+seconds ahead, so a run that goes on working is not ended; the token ceiling still holds. A Claude
+Code run keeps the wall-clock limit, since it has no token ceiling.
 
 It needs a systemd user manager that can limit memory. Without one it exits 69 and starts nothing,
 and heavy commands then run one at a time on that host.
@@ -1219,7 +1227,14 @@ The BUGS paragraph in `script/sandbox` lists what the boundary does not do.
 
 ## Bracketed lanes
 
-A senior lane is split in time, so that no senior agent supervises a long implementation loop (#42).
+A senior with a helper server (`helpers_per_slot` over 0, "Helpers in a slot") keeps its session and
+its slot from the claim to the merge (#892): it calls `script/helper` for the plan and final
+reviews, the junior and its fixes, and a watch of the checks and the merge queue, and it stays
+alive between calls. The bracket below is the safety net for a session without a helper server, and
+for one that is lost, is over the token ceiling or has to change its model
+(`skills/queue/senior.md`, "The owner's session").
+Without a helper server a senior lane is split in time, so that no senior agent supervises a long
+implementation loop (#42).
 The specifying senior writes the specification and has it plan-reviewed. It then mints the junior's
 identity (`script/opencode_junior mint`), takes the lane for the junior's owner string, starts a
 DeepSeek V4.1 Flash 1214 junior detached (`start --detach`) and ends. A senior that the launcher
@@ -1247,8 +1262,8 @@ made the change.
 The three phases run on the model in "Model routing" above, and `agents/senior-engineer.md` ("The
 bracket") states the same table. `script/opencode_junior check` reads that table and fails when it
 and `ROUTES` disagree, so the definition and the routing table cannot drift apart. The senior
-specifies, the junior carries the work out and a fresh senior judges, all three on DeepSeek V4.1
-Flash 1214.
+specifies, the junior carries the work out, and a fresh senior judges, all three on DeepSeek V4.1
+Flash 1214; a senior with a helper server carries out the same three phases in its own session.
 
 A Flash lane's plan and final reviews, its review waits and the send-back and Sonnet takeover are
 in `agents/tasks/senior-engineer/specify.md`, step 5, `agents/tasks/senior-engineer/judge.md`, and
@@ -1330,6 +1345,8 @@ its caller only where the launcher's shell call is not in its own process namesp
 
 ### The chain
 
+The chain is the safety net for a session without a helper server: an owner with one stays in its
+session to the merge (`skills/queue/senior.md`, "The owner's session").
 When a detached senior ends with `WAITING junior-start`, `WAITING plan-review` or `WAITING
 final-review`, its launcher starts that junior or that review at once (#772). It works with no
 orchestrator and no timer, and within every limit of a pass. A step that it cannot start stays as it
@@ -1352,6 +1369,7 @@ script/helper review plan <owner>/<repo>#<N> <worktree>
 script/helper review final <owner>/<repo>#<N> <worktree>
 script/helper junior <owner>/<repo>#<N> <worktree> <brief-file>
 script/helper fix <owner>/<repo>#<N> <worktree> <message-file>
+script/helper watch <owner>/<repo>#<N> <worktree>
 ```
 
 The review call asks the helper server beside the senior's session, which runs the review in the
@@ -1370,11 +1388,26 @@ that the senior received before it ended with exit 0, which it has already judge
 is continued or a seat's lane has no server, and neither has a foreground start. `status` lists a
 junior helper as a helper with `agent=junior-engineer`, and it counts against `helpers_per_slot`.
 
-The setting is 0 when absent, so no server starts and nothing changes until a person sets it. Turn
-it off by setting it back to 0, or by removing the key. A checkout older than the key refuses the
-whole policy file (`unknown key`), so every checkout of the host needs this code before a person
-sets it. After that a person may set it to 2 on one host as a trial; #892 turns it on for the
-fleet. The role texts follow in #892.
+The `watch` call runs `script/pr_wait <owner>/<repo>#<N> --timeout 3000` in the server and returns
+its line and exit status as the other calls do: 0 on `merged`, 2 on an event and 1 on a GitHub
+failure. When the watch still runs after 110 seconds the call exits 76 and asks for the same
+command again; a call after delivery starts a new watch, and a watch requires the owner line but
+not an open pull request, so it gets `merged` when the pull request merged before the call. A watch
+is not counted in `helpers_per_slot`.
+
+A senior with a helper server keeps its session and its slot from the claim to the merge: it calls
+`review`, `junior`, `fix` and `watch` in its session, answers each result there, and does not hand
+off or end on a `WAITING` line while it can call (`skills/queue/senior.md`, "The owner's session").
+An opencode owner's time limit is one of quiet: each growth of its log moves the deadline to
+`--timeout` seconds ahead (above, "Heavy commands"); the token ceiling stays. A Claude Sonnet owner
+keeps the wall-clock limit, since Claude Code runs have no token ceiling (#1124). The hand-off, the
+wait lines and the chain are the safety net for a session without a helper server, and for one that
+is lost, is over the token ceiling or has to change its model.
+
+The setting is 2 when absent, from `CAP_DEFAULTS` in `script/orchestrator.py`, so the fleet runs
+with helper servers; turn it off on a host by setting `helpers_per_slot = 0` in `[host]` of its
+policy file. A checkout older than the key refuses the whole policy file (`unknown key`), so every
+checkout of the host needs this code before a person sets it.
 
 ## The orchestrator
 
@@ -1526,13 +1559,13 @@ five, the Claude Sonnet senior of each lane that is
 due, a
 senior for each idle lane that is due: its senior ended with nothing to wait for or with a wait
 whose named items have all ended, its last run is an ended junior, no run of it is known on this
-host, or an answered review has no senior after it, save that a lane whose `**Fleet:**` field
-names another fleet is held when no run is known, and an ended junior whose ledger record names a
-parent that the ledger lacks is held (`script/orchestrator_idle.py`, "THE RULE";
+host, or an answered review has no senior after it, save that an ended junior whose ledger record
+names a parent that the ledger lacks is held (`script/orchestrator_idle.py`, "THE RULE";
 `script/sonnet_fallback.py`, "WHAT ENDS A WAIT"), the hourly sweep when it is due, the watch runs
 that an ended sweep, shepherd or senior asks for, or that a ready pull request quiet for an hour
 needs,
-the starts of the ordinary engineers of the next launchable issues ("The issue starts"),
+the alarm engineers that the issue states name, the starts of the ordinary engineers of the next
+launchable issues ("The issue starts"),
 and then a repository owner in each repository that passes the seating tests of
 `skills/queue/SKILL.md`, while two slots are free for each. An idle lane's senior starts ten
 minutes after a senior that ended within 24 hours or a junior that ended without a result, and
@@ -1555,7 +1588,8 @@ reviews it reads nothing for them. The level of a pull request is
 that of the most urgent open issue it closes, is part of or lets go on, or medium when it names none
 or cannot be read. A pass that orders two or more pull requests reads the waiting graph once, and
 the hand-off, return and waiting-review steps also read the open board once. A sweep is due when the previous one
-began an hour ago or longer and none runs or is queued, and it needs one slot. The two free slots
+began an hour ago or longer and none runs or is queued, and it needs one slot. An alarm engineer's
+run is not a sweep. The two free slots
 are for the owner and its first lane. A running owner that has no lane keeps the second one, in
 later passes too, and only new owners are held back by it. Reviews run on the Claude subscription,
 so they start whatever the credit word of the fleet's provider is, save the final review of a
@@ -1602,7 +1636,14 @@ request> <age>m <task|waits> <reason>` for each row and writes no file. Every pa
 early for slots, notes `no-output <n>` on its line when `n` live runs have given no output for an
 hour (`script/orchestrator_silent.py`), from host files only. A pass calls no
 model, except in the small run that asks a held provider, and it waits for no other run. A person
-runs it, or the timer below, once a person has turned that on.
+runs it, or the timer below, once a person has turned that on. The pass, its returns, hand-offs,
+Claude seniors, idle lanes, standing lanes, watch runs and seats act only on this host's fleet and
+count skipped pull requests as `other-fleet <n>`, making no GitHub read for them beyond the open
+board a fleet check without a body reads once. A returned junior of another fleet is not marked
+done, so a handover back starts its senior; `pass.json` keeps the skipped pull requests under
+`other_fleet`; `script/review_wait run` and `add` refuse another fleet's pull request (`event <pr>
+review-refused other-fleet`) and `carry` drops a queued one as `other-fleet`. A `shared-files` alarm
+whose pull request is of another fleet starts no engineer and counts `other-fleet <n>`.
 Before the paused return, a started pass wakes an orchestrator session that has ended its turn
 (`script/orchestrator_wake.py`, the home of its rules, record and notification). The pass line and
 `status` name a program that ended, a second stop within an hour, a line not taken and a held
@@ -1637,7 +1678,8 @@ days after it was first seen, and `findings: unread` when its state cannot be re
 prints the issue states from `issue-states.json`: `issue states working <n> free <n> waits-issue
 <n> waits-person <n> waits-date <n>, read <at>` and one `alarm <key> <kind> <reason>` line per
 alarm, or `issue states: no pass has read them` or `issue states: unread`
-(`script/orchestrator_issue_states.py`). A pass runs the daily wait check at most once a UTC day,
+(`script/orchestrator_issue_states.py`). `script/orchestrator status` passes the pass folder so
+an alarm engineer is not taken for the next sweep. A pass runs the daily wait check at most once a UTC day,
 records its findings in `findings.json` in the pass folder, and notes `findings <n>` on its line
 when it found any. A pass that passes the GitHub floor reads the open issues, the open
 pull-request board, the comments of person-hold issues and test 4 as the cost paragraph below says;
@@ -1658,10 +1700,13 @@ to `executive-message.md` beside the policy file.
 A pass also computes a state for every accepted issue and every open issue an accepted issue or an
 open pull request waits for, from the waiting graph and the open pull-request board it already
 reads: `working`, `waits-issue`, `waits-person`, `waits-date` and `free`, and gives an alarm for
-each issue with none (a state-6 issue), for each circle of wait edges, and for each free issue that
-has been free for a day while a slot was free (`script/orchestrator_issue_states.py`, "THE RULE").
-`script/orchestrator status` prints the counts and each alarm as `issue states ...` and `alarm ...`
-lines.
+each issue with none (a state-6 issue), for each circle of wait edges, for each wait of one open
+pull request on another in the same repository (a `shared-files` alarm), and for each free issue
+that has been free for a day while a slot was free (`script/orchestrator_issue_states.py`, "THE
+RULE"). It records `second`, `tried`, `engineer` and `filed`, and a pass starts one alarm engineer
+for each eligible alarm, counting `alarm-failed`, `alarm-queued`, `alarm-timeout`, `alarm-rests`
+and `alarm-owner-cap`. `script/orchestrator status` prints the counts and each alarm as `issue
+states ...` and `alarm ...` lines.
 
 A pass that leaves work waiting with no slot free keeps the slots that this work needs: for 10
 minutes the launcher refuses new work those slots, so that a new lane does not take one before the
@@ -1738,7 +1783,9 @@ request over six hours old also makes the 2 member-list requests, and one REST r
 item that such a pull request names and that is not on the board. It also makes one REST request
 for each item that a lane waits for, once in a pass: for an idle lane that is otherwise due, and
 for a lane of a Claude senior whose wait names items. An item that is an open pull request of the
-board is not read and holds the lane. It also
+board is not read and holds the lane. For a wait for a ruling it reads the comments of each item
+instead, one request for each 100, and one GraphQL request for each 100 of them that hold a ruling,
+also when the item is on the board. It also
 costs one `git fetch`, and, where following `stable` is on, one more GraphQL request to read the
 record. A pass that has a new junior end to read costs one GraphQL point more. When GitHub does not
 know one of those pull requests, it costs one more for each. The full check of a repository runs at
@@ -2345,6 +2392,13 @@ is listed, and only a trusted author's `WAITING` line counts. The shepherd's hou
 of these routes, only `new-lane` and `release` release an owner line. Private repositories are left
 out. `--repository <owner>/<repo>` reads that repository only.
 
+A pull request whose lane line names another fleet is skipped unless no open pull request of that
+fleet, by a trusted author, has activity or an owner `since` later than 120 minutes before now
+(`ACTIVITY_MINUTES` of `script/orchestrator_handover.py`); it is then listed `release (fleet idle)`,
+never when armed, in its merge queue or held. With `--repository` no `fleet idle` line is listed.
+On that route the shepherd runs `script/orchestrator handover --to <this host's fleet>
+<owner>/<repo>#<N>` before its own writes, and acts on no other pull request of another fleet.
+
 The route comes from the state of the owner, and of each owner string its `WAITING` reason names,
 as `script/owner_state show` gives it on this machine ("Owner state"): `leave` while one of them
 is running, `resume` for an owner idle in the caller's own session, `new-lane` for an owner that
@@ -2354,7 +2408,8 @@ answered, `sonnet` for an owner `none` whose pull request proves a Sonnet senior
 an owner `none` whose newest wait is an unanswered `plan-review` or `final-review` wait,
 `junior-start` for an owner that is the junior of a hand-off waiting on this machine, `arm` for a
 ready pull request nobody armed, `release` for an owner on another host that has gone stale (a live
-one there reads `leave`), and `orchestrator` for everything else, including an owner running for
+one there reads `leave`) or for a pull request of another fleet whose fleet is idle (`fleet idle`),
+and `orchestrator` for everything else, including an owner running for
 longer than `--running-minutes` (default 180), since an end event can be lost. An answered review
 wait prints `answered` before `waiting` and routes `new-lane` when its owner has ended or is
 `none`, unless the pull request is ready to arm, which routes `arm`. The rules are at the top of the

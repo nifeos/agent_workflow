@@ -196,6 +196,12 @@ COLOR_EXCEPTIONS = (
     ("script/lane_measures", "a1b2c3", "a test value that is not a color"),
     ("script/trial_cost", "100000", "a test value that is not a color"),
     ("script/trial_cost", "200000", "a test value that is not a color"),
+    ("script/installation_tokens.py", "040000", "a git tree mode, not a color"),
+    ("script/installation_tokens.py", "100644", "a git blob mode, not a color"),
+    ("script/installation_tokens.py", "100755", "a git executable blob mode, not a color"),
+    ("script/installation_token", "040000", "a git tree mode, not a color"),
+    ("script/installation_token", "100644", "a git blob mode, not a color"),
+    ("script/installation_token", "120000", "a git symlink mode, not a color"),
 )
 # The most characters of one definition, task file or skill (nifeos/agent_workflow#771).
 MAXIMUM_CHARACTERS = 16000

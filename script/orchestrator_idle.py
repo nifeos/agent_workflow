@@ -2,9 +2,10 @@
 standing lanes and the ready watch targets, asks for the review that a lane waits for and nobody
 queued, and starts the next senior of each idle lane that is due: its last senior ended with
 nothing to wait for, its last run is an ended junior, no run of it is known on this host, or an
-answered review has no senior after it, save that a lane whose `**Fleet:**` field names another
-fleet is held when no run is known, an ended junior whose ledger lacks its parent is held, and an
-ended junior without a result keeps ten minutes ("THE RULE").
+answered review has no senior after it, save that an ended junior whose ledger lacks its parent is
+held, and an ended junior without a result keeps ten minutes ("THE RULE"). A pull request whose
+lane line names another fleet is skipped and counted `other-fleet`: it is never due for an idle
+senior, a review ask or a ready watch run.
 
 `script/orchestrator_pass.py` imports this module in `Round.idle` and calls `idle`; it is not a
 command. It runs after the Claude seniors and before the sweep.
@@ -29,9 +30,8 @@ THE RULE. A pull request is due when every line below holds.
    record names no parent, or names a parent whose record is not a Claude senior (model not Claude
    Opus, and harness not opencode or model starting `claude-code/`); a record that names a parent
    the ledger lacks holds it. It is due with no run known when no state names it, unless the owner
-   line is not `none`, which holds it as `no run of it is known on this host`, or the body's
-   `**Fleet:**` field names a fleet other than this host's, which holds it as `it belongs to
-   another fleet`. When the owner line is not `none`, an ended junior is also not due. A senior
+   line is not `none`, which holds it as `no run of it is known on this host`. When the owner line
+   is not `none`, an ended junior is also not due. A senior
    that a `subagent` call began has no session state: it counts as ended when the session that
    began it has ended, and at that time, unless `stop` ended that session (`ended_subagents`).
    `newest_run` leaves out a state for which `passing.helper_judged(state, states)` is true: a
@@ -51,10 +51,11 @@ THE RULE. A pull request is due when every line below holds.
    answered review wait sets `review` (`<kind> <url>` of `Step.review_url`) instead of holding;
    a `WAITING junior` line whose session state is `ended` holds nothing, while `running` and
    `unknown` still wait; any other line must name items and nothing else, at most `WAIT_ITEMS`
-   together, and each item has ended, as "WHAT ENDS A WAIT" says. Each line of the body that is a
-   hold by `BLOCKER` (unless it names `none` or `nothing`) names items and nothing else, at most
-   `WAIT_ITEMS` together, and each item has ended; and no other line of the body is a hold by
-   `HOLD_LINE` of `script/stale_lanes`.
+   together, and each item has ended, as "WHAT ENDS A WAIT" says, save a wait for a ruling, whose
+   items have each got a newer trusted ruling; a line that names only the lane's own pull request
+   is refused as `SELF_WAIT`. Each line of the body that is a hold by `BLOCKER` (unless it names
+   `none` or `nothing`) names items and nothing else, at most `WAIT_ITEMS` together, and each item
+   has ended; and no other line of the body is a hold by `HOLD_LINE` of `script/stale_lanes`.
 9. The quiet hour. For a last senior that ended within `RETURN_HOURS`, unless an answered review
    sets `review`, the senior ended `RETURN_MINUTES` ago or longer (`end_ages`), and the body's last
    edit and the newest comment or review are `RETURN_MINUTES` old, so that somebody who is taking
@@ -86,8 +87,11 @@ worktree as it was.
 WHAT ENDS A WAIT. `script/sonnet_fallback.py`, "WHAT ENDS A WAIT", says what a wait names and when
 it has ended. This step asks GitHub for each item, once in a pass and one REST request each, and
 only for a lane that is otherwise due and has room for a start. An item that is an open pull request
-of the board is not read and holds the lane. A read that fails leaves that lane, and no other, to a
-later pass: the pass counts `idle-wait-unread <pull request>`.
+of the board is not read and holds the lane, save for a wait for a ruling: its items are read once
+in a pass by one paginated comments request each, and an open pull request of the board is read for
+a ruling too. A wait naming only the lane itself returns `SELF_WAIT` and holds it. A read that
+fails leaves that lane, and no other, to a later pass: the pass counts `idle-wait-unread <pull
+request>`.
 
 The step reads nothing with no room for a start, or after a `github-failed` of the same pass. A
 `subagent` call leaves no session state, so a
@@ -115,8 +119,8 @@ worktree that could not be put back (`idle-loose`), or for the owner cap (`idle-
 cannot be read, or when the ledger cannot be read and a senior's state there has ended.
 
 THE READY WATCH TARGETS. `ready_watch_targets` returns pull request names in board order, for the
-watch step of `script/orchestrator_pass.py` ("THE WATCH RUNS"). A node is one when every line below
-holds:
+watch step of `script/orchestrator_pass.py` ("THE WATCH RUNS"). A pull request whose lane line names
+another fleet is skipped and counted `other-fleet`. A node is one when every line below holds:
 
 - `isDraft` is false and `isCrossRepository` is false; a head commit exists;
   `mergeStateStatus` is `CLEAN`; no check is running (`stale.checks_running`) and none failed
@@ -182,26 +186,25 @@ senior ended with no line. The review wins, since the line still stands and the 
 the next senior, and a senior beside it would change the head that the reviewer reads. An ask that
 is held, parked or failed leaves no entry, so the senior starts in the same pass.
 
-BUGS. A session
-whose launcher died without writing its end is left to nifeos/agent_workflow#387. A `subagent` call
-that a sweep or another shepherd begins after the second ask, or on a lane that the pass has just
-returned, and a senior that has written no owner line `SUBAGENT_MINUTES` after its launch row, are
-seen only by the owner line: the second senior stops at a live owner (`skills/queue/senior.md`, "The
-owner line"). A `subagent` senior whose parent is itself a `subagent` run, a Claude session or on
-another host is still seen only by its owner line. The state of a `subagent` senior names no
-worktree, so its lane is found only when another session state on the host names that repository
-with a worktree; otherwise the lane is left to the sweep. The two starts are per host. A `WAITING`
-line that stands only in the body is not read. Of several `WAITING` lines in one comment only the
-last is read, and of a wait that wraps only its first line. A review that a senior asks for with a
-line only in the body is left to the sweep. So is one whose worktree is on another host. A pass
-that has no credit or no room for a start asks for none. A ready pull request with an open review
-thread or a review wait gets no watch run, so its arming waits until the thread resolves or the
-sweep's `arm` route reads the review (`script/orchestrator_pass.py`, BUGS). Two hosts with a
-worktree of the branch can each queue the review. A wait for a ruling, a tag, a soak or a date is
-not read. Two hosts with a worktree of the branch can each start a senior, and the second stops at
-the owner line; a comment by anybody restarts the quiet hour; a lane that waits for a review and
-whose worktree is on no branch is left to the sweep; SWEEP_SETS_BLOCKED is as old as its last
-edit. The head commit's date is the board's, since the single read does not give it.
+BUGS. A session whose launcher died without writing its end is left to nifeos/agent_workflow#387. A
+`subagent` call that a sweep or another shepherd begins after the second ask, or on a lane that the
+pass has just returned, and a senior that has written no owner line `SUBAGENT_MINUTES` after its
+launch row, are seen only by the owner line: the second senior stops at a live owner
+(`skills/queue/senior.md`, "The owner line"). A `subagent` senior whose parent is itself a
+`subagent` run, a Claude session or on another host is still seen only by its owner line. The state
+of a `subagent` senior names no worktree, so its lane is found only when another session state on
+the host names that repository with a worktree; otherwise the lane is left to the sweep. The two
+starts are per host. A `WAITING` line that stands only in the body is not read. Of several `WAITING`
+lines in one comment only the last is read, and of a wait that wraps only its first line. A review
+that a senior asks for with a line only in the body is left to the sweep. So is one whose worktree
+is on another host. A pass that has no credit or no room for a start asks for none. A ready pull
+request with an open review thread or a review wait gets no watch run, so its arming waits until the
+thread resolves or the sweep's `arm` route reads the review (`script/orchestrator_pass.py`, BUGS).
+Two hosts with a worktree of the branch can each queue the review. A wait for a tag, a soak or a
+date is not read. Two hosts with a worktree of the branch can each start a senior, and the second
+stops at the owner line; a comment by anybody restarts the quiet hour; a lane that waits for a
+review and whose worktree is on no branch is left to the sweep; SWEEP_SETS_BLOCKED is as old as its
+last edit. The head commit's date is the board's, since the single read does not give it.
 
 Name: provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#544: this module,
 `IDLE_RETURNS`, `names`, `last_senior`, `idle_lane`, `brief`, `idle`,
@@ -221,8 +224,11 @@ lane/772-chain-steps. `ready_watch_targets` and `Step.unstarted`: provisional, m
 (UTC) on lane/842-standing-lanes (nifeos/agent_workflow#842); the word `no-ended-senior` is removed
 2026-12-29 (UTC) on lane/842-standing-lanes. `Due`, `STAND_MINUTES`, `SWEEP_SETS_BLOCKED`,
 `moved_at` and the word `idle-loose`: provisional, minted 2026-12-29 (UTC) by lane/847-idle-draft.
-`Due` (with `review`), `who_of`, `owner_agent`, `step.fleet_owner` and the word `idle-owner-cap`:
-provisional, minted 2026-12-29 (UTC) by lane/950-idle-draft.
+`Due` (with `review`), `who_of`, `owner_agent` and the word `idle-owner-cap`: provisional, minted
+2026-12-29 (UTC) by lane/950-idle-draft. `Due` (with `ruling`, `wait_at`, `watched` and `held`):
+provisional, minted 2026-12-30 (UTC) by lane/1072-end-wait-ruling-and-self-pr in
+nifeos/agent_workflow#1072. The word `other-fleet`: provisional, minted 2026-12-30 (UTC) by
+lane/919-fleet-scope.
 """
 
 import collections
@@ -253,7 +259,7 @@ SWEEP_SETS_BLOCKED = (
     'partsfoundry/network_time_protocol', 'partsfoundry/sha256_digest',
     'partsfoundry/test_and_set_lock', 'partsfoundry/ethernet_link_state',
     'partsfoundry/glyph_atlas')
-Due = collections.namedtuple('Due', 'last worktree loose items review')
+Due = collections.namedtuple('Due', 'last worktree loose items review ruling wait_at watched held')
 
 
 def who_of(last, junior):
@@ -380,12 +386,14 @@ def idle_lane(node, passing, sonnets, step, age_of, state):
     now = step.round.clock()
     wait = datetime.timedelta(minutes=passing.RETURN_MINUTES)
     stand = datetime.timedelta(minutes=STAND_MINUTES)
+    pull_request = sonnets.pull_request_of(node)
+    key = pull_request.lower()
+    if step.round.fleet_skip(key, node.get('body')):
+        return None
     if node['isDraft'] is not True or node['isCrossRepository'] is not False:
         return None
     body = node['body']
     repository = node['repository']['nameWithOwner'].lower()
-    pull_request = sonnets.pull_request_of(node)
-    key = pull_request.lower()
     labels = [label['name'] for label in node['labels']['nodes']]
     held_labels = [label for label in HELD_LABELS
                    if label in labels
@@ -407,9 +415,6 @@ def idle_lane(node, passing, sonnets, step, age_of, state):
         if newest is None:
             if owner != 'none':
                 return 'no run of it is known on this host'
-            fleet = step.fleet_owner.field_fleet(node['body'])
-            if fleet is not None and fleet != step.fleet_owner.local_fleet():
-                return 'it belongs to another fleet'
             last = None
         elif (newest.get('status') == 'ended' and newest.get('agent') == junior.AGENT
               and passing.parse_time(newest.get('ended')) is not None):
@@ -481,6 +486,8 @@ def idle_lane(node, passing, sonnets, step, age_of, state):
     newer = events if last is None else [event for event in events if (event[0] or '') > started]
     line, answered = stale.waiting_state(newer, '')
     review = None
+    ruling = False
+    wait_at = ''
     watched = ()
     if line is not None and answered and stale.review_wait(line) is not None:
         review = f'{stale.review_wait(line)} {step.review_url(node)}'
@@ -493,7 +500,11 @@ def idle_lane(node, passing, sonnets, step, age_of, state):
         if watched is None:
             if REVIEW_WAIT.match(line):
                 return 'it waits for a review'
+            if fallback.waits_for_itself(line, repository, key, stale):
+                return fallback.SELF_WAIT
             return 'its `WAITING` line names more than items that can end'
+        ruling = fallback.is_ruling_wait(line, repository)
+        wait_at = fallback.wait_time(newer, line, '', None, stale) if ruling else ''
     items = tuple(sorted({*held, *watched}))
     if len(items) > fallback.WAIT_ITEMS:
         return 'it waits for too many items'
@@ -512,7 +523,7 @@ def idle_lane(node, passing, sonnets, step, age_of, state):
     if passing.lane_runs(junior, step.round.module, state, moving, step.states, step.ids,
                          step.records):
         return None
-    return Due(last, worktree, loose, items, review)
+    return Due(last, worktree, loose, items, review, ruling, wait_at, watched, held)
 
 
 def review_due(node, passing, sonnets, step, state, now=False):
@@ -520,11 +531,13 @@ def review_due(node, passing, sonnets, step, state, now=False):
     or `final`, and `at` the time of the event that holds the line. `state` is the orchestrator's
     state. With `now`, lines 5 and 7 are not asked."""
     fallback, stale = step.fallback, step.stale
+    key = sonnets.pull_request_of(node).lower()
+    if step.round.fleet_skip(key, node.get('body')):
+        return None
     if (node['isDraft'] is not True or node['isCrossRepository'] is not False
             or any(label['name'] in REVIEW_HOLDS for label in node['labels']['nodes'])
             or stale.parse_owner(node['body']) != 'none'):
         return None
-    key = sonnets.pull_request_of(node).lower()
 
     def of_this(line):
         found = REVIEW_WAIT.match(line or '')
@@ -633,15 +646,23 @@ def ask_review(round_, passing, sonnets, step, node, kind, at, senior=None):
     return False
 
 
-def brief(pull_request, last, owner, items, review, who, at):
+def brief(pull_request, last, owner, items, review, who, at, ruling=False, watched=(), held=()):
     """The brief of the returning senior, up to the line on arming, which the caller adds. `items`
     are those that the lane waited for, and `review` the answered review that the lane waits
-    for."""
+    for; with `ruling`, the lane waited for a ruling on `watched` and its body for `held`."""
     taken = ('Take each `Blocked on:` or `Blocked-by:` line that names only these out of the '
              'body.\n\n')
+    if ruling:
+        taken = ('Take each `Blocked on:` or `Blocked-by:` line that names only the body\'s '
+                 'items out of the body.\n\n') if held else ''
     said_owner = (f'The owner line still names `{owner}`, whose session has ended. Take the line '
                   f'from it (`script/pull_request_body owner {pull_request} --from {owner} --to '
                   '<your owner>`).\n\n')
+    if ruling:
+        waited = (f". It waited for a ruling on {', '.join(watched)}, and each has a newer "
+                  'trusted ruling.')
+        if held:
+            waited += f" Its body waited for {', '.join(held)}, and each has ended."
     if review is not None:
         text = f'{review} {pull_request}\n\n'
         if owner != 'none':
@@ -651,13 +672,15 @@ def brief(pull_request, last, owner, items, review, who, at):
             text += taken
         return text
     if last is None:
-        left = (f'. It waited for {", ".join(items)}, and each has merged or closed.' if items
+        left = (waited if ruling else
+                f'. It waited for {", ".join(items)}, and each has merged or closed.' if items
                 else ', and it has no open WAITING, STOP or Ask: line.')
         text = (f'The event is idle-lane on {pull_request}: no run of it is known on this host, '
                 f'no edit, comment or review on it since {at}{left} No other session works on it '
                 'on this host.\n\n')
     else:
-        left = (f". It waited for {', '.join(items)}, and each has merged or closed." if items
+        left = (waited if ruling else
+                f". It waited for {', '.join(items)}, and each has merged or closed." if items
                 else ' and left no open WAITING line, no STOP line and no open Ask:.')
         text = (f"The event is idle-lane on {pull_request}: its last {who}, {last['session']}, "
                 f"ended at {last['ended']}{left} No other session works on it on this host.\n\n")
@@ -692,6 +715,9 @@ def ready_watch_targets(nodes, passing, sonnets, step, now):
     quiet = datetime.timedelta(minutes=passing.STANDING_WATCH_MINUTES)
     found = []
     for node in nodes:
+        pull_request = sonnets.pull_request_of(node)
+        if step.round.fleet_skip(pull_request, node.get('body')):
+            continue
         if node['isDraft'] is not False or node['isCrossRepository'] is not False:
             continue
         commits = node['commits']['nodes']
@@ -720,7 +746,6 @@ def ready_watch_targets(nodes, passing, sonnets, step, now):
             continue
         if fallback.open_ask(node, stale.wait_author_trusted):
             continue
-        pull_request = sonnets.pull_request_of(node)
         line, _ = stale.waiting_state(stale.timed_events(node), body,
                                       node.get('lastEditedAt') or node['createdAt'])
         if stale.review_wait(line) is not None:
@@ -743,7 +768,6 @@ def make_step(round_, passing, sonnets, states, ids, records):
     step.states, step.ids, step.records = states, ids, records
     step.unstarted = junior.load_beside('orchestrator_unstarted', os.path.join(
         os.path.dirname(os.path.abspath(__file__)), 'orchestrator_unstarted.py'))
-    step.fleet_owner = junior.load_beside('fleet_owner', junior.FLEET_OWNER_PATH)
     return step
 
 
@@ -872,7 +896,7 @@ def idle(round_, passing, sonnets, report, free, limit, allowed):
     unowned = sum(1 for row in round_.module.snapshot()['rows']
                   if row.get('owner') == 'none' and round_.module.is_alive(row.get('pid')))
     number = 0
-    for node, last, worktree, loose, items, review in due:
+    for node, last, worktree, loose, items, review, ruling, wait_at, watched, held in due:
         pull_request = sonnets.pull_request_of(node)
         key = pull_request.lower()
         repository = node['repository']['nameWithOwner'].lower()
@@ -880,12 +904,20 @@ def idle(round_, passing, sonnets, report, free, limit, allowed):
             continue
         # before the limit, so that a lane that still waits is never noted `idle-held`
         if items:
-            if any(item in open_here for item in items):
+            if not ruling and any(item in open_here for item in items):
                 continue
             if not round_.room(free, limit, allowed):
                 continue
             try:
-                over = fallback.wait_end(items, round_.item_end, stale.wait_author_trusted)
+                if ruling:
+                    over = fallback.wait_ruling_end(watched, round_.item_end,
+                                                    stale.wait_author_trusted, wait_at)
+                    if over is not None and held:
+                        closed = fallback.wait_end(held, round_.item_end,
+                                                   stale.wait_author_trusted)
+                        over = None if closed is None else max(over, closed)
+                else:
+                    over = fallback.wait_end(items, round_.item_end, stale.wait_author_trusted)
             except passing.ReadFailed:
                 round_.count('idle-wait-unread', pull_request)
                 continue
@@ -951,7 +983,8 @@ def idle(round_, passing, sonnets, report, free, limit, allowed):
         else:
             text = brief(pull_request, again.last, stale.parse_owner(current['body']), items,
                          review, who_of(again.last, junior)
-                         if again.last is not None else None, last_touch(current))
+                         if again.last is not None else None, last_touch(current),
+                         ruling=again.ruling, watched=again.watched, held=again.held)
             name = 'idle--' + pull_request.replace('/', '--').replace('#', '--') + '.md'
             labels = [label['name'] for label in node['labels']['nodes']]
             last_line = (passing.RETURN_MAY_NOT_ARM.format('needs-architect')

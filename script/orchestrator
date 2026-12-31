@@ -49,7 +49,7 @@ another fleet only while that fleet has had no activity, nor any owner `since`, 
 pull requests within 120 minutes, and refuses with exit 3 while the fleet is active. It reads only
 the pull requests of trusted authors, and prints `handover: no pull requests selected` when nothing
 is named and none is selected. It is allowed inside a launched session because the shepherd that
-must run it for a pull request of an idle fleet is one (nifeos/agent_workflow#919, not built yet).
+must run it for a pull request of an idle fleet is one (nifeos/agent_workflow#919).
 `script/orchestrator_handover.py` says its rules, limits and BUGS: a handover's own body edit counts
 as activity of the target fleet for 120 minutes, so this host cannot take the pull request back with
 `handover` until then even when that fleet never ran, and undo it with `script/pull_request_body
@@ -299,7 +299,7 @@ when the commit was made, not when it was pushed; activity that is only a commen
 edit does not count; a start reads before it writes the gate, so a second fleet that starts after
 that read is not seen; the trust lists are read with the `gh` login of the process; a head commit
 counts for the fleet the pull request names now, so after a handover a commit made before it, under
-60 minutes old, names the receiving fleet.
+60 minutes old, names the receiving fleet. The release route runs `handover` before its own writes.
 
 Name: provisional, minted 2026-12-22 (UTC) by lane/387-fleet-gate, with its subcommands and the
 state key gate; `pass` is provisional, minted 2026-12-22 (UTC) by lane/388-orchestrator-pass,
@@ -740,11 +740,13 @@ def command_status(junior, module, count=None, timer=None, refresh=False, shutdo
     now = datetime.datetime.now(datetime.timezone.utc)
     try:
         # no `pass.json`: a damaged one must not stop this line
-        word = passes.sweep_word(junior, module, state, {'sweep': {}}, now)
+        word = passes.sweep_word(junior, module, state, {'sweep': {}}, now,
+                                 passes.folder(module))
         if word is None:
             print('next sweep due now')
         elif word == 'sweep-later':
-            began = passes.parse_time(passes.previous_sweep(junior)[0]['start'])
+            began = passes.parse_time(
+                passes.previous_sweep(junior, passes.folder(module))[0]['start'])
             due = began + datetime.timedelta(minutes=passes.SWEEP_MINUTES)
             print(f'next sweep due {passes.stamp(due)}')
         else:
@@ -1797,6 +1799,40 @@ def selftest_cases(part):
                    ((0, 'next sweep due now'), (0, f'next sweep due {due}'),
                     (0, 'next sweep: sweep-runs'), (0, f'next sweep due {due}'),
                     (0, 'next sweep: unread')))
+
+        with scratch():
+            ids = _junior.load_agent_id()
+            path = module.default_state_path()
+            write(path, empty())
+            session = 'ses_' + 'e' * 26
+            began = minutes_ago(10)
+            ids.append_row(ids.default_ledger(), {
+                'row': 'launch', 'agent': ids.uuid7(), 'parent': None, 'harness': 'opencode',
+                'handle': session, 'model': None, 'agent_type': 'shepherd', 'host': 'h',
+                'start': began, 'tool_use_id': None})
+            _junior.write_state(_junior.session_path(session, '.json'),
+                                {'session': session, 'status': 'running',
+                                 'reason': 'alarm', 'started': began})
+            folder = load_pass().folder(module)
+            os.makedirs(folder, exist_ok=True)
+            state = {
+                'at': began,
+                'counts': {'working': 0, 'free': 0, 'waits-issue': 0,
+                           'waits-person': 0, 'waits-date': 0},
+                'alarms': [{
+                    'key': 'refused:o/r#2', 'kind': 'refused', 'issue': 'o/r#2', 'refs': [],
+                    'reason': 'test 4 refuses it: closedBy', 'first_seen': began,
+                    'engineer': {'session': session, 'at': began}}],
+                'kinds': {'refused': {'count': 1, 'last': began, 'key': 'refused:o/r#2'}},
+                'free_since': {},
+            }
+            with open(os.path.join(folder, 'issue-states.json'), 'w', encoding='utf-8') as f:
+                json.dump(state, f)
+            told = say('status', count=lambda: 0, **person)
+            line = next((one for one in told[1].split('\n')
+                         if one.startswith('next sweep')), None)
+            expect('status next sweep ignores an alarm engineer', (told[0], line),
+                   (0, 'next sweep due now'))
 
         with scratch():
             folder = sessions_folder()
@@ -3537,7 +3573,7 @@ def helper_selftest(expect, module, scratch, empty, row):
         expect('helpers_per_slot policy key',
                (value_of(base), value_of(base.replace('[host]\n', '[host]\nhelpers_per_slot = 2\n')),
                 value_of(base.replace('[host]\n', '[host]\nhelpers_per_slot = 0\n'))),
-               (0, 2, 0))
+               (2, 2, 0))
         expect('helpers_per_slot policy key refused',
                [value_of(base.replace('[host]\n', f'[host]\nhelpers_per_slot = {value}\n'))
                 for value in ('-1', 'true', '"5"')],
