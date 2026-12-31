@@ -13304,13 +13304,14 @@ def selftest(junior, module, chosen_part):
 
             def alarm_start_argv(brief_path):
                 return [sys.executable, script, 'start', detached, brief_path, '--agent',
-                        'shepherd', '--parent', 'none', '--detach']
+                        'shepherd', '--parent', 'none', '--detach', '--chosen']
 
             if chosen_part == 'start':
                 with scratch():
                     set_policy(slots=1, per_owner=16, start_backlog=False)
                     world = World().add('o/r', ready=[1], fields={1: {'status': 'Todo'}})
                     issue_state_file(free_since={'o/r#1': ago(hours=25)})
+                    remember(opus_issues={'o/r#1': {'at': stamp(now)}})
                     r = once(gh=Allowance(world=world))
                     saved_state = json.loads(read('issue-states.json'))
                     saved_alarm = next((alarm for alarm in saved_state['alarms']
@@ -13334,6 +13335,7 @@ def selftest(junior, module, chosen_part):
                     set_policy(slots=1, per_owner=16, start_backlog=False)
                     world = World().add('o/r', ready=[1], fields={1: {'status': 'Todo'}})
                     issue_state_file(free_since={'o/r#1': ago(hours=25)})
+                    remember(opus_issues={'o/r#1': {'at': stamp(now)}})
                     gh = Allowance(world=world)
                     r1 = once(gh=gh)
                     hand_off(a)
@@ -13367,6 +13369,7 @@ def selftest(junior, module, chosen_part):
                     world = World().add('o/r', ready=[1], fields={1: {'status': 'Todo'}})
                     only_row(row('none'))
                     issue_state_file(free_since={'o/r#1': ago(hours=25)})
+                    remember(opus_issues={'o/r#1': {'at': stamp(now)}})
                     r = once(gh=Allowance(world=world))
                     expect('pass alarm owner cap',
                            (r.code, 'alarm-owner-cap 1' in r.parts, alarm_starts(r)),
@@ -13376,6 +13379,7 @@ def selftest(junior, module, chosen_part):
                     set_policy(slots=1, per_owner=16, start_backlog=False)
                     world = World().add('o/r', ready=[1], fields={1: {'status': 'Todo'}})
                     issue_state_file(free_since={'o/r#1': ago(hours=25)})
+                    remember(opus_issues={'o/r#1': {'at': stamp(now)}})
                     state_with()
                     module.snapshot()
                     before = folder_bytes()
@@ -13392,6 +13396,7 @@ def selftest(junior, module, chosen_part):
                     set_policy(slots=1, per_owner=16, start_backlog=False)
                     world = World().add('o/r', ready=[1], fields={1: {'status': 'Todo'}})
                     issue_state_file(free_since={'o/r#1': ago(hours=25)})
+                    remember(opus_issues={'o/r#1': {'at': stamp(now)}})
                     r = once(Commands({('start', detached): refuse('nope')}),
                              Allowance(world=world))
                     saved_state = json.loads(read('issue-states.json'))
@@ -13406,6 +13411,7 @@ def selftest(junior, module, chosen_part):
                     set_policy(slots=1, per_owner=16, start_backlog=False)
                     world = World().add('o/r', ready=[1], fields={1: {'status': 'Todo'}})
                     issue_state_file(free_since={'o/r#1': ago(hours=25)})
+                    remember(opus_issues={'o/r#1': {'at': stamp(now)}})
                     r = once(Commands({('start', detached): lambda _argv: (
                         0, QUEUED_PREFIX + '1 (slots)\n', '', False)}),
                              Allowance(world=world))
@@ -13423,6 +13429,7 @@ def selftest(junior, module, chosen_part):
                     set_policy(slots=1, per_owner=16, start_backlog=False)
                     world = World().add('o/r', ready=[1], fields={1: {'status': 'Todo'}})
                     issue_state_file(free_since={'o/r#1': ago(hours=25)})
+                    remember(opus_issues={'o/r#1': {'at': stamp(now)}})
                     r = once(Commands({('start', detached): lambda _argv: (-2, '', '', True)}),
                              Allowance(world=world))
                     saved_state = json.loads(read('issue-states.json'))
@@ -13440,6 +13447,7 @@ def selftest(junior, module, chosen_part):
                     issue_state_file(
                         alarms=[alarm_entry(engineer={'session': 'ses_x', 'at': stamp(now)})],
                         free_since={'o/r#1': ago(hours=25)})
+                    remember(opus_issues={'o/r#1': {'at': stamp(now)}})
                     r = once(gh=Allowance(world=world))
                     expect('pass alarm rests',
                            (r.code, 'alarm-rests 1 (free-waiting:o/r#1)' in r.parts,
